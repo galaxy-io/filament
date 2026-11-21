@@ -117,7 +117,7 @@ func (c *Connector) paginate(
 		})
 
 		if strictCursor {
-			if !more {
+			if !more || stopsOnEmptyPage(res, records) {
 				if !tokenMode {
 					return totalRecords, pageCount, nil
 				}
@@ -691,4 +691,11 @@ func extractKey(record map[string]any, primaryKey []string) map[string]any {
 		key[pk] = record[pk]
 	}
 	return key
+}
+
+// stopsOnEmptyPage reports whether cursor stop_on_empty ends the walk on this
+// page. Strict cursor pagination reads the cursor envelope itself, so it checks
+// this before following the cursor, the same as the cursor paginator does.
+func stopsOnEmptyPage(res manifest.Resource, records []map[string]any) bool {
+	return res.Pagination.StopOnEmpty && len(records) == 0
 }
