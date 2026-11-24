@@ -174,9 +174,11 @@ func checkExpression(expr string) error {
 	return nil
 }
 
-// describeExpression returns the type of expr over the table. It prepares the
-// read in a read-only transaction, which parses and binds it without running
-// it.
+// describeExpression returns the type of expr over the table. It prepares a
+// probe in a read-only transaction, which parses and binds it without running
+// it. The probe filters and orders by expr as a read does, so an aggregate or
+// window function, which a WHERE clause rejects, fails here and not on the
+// first run.
 func (s *Source) describeExpression(ctx context.Context, qualified, expr string) (string, error) {
 	if err := checkExpression(expr); err != nil {
 		return "", err
@@ -186,7 +188,7 @@ func (s *Source) describeExpression(ctx context.Context, qualified, expr string)
 		return "", fmt.Errorf("describe cursor expression: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	desc, err := tx.Prepare(ctx, "", "SELECT ("+expr+") FROM "+qualified+" t")
+	desc, err := tx.Prepare(ctx, "", expressionProbe(qualified, expr))
 	if err != nil {
 		return "", fmt.Errorf("cursor expression: %w", err)
 	}
@@ -198,6 +200,13 @@ func (s *Source) describeExpression(ctx context.Context, qualified, expr string)
 		return "", fmt.Errorf("describe cursor expression: %w", err)
 	}
 	return typ, nil
+}
+
+// expressionProbe selects expr the way an incremental read uses it: in the
+// select list, the WHERE clause and the ORDER BY.
+func expressionProbe(qualified, expr string) string {
+	ref := "(" + expr + ")"
+	return "SELECT " + ref + " FROM " + qualified + " t WHERE " + ref + " IS NOT NULL ORDER BY " + ref
 }
 
 // normalizeStart validates a configured start value against the cursor's

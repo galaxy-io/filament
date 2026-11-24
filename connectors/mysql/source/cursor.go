@@ -196,7 +196,9 @@ func checkExpression(expr string) error {
 }
 
 // describeExpression returns the type of expr over the table, from the
-// metadata of a read that returns no rows inside a read-only transaction.
+// metadata of a read that returns no rows inside a read-only transaction. The
+// probe filters and orders by expr as a read does, so an aggregate or window
+// function, which a WHERE clause rejects, fails here and not on the first run.
 func (s *Source) describeExpression(ctx context.Context, qualified, expr string) (string, error) {
 	if err := checkExpression(expr); err != nil {
 		return "", err
@@ -206,7 +208,7 @@ func (s *Source) describeExpression(ctx context.Context, qualified, expr string)
 		return "", fmt.Errorf("describe cursor expression: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, "SELECT ("+expr+") FROM "+qualified+" t LIMIT 0") //nolint:gosec // checkExpression bounds expr, identifiers are quoted
+	rows, err := tx.QueryContext(ctx, expressionProbe(qualified, expr)+" LIMIT 0")
 	if err != nil {
 		return "", fmt.Errorf("cursor expression: %w", err)
 	}
@@ -219,6 +221,13 @@ func (s *Source) describeExpression(ctx context.Context, qualified, expr string)
 		return "", errors.New("cursor expression must produce exactly one value")
 	}
 	return driverTypeDecl(types[0].DatabaseTypeName()), nil
+}
+
+// expressionProbe selects expr the way an incremental read uses it: in the
+// select list, the WHERE clause and the ORDER BY.
+func expressionProbe(qualified, expr string) string {
+	ref := "(" + expr + ")"
+	return "SELECT " + ref + " FROM " + qualified + " t WHERE " + ref + " IS NOT NULL ORDER BY " + ref
 }
 
 // driverTypeDecl turns the driver's type name, such as "UNSIGNED BIGINT", into

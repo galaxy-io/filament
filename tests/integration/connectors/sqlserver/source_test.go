@@ -468,8 +468,8 @@ func TestSQLServerSource(t *testing.T) {
 			t.Fatalf("integer cursor ids = %v, want [10 11]", ids)
 		}
 
-		for _, expr := range []string{"name", "id) FROM dbo.inc_expr; SELECT (1"} {
-			cursors[tbl] = filament.ResourceCursorConfig{Expression: expr}
+		for _, expr := range []string{"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)", "id) FROM dbo.inc_expr; SELECT (1"} {
+			cursors[tbl] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
 			if _, err := src.PlanIncremental(ctx, []string{tbl}, nil, cursors); err == nil {
 				t.Fatalf("expression %q should be rejected", expr)
 			}

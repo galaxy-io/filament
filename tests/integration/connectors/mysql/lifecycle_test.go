@@ -241,8 +241,8 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 			t.Fatalf("integer cursor ids = %v, want [10 11]", ids)
 		}
 
-		for _, expr := range []string{"name", "id) FROM expr_cursor_rows; SELECT (1"} {
-			cursors[table] = filament.ResourceCursorConfig{Expression: expr}
+		for _, expr := range []string{"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)", "id) FROM expr_cursor_rows; SELECT (1"} {
+			cursors[table] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
 			if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
 				t.Fatalf("expression %q should be rejected", expr)
 			}

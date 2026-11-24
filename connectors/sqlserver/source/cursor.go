@@ -109,7 +109,11 @@ func (s *Source) describeExpression(ctx context.Context, t *table, expr string) 
 		return "", err
 	}
 	const q = `SELECT system_type_name, error_message FROM sys.dm_exec_describe_first_result_set(@p1, NULL, 0)`
-	probe := "SELECT (" + expr + ") AS c FROM " + t.qualified + " t"
+	// The probe filters and orders by expr as a read does, so an aggregate or
+	// window function, which a WHERE clause rejects, fails here and not on
+	// the first run.
+	ref := "(" + expr + ")"
+	probe := "SELECT " + ref + " AS c FROM " + t.qualified + " t WHERE " + ref + " IS NOT NULL ORDER BY " + ref
 	rows, err := s.db.QueryContext(ctx, q, probe) //nolint:gosec // probe is a parameter the server parses, never runs
 	if err != nil {
 		return "", fmt.Errorf("describe cursor expression: %w", err)

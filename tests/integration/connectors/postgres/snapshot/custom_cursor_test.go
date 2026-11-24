@@ -84,9 +84,11 @@ func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
 		t.Fatalf("restarted ids = %v, want %v", ids, want)
 	}
 
-	cursors[table] = filament.ResourceCursorConfig{Expression: "name"}
-	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
-		t.Fatal("a text expression should be rejected")
+	for _, expr := range []string{"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)"} {
+		cursors[table] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
+		if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
+			t.Fatalf("expression %q should be rejected", expr)
+		}
 	}
 	cursors[table] = filament.ResourceCursorConfig{Expression: "id) FROM expr_cursor_users; SELECT (1"}
 	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
