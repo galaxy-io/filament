@@ -160,6 +160,8 @@ message ResourceColumns {
   bool selectable_columns = 4;
   // The resource's partitions an edge may select; empty when it is not partitioned.
   repeated string partitions = 5;
+  // The source takes a cursor expression and a start value in place of a column.
+  bool custom_cursors = 6;
 }
 
 message GetResourceColumnsResponse {

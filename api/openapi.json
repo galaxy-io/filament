@@ -6560,6 +6560,11 @@
             },
             "title": "partitions",
             "description": "The resource's partitions an edge may select; empty when it is not partitioned."
+          },
+          "customCursors": {
+            "type": "boolean",
+            "title": "custom_cursors",
+            "description": "The source takes a cursor expression and a start value in place of a column."
           }
         },
         "title": "ResourceColumns",
@@ -6574,12 +6579,23 @@
           },
           "field": {
             "type": "string",
-            "title": "field"
+            "title": "field",
+            "description": "field names the cursor column. Exactly one of field and expression is set."
           },
           "lookbackSeconds": {
             "type": "string",
             "title": "lookback_seconds",
             "format": "int64"
+          },
+          "expression": {
+            "type": "string",
+            "title": "expression",
+            "description": "expression is a source SQL expression over the resource's columns that\n replaces field, such as COALESCE(updated_at, created_at)."
+          },
+          "start": {
+            "type": "string",
+            "title": "start",
+            "description": "start is a cursor value in the source's text form. When set, the first run\n reads only rows whose cursor is greater than it instead of backfilling."
           }
         },
         "title": "ResourceCursorConfig",

@@ -49,6 +49,7 @@ import {
   getEdgeResourceStatus,
 } from "@/pages/pipelines/canvas/utils";
 import { usePipelineResourceSinkFields } from "@/pages/pipelines/components/resource/hooks/usePipelineResourceSinkFields";
+import PipelineResourceCustomCursorFields from "@/pages/pipelines/components/resource/PipelineResourceCustomCursorFields";
 import PipelineResourceSinkField from "@/pages/pipelines/components/resource/PipelineResourceSinkField";
 import { PipelineResourceStatusField } from "@/pages/pipelines/components/resource/types";
 import {
@@ -97,6 +98,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     cursorOptions,
     defaultCursor,
     isManagedIncremental,
+    hasCustomCursors,
     isColumnSelectable,
     partitions,
     sinkConnection,
@@ -110,11 +112,15 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     writeMode,
     cursors,
     cursor,
+    cursorExpression,
+    cursorStart,
     readModeSelectOptions,
     writeModeSelectOptions,
     handleReadModeChange,
     handleWriteModeChange,
     handleCursorChange,
+    handleCursorExpressionChange,
+    handleCursorStartChange,
   } = usePipelineCanvasEdgeConfig(edge, {
     readModeOptions,
     writeModeOptions,
@@ -125,7 +131,12 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     hasReadLevers,
   });
   const destinationResource = edge.data?.destinationResource ?? "";
-  const status = getEdgeResourceStatus(options, { verdict, readMode, writeMode, cursor });
+  const status = getEdgeResourceStatus(options, {
+    verdict,
+    readMode,
+    writeMode,
+    cursor: cursorExpression === "" ? cursor : cursorExpression,
+  });
   const getFieldError = (field: PipelineResourceStatusField) =>
     status?.isBlocking && status.field === field ? status.message : undefined;
 
@@ -147,9 +158,21 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
           .filter((column) => column.isPrimaryKey)
           .map((column) => column.name),
         cursor: cursor || defaultCursor,
-        isCursorLocked: hasReadLevers && readMode === ReadMode.INCREMENTAL && !isManagedIncremental,
+        isCursorLocked:
+          hasReadLevers &&
+          readMode === ReadMode.INCREMENTAL &&
+          !isManagedIncremental &&
+          cursorExpression === "",
       }),
-    [columns, cursor, defaultCursor, hasReadLevers, readMode, isManagedIncremental],
+    [
+      columns,
+      cursor,
+      cursorExpression,
+      defaultCursor,
+      hasReadLevers,
+      readMode,
+      isManagedIncremental,
+    ],
   );
   const selectedColumnNames = useMemo(
     () =>
@@ -300,13 +323,24 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                   (isManagedIncremental ? (
                     <Text size={TextSize.BODY_SM}>Incremental state is managed by the source.</Text>
                   ) : (
-                    <PipelineCanvasPanelResourceCursorField
-                      value={cursor ?? ""}
-                      options={cursorOptions}
-                      isDisabled={isReadOnly || isLoading}
-                      error={getFieldError(PipelineResourceStatusField.CURSOR)}
-                      onChange={handleCursorChange}
-                    />
+                    <>
+                      <PipelineCanvasPanelResourceCursorField
+                        value={cursorExpression === "" ? (cursor ?? "") : ""}
+                        options={cursorOptions}
+                        isDisabled={isReadOnly || isLoading}
+                        error={getFieldError(PipelineResourceStatusField.CURSOR)}
+                        onChange={handleCursorChange}
+                      />
+                      {hasCustomCursors && (
+                        <PipelineResourceCustomCursorFields
+                          expression={cursorExpression}
+                          start={cursorStart}
+                          isDisabled={isReadOnly || isLoading}
+                          onExpressionChange={handleCursorExpressionChange}
+                          onStartChange={handleCursorStartChange}
+                        />
+                      )}
+                    </>
                   ))}
                 <SelectInput
                   label="Write mode"

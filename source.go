@@ -94,6 +94,13 @@ type IncrementalPlanner interface {
 	PlanIncremental(ctx context.Context, resources []string, prev map[string]Checkpoint, cursors map[string]ResourceCursorConfig) (map[string]Checkpoint, error)
 }
 
+// CustomCursorSource is an IncrementalPlanner that accepts a cursor expression
+// and a start value in ResourceCursorConfig.
+type CustomCursorSource interface {
+	IncrementalPlanner
+	CustomCursors() bool
+}
+
 // IncrementalResumePlanner restores source job state from the current run without
 // promoting it to a cross-run watermark. Opt-in plans carry replay_on_resume
 // metadata; their rows must be replayed after interruption, even for completed
@@ -138,7 +145,9 @@ func ResolveCursorVersionPolicy(ctx context.Context, src Source, resource string
 		return VersionPolicy{}, nil
 	}
 	provider, ok := src.(CursorColumnProvider)
-	if !ok {
+	if !ok || config.Expression != "" {
+		// An expression's value is not a row field a sink can compare, so the
+		// sink keeps insertion order, which a read in cursor order matches.
 		return VersionPolicy{}, nil
 	}
 	columns, err := provider.CursorColumns(ctx, resource)
@@ -169,8 +178,8 @@ func ResolveCursorVersionPolicy(ctx context.Context, src Source, resource string
 		return VersionPolicy{}, fmt.Errorf("incremental %q cursor column %q is not eligible for durable versioning", resource, selected.Name)
 	}
 	if selected.Logical != rowmodel.LogicalTimestamp && selected.Logical != rowmodel.LogicalTimestampTZ {
-		// A rowversion cursor orders the read but is no portable row version,
-		// so the sink keeps insertion order.
+		// A numeric or rowversion cursor orders the read but is no portable
+		// row version, so the sink keeps insertion order.
 		return VersionPolicy{}, nil
 	}
 	return VersionPolicy{

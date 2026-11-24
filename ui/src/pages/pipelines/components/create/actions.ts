@@ -3,7 +3,10 @@ import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 import type { Resource, ResourceColumn, ResourceColumns } from "@/gen/ingestion/v1/connectors_pb";
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 
-import type { CreatePipelineModalStep } from "@/pages/pipelines/components/create/types";
+import type {
+  CreatePipelineModalCustomCursor,
+  CreatePipelineModalStep,
+} from "@/pages/pipelines/components/create/types";
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
 import type {
   PipelineNotifier,
@@ -21,6 +24,7 @@ export enum CreatePipelineModalActionType {
   SET_RESOURCE_SELECTION = "SET_RESOURCE_SELECTION",
   SET_RESOURCE_READ_MODE = "SET_RESOURCE_READ_MODE",
   SET_RESOURCE_CURSOR = "SET_RESOURCE_CURSOR",
+  SET_RESOURCE_CUSTOM_CURSOR = "SET_RESOURCE_CUSTOM_CURSOR",
   SET_RESOURCE_COLUMNS = "SET_RESOURCE_COLUMNS",
   SET_RESOURCE_PARTITIONS = "SET_RESOURCE_PARTITIONS",
   SET_RESOURCE_WRITE_MODE = "SET_RESOURCE_WRITE_MODE",
@@ -86,6 +90,15 @@ export interface SetResourceCursorAction {
     sinkId: Connection["id"];
     resource: Resource["name"];
     cursorField: ResourceColumn["name"];
+  };
+}
+
+export interface SetResourceCustomCursorAction {
+  type: CreatePipelineModalActionType.SET_RESOURCE_CUSTOM_CURSOR;
+  payload: {
+    sinkId: Connection["id"];
+    resource: Resource["name"];
+    customCursor: CreatePipelineModalCustomCursor;
   };
 }
 
@@ -198,6 +211,7 @@ export type CreatePipelineModalAction =
   | SetResourceSelectionAction
   | SetResourceReadModeAction
   | SetResourceCursorAction
+  | SetResourceCustomCursorAction
   | SetResourceColumnsAction
   | SetResourcePartitionsAction
   | SetResourceWriteModeAction

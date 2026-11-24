@@ -164,10 +164,19 @@ type RunSubmission struct {
 
 // ResourceCursorConfig selects one resource's durable incremental field and
 // optional overlap window for late transactions.
+//
+// Expression replaces Field with a source expression over the resource's
+// columns, and Start replaces the first run's backfill with a read of the rows
+// whose cursor is greater than it. Only a CustomCursorSource accepts either.
 type ResourceCursorConfig struct {
 	Field           string
 	LookbackSeconds int64
+	Expression      string
+	Start           string
 }
+
+// Custom reports whether the config uses an expression or a start value.
+func (c ResourceCursorConfig) Custom() bool { return c.Expression != "" || c.Start != "" }
 
 // ResourceCheckpointKey returns the stable cross-run key for resource. False
 // means the request did not originate from a versioned pipeline route.

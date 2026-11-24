@@ -1,0 +1,85 @@
+package postgres
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/galaxy-io/filament/checkpoint"
+)
+
+func TestCursorTypes(t *testing.T) {
+	for _, typ := range []string{"timestamptz", "timestamp without time zone", "bigint", "integer", "smallint"} {
+		if !isCursorType(typ) {
+			t.Errorf("%q should be a cursor type", typ)
+		}
+	}
+	for _, typ := range []string{"numeric(12,2)", "uuid", "text", "date", "jsonb", "double precision"} {
+		if isCursorType(typ) {
+			t.Errorf("%q should not be a cursor type", typ)
+		}
+	}
+}
+
+func TestCheckExpression(t *testing.T) {
+	for _, expr := range []string{
+		"COALESCE(updated_at, created_at)",
+		`GREATEST("Updated", "Created")`,
+		"CASE WHEN status = 'x;y' THEN updated_at ELSE created_at END",
+		"(id)",
+	} {
+		if err := checkExpression(expr); err != nil {
+			t.Errorf("checkExpression(%q) = %v", expr, err)
+		}
+	}
+	for _, expr := range []string{
+		"",
+		"id; DROP TABLE users",
+		"id) FROM users UNION SELECT (1",
+		"id -- comment",
+		"id /* comment */",
+		"$$x$$",
+		"$1",
+		"(id",
+		"'unterminated",
+		strings.Repeat("a", maxExpressionLen+1),
+	} {
+		if err := checkExpression(expr); err == nil {
+			t.Errorf("checkExpression(%q) accepted", expr)
+		}
+	}
+}
+
+func TestKeyColumnsRestoresExpression(t *testing.T) {
+	cols := keyColumns([]string{exprPrefix + "COALESCE(a, b)", "id"}, []string{"timestamp without time zone", "bigint"})
+	if cols[0].expr != "COALESCE(a, b)" || cols[0].ref() != "(COALESCE(a, b))" {
+		t.Fatalf("expression key = %+v", cols[0])
+	}
+	if cols[1].expr != "" || cols[1].ref() != `t."id"` {
+		t.Fatalf("column key = %+v", cols[1])
+	}
+	where, args := incrementalBounds(cols, []string{"2026-01-01 00:00:00", "4"}, []string{"2026-02-01 00:00:00", "9"}, false)
+	if !strings.HasPrefix(where, "(COALESCE(a, b)) IS NOT NULL") || len(args) != 4 {
+		t.Fatalf("bounds = %s %v", where, args)
+	}
+	q := incrementalPageSQL(`"public"."users"`, `t."id"`, cols, where, 10)
+	if !strings.Contains(q, `ORDER BY (COALESCE(a, b)), t."id" LIMIT 10`) {
+		t.Fatalf("page sql = %s", q)
+	}
+}
+
+func TestReusePlanResetsOnChangedStart(t *testing.T) {
+	cols, types := []string{"id", "id"}, []string{"bigint", "bigint"}
+	prev := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
+		Shards: []checkpoint.KeysetShard{{}}, Meta: map[string]string{metaCursorStart: "100"},
+	}.ToCheckpoint("users")
+	if _, ok := reusePlan("users", prev, cols, types, "100"); !ok {
+		t.Fatal("same start should reuse the plan")
+	}
+	if _, ok := reusePlan("users", prev, cols, types, "200"); ok {
+		t.Fatal("changed start should reset the plan")
+	}
+	if _, ok := reusePlan("users", prev, []string{exprPrefix + "id", "id"}, types, "100"); ok {
+		t.Fatal("changed cursor should reset the plan")
+	}
+}

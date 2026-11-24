@@ -83,25 +83,52 @@ The probe itself does not fail the run.
 
 ## Incremental
 
-Incremental mode requires a primary key and a `timestamp`/`timestamptz`
-`NOT NULL` cursor column. Filament auto-ranks conventional names
-(`updated_at`, `modified_at`, `last_modified_at`, `last_updated_at`,
-`updated`, `modified`) and accepts an explicit per-resource override for
-anything else. The application must advance the cursor on every insert and
-update. Static IDs and random UUIDs are not valid watermarks.
+Incremental mode requires a primary key and a `NOT NULL` cursor column of a
+`timestamp`, `timestamptz`, `smallint`, `integer` or `bigint` type. Choose the
+cursor per pipeline resource. A table with exactly one eligible column uses it
+without a choice. The application must advance a timestamp cursor on every
+insert and update. An integer cursor such as a `bigserial` key picks up only
+rows whose value grows, so use one on an append-only table or when every
+update also raises the value.
 
 The watermark is compound, `(cursor, pk...)`, so rows sharing a timestamp are
 never skipped. Each cycle opens a repeatable-read transaction, captures the
 high watermark at the snapshot, and pages `low < key <= high` ordered by
-`(cursor, pk...)`. A default 300-second lookback rewinds the low bound to
-absorb late commits and clock skew. The resulting duplicates are handled by
-upsert.
+`(cursor, pk...)`. A timestamp cursor gets a default 300-second lookback that
+rewinds the low bound to absorb late commits and clock skew. The resulting
+duplicates are handled by upsert. An integer cursor takes no lookback.
 
 The first run captures the high watermark, then performs a keyset backfill in
 `incremental_backfill` mode. On completion it is promoted to steady-state
 incremental, so changes committed during the backfill are replayed rather
 than lost. Hard deletes are not observable through an update watermark. Use
 CDC when deletes must be replicated.
+
+### Custom cursors
+
+A pipeline resource can follow a cursor expression in place of a column. The
+expression is SQL over the table's columns and must produce a timestamp or
+integer value.
+
+```sql
+COALESCE(updated_at, created_at)
+```
+
+Filament prepares the expression against the table before the run, which
+checks its type without reading rows, and rejects text that is not a single
+expression. Rows whose expression is `NULL` are skipped. A filter on an
+expression cannot use a plain column index, so a large table needs an
+expression index for reads to stay fast.
+
+```sql
+CREATE INDEX users_cursor_idx ON users ((COALESCE(updated_at, created_at)), id);
+```
+
+A resource can also set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that casts to the cursor's type, such as `2026-01-01` or `1500000`. Changing
+the start value, the column or the expression restarts the resource from the
+new setting.
 
 ## CDC
 

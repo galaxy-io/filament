@@ -28,6 +28,7 @@ import {
   type SetNodeConfigAction,
   type SetResourceColumnsAction,
   type SetResourceCursorAction,
+  type SetResourceCustomCursorAction,
   type SetResourcePartitionsAction,
   type SetResourceReadModeAction,
   type SetResourceSelectionAction,
@@ -106,6 +107,8 @@ export const useCreatePipelineModalActions = () => {
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_READ_MODE, payload }),
       setResourceCursor: (payload: SetResourceCursorAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_CURSOR, payload }),
+      setResourceCustomCursor: (payload: SetResourceCustomCursorAction["payload"]) =>
+        dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_CUSTOM_CURSOR, payload }),
       setResourceColumns: (payload: SetResourceColumnsAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_COLUMNS, payload }),
       setResourcePartitions: (payload: SetResourcePartitionsAction["payload"]) =>

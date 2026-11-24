@@ -44,6 +44,8 @@ export const usePipelineCanvasEdgeConfig = (
   const columns = edge.data?.columns ?? [];
   const cursorConfig = cursors.find((candidate) => candidate.resource === resource);
   const cursor = cursorConfig?.field;
+  const cursorExpression = cursorConfig?.expression ?? "";
+  const cursorStart = cursorConfig?.start ?? "";
 
   const createDefaultCursors = () =>
     defaultCursor === ""
@@ -90,7 +92,7 @@ export const usePipelineCanvasEdgeConfig = (
         })
       : setRouteWriteMode(edge.source, edge.target, mode);
 
-  const handleCursorChange = (field: ResourceColumn["name"]) =>
+  const setCursor = (field: ResourceColumn["name"], expression: string, start: string) =>
     setEdgeConfig(edge.id, {
       readMode,
       writeMode,
@@ -99,11 +101,21 @@ export const usePipelineCanvasEdgeConfig = (
         create(ResourceCursorConfigSchema, {
           resource,
           field,
+          expression,
+          start,
           lookbackSeconds: cursorConfig?.lookbackSeconds ?? 0n,
         }),
       ],
-      columns: addColumnToSelections(columns, resource, field),
+      columns: field === "" ? columns : addColumnToSelections(columns, resource, field),
     });
+
+  const handleCursorChange = (field: ResourceColumn["name"]) => setCursor(field, "", cursorStart);
+
+  const handleCursorExpressionChange = (expression: string) =>
+    setCursor(expression === "" ? (cursor ?? defaultCursor) : "", expression, cursorStart);
+
+  const handleCursorStartChange = (start: string) =>
+    setCursor(cursorExpression === "" ? (cursor ?? defaultCursor) : "", cursorExpression, start);
 
   const readModeSelectOptions = getReadModeSelectOptions(readModeOptions, readMode);
   const writeModeSelectOptions = getWriteModeSelectOptions(compatibleWriteModes, writeMode);
@@ -115,10 +127,14 @@ export const usePipelineCanvasEdgeConfig = (
     writeMode,
     cursors,
     cursor,
+    cursorExpression,
+    cursorStart,
     readModeSelectOptions,
     writeModeSelectOptions,
     handleReadModeChange,
     handleWriteModeChange,
     handleCursorChange,
+    handleCursorExpressionChange,
+    handleCursorStartChange,
   };
 };

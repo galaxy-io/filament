@@ -243,6 +243,7 @@ func graphFromProto(graph *ingestionv1.PipelineGraph, connections connectionInde
 		for _, cursor := range edge.GetCursors() {
 			mapped.Cursors = append(mapped.Cursors, model.ResourceCursor{
 				Resource: cursor.GetResource(), Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds(),
+				Expression: cursor.GetExpression(), Start: cursor.GetStart(),
 			})
 		}
 		for _, selection := range edge.GetColumns() {
@@ -298,6 +299,7 @@ func (t *Target) graphToProto(ctx context.Context, pipeline model.Pipeline) (*in
 		for _, cursor := range edge.Cursors {
 			mapped.Cursors = append(mapped.Cursors, &ingestionv1.ResourceCursorConfig{
 				Resource: cursor.Resource, Field: cursor.Field, LookbackSeconds: cursor.LookbackSeconds,
+				Expression: cursor.Expression, Start: cursor.Start,
 			})
 		}
 		for _, selection := range edge.Columns {

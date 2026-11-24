@@ -53,6 +53,8 @@ type ResourceCursor struct {
 	Resource        string
 	Field           string
 	LookbackSeconds int64
+	Expression      string
+	Start           string
 }
 
 // SyncModeCDC is the simple pipeline's sync mode for a CDC source. The graph

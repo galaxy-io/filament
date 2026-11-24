@@ -16,6 +16,7 @@ import {
   type SetNodeConfigAction,
   type SetResourceColumnsAction,
   type SetResourceCursorAction,
+  type SetResourceCustomCursorAction,
   type SetResourcePartitionsAction,
   type SetResourceReadModeAction,
   type SetResourceSelectionAction,
@@ -47,6 +48,7 @@ function applyExecutionMode(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
+    resourceCustomCursors: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
@@ -72,6 +74,7 @@ function selectSource(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
+    resourceCustomCursors: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
@@ -197,6 +200,20 @@ function setResourceCursor(
     resourceCursors: {
       ...state.resourceCursors,
       [sinkId]: { ...state.resourceCursors[sinkId], [resource]: cursorField },
+    },
+  };
+}
+
+function setResourceCustomCursor(
+  state: CreatePipelineModalState,
+  action: SetResourceCustomCursorAction,
+): CreatePipelineModalState {
+  const { sinkId, resource, customCursor } = action.payload;
+  return {
+    ...state,
+    resourceCustomCursors: {
+      ...state.resourceCustomCursors,
+      [sinkId]: { ...state.resourceCustomCursors[sinkId], [resource]: customCursor },
     },
   };
 }
@@ -349,6 +366,8 @@ const createPipelineModalReducer = (
       return setResourceReadMode(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_CURSOR:
       return setResourceCursor(state, action);
+    case CreatePipelineModalActionType.SET_RESOURCE_CUSTOM_CURSOR:
+      return setResourceCustomCursor(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_COLUMNS:
       return setResourceColumns(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_PARTITIONS:

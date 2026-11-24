@@ -50,11 +50,13 @@ not resumable, so a resume re-reads the whole table.
 
 ## Incremental reads
 
-Incremental resources require both a primary key and a non-null `DATETIME` or
-`TIMESTAMP` cursor column. Conventional names such as `updated_at`,
-`modified_at`, and `last_modified_at` are recommended automatically; a cursor
-can also be selected per pipeline resource. The column must advance on every
-insert and update that the pipeline needs to observe.
+Incremental resources require a primary key and a non-null cursor column of a
+`DATETIME`, `TIMESTAMP` or integer type. Choose the cursor per pipeline
+resource. A table with exactly one eligible column uses it without a choice.
+A timestamp cursor must advance on every insert and update the pipeline needs
+to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
+rows whose value grows, so use one on an append-only table or when every
+update also raises the value.
 
 The first incremental run captures the current `(cursor, primary key...)`
 high watermark, then performs a resumable primary-key backfill. After that
@@ -72,6 +74,30 @@ incremental filesort, for example:
 ```sql
 CREATE INDEX users_incremental_idx ON users (updated_at, id);
 ```
+
+A lookback needs a timestamp cursor.
+
+### Custom cursors
+
+A pipeline resource can follow a cursor expression in place of a column. The
+expression is SQL over the table's columns and must produce a `DATETIME`,
+`TIMESTAMP` or integer value.
+
+```sql
+COALESCE(updated_at, created_at)
+```
+
+Filament reads the expression's type from the server before the run and
+rejects text that is not a single expression. Rows whose expression is `NULL`
+are skipped. A filter on an expression cannot use a plain column index, so a
+large table needs an indexed generated column or a functional index for reads
+to stay fast.
+
+A resource can also set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01 00:00:00` or
+`1500000`. Changing the start value, the column or the expression restarts the
+resource from the new setting.
 
 ## CDC
 
