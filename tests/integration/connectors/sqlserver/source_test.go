@@ -412,6 +412,73 @@ func TestSQLServerSource(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("incremental by expression with a start value", func(t *testing.T) {
+		const tbl = "inc_expr"
+		exec(t, `CREATE TABLE dbo.inc_expr (id int NOT NULL PRIMARY KEY, name nvarchar(20) NOT NULL,
+			created_at datetime2(7) NOT NULL, updated_at datetime2(7) NULL)`,
+			`INSERT INTO dbo.inc_expr (id, name, created_at)
+			SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY object_id), N'row',
+				DATEADD(second, ROW_NUMBER() OVER (ORDER BY object_id), '2026-01-01')
+			FROM sys.all_columns`)
+		src := configure(t, nil)
+		cursors := map[string]filament.ResourceCursorConfig{
+			tbl: {Expression: "COALESCE(updated_at, created_at)", Start: "2026-01-01T00:00:05"},
+		}
+		run := func(prev filament.Checkpoint) (filament.Checkpoint, []string) {
+			t.Helper()
+			plan, err := src.PlanIncremental(ctx, []string{tbl}, map[string]filament.Checkpoint{tbl: prev}, cursors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &testutil.CollectSink{}
+			defer sink.Release()
+			if err := src.ExtractFrom(ctx, sink, filament.ExtractOpts{Resources: []string{tbl}}, plan); err != nil {
+				t.Fatal(err)
+			}
+			next := plan[tbl]
+			var ids []string
+			for _, r := range testutil.DataRecords(sink.Records) {
+				ids = append(ids, r.ID)
+				next = checkpoint.MergeShardDelta(next, checkpoint.NewShardDelta(tbl, 0, r.Key))
+			}
+			return next, ids
+		}
+
+		cp, ids := run(nil)
+		if want := []string{"6", "7", "8", "9", "10"}; !slices.Equal(ids, want) {
+			t.Fatalf("first run ids = %v, want %v", ids, want)
+		}
+		exec(t, `UPDATE dbo.inc_expr SET updated_at = '2026-02-01' WHERE id = 2`,
+			`INSERT INTO dbo.inc_expr (id, name, created_at) VALUES (11, N'new', '2026-02-01T00:00:01')`)
+		cp, ids = run(cp)
+		if want := []string{"2", "11"}; !slices.Equal(ids, want) {
+			t.Fatalf("second run ids = %v, want %v", ids, want)
+		}
+
+		// A changed start value restarts the resource from it.
+		cursors[tbl] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "2026-01-01T00:00:09"}
+		if _, ids = run(cp); !slices.Equal(ids, []string{"10", "2", "11"}) {
+			t.Fatalf("restarted ids = %v, want [10 2 11]", ids)
+		}
+
+		// An integer cursor with a start value.
+		cursors[tbl] = filament.ResourceCursorConfig{Field: "id", Start: "9"}
+		if _, ids = run(nil); !slices.Equal(ids, []string{"10", "11"}) {
+			t.Fatalf("integer cursor ids = %v, want [10 11]", ids)
+		}
+
+		for _, expr := range []string{"name", "id) FROM dbo.inc_expr; SELECT (1"} {
+			cursors[tbl] = filament.ResourceCursorConfig{Expression: expr}
+			if _, err := src.PlanIncremental(ctx, []string{tbl}, nil, cursors); err == nil {
+				t.Fatalf("expression %q should be rejected", expr)
+			}
+		}
+		cursors[tbl] = filament.ResourceCursorConfig{Field: "id", LookbackSeconds: 60}
+		if _, err := src.PlanIncremental(ctx, []string{tbl}, nil, cursors); err == nil {
+			t.Fatal("a lookback on an integer cursor should be rejected")
+		}
+	})
 }
 
 // renderRows renders each row as column name → value text: timestamps in

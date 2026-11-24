@@ -43,7 +43,9 @@ type keyShard struct {
 
 // keyColumn is one key column as a checkpoint records it: its name and
 // declared type, which CAST targets when the key is compared.
-type keyColumn struct{ name, decl string }
+// keyColumn is one column of a keyset or watermark key. expr is set only for
+// an incremental cursor that is an expression, whose name is exprPrefix + expr.
+type keyColumn struct{ name, decl, expr string }
 
 // PlanResume lays out each table's shards, or reuses the layout persisted by
 // an interrupted run so its shards resume from their own cursors. A table
@@ -360,7 +362,7 @@ func tupleCmp(keys []keyColumn, op string, vals []string, args *[]any) string {
 	strict := strings.TrimSuffix(op, "=")
 	var expand func(i int) string
 	expand = func(i int) string {
-		col := "t." + quoteIdent(keys[i].name)
+		col := keys[i].ref()
 		*args = append(*args, bindValue(keys[i], vals[i]))
 		ph := castParam(keys[i], len(*args))
 		if i == len(keys)-1 {
@@ -421,7 +423,7 @@ func keyValue(decl, ref string) string {
 func keyOrder(keys []keyColumn, dir string) string {
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = "t." + quoteIdent(k.name) + dir
+		parts[i] = k.ref() + dir
 	}
 	return strings.Join(parts, ", ")
 }

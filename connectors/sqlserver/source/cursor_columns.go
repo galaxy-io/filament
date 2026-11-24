@@ -8,14 +8,9 @@ import (
 	"github.com/galaxy-io/filament"
 )
 
-var cursorNamePriority = []string{
-	"updated_at", "modified_at", "last_modified_at", "last_updated_at", "updated", "modified",
-	"modifieddate", "lastmodified", "updatedon", "modifiedon",
-}
-
-// CursorColumns reports every column of a table and recommends the one an
-// incremental read should follow: a conventionally named timestamp, or else a
-// rowversion column.
+// CursorColumns reports every column of a table. NOT NULL datetime, integer
+// and rowversion columns are eligible. Only the configured cursor, or the
+// single eligible column of a table that has one, is recommended.
 func (s *Source) CursorColumns(ctx context.Context, name string) ([]filament.CursorColumn, error) {
 	t, err := s.tableMeta(ctx, name)
 	if err != nil {
@@ -56,62 +51,64 @@ func cursorColumns(t *table, explicit string) []filament.CursorColumn {
 	for _, c := range t.pks {
 		pk[c.name] = true
 	}
-	// Rank 1 is reserved for the configured cursor, so it is the only
-	// recommendation even when a conventionally named column also exists.
-	priority := make(map[string]int, len(cursorNamePriority))
-	for i, name := range cursorNamePriority {
-		priority[name] = i + 2
-	}
-	rowversionRank := len(cursorNamePriority) + 2
 	if c, err := t.column(explicit); err == nil {
 		explicit = c.name
+	} else {
+		explicit = ""
 	}
 
 	out := make([]filament.CursorColumn, len(t.cols))
-	best := 0
+	eligibleCount, recommended := 0, -1
 	for i, c := range t.cols {
-		rank := priority[strings.ToLower(c.name)]
-		rowversion := isRowversion(c.decl())
-		if rowversion {
-			rank = rowversionRank
-		}
-		if c.name == explicit {
-			rank = 1
-		}
+		decl := c.decl()
 		eligible := cursorEligible(c)
 		warning := ""
 		switch {
-		case isCursorType(c.decl()) && c.nullable:
+		case isCursorType(decl) && c.nullable:
 			warning = "Durable cursor columns must be NOT NULL"
-		case eligible && !rowversion && priority[strings.ToLower(c.name)] == 0:
+		case eligible && isIntType(decl):
+			warning = "Picks up new rows only. Use only if every insert and update gets a larger value"
+		case eligible && isTimeCursor(decl):
 			warning = "Use only if this timestamp advances on every insert and update"
+		}
+		if eligible {
+			eligibleCount++
+			if c.name == explicit {
+				recommended = i
+			}
 		}
 		out[i] = filament.CursorColumn{
 			SchemaField:      t.schema.Fields[i],
 			PrimaryKey:       pk[c.name],
 			Eligible:         eligible,
-			Rank:             rank,
 			Configurable:     true,
-			SupportsLookback: eligible && !rowversion,
+			SupportsLookback: eligible && isTimeCursor(decl),
 			Warning:          warning,
 		}
-		if eligible && rank > 0 && (best == 0 || rank < best) {
-			best = rank
+	}
+	if recommended < 0 && explicit == "" && eligibleCount == 1 {
+		for i := range out {
+			if out[i].Eligible {
+				recommended = i
+			}
 		}
 	}
-	for i := range out {
-		out[i].Recommended = out[i].Eligible && out[i].Rank > 0 && out[i].Rank == best
+	if recommended >= 0 {
+		out[recommended].Recommended, out[recommended].Rank = true, 1
 	}
 	return out
 }
 
 func cursorEligible(c column) bool { return isCursorType(c.decl()) && !c.nullable }
 
+// isCursorType reports a type a watermark can follow: a datetime, an integer
+// or a rowversion.
 func isCursorType(decl string) bool {
-	switch {
-	case isRowversion(decl), decl == "datetime", decl == "smalldatetime",
-		strings.HasPrefix(decl, "datetime2"), strings.HasPrefix(decl, "datetimeoffset"):
-		return true
-	}
-	return false
+	return isRowversion(decl) || isTimeCursor(decl) || isIntType(decl)
+}
+
+// isTimeCursor reports a datetime type, the only kind a lookback rewinds.
+func isTimeCursor(decl string) bool {
+	return decl == "datetime" || decl == "smalldatetime" ||
+		strings.HasPrefix(decl, "datetime2") || strings.HasPrefix(decl, "datetimeoffset")
 }

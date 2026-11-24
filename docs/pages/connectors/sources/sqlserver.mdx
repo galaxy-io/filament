@@ -102,9 +102,13 @@ column such as `location.STSrid` to the table.
 
 Incremental resources need a primary key without `sql_variant` columns and a
 non-null cursor column, which is a `datetime`, `datetime2`, `smalldatetime`,
-`datetimeoffset` or `rowversion` column. Conventional names such as
-`updated_at` and `ModifiedDate` are recommended automatically, then a
-`rowversion` column. A cursor can also be selected per pipeline resource.
+`datetimeoffset`, integer or `rowversion` column. Choose the cursor per
+pipeline resource. A table with exactly one eligible column uses it without a
+choice.
+
+An integer cursor such as an identity column picks up only rows whose value
+grows. Use one on an append-only table, or when every update also raises the
+value. An integer cursor takes no lookback.
 
 The first incremental run captures the current `(cursor, primary key...)`
 high watermark, then performs a resumable primary-key backfill. Later runs
@@ -126,6 +130,28 @@ and followed by the primary key keeps incremental reads from sorting.
 ```sql
 CREATE INDEX users_incremental ON dbo.users (updated_at, id);
 ```
+
+### Custom cursors
+
+A pipeline resource can follow a cursor expression in place of a column. The
+expression is SQL over the table's columns and must produce one of the cursor
+types above.
+
+```sql
+COALESCE(updated_at, created_at)
+```
+
+The source asks the server for the expression's type before the run and
+rejects text that is not a single expression. Rows whose expression is `NULL`
+are skipped. A filter on an expression cannot seek an index, so a large table
+needs an indexed computed column for reads to stay fast.
+
+A resource can also set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
+`rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
+the start value, the column or the expression restarts the resource from the
+new setting.
 
 ## Change data capture
 
