@@ -258,6 +258,7 @@
                       "pages/connectors/sources/fhir",
                       "pages/connectors/sources/framer",
                       "pages/connectors/sources/fred",
+                      "pages/connectors/sources/freshdesk",
                       "pages/connectors/sources/github",
                       "pages/connectors/sources/gitlab",
                       "pages/connectors/sources/gong",
