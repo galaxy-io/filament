@@ -111,11 +111,13 @@ export const usePipelineCanvasEdgeConfig = (
 
   const handleCursorChange = (field: ResourceColumn["name"]) => setCursor(field, "", cursorStart);
 
+  // An expression clears the field to "", so an empty field falls back to the
+  // default cursor once the expression is cleared.
   const handleCursorExpressionChange = (expression: string) =>
-    setCursor(expression === "" ? (cursor ?? defaultCursor) : "", expression, cursorStart);
+    setCursor(expression === "" ? cursor || defaultCursor : "", expression, cursorStart);
 
   const handleCursorStartChange = (start: string) =>
-    setCursor(cursorExpression === "" ? (cursor ?? defaultCursor) : "", cursorExpression, start);
+    setCursor(cursorExpression === "" ? cursor || defaultCursor : "", cursorExpression, start);
 
   const readModeSelectOptions = getReadModeSelectOptions(readModeOptions, readMode);
   const writeModeSelectOptions = getWriteModeSelectOptions(compatibleWriteModes, writeMode);
