@@ -32,26 +32,32 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	if s.cursorExprs == nil {
 		s.cursorExprs = map[string]string{}
 	}
-	for resource, config := range cursors {
+	// Each planned resource takes its configuration from this call alone. A
+	// resource without a field or expression in cursors selects its cursor
+	// afresh rather than keep one an earlier call set.
+	for _, resource := range resources {
+		config := cursors[resource]
 		expr := strings.TrimSpace(config.Expression)
 		if config.Field != "" && expr != "" {
 			return nil, fmt.Errorf("incremental %q takes a cursor field or an expression, not both", resource)
 		}
-		if config.Field != "" {
-			s.cursorColumns[resource] = config.Field
-		}
-		s.cursorExprs[resource] = expr
 		if config.LookbackSeconds < 0 {
 			return nil, fmt.Errorf("incremental %q lookback must be non-negative", resource)
 		}
+		if config.Field != "" {
+			s.cursorColumns[resource] = config.Field
+		} else {
+			delete(s.cursorColumns, resource)
+		}
+		s.cursorExprs[resource] = expr
 		s.cursorLookbacks[resource] = int(config.LookbackSeconds)
+		if config.LookbackSeconds == 0 {
+			s.cursorLookbacks[resource] = defaultIncrementalLookbackSeconds
+		}
 	}
 
 	plan := make(map[string]filament.Checkpoint, len(resources))
 	for _, table := range resources {
-		if _, configured := s.cursorLookbacks[table]; !configured {
-			s.cursorLookbacks[table] = defaultIncrementalLookbackSeconds
-		}
 		_, pks, err := s.tableMeta(ctx, table)
 		if err != nil {
 			return nil, fmt.Errorf("incremental %q primary key: %w", table, err)

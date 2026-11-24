@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
 )
 
@@ -81,5 +82,23 @@ func TestReusePlanResetsOnChangedStart(t *testing.T) {
 	}
 	if _, ok := reusePlan("users", prev, []string{exprPrefix + "id", "id"}, types, "100"); ok {
 		t.Fatal("changed cursor should reset the plan")
+	}
+}
+
+func TestConfigureCursorsTakesEachCallAlone(t *testing.T) {
+	s := &Source{
+		cursorColumns: map[string]string{"events": "updated_at"},
+		cursorExprs:   map[string]string{"events": "COALESCE(a, b)"},
+	}
+	if err := s.configureCursors([]string{"events"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.cursorColumns["events"] != "" || s.cursorExprs["events"] != "" {
+		t.Fatalf("an unconfigured resource kept %q / %q", s.cursorColumns["events"], s.cursorExprs["events"])
+	}
+	if err := s.configureCursors([]string{"events"}, map[string]filament.ResourceCursorConfig{
+		"events": {Field: "id", Expression: "id"},
+	}); err == nil {
+		t.Fatal("a field and an expression together were accepted")
 	}
 }

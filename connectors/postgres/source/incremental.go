@@ -30,21 +30,8 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	if s.cursorExprs == nil {
 		s.cursorExprs = map[string]string{}
 	}
-	for resource, config := range cursors {
-		expr := strings.TrimSpace(config.Expression)
-		if config.Field != "" && expr != "" {
-			return nil, fmt.Errorf("incremental %q takes a cursor field or an expression, not both", resource)
-		}
-		if config.Field != "" {
-			s.cursorColumns[resource] = config.Field
-		}
-		s.cursorExprs[resource] = expr
-		if config.LookbackSeconds < 0 {
-			return nil, fmt.Errorf("incremental %q lookback must be non-negative", resource)
-		}
-		if config.LookbackSeconds > 0 {
-			s.cursorLookbacks[resource] = int(config.LookbackSeconds)
-		}
+	if err := s.configureCursors(resources, cursors); err != nil {
+		return nil, err
 	}
 	plan := make(map[string]filament.Checkpoint, len(resources))
 	for _, table := range resources {
@@ -60,15 +47,14 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
-		lookback, configured := s.cursorLookbacks[table]
+		lookback := int(cursors[table].LookbackSeconds)
 		switch {
-		case !isTimestampType(cursor.typ) && configured && lookback > 0:
+		case !isTimestampType(cursor.typ) && lookback > 0:
 			return nil, fmt.Errorf("incremental %q lookback requires a timestamp cursor, got %q", table, cursor.typ)
-		case !isTimestampType(cursor.typ):
-			s.cursorLookbacks[table] = 0
-		case !configured:
-			s.cursorLookbacks[table] = defaultIncrementalLookbackSeconds
+		case isTimestampType(cursor.typ) && lookback == 0:
+			lookback = defaultIncrementalLookbackSeconds
 		}
+		s.cursorLookbacks[table] = lookback
 		start := ""
 		if raw := strings.TrimSpace(cursors[table].Start); raw != "" {
 			if start, err = s.normalizeStart(ctx, cursor, raw); err != nil {
@@ -101,6 +87,29 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		plan[table] = backfill.ToCheckpoint(table)
 	}
 	return plan, nil
+}
+
+// configureCursors applies this plan's cursor configuration to each planned
+// resource. A resource without a field or expression in cursors selects its
+// cursor afresh rather than keep one an earlier call set.
+func (s *Source) configureCursors(resources []string, cursors map[string]filament.ResourceCursorConfig) error {
+	for _, resource := range resources {
+		config := cursors[resource]
+		expr := strings.TrimSpace(config.Expression)
+		if config.Field != "" && expr != "" {
+			return fmt.Errorf("incremental %q takes a cursor field or an expression, not both", resource)
+		}
+		if config.LookbackSeconds < 0 {
+			return fmt.Errorf("incremental %q lookback must be non-negative", resource)
+		}
+		if config.Field != "" {
+			s.cursorColumns[resource] = config.Field
+		} else {
+			delete(s.cursorColumns, resource)
+		}
+		s.cursorExprs[resource] = expr
+	}
+	return nil
 }
 
 // reusePlan keeps the previous plan when it follows the same cursor and start
