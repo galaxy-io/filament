@@ -165,8 +165,8 @@ func TestCursorColumns(t *testing.T) {
 		tbl.schema.Fields = append(tbl.schema.Fields, rowmodel.Field{Name: c.name})
 	}
 	got := cursorColumns(tbl, "")
-	if r := recommendedNames(got); len(r) != 0 {
-		t.Fatalf("recommended %v with several eligible columns and no configured cursor", r)
+	if r := recommendedNames(got); !slices.Equal(r, []string{"ModifiedDate"}) {
+		t.Fatalf("recommended %v, want the conventional [ModifiedDate]", r)
 	}
 	for i, want := range []bool{true, true, true, true, false, false, false} {
 		if got[i].Eligible != want {
@@ -185,6 +185,17 @@ func TestCursorColumns(t *testing.T) {
 		t.Fatalf("recommended %v with explicit cursor, want [created]", r)
 	}
 
+	// Without a conventional name the rowversion is recommended, and without
+	// either, several eligible columns recommend none.
+	tbl.cols[2].name = "stamp"
+	if r := recommendedNames(cursorColumns(tbl, "")); !slices.Equal(r, []string{"rv"}) {
+		t.Fatalf("recommended %v, want [rv]", r)
+	}
+	tbl.cols, tbl.schema.Fields = tbl.cols[:3], tbl.schema.Fields[:3]
+	if r := recommendedNames(cursorColumns(tbl, "")); len(r) != 0 {
+		t.Fatalf("recommended %v without a conventional name, a rowversion or a single eligible column", r)
+	}
+
 	// A table with one eligible column recommends it.
 	solo := &table{cols: []column{{name: "rv", typeName: "timestamp"}, {name: "name", typeName: "nvarchar", maxLength: 20}}}
 	for _, c := range solo.cols {
@@ -198,7 +209,7 @@ func TestCursorColumns(t *testing.T) {
 		t.Fatalf("unconfigured cursor = %+v, %v", c, err)
 	}
 	if _, err := s.incrementalCursor(context.Background(), tbl); err == nil {
-		t.Fatal("a table with several eligible columns resolved a cursor without configuration")
+		t.Fatal("a table with several eligible columns and no recommendation resolved a cursor")
 	}
 }
 

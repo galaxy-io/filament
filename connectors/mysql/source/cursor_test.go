@@ -24,8 +24,8 @@ func TestCursorColumnsEligibility(t *testing.T) {
 		if c.Eligible != want[c.Name] {
 			t.Errorf("%s eligible = %v", c.Name, c.Eligible)
 		}
-		if c.Recommended {
-			t.Errorf("%s recommended with two eligible columns and no configured cursor", c.Name)
+		if c.Recommended != (c.Name == "updated_at") {
+			t.Errorf("%s recommended = %v; the conventional updated_at should be the only one", c.Name, c.Recommended)
 		}
 	}
 	if !cols[1].SupportsLookback || cols[0].SupportsLookback {
@@ -35,9 +35,17 @@ func TestCursorColumnsEligibility(t *testing.T) {
 		t.Error("nullable timestamp should warn")
 	}
 
-	cols = cursorColumnsFromSchema(schema, "UPDATED_AT")
-	if !cols[1].Recommended || cols[0].Recommended {
-		t.Errorf("configured cursor not the only recommendation: %+v", cols)
+	cols = cursorColumnsFromSchema(schema, "ID")
+	if !cols[0].Recommended || cols[1].Recommended {
+		t.Errorf("configured cursor not the only recommendation over a conventional name: %+v", cols)
+	}
+
+	// Without a conventional name, several eligible columns recommend none.
+	plain := rowmodel.Schema{Fields: []rowmodel.Field{{Name: "id", Native: "int"}, {Name: "touched", Native: "datetime"}}}
+	for _, c := range cursorColumnsFromSchema(plain, "") {
+		if c.Recommended {
+			t.Errorf("%s recommended without a conventional name or a single eligible column", c.Name)
+		}
 	}
 
 	single := rowmodel.Schema{Fields: []rowmodel.Field{{Name: "id", Native: "int"}, {Name: "name", Native: "text"}}}

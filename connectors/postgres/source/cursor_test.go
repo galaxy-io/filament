@@ -6,6 +6,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/rowmodel"
 )
 
 func TestCursorTypes(t *testing.T) {
@@ -100,5 +101,39 @@ func TestConfigureCursorsTakesEachCallAlone(t *testing.T) {
 		"events": {Field: "id", Expression: "id"},
 	}); err == nil {
 		t.Fatal("a field and an expression together were accepted")
+	}
+}
+
+func TestCursorColumnsRecommendation(t *testing.T) {
+	schema := rowmodel.Schema{
+		PrimaryKey: []string{"id"},
+		Fields: []rowmodel.Field{
+			{Name: "id", Native: "bigint"},
+			{Name: "created_at", Native: "timestamptz"},
+			{Name: "updated_at", Native: "timestamp with time zone"},
+		},
+	}
+	recommended := func(cols []filament.CursorColumn) []string {
+		var out []string
+		for _, c := range cols {
+			if c.Recommended {
+				out = append(out, c.Name)
+			}
+		}
+		return out
+	}
+	if r := recommended(cursorColumnsFromSchema(schema, "")); len(r) != 1 || r[0] != "updated_at" {
+		t.Fatalf("recommended %v, want the conventional [updated_at]", r)
+	}
+	if r := recommended(cursorColumnsFromSchema(schema, "id")); len(r) != 1 || r[0] != "id" {
+		t.Fatalf("recommended %v, want the configured [id]", r)
+	}
+	schema.Fields[2].Name = "touched_at"
+	if r := recommended(cursorColumnsFromSchema(schema, "")); len(r) != 0 {
+		t.Fatalf("recommended %v without a conventional name or a single eligible column", r)
+	}
+	schema.Fields = schema.Fields[:1]
+	if r := recommended(cursorColumnsFromSchema(schema, "")); len(r) != 1 || r[0] != "id" {
+		t.Fatalf("recommended %v, want the only eligible [id]", r)
 	}
 }

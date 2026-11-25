@@ -166,7 +166,7 @@ func incrementalKey(cursor keyColumn, pks []column) (cols, types []string) {
 }
 
 // incrementalCursor resolves the table's cursor: the configured expression
-// or column, or the table's only eligible column.
+// or column, or the recommended one.
 func (s *Source) incrementalCursor(ctx context.Context, t *table) (keyColumn, error) {
 	if expr := s.cursorExprs[t.name]; expr != "" {
 		decl, err := s.describeExpression(ctx, t, expr)
@@ -185,16 +185,11 @@ func (s *Source) incrementalCursor(ctx context.Context, t *table) (keyColumn, er
 			return keyColumn{}, fmt.Errorf("incremental %q cursor: %w", t.name, err)
 		}
 	} else {
-		var eligible []column
-		for _, col := range t.cols {
-			if cursorEligible(col) {
-				eligible = append(eligible, col)
-			}
-		}
-		if len(eligible) != 1 {
+		i := filament.RecommendCursorColumn(cursorColumns(t, ""))
+		if i < 0 {
 			return keyColumn{}, fmt.Errorf("incremental %q needs a cursor; configure the pipeline resource cursor", t.name)
 		}
-		c = eligible[0]
+		c = t.cols[i]
 	}
 	if !isCursorType(c.decl()) {
 		return keyColumn{}, fmt.Errorf("incremental %q cursor column %q must be a datetime, integer or rowversion column, got %q", t.name, c.name, c.decl())

@@ -102,9 +102,11 @@ column such as `location.STSrid` to the table.
 
 Incremental resources need a primary key without `sql_variant` columns and a
 non-null cursor column, which is a `datetime`, `datetime2`, `smalldatetime`,
-`datetimeoffset`, integer or `rowversion` column. Choose the cursor per
-pipeline resource. A table with exactly one eligible column uses it without a
-choice.
+`datetimeoffset`, integer or `rowversion` column. Filament suggests a datetime
+with a conventional name such as `updated_at` or `ModifiedDate`, then a
+`rowversion` column, then a table's only eligible column, and uses it when no
+cursor is set. Any eligible column can be chosen per pipeline resource
+instead.
 
 An integer cursor such as an identity column picks up only rows whose value
 grows. Use one on an append-only table, or when every update also raises the

@@ -128,6 +128,31 @@ type CursorColumn struct {
 	Warning          string
 }
 
+// RecommendCursorColumn marks the column an incremental read follows when no
+// cursor is configured and returns its index, or -1 when there is none. It is
+// the eligible column with the lowest positive Rank, or else a table's only
+// eligible column. Connectors rank the configured cursor 1 and conventional
+// names after it, so a configured cursor always wins.
+func RecommendCursorColumn(cols []CursorColumn) int {
+	best, eligible, only := -1, 0, -1
+	for i, c := range cols {
+		if !c.Eligible {
+			continue
+		}
+		eligible, only = eligible+1, i
+		if c.Rank > 0 && (best < 0 || c.Rank < cols[best].Rank) {
+			best = i
+		}
+	}
+	if best < 0 && eligible == 1 {
+		best = only
+	}
+	if best >= 0 {
+		cols[best].Recommended = true
+	}
+	return best
+}
+
 // ManagedIncrementalSource uses source-owned state rather than a row column.
 type ManagedIncrementalSource interface {
 	ManagedIncremental(resource string) bool

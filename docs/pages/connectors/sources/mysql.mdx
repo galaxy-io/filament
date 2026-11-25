@@ -51,8 +51,10 @@ not resumable, so a resume re-reads the whole table.
 ## Incremental reads
 
 Incremental resources require a primary key and a non-null cursor column of a
-`DATETIME`, `TIMESTAMP` or integer type. Choose the cursor per pipeline
-resource. A table with exactly one eligible column uses it without a choice.
+`DATETIME`, `TIMESTAMP` or integer type. Filament suggests a timestamp with a
+conventional name such as `updated_at` or `modified_at`, or a table's only
+eligible column, and uses it when no cursor is set. Any eligible column can be
+chosen per pipeline resource instead.
 A timestamp cursor must advance on every insert and update the pipeline needs
 to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
 rows whose value grows, so use one on an append-only table or when every

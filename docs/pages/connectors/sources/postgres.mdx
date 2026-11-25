@@ -84,12 +84,14 @@ The probe itself does not fail the run.
 ## Incremental
 
 Incremental mode requires a primary key and a `NOT NULL` cursor column of a
-`timestamp`, `timestamptz`, `smallint`, `integer` or `bigint` type. Choose the
-cursor per pipeline resource. A table with exactly one eligible column uses it
-without a choice. The application must advance a timestamp cursor on every
-insert and update. An integer cursor such as a `bigserial` key picks up only
-rows whose value grows, so use one on an append-only table or when every
-update also raises the value.
+`timestamp`, `timestamptz`, `smallint`, `integer` or `bigint` type. Filament
+suggests a timestamp with a conventional name (`updated_at`, `modified_at`,
+`last_modified_at`, `last_updated_at`, `updated`, `modified`), or a table's only
+eligible column, and uses it when no cursor is set. Any eligible column can be
+chosen per pipeline resource instead. The application must advance a
+timestamp cursor on every insert and update. An integer cursor such as a
+`bigserial` key picks up only rows whose value grows, so use one on an
+append-only table or when every update also raises the value.
 
 The watermark is compound, `(cursor, pk...)`, so rows sharing a timestamp are
 never skipped. Each cycle opens a repeatable-read transaction, captures the

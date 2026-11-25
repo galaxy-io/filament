@@ -8,9 +8,18 @@ import (
 	"github.com/galaxy-io/filament"
 )
 
+// cursorNamePriority lists conventional names for a datetime that advances on
+// every change, most preferred first. A datetime with one of them is
+// recommended as the cursor.
+var cursorNamePriority = []string{
+	"updated_at", "modified_at", "last_modified_at", "last_updated_at", "updated", "modified",
+	"modifieddate", "lastmodified", "updatedon", "modifiedon",
+}
+
 // CursorColumns reports every column of a table. NOT NULL datetime, integer
-// and rowversion columns are eligible. Only the configured cursor, or the
-// single eligible column of a table that has one, is recommended.
+// and rowversion columns are eligible. The configured cursor is recommended,
+// else a conventionally named datetime, else a rowversion column, else the
+// table's only eligible column.
 func (s *Source) CursorColumns(ctx context.Context, name string) ([]filament.CursorColumn, error) {
 	t, err := s.tableMeta(ctx, name)
 	if err != nil {
@@ -56,47 +65,57 @@ func cursorColumns(t *table, explicit string) []filament.CursorColumn {
 	} else {
 		explicit = ""
 	}
+	// Rank 1 is the configured cursor, conventional names follow from 2, and
+	// a rowversion ranks after all of them.
+	rowversionRank := len(cursorNamePriority) + 2
 
 	out := make([]filament.CursorColumn, len(t.cols))
-	eligibleCount, recommended := 0, -1
 	for i, c := range t.cols {
 		decl := c.decl()
 		eligible := cursorEligible(c)
+		timed := isTimeCursor(decl)
+		rank := 0
+		switch {
+		case timed:
+			rank = conventionalRank(c.name)
+		case isRowversion(decl):
+			rank = rowversionRank
+		}
+		if c.name == explicit {
+			rank = 1
+		}
 		warning := ""
 		switch {
 		case isCursorType(decl) && c.nullable:
 			warning = "Durable cursor columns must be NOT NULL"
 		case eligible && isIntType(decl):
 			warning = "Picks up new rows only. Use only if every insert and update gets a larger value"
-		case eligible && isTimeCursor(decl):
+		case eligible && timed && conventionalRank(c.name) == 0:
 			warning = "Use only if this timestamp advances on every insert and update"
-		}
-		if eligible {
-			eligibleCount++
-			if c.name == explicit {
-				recommended = i
-			}
 		}
 		out[i] = filament.CursorColumn{
 			SchemaField:      t.schema.Fields[i],
 			PrimaryKey:       pk[c.name],
 			Eligible:         eligible,
+			Rank:             rank,
 			Configurable:     true,
-			SupportsLookback: eligible && isTimeCursor(decl),
+			SupportsLookback: eligible && timed,
 			Warning:          warning,
 		}
 	}
-	if recommended < 0 && explicit == "" && eligibleCount == 1 {
-		for i := range out {
-			if out[i].Eligible {
-				recommended = i
-			}
+	filament.RecommendCursorColumn(out)
+	return out
+}
+
+// conventionalRank ranks a conventional cursor name from 2, after the
+// configured cursor, and returns 0 for any other name.
+func conventionalRank(name string) int {
+	for i, candidate := range cursorNamePriority {
+		if strings.EqualFold(name, candidate) {
+			return i + 2
 		}
 	}
-	if recommended >= 0 {
-		out[recommended].Recommended, out[recommended].Rank = true, 1
-	}
-	return out
+	return 0
 }
 
 func cursorEligible(c column) bool { return isCursorType(c.decl()) && !c.nullable }

@@ -131,7 +131,7 @@ func reusePlan(table string, prev filament.Checkpoint, cols, types []string, sta
 }
 
 // incrementalCursor resolves the table's cursor: the configured expression or
-// column, or the table's only eligible column.
+// column, or the recommended one.
 func (s *Source) incrementalCursor(ctx context.Context, table, qualified string) (pkColumn, error) {
 	if expr := s.cursorExprs[table]; expr != "" {
 		typ, err := s.describeExpression(ctx, qualified, expr)
@@ -149,16 +149,12 @@ func (s *Source) incrementalCursor(ctx context.Context, table, qualified string)
 	}
 	name := s.cursorColumns[table]
 	if name == "" {
-		var eligible []string
-		for _, field := range schema.Fields {
-			if isCursorType(field.Native) && !field.Nullable {
-				eligible = append(eligible, field.Name)
-			}
-		}
-		if len(eligible) != 1 {
+		cols := cursorColumnsFromSchema(schema, "")
+		i := filament.RecommendCursorColumn(cols)
+		if i < 0 {
 			return pkColumn{}, fmt.Errorf("incremental %q needs a cursor; configure the pipeline resource cursor", table)
 		}
-		name = eligible[0]
+		name = cols[i].Name
 	}
 	for _, field := range schema.Fields {
 		if !strings.EqualFold(field.Name, name) {
