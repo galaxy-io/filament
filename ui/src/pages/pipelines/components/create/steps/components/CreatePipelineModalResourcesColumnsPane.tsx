@@ -1,6 +1,6 @@
 import { type FC, useState } from "react";
 
-import { ColumnsIcon, FlowArrowIcon, FunctionIcon, SquaresFourIcon } from "@phosphor-icons/react";
+import { ColumnsIcon, CursorTextIcon, FlowArrowIcon, SquaresFourIcon } from "@phosphor-icons/react";
 
 import SearchInput from "@galaxy-io/dls/inputs/SearchInput";
 import Box from "@galaxy-io/dls/layout/Box";
@@ -82,7 +82,7 @@ const CreatePipelineModalResourcesColumnsPane: FC<CreatePipelineModalResourcesCo
             <Flex direction={FlexDirection.COLUMN} gap={8} padding={12}>
               {hasCustomCursor && (
                 <CreatePipelineModalResourcesPaneSection
-                  icon={FunctionIcon}
+                  icon={CursorTextIcon}
                   header="Custom cursor"
                   trailing={null}
                 >
