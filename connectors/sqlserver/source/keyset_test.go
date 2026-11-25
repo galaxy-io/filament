@@ -234,6 +234,7 @@ func TestCheckExpression(t *testing.T) {
 		"GREATEST([Updated], [Created])",
 		"CASE WHEN status = 'x;y' THEN updated_at ELSE created_at END",
 		"COALESCE(t.[select], CAST('getdate()' AS datetime2), DATEADD(day, 1, t.created_at))",
+		"COALESCE([Updated At], t.[Created At], [@@dbts])",
 	} {
 		if err := checkExpression(expr); err != nil {
 			t.Errorf("checkExpression(%q) = %v", expr, err)
@@ -251,6 +252,14 @@ func TestCheckExpression(t *testing.T) {
 		"COALESCE(updated_at, GETDATE())",
 		"SYSUTCDATETIME()",
 		"CURRENT_TIMESTAMP",
+		"[dbo].[read_other_table]()",
+		"dbo.[read_other_table](id)",
+		`"dbo"."read_other_table"()`,
+		"[read_other_table]()",
+		"CONVERT(bigint, @@DBTS)",
+		"CONVERT(bigint, MIN_ACTIVE_ROWVERSION())",
+		"@x",
+		"dbo.fn\f(updated_at)",
 	} {
 		if err := checkExpression(expr); err == nil {
 			t.Errorf("checkExpression(%q) accepted", expr)

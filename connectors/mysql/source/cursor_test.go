@@ -82,6 +82,7 @@ func TestCheckExpression(t *testing.T) {
 		"CURRENT_TIMESTAMP",
 		"UNIX_TIMESTAMP( )",
 		"RAND()",
+		"COALESCE(updated_at, NOW\f())",
 		strings.Repeat("a", maxExpressionLen+1),
 	} {
 		if err := checkExpression(expr); err == nil {

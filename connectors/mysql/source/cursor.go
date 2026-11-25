@@ -161,6 +161,11 @@ func checkExpression(expr string) error {
 	if len(expr) > maxExpressionLen {
 		return fmt.Errorf("cursor expression is longer than %d characters", maxExpressionLen)
 	}
+	// MySQL separates tokens with whitespace exprWords does not know, such
+	// as form feed, which would hide a call. An expression needs none of it.
+	if err := checkControlChars(expr); err != nil {
+		return err
+	}
 	depth := 0
 	var quote byte // the open quote character, 0 outside one
 	for i := 0; i < len(expr); i++ {
@@ -204,6 +209,12 @@ func checkExpression(expr string) error {
 	if depth != 0 {
 		return errors.New("cursor expression has an unclosed parenthesis")
 	}
+	return checkExpressionScope(expr)
+}
+
+// checkExpressionScope keeps an expression to the table's own columns and to
+// values that hold from one statement to the next.
+func checkExpressionScope(expr string) error {
 	for _, w := range exprWords(expr) {
 		switch {
 		case w.text == "select" || w.text == "table":
@@ -367,4 +378,15 @@ func (s *Source) normalizeStart(ctx context.Context, cursor pkColumn, start stri
 		return "", fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)
 	}
 	return out.String, nil
+}
+
+// checkControlChars rejects control characters other than tab, newline and
+// carriage return.
+func checkControlChars(expr string) error {
+	for i := 0; i < len(expr); i++ {
+		if c := expr[i]; c < 0x20 && c != '\t' && c != '\n' && c != '\r' || c == 0x7f {
+			return errors.New("cursor expression must not contain control characters")
+		}
+	}
+	return nil
 }

@@ -111,13 +111,26 @@ func checkExpression(expr string) error {
 // the next is refused too: a read compares the expression against a high
 // watermark taken in an earlier statement, so a moved value would drop rows.
 func checkExpressionScope(expr string) error {
+	// T-SQL separates tokens with whitespace exprWords does not know, such
+	// as form feed, which would hide a call. An expression needs none of it.
+	for i := 0; i < len(expr); i++ {
+		if c := expr[i]; c < 0x20 && c != '\t' && c != '\n' && c != '\r' || c == 0x7f {
+			return errors.New("cursor expression must not contain control characters")
+		}
+	}
 	for _, w := range exprWords(expr) {
 		switch {
-		case w.text == "select" || strings.HasPrefix(w.text, "open") && w.call:
+		case !w.quoted && (w.text == "select" || strings.HasPrefix(w.text, "open") && w.call):
 			return errors.New("cursor expression must not contain a subquery or rowset function; use the table's own columns")
-		case w.call && w.qualified:
-			return errors.New("cursor expression must not call a schema-qualified function; use built-in functions over the table's own columns")
-		case slices.Contains(movingFunctions, w.text):
+		case w.call && (w.qualified || w.quoted):
+			// A built-in is called by its bare name, so a qualified or
+			// delimited call names a user-defined function.
+			return errors.New("cursor expression must not call a schema-qualified or delimited function; use built-in functions over the table's own columns")
+		case !w.quoted && strings.HasPrefix(w.text, "@"):
+			// @@DBTS and the other @@ functions report server state that
+			// moves between statements, and a variable has no value here.
+			return fmt.Errorf("cursor expression must not use %s", strings.ToUpper(w.text))
+		case !w.quoted && slices.Contains(movingFunctions, w.text):
 			return fmt.Errorf("cursor expression must not use %s: its value changes while a run reads, which would skip rows", strings.ToUpper(w.text))
 		}
 	}
@@ -128,19 +141,19 @@ func checkExpressionScope(expr string) error {
 var movingFunctions = []string{
 	"getdate", "getutcdate", "sysdatetime", "sysutcdatetime", "sysdatetimeoffset",
 	"current_timestamp", "newid", "newsequentialid", "rand", "crypt_gen_random",
+	"min_active_rowversion",
 }
 
-// exprWord is a bare word of an expression outside quotes, lowercased. call
-// reports a '(' after it, and qualified a '.' before it, so the word is the
-// last part of a multi-part name.
+// exprWord is a name of an expression outside string literals: a bare word
+// lowercased, or a bracketed or double-quoted name as written, with quoted
+// set. call reports a '(' after it, and qualified a '.' before it, so the
+// name is a later part of a multi-part name.
 type exprWord struct {
-	text            string
-	call, qualified bool
+	text                    string
+	quoted, call, qualified bool
 }
 
-// exprWords lists the bare words of an expression checkExpression accepted.
-// A bracketed or double-quoted name is not a word but still marks the word
-// after it, across a '.', as qualified.
+// exprWords lists the names of an expression checkExpression accepted.
 func exprWords(expr string) []exprWord {
 	var words []exprWord
 	isStart := func(c byte) bool {
@@ -151,33 +164,42 @@ func exprWords(expr string) []exprWord {
 	afterDot := false // the last token was a '.'
 	for i := 0; i < len(expr); {
 		c := expr[i]
+		var w exprWord
 		switch {
 		case isSpace(c):
 			i++
+			continue
 		case c == '\'':
 			i, afterDot = skipQuoted(expr, i, '\''), false
-		case c == '"':
-			i, afterDot = skipQuoted(expr, i, '"'), false
-		case c == '[':
-			i, afterDot = skipQuoted(expr, i, ']'), false
+			continue
 		case c == '.':
 			i, afterDot = i+1, true
+			continue
+		case c == '"' || c == '[':
+			end := byte('"')
+			if c == '[' {
+				end = ']'
+			}
+			j := skipQuoted(expr, i, end)
+			w = exprWord{text: expr[i+1 : max(j-1, i+1)], quoted: true}
+			i = j
 		case isStart(c) && (i == 0 || !isPart(expr[i-1])):
 			j := i
 			for j < len(expr) && isPart(expr[j]) {
 				j++
 			}
-			w := exprWord{text: strings.ToLower(expr[i:j]), qualified: afterDot}
-			k := j
-			for k < len(expr) && isSpace(expr[k]) {
-				k++
-			}
-			w.call = k < len(expr) && expr[k] == '('
-			words = append(words, w)
-			i, afterDot = j, false
+			w, i = exprWord{text: strings.ToLower(expr[i:j])}, j
 		default:
 			i, afterDot = i+1, false
+			continue
 		}
+		w.qualified, afterDot = afterDot, false
+		k := i
+		for k < len(expr) && isSpace(expr[k]) {
+			k++
+		}
+		w.call = k < len(expr) && expr[k] == '('
+		words = append(words, w)
 	}
 	return words
 }

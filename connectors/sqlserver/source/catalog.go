@@ -93,6 +93,12 @@ ORDER BY c.column_id`
 			break
 		}
 	}
+	for _, c := range t.pks {
+		if truncatedKeyType(c.typeName, c.scale) {
+			return nil, fmt.Errorf("%s primary key column %q is %s(7); rows carry times in microseconds, so keys that differ only in the 100ns digit would merge in the destination. "+
+				"Alter the column to %s(6) or lower to read the table", qualified, c.name, c.typeName, c.typeName)
+		}
+	}
 
 	t.schema = rowmodel.Schema{Resource: name, PrimaryKey: columnNames(t.pks), Engine: engine}
 	parts := make([]string, len(t.cols))
@@ -134,6 +140,7 @@ func (s *Source) Discover(ctx context.Context, _ filament.DiscoverOpts) (filamen
 	// 110.
 	const q = `
 SELECT t.name, c.name, COALESCE(c.is_computed, 0),
+	CASE WHEN TYPE_NAME(c.system_type_id) IN ('time', 'datetime2', 'datetimeoffset') AND c.scale > 6 THEN 1 ELSE 0 END,
 	COALESCE((
 		SELECT SUM(p.rows) FROM sys.partitions p
 		WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)
@@ -151,13 +158,13 @@ ORDER BY t.name, ic.key_ordinal`
 	}
 	defer func() { _ = rows.Close() }()
 	var resources []filament.Resource
-	computedKey := map[string]bool{}
+	computedKey, truncatedKey := map[string]bool{}, map[string]bool{}
 	for rows.Next() {
 		var name string
 		var key sql.NullString
-		var computed bool
+		var computed, truncated bool
 		var estimated int64
-		if err := rows.Scan(&name, &key, &computed, &estimated); err != nil {
+		if err := rows.Scan(&name, &key, &computed, &truncated, &estimated); err != nil {
 			return filament.DiscoverResult{}, fmt.Errorf("sqlserver source: scan table: %w", err)
 		}
 		if n := len(resources); n == 0 || resources[n-1].Name != name {
@@ -167,10 +174,17 @@ ORDER BY t.name, ic.key_ordinal`
 			r := &resources[len(resources)-1]
 			r.PrimaryKey = append(r.PrimaryKey, key.String)
 			computedKey[name] = computedKey[name] || computed
+			truncatedKey[name] = truncatedKey[name] || truncated
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return filament.DiscoverResult{}, fmt.Errorf("sqlserver source: discover rows: %w", err)
+	}
+	// A key with a scale-7 time cannot be read in any mode (see tableMeta).
+	for i := range resources {
+		if truncatedKey[resources[i].Name] {
+			resources[i].Selectable = false
+		}
 	}
 	if s.cdc {
 		// CDC reads a change by its table's key, so a keyless table cannot
@@ -178,7 +192,7 @@ ORDER BY t.name, ic.key_ordinal`
 		// for computed columns, so a key with one cannot be read either
 		// (tableMeta rejects it).
 		for i := range resources {
-			resources[i].Selectable = len(resources[i].PrimaryKey) > 0 && !computedKey[resources[i].Name]
+			resources[i].Selectable = resources[i].Selectable && len(resources[i].PrimaryKey) > 0 && !computedKey[resources[i].Name]
 		}
 	}
 	return filament.DiscoverResult{Resources: resources}, nil
@@ -191,6 +205,17 @@ func (s *Source) tableRows(ctx context.Context, qualified string) (int64, error)
 	var n int64
 	err := s.db.QueryRowContext(ctx, q, qualified).Scan(&n)
 	return n, err
+}
+
+// truncatedKeyType reports a temporal type whose 100ns digit the row model
+// drops: time, datetime2 and datetimeoffset at scale 7, the default scale. A
+// key of one would merge rows that differ only in that digit.
+func truncatedKeyType(typeName string, scale int) bool {
+	switch typeName {
+	case "time", "datetime2", "datetimeoffset":
+		return scale > 6
+	}
+	return false
 }
 
 // quoteIdent renders s as a bracket-quoted identifier.

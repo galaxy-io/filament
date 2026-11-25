@@ -187,6 +187,11 @@ func checkExpression(expr string) error {
 	if strings.ContainsRune(expr, '\\') {
 		return errors.New("cursor expression must not contain '\\'")
 	}
+	// PostgreSQL separates tokens with form feed and vertical tab too, which
+	// would hide a call from exprWords. An expression needs neither.
+	if err := checkControlChars(expr); err != nil {
+		return err
+	}
 	depth := 0
 	var quote byte // the open quote character, 0 outside one
 	for i := 0; i < len(expr); i++ {
@@ -215,6 +220,12 @@ func checkExpression(expr string) error {
 			return errors.New("cursor expression must not contain ';'")
 		case '$':
 			return errors.New("cursor expression must not contain '$'")
+		case '&':
+			// U&"name" UESCAPE '!' spells an identifier exprWords cannot
+			// follow to a call, and U&'...' needs no place in a cursor.
+			if i > 0 && (expr[i-1] == 'u' || expr[i-1] == 'U') && (i == 1 || !isIdentPart(expr[i-2])) {
+				return errors.New("cursor expression must not contain Unicode escapes (U&)")
+			}
 		case '-', '/':
 			if i+1 < len(expr) && (expr[i:i+2] == "--" || expr[i:i+2] == "/*") {
 				return errors.New("cursor expression must not contain a comment")
@@ -227,27 +238,68 @@ func checkExpression(expr string) error {
 	if depth != 0 {
 		return errors.New("cursor expression has an unclosed parenthesis")
 	}
-	// An expression reads the table's own columns. SELECT and TABLE start a
-	// subquery, and built-in functions such as table_to_xml or query_to_xml
-	// read other tables without one, either under the source's login. So a
-	// call must name an allowed function, unquoted and unqualified.
+	return checkExpressionScope(expr)
+}
+
+// checkExpressionScope keeps an expression to the table's own columns and a
+// row's own value. SELECT and TABLE start a subquery, and built-in functions
+// such as table_to_xml or query_to_xml read other tables without one, either
+// under the source's login. So a call must name an allowed function,
+// unquoted and unqualified.
+func checkExpressionScope(expr string) error {
 	for _, w := range exprWords(expr) {
 		switch {
 		case !w.quoted && (w.text == "select" || w.text == "table"):
 			return errors.New("cursor expression must not contain a subquery; use the table's own columns")
+		case !w.quoted && w.text == "uescape":
+			return errors.New("cursor expression must not contain Unicode escapes (UESCAPE)")
+		case !w.quoted && slices.Contains(runClockWords, w.text):
+			return fmt.Errorf("cursor expression must not use %s: its value depends on when a run reads, so unchanged rows would move", strings.ToUpper(w.text))
 		case w.call && (w.quoted || w.qualified || !slices.Contains(allowedCalls, w.text)):
 			return fmt.Errorf("cursor expression must not call %s; use date, time, conditional and arithmetic functions over the table's own columns", w.text)
+		}
+	}
+	for _, literal := range exprLiterals(expr) {
+		if word := relativeStartWord(literal); word != "" {
+			return fmt.Errorf("cursor expression must not use the literal %q: it resolves to the time a run reads, so unchanged rows would move", word)
 		}
 	}
 	return nil
 }
 
+// runClockWords read the clock without parentheses. Like now(), each gives
+// a run's own time, so a row's cursor would change from one run to the next.
+var runClockWords = []string{"current_timestamp", "current_date", "current_time", "localtimestamp", "localtime"}
+
+// isIdentPart reports a byte that continues a bare identifier.
+func isIdentPart(c byte) bool {
+	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+}
+
+// exprLiterals lists the contents of an expression's string literals.
+func exprLiterals(expr string) []string {
+	var out []string
+	for i := 0; i < len(expr); {
+		switch expr[i] {
+		case '"':
+			i = skipQuoted(expr, i, '"')
+		case '\'':
+			end := skipQuoted(expr, i, '\'')
+			out = append(out, strings.ReplaceAll(expr[i+1:max(end-1, i+1)], "''", "'"))
+			i = end
+		default:
+			i++
+		}
+	}
+	return out
+}
+
 // allowedCalls are the words a cursor expression may follow with '(': the
 // keywords that can precede a parenthesis, type names in a cast, and
-// built-in functions that compute a value from their arguments alone. Each
-// holds its value for the transaction a read runs in, which compares the
-// expression against a high watermark taken in an earlier statement, so
-// clock_timestamp(), statement_timestamp() and random() stay out.
+// built-in functions that compute a value from their arguments alone. A
+// row's cursor must stay the same from one run to the next, so functions
+// that read the clock, now() included, stay out, as do random() and
+// age(), whose one-argument form reads the current date.
 var allowedCalls = []string{
 	// keywords
 	"and", "or", "not", "in", "is", "between", "like", "ilike", "similar",
@@ -264,9 +316,8 @@ var allowedCalls = []string{
 	"cast", "to_timestamp", "to_date", "to_char", "to_number",
 	// date and time
 	"extract", "date_part", "date_trunc", "date_bin", "make_date", "make_time",
-	"make_timestamp", "make_timestamptz", "make_interval", "timezone", "age",
+	"make_timestamp", "make_timestamptz", "make_interval", "timezone",
 	"isfinite", "justify_days", "justify_hours", "justify_interval",
-	"now", "transaction_timestamp", "current_timestamp", "localtimestamp",
 	// arithmetic and text
 	"abs", "ceil", "ceiling", "floor", "round", "trunc", "mod", "sign", "div",
 	"length", "lower", "upper", "trim", "btrim",
@@ -406,4 +457,15 @@ func relativeStartWord(start string) string {
 		}
 	}
 	return ""
+}
+
+// checkControlChars rejects control characters other than tab, newline and
+// carriage return.
+func checkControlChars(expr string) error {
+	for i := 0; i < len(expr); i++ {
+		if c := expr[i]; c < 0x20 && c != '\t' && c != '\n' && c != '\r' || c == 0x7f {
+			return errors.New("cursor expression must not contain control characters")
+		}
+	}
+	return nil
 }

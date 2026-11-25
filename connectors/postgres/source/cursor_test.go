@@ -30,7 +30,9 @@ func TestCheckExpression(t *testing.T) {
 		"(id)",
 		`COALESCE("select", 'select 1')`,
 		"updated_at AT TIME ZONE 'UTC'",
-		"CAST(date_trunc('second', LEAST(updated_at, now())) AS timestamp(3))",
+		"CAST(date_trunc('second', LEAST(updated_at, created_at)) AS timestamp(3))",
+		"updated_at AT TIME ZONE 'America/Los_Angeles'",
+		`"U&x" + 1`,
 		"EXTRACT(EPOCH FROM (updated_at))::bigint",
 		"t.updated_at + make_interval(secs => 1)",
 	} {
@@ -61,6 +63,17 @@ func TestCheckExpression(t *testing.T) {
 		"statement_timestamp()",
 		"random()::int",
 		"my_fn(updated_at)",
+		"length(query_to_xml\f('SELECT * FROM private_table',true,false,'')::text)",
+		"length(query_to_xml\v('SELECT 1',true,false,'')::text)",
+		`length(U&"query_to_xml" UESCAPE '!'('SELECT * FROM private_table',true,false,'')::text)`,
+		`u&"x"`,
+		"GREATEST(updated_at, now())",
+		"LEAST(updated_at, transaction_timestamp())",
+		"GREATEST(updated_at, CURRENT_TIMESTAMP)",
+		"COALESCE(updated_at, localtimestamp)",
+		"GREATEST(updated_at, 'now'::timestamptz)",
+		"COALESCE(updated_at, 'Today'::date)",
+		"extract(epoch from age(updated_at))::bigint",
 		strings.Repeat("a", maxExpressionLen+1),
 	} {
 		if err := checkExpression(expr); err == nil {

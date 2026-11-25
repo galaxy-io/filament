@@ -203,6 +203,24 @@ func TestSQLServerSource(t *testing.T) {
 		}
 	})
 
+	t.Run("a scale-7 time key is refused", func(t *testing.T) {
+		exec(t, `CREATE TABLE dbo.fine_key (at datetime2 NOT NULL PRIMARY KEY)`,
+			`INSERT INTO dbo.fine_key VALUES ('2026-01-01T00:00:00.0000001'), ('2026-01-01T00:00:00.0000002')`)
+		src := configure(t, nil)
+		if _, err := src.PlanResume(ctx, []string{"fine_key"}, nil); err == nil || !strings.Contains(err.Error(), "100ns") {
+			t.Fatalf("plan of a datetime2(7) key = %v, want refused", err)
+		}
+		res, err := src.Discover(ctx, filament.DiscoverOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range res.Resources {
+			if r.Name == "fine_key" && r.Selectable {
+				t.Fatal("a datetime2(7) key table is selectable")
+			}
+		}
+	})
+
 	t.Run("a text key resumes under its own collation", func(t *testing.T) {
 		// The database default is Latin1, which cannot hold these letters.
 		exec(t, `CREATE TABLE dbo.cyrillic (k varchar(10) COLLATE Cyrillic_General_CI_AS NOT NULL PRIMARY KEY)`,

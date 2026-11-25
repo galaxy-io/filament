@@ -259,3 +259,23 @@ func TestDecimalDecodersRejectAWiderColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncatedKeyType(t *testing.T) {
+	for _, tc := range []struct {
+		typ   string
+		scale int
+		want  bool
+	}{
+		{"datetime2", 7, true},
+		{"time", 7, true},
+		{"datetimeoffset", 7, true},
+		{"datetime2", 6, false},
+		{"time", 3, false},
+		{"datetime", 3, false},
+		{"int", 0, false},
+	} {
+		if got := truncatedKeyType(tc.typ, tc.scale); got != tc.want {
+			t.Errorf("truncatedKeyType(%s, %d) = %v, want %v", tc.typ, tc.scale, got, tc.want)
+		}
+	}
+}

@@ -93,10 +93,10 @@ func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
 			t.Fatalf("expression %q should be rejected", expr)
 		}
 	}
-	// now() holds for the transaction a read runs in.
-	cursors[table] = filament.ResourceCursorConfig{Expression: "LEAST(COALESCE(updated_at, created_at), now())"}
-	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err != nil {
-		t.Fatalf("a transaction-stable expression was rejected: %v", err)
+	// now() gives each run its own time, so a row's cursor would move.
+	cursors[table] = filament.ResourceCursorConfig{Expression: "GREATEST(COALESCE(updated_at, created_at), now())"}
+	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
+		t.Fatal("an expression that reads the clock should be rejected")
 	}
 	cursors[table] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "now"}
 	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {

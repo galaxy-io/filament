@@ -91,9 +91,11 @@ that type cannot be compared reliably on resume.
 
 Times and timestamps carry microseconds, so the 100 ns digit of a `time(7)`,
 `datetime2(7)` or `datetimeoffset(7)` value is truncated. `datetime2` is scale
-7 unless declared otherwise. In a primary key, two rows whose key differs only
-in that digit reach the destination with the same key, and a merge or upsert
-keeps one of them. Non-Unicode text is decoded by its column's collation.
+7 unless declared otherwise. Two rows whose key differs only in that digit
+would reach the destination with the same key, so a table whose primary key
+includes one of these columns at scale 7 is not offered for selection and a
+run of it fails. Declare the column at scale 6 or lower to read it.
+Non-Unicode text is decoded by its column's collation.
 
 Well-known binary has no spatial reference ID. To keep it, add a computed
 column such as `location.STSrid` to the table.
@@ -153,10 +155,12 @@ COALESCE(updated_at, created_at)
 The source asks the server for the expression's type before the run and
 rejects text that is not a single expression. The expression reads only the
 table's own columns and built-in functions. A subquery, a rowset function such
-as `OPENROWSET` and a schema-qualified user-defined function are rejected.
-Functions whose value changes from one statement to the next, such as
-`GETDATE()`, `SYSDATETIME()`, `CURRENT_TIMESTAMP` or `NEWID()`, are rejected
-too, since a run compares the expression across several statements. Rows whose expression is `NULL`
+as `OPENROWSET`, and a call by a schema-qualified or delimited name such as
+`[dbo].[fn]()` are rejected. Functions whose value changes from one statement
+to the next, such as `GETDATE()`, `SYSDATETIME()`, `CURRENT_TIMESTAMP`,
+`NEWID()`, `MIN_ACTIVE_ROWVERSION()` or `@@DBTS`, are rejected too, since a
+run compares the expression across several statements. Variables and control
+characters are rejected. Rows whose expression is `NULL`
 are skipped. A filter on an expression cannot seek an index, so a large table
 needs an indexed computed column for reads to stay fast.
 
