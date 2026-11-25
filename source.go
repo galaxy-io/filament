@@ -94,11 +94,11 @@ type IncrementalPlanner interface {
 	PlanIncremental(ctx context.Context, resources []string, prev map[string]Checkpoint, cursors map[string]ResourceCursorConfig) (map[string]Checkpoint, error)
 }
 
-// CustomCursorSource is an IncrementalPlanner that accepts a cursor expression
-// and a start value in ResourceCursorConfig.
-type CustomCursorSource interface {
+// CursorStartSource is an IncrementalPlanner that accepts a start value in
+// ResourceCursorConfig.
+type CursorStartSource interface {
 	IncrementalPlanner
-	CustomCursors() bool
+	CursorStart() bool
 }
 
 // IncrementalResumePlanner restores source job state from the current run without
@@ -170,9 +170,7 @@ func ResolveCursorVersionPolicy(ctx context.Context, src Source, resource string
 		return VersionPolicy{}, nil
 	}
 	provider, ok := src.(CursorColumnProvider)
-	if !ok || config.Expression != "" {
-		// An expression's value is not a row field a sink can compare, so the
-		// sink keeps insertion order, which a read in cursor order matches.
+	if !ok {
 		return VersionPolicy{}, nil
 	}
 	columns, err := provider.CursorColumns(ctx, resource)

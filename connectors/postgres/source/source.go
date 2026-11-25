@@ -83,7 +83,6 @@ type Source struct {
 	readMode          string // "", "keyset" (key-ordered), "bitmap" (unordered sub-ranges), "auto" (probe)
 	cursorColumns     map[string]string
 	cursorLookbacks   map[string]int
-	cursorExprs       map[string]string
 	publication       string
 	slotName          string
 	managePublication bool
@@ -110,7 +109,7 @@ var (
 	_ filament.ResumePlanner            = (*Source)(nil)
 	_ filament.IncrementalPlanner       = (*Source)(nil)
 	_ filament.CursorColumnProvider     = (*Source)(nil)
-	_ filament.CustomCursorSource       = (*Source)(nil)
+	_ filament.CursorStartSource        = (*Source)(nil)
 	_ filament.ChangeSource             = (*Source)(nil)
 	_ filament.ChangeAcknowledger       = (*Source)(nil)
 	_ filament.ReplicationStreamPlanner = (*Source)(nil)

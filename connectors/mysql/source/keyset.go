@@ -343,7 +343,7 @@ func tupleCmp(pks []pkColumn, op string, vals []string) (string, []any) {
 	var args []any
 	var expand func(i int) string
 	expand = func(i int) string {
-		col := pks[i].ref()
+		col := "t." + quoteIdent(pks[i].name)
 		ph := castExpr(pks[i].typ)
 		if i == len(pks)-1 {
 			args = append(args, pks[i].bindValue(vals[i]))
@@ -395,7 +395,7 @@ func castExpr(dataType string) string {
 func keysetOrder(pks []pkColumn) string {
 	parts := make([]string, len(pks))
 	for i, pk := range pks {
-		parts[i] = pk.ref()
+		parts[i] = "t." + quoteIdent(pk.name)
 	}
 	return strings.Join(parts, ", ")
 }

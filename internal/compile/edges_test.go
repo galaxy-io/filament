@@ -207,19 +207,19 @@ func TestSubsetGroupsKeepTheNamedResources(t *testing.T) {
 	}
 }
 
-func TestGroupEdgesTrimsCursorExpression(t *testing.T) {
+func TestGroupEdgesTrimsCursorStart(t *testing.T) {
 	nodes := map[string]*ingestionv1.PipelineNode{"src": {Id: "src"}, "snk": {Id: "snk"}}
 	groups, err := groupEdges([]*ingestionv1.PipelineEdge{{
 		FromNode: "src", ToNode: "snk", Resource: "orders",
 		Cursors: []*ingestionv1.ResourceCursorConfig{
-			{Resource: "orders", Field: "id", Expression: " ", Start: " 10 "},
+			{Resource: "orders", Field: "id", Start: " 10 "},
 		},
 	}}, nodes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := groups[0].cursorConfigs()["orders"]
-	if got.Field != "id" || got.Expression != "" || got.Start != "10" {
-		t.Fatalf("cursor config = %+v, want field id with a blank expression dropped", got)
+	if got.Field != "id" || got.Start != "10" {
+		t.Fatalf("cursor config = %+v, want field id with the start trimmed", got)
 	}
 }

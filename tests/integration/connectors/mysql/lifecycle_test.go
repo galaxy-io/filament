@@ -176,10 +176,10 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("incremental expression cursor with start", func(t *testing.T) {
+	t.Run("incremental cursor with start", func(t *testing.T) {
 		if _, err := db.DB.ExecContext(ctx, `
-			CREATE TABLE expr_cursor_rows (id bigint unsigned PRIMARY KEY, name varchar(80) NOT NULL, created_at datetime(6) NOT NULL, updated_at datetime(6) NULL);
-			INSERT INTO expr_cursor_rows (id, name, created_at)
+			CREATE TABLE start_cursor_rows (id bigint unsigned PRIMARY KEY, name varchar(80) NOT NULL, changed_at datetime(6) NOT NULL);
+			INSERT INTO start_cursor_rows (id, name, changed_at)
 			SELECT n, CONCAT('row-', n), TIMESTAMP('2026-08-01 00:00:00') + INTERVAL n SECOND
 			FROM JSON_TABLE('[0,0,0,0,0,0,0,0,0,0]', '$[*]' COLUMNS(n FOR ORDINALITY)) AS seq;
 		`); err != nil {
@@ -191,9 +191,9 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 		defer func() { _ = src.Teardown(ctx) }()
 
-		const table = "expr_cursor_rows"
+		const table = "start_cursor_rows"
 		cursors := map[string]filament.ResourceCursorConfig{
-			table: {Expression: "COALESCE(updated_at, created_at)", Start: "2026-08-01 00:00:05"},
+			table: {Field: "changed_at", Start: "2026-08-01 00:00:05"},
 		}
 		run := func(prev filament.Checkpoint) (filament.Checkpoint, []string) {
 			t.Helper()
@@ -220,8 +220,8 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 			t.Fatalf("first run ids = %v, want %v", ids, want)
 		}
 		if _, err := db.DB.ExecContext(ctx, `
-			UPDATE expr_cursor_rows SET updated_at = '2026-08-02 00:00:00' WHERE id = 2;
-			INSERT INTO expr_cursor_rows (id, name, created_at) VALUES (11, 'new', '2026-08-02 00:00:01');
+			UPDATE start_cursor_rows SET changed_at = '2026-08-02 00:00:00' WHERE id = 2;
+			INSERT INTO start_cursor_rows (id, name, changed_at) VALUES (11, 'new', '2026-08-02 00:00:01');
 		`); err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +230,7 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 			t.Fatalf("second run ids = %v, want %v", ids, want)
 		}
 
-		cursors[table] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "2026-08-01 00:00:09"}
+		cursors[table] = filament.ResourceCursorConfig{Field: "changed_at", Start: "2026-08-01 00:00:09"}
 		if _, ids = run(cp); !slices.Equal(ids, []string{"10", "2", "11"}) {
 			t.Fatalf("restarted ids = %v, want [10 2 11]", ids)
 		}
@@ -241,11 +241,9 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 			t.Fatalf("integer cursor ids = %v, want [10 11]", ids)
 		}
 
-		for _, expr := range []string{"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)", "id) FROM expr_cursor_rows; SELECT (1"} {
-			cursors[table] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
-			if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
-				t.Fatalf("expression %q should be rejected", expr)
-			}
+		cursors[table] = filament.ResourceCursorConfig{Field: "changed_at", Start: "not a time"}
+		if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
+			t.Fatal("a start value that is not a datetime should be rejected")
 		}
 	})
 

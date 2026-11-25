@@ -44,7 +44,6 @@ export const usePipelineCanvasEdgeConfig = (
   const columns = edge.data?.columns ?? [];
   const cursorConfig = cursors.find((candidate) => candidate.resource === resource);
   const cursor = cursorConfig?.field;
-  const cursorExpression = cursorConfig?.expression ?? "";
   const cursorStart = cursorConfig?.start ?? "";
 
   const createDefaultCursors = () =>
@@ -92,7 +91,7 @@ export const usePipelineCanvasEdgeConfig = (
         })
       : setRouteWriteMode(edge.source, edge.target, mode);
 
-  const setCursor = (field: ResourceColumn["name"], expression: string, start: string) =>
+  const setCursor = (field: ResourceColumn["name"], start: string) =>
     setEdgeConfig(edge.id, {
       readMode,
       writeMode,
@@ -101,23 +100,16 @@ export const usePipelineCanvasEdgeConfig = (
         create(ResourceCursorConfigSchema, {
           resource,
           field,
-          expression,
           start,
           lookbackSeconds: cursorConfig?.lookbackSeconds ?? 0n,
         }),
       ],
-      columns: field === "" ? columns : addColumnToSelections(columns, resource, field),
+      columns: addColumnToSelections(columns, resource, field),
     });
 
-  const handleCursorChange = (field: ResourceColumn["name"]) => setCursor(field, "", cursorStart);
+  const handleCursorChange = (field: ResourceColumn["name"]) => setCursor(field, cursorStart);
 
-  // An expression clears the field to "", so an empty field falls back to the
-  // default cursor once the expression is cleared.
-  const handleCursorExpressionChange = (expression: string) =>
-    setCursor(expression === "" ? cursor || defaultCursor : "", expression, cursorStart);
-
-  const handleCursorStartChange = (start: string) =>
-    setCursor(cursorExpression === "" ? cursor || defaultCursor : "", cursorExpression, start);
+  const handleCursorStartChange = (start: string) => setCursor(cursor || defaultCursor, start);
 
   const readModeSelectOptions = getReadModeSelectOptions(readModeOptions, readMode);
   const writeModeSelectOptions = getWriteModeSelectOptions(compatibleWriteModes, writeMode);
@@ -129,14 +121,12 @@ export const usePipelineCanvasEdgeConfig = (
     writeMode,
     cursors,
     cursor,
-    cursorExpression,
     cursorStart,
     readModeSelectOptions,
     writeModeSelectOptions,
     handleReadModeChange,
     handleWriteModeChange,
     handleCursorChange,
-    handleCursorExpressionChange,
     handleCursorStartChange,
   };
 };

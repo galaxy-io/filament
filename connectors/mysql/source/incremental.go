@@ -29,23 +29,18 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	if s.cursorLookbacks == nil {
 		s.cursorLookbacks = map[string]int{}
 	}
-	if s.cursorExprs == nil {
-		s.cursorExprs = map[string]string{}
-	}
 	// Each planned resource takes its configuration from this call alone. A
-	// resource without a field or expression in cursors selects its cursor
-	// afresh rather than keep one an earlier call set.
+	// resource without a field in cursors selects its cursor afresh rather
+	// than keep one an earlier call set.
 	for _, resource := range resources {
-		field, expr, err := sqlcursor.Settings(resource, cursors[resource])
-		if err != nil {
+		if err := sqlcursor.CheckSettings(resource, cursors[resource]); err != nil {
 			return nil, err
 		}
-		if field != "" {
+		if field := cursors[resource].Field; field != "" {
 			s.cursorColumns[resource] = field
 		} else {
 			delete(s.cursorColumns, resource)
 		}
-		s.cursorExprs[resource] = expr
 		s.cursorLookbacks[resource] = int(cursors[resource].LookbackSeconds)
 		if cursors[resource].LookbackSeconds == 0 {
 			s.cursorLookbacks[resource] = defaultIncrementalLookbackSeconds
@@ -62,12 +57,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 			return nil, fmt.Errorf("incremental %q requires a primary key", table)
 		}
 		qualified := quoteIdent(s.database) + "." + quoteIdent(table)
-		cursor, err := s.incrementalCursor(ctx, table, qualified)
+		cursor, err := s.incrementalCursor(ctx, table)
 		if err != nil {
 			return nil, err
-		}
-		if err := sqlcursor.CheckKeyNames(physicalNames(append([]pkColumn{cursor}, pks...))...); err != nil {
-			return nil, fmt.Errorf("incremental %q: %w", table, err)
 		}
 		if s.cursorLookbacks[table] > 0 && !isTimestampCursorType(cursor.typ) {
 			return nil, fmt.Errorf("incremental %q lookback requires a timestamp cursor, got %q", table, cursor.typ)
@@ -106,19 +98,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	return plan, nil
 }
 
-// incrementalCursor resolves the table's cursor: the configured expression or
-// column, or the recommended one.
-func (s *Source) incrementalCursor(ctx context.Context, table, qualified string) (pkColumn, error) {
-	if expr := s.cursorExprs[table]; expr != "" {
-		typ, err := s.describeExpression(ctx, qualified, expr)
-		if err != nil {
-			return pkColumn{}, fmt.Errorf("incremental %q: %w", table, err)
-		}
-		if !isCursorType(typ) {
-			return pkColumn{}, fmt.Errorf("incremental %q cursor expression must be a datetime, timestamp or integer value, got %s", table, typ)
-		}
-		return expressionKey(expr, typ), nil
-	}
+// incrementalCursor resolves the table's cursor: the configured column, or
+// the recommended one.
+func (s *Source) incrementalCursor(ctx context.Context, table string) (pkColumn, error) {
 	schema, err := s.Schema(ctx, table)
 	if err != nil {
 		return pkColumn{}, fmt.Errorf("incremental %q schema: %w", table, err)
@@ -169,22 +151,9 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 	if err != nil {
 		return err
 	}
-	selectList := dec.selectList
-	idx, err := dec.indexOf(pkNames(pks))
+	idx, err := dec.indexOf(append([]string{cursor.name}, pkNames(pks)...))
 	if err != nil {
 		return err
-	}
-	if cursor.expr != "" {
-		// The row does not carry an expression's value, so it trails the
-		// row's columns for each row's key to take the cursor from.
-		selectList += ", " + cursor.ref()
-		idx = append([]int{len(dec.types)}, idx...)
-	} else {
-		cursorIdx, err := dec.indexOf([]string{cursor.name})
-		if err != nil {
-			return err
-		}
-		idx = append(cursorIdx, idx...)
 	}
 	w, err := sink.Builder(table, 0, dec.schema)
 	if err != nil {
@@ -214,7 +183,7 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 	emitted := 0
 	for {
 		where, args := incrementalBounds(cols, low, high, lowExclusive)
-		query := incrementalPageSQL(qualified, selectList, cols, where, s.pageSize)
+		query := incrementalPageSQL(qualified, dec.selectList, cols, where, s.pageSize)
 		rows, err := q.QueryContext(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("incremental %q: %w", table, err)
@@ -329,16 +298,4 @@ func incrementalPageSQL(qualified, selectList string, cols []pkColumn, where str
 		query += fmt.Sprintf(" LIMIT %d", pageSize)
 	}
 	return query
-}
-
-// physicalNames lists the names of the columns among cols, leaving out an
-// expression cursor.
-func physicalNames(cols []pkColumn) []string {
-	names := make([]string, 0, len(cols))
-	for _, c := range cols {
-		if c.expr == "" {
-			names = append(names, c.name)
-		}
-	}
-	return names
 }

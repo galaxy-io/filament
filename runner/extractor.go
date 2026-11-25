@@ -42,10 +42,10 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 		if !ok {
 			return nil, fmt.Errorf("source %q does not support incremental planning", spec.Source.Connector)
 		}
-		if custom, ok := src.(filament.CustomCursorSource); !ok || !custom.CustomCursors() {
+		if starts, ok := src.(filament.CursorStartSource); !ok || !starts.CursorStart() {
 			for _, resource := range incremental {
-				if spec.CursorConfigs[resource].Custom() {
-					return nil, fmt.Errorf("source %q does not support a cursor expression or start value (resource %q)", spec.Source.Connector, resource)
+				if spec.CursorConfigs[resource].Start != "" {
+					return nil, fmt.Errorf("source %q does not support a cursor start value (resource %q)", spec.Source.Connector, resource)
 				}
 			}
 		}

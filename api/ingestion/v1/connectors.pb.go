@@ -1158,8 +1158,8 @@ type ResourceColumns struct {
 	SelectableColumns bool `protobuf:"varint,4,opt,name=selectable_columns,json=selectableColumns,proto3" json:"selectable_columns,omitempty"`
 	// The resource's partitions an edge may select; empty when it is not partitioned.
 	Partitions []string `protobuf:"bytes,5,rep,name=partitions,proto3" json:"partitions,omitempty"`
-	// The source takes a cursor expression and a start value in place of a column.
-	CustomCursors bool `protobuf:"varint,6,opt,name=custom_cursors,json=customCursors,proto3" json:"custom_cursors,omitempty"`
+	// The source takes a cursor start value in place of a first-run backfill.
+	CursorStart   bool `protobuf:"varint,6,opt,name=cursor_start,json=cursorStart,proto3" json:"cursor_start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1229,9 +1229,9 @@ func (x *ResourceColumns) GetPartitions() []string {
 	return nil
 }
 
-func (x *ResourceColumns) GetCustomCursors() bool {
+func (x *ResourceColumns) GetCursorStart() bool {
 	if x != nil {
-		return x.CustomCursors
+		return x.CursorStart
 	}
 	return false
 }
@@ -1383,7 +1383,7 @@ const file_ingestion_v1_connectors_proto_rawDesc = "" +
 	"\awarning\x18\t \x01(\tR\awarning\x12'\n" +
 	"\x0fis_configurable\x18\n" +
 	" \x01(\bR\x0eisConfigurable\x12+\n" +
-	"\x11supports_lookback\x18\v \x01(\bR\x10supportsLookback\"\x8c\x02\n" +
+	"\x11supports_lookback\x18\v \x01(\bR\x10supportsLookback\"\x88\x02\n" +
 	"\x0fResourceColumns\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x126\n" +
 	"\acolumns\x18\x02 \x03(\v2\x1c.ingestion.v1.ResourceColumnR\acolumns\x12/\n" +
@@ -1391,8 +1391,8 @@ const file_ingestion_v1_connectors_proto_rawDesc = "" +
 	"\x12selectable_columns\x18\x04 \x01(\bR\x11selectableColumns\x12\x1e\n" +
 	"\n" +
 	"partitions\x18\x05 \x03(\tR\n" +
-	"partitions\x12%\n" +
-	"\x0ecustom_cursors\x18\x06 \x01(\bR\rcustomCursors\"Y\n" +
+	"partitions\x12!\n" +
+	"\fcursor_start\x18\x06 \x01(\bR\vcursorStart\"Y\n" +
 	"\x1aGetResourceColumnsResponse\x12;\n" +
 	"\tresources\x18\x01 \x03(\v2\x1d.ingestion.v1.ResourceColumnsR\tresources*\x84\x01\n" +
 	"\x13WebhookSecretIssuer\x12%\n" +

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -55,73 +54,14 @@ func TestCursorColumnsEligibility(t *testing.T) {
 	}
 }
 
-func TestCheckExpression(t *testing.T) {
-	for _, expr := range []string{
-		"COALESCE(updated_at, created_at)",
-		"GREATEST(`Updated`, `Created`)",
-		`IF(status = 'it\'s; fine', updated_at, created_at)`,
-		"IF(status = 'a''b', updated_at, created_at)",
-		"IF(`select` = 'now()', UNIX_TIMESTAMP(updated_at), id)",
-	} {
-		if err := dialect.Check(expr); err != nil {
-			t.Errorf("dialect.Check(%q) = %v", expr, err)
-		}
-	}
-	for _, expr := range []string{
-		"",
-		"id; DROP TABLE users",
-		"id) FROM users UNION SELECT (1",
-		"id -- comment",
-		"id # comment",
-		"id /* comment */",
-		"?",
-		"(id",
-		`'it\'`,
-		"(SELECT MAX(x) FROM other)",
-		"(TABLE other LIMIT 1)",
-		"COALESCE(updated_at, NOW())",
-		"CURRENT_TIMESTAMP",
-		"UNIX_TIMESTAMP( )",
-		"RAND()",
-		"COALESCE(updated_at, NOW\f())",
-		strings.Repeat("a", sqlcursor.MaxExpressionLen+1),
-	} {
-		if err := dialect.Check(expr); err == nil {
-			t.Errorf("dialect.Check(%q) accepted", expr)
-		}
-	}
-}
-
-func TestDriverTypeDecl(t *testing.T) {
-	for in, want := range map[string]string{
-		"DATETIME":        "datetime",
-		"BIGINT":          "bigint",
-		"UNSIGNED BIGINT": "bigint unsigned",
-	} {
-		if got := driverTypeDecl(in); got != want {
-			t.Errorf("driverTypeDecl(%q) = %q, want %q", in, got, want)
-		}
-	}
-	if !isCursorType(driverTypeDecl("UNSIGNED INT")) {
-		t.Error("unsigned int should be a cursor type")
-	}
-}
-
-func TestExpressionCursorBounds(t *testing.T) {
-	cols := keyColumns([]string{sqlcursor.ExprPrefix + "COALESCE(a, b)", "id"}, []string{"datetime", "bigint"})
-	if cols[0].ref() != "(COALESCE(a, b))" || cols[1].ref() != "t.`id`" {
-		t.Fatalf("refs = %q %q", cols[0].ref(), cols[1].ref())
-	}
+func TestStartCursorBounds(t *testing.T) {
+	cols := keyColumns([]string{"updated_at", "id"}, []string{"datetime", "bigint"})
 	where, args := incrementalBounds(cols, []string{"2026-01-01 00:00:00"}, []string{"2026-02-01 00:00:00", "9"}, true)
-	if !strings.Contains(where, "(COALESCE(a, b)) > CAST(? AS DATETIME(6))") || len(args) != 4 {
+	if !strings.Contains(where, "t.`updated_at` > CAST(? AS DATETIME(6))") || len(args) != 4 {
 		t.Fatalf("start bounds = %s %v", where, args)
 	}
 	where, _ = incrementalBounds(cols, []string{"2026-01-01 00:00:00"}, []string{"2026-02-01 00:00:00", "9"}, false)
-	if !strings.Contains(where, "(COALESCE(a, b)) >= CAST(? AS DATETIME(6))") {
+	if !strings.Contains(where, "t.`updated_at` >= CAST(? AS DATETIME(6))") {
 		t.Fatalf("lookback bounds = %s", where)
-	}
-	q := incrementalPageSQL("`db`.`users`", "t.`id`", cols, where, 10)
-	if !strings.Contains(q, "ORDER BY (COALESCE(a, b)), t.`id` LIMIT 10") {
-		t.Fatalf("page sql = %s", q)
 	}
 }

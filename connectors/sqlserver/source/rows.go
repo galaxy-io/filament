@@ -6,12 +6,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -138,19 +136,6 @@ func (k *keyTracker) init(cols []mssql.RawColumn, skip int, fields []rowmodel.Fi
 	k.prev = make([][]byte, len(names))
 	k.vals = make([]string, len(names))
 	for n, name := range names {
-		if strings.HasPrefix(name, sqlcursor.ExprPrefix) {
-			// An expression cursor's value leads the result, ahead of the
-			// row's fields.
-			if skip < 1 {
-				return fmt.Errorf("key %q needs its value selected ahead of the row", name)
-			}
-			f, err := keyFormatterFor(&cols[0])
-			if err != nil {
-				return err
-			}
-			k.cols[n], k.fmts[n] = 0, f
-			continue
-		}
 		idx := -1
 		for i := range fields {
 			if fields[i].Name == name {

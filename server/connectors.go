@@ -297,7 +297,7 @@ func (a *Server) GetResourceColumns(ctx context.Context, req *connect.Request[in
 			Columns:            convert.CursorColumnsToProto(inspection.Columns),
 			ManagedIncremental: inspection.ManagedIncremental,
 			SelectableColumns:  spec.Resources.SelectableColumns,
-			CustomCursors:      inspection.CustomCursors,
+			CursorStart:        inspection.CursorStart,
 			Partitions:         inspection.Partitions,
 		})
 	}

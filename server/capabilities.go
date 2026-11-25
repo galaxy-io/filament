@@ -297,10 +297,8 @@ func validateEdgeColumns(ctx context.Context, edge *ingestionv1.PipelineEdge, fr
 		return
 	}
 	cursors := map[string]string{}
-	expressions := map[string]bool{}
 	for _, cursor := range edge.GetCursors() {
 		cursors[cursor.GetResource()] = cursor.GetField()
-		expressions[cursor.GetResource()] = cursor.GetExpression() != ""
 	}
 	seen := make(map[string]bool, len(edge.GetColumns()))
 	for _, selection := range edge.GetColumns() {
@@ -341,7 +339,7 @@ func validateEdgeColumns(ctx context.Context, edge *ingestionv1.PipelineEdge, fr
 			}
 			continue
 		}
-		if !needsCursor || inspection.ManagedIncremental || expressions[resource] {
+		if !needsCursor || inspection.ManagedIncremental {
 			continue
 		}
 		for _, column := range inspection.Columns {
@@ -536,7 +534,7 @@ func (a *Server) resourceBreakdown(ctx context.Context, edge *ingestionv1.Pipeli
 
 	cursors := map[string]bool{}
 	for _, cursor := range edge.GetCursors() {
-		if cursor.GetField() != "" || cursor.GetExpression() != "" {
+		if cursor.GetField() != "" {
 			cursors[cursor.GetResource()] = true
 		}
 	}

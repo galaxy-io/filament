@@ -71,13 +71,7 @@ func (d *rowDecoder) indexOf(names []string) ([]int, error) {
 // the columns encoded into each row's RowMeta.Key (nil for a keyless read).
 // limit > 0 stops after that many rows. Returns the rows appended and last key.
 func (d *rowDecoder) appendRows(rows *sql.Rows, w arrowbatch.RowWriter, keyIdx []int, keyCols []pkColumn, limit int) (int, []string, error) {
-	// A key index past the decoded columns names a column the query appended
-	// after them, such as an expression cursor.
-	width := len(d.types)
-	if names, err := rows.Columns(); err == nil && len(names) > width {
-		width = len(names)
-	}
-	raw := make([]sql.RawBytes, width)
+	raw := make([]sql.RawBytes, len(d.types))
 	dest := make([]any, len(raw))
 	for i := range raw {
 		dest[i] = &raw[i]
@@ -187,9 +181,7 @@ ORDER BY c.ORDINAL_POSITION`
 // pkColumn is one primary-key column: its raw name and information_schema
 // COLUMN_TYPE, including qualifiers such as UNSIGNED and binary width. The type
 // controls durable checkpoint encoding and SQL resume binding.
-// pkColumn is one key column: its name and declared type. expr is set only for
-// an incremental cursor that is an expression, whose name is sqlcursor.KeyName(expr).
-type pkColumn struct{ name, typ, expr string }
+type pkColumn struct{ name, typ string }
 
 const binaryCheckpointPrefix = "b64:"
 

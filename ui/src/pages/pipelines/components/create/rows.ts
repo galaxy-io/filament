@@ -69,10 +69,8 @@ const createResourceRows = ({
       .map((entry) => entry.resource),
   );
 
-  const customCursorResources = new Set(
-    (columns?.resources ?? [])
-      .filter((entry) => entry.customCursors)
-      .map((entry) => entry.resource),
+  const cursorStartResources = new Set(
+    (columns?.resources ?? []).filter((entry) => entry.cursorStart).map((entry) => entry.resource),
   );
   const managedResources = new Set(
     (columns?.resources ?? [])
@@ -101,17 +99,13 @@ const createResourceRows = ({
       ? storedWriteMode
       : (writeModeOptions[0] ?? WriteMode.UNSPECIFIED);
     const isSelected = isResourceSelected(state.resourceSelection[sinkId], resource);
-    const hasCustomCursors = customCursorResources.has(resource.name);
-    const customCursor = hasCustomCursors
-      ? state.resourceCustomCursors[sinkId]?.[resource.name]
-      : undefined;
-    const cursorExpression = customCursor?.expression ?? "";
-    const cursorStart = customCursor?.start ?? "";
-    const cursorField =
-      managedIncremental || cursorExpression !== ""
-        ? ""
-        : (state.resourceCursors[sinkId]?.[resource.name] ??
-          getDefaultCursor(resourceColumns ?? []));
+    const hasCursorStart = cursorStartResources.has(resource.name);
+    const cursorStart = hasCursorStart
+      ? (state.resourceCursorStarts[sinkId]?.[resource.name] ?? "")
+      : "";
+    const cursorField = managedIncremental
+      ? ""
+      : (state.resourceCursors[sinkId]?.[resource.name] ?? getDefaultCursor(resourceColumns ?? []));
     const storedColumns = state.resourceColumns[sinkId]?.[resource.name];
     const isColumnSelectable =
       selectableResources.has(resource.name) || storedColumns !== undefined;
@@ -142,15 +136,14 @@ const createResourceRows = ({
       writeModeOptions,
       cursorField,
       cursorOptions,
-      cursorExpression,
       cursorStart,
-      hasCustomCursors,
+      hasCursorStart,
       managedIncremental,
       columns: resourceColumns ?? [],
       selectedColumns,
       lockedColumns,
       isColumnSelectable,
-      hasDetails: isColumnSelectable || hasCustomCursors,
+      hasDetails: isColumnSelectable || hasCursorStart,
       partitions,
       selectedPartitions,
       sinkConfig: state.resourceSinkConfigs[sinkId]?.[resource.name] ?? {},
@@ -160,7 +153,7 @@ const createResourceRows = ({
           : getPipelineResourceStatus({
               readMode,
               readModeOptions,
-              cursorField: cursorExpression === "" ? cursorField : cursorExpression,
+              cursorField,
               cursorOptions,
               isCursorKnown,
               managedIncremental,

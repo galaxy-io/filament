@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -269,12 +268,8 @@ func validateCursorConfigs(edges []*ingestionv1.PipelineEdge) error {
 			if edge.GetResource() != "" && resource != edge.GetResource() {
 				return fmt.Errorf("cursor resource %q does not match edge resource %q", resource, edge.GetResource())
 			}
-			field, expression := cursor.GetField(), strings.TrimSpace(cursor.GetExpression())
-			if field == "" && expression == "" {
-				return fmt.Errorf("cursor field or expression is required for resource %q", resource)
-			}
-			if field != "" && expression != "" {
-				return fmt.Errorf("cursor field and expression are exclusive for resource %q", resource)
+			if cursor.GetField() == "" {
+				return fmt.Errorf("cursor field is required for resource %q", resource)
 			}
 			if cursor.GetLookbackSeconds() < 0 {
 				return fmt.Errorf("cursor lookback_seconds must be non-negative for resource %q", resource)

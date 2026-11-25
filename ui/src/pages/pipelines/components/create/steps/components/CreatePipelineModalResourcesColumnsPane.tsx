@@ -25,7 +25,7 @@ import CreatePipelineModalResourcesPaneSection from "@/pages/pipelines/component
 import type { CreatePipelineModalResourceRow } from "@/pages/pipelines/components/create/types";
 import PipelineResourceColumnsChip from "@/pages/pipelines/components/resource/PipelineResourceColumnsChip";
 import PipelineResourceColumnsTable from "@/pages/pipelines/components/resource/PipelineResourceColumnsTable";
-import PipelineResourceCustomCursorFields from "@/pages/pipelines/components/resource/PipelineResourceCustomCursorFields";
+import PipelineResourceCursorStartField from "@/pages/pipelines/components/resource/PipelineResourceCursorStartField";
 import PipelineResourcePartitionsChip from "@/pages/pipelines/components/resource/PipelineResourcePartitionsChip";
 import PipelineResourcePartitionsTable from "@/pages/pipelines/components/resource/PipelineResourcePartitionsTable";
 import { removeStalePartitionEntries } from "@/pages/pipelines/components/resource/utils";
@@ -44,15 +44,15 @@ const CreatePipelineModalResourcesColumnsPane: FC<CreatePipelineModalResourcesCo
     setResourceColumns,
     setResourcePartitions,
     setResourceSinkConfig,
-    setResourceCustomCursor,
+    setResourceCursorStart,
   } = useCreatePipelineModalActions();
 
   const [search, setSearch] = useState("");
   const [partitionSearch, setPartitionSearch] = useState("");
   const hasPartitions = row.partitions.length > 0 && row.readMode !== ReadMode.INCREMENTAL;
-  const hasCustomCursor =
+  const hasCursorStart =
     hasReadLevers &&
-    row.hasCustomCursors &&
+    row.hasCursorStart &&
     !row.managedIncremental &&
     row.readMode === ReadMode.INCREMENTAL;
 
@@ -80,30 +80,18 @@ const CreatePipelineModalResourcesColumnsPane: FC<CreatePipelineModalResourcesCo
         <FlexItem grow={1} basis={0} minHeight={0}>
           <ScrollArea>
             <Flex direction={FlexDirection.COLUMN} gap={8} padding={12}>
-              {hasCustomCursor && (
+              {hasCursorStart && (
                 <CreatePipelineModalResourcesPaneSection
                   icon={CursorTextIcon}
-                  header="Custom cursor"
+                  header="Cursor start"
                   trailing={null}
                 >
                   <Flex direction={FlexDirection.COLUMN} gap={12} padding={12}>
-                    <PipelineResourceCustomCursorFields
-                      expression={row.cursorExpression}
-                      start={row.cursorStart}
+                    <PipelineResourceCursorStartField
+                      value={row.cursorStart}
                       isDisabled={!row.isSelected}
-                      onExpressionChange={(expression) =>
-                        setResourceCustomCursor({
-                          sinkId: activeSinkId,
-                          resource: row.name,
-                          customCursor: { expression, start: row.cursorStart },
-                        })
-                      }
-                      onStartChange={(start) =>
-                        setResourceCustomCursor({
-                          sinkId: activeSinkId,
-                          resource: row.name,
-                          customCursor: { expression: row.cursorExpression, start },
-                        })
+                      onChange={(start) =>
+                        setResourceCursorStart({ sinkId: activeSinkId, resource: row.name, start })
                       }
                     />
                   </Flex>

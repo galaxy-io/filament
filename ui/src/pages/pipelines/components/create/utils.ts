@@ -25,7 +25,7 @@ export const createInitialCreatePipelineModalState = (): CreatePipelineModalStat
   resourceSelection: {},
   resourceReadModes: {},
   resourceCursors: {},
-  resourceCustomCursors: {},
+  resourceCursorStarts: {},
   resourceColumns: {},
   resourcePartitions: {},
   resourceWriteModes: {},

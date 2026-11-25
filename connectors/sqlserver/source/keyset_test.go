@@ -1,15 +1,12 @@
 package sqlserver
 
 import (
-	"context"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
-	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -206,79 +203,11 @@ func TestCursorColumns(t *testing.T) {
 		t.Fatalf("recommended %v, want [rv]", r)
 	}
 	s := &Source{}
-	if c, err := s.incrementalCursor(context.Background(), solo); err != nil || c.name != "rv" {
+	if c, err := s.incrementalCursor(solo); err != nil || c.name != "rv" {
 		t.Fatalf("unconfigured cursor = %+v, %v", c, err)
 	}
-	if _, err := s.incrementalCursor(context.Background(), tbl); err == nil {
+	if _, err := s.incrementalCursor(tbl); err == nil {
 		t.Fatal("a table with several eligible columns and no recommendation resolved a cursor")
-	}
-}
-
-func TestExpressionKey(t *testing.T) {
-	keys := keyColumns([]string{sqlcursor.ExprPrefix + "COALESCE(a, b)", "id"}, []string{"datetime2(7)", "int"})
-	if keys[0].ref() != "(COALESCE(a, b))" || keys[1].ref() != "t.[id]" {
-		t.Fatalf("refs = %q %q", keys[0].ref(), keys[1].ref())
-	}
-	var args []any
-	got := tupleCmp(keys, ">", []string{"2026-01-01T00:00:00.0000000", "4"}, &args)
-	if !strings.HasPrefix(got, "((COALESCE(a, b)) > CAST(@p1 AS datetime2(7))") || len(args) != 2 {
-		t.Fatalf("tupleCmp = %s %v", got, args)
-	}
-	if got := keyOrder(keys, " DESC"); got != "(COALESCE(a, b)) DESC, t.[id] DESC" {
-		t.Fatalf("keyOrder = %s", got)
-	}
-}
-
-func TestCheckExpression(t *testing.T) {
-	for _, expr := range []string{
-		"COALESCE(updated_at, created_at)",
-		"GREATEST([Updated], [Created])",
-		"CASE WHEN status = 'x;y' THEN updated_at ELSE created_at END",
-		"COALESCE(t.[select], CAST('getdate()' AS datetime2), DATEADD(day, 1, t.created_at))",
-		"COALESCE([Updated At], t.[Created At], [@@dbts])",
-	} {
-		if err := dialect.Check(expr); err != nil {
-			t.Errorf("dialect.Check(%q) = %v", expr, err)
-		}
-	}
-	for _, expr := range []string{
-		"", "id; DROP TABLE users", "id) FROM users UNION SELECT (1",
-		"id -- c", "id /* c */", "(id", "'open", "[open",
-		"(SELECT MAX(x) FROM dbo.other)",
-		"(select top (1) x from other)",
-		"dbo.fn_cursor(updated_at)",
-		"[dbo] . [x].fn(updated_at)",
-		"(SELECT x FROM OPENROWSET('SQLNCLI', 'Server=x;', 'q'))",
-		"OPENJSON(doc)",
-		"COALESCE(updated_at, GETDATE())",
-		"SYSUTCDATETIME()",
-		"CURRENT_TIMESTAMP",
-		"[dbo].[read_other_table]()",
-		"dbo.[read_other_table](id)",
-		`"dbo"."read_other_table"()`,
-		"[read_other_table]()",
-		"CONVERT(bigint, @@DBTS)",
-		"CONVERT(bigint, MIN_ACTIVE_ROWVERSION())",
-		"@x",
-		"dbo.fn\f(updated_at)",
-	} {
-		if err := dialect.Check(expr); err == nil {
-			t.Errorf("dialect.Check(%q) accepted", expr)
-		}
-	}
-}
-
-func TestReusePlanResetsOnChangedStart(t *testing.T) {
-	cols, types := []string{"id"}, []string{"int"}
-	prev := checkpoint.KeysetCheckpoint{
-		Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
-		Shards: []checkpoint.KeysetShard{{}}, Meta: map[string]string{sqlcursor.MetaStart: "100"},
-	}.ToCheckpoint("t")
-	if _, ok := sqlcursor.ReusePlan("t", prev, cols, types, "100"); !ok {
-		t.Fatal("same start should reuse the plan")
-	}
-	if _, ok := sqlcursor.ReusePlan("t", prev, cols, types, "200"); ok {
-		t.Fatal("changed start should reset the plan")
 	}
 }
 
@@ -304,7 +233,7 @@ func TestCursorPrefersTheExactColumnName(t *testing.T) {
 	}
 	for _, configured := range []string{"updated_at", "Updated_at"} {
 		s := &Source{cursorColumns: map[string]string{"events": configured}}
-		c, err := s.incrementalCursor(context.Background(), tbl)
+		c, err := s.incrementalCursor(tbl)
 		if err != nil || c.name != configured {
 			t.Fatalf("configured %q resolved to %q, %v", configured, c.name, err)
 		}
@@ -313,7 +242,7 @@ func TestCursorPrefersTheExactColumnName(t *testing.T) {
 		}
 	}
 	s := &Source{cursorColumns: map[string]string{"events": "UPDATED_AT"}}
-	if _, err := s.incrementalCursor(context.Background(), tbl); err == nil {
+	if _, err := s.incrementalCursor(tbl); err == nil {
 		t.Fatal("an ambiguous case-insensitive name resolved")
 	}
 }

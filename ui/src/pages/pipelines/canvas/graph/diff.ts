@@ -46,7 +46,7 @@ const getEdgeConfigKey = ({
   `${JSON.stringify(destinationResource ?? "")}|${readMode}|${writeMode}|${cursors
     .map(
       (cursor) =>
-        `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}:${JSON.stringify(cursor.expression)}:${JSON.stringify(cursor.start)}`,
+        `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}:${JSON.stringify(cursor.start)}`,
     )
     .sort()
     .join(";")}|${JSON.stringify(

@@ -14,17 +14,16 @@ import (
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
 
-func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
+func TestPostgresIncrementalCursorStart(t *testing.T) {
 	ctx := context.Background()
 	pg := testcontainers.SharedPostgres(t)
 	if _, err := pg.Pool().Exec(ctx, `
-		CREATE TABLE expr_cursor_users (
+		CREATE TABLE start_cursor_users (
 			id bigint PRIMARY KEY,
 			name text NOT NULL,
-			created_at timestamptz NOT NULL,
-			updated_at timestamptz
+			changed_at timestamptz NOT NULL
 		);
-		INSERT INTO expr_cursor_users (id, name, created_at)
+		INSERT INTO start_cursor_users (id, name, changed_at)
 		SELECT g, 'user-' || g, timestamptz '2026-08-01 00:00:00+00' + g * interval '1 hour'
 		FROM generate_series(1, 10) g;
 	`); err != nil {
@@ -36,9 +35,9 @@ func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
 	}
 	defer func() { _ = src.Teardown(ctx) }()
 
-	const table = "expr_cursor_users"
+	const table = "start_cursor_users"
 	cursors := map[string]filament.ResourceCursorConfig{
-		table: {Expression: "COALESCE(updated_at, created_at)", Start: "2026-08-01 05:00:00+00"},
+		table: {Field: "changed_at", Start: "2026-08-01 05:00:00+00"},
 	}
 	run := func(prev filament.Checkpoint) (filament.Checkpoint, []string) {
 		t.Helper()
@@ -66,8 +65,8 @@ func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
 		t.Fatalf("first run ids = %v, want %v", ids, want)
 	}
 	if _, err := pg.Pool().Exec(ctx, `
-		UPDATE expr_cursor_users SET updated_at = '2026-08-02 00:00:00+00' WHERE id = 2;
-		INSERT INTO expr_cursor_users (id, name, created_at) VALUES (11, 'new', '2026-08-02 00:00:01+00');
+		UPDATE start_cursor_users SET changed_at = '2026-08-02 00:00:00+00' WHERE id = 2;
+		INSERT INTO start_cursor_users (id, name, changed_at) VALUES (11, 'new', '2026-08-02 00:00:01+00');
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -78,33 +77,15 @@ func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
 	}
 
 	// A changed start value restarts the resource from it.
-	cursors[table] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "2026-08-01 09:00:00+00"}
+	cursors[table] = filament.ResourceCursorConfig{Field: "changed_at", Start: "2026-08-01 09:00:00+00"}
 	_, ids = run(cp)
 	if want := []string{"10", "2", "11"}; !slices.Equal(ids, want) {
 		t.Fatalf("restarted ids = %v, want %v", ids, want)
 	}
 
-	for _, expr := range []string{
-		"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)",
-		"statement_timestamp()", "GREATEST(updated_at, clock_timestamp())", "pg_catalog.clock_timestamp()",
-	} {
-		cursors[table] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
-		if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
-			t.Fatalf("expression %q should be rejected", expr)
-		}
-	}
-	// now() gives each run its own time, so a row's cursor would move.
-	cursors[table] = filament.ResourceCursorConfig{Expression: "GREATEST(COALESCE(updated_at, created_at), now())"}
-	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
-		t.Fatal("an expression that reads the clock should be rejected")
-	}
-	cursors[table] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "now"}
+	cursors[table] = filament.ResourceCursorConfig{Field: "changed_at", Start: "now"}
 	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
 		t.Fatal("a relative start value should be rejected")
-	}
-	cursors[table] = filament.ResourceCursorConfig{Expression: "id) FROM expr_cursor_users; SELECT (1"}
-	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
-		t.Fatal("an expression that escapes its parentheses should be rejected")
 	}
 }
 

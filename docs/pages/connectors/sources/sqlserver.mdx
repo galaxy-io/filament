@@ -142,35 +142,22 @@ and followed by the primary key keeps incremental reads from sorting.
 CREATE INDEX users_incremental ON dbo.users (updated_at, id);
 ```
 
-### Custom cursors
+### Start value
 
-A pipeline resource can follow a cursor expression in place of a column. The
-expression is SQL over the table's columns and must produce one of the cursor
-types above.
-
-```sql
-COALESCE(updated_at, created_at)
-```
-
-The source asks the server for the expression's type before the run and
-rejects text that is not a single expression. The expression reads only the
-table's own columns, so a subquery is rejected. It may call only built-in
-conditional, conversion, date, time and arithmetic functions such as
-`COALESCE`, `ISNULL`, `IIF`, `CONVERT`, `DATEADD` and `SWITCHOFFSET`, by their
-plain names. Other functions are rejected, including user-defined functions,
-rowset functions such as `OPENROWSET`, and anything whose value changes from
-one statement to the next, such as `GETDATE()`, `CURRENT_TIMESTAMP`,
-`NEWID()` or `@@DBTS`, since a run compares the expression across several
-statements. Variables and control characters are rejected too. Rows whose expression is `NULL`
-are skipped. A filter on an expression cannot seek an index, so a large table
-needs an indexed computed column for reads to stay fast.
-
-A resource can also set a start value. The first run then reads only the rows
+A resource can set a start value. The first run then reads only the rows
 whose cursor is greater than it and skips the backfill. The value is any text
 that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
 `rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
-the start value, the column or the expression restarts the resource from the
-new setting.
+the start value or the column restarts the resource from the new setting.
+
+A cursor must be a column. When `updated_at` is `NULL` until a row's first
+update, add a persisted computed column that falls back to `created_at` and
+use it as the cursor. An index on it keeps reads fast.
+
+```sql
+ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED;
+CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
+```
 
 ## Change data capture
 

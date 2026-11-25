@@ -79,7 +79,6 @@ type Source struct {
 	// Per-resource incremental settings, set by PlanIncremental.
 	cursorColumns   map[string]string
 	cursorLookbacks map[string]int
-	cursorExprs     map[string]string
 }
 
 // New returns an unconfigured source for a self-managed SQL Server.
@@ -101,7 +100,7 @@ var (
 	_ filament.SchemaProvider       = (*Source)(nil)
 	_ filament.CursorColumnProvider = (*Source)(nil)
 	_ filament.IncrementalPlanner   = (*Source)(nil)
-	_ filament.CustomCursorSource   = (*Source)(nil)
+	_ filament.CursorStartSource    = (*Source)(nil)
 	_ filament.Resumable            = (*Source)(nil)
 	_ filament.ResumePlanner        = (*Source)(nil)
 )

@@ -326,7 +326,7 @@ func tupleCmp(pks []pkColumn, op string, vals []string, argStart int) (string, [
 	ph := make([]string, len(pks))
 	args := make([]any, len(pks))
 	for i, pk := range pks {
-		cols[i] = pk.ref()
+		cols[i] = "t." + pgx.Identifier{pk.name}.Sanitize()
 		ph[i] = fmt.Sprintf("$%d::%s", argStart+i, pk.typ)
 		args[i] = vals[i]
 	}
@@ -340,7 +340,7 @@ func tupleCmp(pks []pkColumn, op string, vals []string, argStart int) (string, [
 func keysetOrder(pks []pkColumn) string {
 	parts := make([]string, len(pks))
 	for i, pk := range pks {
-		parts[i] = pk.ref()
+		parts[i] = "t." + pgx.Identifier{pk.name}.Sanitize()
 	}
 	return strings.Join(parts, ", ")
 }

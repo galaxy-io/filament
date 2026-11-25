@@ -73,12 +73,11 @@ const createCursors = (
 ): ResourceCursorConfig[] => {
   if (readMode !== ReadMode.INCREMENTAL) return [];
   return rows
-    .filter((row) => !row.managedIncremental && (!!row.cursorField || !!row.cursorExpression))
+    .filter((row) => !row.managedIncremental && !!row.cursorField)
     .map((row) =>
       create(ResourceCursorConfigSchema, {
         resource: row.name,
         field: row.cursorField,
-        expression: row.cursorExpression,
         start: row.cursorStart,
         lookbackSeconds: 0n,
       }),

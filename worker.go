@@ -66,8 +66,8 @@ type Inspection struct {
 	Columns            []CursorColumn
 	Ranked             bool
 	ManagedIncremental bool
-	// CustomCursors is true when the source is a CustomCursorSource.
-	CustomCursors bool
+	// CursorStart is true when the source is a CursorStartSource.
+	CursorStart bool
 	// Schema is nil when the source provides none.
 	Schema *RecordSchema
 	// Partitions are empty when the resource is not partitioned.

@@ -16,7 +16,7 @@ import {
   type SetNodeConfigAction,
   type SetResourceColumnsAction,
   type SetResourceCursorAction,
-  type SetResourceCustomCursorAction,
+  type SetResourceCursorStartAction,
   type SetResourcePartitionsAction,
   type SetResourceReadModeAction,
   type SetResourceSelectionAction,
@@ -48,7 +48,7 @@ function applyExecutionMode(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
-    resourceCustomCursors: {},
+    resourceCursorStarts: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
@@ -74,7 +74,7 @@ function selectSource(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
-    resourceCustomCursors: {},
+    resourceCursorStarts: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
@@ -204,16 +204,16 @@ function setResourceCursor(
   };
 }
 
-function setResourceCustomCursor(
+function setResourceCursorStart(
   state: CreatePipelineModalState,
-  action: SetResourceCustomCursorAction,
+  action: SetResourceCursorStartAction,
 ): CreatePipelineModalState {
-  const { sinkId, resource, customCursor } = action.payload;
+  const { sinkId, resource, start } = action.payload;
   return {
     ...state,
-    resourceCustomCursors: {
-      ...state.resourceCustomCursors,
-      [sinkId]: { ...state.resourceCustomCursors[sinkId], [resource]: customCursor },
+    resourceCursorStarts: {
+      ...state.resourceCursorStarts,
+      [sinkId]: { ...state.resourceCursorStarts[sinkId], [resource]: start },
     },
   };
 }
@@ -366,8 +366,8 @@ const createPipelineModalReducer = (
       return setResourceReadMode(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_CURSOR:
       return setResourceCursor(state, action);
-    case CreatePipelineModalActionType.SET_RESOURCE_CUSTOM_CURSOR:
-      return setResourceCustomCursor(state, action);
+    case CreatePipelineModalActionType.SET_RESOURCE_CURSOR_START:
+      return setResourceCursorStart(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_COLUMNS:
       return setResourceColumns(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_PARTITIONS:

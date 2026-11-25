@@ -203,9 +203,7 @@ func mergeSettings(group *routeGroup, edge *ingestionv1.PipelineEdge) error {
 	for _, cursor := range edge.GetCursors() {
 		config := filament.ResourceCursorConfig{
 			Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds(),
-			// Validation trims the expression, so a blank one leaves the
-			// field in charge rather than read as an expression cursor.
-			Expression: strings.TrimSpace(cursor.GetExpression()), Start: strings.TrimSpace(cursor.GetStart()),
+			Start: strings.TrimSpace(cursor.GetStart()),
 		}
 		table := group.table(cursor.GetResource())
 		if table.cursor.set && table.cursor.value != config {

@@ -431,17 +431,17 @@ func TestSQLServerSource(t *testing.T) {
 		})
 	}
 
-	t.Run("incremental by expression with a start value", func(t *testing.T) {
-		const tbl = "inc_expr"
-		exec(t, `CREATE TABLE dbo.inc_expr (id int NOT NULL PRIMARY KEY, name nvarchar(20) NOT NULL,
-			created_at datetime2(7) NOT NULL, updated_at datetime2(7) NULL)`,
-			`INSERT INTO dbo.inc_expr (id, name, created_at)
+	t.Run("incremental with a start value", func(t *testing.T) {
+		const tbl = "inc_start"
+		exec(t, `CREATE TABLE dbo.inc_start (id int NOT NULL PRIMARY KEY, name nvarchar(20) NOT NULL,
+			changed_at datetime2(7) NOT NULL)`,
+			`INSERT INTO dbo.inc_start (id, name, changed_at)
 			SELECT TOP (10) ROW_NUMBER() OVER (ORDER BY object_id), N'row',
 				DATEADD(second, ROW_NUMBER() OVER (ORDER BY object_id), '2026-01-01')
 			FROM sys.all_columns`)
 		src := configure(t, nil)
 		cursors := map[string]filament.ResourceCursorConfig{
-			tbl: {Expression: "COALESCE(updated_at, created_at)", Start: "2026-01-01T00:00:05"},
+			tbl: {Field: "changed_at", Start: "2026-01-01T00:00:05"},
 		}
 		run := func(prev filament.Checkpoint) (filament.Checkpoint, []string) {
 			t.Helper()
@@ -467,15 +467,15 @@ func TestSQLServerSource(t *testing.T) {
 		if want := []string{"6", "7", "8", "9", "10"}; !slices.Equal(ids, want) {
 			t.Fatalf("first run ids = %v, want %v", ids, want)
 		}
-		exec(t, `UPDATE dbo.inc_expr SET updated_at = '2026-02-01' WHERE id = 2`,
-			`INSERT INTO dbo.inc_expr (id, name, created_at) VALUES (11, N'new', '2026-02-01T00:00:01')`)
+		exec(t, `UPDATE dbo.inc_start SET changed_at = '2026-02-01' WHERE id = 2`,
+			`INSERT INTO dbo.inc_start (id, name, changed_at) VALUES (11, N'new', '2026-02-01T00:00:01')`)
 		cp, ids = run(cp)
 		if want := []string{"2", "11"}; !slices.Equal(ids, want) {
 			t.Fatalf("second run ids = %v, want %v", ids, want)
 		}
 
 		// A changed start value restarts the resource from it.
-		cursors[tbl] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "2026-01-01T00:00:09"}
+		cursors[tbl] = filament.ResourceCursorConfig{Field: "changed_at", Start: "2026-01-01T00:00:09"}
 		if _, ids = run(cp); !slices.Equal(ids, []string{"10", "2", "11"}) {
 			t.Fatalf("restarted ids = %v, want [10 2 11]", ids)
 		}
@@ -486,11 +486,9 @@ func TestSQLServerSource(t *testing.T) {
 			t.Fatalf("integer cursor ids = %v, want [10 11]", ids)
 		}
 
-		for _, expr := range []string{"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)", "id) FROM dbo.inc_expr; SELECT (1"} {
-			cursors[tbl] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
-			if _, err := src.PlanIncremental(ctx, []string{tbl}, nil, cursors); err == nil {
-				t.Fatalf("expression %q should be rejected", expr)
-			}
+		cursors[tbl] = filament.ResourceCursorConfig{Field: "changed_at", Start: "not a time"}
+		if _, err := src.PlanIncremental(ctx, []string{tbl}, nil, cursors); err == nil {
+			t.Fatal("a start value that is not a datetime should be rejected")
 		}
 		cursors[tbl] = filament.ResourceCursorConfig{Field: "id", LookbackSeconds: 60}
 		if _, err := src.PlanIncremental(ctx, []string{tbl}, nil, cursors); err == nil {

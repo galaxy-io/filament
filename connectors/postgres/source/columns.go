@@ -180,21 +180,12 @@ func (d *rowDecoder) appendRow(w arrowbatch.RowWriter, raw [][]byte) error {
 }
 
 // texts renders the columns at idx in the text form PostgreSQL parses back for
-// a cursor bound: keyset keys and incremental watermarks. An index past the
-// decoded columns names a text column the query appended after them, such as
-// an expression cursor.
+// a cursor bound: keyset keys and incremental watermarks.
 func (d *rowDecoder) texts(raw [][]byte, idx []int) ([]string, error) {
 	out := make([]string, len(idx))
 	for n, i := range idx {
-		if i >= len(raw) {
-			return nil, fmt.Errorf("row has %d values, want key column %d", len(raw), i)
-		}
 		if raw[i] == nil {
 			continue // cannot occur for a real key
-		}
-		if i >= len(d.types) {
-			out[n] = string(raw[i])
-			continue
 		}
 		b, err := d.types[i].toText(nil, raw[i])
 		if err != nil {

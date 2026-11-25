@@ -27,9 +27,6 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	if s.cursorLookbacks == nil {
 		s.cursorLookbacks = map[string]int{}
 	}
-	if s.cursorExprs == nil {
-		s.cursorExprs = map[string]string{}
-	}
 	if err := s.configureCursors(resources, cursors); err != nil {
 		return nil, err
 	}
@@ -43,12 +40,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 			return nil, fmt.Errorf("incremental %q requires a primary key", table)
 		}
 		qualified := pgx.Identifier{s.schema, table}.Sanitize()
-		cursor, err := s.incrementalCursor(ctx, table, qualified)
+		cursor, err := s.incrementalCursor(ctx, table)
 		if err != nil {
 			return nil, err
-		}
-		if err := sqlcursor.CheckKeyNames(physicalNames(append([]pkColumn{cursor}, pks...))...); err != nil {
-			return nil, fmt.Errorf("incremental %q: %w", table, err)
 		}
 		lookback := int(cursors[table].LookbackSeconds)
 		switch {
@@ -93,37 +87,25 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 }
 
 // configureCursors applies this plan's cursor configuration to each planned
-// resource. A resource without a field or expression in cursors selects its
-// cursor afresh rather than keep one an earlier call set.
+// resource. A resource without a field in cursors selects its cursor afresh
+// rather than keep one an earlier call set.
 func (s *Source) configureCursors(resources []string, cursors map[string]filament.ResourceCursorConfig) error {
 	for _, resource := range resources {
-		field, expr, err := sqlcursor.Settings(resource, cursors[resource])
-		if err != nil {
+		if err := sqlcursor.CheckSettings(resource, cursors[resource]); err != nil {
 			return err
 		}
-		if field != "" {
+		if field := cursors[resource].Field; field != "" {
 			s.cursorColumns[resource] = field
 		} else {
 			delete(s.cursorColumns, resource)
 		}
-		s.cursorExprs[resource] = expr
 	}
 	return nil
 }
 
-// incrementalCursor resolves the table's cursor: the configured expression or
-// column, or the recommended one.
-func (s *Source) incrementalCursor(ctx context.Context, table, qualified string) (pkColumn, error) {
-	if expr := s.cursorExprs[table]; expr != "" {
-		typ, err := s.describeExpression(ctx, qualified, expr)
-		if err != nil {
-			return pkColumn{}, fmt.Errorf("incremental %q: %w", table, err)
-		}
-		if !isCursorType(typ) {
-			return pkColumn{}, fmt.Errorf("incremental %q cursor expression must be a timestamp or integer value, got %s", table, typ)
-		}
-		return expressionKey(expr, typ), nil
-	}
+// incrementalCursor resolves the table's cursor: the configured column, or
+// the recommended one.
+func (s *Source) incrementalCursor(ctx context.Context, table string) (pkColumn, error) {
 	schema, err := s.Schema(ctx, table)
 	if err != nil {
 		return pkColumn{}, fmt.Errorf("incremental %q schema: %w", table, err)
@@ -186,14 +168,7 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 	if err != nil {
 		return err
 	}
-	selectList := dec.selectList
 	cursorIdx := dec.index(cursor.name)
-	if cursor.expr != "" {
-		// The row does not carry an expression's value, so it trails the
-		// row's columns for each row's key to take the cursor from.
-		selectList += ", (" + cursor.ref() + ")::text"
-		cursorIdx = len(dec.types)
-	}
 	if cursorIdx < 0 {
 		return fmt.Errorf("incremental %q cursor column %q not in table", table, cursor.name)
 	}
@@ -235,7 +210,7 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 	}
 	for {
 		where, args := incrementalBounds(cols, low, high, lowExclusive)
-		sql := incrementalPageSQL(qualified, selectList, cols, where, s.pageSize)
+		sql := incrementalPageSQL(qualified, dec.selectList, cols, where, s.pageSize)
 		n, last, err := s.appendPage(ctx, tx, sql, w, dec, rowmodel.Meta{}, keyIdx, remaining(limit, emitted), args...)
 		if err != nil {
 			return fmt.Errorf("incremental %q: %w", table, err)
@@ -317,16 +292,4 @@ func incrementalPageSQL(qualified, selectList string, cols []pkColumn, where str
 		q += fmt.Sprintf(" LIMIT %d", pageSize)
 	}
 	return q
-}
-
-// physicalNames lists the names of the columns among cols, leaving out an
-// expression cursor.
-func physicalNames(cols []pkColumn) []string {
-	names := make([]string, 0, len(cols))
-	for _, c := range cols {
-		if c.expr == "" {
-			names = append(names, c.name)
-		}
-	}
-	return names
 }

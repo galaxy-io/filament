@@ -49,7 +49,7 @@ import {
   getEdgeResourceStatus,
 } from "@/pages/pipelines/canvas/utils";
 import { usePipelineResourceSinkFields } from "@/pages/pipelines/components/resource/hooks/usePipelineResourceSinkFields";
-import PipelineResourceCustomCursorFields from "@/pages/pipelines/components/resource/PipelineResourceCustomCursorFields";
+import PipelineResourceCursorStartField from "@/pages/pipelines/components/resource/PipelineResourceCursorStartField";
 import PipelineResourceSinkField from "@/pages/pipelines/components/resource/PipelineResourceSinkField";
 import { PipelineResourceStatusField } from "@/pages/pipelines/components/resource/types";
 import {
@@ -98,7 +98,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     cursorOptions,
     defaultCursor,
     isManagedIncremental,
-    hasCustomCursors,
+    hasCursorStart,
     isColumnSelectable,
     partitions,
     sinkConnection,
@@ -112,14 +112,12 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     writeMode,
     cursors,
     cursor,
-    cursorExpression,
     cursorStart,
     readModeSelectOptions,
     writeModeSelectOptions,
     handleReadModeChange,
     handleWriteModeChange,
     handleCursorChange,
-    handleCursorExpressionChange,
     handleCursorStartChange,
   } = usePipelineCanvasEdgeConfig(edge, {
     readModeOptions,
@@ -131,12 +129,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     hasReadLevers,
   });
   const destinationResource = edge.data?.destinationResource ?? "";
-  const status = getEdgeResourceStatus(options, {
-    verdict,
-    readMode,
-    writeMode,
-    cursor: cursorExpression === "" ? cursor : cursorExpression,
-  });
+  const status = getEdgeResourceStatus(options, { verdict, readMode, writeMode, cursor });
   const getFieldError = (field: PipelineResourceStatusField) =>
     status?.isBlocking && status.field === field ? status.message : undefined;
 
@@ -158,21 +151,9 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
           .filter((column) => column.isPrimaryKey)
           .map((column) => column.name),
         cursor: cursor || defaultCursor,
-        isCursorLocked:
-          hasReadLevers &&
-          readMode === ReadMode.INCREMENTAL &&
-          !isManagedIncremental &&
-          cursorExpression === "",
+        isCursorLocked: hasReadLevers && readMode === ReadMode.INCREMENTAL && !isManagedIncremental,
       }),
-    [
-      columns,
-      cursor,
-      cursorExpression,
-      defaultCursor,
-      hasReadLevers,
-      readMode,
-      isManagedIncremental,
-    ],
+    [columns, cursor, defaultCursor, hasReadLevers, readMode, isManagedIncremental],
   );
   const selectedColumnNames = useMemo(
     () =>
@@ -325,19 +306,17 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                   ) : (
                     <>
                       <PipelineCanvasPanelResourceCursorField
-                        value={cursorExpression === "" ? (cursor ?? "") : ""}
+                        value={cursor ?? ""}
                         options={cursorOptions}
                         isDisabled={isReadOnly || isLoading}
                         error={getFieldError(PipelineResourceStatusField.CURSOR)}
                         onChange={handleCursorChange}
                       />
-                      {hasCustomCursors && (
-                        <PipelineResourceCustomCursorFields
-                          expression={cursorExpression}
-                          start={cursorStart}
+                      {hasCursorStart && (
+                        <PipelineResourceCursorStartField
+                          value={cursorStart}
                           isDisabled={isReadOnly || isLoading}
-                          onExpressionChange={handleCursorExpressionChange}
-                          onStartChange={handleCursorStartChange}
+                          onChange={handleCursorStartChange}
                         />
                       )}
                     </>

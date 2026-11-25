@@ -158,8 +158,8 @@ func inspectResource(ctx context.Context, source filament.Source, resource strin
 	if managed, ok := source.(filament.ManagedIncrementalSource); ok {
 		inspection.ManagedIncremental = managed.ManagedIncremental(resource)
 	}
-	if custom, ok := source.(filament.CustomCursorSource); ok {
-		inspection.CustomCursors = custom.CustomCursors()
+	if starts, ok := source.(filament.CursorStartSource); ok {
+		inspection.CursorStart = starts.CursorStart()
 	}
 	failed := func(err error) filament.Inspection {
 		inspection.Status, inspection.Message = filament.InspectFailed, err.Error()

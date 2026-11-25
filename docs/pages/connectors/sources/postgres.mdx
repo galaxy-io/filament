@@ -114,41 +114,24 @@ incremental, so changes committed during the backfill are replayed rather
 than lost. Hard deletes are not observable through an update watermark. Use
 CDC when deletes must be replicated.
 
-### Custom cursors
+### Start value
 
-A pipeline resource can follow a cursor expression in place of a column. The
-expression is SQL over the table's columns and must produce a timestamp or
-integer value.
-
-```sql
-COALESCE(updated_at, created_at)
-```
-
-Filament prepares the expression against the table before the run, which
-checks its type without reading rows, and rejects text that is not a single
-expression. The expression reads only the table's own columns, so a subquery
-is rejected. It may call only built-in conditional, conversion, date, time and
-arithmetic functions such as `COALESCE`, `GREATEST`, `date_trunc`,
-`to_timestamp` and `EXTRACT`, by their plain names. Other functions are
-rejected, including ones that read other tables such as `table_to_xml`. A
-row's cursor must not change between runs, so anything that reads the clock
-is rejected too, such as `now()`, `CURRENT_TIMESTAMP`, `clock_timestamp()` or
-a `'now'` literal, as is `random()`. Backslashes, Unicode escapes (`U&`) and
-control characters are rejected. Rows whose expression is `NULL` are skipped. A filter on an
-expression cannot use a plain column index, so a large table needs an
-expression index for reads to stay fast.
-
-```sql
-CREATE INDEX users_cursor_idx ON users ((COALESCE(updated_at, created_at)), id);
-```
-
-A resource can also set a start value. The first run then reads only the rows
+A resource can set a start value. The first run then reads only the rows
 whose cursor is greater than it and skips the backfill. The value is any text
 that casts to the cursor's type, such as `2026-01-01` or `1500000`. Relative
 inputs such as `now` or `today` resolve to a new value on every run and are
-rejected. Changing
-the start value, the column or the expression restarts the resource from the
-new setting.
+rejected. Changing the start value or the column restarts the resource from
+the new setting.
+
+A cursor must be a column. When `updated_at` is `NULL` until a row's first
+update, add a generated column that falls back to `created_at` and use it as
+the cursor. An index on it keeps reads fast.
+
+```sql
+ALTER TABLE users ADD COLUMN changed_at timestamptz NOT NULL
+  GENERATED ALWAYS AS (COALESCE(updated_at, created_at)) STORED;
+CREATE INDEX users_changed_at_idx ON users (changed_at, id);
+```
 
 ## CDC
 

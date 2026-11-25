@@ -56,7 +56,6 @@ type Source struct {
 	// Per-resource incremental settings populated by PlanIncremental.
 	cursorColumns   map[string]string
 	cursorLookbacks map[string]int
-	cursorExprs     map[string]string
 
 	// Replication-client identity and endpoint for the CDC path (see cdc.go),
 	// captured from the DSN at Configure.
@@ -89,7 +88,7 @@ var (
 	_ filament.LiveValidatable      = (*Source)(nil)
 	_ filament.SchemaProvider       = (*Source)(nil)
 	_ filament.CursorColumnProvider = (*Source)(nil)
-	_ filament.CustomCursorSource   = (*Source)(nil)
+	_ filament.CursorStartSource    = (*Source)(nil)
 	_ filament.IncrementalPlanner   = (*Source)(nil)
 	_ filament.Resumable            = (*Source)(nil)
 	_ filament.ResumePlanner        = (*Source)(nil)

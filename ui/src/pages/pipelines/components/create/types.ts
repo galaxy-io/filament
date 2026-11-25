@@ -35,9 +35,9 @@ export interface CreatePipelineModalState {
   resourceSelection: Record<Connection["id"], Record<Resource["name"], boolean>>;
   resourceReadModes: Record<Connection["id"], Record<Resource["name"], ReadMode>>;
   resourceCursors: Record<Connection["id"], Record<Resource["name"], ResourceColumn["name"]>>;
-  resourceCustomCursors: Record<
+  resourceCursorStarts: Record<
     Connection["id"],
-    Record<Resource["name"], CreatePipelineModalCustomCursor>
+    Record<Resource["name"], ResourceCursorConfig["start"]>
   >;
   resourceColumns: Record<Connection["id"], Record<Resource["name"], ResourceColumn["name"][]>>;
   resourcePartitions: Record<
@@ -68,11 +68,6 @@ export type CreatePipelineModalSeed = Pick<
 
 export type CreatePipelineModalSeedSearch = Pick<FilamentFlowSeed, "sourceId" | "sinkIds">;
 
-export interface CreatePipelineModalCustomCursor {
-  expression: ResourceCursorConfig["expression"];
-  start: ResourceCursorConfig["start"];
-}
-
 export interface CreatePipelineModalResourceRow {
   name: Resource["name"];
   displayName: Resource["displayName"];
@@ -84,9 +79,8 @@ export interface CreatePipelineModalResourceRow {
   writeModeOptions: WriteMode[];
   cursorField: ResourceColumn["name"];
   cursorOptions: ResourceColumn[];
-  cursorExpression: ResourceCursorConfig["expression"];
   cursorStart: ResourceCursorConfig["start"];
-  hasCustomCursors: boolean;
+  hasCursorStart: boolean;
   managedIncremental: boolean;
   columns: ResourceColumn[];
   selectedColumns: ResourceColumn["name"][];

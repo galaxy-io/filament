@@ -6,8 +6,7 @@ package sqlserver
 // from a watermark taken before it starts; later runs read the rows after the
 // watermark, up to a high mark taken when the run starts.
 //
-// The cursor is a NOT NULL datetime, integer or rowversion column, or an
-// expression over the columns of one of those types (see cursor.go). A
+// The cursor is a NOT NULL datetime, integer or rowversion column. A
 // configured start value replaces the first run's backfill: the run reads the
 // rows after it.
 //
@@ -49,16 +48,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if !t.orderedKey() {
 			return nil, fmt.Errorf("incremental %q has a sql_variant primary key column, which a watermark cannot order", name)
 		}
-		cursor, err := s.incrementalCursor(ctx, t)
+		cursor, err := s.incrementalCursor(t)
 		if err != nil {
 			return nil, err
-		}
-		names := columnNames(t.pks)
-		if cursor.expr == "" {
-			names = append(names, cursor.name)
-		}
-		if err := sqlcursor.CheckKeyNames(names...); err != nil {
-			return nil, fmt.Errorf("incremental %q: %w", name, err)
 		}
 		if s.cursorLookbacks[name] > 0 && !isTimeCursor(cursor.decl) {
 			return nil, fmt.Errorf("incremental %q: a lookback needs a datetime cursor, not %s", name, cursor.decl)
@@ -110,19 +102,14 @@ func (s *Source) configureCursors(resources []string, cursors map[string]filamen
 	if s.cursorLookbacks == nil {
 		s.cursorLookbacks = map[string]int{}
 	}
-	if s.cursorExprs == nil {
-		s.cursorExprs = map[string]string{}
-	}
 	// Each planned resource takes its configuration from this call alone. A
 	// resource without a cursor field, or not in cursors at all, selects its
 	// cursor afresh rather than keep one an earlier call set.
 	for _, resource := range resources {
-		field, expr, err := sqlcursor.Settings(resource, cursors[resource])
-		if err != nil {
+		if err := sqlcursor.CheckSettings(resource, cursors[resource]); err != nil {
 			return err
 		}
-		s.cursorExprs[resource] = expr
-		if field != "" {
+		if field := cursors[resource].Field; field != "" {
 			s.cursorColumns[resource] = field
 		} else {
 			delete(s.cursorColumns, resource)
@@ -145,19 +132,9 @@ func incrementalKey(cursor keyColumn, pks []column) (cols, types []string) {
 	return cols, types
 }
 
-// incrementalCursor resolves the table's cursor: the configured expression
-// or column, or the recommended one.
-func (s *Source) incrementalCursor(ctx context.Context, t *table) (keyColumn, error) {
-	if expr := s.cursorExprs[t.name]; expr != "" {
-		decl, err := s.describeExpression(ctx, t, expr)
-		if err != nil {
-			return keyColumn{}, fmt.Errorf("incremental %q: %w", t.name, err)
-		}
-		if !isCursorType(decl) {
-			return keyColumn{}, fmt.Errorf("incremental %q cursor expression must be a datetime, integer or rowversion value, got %s", t.name, decl)
-		}
-		return expressionKey(expr, decl), nil
-	}
+// incrementalCursor resolves the table's cursor: the configured column, or
+// the recommended one.
+func (s *Source) incrementalCursor(t *table) (keyColumn, error) {
 	var c column
 	if configured := s.cursorColumns[t.name]; configured != "" {
 		var err error
@@ -234,15 +211,8 @@ func (s *Source) incrementalJob(ctx context.Context, sink arrowbatch.Inlet, name
 			schema: t.schema, limit: limit, keyNames: ks.Cols,
 			open: builder(sink, name, 0, t.schema),
 		}
-		selectList := t.selectList
-		if keys[0].expr != "" {
-			// The row does not carry an expression's value, so it leads the
-			// result for the reader to take each row's cursor from.
-			selectList = keyValue(keys[0].decl, keys[0].ref()) + " AS [_filament_cursor], " + selectList
-			r.skip = 1
-		}
 		query := fmt.Sprintf("SELECT %s%s FROM %s t WHERE %s ORDER BY %s",
-			top(limit), selectList, t.qualified, strings.Join(clauses, " AND "), keyOrder(keys, ""))
+			top(limit), t.selectList, t.qualified, strings.Join(clauses, " AND "), keyOrder(keys, ""))
 		if err := readRows(ctx, q, query, args, r); err != nil {
 			return fmt.Errorf("incremental %q: %w", name, err)
 		}
@@ -331,15 +301,10 @@ func minTime(decl string) time.Time {
 	}
 }
 
-// keyColumns rebuilds a checkpoint's key columns, an expression cursor from
-// its recorded text.
+// keyColumns rebuilds a checkpoint's key columns.
 func keyColumns(names, types []string) []keyColumn {
 	keys := make([]keyColumn, len(names))
 	for i, name := range names {
-		if expr, ok := sqlcursor.SplitKey(name); ok {
-			keys[i] = expressionKey(expr, typeAt(types, i))
-			continue
-		}
 		keys[i] = keyColumn{name: name, decl: typeAt(types, i)}
 	}
 	return keys
