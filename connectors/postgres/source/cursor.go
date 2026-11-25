@@ -181,6 +181,12 @@ func checkExpression(expr string) error {
 	if len(expr) > maxExpressionLen {
 		return fmt.Errorf("cursor expression is longer than %d characters", maxExpressionLen)
 	}
+	// E'...' strings, and plain ones when standard_conforming_strings is
+	// off, escape a quote with a backslash, which the quote scan below does
+	// not follow. A cursor expression has no use for one.
+	if strings.ContainsRune(expr, '\\') {
+		return errors.New("cursor expression must not contain '\\'")
+	}
 	depth := 0
 	var quote byte // the open quote character, 0 outside one
 	for i := 0; i < len(expr); i++ {
@@ -222,21 +228,57 @@ func checkExpression(expr string) error {
 		return errors.New("cursor expression has an unclosed parenthesis")
 	}
 	// An expression reads the table's own columns. SELECT and TABLE start a
-	// subquery, which could read another table under the source's login.
+	// subquery, and built-in functions such as table_to_xml or query_to_xml
+	// read other tables without one, either under the source's login. So a
+	// call must name an allowed function, unquoted and unqualified.
 	for _, w := range exprWords(expr) {
-		if !w.quoted && (w.text == "select" || w.text == "table") {
+		switch {
+		case !w.quoted && (w.text == "select" || w.text == "table"):
 			return errors.New("cursor expression must not contain a subquery; use the table's own columns")
+		case w.call && (w.quoted || w.qualified || !slices.Contains(allowedCalls, w.text)):
+			return fmt.Errorf("cursor expression must not call %s; use date, time, conditional and arithmetic functions over the table's own columns", w.text)
 		}
 	}
 	return nil
 }
 
+// allowedCalls are the words a cursor expression may follow with '(': the
+// keywords that can precede a parenthesis, type names in a cast, and
+// built-in functions that compute a value from their arguments alone. Each
+// holds its value for the transaction a read runs in, which compares the
+// expression against a high watermark taken in an earlier statement, so
+// clock_timestamp(), statement_timestamp() and random() stay out.
+var allowedCalls = []string{
+	// keywords
+	"and", "or", "not", "in", "is", "between", "like", "ilike", "similar",
+	"case", "when", "then", "else", "as", "from", "at", "zone", "distinct",
+	"any", "some", "all",
+	// types
+	"timestamp", "timestamptz", "date", "time", "timetz", "interval",
+	"int", "int2", "int4", "int8", "integer", "smallint", "bigint",
+	"numeric", "decimal", "real", "float4", "float8", "text", "varchar",
+	"char", "character", "varying", "bpchar",
+	// conditional
+	"coalesce", "nullif", "greatest", "least",
+	// conversion
+	"cast", "to_timestamp", "to_date", "to_char", "to_number",
+	// date and time
+	"extract", "date_part", "date_trunc", "date_bin", "make_date", "make_time",
+	"make_timestamp", "make_timestamptz", "make_interval", "timezone", "age",
+	"isfinite", "justify_days", "justify_hours", "justify_interval",
+	"now", "transaction_timestamp", "current_timestamp", "localtimestamp",
+	// arithmetic and text
+	"abs", "ceil", "ceiling", "floor", "round", "trunc", "mod", "sign", "div",
+	"length", "lower", "upper", "trim", "btrim",
+}
+
 // exprWord is an identifier or keyword of an expression outside string
 // literals: bare ones lowercased, as the server folds them, and quoted ones
-// as written. call reports a '(' after it, so the word names a function.
+// as written. call reports a '(' after it, so the word names a function,
+// and qualified a '.' before it, so it is the last part of a dotted name.
 type exprWord struct {
-	text         string
-	quoted, call bool
+	text                    string
+	quoted, call, qualified bool
 }
 
 // exprWords lists the words of an expression checkExpression accepted.
@@ -244,12 +286,20 @@ func exprWords(expr string) []exprWord {
 	var words []exprWord
 	isStart := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 }
 	isPart := func(c byte) bool { return isStart(c) || c >= '0' && c <= '9' || c == '$' }
+	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+	afterDot := false // the last token was a '.'
 	for i := 0; i < len(expr); {
 		c := expr[i]
 		var w exprWord
 		switch {
+		case isSpace(c):
+			i++
+			continue
+		case c == '.':
+			i, afterDot = i+1, true
+			continue
 		case c == '\'':
-			i = skipQuoted(expr, i, '\'')
+			i, afterDot = skipQuoted(expr, i, '\''), false
 			continue
 		case c == '"':
 			end := skipQuoted(expr, i, '"')
@@ -262,11 +312,12 @@ func exprWords(expr string) []exprWord {
 			}
 			w, i = exprWord{text: strings.ToLower(expr[i:j])}, j
 		default:
-			i++
+			i, afterDot = i+1, false
 			continue
 		}
+		w.qualified, afterDot = afterDot, false
 		j := i
-		for j < len(expr) && (expr[j] == ' ' || expr[j] == '\t' || expr[j] == '\n' || expr[j] == '\r') {
+		for j < len(expr) && isSpace(expr[j]) {
 			j++
 		}
 		w.call = j < len(expr) && expr[j] == '('
@@ -289,41 +340,6 @@ func skipQuoted(expr string, i int, quote byte) int {
 		return j + 1
 	}
 	return len(expr)
-}
-
-// perStatementFunctions are stable functions whose value still changes from
-// one statement to the next in a transaction. Volatile functions change
-// within one.
-var perStatementFunctions = []string{"statement_timestamp"}
-
-// checkStableExpression rejects an expression that calls a function whose
-// value can change between the read of the high watermark and the reads of
-// the pages under it, such as clock_timestamp() or random(). A page bound
-// compares the expression against that watermark, so a value that moved
-// would drop rows from the read. now() and the CURRENT_ keywords hold for the
-// whole transaction the read runs in, so they pass. A name with any volatile
-// overload is refused.
-func checkStableExpression(ctx context.Context, tx pgx.Tx, expr string) error {
-	var calls []string
-	for _, w := range exprWords(expr) {
-		if w.call {
-			calls = append(calls, w.text)
-		}
-	}
-	if len(calls) == 0 {
-		return nil
-	}
-	var name string
-	err := tx.QueryRow(ctx, `SELECT proname FROM pg_catalog.pg_proc
-WHERE proname = ANY($1) AND (provolatile = 'v' OR proname = ANY($2))
-ORDER BY proname LIMIT 1`, calls, perStatementFunctions).Scan(&name)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return nil
-	case err != nil:
-		return fmt.Errorf("describe cursor expression: %w", err)
-	}
-	return fmt.Errorf("cursor expression must not call %s(): its value changes while a run reads, which would skip rows", name)
 }
 
 // describeExpression returns the type of expr over the table. It prepares a
@@ -350,9 +366,6 @@ func (s *Source) describeExpression(ctx context.Context, qualified, expr string)
 	var typ string
 	if err := tx.QueryRow(ctx, "SELECT format_type($1::oid, NULL)", desc.Fields[0].DataTypeOID).Scan(&typ); err != nil {
 		return "", fmt.Errorf("describe cursor expression: %w", err)
-	}
-	if err := checkStableExpression(ctx, tx, expr); err != nil {
-		return "", err
 	}
 	return typ, nil
 }

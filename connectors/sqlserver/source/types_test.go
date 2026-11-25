@@ -202,14 +202,16 @@ func TestIntDecoderRejectsAWiderValue(t *testing.T) {
 
 func TestFloat32DecoderRejectsAWiderValue(t *testing.T) {
 	dec := floatDecoder(rowmodel.LogicalFloat32)
-	for _, v := range []float64{1.5, 3.4e38, math.Inf(1)} {
+	for _, v := range []float64{0, math.Copysign(0, -1), 1.5, -1.5, 3.4e38, 1e-38, math.Inf(1)} {
 		w := &recordingWriter{}
 		if err := dec(nil, w, binary.LittleEndian.AppendUint64(nil, math.Float64bits(v))); err != nil {
 			t.Errorf("%g rejected: %v", v, err)
 		}
 	}
-	if err := dec(nil, &recordingWriter{}, binary.LittleEndian.AppendUint64(nil, math.Float64bits(1e100))); err == nil {
-		t.Error("1e100 accepted as real")
+	for _, v := range []float64{1e100, -1e100, 1e-100, -1e-100} {
+		if err := dec(nil, &recordingWriter{}, binary.LittleEndian.AppendUint64(nil, math.Float64bits(v))); err == nil {
+			t.Errorf("%g accepted as real", v)
+		}
 	}
 }
 

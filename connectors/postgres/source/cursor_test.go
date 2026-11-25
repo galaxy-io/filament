@@ -30,6 +30,9 @@ func TestCheckExpression(t *testing.T) {
 		"(id)",
 		`COALESCE("select", 'select 1')`,
 		"updated_at AT TIME ZONE 'UTC'",
+		"CAST(date_trunc('second', LEAST(updated_at, now())) AS timestamp(3))",
+		"EXTRACT(EPOCH FROM (updated_at))::bigint",
+		"t.updated_at + make_interval(secs => 1)",
 	} {
 		if err := checkExpression(expr); err != nil {
 			t.Errorf("checkExpression(%q) = %v", expr, err)
@@ -48,6 +51,16 @@ func TestCheckExpression(t *testing.T) {
 		"(SELECT max(x) FROM other)",
 		"(select x from other limit 1)",
 		"(TABLE other)",
+		`length(E'\'' || (select max(id) from other) || E'\'')`,
+		`U&'\0041'`,
+		"length(table_to_xml('other', true, false, '')::text)",
+		"length(query_to_xml('select 1', true, false, '')::text)",
+		"pg_catalog.coalesce(a, b)",
+		`"coalesce"(a, b)`,
+		"clock_timestamp()",
+		"statement_timestamp()",
+		"random()::int",
+		"my_fn(updated_at)",
 		strings.Repeat("a", maxExpressionLen+1),
 	} {
 		if err := checkExpression(expr); err == nil {

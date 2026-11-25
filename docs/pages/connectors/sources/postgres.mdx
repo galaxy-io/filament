@@ -127,10 +127,12 @@ COALESCE(updated_at, created_at)
 Filament prepares the expression against the table before the run, which
 checks its type without reading rows, and rejects text that is not a single
 expression. The expression reads only the table's own columns, so a subquery
-is rejected. It must also hold its value for the whole run. Functions whose
-value changes during a read, such as `clock_timestamp()`,
-`statement_timestamp()` or `random()`, are rejected. `now()` holds for the run
-and is allowed. Rows whose expression is `NULL` are skipped. A filter on an
+is rejected. It may call only built-in conditional, conversion, date, time and
+arithmetic functions such as `COALESCE`, `GREATEST`, `date_trunc`,
+`to_timestamp`, `EXTRACT` and `now()`, by their plain names. Other functions
+are rejected, including ones that read other tables such as `table_to_xml`,
+and ones whose value changes during a read such as `clock_timestamp()`,
+`statement_timestamp()` or `random()`. A backslash is rejected too. Rows whose expression is `NULL` are skipped. A filter on an
 expression cannot use a plain column index, so a large table needs an
 expression index for reads to stay fast.
 
