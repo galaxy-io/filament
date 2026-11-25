@@ -53,6 +53,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
+		if err := checkKeyNames(cursor, t.pks); err != nil {
+			return nil, fmt.Errorf("incremental %q: %w", name, err)
+		}
 		if s.cursorLookbacks[name] > 0 && !isTimeCursor(cursor.decl) {
 			return nil, fmt.Errorf("incremental %q: a lookback needs a datetime cursor, not %s", name, cursor.decl)
 		}
@@ -232,7 +235,10 @@ func (s *Source) incrementalJob(ctx context.Context, sink arrowbatch.Inlet, name
 			clauses = append(clauses, tupleCmp(keys[:1], ">", []string{start}, &args))
 		}
 		if len(low) == len(keys) {
-			if lookback == 0 {
+			// Under a row limit, rows a lookback re-reads can fill the whole
+			// read and hold the watermark where it was for good, so a limited
+			// read starts after the watermark.
+			if lookback == 0 || limit > 0 {
 				clauses = append(clauses, tupleCmp(keys, ">", low, &args))
 			} else {
 				// A lookback re-reads from a cursor value, inclusive; one

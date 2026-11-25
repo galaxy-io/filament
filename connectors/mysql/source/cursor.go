@@ -17,6 +17,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -202,6 +203,97 @@ func checkExpression(expr string) error {
 	}
 	if depth != 0 {
 		return errors.New("cursor expression has an unclosed parenthesis")
+	}
+	for _, w := range exprWords(expr) {
+		switch {
+		case w.text == "select" || w.text == "table":
+			// A subquery could read another table under the source's login.
+			return errors.New("cursor expression must not contain a subquery; use the table's own columns")
+		case slices.Contains(movingFunctions, w.text) || w.text == "unix_timestamp" && w.emptyCall:
+			return fmt.Errorf("cursor expression must not use %s: its value changes while a run reads, which would skip rows", strings.ToUpper(w.text))
+		}
+	}
+	return nil
+}
+
+// movingFunctions return a different value from one statement to the next.
+// A read compares the expression against a high watermark taken in an
+// earlier statement, so a value that moved would drop rows from the read.
+var movingFunctions = []string{
+	"now", "current_timestamp", "localtime", "localtimestamp", "sysdate",
+	"curdate", "current_date", "curtime", "current_time",
+	"utc_timestamp", "utc_date", "utc_time", "rand", "uuid", "uuid_short",
+}
+
+// exprWord is a bare word of an expression outside quotes, lowercased. call
+// reports a '(' after it, and emptyCall a call without arguments.
+type exprWord struct {
+	text            string
+	call, emptyCall bool
+}
+
+// exprWords lists the bare words of an expression checkExpression accepted.
+func exprWords(expr string) []exprWord {
+	var words []exprWord
+	isStart := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 }
+	isPart := func(c byte) bool { return isStart(c) || c >= '0' && c <= '9' || c == '$' }
+	skipSpace := func(j int) int {
+		for j < len(expr) && (expr[j] == ' ' || expr[j] == '\t' || expr[j] == '\n' || expr[j] == '\r') {
+			j++
+		}
+		return j
+	}
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		switch {
+		case c == '\'' || c == '"' || c == '`':
+			i = skipQuoted(expr, i)
+		case isStart(c) && (i == 0 || !isPart(expr[i-1])):
+			j := i
+			for j < len(expr) && isPart(expr[j]) {
+				j++
+			}
+			w := exprWord{text: strings.ToLower(expr[i:j])}
+			if k := skipSpace(j); k < len(expr) && expr[k] == '(' {
+				w.call = true
+				if k = skipSpace(k + 1); k < len(expr) && expr[k] == ')' {
+					w.emptyCall = true
+				}
+			}
+			words = append(words, w)
+			i = j
+		default:
+			i++
+		}
+	}
+	return words
+}
+
+// skipQuoted returns the index just past the quoted run that opens at i. A
+// doubled quote escapes itself, and a backslash escapes the next character
+// inside a string.
+func skipQuoted(expr string, i int) int {
+	quote := expr[i]
+	for j := i + 1; j < len(expr); j++ {
+		switch {
+		case expr[j] == '\\' && quote != '`':
+			j++
+		case expr[j] == quote && j+1 < len(expr) && expr[j+1] == quote:
+			j++
+		case expr[j] == quote:
+			return j + 1
+		}
+	}
+	return len(expr)
+}
+
+// checkKeyNames rejects a column whose name starts with exprPrefix, which a
+// checkpoint would read back as an expression.
+func checkKeyNames(cols []pkColumn) error {
+	for _, c := range cols {
+		if c.expr == "" && strings.HasPrefix(c.name, exprPrefix) {
+			return fmt.Errorf("column %q cannot be a cursor or key column: checkpoints reserve the %q prefix for cursor expressions", c.name, exprPrefix)
+		}
 	}
 	return nil
 }

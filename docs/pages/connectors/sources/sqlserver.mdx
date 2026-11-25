@@ -112,6 +112,13 @@ An integer cursor such as an identity column picks up only rows whose value
 grows. Use one on an append-only table, or when every update also raises the
 value. An integer cursor takes no lookback.
 
+An integer cursor also needs values to become visible in order. An identity
+or sequence hands out values when rows are inserted, not when they commit, so
+with concurrent writers `id = 11` can commit while `id = 10` is still open. A
+run that reads `11` first moves the watermark past `10`, which is then never
+read. Use an integer cursor only when writers commit in value order. A
+`rowversion` cursor or CDC covers concurrent writers.
+
 The first incremental run captures the current `(cursor, primary key...)`
 high watermark, then performs a resumable primary-key backfill. Later runs
 read the rows after the watermark up to a high watermark taken when the run
@@ -144,7 +151,12 @@ COALESCE(updated_at, created_at)
 ```
 
 The source asks the server for the expression's type before the run and
-rejects text that is not a single expression. Rows whose expression is `NULL`
+rejects text that is not a single expression. The expression reads only the
+table's own columns and built-in functions. A subquery, a rowset function such
+as `OPENROWSET` and a schema-qualified user-defined function are rejected.
+Functions whose value changes from one statement to the next, such as
+`GETDATE()`, `SYSDATETIME()`, `CURRENT_TIMESTAMP` or `NEWID()`, are rejected
+too, since a run compares the expression across several statements. Rows whose expression is `NULL`
 are skipped. A filter on an expression cannot seek an index, so a large table
 needs an indexed computed column for reads to stay fast.
 
@@ -185,7 +197,9 @@ change, then saves the position it reached. A table without a checkpoint is
 read in full first, unless `snapshot_mode` is `none`.
 
 Change tables hold NULL for computed columns, so CDC reads leave computed
-columns out of the table, in the snapshot as well as in changes.
+columns out of the table, in the snapshot as well as in changes. A table
+whose primary key includes a computed column cannot be read with CDC and is
+not selectable. Full refresh still reads it.
 
 ### Ordering
 

@@ -70,6 +70,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
+		if err := checkKeyNames(append([]pkColumn{cursor}, pks...)); err != nil {
+			return nil, fmt.Errorf("incremental %q: %w", table, err)
+		}
 		if s.cursorLookbacks[table] > 0 && !isTimestampCursorType(cursor.typ) {
 			return nil, fmt.Errorf("incremental %q lookback requires a timestamp cursor, got %q", table, cursor.typ)
 		}
@@ -226,7 +229,10 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 	if len(low) == 0 && ks.Meta[metaCursorStart] != "" {
 		low, lowExclusive = []string{ks.Meta[metaCursorStart]}, true
 	}
-	if len(low) == len(cols) && s.cursorLookbacks[table] > 0 {
+	// A lookback re-reads from a rewound cursor value. Under a row limit the
+	// rows it re-reads can fill the whole read and hold the watermark where
+	// it was for good, so a limited read starts after the watermark.
+	if len(low) == len(cols) && s.cursorLookbacks[table] > 0 && limit <= 0 {
 		low, err = rewindIncrementalLow(ctx, q, low[0], s.cursorLookbacks[table])
 		if err != nil {
 			return fmt.Errorf("incremental %q apply lookback: %w", table, err)

@@ -84,11 +84,23 @@ func TestPostgresIncrementalExpressionCursorWithStart(t *testing.T) {
 		t.Fatalf("restarted ids = %v, want %v", ids, want)
 	}
 
-	for _, expr := range []string{"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)"} {
+	for _, expr := range []string{
+		"name", "MAX(id)", "ROW_NUMBER() OVER (ORDER BY id)",
+		"statement_timestamp()", "GREATEST(updated_at, clock_timestamp())", "pg_catalog.clock_timestamp()",
+	} {
 		cursors[table] = filament.ResourceCursorConfig{Expression: expr, Start: "1"}
 		if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
 			t.Fatalf("expression %q should be rejected", expr)
 		}
+	}
+	// now() holds for the transaction a read runs in.
+	cursors[table] = filament.ResourceCursorConfig{Expression: "LEAST(COALESCE(updated_at, created_at), now())"}
+	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err != nil {
+		t.Fatalf("a transaction-stable expression was rejected: %v", err)
+	}
+	cursors[table] = filament.ResourceCursorConfig{Expression: "COALESCE(updated_at, created_at)", Start: "now"}
+	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
+		t.Fatal("a relative start value should be rejected")
 	}
 	cursors[table] = filament.ResourceCursorConfig{Expression: "id) FROM expr_cursor_users; SELECT (1"}
 	if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {

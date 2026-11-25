@@ -58,7 +58,12 @@ chosen per pipeline resource instead.
 A timestamp cursor must advance on every insert and update the pipeline needs
 to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
 rows whose value grows, so use one on an append-only table or when every
-update also raises the value.
+update also raises the value. Values must also become visible in order.
+`AUTO_INCREMENT` hands out values when rows are inserted, not when they
+commit, so with concurrent writers `id = 11` can commit while `id = 10` is
+still open. A run that reads `11` first moves the watermark past `10`, which
+is then never read. Use an integer cursor only when writers commit in value
+order, and use CDC when concurrent writers cannot promise that.
 
 The first incremental run captures the current `(cursor, primary key...)`
 high watermark, then performs a resumable primary-key backfill. After that
@@ -90,7 +95,11 @@ COALESCE(updated_at, created_at)
 ```
 
 Filament reads the expression's type from the server before the run and
-rejects text that is not a single expression. Rows whose expression is `NULL`
+rejects text that is not a single expression. The expression reads only the
+table's own columns, so a subquery is rejected. Functions whose value changes
+from one statement to the next, such as `NOW()`, `CURRENT_TIMESTAMP`,
+`SYSDATE()` or `RAND()`, are rejected too, since a run compares the
+expression across several statements. Rows whose expression is `NULL`
 are skipped. A filter on an expression cannot use a plain column index, so a
 large table needs an indexed generated column or a functional index for reads
 to stay fast.

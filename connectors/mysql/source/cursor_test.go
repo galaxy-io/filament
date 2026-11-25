@@ -60,6 +60,7 @@ func TestCheckExpression(t *testing.T) {
 		"GREATEST(`Updated`, `Created`)",
 		`IF(status = 'it\'s; fine', updated_at, created_at)`,
 		"IF(status = 'a''b', updated_at, created_at)",
+		"IF(`select` = 'now()', UNIX_TIMESTAMP(updated_at), id)",
 	} {
 		if err := checkExpression(expr); err != nil {
 			t.Errorf("checkExpression(%q) = %v", expr, err)
@@ -75,6 +76,12 @@ func TestCheckExpression(t *testing.T) {
 		"?",
 		"(id",
 		`'it\'`,
+		"(SELECT MAX(x) FROM other)",
+		"(TABLE other LIMIT 1)",
+		"COALESCE(updated_at, NOW())",
+		"CURRENT_TIMESTAMP",
+		"UNIX_TIMESTAMP( )",
+		"RAND()",
 		strings.Repeat("a", maxExpressionLen+1),
 	} {
 		if err := checkExpression(expr); err == nil {
@@ -114,5 +121,14 @@ func TestExpressionCursorBounds(t *testing.T) {
 	q := incrementalPageSQL("`db`.`users`", "t.`id`", cols, where, 10)
 	if !strings.Contains(q, "ORDER BY (COALESCE(a, b)), t.`id` LIMIT 10") {
 		t.Fatalf("page sql = %s", q)
+	}
+}
+
+func TestCheckKeyNamesRejectsExpressionPrefix(t *testing.T) {
+	if err := checkKeyNames([]pkColumn{{name: "id", typ: "bigint"}, {name: "expr:id", typ: "bigint"}}); err == nil {
+		t.Fatal("a column named like an expression key was accepted")
+	}
+	if err := checkKeyNames([]pkColumn{expressionKey("id", "bigint"), {name: "id", typ: "bigint"}}); err != nil {
+		t.Fatalf("expression key rejected: %v", err)
 	}
 }

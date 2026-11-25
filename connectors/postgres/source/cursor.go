@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -61,8 +62,9 @@ func cursorColumnsFromSchema(schema rowmodel.Schema, explicit string) []filament
 	for _, name := range schema.PrimaryKey {
 		pk[name] = true
 	}
+	configured := fieldIndex(schema.Fields, explicit)
 	out := make([]filament.CursorColumn, 0, len(schema.Fields))
-	for _, field := range schema.Fields {
+	for i, field := range schema.Fields {
 		typed := isCursorType(field.Native)
 		eligible := typed && !field.Nullable
 		timestamp := isTimestampType(field.Native)
@@ -70,7 +72,7 @@ func cursorColumnsFromSchema(schema rowmodel.Schema, explicit string) []filament
 		if timestamp {
 			rank = conventionalRank(field.Name)
 		}
-		if explicit != "" && strings.EqualFold(explicit, field.Name) {
+		if i == configured {
 			rank = 1
 		}
 		warning := ""
@@ -89,6 +91,29 @@ func cursorColumnsFromSchema(schema rowmodel.Schema, explicit string) []filament
 	}
 	filament.RecommendCursorColumn(out)
 	return out
+}
+
+// fieldIndex finds the configured cursor column: the field named exactly
+// name, else the only field whose name matches it ignoring case, else -1.
+// PostgreSQL names are case-sensitive, so "UpdatedAt" and "updatedat" can
+// both exist and an exact name must pick its own column.
+func fieldIndex(fields []rowmodel.Field, name string) int {
+	if name == "" {
+		return -1
+	}
+	folded, matches := -1, 0
+	for i, field := range fields {
+		switch {
+		case field.Name == name:
+			return i
+		case strings.EqualFold(field.Name, name):
+			folded, matches = i, matches+1
+		}
+	}
+	if matches != 1 {
+		return -1
+	}
+	return folded
 }
 
 // conventionalRank ranks a conventional cursor name from 2, after the
@@ -117,6 +142,17 @@ func (c pkColumn) ref() string {
 // expressionKey is the key column of a validated cursor expression.
 func expressionKey(expr, typ string) pkColumn {
 	return pkColumn{name: exprPrefix + expr, typ: typ, expr: expr}
+}
+
+// checkKeyNames rejects a column whose name starts with exprPrefix, which a
+// checkpoint would read back as an expression.
+func checkKeyNames(cols []pkColumn) error {
+	for _, c := range cols {
+		if c.expr == "" && strings.HasPrefix(c.name, exprPrefix) {
+			return fmt.Errorf("column %q cannot be a cursor or key column: checkpoints reserve the %q prefix for cursor expressions", c.name, exprPrefix)
+		}
+	}
+	return nil
 }
 
 // keyColumns rebuilds a checkpoint's key columns, an expression cursor from
@@ -185,7 +221,109 @@ func checkExpression(expr string) error {
 	if depth != 0 {
 		return errors.New("cursor expression has an unclosed parenthesis")
 	}
+	// An expression reads the table's own columns. SELECT and TABLE start a
+	// subquery, which could read another table under the source's login.
+	for _, w := range exprWords(expr) {
+		if !w.quoted && (w.text == "select" || w.text == "table") {
+			return errors.New("cursor expression must not contain a subquery; use the table's own columns")
+		}
+	}
 	return nil
+}
+
+// exprWord is an identifier or keyword of an expression outside string
+// literals: bare ones lowercased, as the server folds them, and quoted ones
+// as written. call reports a '(' after it, so the word names a function.
+type exprWord struct {
+	text         string
+	quoted, call bool
+}
+
+// exprWords lists the words of an expression checkExpression accepted.
+func exprWords(expr string) []exprWord {
+	var words []exprWord
+	isStart := func(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 }
+	isPart := func(c byte) bool { return isStart(c) || c >= '0' && c <= '9' || c == '$' }
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		var w exprWord
+		switch {
+		case c == '\'':
+			i = skipQuoted(expr, i, '\'')
+			continue
+		case c == '"':
+			end := skipQuoted(expr, i, '"')
+			w = exprWord{text: strings.ReplaceAll(expr[i+1:max(end-1, i+1)], `""`, `"`), quoted: true}
+			i = end
+		case isStart(c) && (i == 0 || !isPart(expr[i-1])):
+			j := i
+			for j < len(expr) && isPart(expr[j]) {
+				j++
+			}
+			w, i = exprWord{text: strings.ToLower(expr[i:j])}, j
+		default:
+			i++
+			continue
+		}
+		j := i
+		for j < len(expr) && (expr[j] == ' ' || expr[j] == '\t' || expr[j] == '\n' || expr[j] == '\r') {
+			j++
+		}
+		w.call = j < len(expr) && expr[j] == '('
+		words = append(words, w)
+	}
+	return words
+}
+
+// skipQuoted returns the index just past the quoted run that opens at i,
+// where a doubled quote escapes itself.
+func skipQuoted(expr string, i int, quote byte) int {
+	for j := i + 1; j < len(expr); j++ {
+		if expr[j] != quote {
+			continue
+		}
+		if j+1 < len(expr) && expr[j+1] == quote {
+			j++
+			continue
+		}
+		return j + 1
+	}
+	return len(expr)
+}
+
+// perStatementFunctions are stable functions whose value still changes from
+// one statement to the next in a transaction. Volatile functions change
+// within one.
+var perStatementFunctions = []string{"statement_timestamp"}
+
+// checkStableExpression rejects an expression that calls a function whose
+// value can change between the read of the high watermark and the reads of
+// the pages under it, such as clock_timestamp() or random(). A page bound
+// compares the expression against that watermark, so a value that moved
+// would drop rows from the read. now() and the CURRENT_ keywords hold for the
+// whole transaction the read runs in, so they pass. A name with any volatile
+// overload is refused.
+func checkStableExpression(ctx context.Context, tx pgx.Tx, expr string) error {
+	var calls []string
+	for _, w := range exprWords(expr) {
+		if w.call {
+			calls = append(calls, w.text)
+		}
+	}
+	if len(calls) == 0 {
+		return nil
+	}
+	var name string
+	err := tx.QueryRow(ctx, `SELECT proname FROM pg_catalog.pg_proc
+WHERE proname = ANY($1) AND (provolatile = 'v' OR proname = ANY($2))
+ORDER BY proname LIMIT 1`, calls, perStatementFunctions).Scan(&name)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("describe cursor expression: %w", err)
+	}
+	return fmt.Errorf("cursor expression must not call %s(): its value changes while a run reads, which would skip rows", name)
 }
 
 // describeExpression returns the type of expr over the table. It prepares a
@@ -213,6 +351,9 @@ func (s *Source) describeExpression(ctx context.Context, qualified, expr string)
 	if err := tx.QueryRow(ctx, "SELECT format_type($1::oid, NULL)", desc.Fields[0].DataTypeOID).Scan(&typ); err != nil {
 		return "", fmt.Errorf("describe cursor expression: %w", err)
 	}
+	if err := checkStableExpression(ctx, tx, expr); err != nil {
+		return "", err
+	}
 	return typ, nil
 }
 
@@ -227,10 +368,29 @@ func expressionProbe(qualified, expr string) string {
 // type and returns it in the server's text form, so a start of 2024-01-01 and
 // the plan it produced compare equal on the next run.
 func (s *Source) normalizeStart(ctx context.Context, cursor pkColumn, start string) (string, error) {
+	if word := relativeStartWord(start); word != "" {
+		return "", fmt.Errorf("cursor start %q is relative (%s); PostgreSQL resolves it again on every run, which would reset the checkpoint, so give an absolute value", start, word)
+	}
 	var out string
 	q := fmt.Sprintf("SELECT ($1::%s)::text", cursor.typ)
 	if err := s.pool.QueryRow(ctx, q, strings.TrimSpace(start)).Scan(&out); err != nil {
 		return "", fmt.Errorf("cursor start %q is not a %s: %w", start, cursor.typ, err)
 	}
 	return out, nil
+}
+
+// relativeStartWords are the special date and time inputs PostgreSQL resolves
+// against the clock each time it casts them.
+var relativeStartWords = []string{"now", "today", "tomorrow", "yesterday"}
+
+// relativeStartWord returns the relative special input in start, or "".
+func relativeStartWord(start string) string {
+	for _, field := range strings.FieldsFunc(strings.ToLower(start), func(r rune) bool {
+		return r < 'a' || r > 'z'
+	}) {
+		if slices.Contains(relativeStartWords, field) {
+			return field
+		}
+	}
+	return ""
 }

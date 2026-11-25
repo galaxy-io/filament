@@ -133,7 +133,7 @@ func (s *Source) Discover(ctx context.Context, _ filament.DiscoverOpts) (filamen
 	// than with STRING_AGG ... WITHIN GROUP, which needs compatibility level
 	// 110.
 	const q = `
-SELECT t.name, c.name,
+SELECT t.name, c.name, COALESCE(c.is_computed, 0),
 	COALESCE((
 		SELECT SUM(p.rows) FROM sys.partitions p
 		WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)
@@ -151,11 +151,13 @@ ORDER BY t.name, ic.key_ordinal`
 	}
 	defer func() { _ = rows.Close() }()
 	var resources []filament.Resource
+	computedKey := map[string]bool{}
 	for rows.Next() {
 		var name string
 		var key sql.NullString
+		var computed bool
 		var estimated int64
-		if err := rows.Scan(&name, &key, &estimated); err != nil {
+		if err := rows.Scan(&name, &key, &computed, &estimated); err != nil {
 			return filament.DiscoverResult{}, fmt.Errorf("sqlserver source: scan table: %w", err)
 		}
 		if n := len(resources); n == 0 || resources[n-1].Name != name {
@@ -164,6 +166,7 @@ ORDER BY t.name, ic.key_ordinal`
 		if key.Valid {
 			r := &resources[len(resources)-1]
 			r.PrimaryKey = append(r.PrimaryKey, key.String)
+			computedKey[name] = computedKey[name] || computed
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -171,9 +174,11 @@ ORDER BY t.name, ic.key_ordinal`
 	}
 	if s.cdc {
 		// CDC reads a change by its table's key, so a keyless table cannot
-		// be selected; a full refresh reads it whole.
+		// be selected; a full refresh reads it whole. Change tables hold NULL
+		// for computed columns, so a key with one cannot be read either
+		// (tableMeta rejects it).
 		for i := range resources {
-			resources[i].Selectable = len(resources[i].PrimaryKey) > 0
+			resources[i].Selectable = len(resources[i].PrimaryKey) > 0 && !computedKey[resources[i].Name]
 		}
 	}
 	return filament.DiscoverResult{Resources: resources}, nil

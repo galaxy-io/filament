@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -98,6 +99,119 @@ func checkExpression(expr string) error {
 	}
 	if depth != 0 {
 		return errors.New("cursor expression has an unclosed parenthesis")
+	}
+	return checkExpressionScope(expr)
+}
+
+// checkExpressionScope keeps an expression to the table's own columns and
+// built-in functions, as the documentation defines it. A subquery or a
+// rowset function could read another table or server under the source's
+// login, and so could a user-defined function, which T-SQL always calls by a
+// schema-qualified name. A function whose value moves from one statement to
+// the next is refused too: a read compares the expression against a high
+// watermark taken in an earlier statement, so a moved value would drop rows.
+func checkExpressionScope(expr string) error {
+	for _, w := range exprWords(expr) {
+		switch {
+		case w.text == "select" || strings.HasPrefix(w.text, "open") && w.call:
+			return errors.New("cursor expression must not contain a subquery or rowset function; use the table's own columns")
+		case w.call && w.qualified:
+			return errors.New("cursor expression must not call a schema-qualified function; use built-in functions over the table's own columns")
+		case slices.Contains(movingFunctions, w.text):
+			return fmt.Errorf("cursor expression must not use %s: its value changes while a run reads, which would skip rows", strings.ToUpper(w.text))
+		}
+	}
+	return nil
+}
+
+// movingFunctions return a different value from one statement to the next.
+var movingFunctions = []string{
+	"getdate", "getutcdate", "sysdatetime", "sysutcdatetime", "sysdatetimeoffset",
+	"current_timestamp", "newid", "newsequentialid", "rand", "crypt_gen_random",
+}
+
+// exprWord is a bare word of an expression outside quotes, lowercased. call
+// reports a '(' after it, and qualified a '.' before it, so the word is the
+// last part of a multi-part name.
+type exprWord struct {
+	text            string
+	call, qualified bool
+}
+
+// exprWords lists the bare words of an expression checkExpression accepted.
+// A bracketed or double-quoted name is not a word but still marks the word
+// after it, across a '.', as qualified.
+func exprWords(expr string) []exprWord {
+	var words []exprWord
+	isStart := func(c byte) bool {
+		return c == '_' || c == '@' || c == '#' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+	}
+	isPart := func(c byte) bool { return isStart(c) || c >= '0' && c <= '9' || c == '$' }
+	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+	afterDot := false // the last token was a '.'
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		switch {
+		case isSpace(c):
+			i++
+		case c == '\'':
+			i, afterDot = skipQuoted(expr, i, '\''), false
+		case c == '"':
+			i, afterDot = skipQuoted(expr, i, '"'), false
+		case c == '[':
+			i, afterDot = skipQuoted(expr, i, ']'), false
+		case c == '.':
+			i, afterDot = i+1, true
+		case isStart(c) && (i == 0 || !isPart(expr[i-1])):
+			j := i
+			for j < len(expr) && isPart(expr[j]) {
+				j++
+			}
+			w := exprWord{text: strings.ToLower(expr[i:j]), qualified: afterDot}
+			k := j
+			for k < len(expr) && isSpace(expr[k]) {
+				k++
+			}
+			w.call = k < len(expr) && expr[k] == '('
+			words = append(words, w)
+			i, afterDot = j, false
+		default:
+			i, afterDot = i+1, false
+		}
+	}
+	return words
+}
+
+// skipQuoted returns the index just past the quoted run that opens at i and
+// closes with end, where a doubled end escapes itself.
+func skipQuoted(expr string, i int, end byte) int {
+	for j := i + 1; j < len(expr); j++ {
+		if expr[j] != end {
+			continue
+		}
+		if j+1 < len(expr) && expr[j+1] == end {
+			j++
+			continue
+		}
+		return j + 1
+	}
+	return len(expr)
+}
+
+// checkKeyNames rejects a cursor or key column whose name starts with
+// exprPrefix, which a checkpoint would read back as an expression.
+func checkKeyNames(cursor keyColumn, pks []column) error {
+	names := []string{}
+	if cursor.expr == "" {
+		names = append(names, cursor.name)
+	}
+	for _, c := range pks {
+		names = append(names, c.name)
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, exprPrefix) {
+			return fmt.Errorf("column %q cannot be a cursor or key column: checkpoints reserve the %q prefix for cursor expressions", name, exprPrefix)
+		}
 	}
 	return nil
 }

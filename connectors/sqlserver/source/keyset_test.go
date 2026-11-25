@@ -233,6 +233,7 @@ func TestCheckExpression(t *testing.T) {
 		"COALESCE(updated_at, created_at)",
 		"GREATEST([Updated], [Created])",
 		"CASE WHEN status = 'x;y' THEN updated_at ELSE created_at END",
+		"COALESCE(t.[select], CAST('getdate()' AS datetime2), DATEADD(day, 1, t.created_at))",
 	} {
 		if err := checkExpression(expr); err != nil {
 			t.Errorf("checkExpression(%q) = %v", expr, err)
@@ -241,6 +242,15 @@ func TestCheckExpression(t *testing.T) {
 	for _, expr := range []string{
 		"", "id; DROP TABLE users", "id) FROM users UNION SELECT (1",
 		"id -- c", "id /* c */", "(id", "'open", "[open",
+		"(SELECT MAX(x) FROM dbo.other)",
+		"(select top (1) x from other)",
+		"dbo.fn_cursor(updated_at)",
+		"[dbo] . [x].fn(updated_at)",
+		"(SELECT x FROM OPENROWSET('SQLNCLI', 'Server=x;', 'q'))",
+		"OPENJSON(doc)",
+		"COALESCE(updated_at, GETDATE())",
+		"SYSUTCDATETIME()",
+		"CURRENT_TIMESTAMP",
 	} {
 		if err := checkExpression(expr); err == nil {
 			t.Errorf("checkExpression(%q) accepted", expr)
@@ -308,5 +318,28 @@ func TestClearedCursorFieldSelectsAfresh(t *testing.T) {
 	}
 	if err := s.configureCursors([]string{"events"}, map[string]filament.ResourceCursorConfig{"events": {Field: "updated_at"}}); err != nil || s.cursorColumns["events"] != "updated_at" {
 		t.Fatalf("configured field = %q, %v", s.cursorColumns["events"], err)
+	}
+}
+
+func TestCheckKeyNamesRejectsExpressionPrefix(t *testing.T) {
+	if err := checkKeyNames(keyColumn{name: "expr:revision", decl: "int"}, []column{{name: "id"}}); err == nil {
+		t.Fatal("a cursor column named like an expression key was accepted")
+	}
+	if err := checkKeyNames(expressionKey("revision", "int"), []column{{name: "expr:id"}}); err == nil {
+		t.Fatal("a key column named like an expression key was accepted")
+	}
+	if err := checkKeyNames(expressionKey("revision", "int"), []column{{name: "id"}}); err != nil {
+		t.Fatalf("expression cursor rejected: %v", err)
+	}
+}
+
+func TestCheckShardBounds(t *testing.T) {
+	ks := checkpoint.KeysetCheckpoint{Cols: []string{"id"}, Types: []string{"int"}, Shards: []checkpoint.KeysetShard{{Hi: []string{"1", "2"}}}}
+	if checkShardBounds(ks) == nil {
+		t.Fatal("a bound wider than the key was accepted")
+	}
+	ks.Shards = []checkpoint.KeysetShard{{Lo: []string{"1"}, Hi: []string{"5"}, Key: []string{"3"}}}
+	if err := checkShardBounds(ks); err != nil {
+		t.Fatal(err)
 	}
 }

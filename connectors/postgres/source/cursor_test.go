@@ -28,6 +28,8 @@ func TestCheckExpression(t *testing.T) {
 		`GREATEST("Updated", "Created")`,
 		"CASE WHEN status = 'x;y' THEN updated_at ELSE created_at END",
 		"(id)",
+		`COALESCE("select", 'select 1')`,
+		"updated_at AT TIME ZONE 'UTC'",
 	} {
 		if err := checkExpression(expr); err != nil {
 			t.Errorf("checkExpression(%q) = %v", expr, err)
@@ -43,6 +45,9 @@ func TestCheckExpression(t *testing.T) {
 		"$1",
 		"(id",
 		"'unterminated",
+		"(SELECT max(x) FROM other)",
+		"(select x from other limit 1)",
+		"(TABLE other)",
 		strings.Repeat("a", maxExpressionLen+1),
 	} {
 		if err := checkExpression(expr); err == nil {
@@ -135,5 +140,52 @@ func TestCursorColumnsRecommendation(t *testing.T) {
 	schema.Fields = schema.Fields[:1]
 	if r := recommended(cursorColumnsFromSchema(schema, "")); len(r) != 1 || r[0] != "id" {
 		t.Fatalf("recommended %v, want the only eligible [id]", r)
+	}
+}
+
+func TestExprWordsFindsCalls(t *testing.T) {
+	var calls []string
+	for _, w := range exprWords(`pg_catalog.Statement_Timestamp () + "My Fn"(x) - interval '1 day' + 'now()'`) {
+		if w.call {
+			calls = append(calls, w.text)
+		}
+	}
+	if strings.Join(calls, ",") != "statement_timestamp,My Fn" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+func TestFieldIndexPrefersExactName(t *testing.T) {
+	fields := []rowmodel.Field{{Name: "UpdatedAt"}, {Name: "updatedat"}, {Name: "Created"}}
+	if got := fieldIndex(fields, "updatedat"); got != 1 {
+		t.Fatalf("exact name = %d, want 1", got)
+	}
+	if got := fieldIndex(fields, "UPDATEDAT"); got != -1 {
+		t.Fatalf("ambiguous folded name = %d, want -1", got)
+	}
+	if got := fieldIndex(fields, "created"); got != 2 {
+		t.Fatalf("single folded match = %d, want 2", got)
+	}
+}
+
+func TestRelativeStartWord(t *testing.T) {
+	for _, start := range []string{"now", " Today ", "yesterday 12:00", "tomorrow"} {
+		if relativeStartWord(start) == "" {
+			t.Errorf("%q should be relative", start)
+		}
+	}
+	for _, start := range []string{"2024-01-01", "2024-01-01 00:00:00+00", "epoch", "infinity", "100"} {
+		if relativeStartWord(start) != "" {
+			t.Errorf("%q should be absolute", start)
+		}
+	}
+}
+
+func TestCheckKeyNamesRejectsExpressionPrefix(t *testing.T) {
+	if err := checkKeyNames([]pkColumn{{name: "expr:id", typ: "bigint"}, {name: "id", typ: "bigint"}}); err == nil {
+		t.Fatal("a column named like an expression key was accepted")
+	}
+	if err := checkKeyNames([]pkColumn{expressionKey("id", "bigint"), {name: "id", typ: "bigint"}}); err != nil {
+		t.Fatalf("expression key rejected: %v", err)
 	}
 }

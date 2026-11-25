@@ -64,8 +64,10 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 		// Shard bounds and cursors are text in the key's declared types. A
 		// changed type can order them differently, so only an unchanged key
 		// resumes; any other starts over.
-		if old, ok := checkpoint.ParseKeyset(prev[name]); ok && len(old.Shards) > 0 &&
-			slices.Equal(old.Cols, columnNames(t.pks)) && slices.Equal(old.Types, columnDecls(t.pks)) {
+		// An incremental watermark is not a keyset layout: reused here it
+		// would read only the rows after it.
+		if old, ok := checkpoint.ParseKeyset(prev[name]); ok && old.Mode != checkpoint.ModeIncremental && len(old.Shards) > 0 &&
+			slices.Equal(old.Cols, columnNames(t.pks)) && slices.Equal(old.Types, columnDecls(t.pks)) && checkShardBounds(old) == nil {
 			plan[name] = old.ToCheckpoint(name)
 			continue
 		}
@@ -76,6 +78,18 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 		plan[name] = ks.ToCheckpoint(name)
 	}
 	return plan, nil
+}
+
+// checkShardBounds rejects a shard whose bound or cursor holds more values
+// than the key has columns, which keysetWhere cannot compare. The planner
+// never writes one, so such a checkpoint is corrupt or from another source.
+func checkShardBounds(ks checkpoint.KeysetCheckpoint) error {
+	for i, sh := range ks.Shards {
+		if len(sh.Lo) > len(ks.Cols) || len(sh.Hi) > len(ks.Cols) || len(sh.Key) > len(ks.Cols) {
+			return fmt.Errorf("shard %d has a bound wider than its %d-column key", i, len(ks.Cols))
+		}
+	}
+	return nil
 }
 
 // orderedKey reports whether the table has a primary key whose checkpoint
@@ -288,6 +302,9 @@ func (s *Source) tableJobs(ctx context.Context, sink arrowbatch.Inlet, name stri
 			return nil, err
 		}
 		plan = &fresh
+	}
+	if err := checkShardBounds(*plan); err != nil {
+		return nil, fmt.Errorf("keyset %q: %w", name, err)
 	}
 	keys := make([]keyColumn, len(plan.Cols))
 	for i, c := range plan.Cols {

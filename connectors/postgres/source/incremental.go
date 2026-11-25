@@ -47,6 +47,9 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
+		if err := checkKeyNames(append([]pkColumn{cursor}, pks...)); err != nil {
+			return nil, fmt.Errorf("incremental %q: %w", table, err)
+		}
 		lookback := int(cursors[table].LookbackSeconds)
 		switch {
 		case !isTimestampType(cursor.typ) && lookback > 0:
@@ -161,19 +164,18 @@ func (s *Source) incrementalCursor(ctx context.Context, table, qualified string)
 		}
 		name = cols[i].Name
 	}
-	for _, field := range schema.Fields {
-		if !strings.EqualFold(field.Name, name) {
-			continue
-		}
-		if !isCursorType(field.Native) {
-			return pkColumn{}, fmt.Errorf("incremental %q cursor column %q must be a timestamp or integer, got %q", table, field.Name, field.Native)
-		}
-		if field.Nullable {
-			return pkColumn{}, fmt.Errorf("incremental %q cursor column %q must be NOT NULL", table, field.Name)
-		}
-		return pkColumn{name: field.Name, typ: field.Native}, nil
+	i := fieldIndex(schema.Fields, name)
+	if i < 0 {
+		return pkColumn{}, fmt.Errorf("incremental %q cursor column %q does not exist, or matches more than one column ignoring case", table, name)
 	}
-	return pkColumn{}, fmt.Errorf("incremental %q cursor column %q does not exist", table, name)
+	field := schema.Fields[i]
+	if !isCursorType(field.Native) {
+		return pkColumn{}, fmt.Errorf("incremental %q cursor column %q must be a timestamp or integer, got %q", table, field.Name, field.Native)
+	}
+	if field.Nullable {
+		return pkColumn{}, fmt.Errorf("incremental %q cursor column %q must be NOT NULL", table, field.Name)
+	}
+	return pkColumn{name: field.Name, typ: field.Native}, nil
 }
 
 func isTimestampType(native string) bool {
@@ -247,7 +249,10 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 		low = []string{ks.Meta[metaCursorStart]}
 		lowExclusive = true
 	}
-	if len(low) == len(cols) && s.cursorLookbacks[table] > 0 {
+	// A lookback re-reads from a rewound cursor value. Under a row limit the
+	// rows it re-reads can fill the whole read and hold the watermark where
+	// it was for good, so a limited read starts after the watermark.
+	if len(low) == len(cols) && s.cursorLookbacks[table] > 0 && limit <= 0 {
 		var rewound string
 		q := fmt.Sprintf("SELECT ($1::%s - make_interval(secs => $2))::text", cursor.typ)
 		if err := tx.QueryRow(ctx, q, low[0], s.cursorLookbacks[table]).Scan(&rewound); err != nil {
