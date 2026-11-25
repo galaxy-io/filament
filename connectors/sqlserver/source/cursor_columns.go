@@ -6,15 +6,8 @@ import (
 	"strings"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 )
-
-// cursorNamePriority lists conventional names for a datetime that advances on
-// every change, most preferred first. A datetime with one of them is
-// recommended as the cursor.
-var cursorNamePriority = []string{
-	"updated_at", "modified_at", "last_modified_at", "last_updated_at", "updated", "modified",
-	"modifieddate", "lastmodified", "updatedon", "modifiedon",
-}
 
 // CursorColumns reports every column of a table. NOT NULL datetime, integer
 // and rowversion columns are eligible. The configured cursor is recommended,
@@ -67,7 +60,7 @@ func cursorColumns(t *table, explicit string) []filament.CursorColumn {
 	}
 	// Rank 1 is the configured cursor, conventional names follow from 2, and
 	// a rowversion ranks after all of them.
-	rowversionRank := len(cursorNamePriority) + 2
+	rowversionRank := sqlcursor.AfterConventional
 
 	out := make([]filament.CursorColumn, len(t.cols))
 	for i, c := range t.cols {
@@ -77,7 +70,7 @@ func cursorColumns(t *table, explicit string) []filament.CursorColumn {
 		rank := 0
 		switch {
 		case timed:
-			rank = conventionalRank(c.name)
+			rank = sqlcursor.ConventionalRank(c.name)
 		case isRowversion(decl):
 			rank = rowversionRank
 		}
@@ -90,7 +83,7 @@ func cursorColumns(t *table, explicit string) []filament.CursorColumn {
 			warning = "Durable cursor columns must be NOT NULL"
 		case eligible && isIntType(decl):
 			warning = "Picks up new rows only. Use only if every insert and update gets a larger value"
-		case eligible && timed && conventionalRank(c.name) == 0:
+		case eligible && timed && sqlcursor.ConventionalRank(c.name) == 0:
 			warning = "Use only if this timestamp advances on every insert and update"
 		}
 		out[i] = filament.CursorColumn{
@@ -105,17 +98,6 @@ func cursorColumns(t *table, explicit string) []filament.CursorColumn {
 	}
 	filament.RecommendCursorColumn(out)
 	return out
-}
-
-// conventionalRank ranks a conventional cursor name from 2, after the
-// configured cursor, and returns 0 for any other name.
-func conventionalRank(name string) int {
-	for i, candidate := range cursorNamePriority {
-		if strings.EqualFold(name, candidate) {
-			return i + 2
-		}
-	}
-	return 0
 }
 
 func cursorEligible(c column) bool { return isCursorType(c.decl()) && !c.nullable }

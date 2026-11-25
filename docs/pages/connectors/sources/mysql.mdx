@@ -96,10 +96,14 @@ COALESCE(updated_at, created_at)
 
 Filament reads the expression's type from the server before the run and
 rejects text that is not a single expression. The expression reads only the
-table's own columns, so a subquery is rejected. Functions whose value changes
-from one statement to the next, such as `NOW()`, `CURRENT_TIMESTAMP`,
-`SYSDATE()` or `RAND()`, are rejected too, since a run compares the
-expression across several statements. Rows whose expression is `NULL`
+table's own columns, so a subquery is rejected. It may call only built-in
+conditional, conversion, date, time and arithmetic functions such as
+`COALESCE`, `IF`, `GREATEST`, `DATE_ADD`, `CONVERT_TZ` and `FROM_UNIXTIME`,
+by their plain names. Other functions are rejected, including stored
+functions and anything whose value changes from one statement to the next,
+such as `NOW()`, `CURRENT_TIMESTAMP`, `UNIX_TIMESTAMP()` or `RAND()`, since a
+run compares the expression across several statements. Placeholders and
+control characters are rejected too. Rows whose expression is `NULL`
 are skipped. A filter on an expression cannot use a plain column index, so a
 large table needs an indexed generated column or a functional index for reads
 to stay fast.

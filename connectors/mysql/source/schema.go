@@ -188,7 +188,7 @@ ORDER BY c.ORDINAL_POSITION`
 // COLUMN_TYPE, including qualifiers such as UNSIGNED and binary width. The type
 // controls durable checkpoint encoding and SQL resume binding.
 // pkColumn is one key column: its name and declared type. expr is set only for
-// an incremental cursor that is an expression, whose name is exprPrefix + expr.
+// an incremental cursor that is an expression, whose name is sqlcursor.KeyName(expr).
 type pkColumn struct{ name, typ, expr string }
 
 const binaryCheckpointPrefix = "b64:"

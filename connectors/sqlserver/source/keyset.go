@@ -44,7 +44,7 @@ type keyShard struct {
 // keyColumn is one key column as a checkpoint records it: its name and
 // declared type, which CAST targets when the key is compared.
 // keyColumn is one column of a keyset or watermark key. expr is set only for
-// an incremental cursor that is an expression, whose name is exprPrefix + expr.
+// an incremental cursor that is an expression, whose name is sqlcursor.KeyName(expr).
 type keyColumn struct{ name, decl, expr string }
 
 // PlanResume lays out each table's shards, or reuses the layout persisted by

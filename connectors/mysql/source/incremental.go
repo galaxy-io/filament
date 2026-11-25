@@ -9,12 +9,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 )
 
 const defaultIncrementalLookbackSeconds = 0
@@ -36,22 +36,18 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	// resource without a field or expression in cursors selects its cursor
 	// afresh rather than keep one an earlier call set.
 	for _, resource := range resources {
-		config := cursors[resource]
-		expr := strings.TrimSpace(config.Expression)
-		if config.Field != "" && expr != "" {
-			return nil, fmt.Errorf("incremental %q takes a cursor field or an expression, not both", resource)
+		field, expr, err := sqlcursor.Settings(resource, cursors[resource])
+		if err != nil {
+			return nil, err
 		}
-		if config.LookbackSeconds < 0 {
-			return nil, fmt.Errorf("incremental %q lookback must be non-negative", resource)
-		}
-		if config.Field != "" {
-			s.cursorColumns[resource] = config.Field
+		if field != "" {
+			s.cursorColumns[resource] = field
 		} else {
 			delete(s.cursorColumns, resource)
 		}
 		s.cursorExprs[resource] = expr
-		s.cursorLookbacks[resource] = int(config.LookbackSeconds)
-		if config.LookbackSeconds == 0 {
+		s.cursorLookbacks[resource] = int(cursors[resource].LookbackSeconds)
+		if cursors[resource].LookbackSeconds == 0 {
 			s.cursorLookbacks[resource] = defaultIncrementalLookbackSeconds
 		}
 	}
@@ -70,7 +66,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
-		if err := checkKeyNames(append([]pkColumn{cursor}, pks...)); err != nil {
+		if err := sqlcursor.CheckKeyNames(physicalNames(append([]pkColumn{cursor}, pks...))...); err != nil {
 			return nil, fmt.Errorf("incremental %q: %w", table, err)
 		}
 		if s.cursorLookbacks[table] > 0 && !isTimestampCursorType(cursor.typ) {
@@ -84,7 +80,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		}
 		cols := append([]string{cursor.name}, pkNames(pks)...)
 		types := append([]string{cursor.typ}, pkTypes(pks)...)
-		if reused, ok := reusePlan(table, prev[table], cols, types, start); ok {
+		if reused, ok := sqlcursor.ReusePlan(table, prev[table], cols, types, start); ok {
 			plan[table] = reused
 			continue
 		}
@@ -92,7 +88,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 			plan[table] = checkpoint.KeysetCheckpoint{
 				Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
 				Shards: []checkpoint.KeysetShard{{}},
-				Meta:   map[string]string{metaCursorStart: start},
+				Meta:   map[string]string{sqlcursor.MetaStart: start},
 			}.ToCheckpoint(table)
 			continue
 		}
@@ -108,29 +104,6 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		plan[table] = backfill.ToCheckpoint(table)
 	}
 	return plan, nil
-}
-
-// reusePlan keeps the previous plan when it follows the same cursor and start
-// value: a watermark, or a backfill still in progress.
-func reusePlan(table string, prev filament.Checkpoint, cols, types []string, start string) (filament.Checkpoint, bool) {
-	old, ok := checkpoint.ParseKeyset(prev)
-	if !ok {
-		return nil, false
-	}
-	// A changed start value resets the watermark, as a changed cursor does.
-	if old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) &&
-		slices.Equal(old.Types, types) && len(old.Shards) == 1 && old.Meta[metaCursorStart] == start {
-		return old.ToCheckpoint(table), true
-	}
-	if old.Mode == checkpoint.ModeIncrementalBackfill && start == "" {
-		if promoted, valid := checkpoint.PromoteIncrementalBackfill(prev); valid {
-			target, _ := checkpoint.ParseKeyset(promoted)
-			if slices.Equal(target.Cols, cols) && slices.Equal(target.Types, types) && len(old.Shards) > 0 {
-				return old.ToCheckpoint(table), true
-			}
-		}
-	}
-	return nil, false
 }
 
 // incrementalCursor resolves the table's cursor: the configured expression or
@@ -226,8 +199,8 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 		return nil
 	}
 	low, lowExclusive := ks.Shards[0].Key, false
-	if len(low) == 0 && ks.Meta[metaCursorStart] != "" {
-		low, lowExclusive = []string{ks.Meta[metaCursorStart]}, true
+	if len(low) == 0 && ks.Meta[sqlcursor.MetaStart] != "" {
+		low, lowExclusive = []string{ks.Meta[sqlcursor.MetaStart]}, true
 	}
 	// A lookback re-reads from a rewound cursor value. Under a row limit the
 	// rows it re-reads can fill the whole read and hold the watermark where
@@ -356,4 +329,16 @@ func incrementalPageSQL(qualified, selectList string, cols []pkColumn, where str
 		query += fmt.Sprintf(" LIMIT %d", pageSize)
 	}
 	return query
+}
+
+// physicalNames lists the names of the columns among cols, leaving out an
+// expression cursor.
+func physicalNames(cols []pkColumn) []string {
+	names := make([]string, 0, len(cols))
+	for _, c := range cols {
+		if c.expr == "" {
+			names = append(names, c.name)
+		}
+	}
+	return names
 }

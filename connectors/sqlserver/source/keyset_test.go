@@ -9,6 +9,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -214,7 +215,7 @@ func TestCursorColumns(t *testing.T) {
 }
 
 func TestExpressionKey(t *testing.T) {
-	keys := keyColumns([]string{exprPrefix + "COALESCE(a, b)", "id"}, []string{"datetime2(7)", "int"})
+	keys := keyColumns([]string{sqlcursor.ExprPrefix + "COALESCE(a, b)", "id"}, []string{"datetime2(7)", "int"})
 	if keys[0].ref() != "(COALESCE(a, b))" || keys[1].ref() != "t.[id]" {
 		t.Fatalf("refs = %q %q", keys[0].ref(), keys[1].ref())
 	}
@@ -236,8 +237,8 @@ func TestCheckExpression(t *testing.T) {
 		"COALESCE(t.[select], CAST('getdate()' AS datetime2), DATEADD(day, 1, t.created_at))",
 		"COALESCE([Updated At], t.[Created At], [@@dbts])",
 	} {
-		if err := checkExpression(expr); err != nil {
-			t.Errorf("checkExpression(%q) = %v", expr, err)
+		if err := dialect.Check(expr); err != nil {
+			t.Errorf("dialect.Check(%q) = %v", expr, err)
 		}
 	}
 	for _, expr := range []string{
@@ -261,8 +262,8 @@ func TestCheckExpression(t *testing.T) {
 		"@x",
 		"dbo.fn\f(updated_at)",
 	} {
-		if err := checkExpression(expr); err == nil {
-			t.Errorf("checkExpression(%q) accepted", expr)
+		if err := dialect.Check(expr); err == nil {
+			t.Errorf("dialect.Check(%q) accepted", expr)
 		}
 	}
 }
@@ -271,12 +272,12 @@ func TestReusePlanResetsOnChangedStart(t *testing.T) {
 	cols, types := []string{"id"}, []string{"int"}
 	prev := checkpoint.KeysetCheckpoint{
 		Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
-		Shards: []checkpoint.KeysetShard{{}}, Meta: map[string]string{metaCursorStart: "100"},
+		Shards: []checkpoint.KeysetShard{{}}, Meta: map[string]string{sqlcursor.MetaStart: "100"},
 	}.ToCheckpoint("t")
-	if _, ok := reusePlan("t", prev, cols, types, "100"); !ok {
+	if _, ok := sqlcursor.ReusePlan("t", prev, cols, types, "100"); !ok {
 		t.Fatal("same start should reuse the plan")
 	}
-	if _, ok := reusePlan("t", prev, cols, types, "200"); ok {
+	if _, ok := sqlcursor.ReusePlan("t", prev, cols, types, "200"); ok {
 		t.Fatal("changed start should reset the plan")
 	}
 }
@@ -327,18 +328,6 @@ func TestClearedCursorFieldSelectsAfresh(t *testing.T) {
 	}
 	if err := s.configureCursors([]string{"events"}, map[string]filament.ResourceCursorConfig{"events": {Field: "updated_at"}}); err != nil || s.cursorColumns["events"] != "updated_at" {
 		t.Fatalf("configured field = %q, %v", s.cursorColumns["events"], err)
-	}
-}
-
-func TestCheckKeyNamesRejectsExpressionPrefix(t *testing.T) {
-	if err := checkKeyNames(keyColumn{name: "expr:revision", decl: "int"}, []column{{name: "id"}}); err == nil {
-		t.Fatal("a cursor column named like an expression key was accepted")
-	}
-	if err := checkKeyNames(expressionKey("revision", "int"), []column{{name: "expr:id"}}); err == nil {
-		t.Fatal("a key column named like an expression key was accepted")
-	}
-	if err := checkKeyNames(expressionKey("revision", "int"), []column{{name: "id"}}); err != nil {
-		t.Fatalf("expression cursor rejected: %v", err)
 	}
 }
 

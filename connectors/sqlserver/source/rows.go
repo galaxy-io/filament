@@ -11,6 +11,7 @@ import (
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -137,7 +138,7 @@ func (k *keyTracker) init(cols []mssql.RawColumn, skip int, fields []rowmodel.Fi
 	k.prev = make([][]byte, len(names))
 	k.vals = make([]string, len(names))
 	for n, name := range names {
-		if strings.HasPrefix(name, exprPrefix) {
+		if strings.HasPrefix(name, sqlcursor.ExprPrefix) {
 			// An expression cursor's value leads the result, ahead of the
 			// row's fields.
 			if skip < 1 {

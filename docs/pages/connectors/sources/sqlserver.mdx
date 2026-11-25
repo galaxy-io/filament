@@ -154,13 +154,14 @@ COALESCE(updated_at, created_at)
 
 The source asks the server for the expression's type before the run and
 rejects text that is not a single expression. The expression reads only the
-table's own columns and built-in functions. A subquery, a rowset function such
-as `OPENROWSET`, and a call by a schema-qualified or delimited name such as
-`[dbo].[fn]()` are rejected. Functions whose value changes from one statement
-to the next, such as `GETDATE()`, `SYSDATETIME()`, `CURRENT_TIMESTAMP`,
-`NEWID()`, `MIN_ACTIVE_ROWVERSION()` or `@@DBTS`, are rejected too, since a
-run compares the expression across several statements. Variables and control
-characters are rejected. Rows whose expression is `NULL`
+table's own columns, so a subquery is rejected. It may call only built-in
+conditional, conversion, date, time and arithmetic functions such as
+`COALESCE`, `ISNULL`, `IIF`, `CONVERT`, `DATEADD` and `SWITCHOFFSET`, by their
+plain names. Other functions are rejected, including user-defined functions,
+rowset functions such as `OPENROWSET`, and anything whose value changes from
+one statement to the next, such as `GETDATE()`, `CURRENT_TIMESTAMP`,
+`NEWID()` or `@@DBTS`, since a run compares the expression across several
+statements. Variables and control characters are rejected too. Rows whose expression is `NULL`
 are skipped. A filter on an expression cannot seek an index, so a large table
 needs an indexed computed column for reads to stay fast.
 

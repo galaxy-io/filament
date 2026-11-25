@@ -11,7 +11,7 @@ import (
 // pkColumn is one primary-key column: its raw name (bound into the id projection) and
 // Postgres type (used to cast a text resume cursor back to the column type on the
 // keyset path; ignored on the ctid path). expr is set only for an incremental
-// cursor that is an expression, whose name is exprPrefix + expr.
+// cursor that is an expression, whose name is sqlcursor.KeyName(expr).
 type pkColumn struct{ name, typ, expr string }
 
 // lookupPrimaryKey returns the primary-key columns of schema.table in key order.

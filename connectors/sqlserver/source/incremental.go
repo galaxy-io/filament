@@ -21,13 +21,13 @@ package sqlserver
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 )
 
 // PlanIncremental builds a resumable keyset backfill on the first run and a
@@ -53,7 +53,11 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
-		if err := checkKeyNames(cursor, t.pks); err != nil {
+		names := columnNames(t.pks)
+		if cursor.expr == "" {
+			names = append(names, cursor.name)
+		}
+		if err := sqlcursor.CheckKeyNames(names...); err != nil {
 			return nil, fmt.Errorf("incremental %q: %w", name, err)
 		}
 		if s.cursorLookbacks[name] > 0 && !isTimeCursor(cursor.decl) {
@@ -66,7 +70,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 			}
 		}
 		cols, types := incrementalKey(cursor, t.pks)
-		if reused, ok := reusePlan(name, prev[name], cols, types, start); ok {
+		if reused, ok := sqlcursor.ReusePlan(name, prev[name], cols, types, start); ok {
 			plan[name] = reused
 			continue
 		}
@@ -74,7 +78,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 			plan[name] = checkpoint.KeysetCheckpoint{
 				Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
 				Shards: []checkpoint.KeysetShard{{}},
-				Meta:   map[string]string{metaCursorStart: start},
+				Meta:   map[string]string{sqlcursor.MetaStart: start},
 			}.ToCheckpoint(name)
 			continue
 		}
@@ -97,29 +101,6 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 	return plan, nil
 }
 
-// reusePlan keeps the previous plan when it follows the same cursor and
-// start value: a watermark, or a backfill still in progress.
-func reusePlan(name string, prev filament.Checkpoint, cols, types []string, start string) (filament.Checkpoint, bool) {
-	old, ok := checkpoint.ParseKeyset(prev)
-	if !ok {
-		return nil, false
-	}
-	// A changed start value resets the watermark, as a changed cursor does.
-	if old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) &&
-		slices.Equal(old.Types, types) && len(old.Shards) == 1 && old.Meta[metaCursorStart] == start {
-		return old.ToCheckpoint(name), true
-	}
-	if old.Mode == checkpoint.ModeIncrementalBackfill && start == "" {
-		if promoted, valid := checkpoint.PromoteIncrementalBackfill(prev); valid {
-			target, _ := checkpoint.ParseKeyset(promoted)
-			if slices.Equal(target.Cols, cols) && slices.Equal(target.Types, types) && len(old.Shards) > 0 {
-				return old.ToCheckpoint(name), true
-			}
-		}
-	}
-	return nil, false
-}
-
 // configureCursors applies this plan's cursor configuration to each planned
 // resource.
 func (s *Source) configureCursors(resources []string, cursors map[string]filament.ResourceCursorConfig) error {
@@ -136,21 +117,17 @@ func (s *Source) configureCursors(resources []string, cursors map[string]filamen
 	// resource without a cursor field, or not in cursors at all, selects its
 	// cursor afresh rather than keep one an earlier call set.
 	for _, resource := range resources {
-		config := cursors[resource]
-		if config.LookbackSeconds < 0 {
-			return fmt.Errorf("incremental %q lookback must be non-negative", resource)
-		}
-		expr := strings.TrimSpace(config.Expression)
-		if config.Field != "" && expr != "" {
-			return fmt.Errorf("incremental %q takes a cursor field or an expression, not both", resource)
+		field, expr, err := sqlcursor.Settings(resource, cursors[resource])
+		if err != nil {
+			return err
 		}
 		s.cursorExprs[resource] = expr
-		if config.Field != "" {
-			s.cursorColumns[resource] = config.Field
+		if field != "" {
+			s.cursorColumns[resource] = field
 		} else {
 			delete(s.cursorColumns, resource)
 		}
-		s.cursorLookbacks[resource] = int(config.LookbackSeconds)
+		s.cursorLookbacks[resource] = int(cursors[resource].LookbackSeconds)
 	}
 	return nil
 }
@@ -231,7 +208,7 @@ func (s *Source) incrementalJob(ctx context.Context, sink arrowbatch.Inlet, name
 		var args []any
 		clauses := []string{keys[0].ref() + " IS NOT NULL"}
 		low := ks.Shards[0].Key
-		if start := ks.Meta[metaCursorStart]; len(low) == 0 && start != "" {
+		if start := ks.Meta[sqlcursor.MetaStart]; len(low) == 0 && start != "" {
 			clauses = append(clauses, tupleCmp(keys[:1], ">", []string{start}, &args))
 		}
 		if len(low) == len(keys) {
@@ -359,7 +336,7 @@ func minTime(decl string) time.Time {
 func keyColumns(names, types []string) []keyColumn {
 	keys := make([]keyColumn, len(names))
 	for i, name := range names {
-		if expr, ok := strings.CutPrefix(name, exprPrefix); ok {
+		if expr, ok := sqlcursor.SplitKey(name); ok {
 			keys[i] = expressionKey(expr, typeAt(types, i))
 			continue
 		}

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -36,8 +36,8 @@ func TestCheckExpression(t *testing.T) {
 		"EXTRACT(EPOCH FROM (updated_at))::bigint",
 		"t.updated_at + make_interval(secs => 1)",
 	} {
-		if err := checkExpression(expr); err != nil {
-			t.Errorf("checkExpression(%q) = %v", expr, err)
+		if err := dialect.Check(expr); err != nil {
+			t.Errorf("dialect.Check(%q) = %v", expr, err)
 		}
 	}
 	for _, expr := range []string{
@@ -74,16 +74,16 @@ func TestCheckExpression(t *testing.T) {
 		"GREATEST(updated_at, 'now'::timestamptz)",
 		"COALESCE(updated_at, 'Today'::date)",
 		"extract(epoch from age(updated_at))::bigint",
-		strings.Repeat("a", maxExpressionLen+1),
+		strings.Repeat("a", sqlcursor.MaxExpressionLen+1),
 	} {
-		if err := checkExpression(expr); err == nil {
-			t.Errorf("checkExpression(%q) accepted", expr)
+		if err := dialect.Check(expr); err == nil {
+			t.Errorf("dialect.Check(%q) accepted", expr)
 		}
 	}
 }
 
 func TestKeyColumnsRestoresExpression(t *testing.T) {
-	cols := keyColumns([]string{exprPrefix + "COALESCE(a, b)", "id"}, []string{"timestamp without time zone", "bigint"})
+	cols := keyColumns([]string{sqlcursor.ExprPrefix + "COALESCE(a, b)", "id"}, []string{"timestamp without time zone", "bigint"})
 	if cols[0].expr != "COALESCE(a, b)" || cols[0].ref() != "(COALESCE(a, b))" {
 		t.Fatalf("expression key = %+v", cols[0])
 	}
@@ -97,23 +97,6 @@ func TestKeyColumnsRestoresExpression(t *testing.T) {
 	q := incrementalPageSQL(`"public"."users"`, `t."id"`, cols, where, 10)
 	if !strings.Contains(q, `ORDER BY (COALESCE(a, b)), t."id" LIMIT 10`) {
 		t.Fatalf("page sql = %s", q)
-	}
-}
-
-func TestReusePlanResetsOnChangedStart(t *testing.T) {
-	cols, types := []string{"id", "id"}, []string{"bigint", "bigint"}
-	prev := checkpoint.KeysetCheckpoint{
-		Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
-		Shards: []checkpoint.KeysetShard{{}}, Meta: map[string]string{metaCursorStart: "100"},
-	}.ToCheckpoint("users")
-	if _, ok := reusePlan("users", prev, cols, types, "100"); !ok {
-		t.Fatal("same start should reuse the plan")
-	}
-	if _, ok := reusePlan("users", prev, cols, types, "200"); ok {
-		t.Fatal("changed start should reset the plan")
-	}
-	if _, ok := reusePlan("users", prev, []string{exprPrefix + "id", "id"}, types, "100"); ok {
-		t.Fatal("changed cursor should reset the plan")
 	}
 }
 
@@ -169,18 +152,6 @@ func TestCursorColumnsRecommendation(t *testing.T) {
 	}
 }
 
-func TestExprWordsFindsCalls(t *testing.T) {
-	var calls []string
-	for _, w := range exprWords(`pg_catalog.Statement_Timestamp () + "My Fn"(x) - interval '1 day' + 'now()'`) {
-		if w.call {
-			calls = append(calls, w.text)
-		}
-	}
-	if strings.Join(calls, ",") != "statement_timestamp,My Fn" {
-		t.Fatalf("calls = %q", calls)
-	}
-}
-
 func TestFieldIndexPrefersExactName(t *testing.T) {
 	fields := []rowmodel.Field{{Name: "UpdatedAt"}, {Name: "updatedat"}, {Name: "Created"}}
 	if got := fieldIndex(fields, "updatedat"); got != 1 {
@@ -204,14 +175,5 @@ func TestRelativeStartWord(t *testing.T) {
 		if relativeStartWord(start) != "" {
 			t.Errorf("%q should be absolute", start)
 		}
-	}
-}
-
-func TestCheckKeyNamesRejectsExpressionPrefix(t *testing.T) {
-	if err := checkKeyNames([]pkColumn{{name: "expr:id", typ: "bigint"}, {name: "id", typ: "bigint"}}); err == nil {
-		t.Fatal("a column named like an expression key was accepted")
-	}
-	if err := checkKeyNames([]pkColumn{expressionKey("id", "bigint"), {name: "id", typ: "bigint"}}); err != nil {
-		t.Fatalf("expression key rejected: %v", err)
 	}
 }
