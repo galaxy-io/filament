@@ -46,9 +46,13 @@ resources:
     path: /tickets
     # Conversations fan out from the tickets enumerated in a run. Restart
     # pagination on resume and commit the watermark only when the tickets
-    # read completes (see incremental below), so a retried run
-    # re-enumerates the window and rebuilds the parent set instead of
-    # skipping conversations for tickets from earlier pages.
+    # read completes (see incremental below), so a run that fails during
+    # the tickets read re-enumerates the window on retry and rebuilds
+    # the parent set instead of skipping conversations for tickets from
+    # earlier pages. A failure after the tickets read completes (another
+    # resource, or conversations themselves) still leaves conversations
+    # for tickets outside the overlap window unfetched; the docs cover
+    # that case.
     restart_on_resume: true
     query:
       # Accounts created after 30 November 2018 omit the ticket body from
@@ -76,7 +80,10 @@ resources:
       overlap_seconds: 60
       # Commit the watermark only when the tickets read completes, so a
       # failed run does not advance it past tickets whose conversations
-      # were never fetched.
+      # were never fetched. Freshdesk ends pagination at the 300-page
+      # cap instead of erroring, so a capped read still completes and
+      # commits at the last ticket returned; the next run continues
+      # from there.
       commit_on_complete: true
     fields:
       id: int64
