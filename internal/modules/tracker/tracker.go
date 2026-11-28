@@ -250,6 +250,9 @@ func terminalFactStatus(data any) (string, bool) {
 // schedule-fired) carry no durable state change and are ignored.
 func (m *Module) apply(ctx context.Context, f events.Fact) error {
 	env := f.Envelope
+	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
+		return err
+	}
 	switch d := f.Data.(type) {
 	case events.RunStartedEvent:
 		return m.applyStarted(ctx, env)
@@ -360,25 +363,6 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 	default:
 		return m.applyCommand(ctx, env, f.Data) // commands.go, or ignored
 	}
-}
-
-// applyStarted marks the run running and, on its first start, records how
-// long it waited since it was requested.
-func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
-	var pipeline string
-	var queued time.Duration
-	if err := m.mutate(ctx, env, func(r *filament.RunState) {
-		if r.StartedAt.IsZero() && !r.RequestedAt.IsZero() {
-			pipeline, queued = r.Request.PipelineID, env.At.Sub(r.RequestedAt)
-		}
-		r.Status = filament.RunRunning
-		// The store keeps the first stamp, so a redelivered fact cannot move it.
-		r.StartedAt = env.At
-	}); err != nil {
-		return err
-	}
-	m.observeQueue(ctx, pipeline, queued)
-	return nil
 }
 
 func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
