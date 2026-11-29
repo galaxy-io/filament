@@ -253,3 +253,29 @@ func TestSignalIgnoresOtherCommandsDecisions(t *testing.T) {
 		t.Fatalf("Signal = %v, want the pause's own outcome to decide", err)
 	}
 }
+
+// closedSub is a subscription whose stream has already closed.
+type closedSub struct{ c chan eventbus.Message }
+
+func (s closedSub) C() <-chan eventbus.Message { return s.c }
+func (s closedSub) Close() error               { return nil }
+
+// A stream that closed because the caller's context ended reports the
+// context's error, not a publish failure.
+func TestAwaitDecisionReportsContextWhenStreamClosesWithIt(t *testing.T) {
+	sub := closedSub{c: make(chan eventbus.Message)}
+	close(sub.c)
+	command := events.NewFact(events.RunPauseCommanded, events.Envelope{Tenant: "tenant", Run: "run", At: time.Now()}, events.RunPauseCommandedEvent{})
+	outcome := Outcome(command.Envelope, filament.SignalPause)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 100 {
+		if err := awaitDecision(ctx, sub, command, outcome); !errors.Is(err, context.Canceled) {
+			t.Fatalf("awaitDecision = %v, want context.Canceled", err)
+		}
+	}
+	if err := awaitDecision(context.Background(), sub, command, outcome); !errors.Is(err, ErrSignalPublish) {
+		t.Fatalf("awaitDecision on a live context = %v, want ErrSignalPublish", err)
+	}
+}
