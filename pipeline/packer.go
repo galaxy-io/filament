@@ -52,7 +52,11 @@ func (p *Pipeline) packer(ctx context.Context) {
 		select {
 		case jobs <- j:
 		case <-p.done:
-			p.rejectItems(items, p.Err())
+			err := p.Err()
+			if err == nil {
+				err = context.Cause(ctx)
+			}
+			p.rejectItems(items, err)
 			releaseItems(items)
 			return
 		}

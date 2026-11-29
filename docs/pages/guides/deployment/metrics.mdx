@@ -174,8 +174,9 @@ pipeline whose newest failure is later than its newest success is failing now.
 
 A counter is first exported when it is first added to, and Prometheus's
 `increase` and `rate` cannot see the first value of a new series. The counters
-with no attributes, and `filament.dispatch.failures`, are exported at zero from
-the start, so every increase of theirs is counted.
+with no attributes, and `filament.dispatch.failures`, are recorded at zero from
+the start, so their increases are counted once that zero is exported. An event in
+the first export interval after a process starts can still be missed.
 
 A counter with `filament.pipeline.id` starts a series the first time something
 happens to that pipeline, so `increase` misses the first event of each series.
