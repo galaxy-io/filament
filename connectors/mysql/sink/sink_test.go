@@ -205,6 +205,38 @@ func TestLastRows(t *testing.T) {
 	}
 }
 
+func TestLoadPayloadUnboundedDecimalSpecials(t *testing.T) {
+	rs := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "amt", Logical: rowmodel.LogicalDecimal, Nullable: true},
+		{Name: "note", Logical: rowmodel.LogicalString},
+	}}
+	schema := arrowbatch.Schema(rs)
+	c := &collect{}
+	b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 4}, c)
+	for i, v := range []string{"1.5", "NaN", "Infinity", "-Infinity"} {
+		b.Int64(int64(i + 1))
+		b.String(v)
+		b.String(v)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.chunks[0].Release()
+	payload, _ := newLoader(schema, []int{0, 1, 2}).encode(c.chunks[0].Rows(), nil, nil)
+	got := string(payload)
+	want := "1\t1.5\t1.5\n" +
+		"2\t\\N\tNaN\n" +
+		"3\t\\N\tInfinity\n" +
+		"4\t\\N\t-Infinity\n"
+	if got != want {
+		t.Fatalf("payload\n got %q\nwant %q", got, want)
+	}
+}
+
 func TestSpecAdvertisesEncodedIntegrity(t *testing.T) {
 	if !New().Spec().Capabilities.EncodedIntegrity {
 		t.Fatal("MySQL sink must require encoded integrity evidence")
