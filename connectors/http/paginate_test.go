@@ -470,6 +470,28 @@ func TestHTTPPaginationCycleErrors(t *testing.T) {
 	}
 }
 
+// TestHTTPPaginationCycleBackToEarlierToken pages an API whose cursor
+// advances and then cycles back to an earlier token (A, B, A). The guard
+// keeps every token it has seen, so the cycle must error on the page that
+// hands back A again, not only when the same token repeats back to back.
+func TestHTTPPaginationCycleBackToEarlierToken(t *testing.T) {
+	var calls atomic.Int64
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		tokens := []string{"token-a", "token-b", "token-a"}
+		n := calls.Add(1)
+		fmt.Fprintf(w, `{"data":[{"id":%d}],"next_cursor":%q}`, n, tokens[n-1])
+	}
+	src := paginationTestSource(t, cursorCycleTestManifest, handler)
+	var sink collectSink
+	err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}})
+	if err == nil || !strings.Contains(err.Error(), "pagination cycle") {
+		t.Fatalf("calls=%d error=%v, want pagination cycle", calls.Load(), err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("calls=%d, want 3 (cycle must be caught when the earlier token returns)", calls.Load())
+	}
+}
+
 // TestHTTPCursorWalkAdvances is the control for the cycle guard: distinct
 // cursors page normally and a missing cursor terminates the walk.
 func TestHTTPCursorWalkAdvances(t *testing.T) {
