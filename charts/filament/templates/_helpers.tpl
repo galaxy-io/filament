@@ -130,7 +130,7 @@ app.kubernetes.io/component: server
 {{- define "filament.otelResourceAttributes" -}}
 {{- $pairs := list -}}
 {{- range $key, $value := . -}}
-{{- $pairs = append $pairs (printf "%s=%s" $key $value) -}}
+{{- $pairs = append $pairs (printf "%s=%s" $key (toString $value | replace "%" "%25" | replace "," "%2C")) -}}
 {{- end -}}
 {{- join "," $pairs -}}
 {{- end -}}

@@ -184,9 +184,9 @@ window, add the increase of the series that existed before it to the last value
 of the series created inside it.
 
 ```promql
-sum(increase(filament_runs_total{filament_run_status="failed"}[1h])
-    and filament_runs_total offset 1h)
-
-sum(last_over_time(filament_runs_total{filament_run_status="failed"}[1h])
-    unless filament_runs_total offset 1h)
+(sum(increase(filament_runs_total{filament_run_status="failed"}[1h])
+    and filament_runs_total offset 1h) or vector(0))
++
+(sum(last_over_time(filament_runs_total{filament_run_status="failed"}[1h])
+    unless filament_runs_total offset 1h) or vector(0))
 ```
