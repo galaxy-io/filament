@@ -7,6 +7,7 @@ import (
 	// the default registry from init().
 	_ "github.com/galaxy-io/filament/connectors/bigquery"
 	_ "github.com/galaxy-io/filament/connectors/clickhouse"
+	_ "github.com/galaxy-io/filament/connectors/firestore"
 	_ "github.com/galaxy-io/filament/connectors/http"
 	_ "github.com/galaxy-io/filament/connectors/hubspot"
 	_ "github.com/galaxy-io/filament/connectors/iceberg"

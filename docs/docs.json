@@ -159,6 +159,7 @@
               "pages/connectors/sources/mysql",
               "pages/connectors/sources/sqlserver",
               "pages/connectors/sources/azuresql",
+              "pages/connectors/sources/firestore",
               "pages/connectors/sources/kafka",
               "pages/connectors/sources/nats",
               "pages/connectors/sources/webhook",
