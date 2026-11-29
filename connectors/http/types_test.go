@@ -281,4 +281,3 @@ func TestParseTimestampDeclaredUnit(t *testing.T) {
 		})
 	}
 }
-
