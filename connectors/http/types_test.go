@@ -239,3 +239,46 @@ func TestParseTimestampEpochUnits(t *testing.T) {
 		t.Fatalf("parseTimestamp(not-a-number): expected an error, got nil")
 	}
 }
+
+// TestParseTimestampDeclaredUnit verifies that a field's declared unit is
+// used exactly, with no magnitude guessing: values right around the
+// guessing thresholds (1e10 and 1e13) land in the declared unit, not in
+// whichever band their magnitude falls into.
+func TestParseTimestampDeclaredUnit(t *testing.T) {
+	tests := []struct {
+		name  string
+		unit  string
+		input string
+		want  int64 // microseconds since the epoch
+	}{
+		// Seconds declared: 1e10 is read as seconds (year 2286), where
+		// guessing reads it as milliseconds.
+		{"seconds at the millis threshold", "seconds", "10000000000", 10_000_000_000_000_000},
+		{"seconds just below the threshold", "seconds", "9999999999", 9_999_999_999_000_000},
+		{"seconds for 2000-01-01", "seconds", "946684800", 946_684_800_000_000},
+		// Milliseconds declared: a value below 1e10 is read as
+		// milliseconds (April 1970), where guessing reads it as seconds.
+		{"millis just below the seconds threshold", "milliseconds", "9999999999", 9_999_999_999_000},
+		{"millis for 2000-01-01", "milliseconds", "946684800000", 946_684_800_000_000},
+		{"millis fractional", "milliseconds", "946684800000.25", 946_684_800_000_250},
+		// Microseconds declared: a value in the guessed millis band
+		// stays microseconds.
+		{"micros in the millis band", "microseconds", "946684800000", 946_684_800_000},
+		{"micros for 2025-01-01", "microseconds", "1735689600000000", 1_735_689_600_000_000},
+		// Negative and string values behave as before.
+		{"negative seconds", "seconds", "-1", -1_000_000},
+		{"iso string ignores the unit", "milliseconds", `"2025-01-01T00:00:00Z"`, 1_735_689_600_000_000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &stubRowWriter{}
+			if err := parseTimestampUnit(tt.unit)(w, json.RawMessage(tt.input)); err != nil {
+				t.Fatalf("parseTimestampUnit(%q)(%s): unexpected error: %v", tt.unit, tt.input, err)
+			}
+			if w.tsVal != tt.want {
+				t.Fatalf("parseTimestampUnit(%q)(%s) = %d, want %d", tt.unit, tt.input, w.tsVal, tt.want)
+			}
+		})
+	}
+}
+

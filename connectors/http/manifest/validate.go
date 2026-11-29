@@ -288,6 +288,9 @@ func (m *Manifest) validateSemantics() error {
 			if f.Rounding != "" && (f.Rounding != "half_even" || f.Type != "decimal" || f.Precision == 0) {
 				_ = agg.Addf(fieldPath+".rounding", "requires a fixed decimal with half_even rounding")
 			}
+			if f.Unit != "" && (f.Type != "timestamp" && f.Type != "timestamptz" || f.Unit != "seconds" && f.Unit != "milliseconds" && f.Unit != "microseconds") {
+				_ = agg.Addf(fieldPath+".unit", "requires a timestamp or timestamptz field with unit seconds, milliseconds or microseconds")
+			}
 			if f.Value != nil {
 				validateTemplateScopes(&agg, fieldPath+".value", *f.Value, []string{"config", "parent"})
 				if len(f.Tuple) > 0 || len(f.Shape) > 0 || f.Mode != "" || f.MaxString != "" {

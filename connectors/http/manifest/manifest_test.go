@@ -39,6 +39,41 @@ resources:
 	}
 }
 
+func TestTimestampUnitDeclaration(t *testing.T) {
+	const base = `version: 1
+name: unit
+display_name: Unit
+description: Timestamp unit fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: rows
+    path: /rows
+    fields:
+      value: %s
+`
+	for _, tc := range []struct {
+		declaration string
+		valid       bool
+	}{
+		{`{type: timestamptz, unit: milliseconds}`, true},
+		{`{type: timestamp, unit: seconds}`, true},
+		{`{type: timestamptz, unit: microseconds}`, true},
+		{`{type: timestamptz, unit: nanoseconds}`, false},
+		{`{type: string, unit: milliseconds}`, false},
+		{`{type: int64, unit: seconds}`, false},
+	} {
+		m, err := Parse([]byte(fmt.Sprintf(base, tc.declaration)))
+		if (err == nil) != tc.valid {
+			t.Fatalf("declaration=%s, err=%v, valid=%t", tc.declaration, err, tc.valid)
+		}
+		if tc.valid && m.Resources[0].Fields[0].Unit == "" {
+			t.Fatalf("unit was lost: %#v", m.Resources[0].Fields[0])
+		}
+	}
+}
+
 func TestOAuthClientAuthentication(t *testing.T) {
 	const base = `
 version: 1
