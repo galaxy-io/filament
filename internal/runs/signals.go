@@ -136,6 +136,10 @@ func awaitDecision(
 			return ctx.Err()
 		case msg, ok := <-sub.C():
 			if !ok {
+				// A stream can close because ctx ended; report that cause instead.
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				return fmt.Errorf("%w: run event stream closed", ErrSignalPublish)
 			}
 			fact, err := events.Decode(msg)
