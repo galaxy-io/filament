@@ -1,0 +1,105 @@
+---
+title: "Microsoft Entra ID source connector"
+sidebarTitle: "Microsoft Entra ID"
+description: "Read users and groups from Microsoft Entra ID with Filament, the open-source data movement engine."
+icon: "https://filament.getgalaxy.io/assets/microsoft-entra-id.svg"
+---
+
+Connector ID `microsoft_entra_id`
+
+The Microsoft Entra ID source reads users and groups from your directory through
+Microsoft Graph. It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+It targets Microsoft Graph API version `v1.0`. It has not been tested against a
+live tenant.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `tenant_id` | Connection | | Required. Directory tenant ID or verified tenant domain. |
+| `client_id` | Connection | | Required. Application (client) ID from the app registration. |
+| `client_secret` | Connection | | Required. Secret value for the app registration. |
+
+Register an application in the [Microsoft Entra admin center](https://entra.microsoft.com/).
+Use its **Application (client) ID** and **Directory (tenant) ID**. Create a
+client secret under **Certificates & secrets** and store its value securely.
+The source uses the client credentials flow and does not sign in as a user.
+See Microsoft's [client credentials flow guide](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow).
+
+Under **API permissions**, add these Microsoft Graph **Application
+permissions**:
+
+| Resource | Application permission |
+|---|---|
+| `users` | `User.Read.All` |
+| `groups` | `Group-NestingSupport.ReadWrite.All` |
+
+A Microsoft Entra administrator must grant admin consent for these permissions
+in the app registration by selecting **Grant admin consent for \<tenant\>**.
+The connection test probes `/v1.0/users`, so `User.Read.All` must be consented
+even when selecting only groups. Microsoft's list-groups permission table marks
+`Group-NestingSupport.ReadWrite.All` as the least-privileged application
+permission for that endpoint. `Group.ReadBasic.All` is listed as a
+higher-privileged alternative.
+See the [users](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0)
+and [groups](https://learn.microsoft.com/en-us/graph/api/group-list?view=graph-rest-1.0)
+permission tables.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `users` | `GET /v1.0/users` | |
+| `groups` | `GET /v1.0/groups` | |
+
+Both resources are selected by default. `users` contains one row per user and
+includes common profile fields plus company, department, employee ID, employee
+type, and creation time. These additional user properties are requested with
+Graph's `$select` option.
+
+`groups` contains one row per group with basic identifiers, names, mail
+properties, group types, and visibility. The Graph list endpoint excludes
+dynamic distribution groups. Group membership is not included. Other directory
+objects, deleted-item listings, and membership endpoints are outside this
+connector's current scope.
+
+IDs are opaque strings. Optional properties are nullable. The `raw` JSON column
+preserves returned fields that are not mapped to typed columns.
+
+## Modes
+
+Both resources support full reads only. Use **full upsert** to refresh rows
+without deleting rows that are no longer returned. Use **full replace** to
+remove rows absent from the current Graph response.
+
+Incremental reads are not supported. Microsoft Graph provides delta endpoints
+for [users](https://learn.microsoft.com/en-us/graph/api/user-delta?view=graph-rest-1.0)
+and [groups](https://learn.microsoft.com/en-us/graph/api/group-delta?view=graph-rest-1.0),
+but a delta cycle follows `@odata.nextLink` until it returns
+`@odata.deltaLink`, then saves that complete link for the next run. The
+manifest engine can follow `@odata.nextLink` within one full read, but it cannot
+persist and reuse the terminal `@odata.deltaLink` as the next run's starting
+request. The connector therefore does not claim delta synchronization.
+
+## Behavior
+
+- **Auth**: each run obtains an app-only access token from the tenant-specific
+  Microsoft identity platform token endpoint. The token request uses
+  `client_credentials` and the fixed scope
+  `https://graph.microsoft.com/.default`. Graph requests use the token as a
+  bearer credential.
+- **Pagination**: Microsoft Graph returns 100 users or groups by default and
+  allows up to 999 per page. Filament follows the complete
+  [`@odata.nextLink`](https://learn.microsoft.com/en-us/graph/paging) URL until
+  Graph omits it. The continuation URL carries the original query parameters.
+- **Rate limits**: Graph limits vary by request and tenant or application
+  activity. On HTTP 429, Filament honors `Retry-After` and retries with a
+  bounded backoff when that header is absent. A read fails if retries are
+  exhausted. See [Microsoft Graph throttling
+  guidance](https://learn.microsoft.com/en-us/graph/throttling).
+- **Visibility**: Graph can take time to reflect recently created, updated, or
+  deleted directory objects. Full replacement only reflects records visible to
+  the application at read time.
+- **Errors**: permission and other HTTP errors are surfaced. No API errors are
+  treated as empty results.

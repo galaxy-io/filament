@@ -1,0 +1,82 @@
+version: 1
+name: microsoft_entra_id
+display_name: Microsoft Entra ID
+description: Cloud identity and access management service for securing access to applications, devices, and resources across an organization.
+api_version: "v1.0"
+dark_logo_url: https://filament.getgalaxy.io/assets/microsoft-entra-id.svg
+light_logo_url: https://filament.getgalaxy.io/assets/microsoft-entra-id.svg
+config:
+  tenant_id:
+    type: string
+    required: true
+    help: Directory (tenant) ID or verified tenant domain
+  client_id:
+    type: string
+    required: true
+    help: Application (client) ID from the app registration
+  client_secret:
+    type: secret
+    required: true
+    help: Client secret value for the app registration
+connection:
+  base_url: https://graph.microsoft.com
+  auth:
+    oauth2:
+      token_url: https://login.microsoftonline.com/{{ config.tenant_id }}/oauth2/v2.0/token
+      grant_type: client_credentials
+      client_id: config.client_id
+      client_secret: config.client_secret
+      scope: https://graph.microsoft.com/.default
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+defaults:
+  method: GET
+  response:
+    records: $.value
+    pagination:
+      next_url: '@odata\.nextLink'
+discovery:
+  mode: static
+  default_resources:
+    - users
+    - groups
+resources:
+  - name: users
+    path: /v1.0/users
+    query:
+      "$select": id,displayName,givenName,surname,userPrincipalName,mail,mobilePhone,businessPhones,jobTitle,officeLocation,preferredLanguage,companyName,createdDateTime,department,employeeId,employeeType
+    primary_key: [id]
+    fields:
+      id: string
+      display_name: {path: displayName, type: string, nullable: true}
+      given_name: {path: givenName, type: string, nullable: true}
+      surname: string?
+      user_principal_name: {path: userPrincipalName, type: string, nullable: true}
+      mail: string?
+      mobile_phone: {path: mobilePhone, type: string, nullable: true}
+      business_phones: {path: businessPhones, type: json, nullable: true}
+      job_title: {path: jobTitle, type: string, nullable: true}
+      office_location: {path: officeLocation, type: string, nullable: true}
+      preferred_language: {path: preferredLanguage, type: string, nullable: true}
+      company_name: {path: companyName, type: string, nullable: true}
+      created_at: {path: createdDateTime, type: timestamptz, nullable: true}
+      department: string?
+      employee_id: {path: employeeId, type: string, nullable: true}
+      employee_type: {path: employeeType, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: groups
+    path: /v1.0/groups
+    primary_key: [id]
+    fields:
+      id: string
+      display_name: {path: displayName, type: string, nullable: true}
+      description: string?
+      group_types: {path: groupTypes, type: json, nullable: true}
+      mail: string?
+      mail_enabled: {path: mailEnabled, type: bool, nullable: true}
+      mail_nickname: {path: mailNickname, type: string, nullable: true}
+      security_enabled: {path: securityEnabled, type: bool, nullable: true}
+      visibility: string?
+      raw: {path: $, type: json, mode: remainder}
