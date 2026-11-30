@@ -2,8 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -97,5 +100,44 @@ func TestRedactURLLeavesURLsWithoutSecretsAlone(t *testing.T) {
 	u, _ := http.NewRequest(http.MethodGet, "https://user:pw@example.com/x?region=us-east&page=2", nil)
 	if got, want := src.connector.redactURL(u.URL), u.URL.Redacted(); got != want {
 		t.Fatalf("redactURL = %q, want %q", got, want)
+	}
+}
+
+func TestRedactURLMasksSecretsQueryParsingDrops(t *testing.T) {
+	src := querySecretSource(t, "https://example.com")
+	// url.Query skips pairs containing ';', so a value-based mask would miss this.
+	u := &url.URL{Scheme: "https", Host: "example.com", Path: "/next", RawQuery: "api_key=sekret-key-123;x&page=2"}
+	if got := src.connector.redactURL(u); strings.Contains(got, "sekret-key-123") || !strings.Contains(got, "page=2") {
+		t.Fatalf("redactURL = %q, want secret masked and page kept", got)
+	}
+}
+
+func TestRedactURLMasksEscapedSecrets(t *testing.T) {
+	src := querySecretSource(t, "https://example.com")
+	src.connector.creds["api_key"] = "a b+c/d"
+	q := url.Values{"api_key": {"a b+c/d"}}
+	u := &url.URL{Scheme: "https", Host: "example.com", Path: "/items", RawQuery: q.Encode()}
+	if got := src.connector.redactURL(u); strings.Contains(got, url.QueryEscape("a b+c/d")) || !strings.Contains(got, "api_key=REDACTED") {
+		t.Fatalf("redactURL = %q, want escaped secret masked", got)
+	}
+}
+
+func TestRedactTransportErrorMasksNestedTextAndKeepsChain(t *testing.T) {
+	src := querySecretSource(t, "https://example.com")
+	cause := fmt.Errorf("failed to parse Location header %q: %w", "http://x/?k=sekret-key-123%", context.DeadlineExceeded)
+	err := src.connector.redactTransportError(&url.Error{Op: "Get", URL: "https://example.com/items?api_key=sekret-key-123", Err: cause})
+	if strings.Contains(err.Error(), "sekret-key-123") {
+		t.Fatalf("transport error leaks secret: %v", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("errors.Is lost the cause: %v", err)
+	}
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("errors.As lost *url.Error: %v", err)
+	}
+	plain := errors.New("connection refused")
+	if got := src.connector.redactTransportError(plain); got != plain {
+		t.Fatalf("error without secrets was rewrapped: %v", got)
 	}
 }
