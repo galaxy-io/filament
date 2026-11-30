@@ -79,11 +79,11 @@ resources:
       comparator: time
       overlap_seconds: 60
       # Commit the watermark only when the tickets read completes, so a
-      # failed run does not advance it past tickets whose conversations
-      # were never fetched. Freshdesk ends pagination at the 300-page
-      # cap instead of erroring, so a capped read still completes and
-      # commits at the last ticket returned; the next run continues
-      # from there.
+      # run that fails during the tickets read does not advance it past
+      # tickets whose conversations were never fetched. Freshdesk ends
+      # pagination at the 300-page cap instead of erroring, so a capped
+      # read still completes and commits at the last ticket returned; the
+      # next run continues from there.
       commit_on_complete: true
     fields:
       id: int64
