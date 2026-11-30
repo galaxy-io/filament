@@ -3,8 +3,8 @@ name: microsoft_entra_id
 display_name: Microsoft Entra ID
 description: Cloud identity and access management service for securing access to applications, devices, and resources across an organization.
 api_version: "v1.0"
-dark_logo_url: https://filament.getgalaxy.io/assets/microsoft-entra-id.svg
-light_logo_url: https://filament.getgalaxy.io/assets/microsoft-entra-id.svg
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-microsoft-entra-id-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-microsoft-entra-id-light.svg
 config:
   tenant_id:
     type: string
@@ -41,11 +41,13 @@ discovery:
   default_resources:
     - users
     - groups
+    - group_members
 resources:
   - name: users
     path: /v1.0/users
     query:
       "$select": id,displayName,givenName,surname,userPrincipalName,mail,mobilePhone,businessPhones,jobTitle,officeLocation,preferredLanguage,companyName,createdDateTime,department,employeeId,employeeType
+      "$top": "999"
     primary_key: [id]
     fields:
       id: string
@@ -68,6 +70,8 @@ resources:
 
   - name: groups
     path: /v1.0/groups
+    query:
+      "$top": "999"
     primary_key: [id]
     fields:
       id: string
@@ -79,4 +83,23 @@ resources:
       mail_nickname: {path: mailNickname, type: string, nullable: true}
       security_enabled: {path: securityEnabled, type: bool, nullable: true}
       visibility: string?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      group_id: id
+
+  - name: group_members
+    path: /v1.0/groups/{group_id}/members
+    params:
+      group_id: parent.group_id
+    for_each: groups
+    query:
+      "$top": "999"
+    primary_key: [group_id, id]
+    fields:
+      group_id: {path: parent.group_id, type: string}
+      id: string
+      odata_type: {path: '@odata\.type', type: string, nullable: true}
+      display_name: {path: displayName, type: string, nullable: true}
+      user_principal_name: {path: userPrincipalName, type: string, nullable: true}
+      mail: {path: mail, type: string, nullable: true}
       raw: {path: $, type: json, mode: remainder}
