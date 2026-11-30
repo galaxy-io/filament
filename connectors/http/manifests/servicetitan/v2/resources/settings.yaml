@@ -205,7 +205,7 @@ resources:
         page:
           number: query.page
           size: query.pageSize
-          page_size: 1000
+          page_size: 500
           more: hasMore
   - name: user_roles
     path: /settings/v2/tenant/{{ config.tenant_id }}/user-roles
