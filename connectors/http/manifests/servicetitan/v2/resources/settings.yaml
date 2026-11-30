@@ -185,3 +185,45 @@ resources:
       start_param: from
       inject_into: query
       checkpoint_key: tag_types_export_token
+  - name: intacct_business_units
+    path: /settings/v2/tenant/{{ config.tenant_id }}/business-units/intacct
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      tradeName: string?
+      active: bool?
+      intacctClass: string?
+      intacctDepartment: string?
+      intacctLocationId: string?
+      intacctLocationName: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      includeTotal: "true"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: user_roles
+    path: /settings/v2/tenant/{{ config.tenant_id }}/user-roles
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      employeeType: string?
+      roleSource: string?
+      active: bool?
+      createdOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
