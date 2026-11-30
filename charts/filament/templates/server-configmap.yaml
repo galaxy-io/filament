@@ -84,6 +84,12 @@ data:
   {{- with $.Values.observability.otel.protocol }}
   OTEL_EXPORTER_OTLP_PROTOCOL: {{ . | quote }}
   {{- end }}
+  {{- with $.Values.observability.otel.resourceAttributes }}
+  OTEL_RESOURCE_ATTRIBUTES: {{ include "filament.otelResourceAttributes" . | quote }}
+  {{- end }}
+  {{- if eq (toString $.Values.observability.otel.exportTraces) "false" }}
+  OTEL_TRACES_EXPORTER: "none"
+  {{- end }}
   {{- end }}
 
   # Secrets
