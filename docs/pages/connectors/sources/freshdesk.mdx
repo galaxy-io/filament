@@ -41,7 +41,7 @@ Tickets, contacts, and companies perform incremental reads on `updated_at` using
 
 When using full replace, remember the ticket list cap.
 
-- **Ticket list cap**. The ticket list returns at most 300 pages of 100 tickets (30,000 tickets) per query. Freshdesk ends pagination at the cap rather than erroring, so a capped read still completes and commits its checkpoint at the last ticket returned. On accounts with more tickets, an incremental run therefore advances its checkpoint through the history over successive runs, each covering the next 30,000 tickets in `updated_at` order. This holds only while fewer than 30,000 tickets fall within one 60-second overlap window. If more do, each run returns the same capped set, the checkpoint stops advancing, and tickets after that set are not read. Affected accounts need a separate backfill.
+- **Ticket list cap**. The ticket list returns at most 300 pages of 100 tickets (30,000 tickets) per query. Freshdesk ends pagination at the cap rather than erroring, so a capped read still completes and commits its checkpoint at the last ticket returned. On accounts with more tickets, an incremental run therefore advances its checkpoint through the history over successive runs, each covering the next 30,000 tickets in `updated_at` order. This holds only while fewer than 30,000 tickets fall within one 60-second overlap window. If at least 30,000 do, each run returns the same capped set, the checkpoint stops advancing, and tickets after that set are not read. Affected accounts need a separate backfill.
 
 ## Behavior
 
