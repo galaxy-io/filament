@@ -5,6 +5,7 @@ package snapshot_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/galaxy-io/filament"
@@ -74,6 +75,25 @@ func TestPostgresIncrementalCursorStart(t *testing.T) {
 	cp, ids = run(cp)
 	if want := []string{"10", "2", "11"}; !slices.Equal(ids, want) {
 		t.Fatalf("second run ids = %v, want %v", ids, want)
+	}
+
+	// Another session time zone renders the same start the same way, so the
+	// plan is reused rather than restarted from the start value.
+	zoned := pgsource.New()
+	dsn := pg.DSN() + "&timezone=America/New_York"
+	if !strings.Contains(pg.DSN(), "?") {
+		dsn = pg.DSN() + "?timezone=America/New_York"
+	}
+	if err := zoned.Configure(ctx, filament.NewConfig(map[string]any{"dsn": dsn, "page_size": 2})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = zoned.Teardown(ctx) }()
+	plan, err := zoned.PlanIncremental(ctx, []string{table}, map[string]filament.Checkpoint{table: cp}, cursors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ks, _ := checkpoint.ParseKeyset(plan[table]); len(ks.Shards) != 1 || len(ks.Shards[0].Key) == 0 {
+		t.Fatalf("plan under another time zone restarted: %+v", ks)
 	}
 
 	// A changed start value restarts the resource from it.

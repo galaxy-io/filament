@@ -150,13 +150,21 @@ that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
 `rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
 the start value or the column restarts the resource from the new setting.
 
-A cursor must be a column. When `updated_at` is `NULL` until a row's first
-update, add a persisted computed column that falls back to `created_at` and
-use it as the cursor. An index on it keeps reads fast.
+A cursor must be a `NOT NULL` column. When `updated_at` is `NULL` until a
+row's first update, add a persisted computed column that falls back to
+`created_at` and use it as the cursor. An index on it keeps reads fast.
 
 ```sql
-ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED;
+ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED NOT NULL;
 CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
+```
+
+`PERSISTED NOT NULL` makes the column `NOT NULL` even when `created_at`
+allows `NULL`. The `ALTER TABLE` then fails if a row has both columns `NULL`,
+so fill those rows first.
+
+```sql
+UPDATE dbo.users SET created_at = SYSUTCDATETIME() WHERE updated_at IS NULL AND created_at IS NULL;
 ```
 
 ## Change data capture

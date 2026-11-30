@@ -107,14 +107,27 @@ func keyColumns(names, types []string) []pkColumn {
 
 // normalizeStart validates a configured start value against the cursor's
 // type and returns it in the server's text form, so a start of 2024-01-01 and
-// the plan it produced compare equal on the next run.
+// the plan it produced compare equal on the next run. The cast runs under a
+// fixed TimeZone and DateStyle: a plan compares the text, which would change
+// with either session setting, and a timestamptz start without an offset is
+// read as UTC whatever the server's default zone.
 func (s *Source) normalizeStart(ctx context.Context, cursor pkColumn, start string) (string, error) {
 	if word := relativeStartWord(start); word != "" {
 		return "", fmt.Errorf("cursor start %q is relative (%s); PostgreSQL resolves it again on every run, which would reset the checkpoint, so give an absolute value", start, word)
 	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return "", fmt.Errorf("normalize cursor start: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, set := range []string{"SET LOCAL TimeZone = 'UTC'", "SET LOCAL DateStyle = 'ISO, MDY'"} {
+		if _, err := tx.Exec(ctx, set); err != nil {
+			return "", fmt.Errorf("normalize cursor start: %w", err)
+		}
+	}
 	var out string
 	q := fmt.Sprintf("SELECT ($1::%s)::text", cursor.typ)
-	if err := s.pool.QueryRow(ctx, q, strings.TrimSpace(start)).Scan(&out); err != nil {
+	if err := tx.QueryRow(ctx, q, strings.TrimSpace(start)).Scan(&out); err != nil {
 		return "", fmt.Errorf("cursor start %q is not a %s: %w", start, cursor.typ, err)
 	}
 	return out, nil

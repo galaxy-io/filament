@@ -118,7 +118,8 @@ CDC when deletes must be replicated.
 
 A resource can set a start value. The first run then reads only the rows
 whose cursor is greater than it and skips the backfill. The value is any text
-that casts to the cursor's type, such as `2026-01-01` or `1500000`. Relative
+that casts to the cursor's type, such as `2026-01-01` or `1500000`. A
+`timestamptz` start without an offset is read as UTC. Relative
 inputs such as `now` or `today` resolve to a new value on every run and are
 rejected. Changing the start value or the column restarts the resource from
 the new setting.

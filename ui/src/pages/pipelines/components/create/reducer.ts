@@ -195,12 +195,19 @@ function setResourceCursor(
   action: SetResourceCursorAction,
 ): CreatePipelineModalState {
   const { sinkId, resource, cursorField } = action.payload;
+  const isSameField = state.resourceCursors[sinkId]?.[resource] === cursorField;
   return {
     ...state,
     resourceCursors: {
       ...state.resourceCursors,
       [sinkId]: { ...state.resourceCursors[sinkId], [resource]: cursorField },
     },
+    resourceCursorStarts: isSameField
+      ? state.resourceCursorStarts
+      : {
+          ...state.resourceCursorStarts,
+          [sinkId]: { ...state.resourceCursorStarts[sinkId], [resource]: "" },
+        },
   };
 }
 

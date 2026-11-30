@@ -114,6 +114,9 @@ func (s *Source) awaitLowEndpoints(ctx context.Context, t *table, instances []ca
 		if instances, err = s.readCaptureInstances(ctx, t); err != nil {
 			return nil, err
 		}
+		if len(instances) == 0 {
+			return nil, fmt.Errorf("sqlserver cdc: capture on %s was disabled while waiting for capture instance %q to start", t.qualified, pending)
+		}
 	}
 }
 

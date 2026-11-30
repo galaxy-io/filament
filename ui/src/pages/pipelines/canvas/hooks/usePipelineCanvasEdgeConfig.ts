@@ -107,7 +107,8 @@ export const usePipelineCanvasEdgeConfig = (
       columns: addColumnToSelections(columns, resource, field),
     });
 
-  const handleCursorChange = (field: ResourceColumn["name"]) => setCursor(field, cursorStart);
+  const handleCursorChange = (field: ResourceColumn["name"]) =>
+    setCursor(field, field === (cursor || defaultCursor) ? cursorStart : "");
 
   const handleCursorStartChange = (start: string) => setCursor(cursor || defaultCursor, start);
 

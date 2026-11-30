@@ -94,12 +94,23 @@ the new setting.
 
 A cursor must be a column. When `updated_at` is `NULL` until a row's first
 update, add a generated column that falls back to `created_at` and use it as
-the cursor. An index on it keeps reads fast.
+the cursor. An index on it keeps reads fast. This works on MySQL.
 
 ```sql
 ALTER TABLE users
   ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
   ADD INDEX users_changed_at_idx (changed_at, id);
+```
+
+MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
+`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
+`updated_at` on every insert and update instead.
+
+```sql
+UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
+ALTER TABLE users
+  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  ADD INDEX users_updated_at_idx (updated_at, id);
 ```
 
 ## CDC
