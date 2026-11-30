@@ -100,9 +100,10 @@ const createResourceRows = ({
       : (writeModeOptions[0] ?? WriteMode.UNSPECIFIED);
     const isSelected = isResourceSelected(state.resourceSelection[sinkId], resource);
     const hasCursorStart = cursorStartResources.has(resource.name);
-    const cursorStart = hasCursorStart
-      ? (state.resourceCursorStarts[sinkId]?.[resource.name] ?? "")
-      : "";
+    const cursorStart =
+      hasCursorStart || !isCursorKnown
+        ? (state.resourceCursorStarts[sinkId]?.[resource.name] ?? "")
+        : "";
     const cursorField = managedIncremental
       ? ""
       : (state.resourceCursors[sinkId]?.[resource.name] ?? getDefaultCursor(resourceColumns ?? []));
