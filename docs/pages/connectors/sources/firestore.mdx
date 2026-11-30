@@ -1,7 +1,7 @@
 ---
 title: "Cloud Firestore source connector"
 sidebarTitle: "Cloud Firestore"
-description: "Resumable full reads of top-level Cloud Firestore collections"
+description: "Resumable full and incremental reads of top-level Cloud Firestore collections"
 icon: "https://cdn.getgalaxy.io/sources/source-icon-firestore-dark.svg"
 ---
 
@@ -66,15 +66,44 @@ Firestore values are written into `data` as follows.
 Row counts are not estimated during discovery, because Firestore bills a count
 query as document reads.
 
-## Modes
+## Full reads
 
-Only full reads are supported. Use full replace to mirror a collection,
-including documents deleted since the last run. Full upsert keyed on
-`document_path` keeps deleted documents in the destination.
+Use full replace to mirror a collection, including documents deleted since the
+last run. Full upsert keyed on `document_path` keeps deleted documents in the
+destination.
 
-Incremental reads are not available yet. Firestore cannot filter on a
-document's update time, so an incremental read would need a timestamp field
-that the application maintains on every write.
+## Incremental reads
+
+Firestore cannot filter on a document's own update time. Incremental reads
+therefore use a top-level timestamp field that the application writes on every
+create and update, such as an `updatedAt` field set to the server timestamp.
+
+To suggest a cursor, Filament samples up to 100 documents of the collection and
+lists their top-level timestamp fields. A conventional name such as
+`updatedAt`, `updated_at` or `modifiedAt` is recommended only when every
+sampled document holds it as a timestamp. Any listed field can be chosen per
+pipeline resource. A field that does not appear in the sample can still be used
+with incremental append.
+
+The first incremental run captures the newest `(cursor, document ID)` in the
+collection, then backfills the whole collection by document ID. That backfill
+resumes like a full read and includes documents without the cursor field. Later
+runs read documents whose cursor is after the saved watermark, ordered by cursor
+and then document ID, so documents sharing a timestamp are neither skipped nor
+read twice. Each run stops at the newest document it saw when it started.
+
+The default lookback is zero. A positive lookback re-reads that many seconds
+before the watermark to catch writes that commit late. Use incremental upsert
+when a lookback is set, because recent documents are read again.
+
+Incremental reads have these limits.
+
+- Deleted documents are not detected. Schedule a periodic full replace to remove them.
+- After the backfill, a document without the cursor field, or with a value that is not a timestamp, is never read again.
+- A client-set timestamp that moves backwards hides the change from later runs. A server timestamp avoids this.
+
+The cursor stays inside `data` rather than becoming its own column, so upserts
+order versions by read order.
 
 ## Behavior
 
@@ -92,4 +121,10 @@ whether its page has already been read.
 
 Firestore bills one document read for every document returned, plus one read
 for each page query. A full read of a collection with one million documents
-costs roughly one million reads.
+costs roughly one million reads. An incremental run reads only the changed
+documents plus one read for its starting watermark. Suggesting a cursor reads
+up to 100 documents.
+
+Incremental queries filter and sort on one field and the document ID, which
+Firestore's automatic single-field indexes serve. A collection that exempts the
+cursor field from indexing cannot be read incrementally.

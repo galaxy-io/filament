@@ -198,7 +198,150 @@ func TestFirestoreSource(t *testing.T) {
 			t.Fatalf("resources = %s, %s; want types then users", records[0].Resource, records[2].Resource)
 		}
 	})
+
+	t.Run("incremental", func(t *testing.T) { testIncremental(t, ctx, seed, src) })
 }
+
+// testIncremental walks one collection through a backfill, its promotion to a
+// watermark, forward reads, a resume between tied timestamps, and a lookback.
+func testIncremental(t *testing.T, ctx context.Context, seed *firestore.Client, src *source.Source) {
+	const resource = "events"
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Hour)
+	events := seed.Collection(resource)
+	set := func(id string, data map[string]any) {
+		t.Helper()
+		if _, err := events.Doc(id).Set(ctx, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 10 {
+		set(eventID(i), map[string]any{"updatedAt": t0.Add(time.Duration(i) * time.Minute), "createdAt": t0, "n": int64(i)})
+	}
+	set(eventID(10), map[string]any{"n": int64(10)})                      // no cursor field
+	set(eventID(11), map[string]any{"updatedAt": "2026", "n": int64(11)}) // cursor is not a timestamp
+
+	read := func(t *testing.T, plans map[string]filament.Checkpoint) []testutil.Record {
+		t.Helper()
+		out := &testutil.CollectSink{}
+		t.Cleanup(out.Release)
+		if err := src.ExtractFrom(ctx, out, filament.ExtractOpts{Resources: []string{resource}}, plans); err != nil {
+			t.Fatal(err)
+		}
+		return testutil.DataRecords(out.Records)
+	}
+	ids := func(records []testutil.Record) []string {
+		out := make([]string, len(records))
+		for i, r := range records {
+			out[i] = r.ID
+		}
+		return out
+	}
+	want := func(t *testing.T, got []testutil.Record, nums ...int) {
+		t.Helper()
+		exp := make([]string, len(nums))
+		for i, n := range nums {
+			exp[i] = resource + "/" + eventID(n)
+		}
+		if !slices.Equal(ids(got), exp) {
+			t.Fatalf("rows = %v, want %v", ids(got), exp)
+		}
+	}
+
+	columns, err := src.CursorColumns(ctx, resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two sampled documents have no timestamp updatedAt, so it is offered with
+	// a warning but not recommended.
+	var updatedAt *filament.CursorColumn
+	for i, c := range columns {
+		if c.Recommended {
+			t.Errorf("%s is recommended", c.Name)
+		}
+		if c.Name == "updatedAt" {
+			updatedAt = &columns[i]
+		}
+	}
+	if updatedAt == nil || !updatedAt.Eligible || updatedAt.Warning == "" {
+		t.Fatalf("updatedAt column = %+v; want eligible with a warning", updatedAt)
+	}
+	if _, err := src.PlanIncremental(ctx, []string{resource}, nil, nil); err == nil {
+		t.Fatal("planning without a configured or recommended cursor succeeded")
+	}
+	cursor := map[string]filament.ResourceCursorConfig{resource: {Field: "updatedAt"}}
+
+	// The first run backfills every document, including those the cursor
+	// cannot select, and records the watermark captured before it started.
+	plans, err := src.PlanIncremental(ctx, []string{resource}, nil, cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backfill := read(t, plans)
+	want(t, backfill, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+
+	// What the tracker does once the backfill commits.
+	done := checkpoint.MergeShardDelta(plans[resource], checkpoint.NewShardDelta(resource, 0, backfill[len(backfill)-1].Key))
+	watermark, ok := checkpoint.PromoteIncrementalBackfill(done)
+	if !ok {
+		t.Fatal("backfill did not promote to a watermark")
+	}
+	if ks, _ := checkpoint.ParseKeyset(watermark); !slices.Equal(ks.Shards[0].Key, []string{"2026-01-01T00:09:00Z", eventID(9)}) {
+		t.Fatalf("watermark = %v, want the newest event before the backfill", ks.Shards[0].Key)
+	}
+	prev := map[string]filament.Checkpoint{resource: watermark}
+
+	// Two documents move to the same new timestamp, one is created, and one
+	// without a cursor is created.
+	set(eventID(5), map[string]any{"updatedAt": t1, "n": int64(5)})
+	set(eventID(2), map[string]any{"updatedAt": t1, "n": int64(2)})
+	set(eventID(20), map[string]any{"updatedAt": t1.Add(time.Minute), "n": int64(20)})
+	set(eventID(21), map[string]any{"n": int64(21)})
+
+	t.Run("reads changes after the watermark", func(t *testing.T) {
+		plans, err := src.PlanIncremental(ctx, []string{resource}, prev, map[string]filament.ResourceCursorConfig{resource: {Field: "updatedAt"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := read(t, plans)
+		want(t, got, 2, 5, 20)
+		if !slices.Equal(got[0].Key, []string{"2026-01-01T01:00:00Z", eventID(2)}) {
+			t.Fatalf("resume key = %v", got[0].Key)
+		}
+	})
+
+	t.Run("resumes between tied timestamps", func(t *testing.T) {
+		plans, err := src.PlanIncremental(ctx, []string{resource}, prev, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans[resource] = checkpoint.MergeShardDelta(plans[resource], checkpoint.NewShardDelta(resource, 0, []string{"2026-01-01T01:00:00Z", eventID(2)}))
+		want(t, read(t, plans), 5, 20)
+	})
+
+	t.Run("lookback re-reads the recent window", func(t *testing.T) {
+		plans, err := src.PlanIncremental(ctx, []string{resource}, prev, map[string]filament.ResourceCursorConfig{resource: {Field: "updatedAt", LookbackSeconds: 300}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// From 00:04 inclusive. Events 2 and 5 moved to 01:00.
+		want(t, read(t, plans), 4, 6, 7, 8, 9, 2, 5, 20)
+	})
+
+	t.Run("a field no document holds backfills everything", func(t *testing.T) {
+		plans, err := src.PlanIncremental(ctx, []string{resource}, nil, map[string]filament.ResourceCursorConfig{resource: {Field: "deletedAt"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// No document holds the field, so the backfill still reads the
+		// collection and the promoted watermark starts from the beginning.
+		if n := len(read(t, plans)); n != 14 {
+			t.Fatalf("backfill rows = %d, want 14", n)
+		}
+	})
+}
+
+func eventID(i int) string { return fmt.Sprintf("e%03d", i) }
 
 func userID(i int) string { return fmt.Sprintf("u%04d", i) }
 

@@ -41,10 +41,12 @@ func schema(resource string) rowmodel.Schema {
 	}
 }
 
-// writeDocument appends one document as a row in schema order.
-func writeDocument(w arrowbatch.RowWriter, doc *firestore.DocumentSnapshot) error {
+// writeDocument appends one document as a row in schema order. fields is
+// doc.Data(), passed in so callers that read a cursor decode it once. key is
+// the row's resume position.
+func writeDocument(w arrowbatch.RowWriter, doc *firestore.DocumentSnapshot, fields map[string]any, key []string) error {
 	path := relativePath(doc.Ref.Path)
-	data, err := documentJSON(doc.Data())
+	data, err := documentJSON(fields)
 	if err != nil {
 		return fmt.Errorf("document %s: %w", path, err)
 	}
@@ -57,8 +59,7 @@ func writeDocument(w arrowbatch.RowWriter, doc *firestore.DocumentSnapshot) erro
 	} else {
 		w.StringBytes(data)
 	}
-	// The key is the resume position recorded in the checkpoint.
-	return w.EndRow(rowmodel.Meta{Key: []string{doc.Ref.ID}})
+	return w.EndRow(rowmodel.Meta{Key: key})
 }
 
 // documentJSON encodes a document's fields. An empty document is an empty

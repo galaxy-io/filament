@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/iterator"
@@ -15,10 +16,11 @@ import (
 	"github.com/galaxy-io/filament"
 )
 
-// Source owns one run's Firestore client.
+// Source owns one run's Firestore client and incremental lookbacks.
 type Source struct {
-	settings settings
-	client   *firestore.Client
+	settings  settings
+	client    *firestore.Client
+	lookbacks map[string]time.Duration
 }
 
 // New returns an unconfigured source.
@@ -31,6 +33,9 @@ var (
 	_ filament.SchemaProvider  = (*Source)(nil)
 	_ filament.Resumable       = (*Source)(nil)
 	_ filament.ResumePlanner   = (*Source)(nil)
+
+	_ filament.IncrementalPlanner   = (*Source)(nil)
+	_ filament.CursorColumnProvider = (*Source)(nil)
 )
 
 // Validate checks configuration without making network requests.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/checkpoint"
 )
 
 // pageSize is how many documents one query returns. Each page is a separate
@@ -42,8 +43,9 @@ func (s *Source) Extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 	return s.ExtractFrom(ctx, sink, opts, nil)
 }
 
-// ExtractFrom reads each requested collection, continuing after the document
-// recorded in its plan. A resource with no plan is read from the start.
+// ExtractFrom reads each requested collection from its plan. An incremental
+// plan reads forward from its watermark. Any other plan continues after the
+// document ID it records, and a resource with no plan is read from the start.
 func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts filament.ExtractOpts, plans map[string]filament.Checkpoint) error {
 	if s.client == nil {
 		return errors.New("firestore source: Extract called before Configure")
@@ -57,11 +59,7 @@ func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts fi
 	}
 	remaining := opts.Limit
 	for _, resource := range resources {
-		after, err := resumeAfter(plans[resource])
-		if err != nil {
-			return fmt.Errorf("firestore source: collection %q: %w", resource, err)
-		}
-		n, err := s.readCollection(ctx, sink, resource, after, remaining)
+		n, err := s.readPlanned(ctx, sink, resource, plans[resource], remaining)
 		if err != nil {
 			return err
 		}
@@ -72,6 +70,17 @@ func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts fi
 		}
 	}
 	return nil
+}
+
+func (s *Source) readPlanned(ctx context.Context, sink arrowbatch.Inlet, resource string, plan filament.Checkpoint, limit int) (int, error) {
+	if ks, ok := checkpoint.ParseKeyset(plan); ok && ks.Mode == checkpoint.ModeIncremental {
+		return s.readIncremental(ctx, sink, resource, ks, limit)
+	}
+	after, err := resumeAfter(plan)
+	if err != nil {
+		return 0, fmt.Errorf("firestore source: collection %q: %w", resource, err)
+	}
+	return s.readCollection(ctx, sink, resource, after, limit)
 }
 
 // readCollection writes up to limit documents (0 for all) after the document
@@ -108,7 +117,7 @@ func (s *Source) readCollection(ctx context.Context, sink arrowbatch.Inlet, reso
 			if err := ctx.Err(); err != nil {
 				return written, err
 			}
-			if err := writeDocument(w, doc); err != nil {
+			if err := writeDocument(w, doc, doc.Data(), []string{doc.Ref.ID}); err != nil {
 				return written, fmt.Errorf("firestore source: collection %q: %w", resource, err)
 			}
 			written++

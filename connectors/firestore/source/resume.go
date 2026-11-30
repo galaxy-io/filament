@@ -23,14 +23,19 @@ func (s *Source) PlanResume(_ context.Context, resources []string, prev map[stri
 			plans[resource] = ks.ToCheckpoint(resource)
 			continue
 		}
-		plans[resource] = checkpoint.KeysetCheckpoint{
-			Mode:   checkpoint.ModeKeyset,
-			Cols:   resumeCols,
-			Types:  []string{"string"},
-			Shards: []checkpoint.KeysetShard{{}},
-		}.ToCheckpoint(resource)
+		plans[resource] = freshKeyset().ToCheckpoint(resource)
 	}
 	return plans, nil
+}
+
+// freshKeyset is one open shard over document IDs, read from the start.
+func freshKeyset() checkpoint.KeysetCheckpoint {
+	return checkpoint.KeysetCheckpoint{
+		Mode:   checkpoint.ModeKeyset,
+		Cols:   resumeCols,
+		Types:  []string{"string"},
+		Shards: []checkpoint.KeysetShard{{}},
+	}
 }
 
 // resumeAfter returns the document ID to continue after, or "" to read from the
@@ -55,6 +60,9 @@ func resumeAfter(plan filament.Checkpoint) (string, error) {
 	}
 }
 
+// isOwnLayout reports a single document ID shard, read for a full resume or
+// for an incremental backfill.
 func isOwnLayout(ks checkpoint.KeysetCheckpoint) bool {
-	return ks.Mode == checkpoint.ModeKeyset && slices.Equal(ks.Cols, resumeCols) && len(ks.Shards) == 1
+	return (ks.Mode == checkpoint.ModeKeyset || ks.Mode == checkpoint.ModeIncrementalBackfill) &&
+		slices.Equal(ks.Cols, resumeCols) && len(ks.Shards) == 1
 }
