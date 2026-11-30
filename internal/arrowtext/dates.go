@@ -156,6 +156,15 @@ func daysInMonth(y, m int64) int64 {
 // must exist in it, so an impossible date is an error, never a rollover into
 // the next month.
 func ReadDate(text []byte) (days int64, rest []byte, err error) {
+	return readDate(text, false)
+}
+
+// ReadDateBC reads the date prefix of a BC value. The caller strips the era suffix.
+func ReadDateBC(text []byte) (days int64, rest []byte, err error) {
+	return readDate(text, true)
+}
+
+func readDate(text []byte, bc bool) (days int64, rest []byte, err error) {
 	n := 0
 	for n < len(text) && n < 7 && text[n] >= '0' && text[n] <= '9' {
 		n++
@@ -174,6 +183,12 @@ func ReadDate(text []byte) (days int64, rest []byte, err error) {
 	d, rest, ok := digits(rest[1:], 2)
 	if !ok {
 		return 0, nil, ErrBadDate
+	}
+	if bc {
+		if y == 0 {
+			return 0, nil, ErrBadDate
+		}
+		y = 1 - y
 	}
 	if m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m) {
 		return 0, nil, ErrBadDate

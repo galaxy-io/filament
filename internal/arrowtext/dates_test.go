@@ -61,6 +61,21 @@ func TestReadDateRangeChecks(t *testing.T) {
 	}
 }
 
+func TestReadDateBC(t *testing.T) {
+	got, rest, err := ReadDateBC([]byte("0001-02-29 tail"))
+	if err != nil || got != -719469 || string(rest) != " tail" {
+		t.Fatalf("1 BC leap day = %d, %q, %v", got, rest, err)
+	}
+	if got, _, err := ReadDateBC([]byte("0005-02-29")); err != nil || got != DateToDays(-4, 2, 29) {
+		t.Fatalf("5 BC leap day = %d, %v", got, err)
+	}
+	for _, in := range []string{"0004-02-29", "0001-02-30", "0000-01-01"} {
+		if _, _, err := ReadDateBC([]byte(in)); !errors.Is(err, ErrBadDate) {
+			t.Errorf("%q BC: err = %v, want ErrBadDate", in, err)
+		}
+	}
+}
+
 func TestReadTimeOfDayRangeChecks(t *testing.T) {
 	ok := map[string]int64{
 		"00:00:00":        0,
