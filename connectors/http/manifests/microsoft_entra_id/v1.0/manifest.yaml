@@ -70,6 +70,7 @@ resources:
 
   - name: groups
     path: /v1.0/groups
+    restart_on_resume: true
     query:
       "$top": "999"
     primary_key: [id]
