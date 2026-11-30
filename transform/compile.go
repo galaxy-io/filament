@@ -355,16 +355,16 @@ func coercible(v any, to valueType) bool {
 // prec significant bits (24 for float32, 53 for float64). Trailing zero
 // bits carry no information, so what matters is the width of what remains
 // once they are stripped: 2^53 and 2^53+2 fit in float64, 2^53+1 does not.
-func intFitsFloat(x int64, prec uint) bool {
-	ux := uint64(x)
+func intFitsFloat(x int64, prec int) bool {
+	ux := uint64(x) //nolint:gosec // a negative x is replaced below, so the wrap is not used
 	if x < 0 {
-		ux = uint64(-(x + 1)) + 1
+		ux = uint64(-(x + 1)) + 1 //nolint:gosec // -(x+1) is non-negative when x < 0
 	}
 	if ux == 0 {
 		return true
 	}
 	ux >>= bits.TrailingZeros64(ux)
-	return bits.Len64(ux) <= int(prec)
+	return bits.Len64(ux) <= prec
 }
 
 // literalType returns the logical type of a literal Expr admits.
