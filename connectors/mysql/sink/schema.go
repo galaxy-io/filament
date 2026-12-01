@@ -84,6 +84,11 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	if len(tbl.keyIdx) > 0 {
 		tbl.prepareMerge(resource, types)
+		live, err := t.columnTypes(ctx, resource)
+		if err != nil {
+			return fmt.Errorf("columns %s: %w", qualified, err)
+		}
+		tbl.exactKeys = exactKeys(schema.Fields, tbl.keyIdx, live)
 	}
 	t.tables[resource] = tbl
 	return nil
@@ -129,6 +134,28 @@ func (tbl *table) prepareMerge(resource string, types []string) {
 		" ON " + strings.Join(on, " AND ") + " WHERE s." + mergeOp + " = " + del
 	tbl.mergeUpsertSQL = "REPLACE INTO " + tbl.qualified + " (" + cols + ") SELECT " + cols + " FROM " + last(cols) +
 		" WHERE s." + mergeOp + " <> " + del
+	// mergeDirect stages only the keys to delete, one row each.
+	tbl.directDeleteSQL = "DELETE t FROM " + tbl.qualified + " AS t JOIN " + tbl.mergeTemp + " AS s ON " + strings.Join(on, " AND ")
+}
+
+// columnTypes returns the data type of each live column of the destination
+// table, such as "bigint", by name.
+func (t *Sink) columnTypes(ctx context.Context, resource string) (map[string]string, error) {
+	const q = `SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`
+	rows, err := t.db.QueryContext(ctx, q, t.database, resource)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			return nil, err
+		}
+		out[name] = typ
+	}
+	return out, rows.Err()
 }
 
 // columnSet returns the live column names of the destination table.

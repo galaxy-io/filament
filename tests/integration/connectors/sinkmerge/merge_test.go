@@ -83,10 +83,12 @@ func stream(seed uint64, batches, rows, keys int) ([][][]any, [][]rowmodel.Opera
 }
 
 type target struct {
-	name   string
-	sink   func() filament.Sink
-	config map[string]any
-	read   func(ctx context.Context) (map[string]string, error)
+	name     string
+	resource string
+	setup    func(ctx context.Context) error
+	sink     func() filament.Sink
+	config   map[string]any
+	read     func(ctx context.Context) (map[string]string, error)
 }
 
 func TestMergeMatchesInOrderApplication(t *testing.T) {
@@ -95,19 +97,38 @@ func TestMergeMatchesInOrderApplication(t *testing.T) {
 
 	pg := testcontainers.Postgres(t)
 	my := testcontainers.MySQLContainer(t)
+	mysqlConfig := map[string]any{"dsn": my.DSN, "database": "landing"}
 	targets := []target{
-		{"postgres", func() filament.Sink { return pgsink.New() }, map[string]any{"dsn": pg.DSN(), "schema": "landing"}, readPG(pg.Pool(), "landing.merged")},
-		{"mysql", func() filament.Sink { return mysqlsink.New() }, map[string]any{"dsn": my.DSN, "database": "landing"}, readSQL(my.DB, "landing.merged")},
+		{"postgres", "merged", nil, func() filament.Sink { return pgsink.New() }, map[string]any{"dsn": pg.DSN(), "schema": "landing"}, readPG(pg.Pool(), "landing.merged")},
+		// Integer keys take the MySQL sink's direct path, which finds each
+		// key's last row in Go.
+		{"mysql", "merged", nil, func() filament.Sink { return mysqlsink.New() }, mysqlConfig, readSQL(my.DB, "landing.merged")},
+		// A text key column compares by collation, so the same stream folds
+		// through the temp table in SQL.
+		{"mysql_text_key", "merged_text", func(ctx context.Context) error {
+			_, err := my.DB.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS landing")
+			if err == nil {
+				_, err = my.DB.ExecContext(ctx, "CREATE TABLE landing.merged_text (k bigint NOT NULL, g varchar(10) NOT NULL, v bigint NULL, s longtext NULL, PRIMARY KEY (k, g))")
+			}
+			return err
+		}, func() filament.Sink { return mysqlsink.New() }, mysqlConfig, readSQL(my.DB, "landing.merged_text")},
 	}
 	values, ops, want := stream(42, 6, 500, 60)
 	for _, tgt := range targets {
 		t.Run(tgt.name, func(t *testing.T) {
+			schema := schema
+			schema.Resource = tgt.resource
+			if tgt.setup != nil {
+				if err := tgt.setup(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
 			policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
 			policy.Keys = schema.PrimaryKey
 			s := tgt.sink()
 			run := filament.RunSpec{
 				Run:           "merge-equivalence",
-				Sink:          filament.Ref{Connector: tgt.name, Config: tgt.config},
+				Sink:          filament.Ref{Connector: tgt.sink().Name(), Config: tgt.config},
 				WritePolicies: map[string]filament.WritePolicy{schema.Resource: policy},
 			}
 			if err := s.Open(ctx, run); err != nil {

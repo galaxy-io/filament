@@ -81,7 +81,7 @@ func TestLoadPayload(t *testing.T) {
 	}
 	defer c.chunks[0].Release()
 	rows := c.chunks[0].Rows()
-	payload, payloadCRC := newLoader(schema, []int{0, 1, 2, 3, 4, 5}).encode(rows, 0, 2, nil)
+	payload, payloadCRC := newLoader(schema, []int{0, 1, 2, 3, 4, 5}).encode(rows, nil, nil)
 	got := string(payload)
 	want := "1\ta\\tb\\\\c\\nd\t1.50\t\\0\\t\xff\t2024-01-01 00:00:00\t1\n" +
 		"2\t\\N\t-0.05\t\t1970-01-01 00:00:00\t0\n"
@@ -91,9 +91,9 @@ func TestLoadPayload(t *testing.T) {
 	if err := verifyLoadChecksum(payload, payloadCRC); err != nil {
 		t.Fatalf("payload checksum: %v", err)
 	}
-	// A merge stage row ends with its position in the range and its operation.
-	staged, _ := newLoader(schema, []int{0}).encode(rows, 1, 2, func(int) rowmodel.Operation { return rowmodel.OpDelete })
-	if got, want := string(staged), "2\t0\t"+strconv.Itoa(int(rowmodel.OpDelete))+"\n"; got != want {
+	// A merge stage row ends with its position in the batch and its operation.
+	staged, _ := newLoader(schema, []int{0}).encode(rows, []int{1}, func(int) rowmodel.Operation { return rowmodel.OpDelete })
+	if got, want := string(staged), "2\t1\t"+strconv.Itoa(int(rowmodel.OpDelete))+"\n"; got != want {
 		t.Fatalf("staged payload = %q, want %q", got, want)
 	}
 	sql := loadSQL("filament-1", "`db`.`t`", []string{"`id`", "`name`", "`doc`"}, []bool{false, false, true}, true)
@@ -125,6 +125,80 @@ func TestMergeStatements(t *testing.T) {
 		if !strings.HasPrefix(tc.sql, tc.prefix) || !strings.HasSuffix(tc.sql, tc.suffix) || !strings.Contains(tc.sql, window) {
 			t.Errorf("fold statement:\n%s", tc.sql)
 		}
+	}
+	if want := "DELETE t FROM `db`.`t` AS t JOIN `_filament_t_merge` AS s ON t.`a` = s.`a` AND t.`b` = s.`b`"; tbl.directDeleteSQL != want {
+		t.Errorf("direct delete\n got %s\nwant %s", tbl.directDeleteSQL, want)
+	}
+}
+
+func TestExactKeys(t *testing.T) {
+	fields := []rowmodel.Field{
+		{Name: "a", Logical: rowmodel.LogicalInt64},
+		{Name: "b", Logical: rowmodel.LogicalInt32},
+		{Name: "s", Logical: rowmodel.LogicalString},
+		{Name: "d", Logical: rowmodel.LogicalDecimal, Precision: 10},
+	}
+	live := map[string]string{"a": "bigint", "b": "INT", "s": "varchar", "d": "decimal"}
+	for _, tc := range []struct {
+		name   string
+		keyIdx []int
+		live   map[string]string
+		want   bool
+	}{
+		{"integers", []int{0, 1}, live, true},
+		{"text key", []int{0, 2}, live, false},
+		{"decimal key", []int{3}, live, false},
+		{"integer kept in a text column", []int{0}, map[string]string{"a": "varchar"}, false},
+		{"integer kept in a float column", []int{0}, map[string]string{"a": "double"}, false},
+		{"column missing from the live table", []int{0}, map[string]string{}, false},
+		{"too many key columns", []int{0, 1, 0, 1, 0}, live, false},
+		{"no key", nil, live, false},
+	} {
+		if got := exactKeys(fields, tc.keyIdx, tc.live); got != tc.want {
+			t.Errorf("%s: exactKeys = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLastRows(t *testing.T) {
+	rs := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "k", Logical: rowmodel.LogicalInt64},
+		{Name: "g", Logical: rowmodel.LogicalInt16},
+		{Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+	}}
+	ins, upd, del := rowmodel.OpInsert, rowmodel.OpUpdate, rowmodel.OpDelete
+	rows := []struct {
+		k  int64
+		g  int16
+		op rowmodel.Operation
+	}{
+		{1, 0, ins}, // 0: superseded by 2
+		{1, 1, ins}, // 1: last for (1,1), a different key from (1,0)
+		{1, 0, del}, // 2: last for (1,0), a delete
+		{2, 0, del}, // 3: superseded by 4
+		{2, 0, upd}, // 4: re-inserted after its delete
+		{3, 0, upd}, // 5: superseded by 6
+		{3, 0, upd}, // 6: last update wins
+		{-4, 0, del},
+	}
+	c := &collect{}
+	bld := arrowbatch.NewBuilder(arrowbatch.Schema(rs), nil, arrowbatch.Options{MaxRows: 64}, c)
+	for _, r := range rows {
+		bld.Int64(r.k)
+		bld.Int16(r.g)
+		bld.Null()
+		if err := bld.EndRow(rowmodel.Meta{Op: r.op}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bld.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.chunks[0].Release()
+	tbl := &table{keyIdx: []int{0, 1}}
+	deletes, upserts := tbl.lastRows(c.chunks[0])
+	if !slices.Equal(deletes, []int{2, 7}) || !slices.Equal(upserts, []int{1, 4, 6}) {
+		t.Fatalf("lastRows = deletes %v, upserts %v; want [2 7], [1 4 6]", deletes, upserts)
 	}
 }
 

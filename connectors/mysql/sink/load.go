@@ -41,33 +41,48 @@ func newLoader(schema *arrow.Schema, idx []int) *loader {
 	return l
 }
 
-// encode renders rows [lo, hi) as one payload. ops, when set, appends each
-// row's position in the range and its operation, the merge stage's
-// bookkeeping columns.
-func (l *loader) encode(rows arrow.RecordBatch, lo, hi int, ops func(int) rowmodel.Operation) ([]byte, uint32) {
-	dst := make([]byte, 0, (hi-lo)*8*(len(l.cols)+2))
+// encode renders the rows sel picks, in its order, or every row when sel is
+// nil, as one payload. ops, when set, appends each row's position in the batch
+// and its operation, the merge stage's bookkeeping columns.
+func (l *loader) encode(rows arrow.RecordBatch, sel []int, ops func(int) rowmodel.Operation) ([]byte, uint32) {
+	n := int(rows.NumRows())
+	if sel != nil {
+		n = len(sel)
+	}
+	dst := make([]byte, 0, n*8*(len(l.cols)+2))
 	cols := rows.Columns()
-	for i := lo; i < hi; i++ {
-		for n, lc := range l.cols {
-			if n > 0 {
-				dst = append(dst, '\t')
-			}
-			col := cols[lc.idx]
-			if col.IsNull(i) {
-				dst = append(dst, '\\', 'N')
-				continue
-			}
-			dst = lc.text(dst, col, i)
+	if sel == nil {
+		for i := range n {
+			dst = l.appendRow(dst, cols, i, ops)
 		}
-		if ops != nil {
-			dst = append(dst, '\t')
-			dst = strconv.AppendInt(dst, int64(i-lo), 10)
-			dst = append(dst, '\t')
-			dst = strconv.AppendInt(dst, int64(ops(i)), 10)
+	} else {
+		for _, i := range sel {
+			dst = l.appendRow(dst, cols, i, ops)
 		}
-		dst = append(dst, '\n')
 	}
 	return dst, crc32.Checksum(dst, loadCRCTable)
+}
+
+// appendRow renders row i as one tab-separated line.
+func (l *loader) appendRow(dst []byte, cols []arrow.Array, i int, ops func(int) rowmodel.Operation) []byte {
+	for n, lc := range l.cols {
+		if n > 0 {
+			dst = append(dst, '\t')
+		}
+		col := cols[lc.idx]
+		if col.IsNull(i) {
+			dst = append(dst, '\\', 'N')
+			continue
+		}
+		dst = lc.text(dst, col, i)
+	}
+	if ops != nil {
+		dst = append(dst, '\t')
+		dst = strconv.AppendInt(dst, int64(i), 10)
+		dst = append(dst, '\t')
+		dst = strconv.AppendInt(dst, int64(ops(i)), 10)
+	}
+	return append(dst, '\n')
 }
 
 // verifyLoadChecksum rechecks the exact LOAD DATA payload immediately before

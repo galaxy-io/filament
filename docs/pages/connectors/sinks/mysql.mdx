@@ -138,11 +138,21 @@ The sink verifies the exact load payload before sending it and returns that
 encoded checksum with the Arrow batch checksum. This verifies serialization at
 the MySQL write boundary; it does not read the committed table back.
 
-A CDC batch loads whole into a per-session temporary table with each row's
-position and operation, then folds in **one transaction per batch**. The last
-change to each key decides. A multi-table `DELETE` removes the keys whose last
-change is a delete and `REPLACE … SELECT` writes the rest, the same table that
-applying the changes in order leaves.
+A CDC batch applies in **one transaction per batch**, and the last change to
+each key decides. The result is the same table that applying the changes in
+order leaves.
+
+When every primary key column is an integer, the sink finds each key's last
+change itself. It stages the keys whose last change is a delete in a
+per-session temporary table and removes them with a multi-table `DELETE`. It
+then loads every other key's last row straight into the table with
+`LOAD DATA … REPLACE`. This is about twice as fast as folding through the
+temporary table.
+
+Other keys, such as text compared by its collation, fold through the
+temporary table. The whole batch loads there with each row's position and
+operation. A multi-table `DELETE` removes the keys whose last change is a
+delete, and `REPLACE … SELECT` writes the rest.
 
 Non-CDC batches commit as they are applied, so partial data is visible mid-run.
 Delivery is at-least-once, and upsert and merge modes converge through the
