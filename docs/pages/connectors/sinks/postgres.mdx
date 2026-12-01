@@ -131,10 +131,11 @@ columns. Replace and append batches copy into the destination table. Upserts
 copy into a per-connection temporary table and merge into the destination with
 `ON CONFLICT`, inside one transaction.
 
-For bounded runs, CDC merge batches are split into consecutive delete and non-delete ranges and
-applied in arrival order inside **one transaction per batch**. Each range is
-copied to a temporary row or key table before its upsert or delete statement. A
-merge against a keyless resource is an error.
+A CDC merge batch is copied whole to a temporary table with each row's position
+and operation, then folded by one statement inside **one transaction per
+batch**. The last change to each key decides. A delete removes the row and
+anything else upserts it, the same table that applying the changes in order
+leaves. A merge against a keyless resource is an error.
 
 Before sending a COPY payload, the sink verifies a CRC embedded in its encoded
 form. It returns that checksum as `EncodedCRC` alongside the Arrow batch
