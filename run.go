@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"github.com/galaxy-io/filament/arrowbatch"
 )
 
@@ -745,10 +747,8 @@ func (p WritePolicy) ValidateBatch(resource string, batch *arrowbatch.Batch) err
 			if col.NullN() > 0 {
 				return fmt.Errorf("write policy %q: resource %q contains null primary key %q; cannot safely reconcile these records", p.Capability.Mode, resource, key)
 			}
-			for i := range batch.NumRows() {
-				if strings.TrimSpace(col.ValueStr(i)) == "" {
-					return fmt.Errorf("write policy %q: resource %q contains empty primary key %q at row %d; cannot safely reconcile these records", p.Capability.Mode, resource, key, i)
-				}
+			if i := blankKey(col); i >= 0 {
+				return fmt.Errorf("write policy %q: resource %q contains empty primary key %q at row %d; cannot safely reconcile these records", p.Capability.Mode, resource, key, i)
 			}
 		}
 	}
@@ -762,6 +762,38 @@ func (p WritePolicy) ValidateBatch(resource string, batch *arrowbatch.Batch) err
 		}
 	}
 	return nil
+}
+
+// blankKey returns the first row whose non-null key value is empty or only
+// whitespace, or -1. Numeric, temporal and other fixed-width values always
+// render as text and are never blank, so only text and binary are inspected,
+// without rendering anything.
+func blankKey(col arrow.Array) int {
+	switch c := col.(type) {
+	case interface{ Value(int) string }: // string, large string, string view
+		for i := range col.Len() {
+			if strings.TrimSpace(c.Value(i)) == "" {
+				return i
+			}
+		}
+		return -1
+	case interface{ Value(int) []byte }: // binary forms, rendered as base64
+		for i := range col.Len() {
+			if len(c.Value(i)) == 0 {
+				return i
+			}
+		}
+		return -1
+	}
+	if _, fixed := col.DataType().(arrow.FixedWidthDataType); fixed {
+		return -1
+	}
+	for i := range col.Len() {
+		if strings.TrimSpace(col.ValueStr(i)) == "" {
+			return i
+		}
+	}
+	return -1
 }
 
 // OperationName renders an Operation for error messages and logs.
