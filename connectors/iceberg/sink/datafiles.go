@@ -21,14 +21,24 @@ import (
 // freshly loaded table.
 var streamRotateAfter = 15 * time.Minute
 
-// streamQueue is the number of batches queued ahead of the Parquet writer.
-// Batches reach it in slices of about writeChunkBytes, and iceberg-go's own
-// queue inside the writer is held to writerQueue, so a writer slower than its
-// source holds a few megabytes rather than every batch it has not written yet.
+// Batches reach a data file's writer in slices of about writeChunkBytes, and
+// iceberg-go's own queue inside the writer is held to writerQueue. The stream
+// queues up to its row group share, and at least streamQueueBytes, of slices
+// ahead of the writer: enough that Apply, which the pipeline calls for one
+// table at a time, mostly enqueues and returns, so the tables' writers encode
+// in parallel, while a writer slower than its source holds a bounded amount
+// rather than every batch it has not written yet. Benchmarks with 16 MiB
+// batches across 4 and 20 wide tables reached full speed at 16 MiB and gained
+// nothing above it.
 const (
-	streamQueue = 4
-	writerQueue = 1
+	streamQueueBytes = 16 << 20
+	writerQueue      = 1
 )
+
+// streamQueue is the slices a stream with row groups of groupBytes queues.
+func streamQueue(groupBytes int64) int {
+	return int(max(groupBytes, streamQueueBytes) / writeChunkBytes)
+}
 
 // rowGroupBytes is the Arrow size a Parquet row group is cut at. iceberg-go
 // buffers a whole row group per open file before writing it, and its default
@@ -37,13 +47,27 @@ const (
 // still reach the row default first.
 var rowGroupBytes int64 = 64 << 20
 
+// minFileRowGroupBytes is the smallest row group a streamed data file is cut
+// at, however many tables share the writer budget, so a run with very many
+// tables still writes row groups readers can scan efficiently.
+const minFileRowGroupBytes = 4 << 20
+
+// fileRowGroupBytes splits budget between the run's append and replace tables,
+// each of which keeps a data file open, and so a row group buffered, from its
+// first batch until the file rotates or commits. Each share is halved because
+// arrow-go grows a buffered row group by doubling, so a row group cut at n
+// Arrow bytes can hold about 2n.
+func fileRowGroupBytes(budget int64, files int) int64 {
+	return min(rowGroupBytes, max(minFileRowGroupBytes, budget/int64(2*max(1, files))))
+}
+
 // writeOptions bounds what one iceberg-go writer holds: its input queue, and
-// its row group by rows of rowBytes each. A smaller row limit the table sets
-// still applies.
-func writeOptions(tbl *icetable.Table, rowBytes int64) []icetable.WriteRecordOption {
+// its row group by rows of rowBytes each, cut at groupBytes. A smaller row
+// limit the table sets still applies.
+func writeOptions(tbl *icetable.Table, rowBytes, groupBytes int64) []icetable.WriteRecordOption {
 	limit := tbl.Properties().GetInt(icetable.ParquetRowGroupLimitKey, icetable.ParquetRowGroupLimitDefault)
 	if rowBytes > 0 {
-		limit = min(limit, int(max(1, rowGroupBytes/rowBytes)))
+		limit = min(limit, int(max(1, groupBytes/rowBytes)))
 	}
 	return []icetable.WriteRecordOption{
 		icetable.WithRecordBatchBufferSize(writerQueue),
@@ -70,10 +94,13 @@ type streamedFiles struct {
 	files     []iceberg.DataFile
 	tbl       *icetable.Table // most recent table, for its file IO
 	attempted bool            // a commit was attempted; files must not be deleted
+	// groupBytes is this resource's share of the writer budget, the Arrow
+	// size its data files cut row groups at.
+	groupBytes int64
 }
 
-func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier) *streamedFiles {
-	return &streamedFiles{load: func(ctx context.Context) (*icetable.Table, error) {
+func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier, groupBytes int64) *streamedFiles {
+	return &streamedFiles{groupBytes: groupBytes, load: func(ctx context.Context) (*icetable.Table, error) {
 		return cat.LoadTable(ctx, ident)
 	}}
 }
@@ -94,7 +121,7 @@ func (a *streamedFiles) write(ctx context.Context, rows arrow.RecordBatch) error
 		if err != nil {
 			return fmt.Errorf("load table: %w", err)
 		}
-		stream, err := startDataFileStream(tbl, bytesPerRow(rows))
+		stream, err := startDataFileStream(tbl, bytesPerRow(rows), a.groupBytes)
 		if err != nil {
 			return err
 		}
@@ -291,7 +318,7 @@ type dataFileStream struct {
 	err      error              // valid after done
 }
 
-func startDataFileStream(tbl *icetable.Table, rowBytes int64) (*dataFileStream, error) {
+func startDataFileStream(tbl *icetable.Table, rowBytes, groupBytes int64) (*dataFileStream, error) {
 	schema, err := icetable.SchemaToArrowSchema(tbl.Schema(), nil, false, false)
 	if err != nil {
 		return nil, fmt.Errorf("build arrow schema: %w", err)
@@ -300,13 +327,13 @@ func startDataFileStream(tbl *icetable.Table, rowBytes int64) (*dataFileStream, 
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &dataFileStream{
 		schema: schema, started: time.Now(), rowBytes: rowBytes, cancel: cancel,
-		records: make(chan arrow.RecordBatch, streamQueue), done: make(chan struct{}),
+		records: make(chan arrow.RecordBatch, streamQueue(groupBytes)), done: make(chan struct{}),
 	}
-	go s.run(ctx, tbl, rowBytes)
+	go s.run(ctx, tbl, rowBytes, groupBytes)
 	return s, nil
 }
 
-func (s *dataFileStream) run(ctx context.Context, tbl *icetable.Table, rowBytes int64) {
+func (s *dataFileStream) run(ctx context.Context, tbl *icetable.Table, rowBytes, groupBytes int64) {
 	defer close(s.done)
 	records := func(yield func(arrow.RecordBatch, error) bool) {
 		for rec := range s.records {
@@ -315,7 +342,7 @@ func (s *dataFileStream) run(ctx context.Context, tbl *icetable.Table, rowBytes 
 			}
 		}
 	}
-	for file, err := range icetable.WriteRecords(ctx, tbl, s.schema, records, writeOptions(tbl, rowBytes)...) {
+	for file, err := range icetable.WriteRecords(ctx, tbl, s.schema, records, writeOptions(tbl, rowBytes, groupBytes)...) {
 		if err != nil {
 			s.err = err
 			return

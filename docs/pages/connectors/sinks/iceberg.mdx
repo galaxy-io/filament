@@ -26,7 +26,7 @@ catalog. Rows remain staged until their resource commits.
 | `catalog.provider` | Connection | — | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
 | `table.location_root` | Connection | — | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
 | `namespace` | Pipeline | `default` | Destination namespace, dot-separated |
-| `stage_buffer_limit_mb` | Pipeline | `256` | In-memory staging limit in MiB, shared by every upsert, delete, and merge table of a run, before their rows spill to temp files |
+| `stage_buffer_limit_mb` | Pipeline | `256` | Memory budget in MiB. Upsert, delete, and merge tables share it for staged rows before they spill to temp files, and append and replace tables split a second budget of the same size for their open data files |
 | `commit_interval` | Pipeline | `1m` | How often a continuous run commits to the table. Longer intervals write fewer, larger files and snapshots. |
 | `commit_concurrency` | Pipeline | `8` | Append and replace tables committed at once, from 1 through 64. Upsert, delete, and merge tables commit one at a time |
 | `update_mode` | Pipeline, Table | `copy-on-write` | How new tables apply updates and deletes, `merge-on-read` or `copy-on-write`. Set it on the pipeline for every table, and on a table to override the pipeline. Existing tables keep their own setting. |
@@ -113,13 +113,19 @@ the table in one snapshot. Every 15 minutes the writer finishes its current file
 reloads the table, so long runs pick up fresh storage credentials from the
 catalog.
 
-A Parquet writer holds a whole row group in memory before writing it. The sink
-cuts row groups at about 64 MiB of Arrow data, or sooner when the table sets a
-lower `write.parquet.row-group-limit`, so each open data file costs about that
-much plus a few MiB per column. Rows much wider than a data file started
-with begin a new file, so the cut keeps up with the data. A partitioned table keeps one data file open
-per partition it has written, so its memory grows with the partitions a run
-touches. `copy-on-write` rewrites use the table's own row group settings.
+A Parquet writer holds a whole row group in memory before writing it, and an
+append or replace table keeps its data file open from its first batch until
+the file rotates or commits. The run's append and replace tables split a
+`stage_buffer_limit_mb` budget between their open files, so each cuts row
+groups at its share of the budget, between 4 MiB and 64 MiB of Arrow data, or
+sooner when the table sets a lower `write.parquet.row-group-limit`. Memory for
+open files therefore stays near the budget however many tables a run writes,
+plus about a MiB per column per open file. A run with many tables writes
+smaller row groups. Rows much wider than a data file started with begin a new
+file, so the cut keeps up with the data. A partitioned table keeps one data
+file open per partition it has written, each with the table's share, so its
+memory grows with the partitions a run touches. `copy-on-write` rewrites use
+the table's own row group settings.
 
 Upsert, delete, and merge buffer each resource's Arrow batches in memory.
 Every table of a run shares one `stage_buffer_limit_mb` budget, and a table

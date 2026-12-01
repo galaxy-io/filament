@@ -3,6 +3,7 @@ package iceberg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -274,5 +275,44 @@ func TestStreamedFilesCutRowGroupsBySize(t *testing.T) {
 		if rows := rdr.RowGroup(i).NumRows(); rows > limit {
 			t.Fatalf("row group %d has %d rows, over %d", i, rows, limit)
 		}
+	}
+}
+
+// TestWriterBudgetSplitsAcrossAppendTables opens runs with different mixes of
+// tables and checks each append or replace table's row group share of
+// stage_buffer_limit_mb. Merge tables stage rows instead, so they take no
+// share.
+func TestWriterBudgetSplitsAcrossAppendTables(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		appends, merges int
+		want            int64
+	}{
+		{"one table takes the cap", 1, 0, 32 << 20},
+		{"two tables split it", 2, 0, 16 << 20},
+		{"merge tables take no share", 2, 3, 16 << 20},
+		{"many tables stop at the floor", 50, 0, minFileRowGroupBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestEnv(t)
+			env.cfg["stage_buffer_limit_mb"] = 64
+			run := filament.RunSpec{Run: "split", Sink: filament.Ref{Config: env.cfg}, WritePolicies: map[string]filament.WritePolicy{}}
+			for i := range tc.appends + tc.merges {
+				resource := fmt.Sprintf("t%02d", i)
+				ingestion := filament.IngestionFullAppend
+				if i >= tc.appends {
+					ingestion = filament.IngestionCDCMerge
+				}
+				run.Resources = append(run.Resources, resource)
+				run.WritePolicies[resource] = filament.WritePolicyForIngestion(ingestion)
+			}
+			sink := New()
+			if err := sink.open(context.Background(), run); err != nil {
+				t.Fatal(err)
+			}
+			if sink.fileGroupBytes != tc.want {
+				t.Fatalf("row group share = %d, want %d", sink.fileGroupBytes, tc.want)
+			}
+		})
 	}
 }

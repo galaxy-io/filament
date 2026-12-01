@@ -61,10 +61,13 @@ type Sink struct {
 	partitions         map[string][]partitionField
 	namespace          string
 	stageBufLimitBytes int64
-	commitConcurrency  int
-	ingestionTypes     map[string]filament.IngestionType
-	writeModes         map[string]writeMode
-	run                filament.RunID
+	// fileGroupBytes is each append or replace table's row group size: the
+	// stage_buffer_limit_mb budget split between those tables' open files.
+	fileGroupBytes    int64
+	commitConcurrency int
+	ingestionTypes    map[string]filament.IngestionType
+	writeModes        map[string]writeMode
+	run               filament.RunID
 
 	cat icecatalog.Catalog
 
@@ -187,6 +190,13 @@ func (s *Sink) open(ctx context.Context, run filament.RunSpec) error {
 	s.partitions = partitions
 	s.ingestionTypes = maps.Clone(run.IngestionTypes)
 	s.policies = maps.Clone(run.WritePolicies)
+	files := 0
+	for _, resource := range run.Resources {
+		if mode := s.writeModeForResource(resource); mode == writeModeAppend || mode == writeModeReplace {
+			files++
+		}
+	}
+	s.fileGroupBytes = fileRowGroupBytes(s.stageBufLimitBytes, files)
 	s.writeModes = map[string]writeMode{}
 	s.tables = map[string]*iceTable{}
 	s.active = nil
