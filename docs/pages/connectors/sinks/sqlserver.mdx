@@ -131,5 +131,6 @@ already written, so retrying a non-checkpointed append as a new run can produce
 duplicates. Upsert and merge tables are preserved because retries converge
 through the primary key.
 
-The sink returns the Arrow batch checksum. It does not read the committed
-table back.
+The sink returns the Arrow batch checksum and, as `EncodedCRC`, a CRC-32C of the
+encoded bulk load rows as they are handed to the connection. It does not read
+the committed table back.

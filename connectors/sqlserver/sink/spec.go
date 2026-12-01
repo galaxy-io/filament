@@ -26,6 +26,7 @@ func (t *Sink) Spec() filament.SinkSpec {
 		SchemaField: "schema",
 		Capabilities: filament.SinkCapabilities{
 			Schematized:         true,
+			EncodedIntegrity:    true,
 			PreferredBatchRows:  16384,
 			PreferredBatchBytes: 32 << 20,
 			WritePolicies: filament.WriteCapabilities(

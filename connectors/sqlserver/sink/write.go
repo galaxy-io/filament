@@ -40,25 +40,27 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	}
 	var (
 		rows int
+		crc  uint32
 		err  error
 	)
 	switch policy.Capability.Mode {
 	case filament.WriteUpsert:
-		rows, err = t.fold(ctx, tbl, b, tbl.foldSQL)
+		rows, crc, err = t.fold(ctx, tbl, b, tbl.foldSQL)
 	case filament.WriteMerge:
-		rows, err = t.fold(ctx, tbl, b, tbl.foldDeleteSQL)
+		rows, crc, err = t.fold(ctx, tbl, b, tbl.foldDeleteSQL)
 	default:
-		rows, err = t.load(ctx, tbl, b)
+		rows, crc, err = t.load(ctx, tbl, b)
 	}
 	if err != nil {
 		return filament.WriteReceipt{}, t.errorf("%s seq %d: %w", b.Resource, b.Seq, err)
 	}
 	t.written.Add(int64(rows))
 	return filament.WriteReceipt{
-		URI:      fmt.Sprintf("%s://%s.%s.%s", t.Name(), t.database, t.schema, b.Resource),
-		Bytes:    b.Bytes(),
-		Rows:     rows,
-		WriteCRC: b.IntegrityCRC(),
+		URI:        fmt.Sprintf("%s://%s.%s.%s", t.Name(), t.database, t.schema, b.Resource),
+		Bytes:      b.Bytes(),
+		Rows:       rows,
+		WriteCRC:   b.IntegrityCRC(),
+		EncodedCRC: &crc,
 	}, nil
 }
 
@@ -76,33 +78,38 @@ func (tbl *table) check(schema *arrow.Schema) error {
 }
 
 // load bulk loads the whole batch into the table as one INSERT BULK
-// statement, which commits or fails as a unit.
-func (t *Sink) load(ctx context.Context, tbl *table, b *arrowbatch.Batch) (int, error) {
+// statement, which commits or fails as a unit. It returns the rows and the
+// CRC-32C of the encoded rows sent.
+func (t *Sink) load(ctx context.Context, tbl *table, b *arrowbatch.Batch) (int, uint32, error) {
 	n := b.NumRows()
-	var landed int64
+	var (
+		landed int64
+		crc    uint32
+	)
 	err := t.withConn(ctx, func(c *mssql.Conn) error {
 		opts := mssql.BulkOptions{KeepNulls: true, RowsPerBatch: n, Tablock: t.tableLock}
 		var err error
-		landed, err = bulkLoad(ctx, c, tbl.qualified, tbl.names, opts, tbl, b, false)
+		landed, crc, err = bulkLoad(ctx, c, tbl.qualified, tbl.names, opts, tbl, b, false)
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if landed != int64(n) {
 		// The load has committed. Retrying would append its rows again.
-		return 0, fmt.Errorf("server reported %d rows for a committed load of %d; the rows that landed stay", landed, n)
+		return 0, 0, fmt.Errorf("server reported %d rows for a committed load of %d; the rows that landed stay", landed, n)
 	}
-	return n, nil
+	return n, crc, nil
 }
 
 // fold bulk loads the batch into the session's temp table and folds it into
 // the destination by key in one transaction. Staging runs concurrently. Only
 // the fold into the destination takes the table's turn.
-func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQL string) (int, error) {
+func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQL string) (int, uint32, error) {
 	if foldSQL == "" {
-		return 0, errors.New("keyed write on a resource without a primary key")
+		return 0, 0, errors.New("keyed write on a resource without a primary key")
 	}
+	var crc uint32
 	n := b.NumRows()
 	repeats := tbl.repeatedKeys(b)
 	err := t.withConn(ctx, func(c *mssql.Conn) error {
@@ -113,7 +120,8 @@ func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQ
 		}
 		names := append(append(make([]string, 0, len(tbl.names)+2), tbl.names...), opColumn, ordColumn)
 		opts := mssql.BulkOptions{KeepNulls: true, RowsPerBatch: n, Tablock: true}
-		landed, err := bulkLoad(ctx, c, stageTable, names, opts, tbl, b, true)
+		landed, sent, err := bulkLoad(ctx, c, stageTable, names, opts, tbl, b, true)
+		crc = sent
 		if err != nil {
 			return err
 		}
@@ -142,9 +150,9 @@ func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQ
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return n, nil
+	return n, crc, nil
 }
 
 // withConn runs f on a pooled driver connection. A failed f may leave the
@@ -185,19 +193,20 @@ func execOn(ctx context.Context, c *mssql.Conn, query string) error {
 }
 
 // bulkLoad streams the batch's rows into target with INSERT BULK and returns
-// the row count the server reports. staged appends each row's operation and
+// the row count the server reports and the CRC-32C of the encoded rows as they
+// were handed to the connection. staged appends each row's operation and
 // position, the temp table's bookkeeping columns.
-func bulkLoad(ctx context.Context, c *mssql.Conn, target string, names []string, opts mssql.BulkOptions, tbl *table, b *arrowbatch.Batch, staged bool) (int64, error) {
+func bulkLoad(ctx context.Context, c *mssql.Conn, target string, names []string, opts mssql.BulkOptions, tbl *table, b *arrowbatch.Batch, staged bool) (int64, uint32, error) {
 	rows := b.Rows()
 	cols := rows.Columns()
 	fields := rows.Schema().Fields()
 	rb := c.CreateRawBulk(ctx, target, names, opts)
 	dst, err := rb.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("bulk load: %w", err)
+		return 0, 0, fmt.Errorf("bulk load: %w", err)
 	}
 	if len(dst) != len(names) {
-		return 0, fmt.Errorf("bulk load: destination has %d of %d columns", len(dst), len(names))
+		return 0, 0, fmt.Errorf("bulk load: destination has %d of %d columns", len(dst), len(names))
 	}
 	enc := make([]encodeFn, len(cols))
 	for i, f := range fields {
@@ -210,7 +219,7 @@ func bulkLoad(ctx context.Context, c *mssql.Conn, target string, names []string,
 				continue
 			}
 			if err := enc[i](rb, col, r); err != nil {
-				return 0, fmt.Errorf("row %d column %q: %w", r, fields[i].Name, err)
+				return 0, 0, fmt.Errorf("row %d column %q: %w", r, fields[i].Name, err)
 			}
 		}
 		if staged {
@@ -218,12 +227,12 @@ func bulkLoad(ctx context.Context, c *mssql.Conn, target string, names []string,
 			rb.Int(int64(r))
 		}
 		if err := rb.EndRow(); err != nil {
-			return 0, fmt.Errorf("bulk load row %d: %w", r, err)
+			return 0, 0, fmt.Errorf("bulk load row %d: %w", r, err)
 		}
 	}
 	n, err := rb.Done()
 	if err != nil {
-		return 0, fmt.Errorf("bulk load: %w", err)
+		return 0, 0, fmt.Errorf("bulk load: %w", err)
 	}
-	return n, nil
+	return n, rb.EncodedCRC(), nil
 }

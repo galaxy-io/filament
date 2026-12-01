@@ -239,6 +239,26 @@ func TestSQLServerSink(t *testing.T) {
 		}
 	})
 
+	t.Run("receipts carry the CRC of the encoded rows", func(t *testing.T) {
+		crcOf := func(ingestion filament.IngestionType, rows [][]any) uint32 {
+			s, policy := open(t, ingestion, "crc", sinkKVSchema)
+			b := testutil.BuildBatch("crc", sinkKVSchema, rows, nil)
+			defer b.Release()
+			r, err := s.Apply(ctx, b, filament.ApplyOptions{Policy: policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.EncodedCRC == nil {
+				t.Fatal("receipt has no EncodedCRC")
+			}
+			return *r.EncodedCRC
+		}
+		first := crcOf(filament.IngestionFullReplace, [][]any{{"a", int64(1)}, {"b", nil}})
+		if other := crcOf(filament.IngestionFullReplace, [][]any{{"a", int64(2)}, {"b", nil}}); other == first {
+			t.Fatal("different rows share an encoded CRC")
+		}
+	})
+
 	t.Run("uuid keys differing only in case are one key", func(t *testing.T) {
 		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
 			{Name: "id", Logical: rowmodel.LogicalUUID}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
