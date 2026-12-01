@@ -313,7 +313,8 @@ func TestSQLServerSink(t *testing.T) {
 	})
 
 	t.Run("an existing table with a case-insensitive key", func(t *testing.T) {
-		if _, err := ms.DB.ExecContext(ctx, `CREATE TABLE landing.ci (k nvarchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL PRIMARY KEY, v bigint NULL)`); err != nil {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.ci (k nvarchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL PRIMARY KEY, v bigint NULL)`); err != nil {
 			t.Fatal(err)
 		}
 		s, policy := open(t, filament.IngestionCDCMerge, "ci", sinkKVSchema)
@@ -334,8 +335,43 @@ func TestSQLServerSink(t *testing.T) {
 		}
 	})
 
+	t.Run("an existing table whose column names differ in case", func(t *testing.T) {
+		// The test database's collation is case-insensitive, so [ID] is the
+		// column the schema calls id.
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.cased (ID bigint NOT NULL PRIMARY KEY, Name nvarchar(20) NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "extra", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		// Append bulk loads into the table, upsert folds through the stage.
+		s, policy := open(t, filament.IngestionFullAppend, "cased", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("cased", schema, [][]any{{int64(1), "a", int64(10)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		s, policy = open(t, filament.IngestionFullUpsert, "cased", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("cased", schema, [][]any{{int64(1), "b", nil}, {int64(2), "c", int64(20)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var cols int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('landing.cased')`).Scan(&cols); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := ms.DB.QueryRowContext(ctx, `SELECT STRING_AGG(CONCAT_WS('|', ID, Name, ISNULL(CAST(extra AS varchar), 'null')), ';') WITHIN GROUP (ORDER BY ID) FROM landing.cased`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if want := "1|b|null;2|c|20"; cols != 3 || got != want {
+			t.Fatalf("cased table has %d columns and rows %q, want 3 and %q", cols, got, want)
+		}
+	})
+
 	t.Run("existing varchar columns get their own code page", func(t *testing.T) {
-		if _, err := ms.DB.ExecContext(ctx, `CREATE TABLE landing.codepages (k nvarchar(50) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.codepages (k nvarchar(50) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
 			latin varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL, greek varchar(20) COLLATE Greek_CI_AS NULL, utf varchar(40) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NULL)`); err != nil {
 			t.Fatal(err)
 		}

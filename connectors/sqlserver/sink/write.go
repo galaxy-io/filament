@@ -89,7 +89,7 @@ func (t *Sink) load(ctx context.Context, tbl *table, b *arrowbatch.Batch) (int, 
 	err := t.withConn(ctx, func(c *mssql.Conn) error {
 		opts := mssql.BulkOptions{KeepNulls: true, RowsPerBatch: n, Tablock: t.tableLock}
 		var err error
-		landed, crc, err = bulkLoad(ctx, c, tbl.qualified, tbl.names, opts, tbl, b, false)
+		landed, crc, err = bulkLoad(ctx, c, tbl.qualified, tbl.liveNames, opts, tbl, b, false)
 		return err
 	})
 	if err != nil {

@@ -3,6 +3,7 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -88,25 +89,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 			return t.errorf("truncate %s: %w", qualified, err)
 		}
 	}
-	live, err := t.liveColumns(ctx, qualified)
+	live, err := t.addColumns(ctx, tbl, add)
 	if err != nil {
-		return t.errorf("columns %s: %w", qualified, err)
-	}
-	added := false
-	for i, f := range schema.Fields {
-		if _, ok := live[f.Name]; ok {
-			continue
-		}
-		// A new column on a populated table has no value for existing rows.
-		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+qualified+" ADD "+add[i]); err != nil {
-			return t.errorf("add column %q on %s: %w", f.Name, qualified, err)
-		}
-		added = true
-	}
-	if added {
-		if live, err = t.liveColumns(ctx, qualified); err != nil {
-			return t.errorf("columns %s: %w", qualified, err)
-		}
+		return t.errorf("%w", err)
 	}
 
 	if len(keyIdents) > 0 {
@@ -118,9 +103,43 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	return nil
 }
 
+// addColumns adds the columns of tbl the live table lacks, as the add
+// declarations spell them, and records how the table names each column.
+func (t *Sink) addColumns(ctx context.Context, tbl *table, add []string) (map[string]liveColumn, error) {
+	live, err := t.resolveColumns(ctx, tbl.qualified, tbl.names)
+	if err != nil {
+		return nil, fmt.Errorf("columns %s: %w", tbl.qualified, err)
+	}
+	added := false
+	for i, name := range tbl.names {
+		if _, ok := live[name]; ok {
+			continue
+		}
+		// A new column on a populated table has no value for existing rows.
+		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+tbl.qualified+" ADD "+add[i]); err != nil {
+			return nil, fmt.Errorf("add column %q on %s: %w", name, tbl.qualified, err)
+		}
+		added = true
+	}
+	if added {
+		if live, err = t.resolveColumns(ctx, tbl.qualified, tbl.names); err != nil {
+			return nil, fmt.Errorf("columns %s: %w", tbl.qualified, err)
+		}
+	}
+	tbl.liveNames = make([]string, len(tbl.names))
+	for i, name := range tbl.names {
+		col, ok := live[name]
+		if !ok {
+			return nil, fmt.Errorf("%s: column %q missing after ensure", tbl.qualified, name)
+		}
+		tbl.liveNames[i] = col.name
+	}
+	return live, nil
+}
+
 // prepareFold builds the keyed fold of tbl from the destination's live
 // column declarations.
-func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes, live map[string]string, idents, keyIdents []string) error {
+func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes map[string]string, live map[string]liveColumn, idents, keyIdents []string) error {
 	// The temp table repeats the destination's live column types and
 	// collations, not the ones this sink would create: the fold compares keys
 	// and copies values between the two, and a table created elsewhere may
@@ -128,11 +147,11 @@ func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes, live map[string]
 	// comparison its own collation.
 	stage := make([]string, len(schema.Fields))
 	for i, f := range schema.Fields {
-		decl, ok := live[f.Name]
+		col, ok := live[f.Name]
 		if !ok {
 			return fmt.Errorf("%s: column %q missing after ensure", tbl.qualified, f.Name)
 		}
-		stage[i] = idents[i] + " " + decl + " NULL"
+		stage[i] = idents[i] + " " + col.decl + " NULL"
 	}
 	// The Go-side check for repeated keys models the equality of the key
 	// types this sink creates. Any other key type or collation gets the
@@ -142,7 +161,7 @@ func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes, live map[string]
 		i := indexOf(tbl.names, k)
 		tbl.keyIdx = append(tbl.keyIdx, i)
 		tbl.keyKinds = append(tbl.keyKinds, keyKindOf(keyTypes[k], schema.Fields[i].Logical))
-		if !strings.EqualFold(live[k], keyTypes[k]) {
+		if !strings.EqualFold(live[k].decl, keyTypes[k]) {
 			tbl.hashKeys = false
 		}
 	}
@@ -199,6 +218,40 @@ func foldStatements(qualified string, idents, keyIdents, stageCols []string) (st
 		" WHERE s." + op + " = " + del + ";\n"
 	const abort = "SET XACT_ABORT ON;\n"
 	return stageDDL, dedupe, abort + upsert, abort + deletes + upsert
+}
+
+// liveColumn is a destination column as the table spells it and its
+// declaration, type and collation, as a temp table can spell it.
+type liveColumn struct {
+	name, decl string
+}
+
+// resolveColumns finds each of names among the destination's live columns,
+// keyed by the name asked for. An exact match wins. Otherwise the server
+// compares by the catalog's own rules, so in a case-insensitive database
+// "id" finds a live column [ID]. A name with no live column is absent.
+func (t *Sink) resolveColumns(ctx context.Context, qualified string, names []string) (map[string]liveColumn, error) {
+	live, err := t.liveColumns(ctx, qualified)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]liveColumn, len(names))
+	for _, name := range names {
+		if decl, ok := live[name]; ok {
+			out[name] = liveColumn{name: name, decl: decl}
+			continue
+		}
+		var match string
+		err := t.db.QueryRowContext(ctx, `SELECT TOP (1) name FROM sys.columns WHERE object_id = OBJECT_ID(@p1) AND name = @p2`, qualified, name).Scan(&match)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return nil, err
+		default:
+			out[name] = liveColumn{name: match, decl: live[match]}
+		}
+	}
+	return out, nil
 }
 
 // liveColumns returns the declaration of each destination column, its type

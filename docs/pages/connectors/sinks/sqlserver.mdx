@@ -111,7 +111,8 @@ ignores case, which would merge the keys `A` and `a` into one row.
 ### Existing tables
 
 A table the sink did not create keeps its own column types and collations.
-Upsert and merge stage each batch in a temporary table with those same types,
+Source columns match its columns by the database's rules for names, so in a
+case-insensitive database `id` matches an existing `ID`. Upsert and merge stage each batch in a temporary table with those same types,
 so keys compare under the table's collation and values convert the way the
 table converts them. A key that compares differently from the sink's own key
 types, such as a case-insensitive string, makes every batch collapse its

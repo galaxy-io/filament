@@ -47,6 +47,9 @@ type table struct {
 	qualified string
 	fields    []rowmodel.Field
 	names     []string // unquoted column names, schema order, for INSERT BULK
+	// liveNames spells each column as the destination table does, which the
+	// direct load names. A case-insensitive catalog may differ from names.
+	liveNames []string
 	input     *arrow.Schema
 	resumable bool
 

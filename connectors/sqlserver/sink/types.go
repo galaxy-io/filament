@@ -108,7 +108,11 @@ func boundedNative(f rowmodel.Field) (string, bool) {
 	return "", false
 }
 
-func boundedDecimal(f rowmodel.Field) bool { return f.Precision > 0 && f.Precision <= 38 }
+// boundedDecimal reports whether f fits decimal(p,s), which takes a precision
+// of 1 to 38 and a scale of 0 to the precision.
+func boundedDecimal(f rowmodel.Field) bool {
+	return f.Precision > 0 && f.Precision <= 38 && f.Scale >= 0 && f.Scale <= f.Precision
+}
 
 // maxKeyBytes is SQL Server's limit on a clustered index key, summed over its
 // columns' declared sizes.
