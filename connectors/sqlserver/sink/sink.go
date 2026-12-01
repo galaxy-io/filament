@@ -1,0 +1,201 @@
+// Package sqlserver writes typed tables to Microsoft SQL Server and Azure SQL
+// through the TDS bulk load protocol (INSERT BULK), the path bcp and
+// SqlBulkCopy use.
+package sqlserver
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/apache/arrow-go/v18/arrow"
+
+	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/sqlserver/internal/connection"
+	"github.com/galaxy-io/filament/internal/sinkstate"
+	"github.com/galaxy-io/filament/rowmodel"
+)
+
+const defaultSchema = "dbo"
+
+// Sink loads each resource into its own typed table. EnsureSchema creates the
+// table before extraction. Append and replace batches bulk load straight into
+// the table, one INSERT BULK statement per batch, so a batch lands whole or not
+// at all. Upsert and merge batches bulk load into a session temp table and fold
+// into the destination by key in one transaction, the last operation per key
+// winning.
+type Sink struct {
+	sinkstate.SingleWrite
+	profile   connection.Profile
+	db        *sql.DB
+	database  string
+	schema    string
+	tableLock bool
+	policies  map[string]filament.WritePolicy
+	written   atomic.Int64
+
+	// tables is populated entirely during the engine's pre-extract EnsureSchema
+	// pass (sequential), then only read by concurrent Apply calls.
+	tables map[string]*table
+}
+
+// table is one resource's ensured destination.
+type table struct {
+	qualified string
+	fields    []rowmodel.Field
+	names     []string // unquoted column names, schema order, for INSERT BULK
+	input     *arrow.Schema
+	resumable bool
+
+	// The keyed fold: key positions and how each compares, the temp table
+	// DDL, the statement that collapses repeated keys in it, and the
+	// statements that fold it into the destination. Empty for a keyless
+	// table. hashKeys is set when every key column has the type this sink
+	// creates, so repeatedKeys can skip the collapse for a batch without
+	// repeats.
+	keyIdx                                      []int
+	keyKinds                                    []keyKind
+	hashKeys                                    bool
+	stageDDL, dedupeSQL, foldSQL, foldDeleteSQL string
+	// fold serializes keyed folds into this table. Concurrent folds block one
+	// another on row and table locks and can deadlock. Measured, one at a time
+	// is faster.
+	fold sync.Mutex
+}
+
+// New returns an unconfigured SQL Server sink.
+func New() *Sink { return &Sink{profile: connection.SQLServer} }
+
+// NewAzureSQL returns an unconfigured Azure SQL sink.
+func NewAzureSQL() *Sink { return &Sink{profile: connection.AzureSQL} }
+
+var (
+	_ filament.Sink              = (*Sink)(nil)
+	_ filament.ConfigValidatable = (*Sink)(nil)
+	_ filament.LiveValidatable   = (*Sink)(nil)
+	_ filament.Schematized       = (*Sink)(nil)
+)
+
+// Name identifies this sink implementation.
+func (t *Sink) Name() string {
+	if t.profile == connection.AzureSQL {
+		return "azuresql"
+	}
+	return "sqlserver"
+}
+
+func (t *Sink) errorf(format string, args ...any) error {
+	return fmt.Errorf(t.Name()+" sink: "+format, args...)
+}
+
+// Validate checks connection syntax without opening a network connection.
+func (t *Sink) Validate(cfg filament.Config) error {
+	if _, err := t.profile.Resolve(cfg); err != nil {
+		return t.errorf("connection config: %w", err)
+	}
+	if s := schemaName(cfg); !validIdentifier(s) {
+		return t.errorf("invalid schema %q", s)
+	}
+	return nil
+}
+
+// TestConnection opens, pings and closes a short-lived pool.
+func (t *Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
+	resolved, err := t.profile.Resolve(cfg)
+	if err != nil {
+		return t.errorf("connection config: %w", err)
+	}
+	if err := connection.Test(ctx, resolved); err != nil {
+		return t.errorf("%w", err)
+	}
+	return nil
+}
+
+func schemaName(cfg filament.Config) string {
+	if s := cfg.String("schema"); s != "" {
+		return s
+	}
+	return defaultSchema
+}
+
+// Open resolves the connection, opens a pool sized for the run's write
+// parallelism and creates the destination schema when it is missing. Tables are
+// created per resource by EnsureSchema.
+func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
+	cfg := filament.NewConfig(run.Sink.Config)
+	resolved, err := t.profile.Resolve(cfg)
+	if err != nil {
+		return t.errorf("connection config: %w", err)
+	}
+	t.schema = schemaName(cfg)
+	if !validIdentifier(t.schema) {
+		return t.errorf("invalid schema %q", t.schema)
+	}
+	t.database = resolved.Database
+	t.tableLock = cfg.Bool("table_lock")
+	t.policies = run.WritePolicies
+	t.written.Store(0)
+	t.tables = map[string]*table{}
+
+	db, err := connection.Open(resolved)
+	if err != nil {
+		return t.errorf("open: %w", err)
+	}
+	// Every Apply holds a connection for a whole bulk load. Keep that many
+	// idle too: the pool's default of two would close and reopen connections,
+	// login and TLS handshake included, between batches.
+	conns := 8
+	if n := run.Options.SnapshotParallelism; n > 0 {
+		conns = max(n, 4)
+	}
+	db.SetMaxOpenConns(conns)
+	db.SetMaxIdleConns(conns)
+	const ensureSchema = `IF SCHEMA_ID(@p1) IS NULL BEGIN DECLARE @ddl nvarchar(max) = N'CREATE SCHEMA ' + QUOTENAME(@p1); EXEC(@ddl) END`
+	if _, err := db.ExecContext(ctx, ensureSchema, t.schema); err != nil {
+		_ = db.Close()
+		return t.errorf("create schema %q: %w", t.schema, err)
+	}
+	t.db = db
+	return nil
+}
+
+func (t *Sink) modeFor(resource string) filament.WriteMode {
+	p, ok := t.policies[resource]
+	if !ok {
+		p = t.policies[""]
+	}
+	return p.Capability.Mode
+}
+
+// Commit confirms batches that are already durable.
+func (t *Sink) Commit(context.Context) error { return nil }
+
+// Abort empties replacement tables. Append, upsert and merge effects are
+// idempotent on resume and survive cleanup of a later failed write.
+func (t *Sink) Abort(ctx context.Context) error {
+	if t.db == nil {
+		return nil
+	}
+	var cleanupErr error
+	for resource, tbl := range t.tables {
+		if t.modeFor(resource) != filament.WriteReplace || tbl.resumable {
+			continue
+		}
+		if _, err := t.db.ExecContext(ctx, "TRUNCATE TABLE "+tbl.qualified); err != nil {
+			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("truncate %s: %w", resource, err))
+		}
+	}
+	return cleanupErr
+}
+
+// Close releases the pool without reverting durable writes.
+func (t *Sink) Close(context.Context) error {
+	if t.db != nil {
+		_ = t.db.Close()
+		t.db = nil
+	}
+	return nil
+}

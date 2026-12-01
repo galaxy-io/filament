@@ -1,0 +1,365 @@
+//go:build integration
+
+package sqlserver_test
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
+
+	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/arrowbatch"
+	sink "github.com/galaxy-io/filament/connectors/sqlserver/sink"
+	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/tests/internal/testutil"
+	"github.com/galaxy-io/filament/tests/testcontainers"
+)
+
+var sinkTypesSchema = rowmodel.Schema{
+	PrimaryKey: []string{"id"},
+	Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "flag", Logical: rowmodel.LogicalBool, Nullable: true},
+		{Name: "small", Logical: rowmodel.LogicalInt16, Nullable: true},
+		{Name: "num", Logical: rowmodel.LogicalInt32, Nullable: true},
+		{Name: "ratio", Logical: rowmodel.LogicalFloat32, Nullable: true},
+		{Name: "score", Logical: rowmodel.LogicalFloat64, Nullable: true},
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 20, Scale: 4, Nullable: true},
+		{Name: "big", Logical: rowmodel.LogicalDecimal, Nullable: true},
+		{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+		{Name: "blob", Logical: rowmodel.LogicalBytes, Nullable: true},
+		{Name: "day", Logical: rowmodel.LogicalDate, Nullable: true},
+		{Name: "tod", Logical: rowmodel.LogicalTime, Nullable: true},
+		{Name: "at", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+		{Name: "at_tz", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
+		{Name: "uid", Logical: rowmodel.LogicalUUID, Nullable: true},
+		{Name: "meta", Logical: rowmodel.LogicalJSON, Nullable: true},
+	},
+}
+
+var sinkKVSchema = rowmodel.Schema{
+	PrimaryKey: []string{"k"},
+	Fields: []rowmodel.Field{
+		{Name: "k", Logical: rowmodel.LogicalString},
+		{Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+	},
+}
+
+func TestSQLServerSink(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	ms := testcontainers.MSSQLContainer(t)
+
+	open := func(t *testing.T, ingestion filament.IngestionType, resource string, schema rowmodel.Schema) (*sink.Sink, filament.WritePolicy) {
+		t.Helper()
+		policy := filament.WritePolicyForIngestion(ingestion)
+		policy.Keys = schema.PrimaryKey
+		s := sink.New()
+		run := filament.RunSpec{
+			Run:           "sink-test",
+			Sink:          filament.Ref{Connector: "sqlserver", Config: map[string]any{"connection_method": "url", "dsn": ms.DSN, "schema": "landing"}},
+			WritePolicies: map[string]filament.WritePolicy{resource: policy},
+		}
+		if err := s.Validate(filament.NewConfig(run.Sink.Config)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Open(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close(ctx) })
+		if err := s.EnsureSchema(ctx, resource, schema); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Begin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return s, policy
+	}
+	apply := func(t *testing.T, s *sink.Sink, policy filament.WritePolicy, b *arrowbatch.Batch) error {
+		t.Helper()
+		defer b.Release()
+		_, err := s.Apply(ctx, b, filament.ApplyOptions{Policy: policy})
+		return err
+	}
+	kv := func(t *testing.T, table string) map[string]int64 {
+		t.Helper()
+		rows, err := ms.DB.QueryContext(ctx, "SELECT k, v FROM landing."+table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		out := map[string]int64{}
+		for rows.Next() {
+			var k string
+			var v int64
+			if err := rows.Scan(&k, &v); err != nil {
+				t.Fatal(err)
+			}
+			out[k] = v
+		}
+		return out
+	}
+
+	t.Run("every type round trips", func(t *testing.T) {
+		s, policy := open(t, filament.IngestionFullReplace, "types", sinkTypesSchema)
+		at := time.Date(2026, 8, 1, 12, 34, 56, 123456000, time.UTC).UnixMicro()
+		rows := [][]any{
+			{
+				int64(1), true, int16(-7), int32(42), float32(1.5), 2.25, decimal128.FromI64(12345678), "123456789012345678901234567890.123456789",
+				"héllo\t\"wörld\"",
+				[]byte{0, 0xff, 0x10},
+				int32(20666), int64(3723000001), at, at,
+				"00112233-4455-6677-8899-aabbccddeeff", `{"tier":"gold"}`,
+			},
+			{int64(2), nil, nil, nil, nil, math.NaN(), nil, nil, nil, nil, int32(-800000), nil, int64(math.MaxInt64), nil, nil, nil},
+		}
+		if err := apply(t, s, policy, testutil.BuildBatch("types", sinkTypesSchema, rows, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		r, err := ms.DB.QueryContext(ctx, `SELECT CONCAT_WS('|', id, ISNULL(CAST(flag AS varchar), 'null'), ISNULL(CAST(small AS varchar), 'null'),
+			ISNULL(CAST(num AS varchar), 'null'), ISNULL(CAST(ratio AS varchar), 'null'), ISNULL(CAST(score AS varchar), 'null'),
+			ISNULL(CAST(amount AS varchar), 'null'), ISNULL(big, 'null'), ISNULL(name, 'null'), ISNULL(CONVERT(varchar, blob, 2), 'null'),
+			ISNULL(CONVERT(varchar, day, 23), 'null'), ISNULL(CONVERT(varchar, tod, 114), 'null'), ISNULL(CONVERT(varchar, at, 126), 'null'),
+			ISNULL(CONVERT(varchar, at_tz, 127), 'null'), ISNULL(LOWER(CAST(uid AS varchar(36))), 'null'), ISNULL(meta, 'null'))
+			FROM landing.types ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close() }()
+		for r.Next() {
+			var line string
+			if err := r.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, line)
+		}
+		want := []string{
+			"1|1|-7|42|1.5|2.25|1234.5678|123456789012345678901234567890.123456789|héllo\t\"wörld\"|00FF10|2026-08-01|01:02:03.000001|2026-08-01T12:34:56.123456|2026-08-01T12:34:56.123456Z|00112233-4455-6677-8899-aabbccddeeff|{\"tier\":\"gold\"}",
+			"2|null|null|null|null|null|null|null|null|null|null|null|null|null|null|null",
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("rows:\n got %q\nwant %q", got, want)
+		}
+	})
+
+	t.Run("replace truncates before loading", func(t *testing.T) {
+		for range 2 {
+			s, policy := open(t, filament.IngestionFullReplace, "replaced", sinkKVSchema)
+			if err := apply(t, s, policy, testutil.BuildBatch("replaced", sinkKVSchema, [][]any{{"a", int64(1)}, {"b", int64(2)}}, nil)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := kv(t, "replaced"); len(got) != 2 {
+			t.Fatalf("replace kept %v", got)
+		}
+	})
+
+	t.Run("upsert keeps the last row per key and keys are case sensitive", func(t *testing.T) {
+		s, policy := open(t, filament.IngestionFullUpsert, "upserted", sinkKVSchema)
+		if err := apply(t, s, policy, testutil.BuildBatch("upserted", sinkKVSchema, [][]any{{"a", int64(1)}, {"A", int64(2)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(t, s, policy, testutil.BuildBatch("upserted", sinkKVSchema, [][]any{{"a", int64(10)}, {"b", int64(20)}, {"a", int64(11)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		got := kv(t, "upserted")
+		if want := map[string]int64{"a": 11, "A": 2, "b": 20}; !mapsEqual(got, want) {
+			t.Fatalf("upsert = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("merge applies the last operation per key", func(t *testing.T) {
+		s, policy := open(t, filament.IngestionCDCMerge, "merged", sinkKVSchema)
+		ins, upd, del := rowmodel.OpInsert, rowmodel.OpUpdate, rowmodel.OpDelete
+		if err := apply(t, s, policy, testutil.BuildBatch("merged", sinkKVSchema,
+			[][]any{{"1", int64(1)}, {"2", int64(2)}, {"3", int64(3)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		// A delete carries only its key; the rest of the row is null.
+		if err := apply(t, s, policy, testutil.BuildBatch("merged", sinkKVSchema,
+			[][]any{{"1", int64(10)}, {"2", nil}, {"3", nil}, {"3", int64(30)}, {"4", int64(4)}, {"4", nil}},
+			[]rowmodel.Operation{upd, del, del, ins, ins, del})); err != nil {
+			t.Fatal(err)
+		}
+		got := kv(t, "merged")
+		if want := map[string]int64{"1": 10, "3": 30}; !mapsEqual(got, want) {
+			t.Fatalf("merge = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("a failed append lands nothing", func(t *testing.T) {
+		s, policy := open(t, filament.IngestionFullAppend, "appended", sinkKVSchema)
+		err := apply(t, s, policy, testutil.BuildBatch("appended", sinkKVSchema, [][]any{{"x", int64(1)}, {"x", int64(2)}}, nil))
+		if err == nil || !strings.Contains(err.Error(), "PRIMARY KEY") {
+			t.Fatalf("duplicate append error = %v", err)
+		}
+		if got := kv(t, "appended"); len(got) != 0 {
+			t.Fatalf("failed append left %v", got)
+		}
+		// The pool still works after the failed connection was discarded.
+		if err := apply(t, s, policy, testutil.BuildBatch("appended", sinkKVSchema, [][]any{{"y", int64(1)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("an existing table with other column types", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.legacy (id int NOT NULL PRIMARY KEY, at datetime NULL, amount money NULL, name varchar(20) NULL, ratio decimal(10,4) NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: "at", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+			{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+			{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "ratio", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionFullUpsert, "legacy", schema)
+		at := time.Date(2026, 8, 1, 12, 34, 56, 0, time.UTC).UnixMicro()
+		if err := apply(t, s, policy, testutil.BuildBatch("legacy", schema, [][]any{
+			{int64(1), at, decimal128.FromI64(1250), "abc", decimal128.FromI64(-725)},
+		}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := ms.DB.QueryRowContext(ctx, `SELECT CONCAT_WS('|', id, CONVERT(varchar, at, 126), amount, name, ratio) FROM landing.legacy`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if want := "1|2026-08-01T12:34:56|12.50|abc|-7.2500"; got != want {
+			t.Fatalf("legacy row = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("uuid keys differing only in case are one key", func(t *testing.T) {
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalUUID}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionFullUpsert, "uuid_keys", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("uuid_keys", schema, [][]any{
+			{"AAAAAAAA-0000-0000-0000-000000000001", int64(1)}, {"aaaaaaaa-0000-0000-0000-000000000001", int64(2)},
+		}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var n, v int64
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*), MAX(v) FROM landing.uuid_keys`).Scan(&n, &v); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 || v != 2 {
+			t.Fatalf("uuid upsert left %d rows, v %d", n, v)
+		}
+	})
+
+	t.Run("binary keys differing only in trailing zero bytes are one key", func(t *testing.T) {
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalBytes}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionFullUpsert, "binary_keys", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("binary_keys", schema, [][]any{
+			{[]byte{1}, int64(1)}, {[]byte{1, 0}, int64(2)}, {[]byte{0, 1}, int64(3)},
+		}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM landing.binary_keys`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 2 {
+			t.Fatalf("binary upsert left %d rows, want 2", n)
+		}
+	})
+
+	t.Run("composite string keys fit the index key", func(t *testing.T) {
+		schema := rowmodel.Schema{PrimaryKey: []string{"a", "b"}, Fields: []rowmodel.Field{
+			{Name: "a", Logical: rowmodel.LogicalString}, {Name: "b", Logical: rowmodel.LogicalString}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionCDCMerge, "composite", schema)
+		long := strings.Repeat("x", 225)
+		if err := apply(t, s, policy, testutil.BuildBatch("composite", schema, [][]any{{long, long, int64(1)}, {long, "b", int64(2)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		err := apply(t, s, policy, testutil.BuildBatch("composite", schema, [][]any{{long + "x", "b", int64(3)}}, nil))
+		if err == nil || !strings.Contains(err.Error(), "exceeds the column") {
+			t.Fatalf("over-wide key error = %v", err)
+		}
+	})
+
+	t.Run("an existing table with a case-insensitive key", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `CREATE TABLE landing.ci (k nvarchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL PRIMARY KEY, v bigint NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		s, policy := open(t, filament.IngestionCDCMerge, "ci", sinkKVSchema)
+		ins, del := rowmodel.OpInsert, rowmodel.OpDelete
+		if err := apply(t, s, policy, testutil.BuildBatch("ci", sinkKVSchema, [][]any{{"a", int64(1)}, {"b", int64(2)}, {"c", int64(3)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		// The table's collation decides which keys are one: "B" and "b" in a
+		// batch collapse, and "A" updates "a".
+		if err := apply(t, s, policy, testutil.BuildBatch("ci", sinkKVSchema,
+			[][]any{{"A", int64(10)}, {"B", int64(20)}, {"b", int64(21)}, {"C", nil}},
+			[]rowmodel.Operation{ins, ins, ins, del})); err != nil {
+			t.Fatal(err)
+		}
+		got := kv(t, "ci")
+		if want := map[string]int64{"a": 10, "b": 21}; len(got) != 2 || got["a"]+got["A"] != 10 || got["b"]+got["B"] != 21 {
+			t.Fatalf("ci merge = %v, want %v by case-insensitive key", got, want)
+		}
+	})
+
+	t.Run("existing varchar columns get their own code page", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `CREATE TABLE landing.codepages (k nvarchar(50) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
+			latin varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS NULL, greek varchar(20) COLLATE Greek_CI_AS NULL, utf varchar(40) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"k"}, Fields: []rowmodel.Field{
+			{Name: "k", Logical: rowmodel.LogicalString},
+			{Name: "latin", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "greek", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "utf", Logical: rowmodel.LogicalString, Nullable: true},
+		}}
+		read := func() string {
+			var got string
+			if err := ms.DB.QueryRowContext(ctx, `SELECT STRING_AGG(CONCAT_WS('|', k, CAST(latin AS nvarchar(20)) COLLATE DATABASE_DEFAULT,
+				CAST(greek AS nvarchar(20)) COLLATE DATABASE_DEFAULT, CAST(utf AS nvarchar(40)) COLLATE DATABASE_DEFAULT), ';') WITHIN GROUP (ORDER BY k) FROM landing.codepages`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		// Append bulk loads into the table, upsert into the staged copy of it.
+		for _, ingestion := range []filament.IngestionType{filament.IngestionFullAppend, filament.IngestionFullUpsert} {
+			s, policy := open(t, ingestion, "codepages", schema)
+			k := string(ingestion)
+			if err := apply(t, s, policy, testutil.BuildBatch("codepages", schema, [][]any{{k, "héllo€", "αβγ", "日本😀"}}, nil)); err != nil {
+				t.Fatalf("%s: %v", ingestion, err)
+			}
+			err := apply(t, s, policy, testutil.BuildBatch("codepages", schema, [][]any{{k + "2", "日本", nil, nil}}, nil))
+			if err == nil || !strings.Contains(err.Error(), "not representable") {
+				t.Fatalf("%s: unrepresentable text error = %v", ingestion, err)
+			}
+		}
+		want := string(filament.IngestionFullAppend) + "|héllo€|αβγ|日本😀;" + string(filament.IngestionFullUpsert) + "|héllo€|αβγ|日本😀"
+		if got := read(); got != want {
+			t.Fatalf("code page rows:\n got %q\nwant %q", got, want)
+		}
+	})
+}
+
+func mapsEqual(a, b map[string]int64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}

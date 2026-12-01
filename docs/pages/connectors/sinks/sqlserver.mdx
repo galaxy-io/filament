@@ -1,0 +1,128 @@
+---
+title: "SQL Server and Azure SQL sink connector"
+sidebarTitle: "SQL Server"
+description: "Write typed tables to Microsoft SQL Server and Azure SQL with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-mssql-dark.svg"
+---
+
+Connector IDs `sqlserver` and `azuresql`
+
+`connectors/sqlserver/sink` loads each resource into its own typed table with
+native column types, primary keys and `NOT NULL` constraints from the source
+schema. Both IDs run the same writer and differ only in the connection
+settings they accept, the same split as the
+[SQL Server source](/pages/connectors/sources/sqlserver). The sink is in
+preview.
+
+## Configuration
+
+The connection fields match the [SQL Server source](/pages/connectors/sources/sqlserver)
+and the [Azure SQL source](/pages/connectors/sources/azuresql), Microsoft Entra
+sign-in included. The pipeline adds two fields.
+
+| Field | Scope | Default | Description |
+| --- | --- | --- | --- |
+| `schema` | Pipeline | `dbo` | Destination schema, created when missing |
+| `table_lock` | Pipeline | `false` | Bulk load append and replace batches `WITH (TABLOCK)` |
+
+The database must already exist. The login needs `CREATE TABLE`, `ALTER` on the
+schema and `INSERT`, `UPDATE` and `DELETE` on its tables. It needs `CREATE SCHEMA`
+too when the schema is missing.
+
+## Loading
+
+Before reading from the source, Filament creates or updates one typed table per
+resource. Each Arrow batch is then streamed to the server with `INSERT BULK`,
+the TDS bulk load protocol that `bcp` and `SqlBulkCopy` use. A batch is one
+bulk load statement, so it lands whole or not at all.
+
+`table_lock` takes a bulk update lock for each load. Under the simple or
+bulk-logged recovery model this makes loads into an empty table minimally
+logged. It also blocks readers and other writers of the table for the length of
+each load.
+
+The sink prefers batches of 16,384 rows or 32 MiB.
+
+## Supported write modes
+
+The sink advertises `full_replace`, `full_append`, `full_upsert`,
+`incremental_upsert`, `cdc_append`, and `cdc_merge`. See
+[replication modes](/pages/guides/concepts/replication-modes).
+
+- `full_replace` empties the table before the run and bulk loads into it.
+  `full_append` and `cdc_append` bulk load without removing existing rows.
+- `full_upsert` and `incremental_upsert` bulk load each batch into a session
+  temporary table, then one `MERGE` updates matching keys and inserts the rest
+  in one transaction.
+- `cdc_merge` stages the same way. When a batch holds several changes to one
+  key, only the last one applies. A `DELETE` removes the keys whose last change
+  is a delete, then the same `MERGE` upserts the rest.
+
+Batches stage in parallel. Their folds into one table run one at a time, since
+concurrent folds block one another on row and table locks and can deadlock.
+Different tables fold in parallel.
+
+## Table management
+
+1. `CREATE TABLE` with typed columns and a primary key when the table is missing.
+2. `TRUNCATE TABLE`, only for replace.
+3. Columns the table lacks are added as nullable. Evolution is add-only. Type
+   changes are not applied and fail later if a load cannot convert the value.
+
+### Type mapping
+
+| Logical type | SQL Server type |
+| --- | --- |
+| `bool` | `bit` |
+| `int16` / `int32` / `int64` | `smallint` / `int` / `bigint` |
+| `float32` / `float64` | `real` / `float` |
+| `decimal` up to precision 38 | `decimal(p,s)` |
+| `decimal` unbounded or wider | `nvarchar(max)`, the exact text |
+| `string`, `json`, `array` | `nvarchar(max)` |
+| `bytes` | `varbinary(max)` |
+| `date` / `time` | `date` / `time(6)` |
+| `timestamp` | `datetime2(6)` |
+| `timestamptz` | `datetimeoffset(6)` in UTC |
+| `uuid` | `uniqueidentifier` |
+
+An index key cannot hold a `max` type, and SQL Server caps a clustered key at
+900 bytes. A lone text key is `nvarchar(450)` and a lone binary key
+`varbinary(900)`. Several text or binary key columns share what the fixed-size
+key columns leave of the 900 bytes, so a key of two strings is `nvarchar(225)`
+twice. A longer key value fails its batch. String keys use the
+`Latin1_General_100_BIN2` collation. A database's default collation usually
+ignores case, which would merge the keys `A` and `a` into one row.
+
+<Warning>
+  SQL Server ignores trailing spaces when it compares strings, under every
+  collation, and trailing zero bytes when it compares binary values. Two source
+  keys that differ only in those collide in the destination, and the last one
+  in a batch wins. UUID keys compare by value, so letter case never separates
+  them.
+</Warning>
+
+### Existing tables
+
+A table the sink did not create keeps its own column types and collations.
+Upsert and merge stage each batch in a temporary table with those same types,
+so keys compare under the table's collation and values convert the way the
+table converts them. A key that compares differently from the sink's own key
+types, such as a case-insensitive string, makes every batch collapse its
+repeated keys on the server.
+
+Text for a `varchar`, `char` or `text` column is encoded in that column's code
+page, or as UTF-8 under a `_UTF8` collation. A character the code page cannot
+hold fails the batch instead of landing as `?`.
+
+Dates and timestamps before year 1 or after 9999, such as Postgres infinity,
+land as null. So do floating point `NaN` and infinities.
+
+## Failure behavior
+
+On a failed run, `Abort` truncates replace tables. Append tables keep rows
+already written, so retrying a non-checkpointed append as a new run can produce
+duplicates. Upsert and merge tables are preserved because retries converge
+through the primary key.
+
+The sink returns the Arrow batch checksum. It does not read the committed
+table back.

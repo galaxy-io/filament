@@ -1,0 +1,279 @@
+package sqlserver
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+
+	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/rowmodel"
+)
+
+func TestColumnType(t *testing.T) {
+	for _, tc := range []struct {
+		field rowmodel.Field
+		want  string
+	}{
+		{rowmodel.Field{Logical: rowmodel.LogicalString}, "nvarchar(max)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalBytes}, "varbinary(max)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalDecimal, Precision: 15, Scale: 2}, "decimal(15,2)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalDecimal}, "nvarchar(max)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalDecimal, Precision: 50, Scale: 2}, "nvarchar(max)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalTimestampTZ}, "datetimeoffset(6)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalUUID}, "uniqueidentifier"},
+		{rowmodel.Field{Logical: rowmodel.LogicalJSON}, "nvarchar(max)"},
+	} {
+		if got := columnType(tc.field); got != tc.want {
+			t.Errorf("columnType(%s) = %q, want %q", tc.field.Logical, got, tc.want)
+		}
+	}
+}
+
+func TestKeyColumnTypes(t *testing.T) {
+	str := func(n string) rowmodel.Field { return rowmodel.Field{Name: n, Logical: rowmodel.LogicalString} }
+	bin := func(n string) rowmodel.Field { return rowmodel.Field{Name: n, Logical: rowmodel.LogicalBytes} }
+	i64 := func(n string) rowmodel.Field { return rowmodel.Field{Name: n, Logical: rowmodel.LogicalInt64} }
+	uid := func(n string) rowmodel.Field { return rowmodel.Field{Name: n, Logical: rowmodel.LogicalUUID} }
+	wide := rowmodel.Field{Name: "w", Logical: rowmodel.LogicalDecimal, Precision: 50}
+	text := func(n int) string { return fmt.Sprintf("nvarchar(%d) COLLATE %s", n, keyCollation) }
+	for _, tc := range []struct {
+		name   string
+		fields []rowmodel.Field
+		pk     []string
+		want   map[string]string
+	}{
+		{"one string", []rowmodel.Field{str("a")}, []string{"a"}, map[string]string{"a": text(450)}},
+		{"one binary", []rowmodel.Field{bin("a")}, []string{"a"}, map[string]string{"a": "varbinary(900)"}},
+		{"two strings share", []rowmodel.Field{str("a"), str("b")}, []string{"a", "b"}, map[string]string{"a": text(225), "b": text(225)}},
+		{
+			"fixed keys take their size",
+			[]rowmodel.Field{i64("n"), uid("u"), str("a"), bin("b")},
+			[]string{"n", "u", "a", "b"},
+			map[string]string{"n": "bigint", "u": "uniqueidentifier", "a": text(219), "b": "varbinary(438)"},
+		},
+		{"wide decimal is text", []rowmodel.Field{wide}, []string{"w"}, map[string]string{"w": text(450)}},
+		{"no variable keys", []rowmodel.Field{i64("n")}, []string{"n"}, map[string]string{"n": "bigint"}},
+	} {
+		got, err := keyColumnTypes(tc.fields, tc.pk)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s: keyColumnTypes = %v, want %v", tc.name, got, tc.want)
+		}
+		// Every declared size fits the clustered index key.
+		total := 0
+		for _, f := range tc.fields {
+			decl := got[f.Name]
+			var n int
+			switch {
+			case strings.HasPrefix(decl, "nvarchar("):
+				_, _ = fmt.Sscanf(decl, "nvarchar(%d)", &n)
+				n *= 2
+			case strings.HasPrefix(decl, "varbinary("):
+				_, _ = fmt.Sscanf(decl, "varbinary(%d)", &n)
+			default:
+				n = fixedSize(f)
+			}
+			total += n
+		}
+		if total > maxKeyBytes {
+			t.Errorf("%s: key declares %d bytes", tc.name, total)
+		}
+	}
+	if _, err := keyColumnTypes([]rowmodel.Field{str("a")}, []string{"missing"}); err == nil {
+		t.Error("missing key column accepted")
+	}
+}
+
+func TestDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		typ                 string
+		maxLen, prec, scale int
+		collation, want     string
+	}{
+		{"nvarchar", 900, 0, 0, keyCollation, "nvarchar(450) COLLATE " + keyCollation},
+		{"nvarchar", -1, 0, 0, "SQL_Latin1_General_CP1_CI_AS", "nvarchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS"},
+		{"varchar", 50, 0, 0, "Japanese_CI_AS", "varchar(50) COLLATE Japanese_CI_AS"},
+		{"varbinary", -1, 0, 0, "", "varbinary(max)"},
+		{"decimal", 9, 15, 2, "", "decimal(15,2)"},
+		{"datetime2", 8, 27, 6, "", "datetime2(6)"},
+		{"bigint", 8, 19, 0, "", "bigint"},
+		{"UNIQUEIDENTIFIER", 16, 0, 0, "", "uniqueidentifier"},
+	} {
+		if got := declaration(tc.typ, tc.maxLen, tc.prec, tc.scale, tc.collation); got != tc.want {
+			t.Errorf("declaration(%s) = %q, want %q", tc.typ, got, tc.want)
+		}
+	}
+	// The sink's own key types read back as the declarations it creates, which
+	// is what lets repeatedKeys trust its hash.
+	keys, _ := keyColumnTypes([]rowmodel.Field{{Name: "a", Logical: rowmodel.LogicalString}}, []string{"a"})
+	if got := declaration("nvarchar", 900, 0, 0, keyCollation); got != keys["a"] {
+		t.Errorf("live %q != created %q", got, keys["a"])
+	}
+}
+
+func TestUUIDWireOrder(t *testing.T) {
+	got, err := uuidWire("00112233-4455-6677-8899-aabbccddeeff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("uuidWire = % x, want % x", got, want)
+	}
+	for _, bad := range []string{"", "00112233445566778899aabbccddeeff", "0011223-44455-6677-8899-aabbccddeeff", "zz112233-4455-6677-8899-aabbccddeeff"} {
+		if _, err := uuidWire(bad); err == nil {
+			t.Errorf("uuidWire(%q) accepted", bad)
+		}
+	}
+}
+
+func TestValueForOutOfRange(t *testing.T) {
+	mem := memory.NewGoAllocator()
+
+	ts := array.NewTimestampBuilder(mem, &arrow.TimestampType{Unit: arrow.Microsecond})
+	ts.AppendValues([]arrow.Timestamp{0, arrow.Timestamp(-62135596800000000 - 1), arrow.Timestamp(1<<62 - 1)}, nil)
+	tsCol := ts.NewArray()
+	tsConv := valueFor(arrow.Field{Type: tsCol.DataType()}, rowmodel.LogicalTimestamp)
+	if v, _ := tsConv(tsCol, 0); !v.(time.Time).Equal(time.Unix(0, 0)) {
+		t.Errorf("epoch = %v", v)
+	}
+	for i := 1; i < 3; i++ {
+		if v, _ := tsConv(tsCol, i); v != nil {
+			t.Errorf("out of range timestamp %d = %v, want nil", i, v)
+		}
+	}
+
+	f := array.NewFloat64Builder(mem)
+	f.AppendValues([]float64{1.5, nan()}, nil)
+	fCol := f.NewArray()
+	fConv := valueFor(arrow.Field{Type: fCol.DataType()}, rowmodel.LogicalFloat64)
+	if v, _ := fConv(fCol, 1); v != nil {
+		t.Errorf("NaN = %v, want nil", v)
+	}
+
+	dt := &arrow.Decimal128Type{Precision: 10, Scale: 2}
+	d := array.NewDecimal128Builder(mem, dt)
+	d.Append(decimal128.FromI64(-12345))
+	dCol := d.NewArray()
+	if v, _ := valueFor(arrow.Field{Type: dt}, rowmodel.LogicalDecimal)(dCol, 0); v != "-123.45" {
+		t.Errorf("decimal = %v, want -123.45", v)
+	}
+}
+
+func nan() float64 { var z float64; return z / z }
+
+func TestFoldStatements(t *testing.T) {
+	_, dedupe, fold, foldDelete := foldStatements("[dbo].[t]", []string{"[id]", "[name]"}, []string{"[id]"}, []string{"[id] bigint NULL", "[name] nvarchar(max) NULL"})
+	if !strings.Contains(dedupe, "ORDER BY s.[_filament_ord] DESC") {
+		t.Errorf("dedupe does not keep the last row: %s", dedupe)
+	}
+	if strings.Contains(fold, "DELETE") {
+		t.Errorf("upsert fold deletes: %s", fold)
+	}
+	// Deletes run first, and the MERGE skips them, so a key whose last row is
+	// a delete stays gone.
+	del := strconv.Itoa(int(rowmodel.OpDelete))
+	if d, m := strings.Index(foldDelete, "DELETE t FROM"), strings.Index(foldDelete, "MERGE"); d < 0 || d > m {
+		t.Errorf("merge fold does not delete before it upserts:\n%s", foldDelete)
+	}
+	if strings.Count(foldDelete, "s.[_filament_op] <> "+del) != 2 {
+		t.Errorf("merge fold does not skip deletes in both MERGE branches:\n%s", foldDelete)
+	}
+	// A table of keys only has nothing to update.
+	_, _, keysOnly, _ := foldStatements("[dbo].[k]", []string{"[id]"}, []string{"[id]"}, []string{"[id] bigint NULL"})
+	if strings.Contains(keysOnly, "UPDATE") {
+		t.Errorf("keys-only fold updates: %s", keysOnly)
+	}
+}
+
+func TestRepeatedKeys(t *testing.T) {
+	mem := memory.NewGoAllocator()
+	// batch builds a one-column batch of keys of the given Arrow type.
+	batch := func(dt arrow.DataType, values ...any) *arrowbatch.Batch {
+		rb := array.NewRecordBuilder(mem, arrow.NewSchema([]arrow.Field{{Name: "k", Type: dt}}, nil))
+		defer rb.Release()
+		for _, v := range values {
+			switch b := rb.Field(0).(type) {
+			case *array.StringBuilder:
+				b.Append(v.(string))
+			case *array.BinaryBuilder:
+				b.Append(v.([]byte))
+			case *array.Int64Builder:
+				b.Append(v.(int64))
+			case *array.Float32Builder:
+				b.Append(v.(float32))
+			case *array.Float64Builder:
+				b.Append(v.(float64))
+			case *array.TimestampBuilder:
+				b.Append(arrow.Timestamp(v.(int64)))
+			case *array.Time64Builder:
+				b.Append(arrow.Time64(v.(int64)))
+			}
+		}
+		return arrowbatch.NewBatch(rb.NewRecordBatch(), arrowbatch.Operations{})
+	}
+	tbl := func(kind keyKind, hash bool) *table {
+		return &table{keyIdx: []int{0}, keyKinds: []keyKind{kind}, hashKeys: hash}
+	}
+	nsTS := &arrow.TimestampType{Unit: arrow.Nanosecond}
+	for _, tc := range []struct {
+		name string
+		tbl  *table
+		b    *arrowbatch.Batch
+		want bool
+	}{
+		{"distinct text", tbl(keyText, true), batch(arrow.BinaryTypes.String, "a", "b", "A"), false},
+		{"repeated text", tbl(keyText, true), batch(arrow.BinaryTypes.String, "a", "b", "a"), true},
+		{"trailing spaces are one key", tbl(keyText, true), batch(arrow.BinaryTypes.String, "a", "a  "), true},
+		{"leading spaces differ", tbl(keyText, true), batch(arrow.BinaryTypes.String, "a", " a"), false},
+		{"each invalid byte is U+FFFD", tbl(keyText, true), batch(arrow.BinaryTypes.String, "a\xff", "a\xfe", "a\uFFFD"), true},
+		{"two invalid bytes are two U+FFFD", tbl(keyText, true), batch(arrow.BinaryTypes.String, "a\xff\xff", "a\uFFFD"), false},
+		{"trailing zero bytes are one key", tbl(keyBinary, true), batch(arrow.BinaryTypes.Binary, []byte{1}, []byte{1, 0, 0}), true},
+		{"leading zero bytes differ", tbl(keyBinary, true), batch(arrow.BinaryTypes.Binary, []byte{1}, []byte{0, 1}), false},
+		{"uuid case is one key", tbl(keyUUID, true), batch(arrow.BinaryTypes.String, "aaaaaaaa-0000-0000-0000-000000000001", "AAAAAAAA-0000-0000-0000-000000000001"), true},
+		{"float -0 is 0", tbl(keyExact, true), batch(arrow.PrimitiveTypes.Float64, 0.0, math.Copysign(0, -1)), true},
+		{"nanoseconds within a microsecond are one key", tbl(keyExact, true), batch(nsTS, int64(1_000_001), int64(1_000_999)), true},
+		{"negative nanoseconds floor", tbl(keyExact, true), batch(nsTS, int64(-1), int64(-999), int64(0)), true},
+		{"distinct ints", tbl(keyExact, true), batch(arrow.PrimitiveTypes.Int64, int64(1), int64(2)), false},
+		{"unmodeled key type always collapses", tbl(keyText, false), batch(arrow.BinaryTypes.String, "a", "b"), true},
+		{"one row never repeats", tbl(keyText, false), batch(arrow.BinaryTypes.String, "a"), false},
+	} {
+		if got := tc.tbl.repeatedKeys(tc.b); got != tc.want {
+			t.Errorf("%s: repeatedKeys = %v, want %v", tc.name, got, tc.want)
+		}
+		tc.b.Release()
+	}
+
+	// Columns do not run together.
+	two := &table{keyIdx: []int{0, 1}, keyKinds: []keyKind{keyText, keyText}, hashKeys: true}
+	rb := array.NewRecordBuilder(mem, arrow.NewSchema([]arrow.Field{{Name: "a", Type: arrow.BinaryTypes.String}, {Name: "b", Type: arrow.BinaryTypes.String}}, nil))
+	rb.Field(0).(*array.StringBuilder).AppendValues([]string{"ab", "a"}, nil)
+	rb.Field(1).(*array.StringBuilder).AppendValues([]string{"c", "bc"}, nil)
+	b := arrowbatch.NewBatch(rb.NewRecordBatch(), arrowbatch.Operations{})
+	rb.Release()
+	if two.repeatedKeys(b) {
+		t.Error(`("ab","c") and ("a","bc") collide`)
+	}
+	b.Release()
+}
+
+func TestQuoteIdent(t *testing.T) {
+	if got := quoteIdent("a]b"); got != "[a]]b]" {
+		t.Fatalf("quoteIdent = %s", got)
+	}
+	if validIdentifier(strings.Repeat("x", 129)) || validIdentifier("") || !validIdentifier("orders") {
+		t.Fatal("validIdentifier bounds")
+	}
+}

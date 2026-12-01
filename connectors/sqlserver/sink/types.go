@@ -1,0 +1,304 @@
+package sqlserver
+
+// Every value rendering the sink knows, in one place: the destination column
+// type for each logical type, and the Go value the bulk copy encoder takes for
+// each Arrow storage type.
+
+import (
+	"encoding/hex"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+
+	"github.com/galaxy-io/filament/internal/arrowtext"
+	"github.com/galaxy-io/filament/rowmodel"
+)
+
+// keyCollation makes string keys compare by code point. A database's default
+// collation is usually case-insensitive, which would fold "A" and "a" into one
+// key and turn an upsert of two distinct rows into one.
+const keyCollation = "Latin1_General_100_BIN2"
+
+// maxIdentifier is SQL Server's limit on an identifier, in characters.
+const maxIdentifier = 128
+
+// columnType picks the destination type for a non-key column from its logical
+// type.
+func columnType(f rowmodel.Field) string {
+	switch f.Logical {
+	case rowmodel.LogicalBool:
+		return "bit"
+	case rowmodel.LogicalInt16:
+		return "smallint"
+	case rowmodel.LogicalInt32:
+		return "int"
+	case rowmodel.LogicalInt64:
+		return "bigint"
+	case rowmodel.LogicalFloat32:
+		return "real"
+	case rowmodel.LogicalFloat64:
+		return "float"
+	case rowmodel.LogicalDecimal:
+		if boundedDecimal(f) {
+			return fmt.Sprintf("decimal(%d,%d)", f.Precision, f.Scale)
+		}
+		// Unbounded or wider than SQL Server holds: keep the exact text.
+		return "nvarchar(max)"
+	case rowmodel.LogicalBytes:
+		return "varbinary(max)"
+	case rowmodel.LogicalDate:
+		return "date"
+	case rowmodel.LogicalTime:
+		return "time(6)"
+	case rowmodel.LogicalTimestamp:
+		return "datetime2(6)"
+	case rowmodel.LogicalTimestampTZ:
+		return "datetimeoffset(6)"
+	case rowmodel.LogicalUUID:
+		return "uniqueidentifier"
+	default: // string, json, array (native literal text), unknown
+		return "nvarchar(max)"
+	}
+}
+
+func boundedDecimal(f rowmodel.Field) bool { return f.Precision > 0 && f.Precision <= 38 }
+
+// maxKeyBytes is SQL Server's limit on a clustered index key, summed over its
+// columns' declared sizes.
+const maxKeyBytes = 900
+
+// keyColumnTypes returns the declaration of each primary key column. An index
+// key cannot hold a max type, so text and bytes get bounded types: the
+// fixed-size key columns take their storage size, and the variable ones share
+// the rest of the 900 bytes equally, so a wide value fails its own load with a
+// clear error rather than the fold of a valid one. String keys get a binary
+// collation.
+func keyColumnTypes(fields []rowmodel.Field, pk []string) (map[string]string, error) {
+	out := make(map[string]string, len(pk))
+	budget, variable := maxKeyBytes, 0
+	for _, k := range pk {
+		i := slices.IndexFunc(fields, func(f rowmodel.Field) bool { return f.Name == k })
+		if i < 0 {
+			return nil, fmt.Errorf("primary key column %q is not in the schema", k)
+		}
+		f := fields[i]
+		if typ := columnType(f); !strings.HasSuffix(typ, "(max)") {
+			out[k] = typ
+			budget -= fixedSize(f)
+			continue
+		}
+		variable++
+	}
+	if variable == 0 {
+		return out, nil
+	}
+	share := budget / variable
+	if share < 2 {
+		return nil, fmt.Errorf("primary key %v leaves %d bytes for its text and binary columns", pk, max(budget, 0))
+	}
+	for _, k := range pk {
+		if _, done := out[k]; done {
+			continue
+		}
+		f := fields[slices.IndexFunc(fields, func(f rowmodel.Field) bool { return f.Name == k })]
+		if f.Logical == rowmodel.LogicalBytes {
+			out[k] = fmt.Sprintf("varbinary(%d)", share)
+		} else {
+			out[k] = fmt.Sprintf("nvarchar(%d) COLLATE %s", share/2, keyCollation)
+		}
+	}
+	return out, nil
+}
+
+// fixedSize is the storage size in bytes of a fixed-size key type.
+func fixedSize(f rowmodel.Field) int {
+	switch f.Logical {
+	case rowmodel.LogicalBool:
+		return 1
+	case rowmodel.LogicalInt16:
+		return 2
+	case rowmodel.LogicalInt32, rowmodel.LogicalFloat32:
+		return 4
+	case rowmodel.LogicalDate:
+		return 3
+	case rowmodel.LogicalTime:
+		return 5
+	case rowmodel.LogicalTimestampTZ:
+		return 10
+	case rowmodel.LogicalUUID:
+		return 16
+	case rowmodel.LogicalDecimal:
+		switch {
+		case f.Precision <= 9:
+			return 5
+		case f.Precision <= 19:
+			return 9
+		case f.Precision <= 28:
+			return 13
+		default:
+			return 17
+		}
+	default: // bigint, float, datetime2(6)
+		return 8
+	}
+}
+
+// declaration renders a live column's type, as sys.columns describes it, the
+// way a CREATE TABLE spells it, collation included.
+func declaration(typ string, maxLen, precision, scale int, collation string) string {
+	typ = strings.ToLower(typ)
+	switch typ {
+	case "varchar", "char", "varbinary", "binary":
+		if maxLen == -1 {
+			typ += "(max)"
+		} else {
+			typ += "(" + strconv.Itoa(maxLen) + ")"
+		}
+	case "nvarchar", "nchar":
+		if maxLen == -1 {
+			typ += "(max)"
+		} else {
+			typ += "(" + strconv.Itoa(maxLen/2) + ")"
+		}
+	case "decimal", "numeric":
+		typ += "(" + strconv.Itoa(precision) + "," + strconv.Itoa(scale) + ")"
+	case "time", "datetime2", "datetimeoffset":
+		typ += "(" + strconv.Itoa(scale) + ")"
+	}
+	if collation != "" {
+		typ += " COLLATE " + collation
+	}
+	return typ
+}
+
+// SQL Server's date and datetime2 calendar runs from 0001-01-01 to
+// 9999-12-31. A value outside it (BC, or a Postgres infinity sentinel) lands as
+// null.
+var (
+	minDays = arrowtext.DateToDays(1, 1, 1)
+	maxDays = arrowtext.DateToDays(9999, 12, 31)
+)
+
+// valueFn returns the bulk copy value of one non-null Arrow value.
+type valueFn func(col arrow.Array, i int) (any, error)
+
+// valueFor picks the bulk copy converter for an Arrow field landing in a column
+// of logical type l.
+func valueFor(f arrow.Field, l rowmodel.LogicalType) valueFn {
+	switch f.Type.ID() {
+	case arrow.BOOL:
+		return func(col arrow.Array, i int) (any, error) { return col.(*array.Boolean).Value(i), nil }
+	case arrow.INT16:
+		return func(col arrow.Array, i int) (any, error) { return int64(col.(*array.Int16).Value(i)), nil }
+	case arrow.INT32:
+		return func(col arrow.Array, i int) (any, error) { return int64(col.(*array.Int32).Value(i)), nil }
+	case arrow.INT64:
+		return func(col arrow.Array, i int) (any, error) { return col.(*array.Int64).Value(i), nil }
+	case arrow.FLOAT32:
+		return func(col arrow.Array, i int) (any, error) { return finite(float64(col.(*array.Float32).Value(i))), nil }
+	case arrow.FLOAT64:
+		return func(col arrow.Array, i int) (any, error) { return finite(col.(*array.Float64).Value(i)), nil }
+	case arrow.DECIMAL128:
+		scale := int(f.Type.(*arrow.Decimal128Type).Scale)
+		return func(col arrow.Array, i int) (any, error) {
+			return string(arrowtext.AppendDecimal(nil, col.(*array.Decimal128).Value(i), scale)), nil
+		}
+	case arrow.STRING:
+		if l == rowmodel.LogicalUUID {
+			return func(col arrow.Array, i int) (any, error) { return uuidWire(col.(*array.String).Value(i)) }
+		}
+		return func(col arrow.Array, i int) (any, error) { return col.(*array.String).Value(i), nil }
+	case arrow.BINARY:
+		return func(col arrow.Array, i int) (any, error) { return col.(*array.Binary).Value(i), nil }
+	case arrow.DATE32:
+		return func(col arrow.Array, i int) (any, error) {
+			v := int64(col.(*array.Date32).Value(i))
+			if v < minDays || v > maxDays {
+				return nil, nil
+			}
+			return time.Unix(v*86400, 0).UTC(), nil
+		}
+	case arrow.TIME64:
+		unit := f.Type.(*arrow.Time64Type).Unit
+		return func(col arrow.Array, i int) (any, error) {
+			v := int64(col.(*array.Time64).Value(i))
+			if unit == arrow.Microsecond {
+				v *= 1000
+			}
+			return time.Unix(0, v).UTC(), nil
+		}
+	case arrow.TIMESTAMP:
+		unit := f.Type.(*arrow.TimestampType).Unit
+		lo, hi := minDays*arrowtext.MicrosPerDay, (maxDays+1)*arrowtext.MicrosPerDay
+		return func(col arrow.Array, i int) (any, error) {
+			v := int64(col.(*array.Timestamp).Value(i))
+			us := v
+			switch unit {
+			case arrow.Second:
+				us = v * 1_000_000
+			case arrow.Millisecond:
+				us = v * 1000
+			case arrow.Nanosecond:
+				us = v / 1000
+			}
+			if us < lo || us >= hi {
+				return nil, nil
+			}
+			if unit == arrow.Nanosecond {
+				return time.Unix(0, v).UTC(), nil
+			}
+			return time.UnixMicro(us).UTC(), nil
+		}
+	default:
+		return func(col arrow.Array, i int) (any, error) { return col.ValueStr(i), nil }
+	}
+}
+
+// finite returns v, or nil for NaN and the infinities, which SQL Server
+// floats cannot hold.
+func finite(v float64) any {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	return v
+}
+
+// uuidWire parses a canonical UUID into uniqueidentifier wire order, which
+// stores the first three groups little-endian.
+func uuidWire(s string) ([]byte, error) {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return nil, fmt.Errorf("invalid uuid %q", s)
+	}
+	var hexDigits [32]byte
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] != '-' {
+			hexDigits[n] = s[i]
+			n++
+		}
+	}
+	var u [16]byte
+	if _, err := hex.Decode(u[:], hexDigits[:]); err != nil {
+		return nil, fmt.Errorf("invalid uuid %q", s)
+	}
+	u[0], u[1], u[2], u[3] = u[3], u[2], u[1], u[0]
+	u[4], u[5] = u[5], u[4]
+	u[6], u[7] = u[7], u[6]
+	return u[:], nil
+}
+
+// quoteIdent renders s as a bracket-quoted SQL Server identifier.
+func quoteIdent(s string) string {
+	return "[" + strings.ReplaceAll(s, "]", "]]") + "]"
+}
+
+// validIdentifier reports whether s can name a SQL Server object or column.
+func validIdentifier(s string) bool {
+	return s != "" && len([]rune(s)) <= maxIdentifier && !strings.ContainsRune(s, 0)
+}
