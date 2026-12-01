@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,7 +51,8 @@ func TestColumnTypeSameEngine(t *testing.T) {
 	}{
 		{"varchar(44)", rowmodel.LogicalString, "nvarchar(44)"},
 		{"nvarchar(100)", rowmodel.LogicalString, "nvarchar(100)"},
-		{"char(10)", rowmodel.LogicalString, "nchar(10)"},
+		{"char(10)", rowmodel.LogicalString, "nvarchar(10)"},
+		{"nchar(10)", rowmodel.LogicalString, "nchar(10)"},
 		{"varchar(5000)", rowmodel.LogicalString, "nvarchar(max)"},
 		{"text", rowmodel.LogicalString, "nvarchar(max)"},
 		{"varbinary(16)", rowmodel.LogicalBytes, "varbinary(16)"},
@@ -183,6 +185,28 @@ func TestValueForOutOfRange(t *testing.T) {
 		}
 	}
 
+	// Out of range in the input's own unit: scaling first would wrap 1<<58
+	// seconds to 0, the epoch.
+	secs := array.NewTimestampBuilder(mem, &arrow.TimestampType{Unit: arrow.Second})
+	secs.AppendValues([]arrow.Timestamp{0, 1 << 58, -(1 << 58)}, nil)
+	secsCol := secs.NewArray()
+	secsConv := valueFor(arrow.Field{Type: secsCol.DataType()}, rowmodel.LogicalTimestamp)
+	if v, _ := secsConv(secsCol, 0); !v.(time.Time).Equal(time.Unix(0, 0)) {
+		t.Errorf("epoch seconds = %v", v)
+	}
+	for i := 1; i < 3; i++ {
+		if v, _ := secsConv(secsCol, i); v != nil {
+			t.Errorf("out of range seconds %d = %v, want nil", i, v)
+		}
+	}
+	// Every int64 nanosecond is in range, the largest included.
+	ns := array.NewTimestampBuilder(mem, &arrow.TimestampType{Unit: arrow.Nanosecond})
+	ns.AppendValues([]arrow.Timestamp{math.MaxInt64}, nil)
+	nsCol := ns.NewArray()
+	if v, _ := valueFor(arrow.Field{Type: nsCol.DataType()}, rowmodel.LogicalTimestamp)(nsCol, 0); v == nil {
+		t.Error("largest nanosecond timestamp = nil")
+	}
+
 	f := array.NewFloat64Builder(mem)
 	f.AppendValues([]float64{1.5, nan()}, nil)
 	fCol := f.NewArray()
@@ -203,12 +227,21 @@ func TestValueForOutOfRange(t *testing.T) {
 func nan() float64 { var z float64; return z / z }
 
 func TestFoldStatements(t *testing.T) {
-	_, dedupe, fold, foldDelete := foldStatements("[dbo].[t]", []string{"[id]", "[name]"}, []string{"[id]"}, []string{"[id] bigint NULL", "[name] nvarchar(max) NULL"})
-	if !strings.Contains(dedupe, "ORDER BY s.[_filament_ord] DESC") {
+	stage, dedupe, fold, foldDelete := foldStatements("[dbo].[t]", []string{"[id]", "[name]"}, []int{0}, []string{"bigint", "nvarchar(max)"}, []bool{false, false})
+	// The temp table names columns by position, whatever the destination's are.
+	if !strings.HasPrefix(stage, "CREATE TABLE #filament_stage ([c0] bigint NULL, [c1] nvarchar(max) NULL, [_filament_op] tinyint NOT NULL") {
+		t.Errorf("stage DDL = %s", stage)
+	}
+	if !strings.Contains(dedupe, "PARTITION BY s.[c0] ORDER BY s.[_filament_ord] DESC") {
 		t.Errorf("dedupe does not keep the last row: %s", dedupe)
 	}
 	if strings.Contains(fold, "DELETE") {
 		t.Errorf("upsert fold deletes: %s", fold)
+	}
+	for _, part := range []string{"ON t.[id] = s.[c0]", "UPDATE SET t.[name] = s.[c1]", "INSERT ([id], [name]) VALUES (s.[c0], s.[c1])"} {
+		if !strings.Contains(fold, part) {
+			t.Errorf("upsert fold lacks %q:\n%s", part, fold)
+		}
 	}
 	// Deletes run first, and the MERGE skips them, so a key whose last row is
 	// a delete stays gone.
@@ -220,9 +253,15 @@ func TestFoldStatements(t *testing.T) {
 		t.Errorf("merge fold does not skip deletes in both MERGE branches:\n%s", foldDelete)
 	}
 	// A table of keys only has nothing to update.
-	_, _, keysOnly, _ := foldStatements("[dbo].[k]", []string{"[id]"}, []string{"[id]"}, []string{"[id] bigint NULL"})
-	if strings.Contains(keysOnly, "UPDATE") {
+	_, _, keysOnly, _ := foldStatements("[dbo].[k]", []string{"[id]"}, []int{0}, []string{"bigint"}, []bool{false})
+	if strings.Contains(keysOnly, "UPDATE") || strings.Contains(keysOnly, "IDENTITY_INSERT") {
 		t.Errorf("keys-only fold updates: %s", keysOnly)
+	}
+	// Identity columns insert with IDENTITY_INSERT on and are never updated.
+	_, _, ident, _ := foldStatements("[dbo].[i]", []string{"[k]", "[seq]", "[v]"}, []int{0}, []string{"bigint", "bigint", "int"}, []bool{false, true, false})
+	on, merge, off := strings.Index(ident, "SET IDENTITY_INSERT [dbo].[i] ON;"), strings.Index(ident, "MERGE"), strings.Index(ident, "SET IDENTITY_INSERT [dbo].[i] OFF;")
+	if on < 0 || on > merge || off < merge || strings.Contains(ident, "t.[seq] =") || !strings.Contains(ident, "UPDATE SET t.[v] = s.[c2]") {
+		t.Errorf("identity fold:\n%s", ident)
 	}
 }
 
@@ -248,6 +287,8 @@ func TestRepeatedKeys(t *testing.T) {
 				b.Append(arrow.Timestamp(v.(int64)))
 			case *array.Time64Builder:
 				b.Append(arrow.Time64(v.(int64)))
+			case *array.Decimal128Builder:
+				b.Append(decimal128.FromI64(v.(int64)))
 			}
 		}
 		return arrowbatch.NewBatch(rb.NewRecordBatch(), arrowbatch.Operations{})
@@ -273,8 +314,13 @@ func TestRepeatedKeys(t *testing.T) {
 		{"uuid case is one key", tbl(keyUUID, true), batch(arrow.BinaryTypes.String, "aaaaaaaa-0000-0000-0000-000000000001", "AAAAAAAA-0000-0000-0000-000000000001"), true},
 		{"float -0 is 0", tbl(keyExact, true), batch(arrow.PrimitiveTypes.Float64, 0.0, math.Copysign(0, -1)), true},
 		{"nanoseconds within a microsecond are one key", tbl(keyExact, true), batch(nsTS, int64(1_000_001), int64(1_000_999)), true},
-		{"negative nanoseconds floor", tbl(keyExact, true), batch(nsTS, int64(-1), int64(-999), int64(0)), true},
+		{"negative nanoseconds in one microsecond", tbl(keyExact, true), batch(nsTS, int64(-1), int64(-999)), true},
+		// Flooring puts -1ns before 0, truncating would merge them.
+		{"negative nanoseconds floor", tbl(keyExact, true), batch(nsTS, int64(-1), int64(0)), false},
 		{"distinct ints", tbl(keyExact, true), batch(arrow.PrimitiveTypes.Int64, int64(1), int64(2)), false},
+		// A scale Arrow cannot format: the key hashes its coefficient.
+		{"decimal text keys beyond Arrow's scales repeat", tbl(keyText, true), batch(&arrow.Decimal128Type{Precision: 2, Scale: -40}, int64(7), int64(7)), true},
+		{"decimal text keys beyond Arrow's scales differ", tbl(keyText, true), batch(&arrow.Decimal128Type{Precision: 2, Scale: -40}, int64(7), int64(8)), false},
 		{"unmodeled key type always collapses", tbl(keyText, false), batch(arrow.BinaryTypes.String, "a", "b"), true},
 		{"one row never repeats", tbl(keyText, false), batch(arrow.BinaryTypes.String, "a"), false},
 	} {
@@ -303,5 +349,38 @@ func TestQuoteIdent(t *testing.T) {
 	}
 	if validIdentifier(strings.Repeat("x", 129)) || validIdentifier("") || !validIdentifier("orders") {
 		t.Fatal("validIdentifier bounds")
+	}
+}
+
+func TestFitDecimal(t *testing.T) {
+	big20 := decimal128.FromBigInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(20), nil))
+	for _, tc := range []struct {
+		name           string
+		v              decimal128.Num
+		from, to, prec int32
+		want           string // the value at scale to, or "" for an error
+	}{
+		{"same scale", decimal128.FromI64(12345), 2, 2, 10, "123.45"},
+		{"more places", decimal128.FromI64(12345), 2, 4, 10, "123.4500"},
+		{"exact fewer places", decimal128.FromI64(12300), 2, 0, 10, "123"},
+		{"lost places", decimal128.FromI64(12345), 2, 0, 10, ""},
+		{"negative", decimal128.FromI64(-12345), 2, 3, 10, "-123.450"},
+		{"too many digits for the column", decimal128.FromI64(12345), 0, 0, 4, ""},
+		{"overflows 128 bits", big20, 0, 20, 38, ""},
+		{"zero across 39 places", decimal128.Num{}, -1, 38, 38, "0." + strings.Repeat("0", 38)},
+		{"non-zero across 39 places", decimal128.FromI64(1), -1, 38, 38, ""},
+		// Errors for scales Arrow cannot format return instead of panicking.
+		{"scale -40 into decimal(38,0)", decimal128.FromI64(5), -40, 0, 38, ""},
+		{"scale 40 losing places", decimal128.FromI64(5), 40, 5, 38, ""},
+	} {
+		got, err := fitDecimal(tc.v, tc.from, tc.to, tc.prec)
+		switch {
+		case tc.want == "" && err == nil:
+			t.Errorf("%s: fitDecimal = %s, want an error", tc.name, got.ToString(tc.to))
+		case tc.want != "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.want != "" && got.ToString(tc.to) != tc.want:
+			t.Errorf("%s: fitDecimal = %s, want %s", tc.name, got.ToString(tc.to), tc.want)
+		}
 	}
 }

@@ -4,9 +4,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"math/big"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament/internal/arrowtext"
@@ -105,14 +107,11 @@ func directEncoder(f arrow.Field, dst mssql.RawColumn) encodeFn {
 		}
 	case mssql.TDSDecimal, mssql.TDSDecimalN, mssql.TDSNumeric, mssql.TDSNumericN:
 		if dt, ok := f.Type.(*arrow.Decimal128Type); ok {
-			from, to := dt.Scale, int32(dst.Scale)
+			from, to, precision := dt.Scale, int32(dst.Scale), int32(dst.Precision)
 			return func(rb *mssql.RawBulk, col arrow.Array, i int) error {
-				v := col.(*array.Decimal128).Value(i)
-				if from != to {
-					var err error
-					if v, err = v.Rescale(from, to); err != nil {
-						return err
-					}
+				v, err := fitDecimal(col.(*array.Decimal128).Value(i), from, to, precision)
+				if err != nil {
+					return err
 				}
 				rb.Decimal(v.HighBits(), v.LowBits())
 				return nil
@@ -179,13 +178,11 @@ func temporalEncoder(f arrow.Field, dst mssql.RawColumn) encodeFn {
 			perUnit := map[arrow.TimeUnit]int64{arrow.Second: 1e9, arrow.Millisecond: 1e6, arrow.Microsecond: 1e3, arrow.Nanosecond: 1}[t.Unit]
 			unitsPerDay := nanosPerDay / perUnit
 			lo, hi := minDays*unitsPerDay, (maxDays+1)*unitsPerDay
-			if t.Unit == arrow.Nanosecond {
-				// int64 nanoseconds span 1677 to 2262, inside SQL Server's range.
-				lo, hi = math.MinInt64, math.MaxInt64
-			}
+			// int64 nanoseconds span 1677 to 2262, inside SQL Server's range.
+			bounded := t.Unit != arrow.Nanosecond
 			return func(rb *mssql.RawBulk, col arrow.Array, i int) error {
 				v := int64(col.(*array.Timestamp).Value(i))
-				if v < lo || v >= hi {
+				if bounded && (v < lo || v >= hi) {
 					rb.Null()
 					return nil
 				}
@@ -201,6 +198,44 @@ func temporalEncoder(f arrow.Field, dst mssql.RawColumn) encodeFn {
 		}
 	}
 	return nil
+}
+
+// fitDecimal rescales v from scale from for a decimal(precision, to) column.
+// It fails, rather than round, when a digit would be lost, and when the value
+// does not fit the column.
+func fitDecimal(v decimal128.Num, from, to, precision int32) (decimal128.Num, error) {
+	if v.Sign() == 0 {
+		return v, nil
+	}
+	if from != to {
+		delta := int64(to) - int64(from)
+		// Scaling a non-zero value by more than 38 digits either way overflows
+		// 128 bits or drops every digit it has.
+		if delta < -38 || delta > 38 {
+			return v, fmt.Errorf("decimal %s does not fit decimal(%d,%d)", decimalText(v, from), precision, to)
+		}
+		b := v.BigInt()
+		pow := new(big.Int).Exp(big.NewInt(10), big.NewInt(max(delta, -delta)), nil)
+		if delta > 0 {
+			b.Mul(b, pow)
+		} else if _, rem := b.QuoRem(b, pow, new(big.Int)); rem.Sign() != 0 {
+			return v, fmt.Errorf("decimal %s has more than %d decimal places", decimalText(v, from), to)
+		}
+		if b.BitLen() > 127 {
+			return v, fmt.Errorf("decimal %s does not fit decimal(%d,%d)", decimalText(v, from), precision, to)
+		}
+		v = decimal128.FromBigInt(b)
+	}
+	if precision >= 1 && precision <= 38 && !v.FitsInPrecision(precision) {
+		return v, fmt.Errorf("decimal %s does not fit decimal(%d,%d)", decimalText(v, to), precision, to)
+	}
+	return v, nil
+}
+
+// decimalText renders v at scale for an error message. Arrow's own formatter
+// panics on a scale outside -38 through 38, which a source can declare.
+func decimalText(v decimal128.Num, scale int32) string {
+	return string(arrowtext.AppendDecimal(nil, v, int(scale)))
 }
 
 // appendFloat appends v, or null for NaN and the infinities, which SQL Server

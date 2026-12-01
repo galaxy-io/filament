@@ -28,6 +28,9 @@ const keyCollation = "Latin1_General_100_BIN2"
 // maxIdentifier is SQL Server's limit on an identifier, in characters.
 const maxIdentifier = 128
 
+// maxColumns is SQL Server's limit on the columns of a table.
+const maxColumns = 1024
+
 // sourceEngine is the Engine of schemas read by the SQL Server source, whose
 // native declarations this sink can bound its text and binary columns by.
 const sourceEngine = "sqlserver"
@@ -80,8 +83,11 @@ func columnType(f rowmodel.Field, sameEngine bool) string {
 // boundedNative maps a SQL Server source column's bounded text or binary
 // declaration to a destination type that holds every value it can. Text lands
 // as Unicode, since the declaration carries no collation and another code page
-// may not hold its characters. n bytes of varchar hold at most n characters,
-// so nvarchar(n) fits them. Fixed-width char keeps its padding as nchar.
+// may not hold its characters. n bytes of varchar or char hold at most n
+// characters, so nvarchar(n) fits them. char(n) lands as nvarchar(n), not
+// nchar(n), because a fixed-width column twice its size could push the row's
+// fixed bytes past the 8,060 a row holds. Its values arrive padded, so they
+// keep their padding. nchar(n) is already its own size and stays.
 func boundedNative(f rowmodel.Field) (string, bool) {
 	name, arg, ok := strings.Cut(strings.ToLower(f.Native), "(")
 	if !ok || !strings.HasSuffix(arg, ")") {
@@ -92,11 +98,11 @@ func boundedNative(f rowmodel.Field) (string, bool) {
 		return "", false // max, or not a length
 	}
 	switch {
-	case f.Logical == rowmodel.LogicalString && (name == "varchar" || name == "nvarchar"):
+	case f.Logical == rowmodel.LogicalString && (name == "varchar" || name == "nvarchar" || name == "char"):
 		if n <= 4000 {
 			return "nvarchar(" + strconv.Itoa(n) + ")", true
 		}
-	case f.Logical == rowmodel.LogicalString && (name == "char" || name == "nchar"):
+	case f.Logical == rowmodel.LogicalString && name == "nchar":
 		if n <= 4000 {
 			return "nchar(" + strconv.Itoa(n) + ")", true
 		}
@@ -280,25 +286,22 @@ func valueFor(f arrow.Field, l rowmodel.LogicalType) valueFn {
 		}
 	case arrow.TIMESTAMP:
 		unit := f.Type.(*arrow.TimestampType).Unit
-		lo, hi := minDays*arrowtext.MicrosPerDay, (maxDays+1)*arrowtext.MicrosPerDay
+		if unit == arrow.Nanosecond {
+			// int64 nanoseconds span 1677 to 2262, inside SQL Server's range.
+			return func(col arrow.Array, i int) (any, error) {
+				return time.Unix(0, int64(col.(*array.Timestamp).Value(i))).UTC(), nil
+			}
+		}
+		// The calendar's bounds in the input's unit, checked before scaling to
+		// microseconds so a far-out value cannot wrap into range.
+		perUnit := map[arrow.TimeUnit]int64{arrow.Second: 1_000_000, arrow.Millisecond: 1000, arrow.Microsecond: 1}[unit]
+		lo, hi := minDays*arrowtext.MicrosPerDay/perUnit, (maxDays+1)*arrowtext.MicrosPerDay/perUnit
 		return func(col arrow.Array, i int) (any, error) {
 			v := int64(col.(*array.Timestamp).Value(i))
-			us := v
-			switch unit {
-			case arrow.Second:
-				us = v * 1_000_000
-			case arrow.Millisecond:
-				us = v * 1000
-			case arrow.Nanosecond:
-				us = v / 1000
-			}
-			if us < lo || us >= hi {
+			if v < lo || v >= hi {
 				return nil, nil
 			}
-			if unit == arrow.Nanosecond {
-				return time.Unix(0, v).UTC(), nil
-			}
-			return time.UnixMicro(us).UTC(), nil
+			return time.UnixMicro(v * perUnit).UTC(), nil
 		}
 	default:
 		return func(col arrow.Array, i int) (any, error) { return col.ValueStr(i), nil }

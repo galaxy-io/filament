@@ -78,26 +78,37 @@ func (tbl *table) check(schema *arrow.Schema) error {
 }
 
 // load bulk loads the whole batch into the table as one INSERT BULK
-// statement, which commits or fails as a unit. It returns the rows and the
-// CRC-32C of the encoded rows sent.
+// statement in a transaction. The transaction commits only when the server
+// counts every row, so a short count leaves nothing behind for a replay of the
+// batch to append again. It returns the rows and the CRC-32C of the encoded
+// rows sent.
 func (t *Sink) load(ctx context.Context, tbl *table, b *arrowbatch.Batch) (int, uint32, error) {
 	n := b.NumRows()
-	var (
-		landed int64
-		crc    uint32
-	)
+	var crc uint32
 	err := t.withConn(ctx, func(c *mssql.Conn) error {
-		opts := mssql.BulkOptions{KeepNulls: true, RowsPerBatch: n, Tablock: t.tableLock}
-		var err error
-		landed, crc, err = bulkLoad(ctx, c, tbl.qualified, tbl.liveNames, opts, tbl, b, false)
-		return err
+		tx, err := c.BeginTx(ctx, driver.TxOptions{})
+		if err != nil {
+			return fmt.Errorf("begin: %w", err)
+		}
+		// CheckConstraints keeps the table's CHECK and foreign key constraints
+		// enforced and trusted, which a bulk load otherwise skips.
+		opts := mssql.BulkOptions{KeepNulls: true, CheckConstraints: true, RowsPerBatch: n, Tablock: t.tableLock}
+		landed, sent, err := bulkLoad(ctx, c, tbl.qualified, tbl.liveNames, opts, tbl, b, false)
+		crc = sent
+		if err == nil && landed != int64(n) {
+			err = fmt.Errorf("server reported %d of %d rows loaded; none were committed", landed, n)
+		}
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, 0, err
-	}
-	if landed != int64(n) {
-		// The load has committed. Retrying would append its rows again.
-		return 0, 0, fmt.Errorf("server reported %d rows for a committed load of %d; the rows that landed stay", landed, n)
 	}
 	return n, crc, nil
 }
@@ -118,9 +129,8 @@ func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQ
 		if err := execOn(ctx, c, tbl.stageDDL); err != nil {
 			return fmt.Errorf("temp table: %w", err)
 		}
-		names := append(append(make([]string, 0, len(tbl.names)+2), tbl.names...), opColumn, ordColumn)
 		opts := mssql.BulkOptions{KeepNulls: true, RowsPerBatch: n, Tablock: true}
-		landed, sent, err := bulkLoad(ctx, c, stageTable, names, opts, tbl, b, true)
+		landed, sent, err := bulkLoad(ctx, c, stageTable, tbl.stageNames, opts, tbl, b, true)
 		crc = sent
 		if err != nil {
 			return err

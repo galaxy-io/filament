@@ -45,13 +45,17 @@ type Sink struct {
 // table is one resource's ensured destination.
 type table struct {
 	qualified string
+	objectID  int64 // the table's object_id, which tells two names for one table apart
 	fields    []rowmodel.Field
 	names     []string // unquoted column names, schema order, for INSERT BULK
 	// liveNames spells each column as the destination table does, which the
 	// direct load names. A case-insensitive catalog may differ from names.
 	liveNames []string
-	input     *arrow.Schema
-	resumable bool
+	// stageNames names the temp table's columns for the staged load, by
+	// position, then its bookkeeping columns.
+	stageNames []string
+	input      *arrow.Schema
+	resumable  bool
 
 	// The keyed fold: key positions and how each compares, the temp table
 	// DDL, the statement that collapses repeated keys in it, and the

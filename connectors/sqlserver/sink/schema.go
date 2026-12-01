@@ -31,8 +31,16 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	if !validIdentifier(resource) {
 		return t.errorf("invalid table name %q", resource)
 	}
+	if strings.HasPrefix(resource, "#") {
+		// SQL Server reads a leading # as a temporary table, quoted or not.
+		return t.errorf("table name %q starts with #, which SQL Server reserves for temporary tables", resource)
+	}
 	if len(schema.Fields) == 0 {
 		return t.errorf("resource %q has no columns", resource)
+	}
+	if len(schema.PrimaryKey) > 0 && len(schema.Fields)+2 > maxColumns {
+		// The fold's temp table adds two bookkeeping columns to the table's.
+		return t.errorf("resource %q has %d columns, and a keyed write can stage at most %d", resource, len(schema.Fields), maxColumns-2)
 	}
 	keyTypes, err := keyColumnTypes(schema.Fields, schema.PrimaryKey)
 	if err != nil {
@@ -83,19 +91,23 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	if _, err := t.db.ExecContext(ctx, `IF OBJECT_ID(@p1, N'U') IS NULL EXEC(@p2)`, qualified, ddl); err != nil {
 		return t.errorf("create %s: %w", qualified, err)
 	}
-	if t.modeFor(resource) == filament.WriteReplace {
-		// Before any ADD COLUMN, so the table is empty when it changes.
-		if _, err := t.db.ExecContext(ctx, "TRUNCATE TABLE "+qualified); err != nil {
-			return t.errorf("truncate %s: %w", qualified, err)
+	// Names the catalog compares as equal, such as orders and Orders in a
+	// case-insensitive database, are one table. Two resources must not share it.
+	if err := t.db.QueryRowContext(ctx, `SELECT OBJECT_ID(@p1, N'U')`, qualified).Scan(&tbl.objectID); err != nil {
+		return t.errorf("look up %s: %w", qualified, err)
+	}
+	for other, ot := range t.tables {
+		if other != resource && ot.objectID == tbl.objectID {
+			return t.errorf("resources %q and %q both name the table %s", other, resource, qualified)
 		}
 	}
-	live, err := t.addColumns(ctx, tbl, add)
+	live, err := t.addColumns(ctx, tbl, add, t.modeFor(resource) == filament.WriteReplace)
 	if err != nil {
 		return t.errorf("%w", err)
 	}
 
 	if len(keyIdents) > 0 {
-		if err := tbl.prepareFold(schema, keyTypes, live, idents, keyIdents); err != nil {
+		if err := tbl.prepareFold(schema, keyTypes, live); err != nil {
 			return t.errorf("%w", err)
 		}
 	}
@@ -104,54 +116,118 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 }
 
 // addColumns adds the columns of tbl the live table lacks, as the add
-// declarations spell them, and records how the table names each column.
-func (t *Sink) addColumns(ctx context.Context, tbl *table, add []string) (map[string]liveColumn, error) {
-	live, err := t.resolveColumns(ctx, tbl.qualified, tbl.names)
+// declarations spell them, and records how the table names each column. With
+// truncate it first empties the table, for replace, so a new column lands on
+// an empty table. It checks the columns that exist before it changes anything,
+// then truncates and adds in one transaction, so a refused schema or a failed
+// ALTER leaves the table and its rows as they were.
+func (t *Sink) addColumns(ctx context.Context, tbl *table, add []string, truncate bool) (map[string]liveColumn, error) {
+	live, err := resolveColumns(ctx, t.db, tbl.qualified, tbl.names)
 	if err != nil {
 		return nil, fmt.Errorf("columns %s: %w", tbl.qualified, err)
 	}
-	added := false
-	for i, name := range tbl.names {
-		if _, ok := live[name]; ok {
-			continue
-		}
-		// A new column on a populated table has no value for existing rows.
-		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+tbl.qualified+" ADD "+add[i]); err != nil {
-			return nil, fmt.Errorf("add column %q on %s: %w", name, tbl.qualified, err)
-		}
-		added = true
+	if err := tbl.checkColumns(live); err != nil {
+		return nil, err
 	}
-	if added {
-		if live, err = t.resolveColumns(ctx, tbl.qualified, tbl.names); err != nil {
-			return nil, fmt.Errorf("columns %s: %w", tbl.qualified, err)
+	var missing []int
+	for i, name := range tbl.names {
+		if _, ok := live[name]; !ok {
+			missing = append(missing, i)
 		}
 	}
-	tbl.liveNames = make([]string, len(tbl.names))
-	for i, name := range tbl.names {
-		col, ok := live[name]
-		if !ok {
-			return nil, fmt.Errorf("%s: column %q missing after ensure", tbl.qualified, name)
+	if truncate || len(missing) > 0 {
+		tx, err := t.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("prepare %s: %w", tbl.qualified, err)
 		}
-		tbl.liveNames[i] = col.name
+		defer func() { _ = tx.Rollback() }()
+		if truncate {
+			if _, err := tx.ExecContext(ctx, "TRUNCATE TABLE "+tbl.qualified); err != nil {
+				return nil, fmt.Errorf("truncate %s: %w", tbl.qualified, err)
+			}
+		}
+		for _, i := range missing {
+			// A new column on a populated table has no value for existing rows.
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+tbl.qualified+" ADD "+add[i]); err != nil {
+				return nil, fmt.Errorf("add column %q on %s: %w", tbl.names[i], tbl.qualified, err)
+			}
+		}
+		// Read the added columns back before the commit, so nothing after
+		// it can fail with the rows already truncated.
+		if len(missing) > 0 {
+			if live, err = resolveColumns(ctx, tx, tbl.qualified, tbl.names); err != nil {
+				return nil, fmt.Errorf("columns %s: %w", tbl.qualified, err)
+			}
+		}
+		if err := tbl.nameColumns(live); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("prepare %s: %w", tbl.qualified, err)
+		}
+		return live, nil
+	}
+	if err := tbl.nameColumns(live); err != nil {
+		return nil, err
 	}
 	return live, nil
 }
 
+// nameColumns records how the table spells each of tbl's columns.
+func (tbl *table) nameColumns(live map[string]liveColumn) error {
+	tbl.liveNames = make([]string, len(tbl.names))
+	for i, name := range tbl.names {
+		col, ok := live[name]
+		if !ok {
+			return fmt.Errorf("%s: column %q missing after ensure", tbl.qualified, name)
+		}
+		tbl.liveNames[i] = col.name
+	}
+	return nil
+}
+
+// checkColumns refuses source columns the table cannot take: one the table
+// computes, and two that name the same column, as id and ID do in a
+// case-insensitive database.
+func (tbl *table) checkColumns(live map[string]liveColumn) error {
+	taken := make(map[string]string, len(live))
+	for _, name := range tbl.names {
+		col, ok := live[name]
+		if !ok {
+			continue
+		}
+		if col.generated {
+			// Leaving it out would drop the source's values without a word.
+			return fmt.Errorf("%s: column %q is computed, a rowversion or generated always in the table, so the source's values cannot be written to it", tbl.qualified, col.name)
+		}
+		if other, ok := taken[col.name]; ok {
+			return fmt.Errorf("%s: source columns %q and %q both name the table's column %q", tbl.qualified, other, name, col.name)
+		}
+		taken[col.name] = name
+	}
+	return nil
+}
+
 // prepareFold builds the keyed fold of tbl from the destination's live
-// column declarations.
-func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes map[string]string, live map[string]liveColumn, idents, keyIdents []string) error {
+// columns.
+func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes map[string]string, live map[string]liveColumn) error {
 	// The temp table repeats the destination's live column types and
 	// collations, not the ones this sink would create: the fold compares keys
 	// and copies values between the two, and a table created elsewhere may
 	// differ. Staging then applies the destination's own conversions, and the
 	// comparison its own collation.
-	stage := make([]string, len(schema.Fields))
+	n := len(schema.Fields)
+	target := make([]string, n)
+	decls := make([]string, n)
+	identity := make([]bool, n)
 	for i, f := range schema.Fields {
 		col, ok := live[f.Name]
 		if !ok {
 			return fmt.Errorf("%s: column %q missing after ensure", tbl.qualified, f.Name)
 		}
-		stage[i] = idents[i] + " " + col.decl + " NULL"
+		target[i] = quoteIdent(col.name)
+		decls[i] = col.decl
+		identity[i] = col.identity
 	}
 	// The Go-side check for repeated keys models the equality of the key
 	// types this sink creates. Any other key type or collation gets the
@@ -165,53 +241,84 @@ func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes map[string]string
 			tbl.hashKeys = false
 		}
 	}
-	tbl.stageDDL, tbl.dedupeSQL, tbl.foldSQL, tbl.foldDeleteSQL = foldStatements(tbl.qualified, idents, keyIdents, stage)
+	tbl.stageNames = make([]string, 0, n+2)
+	for i := range n {
+		tbl.stageNames = append(tbl.stageNames, stageColumn(i))
+	}
+	tbl.stageNames = append(tbl.stageNames, opColumn, ordColumn)
+	tbl.stageDDL, tbl.dedupeSQL, tbl.foldSQL, tbl.foldDeleteSQL = foldStatements(tbl.qualified, target, tbl.keyIdx, decls, identity)
 	return nil
 }
 
+// stageColumn names the temp table's column for the destination column at
+// position i. Named by position, the temp table's columns stay distinct under
+// tempdb's collation, which may ignore a case the destination's names differ
+// by, and clear of its bookkeeping columns.
+func stageColumn(i int) string { return "c" + strconv.Itoa(i) }
+
 // foldStatements builds the temp table DDL, the statement that collapses
 // repeated keys in it to their last row, and the fold of a staged batch into
-// the destination. The upsert fold is one MERGE that updates matching keys and
-// inserts the rest. The CDC merge fold first deletes the keys whose last
-// operation is a delete, then runs the same MERGE over the other rows.
+// the destination. target holds the destination's quoted column names, keyIdx
+// the key's positions in it, and decls each column's declaration. The upsert
+// fold is one MERGE that updates matching keys and inserts the rest. The CDC
+// merge fold first deletes the keys whose last operation is a delete, then
+// runs the same MERGE over the other rows.
 //
 // Measured against UPDATE then INSERT … WHERE NOT EXISTS, which reads the
 // destination twice, the MERGE upserts 1.6 to 1.75 times faster. Folding the
 // deletes into the MERGE as a third branch made CDC merge slower, and a
 // separate DELETE ahead of it is about 18% faster than the two statements.
-func foldStatements(qualified string, idents, keyIdents, stageCols []string) (stageDDL, dedupe, fold, foldDelete string) {
-	stageDDL = "CREATE TABLE " + stageTable + " (" + strings.Join(stageCols, ", ") +
-		", " + quoteIdent(opColumn) + " tinyint NOT NULL, " + quoteIdent(ordColumn) + " int NOT NULL)"
+//
+// identity marks the columns that are identity columns of an existing table.
+// The MERGE inserts their staged values with IDENTITY_INSERT on, the way the
+// bulk load keeps them, and never updates them, which SQL Server forbids.
+func foldStatements(qualified string, target []string, keyIdx []int, decls []string, identity []bool) (stageDDL, dedupe, fold, foldDelete string) {
+	stage := make([]string, len(target))
+	defs := make([]string, len(target))
+	for i := range target {
+		stage[i] = quoteIdent(stageColumn(i))
+		defs[i] = stage[i] + " " + decls[i] + " NULL"
+	}
+	op, ord := quoteIdent(opColumn), quoteIdent(ordColumn)
+	stageDDL = "CREATE TABLE " + stageTable + " (" + strings.Join(defs, ", ") + ", " + op + " tinyint NOT NULL, " + ord + " int NOT NULL)"
 
-	keySet := map[string]bool{}
-	on := make([]string, len(keyIdents))
-	sKeys := make([]string, len(keyIdents))
-	for i, k := range keyIdents {
-		keySet[k] = true
-		on[i] = "t." + k + " = s." + k
-		sKeys[i] = "s." + k
+	isKey := make([]bool, len(target))
+	on := make([]string, len(keyIdx))
+	sKeys := make([]string, len(keyIdx))
+	for n, i := range keyIdx {
+		isKey[i] = true
+		on[n] = "t." + target[i] + " = s." + stage[i]
+		sKeys[n] = "s." + stage[i]
 	}
 	join := strings.Join(on, " AND ")
 	var set []string
-	sCols := make([]string, len(idents))
-	for i, c := range idents {
-		sCols[i] = "s." + c
-		if !keySet[c] {
-			set = append(set, "t."+c+" = s."+c)
+	sCols := make([]string, len(target))
+	identityInsert := false
+	for i := range target {
+		sCols[i] = "s." + stage[i]
+		identityInsert = identityInsert || identity[i]
+		if !isKey[i] && !identity[i] {
+			set = append(set, "t."+target[i]+" = s."+stage[i])
 		}
 	}
-	op, del := quoteIdent(opColumn), strconv.Itoa(int(rowmodel.OpDelete))
+	del := strconv.Itoa(int(rowmodel.OpDelete))
 	notDeleted := "s." + op + " <> " + del
 
 	dedupe = "WITH d AS (SELECT ROW_NUMBER() OVER (PARTITION BY " + strings.Join(sKeys, ", ") +
-		" ORDER BY s." + quoteIdent(ordColumn) + " DESC) AS rn FROM " + stageTable + " AS s) DELETE FROM d WHERE rn > 1"
+		" ORDER BY s." + ord + " DESC) AS rn FROM " + stageTable + " AS s) DELETE FROM d WHERE rn > 1"
 	var b strings.Builder
+	if identityInsert {
+		b.WriteString("SET IDENTITY_INSERT " + qualified + " ON;\n")
+	}
 	b.WriteString("MERGE " + qualified + " AS t USING " + stageTable + " AS s ON " + join + "\n")
 	if len(set) > 0 {
 		b.WriteString("WHEN MATCHED AND " + notDeleted + " THEN UPDATE SET " + strings.Join(set, ", ") + "\n")
 	}
-	b.WriteString("WHEN NOT MATCHED BY TARGET AND " + notDeleted + " THEN INSERT (" + strings.Join(idents, ", ") +
+	b.WriteString("WHEN NOT MATCHED BY TARGET AND " + notDeleted + " THEN INSERT (" + strings.Join(target, ", ") +
 		") VALUES (" + strings.Join(sCols, ", ") + ");\n")
+	if identityInsert {
+		b.WriteString("SET IDENTITY_INSERT " + qualified + " OFF;\n")
+	}
 	b.WriteString("DROP TABLE " + stageTable + ";")
 	upsert := b.String()
 	deletes := "DELETE t FROM " + qualified + " AS t INNER JOIN " + stageTable + " AS s ON " + join +
@@ -220,64 +327,80 @@ func foldStatements(qualified string, idents, keyIdents, stageCols []string) (st
 	return stageDDL, dedupe, abort + upsert, abort + deletes + upsert
 }
 
-// liveColumn is a destination column as the table spells it and its
-// declaration, type and collation, as a temp table can spell it.
+// querier reads the catalog, through the pool or a transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// liveColumn is a destination column as the table spells it, its
+// declaration, type and collation, as a temp table can spell it, and whether
+// it is an identity column.
 type liveColumn struct {
 	name, decl string
+	identity   bool
+	// generated marks a column that takes no written value: computed,
+	// rowversion, or generated always, such as a temporal table's period.
+	generated bool
 }
 
 // resolveColumns finds each of names among the destination's live columns,
 // keyed by the name asked for. An exact match wins. Otherwise the server
 // compares by the catalog's own rules, so in a case-insensitive database
 // "id" finds a live column [ID]. A name with no live column is absent.
-func (t *Sink) resolveColumns(ctx context.Context, qualified string, names []string) (map[string]liveColumn, error) {
-	live, err := t.liveColumns(ctx, qualified)
+func resolveColumns(ctx context.Context, q querier, qualified string, names []string) (map[string]liveColumn, error) {
+	live, err := liveColumns(ctx, q, qualified)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]liveColumn, len(names))
 	for _, name := range names {
-		if decl, ok := live[name]; ok {
-			out[name] = liveColumn{name: name, decl: decl}
+		if col, ok := live[name]; ok {
+			out[name] = col
 			continue
 		}
 		var match string
-		err := t.db.QueryRowContext(ctx, `SELECT TOP (1) name FROM sys.columns WHERE object_id = OBJECT_ID(@p1) AND name = @p2`, qualified, name).Scan(&match)
+		err := q.QueryRowContext(ctx, `SELECT TOP (1) name FROM sys.columns WHERE object_id = OBJECT_ID(@p1) AND name = @p2`, qualified, name).Scan(&match)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return nil, err
 		default:
-			out[name] = liveColumn{name: match, decl: live[match]}
+			out[name] = live[match]
 		}
 	}
 	return out, nil
 }
 
-// liveColumns returns the declaration of each destination column, its type
-// and collation, as a temp table can spell it.
-func (t *Sink) liveColumns(ctx context.Context, qualified string) (map[string]string, error) {
-	const q = `SELECT c.name, CASE WHEN ty.is_user_defined = 1 THEN TYPE_NAME(c.system_type_id) ELSE ty.name END,
-	c.max_length, c.precision, c.scale, c.collation_name
+// liveColumns returns each destination column by its name.
+func liveColumns(ctx context.Context, q querier, qualified string) (map[string]liveColumn, error) {
+	const query = `SELECT c.name, CASE WHEN ty.is_user_defined = 1 THEN TYPE_NAME(c.system_type_id) ELSE ty.name END,
+	c.max_length, c.precision, c.scale, c.collation_name, c.is_identity,
+	CAST(CASE WHEN c.is_computed = 1 OR c.generated_always_type <> 0 THEN 1 ELSE 0 END AS bit)
 FROM sys.columns AS c JOIN sys.types AS ty ON ty.user_type_id = c.user_type_id
 WHERE c.object_id = OBJECT_ID(@p1)`
-	rows, err := t.db.QueryContext(ctx, q, qualified)
+	rows, err := q.QueryContext(ctx, query, qualified)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]string{}
+	out := map[string]liveColumn{}
 	for rows.Next() {
 		var (
 			name, typ        string
 			maxLen           int
 			precision, scale int
 			collation        sql.NullString
+			identity         bool
+			computed         bool // computed, or generated always like a period column
 		)
-		if err := rows.Scan(&name, &typ, &maxLen, &precision, &scale, &collation); err != nil {
+		if err := rows.Scan(&name, &typ, &maxLen, &precision, &scale, &collation, &identity, &computed); err != nil {
 			return nil, err
 		}
-		out[name] = declaration(typ, maxLen, precision, scale, collation.String)
+		out[name] = liveColumn{
+			name: name, decl: declaration(typ, maxLen, precision, scale, collation.String), identity: identity,
+			generated: computed || strings.EqualFold(typ, "timestamp"), // rowversion's system type name
+		}
 	}
 	return out, rows.Err()
 }

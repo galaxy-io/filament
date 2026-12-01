@@ -4,6 +4,8 @@ package sqlserver_test
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -102,7 +104,26 @@ func TestSQLServerSink(t *testing.T) {
 			}
 			out[k] = v
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return out
+	}
+
+	// ensure prepares resource on the database dsn names and returns
+	// EnsureSchema's error.
+	ensure := func(t *testing.T, dsn, resource string, schema rowmodel.Schema, ingestion filament.IngestionType) error {
+		t.Helper()
+		s := sink.New()
+		run := filament.RunSpec{
+			Run: "sink-test", Sink: filament.Ref{Connector: "sqlserver", Config: map[string]any{"connection_method": "url", "dsn": dsn, "schema": "landing"}},
+			WritePolicies: map[string]filament.WritePolicy{resource: filament.WritePolicyForIngestion(ingestion)},
+		}
+		if err := s.Open(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close(ctx) }()
+		return s.EnsureSchema(ctx, resource, schema)
 	}
 
 	t.Run("every type round trips", func(t *testing.T) {
@@ -128,7 +149,7 @@ func TestSQLServerSink(t *testing.T) {
 		r, err := ms.DB.QueryContext(ctx, `SELECT CONCAT_WS('|', id, ISNULL(CAST(flag AS varchar), 'null'), ISNULL(CAST(small AS varchar), 'null'),
 			ISNULL(CAST(num AS varchar), 'null'), ISNULL(CAST(ratio AS varchar), 'null'), ISNULL(CAST(score AS varchar), 'null'),
 			ISNULL(CAST(amount AS varchar), 'null'), ISNULL(big, 'null'), ISNULL(name, 'null'), ISNULL(CONVERT(varchar, blob, 2), 'null'),
-			ISNULL(CONVERT(varchar, day, 23), 'null'), ISNULL(CONVERT(varchar, tod, 114), 'null'), ISNULL(CONVERT(varchar, at, 126), 'null'),
+			ISNULL(CONVERT(varchar, day, 23), 'null'), ISNULL(CAST(tod AS varchar(16)), 'null'), ISNULL(CONVERT(varchar, at, 126), 'null'),
 			ISNULL(CONVERT(varchar, at_tz, 127), 'null'), ISNULL(LOWER(CAST(uid AS varchar(36))), 'null'), ISNULL(meta, 'null'))
 			FROM landing.types ORDER BY id`)
 		if err != nil {
@@ -141,6 +162,9 @@ func TestSQLServerSink(t *testing.T) {
 				t.Fatal(err)
 			}
 			got = append(got, line)
+		}
+		if err := r.Err(); err != nil {
+			t.Fatal(err)
 		}
 		want := []string{
 			"1|1|-7|42|1.5|2.25|1234.5678|123456789012345678901234567890.123456789|héllo\t\"wörld\"|00FF10|2026-08-01|01:02:03.000001|2026-08-01T12:34:56.123456|2026-08-01T12:34:56.123456Z|00112233-4455-6677-8899-aabbccddeeff|{\"tier\":\"gold\"}",
@@ -366,6 +390,237 @@ func TestSQLServerSink(t *testing.T) {
 		}
 		if want := "1|b|null;2|c|20"; cols != 3 || got != want {
 			t.Fatalf("cased table has %d columns and rows %q, want 3 and %q", cols, got, want)
+		}
+	})
+
+	t.Run("an existing table with an identity key keeps the source's keys", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.ident (id bigint IDENTITY(1,1) NOT NULL PRIMARY KEY, v bigint NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		// Append bulk loads the key as given. Upsert and merge insert new keys
+		// through the fold.
+		s, policy := open(t, filament.IngestionFullAppend, "ident", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("ident", schema, [][]any{{int64(5), int64(50)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		s, policy = open(t, filament.IngestionFullUpsert, "ident", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("ident", schema, [][]any{{int64(5), int64(51)}, {int64(9), int64(90)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		s, policy = open(t, filament.IngestionCDCMerge, "ident", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("ident", schema, [][]any{{int64(9), nil}, {int64(12), int64(120)}},
+			[]rowmodel.Operation{rowmodel.OpDelete, rowmodel.OpInsert})); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := ms.DB.QueryRowContext(ctx, `SELECT STRING_AGG(CONCAT(id, '|', v), ';') WITHIN GROUP (ORDER BY id) FROM landing.ident`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if want := "5|51;12|120"; got != want {
+			t.Fatalf("identity rows = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("an existing computed column cannot take the source's values", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.computed (id bigint NOT NULL PRIMARY KEY, qty int NULL, total AS (qty * 2))`); err != nil {
+			t.Fatal(err)
+		}
+		withKey := func(fields ...rowmodel.Field) rowmodel.Schema {
+			return rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: append([]rowmodel.Field{{Name: "id", Logical: rowmodel.LogicalInt64}}, fields...)}
+		}
+		qty := rowmodel.Field{Name: "qty", Logical: rowmodel.LogicalInt32, Nullable: true}
+		total := rowmodel.Field{Name: "total", Logical: rowmodel.LogicalInt32, Nullable: true}
+		note := rowmodel.Field{Name: "note", Logical: rowmodel.LogicalString, Nullable: true}
+		if err := ensure(t, ms.DSN, "computed", withKey(qty, note, total), filament.IngestionFullUpsert); err == nil || !strings.Contains(err.Error(), "computed") {
+			t.Fatalf("computed column error = %v", err)
+		}
+		// The refused schema added nothing, not even its missing column.
+		var cols int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('landing.computed')`).Scan(&cols); err != nil {
+			t.Fatal(err)
+		}
+		if cols != 3 {
+			t.Fatalf("refused schema left %d columns, want 3", cols)
+		}
+		if err := ensure(t, ms.DSN, "computed", withKey(qty), filament.IngestionFullUpsert); err != nil {
+			t.Fatalf("a schema without the computed column: %v", err)
+		}
+	})
+
+	t.Run("two source columns naming one table column are refused", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.dup (ID bigint NOT NULL PRIMARY KEY, v int NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		// The test database ignores case, so v and V are both the column v.
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: "v", Logical: rowmodel.LogicalInt32, Nullable: true},
+			{Name: "V", Logical: rowmodel.LogicalInt32, Nullable: true},
+		}}
+		if err := ensure(t, ms.DSN, "dup", schema, filament.IngestionFullUpsert); err == nil || !strings.Contains(err.Error(), "both name") {
+			t.Fatalf("ambiguous columns error = %v", err)
+		}
+	})
+
+	t.Run("a case-sensitive database stages columns that differ only in case", func(t *testing.T) {
+		// tempdb keeps the server's case-insensitive collation, where [Code]
+		// and [code] would be one temp table column.
+		if _, err := ms.DB.ExecContext(ctx, `CREATE DATABASE filament_cs COLLATE Latin1_General_100_CS_AS`); err != nil {
+			t.Fatal(err)
+		}
+		dsn := testcontainers.MSSQLDSN(ms.Host, ms.Port, "filament_cs", nil)
+		cs, err := sql.Open("sqlserver", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cs.Close() }()
+		if _, err := cs.ExecContext(ctx, `EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.cased (id bigint NOT NULL PRIMARY KEY, Code int NULL, code int NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: "Code", Logical: rowmodel.LogicalInt32, Nullable: true},
+			{Name: "code", Logical: rowmodel.LogicalInt32, Nullable: true},
+		}}
+		policy := filament.WritePolicyForIngestion(filament.IngestionFullUpsert)
+		policy.Keys = schema.PrimaryKey
+		s := sink.New()
+		run := filament.RunSpec{
+			Run: "sink-test", Sink: filament.Ref{Connector: "sqlserver", Config: map[string]any{"connection_method": "url", "dsn": dsn, "schema": "landing"}},
+			WritePolicies: map[string]filament.WritePolicy{"cased": policy},
+		}
+		if err := s.Open(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close(ctx) }()
+		if err := s.EnsureSchema(ctx, "cased", schema); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(t, s, policy, testutil.BuildBatch("cased", schema, [][]any{{int64(1), int32(10), int32(20)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := cs.QueryRowContext(ctx, `SELECT CONCAT(id, '|', Code, '|', code) FROM landing.cased`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != "1|10|20" {
+			t.Fatalf("case-sensitive row = %q, want 1|10|20", got)
+		}
+	})
+
+	t.Run("bulk loads enforce the table's check constraints", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.checked (id bigint NOT NULL PRIMARY KEY, v int NULL CONSTRAINT v_positive CHECK (v > 0))`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "v", Logical: rowmodel.LogicalInt32, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionFullAppend, "checked", schema)
+		err := apply(t, s, policy, testutil.BuildBatch("checked", schema, [][]any{{int64(1), int32(5)}, {int64(2), int32(-1)}}, nil))
+		if err == nil || !strings.Contains(err.Error(), "v_positive") {
+			t.Fatalf("check constraint error = %v", err)
+		}
+		var n, untrusted int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM landing.checked), CAST(is_not_trusted AS int) FROM sys.check_constraints WHERE name = 'v_positive'`).Scan(&n, &untrusted); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 || untrusted != 0 {
+			t.Fatalf("after a violating load: %d rows, constraint untrusted %d; want 0 and 0", n, untrusted)
+		}
+	})
+
+	t.Run("a refused replace schema keeps the table's rows", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.kept (id bigint NOT NULL PRIMARY KEY, qty int NULL, total AS (qty * 2));
+			INSERT INTO landing.kept (id, qty) VALUES (1, 3)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: "qty", Logical: rowmodel.LogicalInt32, Nullable: true},
+			{Name: "total", Logical: rowmodel.LogicalInt32, Nullable: true},
+		}}
+		if err := ensure(t, ms.DSN, "kept", schema, filament.IngestionFullReplace); err == nil || !strings.Contains(err.Error(), "computed") {
+			t.Fatalf("computed column error = %v", err)
+		}
+		var n int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM landing.kept`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("refused replace left %d rows, want the 1 it had", n)
+		}
+	})
+
+	t.Run("a temporal table's period columns are refused and the rest load", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.temporal (id bigint NOT NULL PRIMARY KEY, v int NULL,
+				ValidFrom datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL,
+				ValidTo datetime2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL,
+				PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo))
+			WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = landing.temporal_history))`); err != nil {
+			t.Fatal(err)
+		}
+		id := rowmodel.Field{Name: "id", Logical: rowmodel.LogicalInt64}
+		v := rowmodel.Field{Name: "v", Logical: rowmodel.LogicalInt32, Nullable: true}
+		from := rowmodel.Field{Name: "ValidFrom", Logical: rowmodel.LogicalTimestamp, Nullable: true}
+		if err := ensure(t, ms.DSN, "temporal", rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{id, v, from}}, filament.IngestionFullUpsert); err == nil ||
+			!strings.Contains(err.Error(), "generated always") {
+			t.Fatalf("period column error = %v", err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{id, v}}
+		s, policy := open(t, filament.IngestionFullUpsert, "temporal", schema)
+		if err := apply(t, s, policy, testutil.BuildBatch("temporal", schema, [][]any{{int64(1), int32(10)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(t, s, policy, testutil.BuildBatch("temporal", schema, [][]any{{int64(1), int32(11)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var cur, hist int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT (SELECT v FROM landing.temporal WHERE id = 1), (SELECT COUNT(*) FROM landing.temporal_history)`).Scan(&cur, &hist); err != nil {
+			t.Fatal(err)
+		}
+		if cur != 11 || hist != 1 {
+			t.Fatalf("temporal table v = %d with %d history rows, want 11 and 1", cur, hist)
+		}
+	})
+
+	t.Run("resources the sink cannot give a table of their own are refused", func(t *testing.T) {
+		kvSchema := sinkKVSchema
+		if err := ensure(t, ms.DSN, "#orders", kvSchema, filament.IngestionFullAppend); err == nil || !strings.Contains(err.Error(), "temporary") {
+			t.Fatalf("# table name error = %v", err)
+		}
+		// A keyed write stages every column plus two of its own.
+		wide := rowmodel.Schema{PrimaryKey: []string{"c0"}}
+		for i := range 1023 {
+			wide.Fields = append(wide.Fields, rowmodel.Field{Name: fmt.Sprintf("c%d", i), Logical: rowmodel.LogicalInt32, Nullable: i > 0})
+		}
+		if err := ensure(t, ms.DSN, "wide", wide, filament.IngestionFullUpsert); err == nil || !strings.Contains(err.Error(), "at most 1022") {
+			t.Fatalf("wide keyed schema error = %v", err)
+		}
+		// The test database ignores case, so orders and Orders are one table.
+		s := sink.New()
+		run := filament.RunSpec{Run: "sink-test", Sink: filament.Ref{Connector: "sqlserver", Config: map[string]any{"connection_method": "url", "dsn": ms.DSN, "schema": "landing"}}}
+		if err := s.Open(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close(ctx) }()
+		if err := s.EnsureSchema(ctx, "orders", kvSchema); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.EnsureSchema(ctx, "orders", kvSchema); err != nil {
+			t.Fatalf("ensuring one resource twice: %v", err)
+		}
+		if err := s.EnsureSchema(ctx, "Orders", kvSchema); err == nil || !strings.Contains(err.Error(), "both name") {
+			t.Fatalf("shared table error = %v", err)
 		}
 	})
 

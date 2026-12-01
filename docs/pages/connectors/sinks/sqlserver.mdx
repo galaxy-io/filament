@@ -22,11 +22,12 @@ sign-in included. The pipeline adds two fields.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `schema` | Pipeline | `dbo` | Destination schema, created when missing |
+| `schema` | Pipeline | `dbo` | Destination schema, created when missing. Empty takes the normalized name of the pipeline's source connection, or `dbo` when the pipeline has none or several |
 | `table_lock` | Pipeline | `false` | Bulk load append and replace batches `WITH (TABLOCK)` |
 
 The database must already exist. The login needs `CREATE TABLE`, `ALTER` on the
-schema and `INSERT`, `UPDATE` and `DELETE` on its tables. It needs `CREATE SCHEMA`
+schema and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on its tables. Upsert and
+merge read the table to fold each batch into it. It needs `CREATE SCHEMA`
 too when the schema is missing.
 
 ## Loading
@@ -37,8 +38,9 @@ the TDS bulk load protocol that `bcp` and `SqlBulkCopy` use. A batch is one
 bulk load statement, so it lands whole or not at all.
 
 `table_lock` takes a bulk update lock for each load. Under the simple or
-bulk-logged recovery model this makes loads into an empty table minimally
-logged. It also blocks readers and other writers of the table for the length of
+bulk-logged recovery model this can make a load minimally logged when the
+table is eligible, such as an empty heap or empty clustered index that is not
+replicated. It also blocks readers and other writers of the table for the length of
 each load.
 
 The sink prefers batches of 16,384 rows or 32 MiB.
@@ -85,11 +87,12 @@ Different tables fold in parallel.
 | `timestamptz` | `datetimeoffset(6)` in UTC |
 | `uuid` | `uniqueidentifier` |
 
-When the source is SQL Server, a bounded `varchar(n)` or `nvarchar(n)` column
-lands as `nvarchar(n)`, `char(n)` and `nchar(n)` as `nchar(n)`, and
+When the source is SQL Server, a bounded `varchar(n)`, `nvarchar(n)` or
+`char(n)` column lands as `nvarchar(n)`, `nchar(n)` stays `nchar(n)`, and
 `varbinary(n)` and `binary(n)` keep their type. Text lands as Unicode because
 the source declaration carries no collation. Every value of the source column
-fits. Bounded columns load and fold faster than `max` ones, about twice as
+fits, and `char` values keep their padding. A fixed-width `nchar(n)` for a
+`char(n)` column would double its share of the row's 8,060 fixed bytes. Bounded columns load and fold faster than `max` ones, about twice as
 fast in the benchmark.
 
 An index key cannot hold a `max` type, and SQL Server caps a clustered key at
@@ -103,8 +106,9 @@ ignores case, which would merge the keys `A` and `a` into one row.
 <Warning>
   SQL Server ignores trailing spaces when it compares strings, under every
   collation, and trailing zero bytes when it compares binary values. Two source
-  keys that differ only in those collide in the destination, and the last one
-  in a batch wins. UUID keys compare by value, so letter case never separates
+  keys that differ only in those collide in the destination. Upsert and merge
+  keep the last of them in a batch. Append and replace fail the batch on the
+  duplicate key. UUID keys compare by value, so letter case never separates
   them.
 </Warning>
 
@@ -112,7 +116,17 @@ ignores case, which would merge the keys `A` and `a` into one row.
 
 A table the sink did not create keeps its own column types and collations.
 Source columns match its columns by the database's rules for names, so in a
-case-insensitive database `id` matches an existing `ID`. Upsert and merge stage each batch in a temporary table with those same types,
+case-insensitive database `id` matches an existing `ID`. An identity column
+keeps the source's values, inserted with `IDENTITY_INSERT`, and is never
+updated, so the sink needs `ALTER` permission on such a table. A computed or
+`rowversion` column, or a column generated always such as a temporal table's
+period column, cannot take a source column's values. The sink refuses to start
+when the source has a column of that name, before it changes the table. A
+temporal table whose period columns the source leaves out loads normally with
+append, upsert and merge. Replace cannot empty it, because SQL Server refuses
+`TRUNCATE TABLE` on a table with system versioning on. Bulk loads check the
+table's `CHECK` and foreign key constraints, so a violating row fails its
+batch. Upsert and merge stage each batch in a temporary table with those same types,
 so keys compare under the table's collation and values convert the way the
 table converts them. A key that compares differently from the sink's own key
 types, such as a case-insensitive string, makes every batch collapse its
@@ -127,10 +141,15 @@ land as null. So do floating point `NaN` and infinities.
 
 ## Failure behavior
 
-On a failed run, `Abort` truncates replace tables. Append tables keep rows
-already written, so retrying a non-checkpointed append as a new run can produce
-duplicates. Upsert and merge tables are preserved because retries converge
-through the primary key.
+On a failed run, `Abort` truncates replace tables. Upsert and merge tables are
+preserved because retries converge through the primary key.
+
+Append delivers at least once. Each batch loads in its own transaction, which
+commits only when the server counts every row. A batch that commits just
+before a failure, or whose commit the client never hears back about, has no
+checkpoint yet. A resumed run reads it again and appends it a second time, so
+an append table without a primary key can hold duplicate rows. With a primary
+key, the repeated batch fails on the duplicate keys instead.
 
 The sink returns the Arrow batch checksum and, as `EncodedCRC`, a CRC-32C of the
 encoded bulk load rows as they are handed to the connection. It does not read

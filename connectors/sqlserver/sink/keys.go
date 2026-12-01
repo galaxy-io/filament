@@ -94,6 +94,13 @@ func hashKey(h *maphash.Hash, kind keyKind, col arrow.Array, r int) {
 	}
 	switch kind {
 	case keyText:
+		if c, ok := col.(*array.Decimal128); ok {
+			// The column's text is the coefficient at the column's one scale,
+			// so equal coefficients are equal text. Formatting could panic on
+			// a scale outside -38 through 38.
+			decimalKey(word, c, r)
+			return
+		}
 		s := textValue(col, r)
 		s = strings.TrimRight(s, " ")
 		if utf8.ValidString(s) {
@@ -129,6 +136,8 @@ func hashKey(h *maphash.Hash, kind keyKind, col arrow.Array, r int) {
 		word(uint64(c.Value(r))) //nolint:gosec // bit pattern for hashing
 	case *array.Int16:
 		word(uint64(c.Value(r))) //nolint:gosec // bit pattern for hashing
+	case *array.Decimal128:
+		decimalKey(word, c, r)
 	case *array.Float64:
 		word(floatKey(c.Value(r)))
 	case *array.Float32:
@@ -155,6 +164,14 @@ func hashKey(h *maphash.Hash, kind keyKind, col arrow.Array, r int) {
 	default:
 		_, _ = h.WriteString(col.ValueStr(r))
 	}
+}
+
+// decimalKey hashes row r's coefficient, which at the column's fixed scale is
+// its value.
+func decimalKey(word func(uint64), c *array.Decimal128, r int) {
+	v := c.Value(r)
+	word(uint64(v.HighBits())) //nolint:gosec // bit pattern for hashing
+	word(v.LowBits())
 }
 
 // floatKey is v's bit pattern, with -0 and 0 one key.

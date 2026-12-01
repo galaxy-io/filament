@@ -20,8 +20,8 @@ func (t *Sink) Spec() filament.SinkSpec {
 		Version:      "1",
 		IsPreview:    true,
 		Config: filament.ConfigSchema{Fields: append(t.profile.Fields(), []filament.ConfigField{
-			{Name: "schema", Type: filament.FieldString, Default: defaultSchema, Scope: filament.ScopePipeline, Help: "Destination schema, created when missing. Empty defaults to the normalized source connection name."},
-			{Name: "table_lock", Type: filament.FieldBool, Scope: filament.ScopePipeline, Help: "Bulk load with a table lock. Faster and minimally logged under the simple or bulk-logged recovery model, but blocks readers and other writers of the table during each load."},
+			{Name: "schema", Type: filament.FieldString, Default: defaultSchema, Scope: filament.ScopePipeline, Help: "Destination schema, created when missing. Empty takes the normalized name of the pipeline's source connection, or dbo when the pipeline has none or several."},
+			{Name: "table_lock", Type: filament.FieldBool, Scope: filament.ScopePipeline, Help: "Bulk load append and replace batches with a table lock. Upsert and merge do not use it. Faster, and can make the load minimally logged on an eligible table under the simple or bulk-logged recovery model, but blocks readers and other writers of the table during each load."},
 		}...)},
 		SchemaField: "schema",
 		Capabilities: filament.SinkCapabilities{
