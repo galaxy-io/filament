@@ -22,6 +22,8 @@ func TestJobFinishedRequiresTerminalCondition(t *testing.T) {
 		{name: "active", job: batchv1.Job{Status: batchv1.JobStatus{Active: 1}}, want: false},
 		{name: "complete", job: batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}}}, want: true},
 		{name: "failed", job: batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}}}, want: true},
+		{name: "failed with a terminating pod", job: batchv1.Job{Status: batchv1.JobStatus{Terminating: new(int32(1)), Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}}}, want: false},
+		{name: "failed with an active pod", job: batchv1.Job{Status: batchv1.JobStatus{Active: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now()}}}}, want: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := jobFinished(&tt.job); got != tt.want {
