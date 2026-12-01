@@ -173,7 +173,7 @@ arguments.
 | `concat` | part... (string column or literal) | `string` | Joins parts in order. A null in any column part gives null. Needs at least one column |
 | `regex_match` | value (string column), pattern (literal) | `bool` | True where the pattern matches anywhere in the value |
 | `regex_extract` | value (string column), pattern (literal), group (optional literal) | `string` | The first match, or the given capture group of it. No match gives null. The group must exist in the pattern |
-| `regex_replace` | value (string column), pattern (literal), with (literal) | `string` | Replaces every match. `$1` in `with` refers to the first group |
+| `regex_replace` | value (string column), pattern (literal), with (literal) | `string` | Replaces every match. `$1` in `with` refers to the first group. Write `${1}` when a letter, digit or `_` follows it. Every group `with` refers to must exist in the pattern |
 
 Patterns use Go regular expression syntax, which is RE2. An invalid pattern is
 reported when the definition is compiled.
