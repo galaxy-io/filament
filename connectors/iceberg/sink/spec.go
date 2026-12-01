@@ -32,7 +32,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		Capabilities: filament.SinkCapabilities{
 			Schematized:            true,
 			PreferredBatchRows:     100_000,
-			PreferredBatchBytes:    defaultStageBufLimitBytes,
+			PreferredBatchBytes:    preferredBatchBytes,
 			PreferredEpochBoundary: new(commitBoundary(defaultCommitInterval, defaultStageBufLimitBytes)),
 			WritePolicies: commitDurableCapabilities(
 				filament.IngestionFullReplace,

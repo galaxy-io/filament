@@ -23,13 +23,19 @@ import (
 
 const (
 	defaultStageBufLimitBytes = 256 << 20 // 256 MiB
-	defaultCommitInterval     = time.Minute
-	defaultNamespace          = "default"
-	writeMergeModeKey         = "write.merge.mode"
-	defaultCommitConcurrency  = 8
-	maxCommitConcurrency      = 64
-	commitRetries             = 4
-	commitRetryWait           = 100 * time.Millisecond
+	// preferredBatchBytes sizes each Apply. A data file's writer queues about
+	// 16 MiB ahead of it (streamQueueBytes), so batches that fit let Apply
+	// return while the writer encodes, and the tables of a run encode in
+	// parallel. Batches as large as the stage buffer made each Apply wait for
+	// most of its batch to encode, one table at a time.
+	preferredBatchBytes      = 16 << 20
+	defaultCommitInterval    = time.Minute
+	defaultNamespace         = "default"
+	writeMergeModeKey        = "write.merge.mode"
+	defaultCommitConcurrency = 8
+	maxCommitConcurrency     = 64
+	commitRetries            = 4
+	commitRetryWait          = 100 * time.Millisecond
 )
 
 type writeMode string
