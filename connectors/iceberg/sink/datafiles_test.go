@@ -10,7 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/arrow-go/v18/parquet/file"
+
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/arrowbatch"
 )
 
 // rotateEveryBatch makes each append batch its own data file.
@@ -174,5 +179,100 @@ func TestAbortSurvivesAFailedDataFileDelete(t *testing.T) {
 	}
 	if err := run.sink.Close(context.Background()); err != nil {
 		t.Fatalf("Close after that Abort = %v, want clean", err)
+	}
+}
+
+// TestStreamedFilesRotateWhenRowsWiden starts a stream on narrow rows, then
+// sends rows far wider than its row group cap assumed. The stream starts a new
+// file for them, so no row group outgrows the size it was cut for.
+func TestStreamedFilesRotateWhenRowsWiden(t *testing.T) {
+	previous := rowGroupBytes
+	rowGroupBytes = 64 << 10
+	t.Cleanup(func() { rowGroupBytes = previous })
+	env := newTestEnv(t)
+	narrow := idBatch(t, 0, 2000)
+	defer narrow.Release()
+	wide := wideBatch(t, 2000, 200, 4<<10)
+	defer wide.Release()
+	env.run(t, eventsPolicy(filament.IngestionFullAppend), func(apply func(*arrowbatch.Batch)) {
+		apply(narrow)
+		apply(wide)
+	})
+
+	files := parquetFiles(t, env)
+	if len(files) != 2 {
+		t.Fatalf("data files = %d, want 2", len(files))
+	}
+	// Each file holds one batch's rows, so its row count says which cap applies.
+	limits := map[int64]int64{
+		int64(narrow.NumRows()): rowGroupBytes / bytesPerRow(narrow.Rows()),
+		int64(wide.NumRows()):   rowGroupBytes / bytesPerRow(wide.Rows()),
+	}
+	for _, path := range files {
+		rdr, err := file.OpenParquetFile(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limit, ok := limits[rdr.NumRows()]
+		if !ok {
+			t.Fatalf("%s holds %d rows, want one batch's", filepath.Base(path), rdr.NumRows())
+		}
+		for i := range rdr.NumRowGroups() {
+			if rows := rdr.RowGroup(i).NumRows(); rows > limit {
+				t.Errorf("%s row group %d has %d rows, over %d", filepath.Base(path), i, rows, limit)
+			}
+		}
+		rdr.Close()
+	}
+	if got := tableRows(t, env, "events"); got != 2200 {
+		t.Fatalf("rows = %d, want 2200", got)
+	}
+}
+
+// wideBatch builds events rows with ids start..start+count-1 and notes of
+// noteBytes each.
+func wideBatch(t *testing.T, start, count, noteBytes int) *arrowbatch.Batch {
+	t.Helper()
+	builder := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(testSchema))
+	defer builder.Release()
+	note := strings.Repeat("w", noteBytes)
+	for id := start; id < start+count; id++ {
+		builder.Field(0).(*array.Int64Builder).Append(int64(id))
+		builder.Field(1).(*array.StringBuilder).Append(note)
+	}
+	batch := arrowbatch.NewBatch(builder.NewRecordBatch(), arrowbatch.NewOperations(nil))
+	batch.Resource = "events"
+	return batch
+}
+
+// TestStreamedFilesCutRowGroupsBySize appends one batch under a tiny row group
+// size and checks the data file holds many row groups, none over the rows that
+// size allows, so a wide table's writer never buffers a large row group.
+func TestStreamedFilesCutRowGroupsBySize(t *testing.T) {
+	previous := rowGroupBytes
+	rowGroupBytes = 1 << 10
+	t.Cleanup(func() { rowGroupBytes = previous })
+	env := newTestEnv(t)
+	batch := idBatch(t, 0, 2000)
+	defer batch.Release()
+	limit := rowGroupBytes / bytesPerRow(batch.Rows())
+	env.run(t, eventsPolicy(filament.IngestionFullAppend), func(apply func(*arrowbatch.Batch)) { apply(batch) })
+
+	files := parquetFiles(t, env)
+	if len(files) != 1 {
+		t.Fatalf("data files = %d, want 1", len(files))
+	}
+	rdr, err := file.OpenParquetFile(files[0], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdr.Close()
+	if rdr.NumRowGroups() < 2 {
+		t.Fatalf("row groups = %d, want several", rdr.NumRowGroups())
+	}
+	for i := range rdr.NumRowGroups() {
+		if rows := rdr.RowGroup(i).NumRows(); rows > limit {
+			t.Fatalf("row group %d has %d rows, over %d", i, rows, limit)
+		}
 	}
 }

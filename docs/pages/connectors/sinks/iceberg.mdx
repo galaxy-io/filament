@@ -113,6 +113,14 @@ the table in one snapshot. Every 15 minutes the writer finishes its current file
 reloads the table, so long runs pick up fresh storage credentials from the
 catalog.
 
+A Parquet writer holds a whole row group in memory before writing it. The sink
+cuts row groups at about 64 MiB of Arrow data, or sooner when the table sets a
+lower `write.parquet.row-group-limit`, so each open data file costs about that
+much plus a few MiB per column. Rows much wider than a data file started
+with begin a new file, so the cut keeps up with the data. A partitioned table keeps one data file open
+per partition it has written, so its memory grows with the partitions a run
+touches. `copy-on-write` rewrites use the table's own row group settings.
+
 Upsert, delete, and merge buffer each resource's Arrow batches and
 spill them to a compressed temporary file after `stage_buffer_limit_mb`. At
 commit, they write the buffered rows to Parquet and update the Iceberg table.

@@ -33,6 +33,7 @@ type recordBuf struct {
 	limitBytes int64
 	bytes      int64 // Arrow buffer bytes appended
 	count      int   // rows appended
+	rowBytes   int64 // the widest batch's Arrow bytes per row
 	hasUpdate  bool
 	hasDelete  bool
 	policy     *filament.WritePolicy
@@ -116,6 +117,9 @@ func (rb *recordBuf) track(b *arrowbatch.Batch, nbytes int64) ([]rowmodel.Operat
 	}
 	rb.bytes += nbytes
 	rb.count += int(rows.NumRows())
+	if rows.NumRows() > 0 {
+		rb.rowBytes = max(rb.rowBytes, nbytes/rows.NumRows())
+	}
 	for _, op := range ops {
 		switch op {
 		case rowmodel.OpUpdate:

@@ -255,7 +255,7 @@ func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []
 	rd.AddDeletes(deletes...)
 	// WriteRecords releases every batch it is handed, including the one it
 	// stops on.
-	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema))) {
+	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema)), writeOptions(it.tbl, m.rb.rowBytes)...) {
 		if err != nil {
 			return fmt.Errorf("write data files: %w", err)
 		}

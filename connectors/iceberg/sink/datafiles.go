@@ -11,6 +11,8 @@ import (
 	iceberg "github.com/apache/iceberg-go"
 	icecatalog "github.com/apache/iceberg-go/catalog"
 	icetable "github.com/apache/iceberg-go/table"
+
+	"github.com/galaxy-io/filament/arrowbatch"
 )
 
 // streamRotateAfter bounds how long one data file stream runs. A stream holds
@@ -20,7 +22,42 @@ import (
 var streamRotateAfter = 15 * time.Minute
 
 // streamQueue is the number of batches queued ahead of the Parquet writer.
-const streamQueue = 4
+// Batches reach it in slices of about writeChunkBytes, and iceberg-go's own
+// queue inside the writer is held to writerQueue, so a writer slower than its
+// source holds a few megabytes rather than every batch it has not written yet.
+const (
+	streamQueue = 4
+	writerQueue = 1
+)
+
+// rowGroupBytes is the Arrow size a Parquet row group is cut at. iceberg-go
+// buffers a whole row group per open file before writing it, and its default
+// cut is 1,048,576 rows or 128 MiB compressed, so a wide table buffers several
+// hundred megabytes per file and a partitioned one per partition. Narrow rows
+// still reach the row default first.
+var rowGroupBytes int64 = 64 << 20
+
+// writeOptions bounds what one iceberg-go writer holds: its input queue, and
+// its row group by rows of rowBytes each. A smaller row limit the table sets
+// still applies.
+func writeOptions(tbl *icetable.Table, rowBytes int64) []icetable.WriteRecordOption {
+	limit := tbl.Properties().GetInt(icetable.ParquetRowGroupLimitKey, icetable.ParquetRowGroupLimitDefault)
+	if rowBytes > 0 {
+		limit = min(limit, int(max(1, rowGroupBytes/rowBytes)))
+	}
+	return []icetable.WriteRecordOption{
+		icetable.WithRecordBatchBufferSize(writerQueue),
+		icetable.WithParquetRowGroupLimit(limit),
+	}
+}
+
+// bytesPerRow is rows' average Arrow size per row.
+func bytesPerRow(rows arrow.RecordBatch) int64 {
+	if rows.NumRows() == 0 {
+		return 0
+	}
+	return arrowbatch.Bytes(rows) / rows.NumRows()
+}
 
 // streamedFiles writes one resource's append or replace batches to Parquet data
 // files while the run is in progress, so Commit only attaches finished files
@@ -45,7 +82,9 @@ func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier) *stream
 func (a *streamedFiles) write(ctx context.Context, rows arrow.RecordBatch) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.current != nil && time.Since(a.current.started) >= streamRotateAfter {
+	// A batch much wider than the stream's row group cap assumed would let one
+	// row group outgrow rowGroupBytes, so it starts a new file sized for it.
+	if a.current != nil && (time.Since(a.current.started) >= streamRotateAfter || bytesPerRow(rows) > 2*a.current.rowBytes) {
 		if err := a.finishCurrent(ctx); err != nil {
 			return err
 		}
@@ -55,7 +94,7 @@ func (a *streamedFiles) write(ctx context.Context, rows arrow.RecordBatch) error
 		if err != nil {
 			return fmt.Errorf("load table: %w", err)
 		}
-		stream, err := startDataFileStream(tbl)
+		stream, err := startDataFileStream(tbl, bytesPerRow(rows))
 		if err != nil {
 			return err
 		}
@@ -72,7 +111,14 @@ func (a *streamedFiles) write(ctx context.Context, rows arrow.RecordBatch) error
 	if err != nil {
 		return err
 	}
-	return a.current.write(ctx, rec)
+	defer rec.Release()
+	step := chunkRows(rec)
+	for lo := int64(0); lo < rec.NumRows(); lo += step {
+		if err := a.current.write(ctx, rec.NewSlice(lo, min(lo+step, rec.NumRows()))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *streamedFiles) finishCurrent(ctx context.Context) error {
@@ -233,18 +279,19 @@ func (a *streamedFiles) abort(ctx context.Context) error {
 // dataFileStream feeds batches to one iceberg-go WriteRecords call running in
 // the background and collects the data files it produces.
 type dataFileStream struct {
-	schema  *arrow.Schema
-	started time.Time
-	cancel  context.CancelFunc
-	expire  *time.Timer // closes the input once the stream is due to rotate
-	records chan arrow.RecordBatch
-	closed  sync.Once
-	done    chan struct{}
-	files   []iceberg.DataFile // valid after done
-	err     error              // valid after done
+	schema   *arrow.Schema
+	started  time.Time
+	rowBytes int64 // the row width its row group cap was sized for
+	cancel   context.CancelFunc
+	expire   *time.Timer // closes the input once the stream is due to rotate
+	records  chan arrow.RecordBatch
+	closed   sync.Once
+	done     chan struct{}
+	files    []iceberg.DataFile // valid after done
+	err      error              // valid after done
 }
 
-func startDataFileStream(tbl *icetable.Table) (*dataFileStream, error) {
+func startDataFileStream(tbl *icetable.Table, rowBytes int64) (*dataFileStream, error) {
 	schema, err := icetable.SchemaToArrowSchema(tbl.Schema(), nil, false, false)
 	if err != nil {
 		return nil, fmt.Errorf("build arrow schema: %w", err)
@@ -252,14 +299,14 @@ func startDataFileStream(tbl *icetable.Table) (*dataFileStream, error) {
 	// The stream outlives any one Apply call; Commit or Abort ends it.
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &dataFileStream{
-		schema: schema, started: time.Now(), cancel: cancel,
+		schema: schema, started: time.Now(), rowBytes: rowBytes, cancel: cancel,
 		records: make(chan arrow.RecordBatch, streamQueue), done: make(chan struct{}),
 	}
-	go s.run(ctx, tbl)
+	go s.run(ctx, tbl, rowBytes)
 	return s, nil
 }
 
-func (s *dataFileStream) run(ctx context.Context, tbl *icetable.Table) {
+func (s *dataFileStream) run(ctx context.Context, tbl *icetable.Table, rowBytes int64) {
 	defer close(s.done)
 	records := func(yield func(arrow.RecordBatch, error) bool) {
 		for rec := range s.records {
@@ -268,7 +315,7 @@ func (s *dataFileStream) run(ctx context.Context, tbl *icetable.Table) {
 			}
 		}
 	}
-	for file, err := range icetable.WriteRecords(ctx, tbl, s.schema, records) {
+	for file, err := range icetable.WriteRecords(ctx, tbl, s.schema, records, writeOptions(tbl, rowBytes)...) {
 		if err != nil {
 			s.err = err
 			return

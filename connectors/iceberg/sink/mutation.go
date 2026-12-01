@@ -35,7 +35,8 @@ type mutation struct {
 
 // writeChunkBytes caps the batches handed to iceberg-go's writers, which
 // queue up to 64 batches ahead of each Parquet file. Wide rows would otherwise
-// queue a gigabyte or more behind a slow writer.
+// queue a gigabyte or more behind a slow writer. Append and replace streams
+// slice their batches the same way.
 var writeChunkBytes int64 = 1 << 20
 
 // foldMutations finds each key's last row in the buffer's key columns. The
@@ -95,6 +96,15 @@ func (m *mutation) mask(bi, n int, ops []rowmodel.Operation) []bool {
 	return keep
 }
 
+// chunkRows is the row count of a slice of rec of about writeChunkBytes.
+func chunkRows(rec arrow.RecordBatch) int64 {
+	n := rec.NumRows()
+	if size := arrowbatch.Bytes(rec); size > writeChunkBytes {
+		return max(1, n*writeChunkBytes/size)
+	}
+	return max(1, n)
+}
+
 // errStopped ends a buffer stream whose consumer stopped iterating.
 var errStopped = errors.New("iceberg sink: consumer stopped")
 
@@ -141,10 +151,7 @@ func yieldChunks(ctx context.Context, rows arrow.RecordBatch, mask []bool, targe
 	}
 	defer out.Release()
 	n := out.NumRows()
-	step := n
-	if size := arrowbatch.Bytes(out); size > writeChunkBytes {
-		step = max(1, n*writeChunkBytes/size)
-	}
+	step := chunkRows(out)
 	for lo := int64(0); lo < n; lo += step {
 		chunk := out.NewSlice(lo, min(lo+step, n))
 		ok := yield(chunk, nil)
