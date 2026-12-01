@@ -58,21 +58,23 @@ type execer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// load streams rows [lo, hi) into the table (or, keysOnly, its keys temp table).
+// load streams rows [lo, hi) into the table, or with staged into its merge
+// temp table along with each row's position and operation.
 // LOCAL INFILE implies IGNORE: the server turns duplicate keys and bad values
 // into skipped rows and coerced values with a warning, so the load checks the
 // count of rows landed and the session's warnings and fails on either. Returns
 // the rows loaded and payload bytes.
-func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, lo, hi int, replace, keysOnly bool, integrity *writeIntegrity) (int, int64, error) {
+func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, lo, hi int, replace, staged bool, integrity *writeIntegrity) (int, int64, error) {
 	rows := b.Rows()
 	if int(rows.NumCols()) != len(tbl.idents) {
 		return 0, 0, fmt.Errorf("mysql sink: %s seq %d has %d columns, table has %d", b.Resource, b.Seq, rows.NumCols(), len(tbl.idents))
 	}
-	l, target, idents, json := tbl.rows, tbl.qualified, tbl.idents, tbl.json
-	if keysOnly {
-		l, target, idents, json = tbl.keys, tbl.keysTemp, tbl.keyIdents, nil
+	target, idents, json := tbl.qualified, tbl.idents, tbl.json
+	var ops func(int) rowmodel.Operation
+	if staged {
+		target, idents, json, ops = tbl.mergeTemp, tbl.mergeIdents, tbl.mergeJSON, b.Op
 	}
-	payload, expectedCRC := l.encode(rows, lo, hi)
+	payload, expectedCRC := tbl.rows.encode(rows, lo, hi, ops)
 	integrity.arrow = b.IntegrityCRC()
 	integrity.encoded = crc32.Update(integrity.encoded, loadCRCTable, payload)
 	name, done := register(payload)
@@ -134,13 +136,14 @@ func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, repla
 	return t.receipt(b, rows, nbytes, integrity), nil
 }
 
-// writeMerge applies a CDC batch: rows split into maximal same-kind runs in
-// arrival order — a delete of a key must not jump over its re-insert — and each
-// run lands as one statement: inserts/updates through LOAD DATA REPLACE, deletes
-// through the keys temp table and a join delete. One transaction on one
-// connection (the temp table is per session) makes the batch atomic.
+// writeMerge applies a CDC batch, the last operation per key winning. The
+// whole batch loads into the session's merge temp table with each row's
+// position and operation, then one join delete removes the keys whose last row
+// is a delete and one REPLACE … SELECT writes the others. Applying the rows in
+// order gives the same table. One transaction on one connection (the temp
+// table is per session) makes the batch atomic.
 func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
-	if tbl.deleteSQL == "" {
+	if tbl.mergeDeleteSQL == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge on keyless resource %q", b.Resource)
 	}
 	conn, err := t.db.Conn(ctx)
@@ -156,58 +159,30 @@ func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) 
 	if err := t.validateTable(ctx, tx, tbl, b); err != nil {
 		return filament.WriteReceipt{}, err
 	}
-
-	var nbytes int64
-	rows := 0
+	if _, err := tx.ExecContext(ctx, tbl.mergeTempSQL); err != nil {
+		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge temp table %s: %w", b.Resource, err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl.mergeTemp); err != nil { //nolint:gosec // identifier backtick-quoted via quoteIdent
+		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: clear merge stage %s: %w", b.Resource, err)
+	}
 	var integrity writeIntegrity
-	n := b.NumRows()
-	for lo := 0; lo < n; {
-		deleting := b.Op(lo) == rowmodel.OpDelete
-		hi := lo + 1
-		for hi < n && (b.Op(hi) == rowmodel.OpDelete) == deleting {
-			hi++
+	rows, nbytes, err := tbl.load(ctx, tx, b, 0, b.NumRows(), false, true, &integrity)
+	if err != nil {
+		return filament.WriteReceipt{}, err
+	}
+	for _, step := range []struct{ name, sql string }{{"delete", tbl.mergeDeleteSQL}, {"upsert", tbl.mergeUpsertSQL}} {
+		if _, err := tx.ExecContext(ctx, step.sql); err != nil {
+			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge %s %s seq %d: %w", step.name, b.Resource, b.Seq, err)
 		}
-		var (
-			k   int
-			nb  int64
-			err error
-		)
-		if deleting {
-			k, nb, err = t.deleteRange(ctx, tx, tbl, b, lo, hi, &integrity)
-		} else {
-			k, nb, err = tbl.load(ctx, tx, b, lo, hi, true, false, &integrity)
+		if err := firstWarning(ctx, tx); err != nil {
+			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge %s %s seq %d: %w", step.name, b.Resource, b.Seq, err)
 		}
-		if err != nil {
-			return filament.WriteReceipt{}, err
-		}
-		rows += k
-		nbytes += nb
-		lo = hi
 	}
 	if err := tx.Commit(); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: commit merge %s seq %d: %w", b.Resource, b.Seq, err)
 	}
 	t.written.Add(int64(rows))
 	return t.receipt(b, rows, nbytes, integrity), nil
-}
-
-// deleteRange loads the keys of rows [lo, hi) into the session's keys temp table
-// and deletes the matching destination rows.
-func (t *Sink) deleteRange(ctx context.Context, tx *sql.Tx, tbl *table, b *arrowbatch.Batch, lo, hi int, integrity *writeIntegrity) (int, int64, error) {
-	if _, err := tx.ExecContext(ctx, tbl.keysTempSQL); err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: keys temp table %s: %w", b.Resource, err)
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl.keysTemp); err != nil { //nolint:gosec // identifier backtick-quoted via quoteIdent
-		return 0, 0, fmt.Errorf("mysql sink: clear keys %s: %w", b.Resource, err)
-	}
-	k, nb, err := tbl.load(ctx, tx, b, lo, hi, false, true, integrity)
-	if err != nil {
-		return 0, 0, err
-	}
-	if _, err := tx.ExecContext(ctx, tbl.deleteSQL); err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: delete %s seq %d: %w", b.Resource, b.Seq, err)
-	}
-	return k, nb, nil
 }
 
 type writeIntegrity struct {

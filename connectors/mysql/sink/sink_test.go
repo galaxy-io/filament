@@ -2,6 +2,8 @@ package mysql
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
@@ -79,7 +81,7 @@ func TestLoadPayload(t *testing.T) {
 	}
 	defer c.chunks[0].Release()
 	rows := c.chunks[0].Rows()
-	payload, payloadCRC := newLoader(schema, []int{0, 1, 2, 3, 4, 5}).encode(rows, 0, 2)
+	payload, payloadCRC := newLoader(schema, []int{0, 1, 2, 3, 4, 5}).encode(rows, 0, 2, nil)
 	got := string(payload)
 	want := "1\ta\\tb\\\\c\\nd\t1.50\t\\0\\t\xff\t2024-01-01 00:00:00\t1\n" +
 		"2\t\\N\t-0.05\t\t1970-01-01 00:00:00\t0\n"
@@ -89,10 +91,10 @@ func TestLoadPayload(t *testing.T) {
 	if err := verifyLoadChecksum(payload, payloadCRC); err != nil {
 		t.Fatalf("payload checksum: %v", err)
 	}
-	keysPayload, _ := newLoader(schema, []int{0}).encode(rows, 1, 2)
-	keys := string(keysPayload)
-	if keys != "2\n" {
-		t.Fatalf("keys payload = %q", keys)
+	// A merge stage row ends with its position in the range and its operation.
+	staged, _ := newLoader(schema, []int{0}).encode(rows, 1, 2, func(int) rowmodel.Operation { return rowmodel.OpDelete })
+	if got, want := string(staged), "2\t0\t"+strconv.Itoa(int(rowmodel.OpDelete))+"\n"; got != want {
+		t.Fatalf("staged payload = %q, want %q", got, want)
 	}
 	sql := loadSQL("filament-1", "`db`.`t`", []string{"`id`", "`name`", "`doc`"}, []bool{false, false, true}, true)
 	want = "LOAD DATA LOCAL INFILE 'Reader::filament-1' REPLACE INTO TABLE `db`.`t` CHARACTER SET binary FIELDS TERMINATED BY '\\t' ESCAPED BY '\\\\' LINES TERMINATED BY '\\n' (`id`, `name`, @filament_2) SET `doc` = CONVERT(@filament_2 USING utf8mb4)"
@@ -102,6 +104,27 @@ func TestLoadPayload(t *testing.T) {
 	payload[len(payload)-1] ^= 1
 	if err := verifyLoadChecksum(payload, payloadCRC); err == nil {
 		t.Fatal("checksum accepted mutated LOAD DATA payload")
+	}
+}
+
+func TestMergeStatements(t *testing.T) {
+	tbl := &table{qualified: "`db`.`t`", idents: []string{"`a`", "`b`", "`v`"}, keyIdx: []int{0, 1}, json: []bool{false, false, true}}
+	tbl.prepareMerge("t", []string{"bigint", "varchar(20)", "json"})
+	if want := "CREATE TEMPORARY TABLE IF NOT EXISTS `_filament_t_merge` (`a` bigint NULL, `b` varchar(20) NULL, `v` json NULL, `_filament_ord` INT NOT NULL, `_filament_op` TINYINT NOT NULL)"; tbl.mergeTempSQL != want {
+		t.Fatalf("temp DDL\n got %s\nwant %s", tbl.mergeTempSQL, want)
+	}
+	if !slices.Equal(tbl.mergeIdents, []string{"`a`", "`b`", "`v`", "`_filament_ord`", "`_filament_op`"}) || !slices.Equal(tbl.mergeJSON, []bool{false, false, true, false, false}) {
+		t.Fatalf("load columns %v %v", tbl.mergeIdents, tbl.mergeJSON)
+	}
+	del := strconv.Itoa(int(rowmodel.OpDelete))
+	window := "ROW_NUMBER() OVER (PARTITION BY `a`, `b` ORDER BY `_filament_ord` DESC) AS filament_rn FROM `_filament_t_merge`) AS ranked WHERE filament_rn = 1) AS s"
+	for _, tc := range []struct{ sql, prefix, suffix string }{
+		{tbl.mergeDeleteSQL, "DELETE t FROM `db`.`t` AS t JOIN (SELECT `a`, `b`, `_filament_op` FROM (SELECT `a`, `b`, `_filament_op`, ", " ON t.`a` = s.`a` AND t.`b` = s.`b` WHERE s.`_filament_op` = " + del},
+		{tbl.mergeUpsertSQL, "REPLACE INTO `db`.`t` (`a`, `b`, `v`) SELECT `a`, `b`, `v` FROM (SELECT `a`, `b`, `v`, `_filament_op` FROM (SELECT `a`, `b`, `v`, `_filament_op`, ", " WHERE s.`_filament_op` <> " + del},
+	} {
+		if !strings.HasPrefix(tc.sql, tc.prefix) || !strings.HasSuffix(tc.sql, tc.suffix) || !strings.Contains(tc.sql, window) {
+			t.Errorf("fold statement:\n%s", tc.sql)
+		}
 	}
 }
 

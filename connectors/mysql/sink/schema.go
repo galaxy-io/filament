@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/galaxy-io/filament"
@@ -82,20 +83,52 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		}
 	}
 	if len(tbl.keyIdx) > 0 {
-		tbl.keys = newLoader(as, tbl.keyIdx)
-		tbl.keysTemp = quoteIdent("_filament_" + resource + "_keys")
-		keyDefs := make([]string, len(tbl.keyIdx))
-		on := make([]string, len(tbl.keyIdx))
-		for n, i := range tbl.keyIdx {
-			tbl.keyIdents = append(tbl.keyIdents, idents[i])
-			keyDefs[n] = idents[i] + " " + types[i]
-			on[n] = "t." + idents[i] + " = k." + idents[i]
-		}
-		tbl.keysTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.keysTemp + " (" + strings.Join(keyDefs, ", ") + ")"
-		tbl.deleteSQL = "DELETE t FROM " + qualified + " t JOIN " + tbl.keysTemp + " k ON " + strings.Join(on, " AND ")
+		tbl.prepareMerge(resource, types)
 	}
 	t.tables[resource] = tbl
 	return nil
+}
+
+// Bookkeeping columns of the merge temp table: each row's position in its
+// batch and its operation.
+const (
+	mergeOrd = "`_filament_ord`"
+	mergeOp  = "`_filament_op`"
+)
+
+// prepareMerge builds the CDC merge's temp table and fold statements. The
+// temp table repeats the destination's column types, nullable since a delete
+// carries only its key, so the window's key equality is the primary key's.
+// MySQL cannot open a temporary table twice in one statement, so each fold
+// statement reads it once, through the window that picks each key's last row.
+func (tbl *table) prepareMerge(resource string, types []string) {
+	tbl.mergeTemp = quoteIdent("_filament_" + resource + "_merge")
+	defs := make([]string, 0, len(tbl.idents)+2)
+	for i, id := range tbl.idents {
+		defs = append(defs, id+" "+types[i]+" NULL")
+	}
+	defs = append(defs, mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
+	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
+	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
+	tbl.mergeJSON = append(append([]bool{}, tbl.json...), false, false)
+
+	keys := make([]string, len(tbl.keyIdx))
+	on := make([]string, len(tbl.keyIdx))
+	for n, i := range tbl.keyIdx {
+		keys[n] = tbl.idents[i]
+		on[n] = "t." + tbl.idents[i] + " = s." + tbl.idents[i]
+	}
+	cols := strings.Join(tbl.idents, ", ")
+	del := strconv.Itoa(int(rowmodel.OpDelete))
+	last := func(selected string) string {
+		return "(SELECT " + selected + ", " + mergeOp + " FROM (SELECT " + selected + ", " + mergeOp +
+			", ROW_NUMBER() OVER (PARTITION BY " + strings.Join(keys, ", ") + " ORDER BY " + mergeOrd + " DESC) AS filament_rn FROM " +
+			tbl.mergeTemp + ") AS ranked WHERE filament_rn = 1) AS s"
+	}
+	tbl.mergeDeleteSQL = "DELETE t FROM " + tbl.qualified + " AS t JOIN " + last(strings.Join(keys, ", ")) +
+		" ON " + strings.Join(on, " AND ") + " WHERE s." + mergeOp + " = " + del
+	tbl.mergeUpsertSQL = "REPLACE INTO " + tbl.qualified + " (" + cols + ") SELECT " + cols + " FROM " + last(cols) +
+		" WHERE s." + mergeOp + " <> " + del
 }
 
 // columnSet returns the live column names of the destination table.

@@ -15,6 +15,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/go-sql-driver/mysql"
+
+	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // loader renders rows of one Arrow schema as a LOAD DATA payload for a subset of
@@ -39,9 +41,11 @@ func newLoader(schema *arrow.Schema, idx []int) *loader {
 	return l
 }
 
-// encode renders rows [lo, hi) as one payload.
-func (l *loader) encode(rows arrow.RecordBatch, lo, hi int) ([]byte, uint32) {
-	dst := make([]byte, 0, (hi-lo)*8*len(l.cols))
+// encode renders rows [lo, hi) as one payload. ops, when set, appends each
+// row's position in the range and its operation, the merge stage's
+// bookkeeping columns.
+func (l *loader) encode(rows arrow.RecordBatch, lo, hi int, ops func(int) rowmodel.Operation) ([]byte, uint32) {
+	dst := make([]byte, 0, (hi-lo)*8*(len(l.cols)+2))
 	cols := rows.Columns()
 	for i := lo; i < hi; i++ {
 		for n, lc := range l.cols {
@@ -54,6 +58,12 @@ func (l *loader) encode(rows arrow.RecordBatch, lo, hi int) ([]byte, uint32) {
 				continue
 			}
 			dst = lc.text(dst, col, i)
+		}
+		if ops != nil {
+			dst = append(dst, '\t')
+			dst = strconv.AppendInt(dst, int64(i-lo), 10)
+			dst = append(dst, '\t')
+			dst = strconv.AppendInt(dst, int64(ops(i)), 10)
 		}
 		dst = append(dst, '\n')
 	}

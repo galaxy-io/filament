@@ -40,7 +40,7 @@ type Sink struct {
 }
 
 // table is one resource's ensured destination: its identifiers, the LOAD DATA
-// renderers, and the merge path's key temp table and delete. resumable marks a
+// renderer, and the merge path's temp table and fold. resumable marks a
 // table whose writes are idempotent by key, so a resume must preserve its rows.
 type table struct {
 	model     rowmodel.Schema
@@ -52,11 +52,12 @@ type table struct {
 	rows      *loader // LOAD DATA renderer over every column
 	json      []bool  // columns of type json, loaded through a utf8mb4 conversion
 
-	// The merge path's key temp table: its renderer, identifiers, DDL and the
-	// join delete. Empty for a keyless table.
-	keys                             *loader
-	keyIdents                        []string
-	keysTemp, keysTempSQL, deleteSQL string
+	// The merge path's temp table (its name, DDL, load columns and their JSON
+	// marks) and the two statements that fold it. Empty for a keyless table.
+	mergeTemp, mergeTempSQL        string
+	mergeIdents                    []string
+	mergeJSON                      []bool
+	mergeDeleteSQL, mergeUpsertSQL string
 }
 
 // resumableFor reports whether one resource's writes are idempotent by key —
