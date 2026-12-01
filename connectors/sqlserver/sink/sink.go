@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -45,9 +46,11 @@ type Sink struct {
 // table is one resource's ensured destination.
 type table struct {
 	qualified string
-	objectID  int64 // the table's object_id, which tells two names for one table apart
-	fields    []rowmodel.Field
-	names     []string // unquoted column names, schema order, for INSERT BULK
+	// folded is the last batch sequence an ordered write folded, by part.
+	folded   map[int]uint64
+	objectID int64 // the table's object_id, which tells two names for one table apart
+	fields   []rowmodel.Field
+	names    []string // unquoted column names, schema order, for INSERT BULK
 	// liveNames spells each column as the destination table does, which the
 	// direct load names. A case-insensitive catalog may differ from names.
 	liveNames []string
@@ -165,8 +168,67 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 		_ = db.Close()
 		return t.errorf("create schema %q: %w", t.schema, err)
 	}
+	// Refused here, before EnsureSchema empties any replace table, rather than
+	// when the second of the two is ensured.
+	if err := sharedTables(ctx, db, run.Resources); err != nil {
+		_ = db.Close()
+		return t.errorf("%w", err)
+	}
 	t.db = db
 	return nil
+}
+
+// sharedTables fails when two of the run's tables are one table in the
+// database: names it compares as equal, such as orders and Orders under a
+// case-insensitive collation. The server compares them under the collation of
+// its own catalog, which decides how object names match and can differ from
+// the data's: an Azure SQL database may keep case-sensitive data with a
+// case-insensitive catalog.
+func sharedTables(ctx context.Context, db *sql.DB, resources []string) error {
+	if len(resources) < 2 {
+		return nil
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	var catalog string
+	if err := conn.QueryRowContext(ctx, `SELECT collation_name FROM sys.all_columns WHERE object_id = OBJECT_ID(N'sys.objects') AND name = N'name'`).Scan(&catalog); err != nil {
+		return fmt.Errorf("catalog collation: %w", err)
+	}
+	if !collationName(catalog) {
+		return fmt.Errorf("catalog collation %q is not a collation name", catalog)
+	}
+	ddl := `CREATE TABLE #filament_tables (i int NOT NULL, name nvarchar(128) COLLATE ` + catalog + ` NOT NULL)` //nolint:gosec // a checked collation name
+	if _, err := conn.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("check table names: %w", err)
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `DROP TABLE #filament_tables`) }()
+	const chunk = 500 // two parameters a row, under the limit of 2,100
+	for lo := 0; lo < len(resources); lo += chunk {
+		hi := min(lo+chunk, len(resources))
+		rows := make([]string, 0, hi-lo)
+		args := make([]any, 0, 2*(hi-lo))
+		for i := lo; i < hi; i++ {
+			n := len(args)
+			rows = append(rows, fmt.Sprintf("(@p%d, @p%d)", n+1, n+2))
+			args = append(args, i, resources[i])
+		}
+		insert := `INSERT INTO #filament_tables (i, name) VALUES ` + strings.Join(rows, ", ") //nolint:gosec // placeholders only, every value is a parameter
+		if _, err := conn.ExecContext(ctx, insert, args...); err != nil {
+			return fmt.Errorf("check table names: %w", err)
+		}
+	}
+	var a, b int
+	err = conn.QueryRowContext(ctx, `SELECT TOP (1) x.i, y.i FROM #filament_tables AS x JOIN #filament_tables AS y ON y.name = x.name AND y.i > x.i ORDER BY x.i, y.i`).Scan(&a, &b)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("check table names: %w", err)
+	}
+	return fmt.Errorf("resources %q and %q name the same table in this database", resources[a], resources[b])
 }
 
 func (t *Sink) modeFor(resource string) filament.WriteMode {
@@ -205,4 +267,20 @@ func (t *Sink) Close(context.Context) error {
 		t.db = nil
 	}
 	return nil
+}
+
+// collationName reports whether s can be spliced into a COLLATE clause:
+// collation names are letters, digits and underscores.
+func collationName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r == '_', r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -45,9 +45,9 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	)
 	switch policy.Capability.Mode {
 	case filament.WriteUpsert:
-		rows, crc, err = t.fold(ctx, tbl, b, tbl.foldSQL)
+		rows, crc, err = t.fold(ctx, tbl, b, tbl.foldSQL, policy.Capability.RequiresOrder)
 	case filament.WriteMerge:
-		rows, crc, err = t.fold(ctx, tbl, b, tbl.foldDeleteSQL)
+		rows, crc, err = t.fold(ctx, tbl, b, tbl.foldDeleteSQL, policy.Capability.RequiresOrder)
 	default:
 		rows, crc, err = t.load(ctx, tbl, b)
 	}
@@ -116,7 +116,7 @@ func (t *Sink) load(ctx context.Context, tbl *table, b *arrowbatch.Batch) (int, 
 // fold bulk loads the batch into the session's temp table and folds it into
 // the destination by key in one transaction. Staging runs concurrently. Only
 // the fold into the destination takes the table's turn.
-func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQL string) (int, uint32, error) {
+func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQL string, ordered bool) (int, uint32, error) {
 	if foldSQL == "" {
 		return 0, 0, errors.New("keyed write on a resource without a primary key")
 	}
@@ -146,6 +146,12 @@ func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQ
 
 		tbl.fold.Lock()
 		defer tbl.fold.Unlock()
+		// The runner hands an ordered write one batch at a time. Should batches
+		// of one part ever fold out of sequence, an earlier update could
+		// recreate a row a later delete removed, so the stale batch fails.
+		if last, ok := tbl.folded[b.Part]; ordered && ok && b.Seq < last {
+			return fmt.Errorf("batch seq %d would fold after seq %d of the same part; an ordered write must apply in sequence", b.Seq, last)
+		}
 		tx, err := c.BeginTx(ctx, driver.TxOptions{})
 		if err != nil {
 			return fmt.Errorf("begin: %w", err)
@@ -156,6 +162,9 @@ func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQ
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit: %w", err)
+		}
+		if ordered {
+			tbl.folded[b.Part] = b.Seq
 		}
 		return nil
 	})

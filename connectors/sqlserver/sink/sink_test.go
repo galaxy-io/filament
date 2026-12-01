@@ -229,7 +229,7 @@ func nan() float64 { var z float64; return z / z }
 func TestFoldStatements(t *testing.T) {
 	stage, dedupe, fold, foldDelete := foldStatements("[dbo].[t]", []string{"[id]", "[name]"}, []int{0}, []string{"bigint", "nvarchar(max)"}, []bool{false, false})
 	// The temp table names columns by position, whatever the destination's are.
-	if !strings.HasPrefix(stage, "CREATE TABLE #filament_stage ([c0] bigint NULL, [c1] nvarchar(max) NULL, [_filament_op] tinyint NOT NULL") {
+	if !strings.HasPrefix(stage, "CREATE TABLE #filament_stage ([c0] bigint NOT NULL, [c1] nvarchar(max) NULL, [_filament_op] tinyint NOT NULL") {
 		t.Errorf("stage DDL = %s", stage)
 	}
 	if !strings.Contains(dedupe, "PARTITION BY s.[c0] ORDER BY s.[_filament_ord] DESC") {

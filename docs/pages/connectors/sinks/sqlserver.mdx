@@ -116,7 +116,11 @@ ignores case, which would merge the keys `A` and `a` into one row.
 
 A table the sink did not create keeps its own column types and collations.
 Source columns match its columns by the database's rules for names, so in a
-case-insensitive database `id` matches an existing `ID`. An identity column
+case-insensitive database `id` matches an existing `ID`. Upsert and merge need
+a primary key, unique constraint or unique index on the source's key columns
+alone, so one key matches at most one row. A table keyed by
+`(tenant_id, id)` cannot take a merge keyed by `id`, where one delete would
+remove the row for every tenant. An identity column
 keeps the source's values, inserted with `IDENTITY_INSERT`, and is never
 updated, so the sink needs `ALTER` permission on such a table. A computed or
 `rowversion` column, or a column generated always such as a temporal table's

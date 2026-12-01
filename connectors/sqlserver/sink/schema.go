@@ -48,6 +48,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	qualified := quoteIdent(t.schema) + "." + quoteIdent(resource)
 	tbl := &table{
+		folded:    map[int]uint64{},
 		qualified: qualified,
 		fields:    schema.Fields,
 		names:     make([]string, len(schema.Fields)),
@@ -109,6 +110,11 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	if len(keyIdents) > 0 {
 		if err := tbl.prepareFold(schema, keyTypes, live); err != nil {
 			return t.errorf("%w", err)
+		}
+		if mode := t.modeFor(resource); mode == filament.WriteUpsert || mode == filament.WriteMerge {
+			if err := t.uniqueKey(ctx, tbl); err != nil {
+				return t.errorf("%w", err)
+			}
 		}
 	}
 	t.tables[resource] = tbl
@@ -184,6 +190,51 @@ func (tbl *table) nameColumns(live map[string]liveColumn) error {
 		tbl.liveNames[i] = col.name
 	}
 	return nil
+}
+
+// uniqueKey fails unless a unique index or constraint of the table covers
+// only fold key columns, so a key matches at most one row. A table keyed by
+// (tenant_id, id) folded by id alone would let one delete remove every
+// tenant's row. A filtered or disabled index guarantees nothing.
+func (t *Sink) uniqueKey(ctx context.Context, tbl *table) error {
+	const q = `SELECT i.index_id, c.name
+FROM sys.indexes AS i
+JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE i.object_id = OBJECT_ID(@p1) AND i.is_unique = 1 AND i.has_filter = 0
+	AND i.is_disabled = 0 AND i.is_hypothetical = 0 AND ic.is_included_column = 0`
+	rows, err := t.db.QueryContext(ctx, q, tbl.qualified)
+	if err != nil {
+		return fmt.Errorf("unique keys of %s: %w", tbl.qualified, err)
+	}
+	defer func() { _ = rows.Close() }()
+	keys := make(map[string]bool, len(tbl.keyIdx))
+	for _, i := range tbl.keyIdx {
+		keys[tbl.liveNames[i]] = true
+	}
+	within := map[int]bool{} // index id: every column so far is a key column
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return fmt.Errorf("unique keys of %s: %w", tbl.qualified, err)
+		}
+		ok, seen := within[id]
+		within[id] = keys[name] && (ok || !seen)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("unique keys of %s: %w", tbl.qualified, err)
+	}
+	for _, ok := range within {
+		if ok {
+			return nil
+		}
+	}
+	names := make([]string, 0, len(tbl.keyIdx))
+	for _, i := range tbl.keyIdx {
+		names = append(names, tbl.liveNames[i])
+	}
+	return fmt.Errorf("%s has no unique key or index on the key columns %s alone, so one key could match several rows", tbl.qualified, strings.Join(names, ", "))
 }
 
 // checkColumns refuses source columns the table cannot take: one the table
@@ -273,20 +324,29 @@ func stageColumn(i int) string { return "c" + strconv.Itoa(i) }
 // The MERGE inserts their staged values with IDENTITY_INSERT on, the way the
 // bulk load keeps them, and never updates them, which SQL Server forbids.
 func foldStatements(qualified string, target []string, keyIdx []int, decls []string, identity []bool) (stageDDL, dedupe, fold, foldDelete string) {
+	isKey := make([]bool, len(target))
+	for _, i := range keyIdx {
+		isKey[i] = true
+	}
 	stage := make([]string, len(target))
 	defs := make([]string, len(target))
 	for i := range target {
 		stage[i] = quoteIdent(stageColumn(i))
-		defs[i] = stage[i] + " " + decls[i] + " NULL"
+		// A key value the encoder turns to NULL, such as a date before year
+		// 1, fails the staging load. A NULL key would match no row, so a
+		// replay could insert it again.
+		null := " NULL"
+		if isKey[i] {
+			null = " NOT NULL"
+		}
+		defs[i] = stage[i] + " " + decls[i] + null
 	}
 	op, ord := quoteIdent(opColumn), quoteIdent(ordColumn)
 	stageDDL = "CREATE TABLE " + stageTable + " (" + strings.Join(defs, ", ") + ", " + op + " tinyint NOT NULL, " + ord + " int NOT NULL)"
 
-	isKey := make([]bool, len(target))
 	on := make([]string, len(keyIdx))
 	sKeys := make([]string, len(keyIdx))
 	for n, i := range keyIdx {
-		isKey[i] = true
 		on[n] = "t." + target[i] + " = s." + stage[i]
 		sKeys[n] = "s." + stage[i]
 	}

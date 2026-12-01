@@ -624,6 +624,116 @@ func TestSQLServerSink(t *testing.T) {
 		}
 	})
 
+	t.Run("a run naming one table twice is refused before it empties anything", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.twice (k nvarchar(10) NOT NULL PRIMARY KEY, v bigint NULL);
+			INSERT INTO landing.twice VALUES (N'a', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		openRun := func(dsn string, resources ...string) error {
+			policies := map[string]filament.WritePolicy{}
+			for _, r := range resources {
+				policies[r] = filament.WritePolicyForIngestion(filament.IngestionFullReplace)
+			}
+			s := sink.New()
+			run := filament.RunSpec{
+				Run: "sink-test", Resources: resources, WritePolicies: policies,
+				Sink: filament.Ref{Connector: "sqlserver", Config: map[string]any{"connection_method": "url", "dsn": dsn, "schema": "landing"}},
+			}
+			err := s.Open(ctx, run)
+			_ = s.Close(ctx)
+			return err
+		}
+		// The test database ignores case, so twice and TWICE are one table.
+		if err := openRun(ms.DSN, "twice", "other", "TWICE"); err == nil || !strings.Contains(err.Error(), "same table") {
+			t.Fatalf("shared table error = %v", err)
+		}
+		if got := kv(t, "twice"); len(got) != 1 {
+			t.Fatalf("refused run left %v, want the 1 row it had", got)
+		}
+		if err := openRun(ms.DSN, "twice", "other"); err != nil {
+			t.Fatalf("distinct tables: %v", err)
+		}
+		// Case-sensitive data with a case-insensitive catalog, as Azure SQL
+		// allows: the names still name one table.
+		if _, err := ms.DB.ExecContext(ctx, `CREATE DATABASE filament_split COLLATE Latin1_General_100_CS_AS WITH CATALOG_COLLATION = SQL_Latin1_General_CP1_CI_AS`); err != nil {
+			t.Fatal(err)
+		}
+		if err := openRun(testcontainers.MSSQLDSN(ms.Host, ms.Port, "filament_split", nil), "twice", "TWICE"); err == nil || !strings.Contains(err.Error(), "same table") {
+			t.Fatalf("split catalog shared table error = %v", err)
+		}
+	})
+
+	t.Run("a key the encoder cannot keep fails staging instead of landing as null", func(t *testing.T) {
+		// A nullable key column, where a NULL key would match nothing and a
+		// replay could add it again.
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.nullkey (d date NULL, v bigint NULL);
+			CREATE UNIQUE INDEX nullkey_d ON landing.nullkey (d)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"d"}, Fields: []rowmodel.Field{
+			{Name: "d", Logical: rowmodel.LogicalDate}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionFullUpsert, "nullkey", schema)
+		// -800000 days is before year 1, which date cannot hold.
+		if err := apply(t, s, policy, testutil.BuildBatch("nullkey", schema, [][]any{{int32(-800000), int64(1)}}, nil)); err == nil {
+			t.Fatal("an unrepresentable key loaded")
+		}
+		var n int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM landing.nullkey`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Fatalf("an unrepresentable key left %d rows", n)
+		}
+	})
+
+	t.Run("a keyed write needs a key that matches at most one row", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.tenants (tenant_id int NOT NULL, id bigint NOT NULL, v bigint NULL, PRIMARY KEY (tenant_id, id))`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		// A delete of id 7 would remove id 7 for every tenant.
+		if err := ensure(t, ms.DSN, "tenants", schema, filament.IngestionCDCMerge); err == nil || !strings.Contains(err.Error(), "no unique key") {
+			t.Fatalf("non-unique fold key error = %v", err)
+		}
+		// Append matches no rows by key, so it needs no unique key.
+		if err := ensure(t, ms.DSN, "tenants", schema, filament.IngestionFullAppend); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if _, err := ms.DB.ExecContext(ctx, `CREATE UNIQUE INDEX tenants_id ON landing.tenants (id)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensure(t, ms.DSN, "tenants", schema, filament.IngestionCDCMerge); err != nil {
+			t.Fatalf("with a unique index on the key: %v", err)
+		}
+	})
+
+	t.Run("an ordered write refuses a batch behind one it folded", func(t *testing.T) {
+		s, policy := open(t, filament.IngestionCDCMerge, "ordered", sinkKVSchema)
+		batch := func(seq uint64, v int64) *arrowbatch.Batch {
+			b := testutil.BuildBatch("ordered", sinkKVSchema, [][]any{{"a", v}}, nil)
+			b.Seq = seq
+			return b
+		}
+		if err := apply(t, s, policy, batch(5, 5)); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(t, s, policy, batch(3, 3)); err == nil || !strings.Contains(err.Error(), "in sequence") {
+			t.Fatalf("stale batch error = %v", err)
+		}
+		if err := apply(t, s, policy, batch(6, 6)); err != nil {
+			t.Fatal(err)
+		}
+		if got := kv(t, "ordered"); got["a"] != 6 {
+			t.Fatalf("ordered table = %v, want a=6", got)
+		}
+	})
+
 	t.Run("existing varchar columns get their own code page", func(t *testing.T) {
 		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
 			CREATE TABLE landing.codepages (k nvarchar(50) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
