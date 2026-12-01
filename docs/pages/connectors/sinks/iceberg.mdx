@@ -116,6 +116,13 @@ catalog.
 Upsert, delete, and merge buffer each resource's Arrow batches and
 spill them to a compressed temporary file after `stage_buffer_limit_mb`. At
 commit, they write the buffered rows to Parquet and update the Iceberg table.
+A spilled buffer also writes its key columns to a second file, and the sink
+finds each key's latest row and writes equality deletes from those keys alone.
+The surviving rows stream from the buffer to the Parquet writer in small
+slices, so a spilled buffer is never loaded into memory whole. Beyond the open
+writers, commit memory holds each distinct key once with its text, plus about
+one byte and one bit for every buffered row. A `copy-on-write` commit also
+holds a filter naming every touched key.
 
 `EnsureSchema` is outside the stage. It may create the namespace or table, or
 commit add-only schema evolution, before extraction begins. Those catalog

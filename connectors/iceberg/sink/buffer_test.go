@@ -8,6 +8,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -16,6 +17,7 @@ func TestRecordBufOwnsInMemoryBatchUntilClose(t *testing.T) {
 	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
 	b := testBatch(t, alloc)
 	rb := newRecordBuf(1 << 20)
+	keyed(t, rb)
 
 	if err := rb.append(b, arrowbatch.Bytes(b.Rows())); err != nil {
 		t.Fatal(err)
@@ -42,6 +44,7 @@ func TestRecordBufSpillDoesNotDependOnBatchLifetime(t *testing.T) {
 	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
 	b := testBatch(t, alloc)
 	rb := newRecordBuf(0) // any non-empty batch spills immediately
+	keyed(t, rb)
 
 	if err := rb.append(b, arrowbatch.Bytes(b.Rows())); err != nil {
 		t.Fatal(err)
@@ -62,6 +65,15 @@ func TestRecordBufSpillDoesNotDependOnBatchLifetime(t *testing.T) {
 
 	rb.close(context.Background())
 	alloc.AssertSize(t, 0)
+}
+
+// keyed binds rb to a policy keyed on id, as a mutation buffer is before its
+// first append.
+func keyed(t *testing.T, rb *recordBuf) {
+	t.Helper()
+	if err := rb.setPolicy(filament.WritePolicy{Keys: []string{"id"}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testBatch(t *testing.T, alloc memory.Allocator) *arrowbatch.Batch {

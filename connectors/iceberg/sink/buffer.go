@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -19,8 +20,10 @@ import (
 
 // recordBuf accumulates one resource's batches for a pending commit. It holds
 // them in memory until their byte count exceeds the configured limit, then spills
-// every batch to an Arrow IPC file (LZ4) and streams the rest straight to disk.
-// Row operations stay in memory (one byte per row) beside the batches. An append
+// every batch to an Arrow IPC file (LZ4) and streams the rest straight to disk,
+// with a second file holding only the key columns, so folding by key never
+// decodes whole rows. Row operations stay in memory (one byte per row) beside
+// the batches. An append
 // or replace buffer instead writes its batches to data files as they arrive
 // (see files).
 // mu serializes Apply calls for the resource; Commit and Abort run after every
@@ -38,10 +41,14 @@ type recordBuf struct {
 	// in-memory path: retained owned batches
 	mem []*arrowbatch.Batch
 
-	// spill path — non-nil once the buffer has exceeded limitBytes
-	file   *os.File
-	bw     *bufio.Writer
-	writer *ipc.Writer
+	// spill path — non-nil once the buffer has exceeded limitBytes: every
+	// batch, and the same batches' key columns alone
+	file *spillFile
+	keys *spillFile
+
+	// keySchema and keyIdx project a batch onto its primary key columns.
+	keySchema *arrow.Schema
+	keyIdx    []int
 
 	// ops holds each spilled or retained batch's operations, in batch order; nil
 	// entries are all-insert batches.
@@ -140,6 +147,11 @@ func (rb *recordBuf) append(b *arrowbatch.Batch, nbytes int64) error {
 		return err
 	}
 	rows := b.Rows()
+	if rb.keySchema == nil {
+		if err := rb.bindKeys(); err != nil {
+			return err
+		}
+	}
 	rb.ops = append(rb.ops, ops)
 
 	if rb.file == nil && rb.bytes > rb.limitBytes {
@@ -148,10 +160,44 @@ func (rb *recordBuf) append(b *arrowbatch.Batch, nbytes int64) error {
 		}
 	}
 	if rb.file != nil {
-		return rb.writer.Write(rows)
+		return rb.spillBatch(rows)
 	}
 	rb.mem = append(rb.mem, b.Retain())
 	return nil
+}
+
+// bindKeys resolves the policy's key columns in the buffer's schema.
+func (rb *recordBuf) bindKeys() error {
+	fields := make([]arrow.Field, len(rb.policy.Keys))
+	idx := make([]int, len(rb.policy.Keys))
+	for n, k := range rb.policy.Keys {
+		found := rb.schema.FieldIndices(k)
+		if len(found) == 0 {
+			return fmt.Errorf("primary key %q is not in the batch schema", k)
+		}
+		idx[n], fields[n] = found[0], rb.schema.Field(found[0])
+	}
+	rb.keySchema, rb.keyIdx = arrow.NewSchema(fields, nil), idx
+	return nil
+}
+
+// keyBatch projects rows onto the key columns without copying them.
+func (rb *recordBuf) keyBatch(rows arrow.RecordBatch) arrow.RecordBatch {
+	cols := make([]arrow.Array, len(rb.keyIdx))
+	for n, c := range rb.keyIdx {
+		cols[n] = rows.Column(c)
+	}
+	return array.NewRecordBatch(rb.keySchema, cols, rows.NumRows())
+}
+
+// spillBatch writes rows to the row file and their keys to the key file.
+func (rb *recordBuf) spillBatch(rows arrow.RecordBatch) error {
+	if err := rb.file.write(rows); err != nil {
+		return err
+	}
+	keys := rb.keyBatch(rows)
+	defer keys.Release()
+	return rb.keys.write(keys)
 }
 
 func (rb *recordBuf) validate(mode writeMode) error {
@@ -182,18 +228,18 @@ func (rb *recordBuf) validate(mode writeMode) error {
 	return nil
 }
 
-// spill moves the retained batches to a new IPC temp file and switches to disk
+// spill moves the retained batches to new IPC temp files and switches to disk
 // mode.
 func (rb *recordBuf) spill() error {
-	f, err := os.CreateTemp("", "iceberg-stage-*.arrow")
-	if err != nil {
-		return fmt.Errorf("iceberg sink: spill: %w", err)
+	var err error
+	if rb.file, err = newSpillFile(rb.schema); err != nil {
+		return err
 	}
-	rb.file = f
-	rb.bw = bufio.NewWriterSize(f, 1<<20)
-	rb.writer = ipc.NewWriter(rb.bw, ipc.WithSchema(rb.schema), ipc.WithLZ4(), ipc.WithAllocator(memory.DefaultAllocator))
+	if rb.keys, err = newSpillFile(rb.keySchema); err != nil {
+		return err
+	}
 	for _, b := range rb.mem {
-		if err := rb.writer.Write(b.Rows()); err != nil {
+		if err := rb.spillBatch(b.Rows()); err != nil {
 			return err // rb.mem still owns every batch; close releases them
 		}
 	}
@@ -217,31 +263,25 @@ func (rb *recordBuf) stream(fn func(rows arrow.RecordBatch, ops []rowmodel.Opera
 		}
 		return nil
 	}
-	if rb.writer != nil { // first read: seal the stream
-		if err := rb.writer.Close(); err != nil {
-			return err
+	return rb.file.each(func(i int, rows arrow.RecordBatch) error { return fn(rows, rb.ops[i]) })
+}
+
+// streamKeys yields each buffered batch's key columns, in append order, as
+// stream does the whole batches. A spilled buffer reads its key file, so the
+// rest of each row is never decoded.
+func (rb *recordBuf) streamKeys(fn func(i int, keys arrow.RecordBatch) error) error {
+	if rb.file == nil {
+		for i, b := range rb.mem {
+			keys := rb.keyBatch(b.Rows())
+			err := fn(i, keys)
+			keys.Release()
+			if err != nil {
+				return err
+			}
 		}
-		if err := rb.bw.Flush(); err != nil {
-			return err
-		}
-		rb.writer = nil
+		return nil
 	}
-	if _, err := rb.file.Seek(0, 0); err != nil {
-		return err
-	}
-	rdr, err := ipc.NewReader(bufio.NewReaderSize(rb.file, 1<<20), ipc.WithAllocator(memory.DefaultAllocator))
-	if err != nil {
-		return err
-	}
-	defer rdr.Release()
-	i := 0
-	for rdr.Next() {
-		if err := fn(rdr.RecordBatch(), rb.ops[i]); err != nil {
-			return err
-		}
-		i++
-	}
-	return rdr.Err()
+	return rb.keys.each(fn)
 }
 
 // close releases retained batches, removes any temp file, and deletes data
@@ -256,10 +296,69 @@ func (rb *recordBuf) close(ctx context.Context) error {
 		b.Release()
 	}
 	rb.mem = nil
-	if rb.file != nil {
-		_ = rb.file.Close()
-		_ = os.Remove(rb.file.Name())
-		rb.file = nil
-	}
+	rb.file.close()
+	rb.keys.close()
+	rb.file, rb.keys = nil, nil
 	return err
+}
+
+// spillFile is an Arrow IPC temp file (LZ4) written in order and then read
+// back any number of times.
+type spillFile struct {
+	file   *os.File
+	bw     *bufio.Writer
+	writer *ipc.Writer
+}
+
+func newSpillFile(schema *arrow.Schema) (*spillFile, error) {
+	f, err := os.CreateTemp("", "iceberg-stage-*.arrow")
+	if err != nil {
+		return nil, fmt.Errorf("iceberg sink: spill: %w", err)
+	}
+	bw := bufio.NewWriterSize(f, 1<<20)
+	w := ipc.NewWriter(bw, ipc.WithSchema(schema), ipc.WithLZ4(), ipc.WithAllocator(memory.DefaultAllocator))
+	return &spillFile{file: f, bw: bw, writer: w}, nil
+}
+
+func (s *spillFile) write(rec arrow.RecordBatch) error {
+	return s.writer.Write(rec)
+}
+
+// each seals the file on its first call, then yields its batches in order.
+// Each batch belongs to fn for the duration of the call only.
+func (s *spillFile) each(fn func(i int, rec arrow.RecordBatch) error) error {
+	if s.writer != nil {
+		if err := s.writer.Close(); err != nil {
+			return err
+		}
+		if err := s.bw.Flush(); err != nil {
+			return err
+		}
+		s.writer = nil
+	}
+	if _, err := s.file.Seek(0, 0); err != nil {
+		return err
+	}
+	rdr, err := ipc.NewReader(bufio.NewReaderSize(s.file, 1<<20), ipc.WithAllocator(memory.DefaultAllocator))
+	if err != nil {
+		return err
+	}
+	defer rdr.Release()
+	i := 0
+	for rdr.Next() {
+		if err := fn(i, rdr.RecordBatch()); err != nil {
+			return err
+		}
+		i++
+	}
+	return rdr.Err()
+}
+
+// close removes the file. A nil spill file closes as a no-op.
+func (s *spillFile) close() {
+	if s == nil {
+		return
+	}
+	_ = s.file.Close()
+	_ = os.Remove(s.file.Name())
 }
