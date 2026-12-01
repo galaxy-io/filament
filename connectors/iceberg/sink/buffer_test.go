@@ -16,7 +16,7 @@ import (
 func TestRecordBufOwnsInMemoryBatchUntilClose(t *testing.T) {
 	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
 	b := testBatch(t, alloc)
-	rb := newRecordBuf(1 << 20)
+	rb := newRecordBuf(newStageBudget(1 << 20))
 	keyed(t, rb)
 
 	if err := rb.append(b, arrowbatch.Bytes(b.Rows())); err != nil {
@@ -43,7 +43,7 @@ func TestRecordBufOwnsInMemoryBatchUntilClose(t *testing.T) {
 func TestRecordBufSpillDoesNotDependOnBatchLifetime(t *testing.T) {
 	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
 	b := testBatch(t, alloc)
-	rb := newRecordBuf(0) // any non-empty batch spills immediately
+	rb := newRecordBuf(newStageBudget(0)) // any non-empty batch spills immediately
 	keyed(t, rb)
 
 	if err := rb.append(b, arrowbatch.Bytes(b.Rows())); err != nil {
@@ -65,6 +65,44 @@ func TestRecordBufSpillDoesNotDependOnBatchLifetime(t *testing.T) {
 
 	rb.close(context.Background())
 	alloc.AssertSize(t, 0)
+}
+
+// TestStageBudgetIsSharedAcrossBuffers stages two tables under one budget
+// that fits a single batch. The second table's batch does not fit beside the
+// first, so that buffer spills while the first stays in memory, and closing a
+// buffer returns its share.
+func TestStageBudgetIsSharedAcrossBuffers(t *testing.T) {
+	ctx := context.Background()
+	first := testBatch(t, memory.DefaultAllocator)
+	defer first.Release()
+	size := arrowbatch.Bytes(first.Rows())
+	budget := newStageBudget(size)
+	a, b := newRecordBuf(budget), newRecordBuf(budget)
+	keyed(t, a)
+	keyed(t, b)
+	if err := a.append(first, size); err != nil {
+		t.Fatal(err)
+	}
+	second := testBatch(t, memory.DefaultAllocator)
+	defer second.Release()
+	if err := b.append(second, size); err != nil {
+		t.Fatal(err)
+	}
+	if a.file != nil || len(a.mem) != 1 {
+		t.Fatalf("first buffer: spilled %v, %d batches in memory", a.file != nil, len(a.mem))
+	}
+	if b.file == nil || len(b.mem) != 0 {
+		t.Fatalf("second buffer: spilled %v, %d batches in memory", b.file != nil, len(b.mem))
+	}
+	if err := a.close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if budget.used != 0 {
+		t.Fatalf("budget holds %d bytes after the in-memory buffer closed", budget.used)
+	}
+	if err := b.close(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // keyed binds rb to a policy keyed on id, as a mutation buffer is before its

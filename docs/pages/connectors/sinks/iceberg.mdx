@@ -26,7 +26,7 @@ catalog. Rows remain staged until their resource commits.
 | `catalog.provider` | Connection | — | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
 | `table.location_root` | Connection | — | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
 | `namespace` | Pipeline | `default` | Destination namespace, dot-separated |
-| `stage_buffer_limit_mb` | Pipeline | `256` | In-memory buffer threshold in MiB before upsert, delete, and merge runs spill to temp files |
+| `stage_buffer_limit_mb` | Pipeline | `256` | In-memory staging limit in MiB, shared by every upsert, delete, and merge table of a run, before their rows spill to temp files |
 | `commit_interval` | Pipeline | `1m` | How often a continuous run commits to the table. Longer intervals write fewer, larger files and snapshots. |
 | `commit_concurrency` | Pipeline | `8` | Append and replace tables committed at once, from 1 through 64. Upsert, delete, and merge tables commit one at a time |
 | `update_mode` | Pipeline, Table | `copy-on-write` | How new tables apply updates and deletes, `merge-on-read` or `copy-on-write`. Set it on the pipeline for every table, and on a table to override the pipeline. Existing tables keep their own setting. |
@@ -121,9 +121,11 @@ with begin a new file, so the cut keeps up with the data. A partitioned table ke
 per partition it has written, so its memory grows with the partitions a run
 touches. `copy-on-write` rewrites use the table's own row group settings.
 
-Upsert, delete, and merge buffer each resource's Arrow batches and
-spill them to a compressed temporary file after `stage_buffer_limit_mb`. At
-commit, they write the buffered rows to Parquet and update the Iceberg table.
+Upsert, delete, and merge buffer each resource's Arrow batches in memory.
+Every table of a run shares one `stage_buffer_limit_mb` budget, and a table
+whose next batch does not fit spills its buffer to a compressed temporary
+file. At commit, they write the buffered rows to Parquet and update the
+Iceberg table.
 A spilled buffer also writes its key columns to a second file, and the sink
 finds each key's latest row and writes equality deletes from those keys alone.
 The surviving rows stream from the buffer to the Parquet writer in small

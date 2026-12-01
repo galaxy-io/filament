@@ -46,7 +46,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	st.mu.Lock()
 	rb := st.buf[b.Resource]
 	if rb == nil {
-		rb = newRecordBuf(s.stageBufLimitBytes)
+		rb = newRecordBuf(st.budget)
 		st.buf[b.Resource] = rb
 	}
 	st.mu.Unlock()

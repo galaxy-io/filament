@@ -224,7 +224,7 @@ func TestCreatePropertiesFollowUpdateMode(t *testing.T) {
 // one deleted at the end does not. The sequence stops cleanly when its
 // consumer does and can be ranged again, as a retried commit does.
 func TestMutationRowsStreamFromSpilledBuffer(t *testing.T) {
-	rb := newRecordBuf(0) // every batch spills
+	rb := newRecordBuf(newStageBudget(0)) // every batch spills
 	keyed(t, rb)
 	defer func() { _ = rb.close(context.Background()) }()
 	batches := [][]mutationRow{

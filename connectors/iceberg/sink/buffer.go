@@ -18,9 +18,40 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// stageBudget bounds the Arrow bytes that every buffer of a stage holds in
+// memory together, so a run staging many tables holds stage_buffer_limit_mb in
+// all rather than that much per table. A buffer whose next batch does not fit
+// spills itself; it never waits on another buffer's lock.
+type stageBudget struct {
+	mu    sync.Mutex
+	limit int64
+	used  int64
+}
+
+func newStageBudget(limit int64) *stageBudget {
+	return &stageBudget{limit: limit}
+}
+
+// reserve claims n bytes if they fit.
+func (b *stageBudget) reserve(n int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.used+n > b.limit {
+		return false
+	}
+	b.used += n
+	return true
+}
+
+func (b *stageBudget) release(n int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.used -= n
+}
+
 // recordBuf accumulates one resource's batches for a pending commit. It holds
-// them in memory until their byte count exceeds the configured limit, then spills
-// every batch to an Arrow IPC file (LZ4) and streams the rest straight to disk,
+// them in memory while they fit the stage's budget, then spills every batch
+// to an Arrow IPC file (LZ4) and streams the rest straight to disk,
 // with a second file holding only the key columns, so folding by key never
 // decodes whole rows. Row operations stay in memory (one byte per row) beside
 // the batches. An append
@@ -29,20 +60,21 @@ import (
 // mu serializes Apply calls for the resource; Commit and Abort run after every
 // Apply has returned.
 type recordBuf struct {
-	mu         sync.Mutex
-	limitBytes int64
-	bytes      int64 // Arrow buffer bytes appended
-	count      int   // rows appended
-	rowBytes   int64 // the widest batch's Arrow bytes per row
-	hasUpdate  bool
-	hasDelete  bool
-	policy     *filament.WritePolicy
-	schema     *arrow.Schema
+	mu        sync.Mutex
+	budget    *stageBudget
+	bytes     int64 // Arrow buffer bytes appended
+	count     int   // rows appended
+	rowBytes  int64 // the widest batch's Arrow bytes per row
+	hasUpdate bool
+	hasDelete bool
+	policy    *filament.WritePolicy
+	schema    *arrow.Schema
 
-	// in-memory path: retained owned batches
-	mem []*arrowbatch.Batch
+	// in-memory path: retained owned batches, and the budget they hold
+	mem      []*arrowbatch.Batch
+	memBytes int64
 
-	// spill path — non-nil once the buffer has exceeded limitBytes: every
+	// spill path — non-nil once a batch did not fit the budget: every
 	// batch, and the same batches' key columns alone
 	file *spillFile
 	keys *spillFile
@@ -60,8 +92,8 @@ type recordBuf struct {
 	files *streamedFiles
 }
 
-func newRecordBuf(limitBytes int64) *recordBuf {
-	return &recordBuf{limitBytes: limitBytes}
+func newRecordBuf(budget *stageBudget) *recordBuf {
+	return &recordBuf{budget: budget}
 }
 
 func (rb *recordBuf) setPolicy(policy filament.WritePolicy) error {
@@ -158,16 +190,27 @@ func (rb *recordBuf) append(b *arrowbatch.Batch, nbytes int64) error {
 	}
 	rb.ops = append(rb.ops, ops)
 
-	if rb.file == nil && rb.bytes > rb.limitBytes {
+	if rb.file == nil {
+		if rb.budget.reserve(nbytes) {
+			rb.mem = append(rb.mem, b.Retain())
+			rb.memBytes += nbytes
+			return nil
+		}
 		if err := rb.spill(); err != nil {
 			return err
 		}
 	}
-	if rb.file != nil {
-		return rb.spillBatch(rows)
+	return rb.spillBatch(rows)
+}
+
+// releaseMem drops the retained batches and returns their budget.
+func (rb *recordBuf) releaseMem() {
+	for _, b := range rb.mem {
+		b.Release()
 	}
-	rb.mem = append(rb.mem, b.Retain())
-	return nil
+	rb.mem = nil
+	rb.budget.release(rb.memBytes)
+	rb.memBytes = 0
 }
 
 // bindKeys resolves the policy's key columns in the buffer's schema.
@@ -247,10 +290,7 @@ func (rb *recordBuf) spill() error {
 			return err // rb.mem still owns every batch; close releases them
 		}
 	}
-	for _, b := range rb.mem {
-		b.Release()
-	}
-	rb.mem = nil
+	rb.releaseMem()
 	return nil
 }
 
@@ -296,10 +336,7 @@ func (rb *recordBuf) close(ctx context.Context) error {
 		err = rb.files.abort(ctx)
 		rb.files = nil
 	}
-	for _, b := range rb.mem {
-		b.Release()
-	}
-	rb.mem = nil
+	rb.releaseMem()
 	rb.file.close()
 	rb.keys.close()
 	rb.file, rb.keys = nil, nil

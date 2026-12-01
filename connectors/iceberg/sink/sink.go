@@ -78,11 +78,13 @@ type iceTable struct {
 	primaryKey []string
 }
 
-// stage holds per-resource row buffers for one pending commit.
+// stage holds per-resource row buffers for one pending commit, which share
+// one in-memory budget.
 type stage struct {
 	mu        sync.Mutex
 	buf       map[string]*recordBuf
 	committed map[string]bool
+	budget    *stageBudget
 }
 
 // New returns an unconfigured iceberg sink.
@@ -224,7 +226,6 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 		if mode == "" {
 			mode = writeModeReplace
 		}
-		limit := s.stageBufLimitBytes
 		s.mu.Unlock()
 		if it == nil {
 			return fmt.Errorf("iceberg sink: promote %s: no schema", resource)
@@ -234,7 +235,7 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 			if mode != writeModeReplace {
 				continue
 			}
-			rb = newRecordBuf(limit)
+			rb = newRecordBuf(st.budget)
 			st.buf[resource] = rb
 		}
 		mode = rb.writeMode(mode)
