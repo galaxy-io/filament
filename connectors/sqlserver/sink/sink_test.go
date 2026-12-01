@@ -33,8 +33,33 @@ func TestColumnType(t *testing.T) {
 		{rowmodel.Field{Logical: rowmodel.LogicalUUID}, "uniqueidentifier"},
 		{rowmodel.Field{Logical: rowmodel.LogicalJSON}, "nvarchar(max)"},
 	} {
-		if got := columnType(tc.field); got != tc.want {
+		if got := columnType(tc.field, false); got != tc.want {
 			t.Errorf("columnType(%s) = %q, want %q", tc.field.Logical, got, tc.want)
+		}
+	}
+}
+
+func TestColumnTypeSameEngine(t *testing.T) {
+	for _, tc := range []struct {
+		native  string
+		logical rowmodel.LogicalType
+		want    string
+	}{
+		{"varchar(44)", rowmodel.LogicalString, "nvarchar(44)"},
+		{"nvarchar(100)", rowmodel.LogicalString, "nvarchar(100)"},
+		{"char(10)", rowmodel.LogicalString, "nchar(10)"},
+		{"varchar(5000)", rowmodel.LogicalString, "nvarchar(max)"},
+		{"text", rowmodel.LogicalString, "nvarchar(max)"},
+		{"varbinary(16)", rowmodel.LogicalBytes, "varbinary(16)"},
+		{"binary(8)", rowmodel.LogicalBytes, "binary(8)"},
+		{"decimal(10,2)", rowmodel.LogicalDecimal, "nvarchar(max)"}, // logical decimal without precision
+	} {
+		f := rowmodel.Field{Logical: tc.logical, Native: tc.native}
+		if got := columnType(f, true); got != tc.want {
+			t.Errorf("columnType(%s, same engine) = %q, want %q", tc.native, got, tc.want)
+		}
+		if got, plain := columnType(f, true), columnType(f, false); !strings.HasSuffix(plain, "(max)") && got != plain {
+			t.Errorf("%s: same engine changed a bounded type %q to %q", tc.native, plain, got)
 		}
 	}
 }

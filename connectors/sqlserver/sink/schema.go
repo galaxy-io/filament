@@ -56,7 +56,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		idents[i] = quoteIdent(f.Name)
 		typ, key := keyTypes[f.Name]
 		if !key {
-			typ = columnType(f)
+			typ = columnType(f, schema.Engine == sourceEngine)
 		}
 		add[i] = idents[i] + " " + typ + " NULL"
 		cols[i] = idents[i] + " " + typ

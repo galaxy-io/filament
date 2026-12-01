@@ -78,12 +78,19 @@ Different tables fold in parallel.
 | `float32` / `float64` | `real` / `float` |
 | `decimal` up to precision 38 | `decimal(p,s)` |
 | `decimal` unbounded or wider | `nvarchar(max)`, the exact text |
-| `string`, `json`, `array` | `nvarchar(max)` |
-| `bytes` | `varbinary(max)` |
+| `string`, `json`, `array` | `nvarchar(max)`, or bounded from a SQL Server source |
+| `bytes` | `varbinary(max)`, or bounded from a SQL Server source |
 | `date` / `time` | `date` / `time(6)` |
 | `timestamp` | `datetime2(6)` |
 | `timestamptz` | `datetimeoffset(6)` in UTC |
 | `uuid` | `uniqueidentifier` |
+
+When the source is SQL Server, a bounded `varchar(n)` or `nvarchar(n)` column
+lands as `nvarchar(n)`, `char(n)` and `nchar(n)` as `nchar(n)`, and
+`varbinary(n)` and `binary(n)` keep their type. Text lands as Unicode because
+the source declaration carries no collation. Every value of the source column
+fits. Bounded columns load and fold faster than `max` ones, about twice as
+fast in the benchmark.
 
 An index key cannot hold a `max` type, and SQL Server caps a clustered key at
 900 bytes. A lone text key is `nvarchar(450)` and a lone binary key

@@ -28,9 +28,19 @@ const keyCollation = "Latin1_General_100_BIN2"
 // maxIdentifier is SQL Server's limit on an identifier, in characters.
 const maxIdentifier = 128
 
-// columnType picks the destination type for a non-key column from its logical
-// type.
-func columnType(f rowmodel.Field) string {
+// sourceEngine is the Engine of schemas read by the SQL Server source, whose
+// native declarations this sink can bound its text and binary columns by.
+const sourceEngine = "sqlserver"
+
+// columnType picks the destination type for a non-key column. A same-engine
+// schema keeps the bounded length of its text and binary columns, since a max
+// type costs the load and the fold. Everything else maps from the logical type.
+func columnType(f rowmodel.Field, sameEngine bool) string {
+	if sameEngine {
+		if typ, ok := boundedNative(f); ok {
+			return typ
+		}
+	}
 	switch f.Logical {
 	case rowmodel.LogicalBool:
 		return "bit"
@@ -67,6 +77,37 @@ func columnType(f rowmodel.Field) string {
 	}
 }
 
+// boundedNative maps a SQL Server source column's bounded text or binary
+// declaration to a destination type that holds every value it can. Text lands
+// as Unicode, since the declaration carries no collation and another code page
+// may not hold its characters. n bytes of varchar hold at most n characters,
+// so nvarchar(n) fits them. Fixed-width char keeps its padding as nchar.
+func boundedNative(f rowmodel.Field) (string, bool) {
+	name, arg, ok := strings.Cut(strings.ToLower(f.Native), "(")
+	if !ok || !strings.HasSuffix(arg, ")") {
+		return "", false
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(arg, ")"))
+	if err != nil || n < 1 {
+		return "", false // max, or not a length
+	}
+	switch {
+	case f.Logical == rowmodel.LogicalString && (name == "varchar" || name == "nvarchar"):
+		if n <= 4000 {
+			return "nvarchar(" + strconv.Itoa(n) + ")", true
+		}
+	case f.Logical == rowmodel.LogicalString && (name == "char" || name == "nchar"):
+		if n <= 4000 {
+			return "nchar(" + strconv.Itoa(n) + ")", true
+		}
+	case f.Logical == rowmodel.LogicalBytes && (name == "varbinary" || name == "binary"):
+		if n <= 8000 {
+			return name + "(" + strconv.Itoa(n) + ")", true
+		}
+	}
+	return "", false
+}
+
 func boundedDecimal(f rowmodel.Field) bool { return f.Precision > 0 && f.Precision <= 38 }
 
 // maxKeyBytes is SQL Server's limit on a clustered index key, summed over its
@@ -88,7 +129,7 @@ func keyColumnTypes(fields []rowmodel.Field, pk []string) (map[string]string, er
 			return nil, fmt.Errorf("primary key column %q is not in the schema", k)
 		}
 		f := fields[i]
-		if typ := columnType(f); !strings.HasSuffix(typ, "(max)") {
+		if typ := columnType(f, false); !strings.HasSuffix(typ, "(max)") {
 			out[k] = typ
 			budget -= fixedSize(f)
 			continue
