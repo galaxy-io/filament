@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,9 @@ type fakeBigQuery struct {
 	statements                                      []string
 	appends, finalizes, commits                     int
 	deletes                                         int
+	cancels                                         []string
+	cancelLag                                       int
+	stopping                                        map[string]int
 	appendLogicalBytes, appendCompressedBytes       int64
 	loseAppend, badCount, rejectCommit, failPublish bool
 	holdAppend                                      <-chan struct{}
@@ -147,7 +151,36 @@ func (f *fakeBigQuery) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.Contains(r.URL.Path, "/jobs") {
+		if r.Method == "GET" && name == "jobs" {
+			listed := []map[string]any{}
+			for _, job := range f.jobs {
+				if strings.EqualFold(job["status"].(map[string]any)["state"].(string), r.URL.Query().Get("stateFilter")) {
+					listed = append(listed, job)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": listed})
+			return
+		}
+		if r.Method == "POST" && name == "cancel" {
+			id := parts[len(parts)-2]
+			f.cancels = append(f.cancels, id)
+			if f.cancelLag == 0 {
+				f.jobs[id]["status"] = map[string]any{"state": "DONE", "errorResult": map[string]any{"reason": "stopped", "message": "cancelled"}}
+			} else {
+				if f.stopping == nil {
+					f.stopping = map[string]int{}
+				}
+				f.stopping[id] = f.cancelLag
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"job": f.jobs[id]})
+			return
+		}
 		if r.Method == "GET" {
+			if f.stopping[name] > 0 {
+				if f.stopping[name]--; f.stopping[name] == 0 {
+					f.jobs[name]["status"] = map[string]any{"state": "DONE"}
+				}
+			}
 			job, ok := f.jobs[name]
 			if !ok {
 				http.Error(w, `{"error":{"code":404,"message":"missing"}}`, 404)
@@ -503,7 +536,7 @@ func TestPublicationSegmentRecovery(t *testing.T) {
 	if err := sink.publish(context.Background(), state); err != nil {
 		t.Fatal(err)
 	}
-	identity := jobID(sink.run, state.definition.qualified, "publish_v3", 0, 0, sink.execution+"\x00"+string(filament.WriteAppend))
+	identity := jobID(sink.run, sink.execution, state.definition.qualified, "publish_v3", 0, 0, string(filament.WriteAppend))
 	marker, _, _ := strings.Cut(fake.statements[0], "\n")
 	// Recovery with identical data/checkpoints can use another staging table.
 	if err := sink.runQuery(context.Background(), marker+"\nINSERT FROM ANOTHER STAGE", identity); err != nil {
@@ -522,6 +555,46 @@ func TestPublicationSegmentRecovery(t *testing.T) {
 	}
 	if len(fake.statements) != 2 {
 		t.Fatal("continuation reused previous publication")
+	}
+}
+
+func TestOpenSettlesEarlierPublications(t *testing.T) {
+	sink, fake := newFixture(t, filament.IngestionCDCMerge, "one")
+	sink.execution = "current"
+	seed := func(id, state string) string {
+		fake.jobs[id] = map[string]any{
+			"jobReference":  map[string]any{"projectId": "project", "jobId": id, "location": "US"},
+			"configuration": map[string]any{"query": map[string]any{"query": "MERGE"}},
+			"status":        map[string]any{"state": state},
+		}
+		return id
+	}
+	publish := func(run filament.RunID, execution string) string {
+		return jobID(run, execution, "project.dataset.one", "publish_v3", 0, 0, string(filament.WriteMerge))
+	}
+	pending := seed(publish(sink.run, "earlier-pending"), "PENDING")
+	running := seed(publish(sink.run, "earlier-running"), "RUNNING")
+	seed(publish(sink.run, "earlier-finished"), "DONE")
+	seed(publish(sink.run, sink.execution), "RUNNING")
+	seed(publish("another-run", "earlier"), "RUNNING")
+	seed("unrelated_job", "RUNNING")
+	// Each job outlives its cancel by one status check.
+	fake.cancelLag = 2
+	if err := sink.settlePredecessors(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	slices.Sort(fake.cancels)
+	want := []string{pending, running}
+	slices.Sort(want)
+	if !slices.Equal(fake.cancels, want) {
+		t.Fatalf("cancelled %v, want only this run's earlier jobs %v", fake.cancels, want)
+	}
+	for _, id := range want {
+		if state := fake.jobs[id]["status"].(map[string]any)["state"]; state != "DONE" {
+			t.Fatalf("job %s left %v, want it finished before the write starts", id, state)
+		}
 	}
 }
 

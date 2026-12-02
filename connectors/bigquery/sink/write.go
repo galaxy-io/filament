@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"hash/crc32"
+	"log/slog"
 	"math"
 	"net/url"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/api/iterator"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -294,9 +297,76 @@ func (s *Sink) runQuery(ctx context.Context, statement, id string) error {
 	return status.Err()
 }
 
-func jobID(run filament.RunID, destination, phase string, part int, seq uint64, identity string) string {
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d\x00%s", run, destination, phase, part, seq, identity)))
-	return fmt.Sprintf("filament_%s_%x", phase, digest[:16])
+// jobID names one publication job. It leads with the run and then the
+// execution, so a later worker can tell this run's jobs from a job listing and
+// its own write's jobs from an earlier one's.
+func jobID(run filament.RunID, execution, destination, phase string, part int, seq uint64, identity string) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%s", run, execution, destination, phase, part, seq, identity)))
+	return fmt.Sprintf("%s%s_%x", jobScope(run, execution), phase, digest[:16])
+}
+
+// runJobScope is the job ID prefix of every job of a run.
+func runJobScope(run filament.RunID) string {
+	token := sha256.Sum256([]byte(run))
+	return fmt.Sprintf("filament_%x_", token[:8])
+}
+
+// jobScope is the job ID prefix of every job of one execution of a run.
+func jobScope(run filament.RunID, execution string) string {
+	token := sha256.Sum256([]byte(execution))
+	return fmt.Sprintf("%s%x_", runJobScope(run), token[:8])
+}
+
+// settlePredecessors stops the jobs an earlier worker of this run left pending
+// or running and waits for each to end. A worker that dies while publishing
+// leaves its query running in BigQuery, where it would land on top of whatever
+// this write publishes. Jobs of this write's own execution stay: a redelivery
+// adopts them in runQuery.
+func (s *Sink) settlePredecessors(ctx context.Context) error {
+	run, own := runJobScope(s.run), jobScope(s.run, s.execution)
+	var earlier []*bigquery.Job
+	// Pending is read first so a job that starts between the two listings is
+	// still seen.
+	for _, state := range []bigquery.State{bigquery.Pending, bigquery.Running} {
+		jobs := s.client.Jobs(ctx)
+		jobs.State = state
+		for {
+			job, err := jobs.Next()
+			if errors.Is(err, iterator.Done) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(job.ID(), run) && !strings.HasPrefix(job.ID(), own) {
+				earlier = append(earlier, job)
+			}
+		}
+	}
+	for _, job := range earlier {
+		if err := job.Cancel(ctx); err != nil {
+			return err
+		}
+	}
+	// Cancel returns before the job stops, and a job can finish in spite of it.
+	for _, job := range earlier {
+		for {
+			status, err := job.Status(ctx)
+			if err != nil {
+				return err
+			}
+			if status.Done() {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(settlePollInterval):
+			}
+		}
+		slog.InfoContext(ctx, "BigQuery job of an earlier worker settled", "component", "bigquery", "event.name", "bigquery.publication.settled", "run_id", s.run, "job_id", job.ID())
+	}
+	return nil
 }
 
 func destinationURI(project, dataset, resource string) string {
