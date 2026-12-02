@@ -1,0 +1,69 @@
+---
+title: "Framer source connector"
+sidebarTitle: "Framer"
+description: "Receive Framer form submissions through a durable JetStream inbox"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-framer-dark.svg"
+---
+
+Connector ID `framer`
+
+The Framer source receives form submissions that a Framer site posts as
+webhooks. Framer sends each submission straight to Filament with no relay in
+between. Each form posts to its own resource and produces append-only rows in a
+continuous run. The source shares the
+[webhook source](/pages/connectors/sources/webhook)'s inbox, delivery
+lifecycle, and limits.
+
+## Setup
+
+Enable [webhooks](/pages/guides/deployment/configuration#webhooks) on the
+server and set `WEBHOOK_PUBLIC_BASE_URL` to an `https://` origin. Framer only
+posts to `https://` URLs, so a local receiver needs a tunnel.
+
+1. Create a Framer source. Filament generates its signing key and shows it once
+   with the delivery URL. Copy both before you close the dialog.
+2. Create a continuous pipeline that reads the source. On the **Select
+   resources** step, add one resource per form, such as `contact_form`. Run the
+   pipeline.
+3. In Framer, select the form on the canvas. Click **Add…** next to **Send To**
+   and choose **Webhook**.
+4. Set the webhook URL to the delivery URL followed by `/` and the resource
+   name, such as `https://hooks.example.com/hooks/<source-connection-id>/contact_form`.
+5. Paste the source's signing key as the webhook secret and publish the site.
+
+Framer requires a secret of at least 32 characters. A key Filament generates is
+long enough. An imported key shorter than 32 characters is rejected.
+
+Run the pipeline before the form goes live. Until a pipeline has run, the
+endpoint answers `503`. Framer retries a failed request up to five times and
+then drops the submission.
+
+## Deliveries
+
+Framer posts each submission as flat JSON with one key per form input. The
+receiver verifies the `Framer-Signature` header against the raw body and the
+`Framer-Webhook-Submission-Id` header. It answers with the configured success
+status, `202` by default, only after the inbox stores the submission. It never
+redirects, since Framer does not follow redirects.
+
+The submission ID becomes `provider_delivery_id`. A retry carries the same
+submission ID and bytes, so it returns the original receipt and is stored once.
+
+To replace the signing key, open the source and choose **Rotate** in its
+**Secrets** section. Paste the new key into Framer. The previous key keeps
+verifying for 72 hours.
+
+## Replay protection
+
+Framer sends no timestamp, so submissions get no freshness check. Replay
+protection comes only from the submission ID. A replayed request resolves to
+the original submission while the inbox retains it. Once retention purges the
+original, a replay is stored again. After a key rotation, requests signed with
+the old key stop verifying when the previous key expires.
+
+## Columns and settings
+
+Rows carry the same columns as the webhook source. With schema evolution on a
+PostgreSQL destination, each form input becomes its own column. See
+[Message columns](/pages/connectors/sources/webhook#message-columns) and
+[Batch settings](/pages/connectors/sources/webhook#batch-settings).

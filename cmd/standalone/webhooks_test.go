@@ -2,6 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,11 +17,12 @@ import (
 	"github.com/galaxy-io/filament"
 	webhooksource "github.com/galaxy-io/filament/connectors/webhook"
 	"github.com/galaxy-io/filament/registry"
+	"github.com/galaxy-io/filament/webhooks"
 	"github.com/galaxy-io/filament/webhooks/inbox"
 )
 
-func TestStandaloneWebhooksUseEmbeddedInbox(t *testing.T) {
-	ctx := context.Background()
+func embeddedNATS(t *testing.T) *nats.Conn {
+	t.Helper()
 	server, err := natsserver.NewServer(&natsserver.Options{
 		DontListen: true, JetStream: true, StoreDir: t.TempDir(), MaxPayload: standaloneNATSMaxPayload,
 	})
@@ -23,7 +30,7 @@ func TestStandaloneWebhooksUseEmbeddedInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	go server.Start()
-	defer server.Shutdown()
+	t.Cleanup(server.Shutdown)
 	if !server.ReadyForConnections(5 * time.Second) {
 		t.Fatal("embedded NATS did not start")
 	}
@@ -31,13 +38,19 @@ func TestStandaloneWebhooksUseEmbeddedInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	config := standaloneWebhookConfig{
-		enabled:     true,
-		inbox:       inbox.Config{MaxBytes: 8 << 20, MaxMsgSize: 2 << 20, Replicas: 1},
-		maxInFlight: 2,
-	}
-	i, retention, err := openStandaloneWebhooks(ctx, conn, config)
+	t.Cleanup(conn.Close)
+	return conn
+}
+
+var testWebhookConfig = standaloneWebhookConfig{
+	enabled:     true,
+	inbox:       inbox.Config{MaxBytes: 8 << 20, MaxMsgSize: 2 << 20, Replicas: 1},
+	maxInFlight: 2,
+}
+
+func TestStandaloneWebhooksUseEmbeddedInbox(t *testing.T) {
+	ctx := context.Background()
+	i, retention, err := openStandaloneWebhooks(ctx, embeddedNATS(t), testWebhookConfig)
 	if err != nil || i == nil || retention == nil {
 		t.Fatalf("open standalone webhooks: %v", err)
 	}
@@ -49,5 +62,77 @@ func TestStandaloneWebhooksUseEmbeddedInbox(t *testing.T) {
 	}
 	if err := source.Configure(ctx, filament.NewConfig(nil)); err != nil {
 		t.Fatalf("source could not use embedded inbox: %v", err)
+	}
+}
+
+type framerEndpoint struct{ resolved webhooks.Resolved }
+
+func (e framerEndpoint) Resolve(context.Context, string) (webhooks.Resolved, error) {
+	return e.resolved, nil
+}
+
+type receipts struct {
+	*inbox.Inbox
+	accepted []inbox.Receipt
+}
+
+func (r *receipts) Accept(ctx context.Context, d inbox.Delivery) (inbox.Receipt, error) {
+	receipt, err := r.Inbox.Accept(ctx, d)
+	r.accepted = append(r.accepted, receipt)
+	return receipt, err
+}
+
+// Framer retries a submission until it gets a 2xx. A retry carries the same
+// submission ID and bytes, so the inbox returns the original receipt and keeps
+// one message.
+func TestFramerRetryIsStoredOnce(t *testing.T) {
+	ctx := context.Background()
+	i, _, err := openStandaloneWebhooks(ctx, embeddedNATS(t), testWebhookConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		source     = "6f1c1f56-4bb6-4a8e-9c2f-0a4c9a3f1b11"
+		key        = "framer-signing-key-0123456789abcdef"
+		body       = `{"name":"Ada Lovelace","email":"ada@example.com"}`
+		submission = "5f0c2a4e-8b1d-4c3e-9a7f-2d6b1e0c9f13"
+	)
+	box := &receipts{Inbox: i}
+	receiver := &webhooks.Receiver{
+		Endpoints: framerEndpoint{webhooks.Resolved{
+			Endpoint: webhooks.Endpoint{
+				Tenant: filament.DefaultTenantID, SourceID: source, Verifier: webhooks.Framer,
+				Enabled: true, Accepting: true, Resources: []string{"contact_form"},
+				SuccessStatus: http.StatusAccepted,
+			},
+			Keys: [][]byte{[]byte(key)},
+		}},
+		Inbox: box,
+	}
+	mux := http.NewServeMux()
+	receiver.Mount(mux)
+	mac := hmac.New(sha256.New, []byte(key))
+	_, _ = mac.Write([]byte(body + submission))
+	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	for range 2 {
+		r := httptest.NewRequest(http.MethodPost, webhooks.Path+source+"/contact_form", strings.NewReader(body))
+		r.Header.Set("Framer-Signature", signature)
+		r.Header.Set("Framer-Webhook-Submission-Id", submission)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202", w.Code)
+		}
+	}
+	if len(box.accepted) != 2 || box.accepted[1].DeliveryID != box.accepted[0].DeliveryID ||
+		box.accepted[1].Sequence != box.accepted[0].Sequence {
+		t.Fatalf("receipts = %+v, want the retry to return the original", box.accepted)
+	}
+	messages, _, err := i.Usage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if messages != 1 {
+		t.Fatalf("inbox holds %d messages, want 1", messages)
 	}
 }

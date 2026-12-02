@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/galaxy-io/filament"
+	_ "github.com/galaxy-io/filament/connectors/framer"  // registers the Framer form source
 	_ "github.com/galaxy-io/filament/connectors/webhook" // registers the generic webhook source
 	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/webhooks/inbox"
