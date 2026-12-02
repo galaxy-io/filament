@@ -18,10 +18,10 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/connectors/http/incremental"
 	"github.com/galaxy-io/filament/connectors/http/internal/atomicwatermark"
 	"github.com/galaxy-io/filament/connectors/http/internal/export"
 	"github.com/galaxy-io/filament/connectors/http/internal/scalar"
-	"github.com/galaxy-io/filament/connectors/http/internal/timestamps"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
 	"github.com/galaxy-io/filament/connectors/http/pagination"
 	"github.com/galaxy-io/filament/oauth"
@@ -1224,6 +1224,7 @@ func (s *Source) PlanIncremental(_ context.Context, resources []string, prev map
 			return nil, fmt.Errorf("httpapi source: incremental %q cursor is fixed by the manifest as %q, got %q", resource, field.Name, config.Field)
 		}
 		spec := *res.Incremental
+		spec.CursorEpochUnit = field.Unit
 		if config.LookbackSeconds < 0 {
 			return nil, fmt.Errorf("httpapi source: incremental %q lookback must be non-negative", resource)
 		}
@@ -1325,9 +1326,11 @@ func (r *incrementalRecordReducer) record(rec record) (record, error) {
 		}
 		// Normalize a time seed to RFC3339, so a checkpoint written
 		// before cursor normalization (for example Jira's colon-less
-		// offset) still loads instead of failing the comparator.
+		// offset) still loads instead of failing the comparator. A
+		// bare epoch seed is read in the cursor field's declared unit,
+		// the way the tracker reads it.
 		if spec.Comparator == "time" && seed != "" {
-			normalized, err := timestamps.Normalize(seed)
+			normalized, err := incremental.NormalizeCursorTime(seed, spec.CursorEpochUnit)
 			if err != nil {
 				return record{}, fmt.Errorf("incremental %q watermark: seed %q is not a timestamp: %w", rec.Resource, seed, err)
 			}
@@ -1341,7 +1344,7 @@ func (r *incrementalRecordReducer) record(rec record) (record, error) {
 	}
 	if value := firstKey(rec.Key); value != "" {
 		if spec.Comparator == "time" {
-			normalized, err := timestamps.Normalize(value)
+			normalized, err := incremental.NormalizeCursorTime(value, spec.CursorEpochUnit)
 			if err != nil {
 				return record{}, fmt.Errorf("incremental %q watermark: %q is not a timestamp: %w", rec.Resource, value, err)
 			}

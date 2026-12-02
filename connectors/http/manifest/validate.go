@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -417,10 +418,14 @@ func (m *Manifest) validateSemantics() error {
 			if err := ValidateValueDateFormat(r.Incremental.ValueDateFormat); err != nil {
 				_ = agg.Addf(path+".incremental.value_date_format", "%v", err)
 			}
-			if err := validateIncrementalInitial(*r.Incremental); err != nil {
+			cursor, found := IncrementalCursorField(*r)
+			unit := ""
+			if found {
+				unit = cursor.Unit
+			}
+			if err := validateIncrementalInitial(*r.Incremental, unit); err != nil {
 				_ = agg.Addf(path+".incremental.initial", "%v", err)
 			}
-			cursor, found := IncrementalCursorField(*r)
 			if !found {
 				_ = agg.Addf(path+".incremental.cursor_field", "field %q must be declared and projected in fields", r.Incremental.CursorField)
 			} else {
@@ -636,7 +641,7 @@ func incrementalTypeCompatible(comparator, fieldType string) bool {
 	return false
 }
 
-func validateIncrementalInitial(spec IncrementalSpec) error {
+func validateIncrementalInitial(spec IncrementalSpec, unit string) error {
 	if spec.Initial == "" {
 		return nil
 	}
@@ -646,11 +651,36 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 			return fmt.Errorf("must be numeric")
 		}
 	case "time":
-		if _, err := timestamps.Parse(spec.Initial); err != nil {
+		if _, err := timestamps.Parse(spec.Initial); err != nil && !validEpochInitial(spec.Initial, unit) {
 			return fmt.Errorf("must be a timestamp")
 		}
 	}
 	return nil
+}
+
+// validEpochInitial reports whether initial is a finite epoch number in
+// the cursor field's declared unit whose value fits in a microsecond
+// timestamp. A unit is required: a bare epoch number without one is not
+// a timestamp, and the tracker rejects it the same way.
+func validEpochInitial(initial, unit string) bool {
+	var factor float64
+	switch unit {
+	case "seconds":
+		factor = 1_000_000
+	case "milliseconds":
+		factor = 1000
+	case "microseconds":
+		factor = 1
+	default:
+		return false
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(initial), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return false
+	}
+	// The largest float64 below 2^63; anything at or above it cannot be
+	// held in an int64 microsecond count.
+	return math.Abs(f*factor) < 9.223372036854776e18
 }
 
 func paginationInjectionCollides(pagination PaginationSpec, incremental IncrementalSpec) bool {

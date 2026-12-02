@@ -115,7 +115,7 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	// colon-less spelling) does not fail the overlap and wire-format paths
 	// that parse strict RFC3339. A bad start fails at setup.
 	if spec.Comparator == "time" && start != "" {
-		normalized, err := normalizeCursorTime(start, spec.CursorEpochUnit)
+		normalized, err := NormalizeCursorTime(start, spec.CursorEpochUnit)
 		if err != nil {
 			return nil, fmt.Errorf("incremental: initial watermark %q is not a timestamp: %w", start, err)
 		}
@@ -183,7 +183,7 @@ func (t *Tracker) ObserveChecked(record map[string]any) (bool, error) {
 	// offset fails the comparator and the first incremental run dies on
 	// its first record.
 	if t.spec.Comparator == "time" {
-		normalized, err := normalizeCursorTime(v, t.spec.CursorEpochUnit)
+		normalized, err := NormalizeCursorTime(v, t.spec.CursorEpochUnit)
 		if err != nil {
 			return false, fmt.Errorf("cursor field %q value %q is not a timestamp: %w", t.spec.CursorField, v, err)
 		}
@@ -211,7 +211,7 @@ func (t *Tracker) Below(v string) (bool, error) {
 		return false, nil
 	}
 	if t.spec.Comparator == "time" {
-		normalized, err := normalizeCursorTime(v, t.spec.CursorEpochUnit)
+		normalized, err := NormalizeCursorTime(v, t.spec.CursorEpochUnit)
 		if err != nil {
 			return false, fmt.Errorf("cursor value %q is not a timestamp: %w", v, err)
 		}
@@ -311,13 +311,15 @@ func (t *Tracker) injectedValue() string {
 	return t.spec.ValuePrefix + v + t.spec.ValueSuffix
 }
 
-// normalizeCursorTime renders a time-comparator cursor value as RFC3339.
+// NormalizeCursorTime renders a time-comparator cursor value as RFC3339.
 // A value that is a bare epoch number is read in the cursor field's
 // declared epoch unit when it has one, so a timestamptz cursor field with
 // unit: milliseconds advances on its milliseconds values instead of
 // failing the timestamp parse. Without a declared unit the number is not
-// a timestamp, as before.
-func normalizeCursorTime(v, unit string) (string, error) {
+// a timestamp, as before. The record reducer shares this helper so a
+// checkpoint seed and a record cursor value normalize the same way the
+// tracker normalizes them.
+func NormalizeCursorTime(v, unit string) (string, error) {
 	if normalized, err := timestamps.Normalize(v); err == nil {
 		return normalized, nil
 	}

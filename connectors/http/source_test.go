@@ -3487,3 +3487,108 @@ func TestPostHogDashboardDetailHydration(t *testing.T) {
 		t.Fatalf("detail fields lost: %s", sink.records[0].Data)
 	}
 }
+
+// A record reducer whose time-comparator cursor declares an epoch unit
+// must load a bare epoch checkpoint seed in that unit, the way the
+// tracker does; without a declared unit the seed is still not a timestamp.
+func TestIncrementalRecordReducerNormalizesEpochSeedWithDeclaredUnit(t *testing.T) {
+	tests := []struct {
+		name, unit, seed, key, wantKey string
+		wantErr                        string
+	}{
+		{name: "milliseconds seed", unit: "milliseconds", seed: "946684800000", key: "1999-06-01T00:00:00Z", wantKey: "2000-01-01T00:00:00Z"},
+		{name: "seconds seed", unit: "seconds", seed: "946684800", key: "1999-06-01T00:00:00Z", wantKey: "2000-01-01T00:00:00Z"},
+		{name: "ISO seed still loads", unit: "milliseconds", seed: "2000-01-01T00:00:00Z", key: "1999-06-01T00:00:00Z", wantKey: "2000-01-01T00:00:00Z"},
+		{name: "epoch record value", unit: "milliseconds", seed: "2000-01-01T00:00:00Z", key: "946684801000", wantKey: "2000-01-01T00:00:01Z"},
+		{name: "bare epoch seed without unit", unit: "", seed: "946684800000", key: "1999-06-01T00:00:00Z", wantErr: "is not a timestamp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &Source{incrementalResources: map[string]manifest.IncrementalSpec{
+				"items": {CursorField: "updated", CheckpointKey: "items_since", Comparator: "time", CursorEpochUnit: tt.unit},
+			}}
+			reducer := newIncrementalRecordReducer(src, map[string]map[string]string{
+				"items": {"items_since": tt.seed},
+			})
+			got, err := reducer.record(record{
+				Resource: "items",
+				ID:       "x",
+				Data:     []byte(`{"id":"x"}`),
+				Key:      []string{tt.key},
+			})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("record error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("record error = %v, want nil", err)
+			}
+			if len(got.Key) != 1 || got.Key[0] != tt.wantKey {
+				t.Fatalf("record key = %v, want [%s]", got.Key, tt.wantKey)
+			}
+		})
+	}
+}
+
+// PlanIncremental copies the cursor field's declared epoch unit onto the
+// spec the record reducer reads, so a bare epoch checkpoint seed loads
+// in that unit instead of failing the timestamp parse.
+func TestSourcePlanIncrementalCopiesDeclaredCursorEpochUnit(t *testing.T) {
+	ctx := context.Background()
+	api := httptest.NewServer(http.NotFoundHandler())
+	defer api.Close()
+
+	path := filepath.Join(t.TempDir(), "manifest.yaml")
+	data := fmt.Sprintf(`version: 1
+name: test_http
+display_name: Test HTTP
+description: Test incremental HTTP connector.
+dark_logo_url: https://cdn.example.com/http-dark.svg
+light_logo_url: https://cdn.example.com/http-light.svg
+connection:
+  base_url: %s
+resources:
+  - name: items
+    path: /items
+    method: GET
+    primary_key: [id]
+    fields:
+      id: string
+      updated_at: {type: timestamptz, unit: milliseconds}
+    response:
+      records: $.items
+      pagination:
+        cursor:
+          response: next_cursor
+          request: query.start_cursor
+          more: has_more
+    incremental:
+      cursor_field: updated_at
+      start_param: since
+      inject_into: query
+      checkpoint_key: items_since
+      comparator: time
+`, api.URL)
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+
+	src := New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{
+		"manifest_path": path,
+	})); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	defer src.Teardown(ctx)
+
+	if _, err := src.PlanIncremental(ctx, []string{"items"}, nil, map[string]filament.ResourceCursorConfig{
+		"items": {Field: "updated_at"},
+	}); err != nil {
+		t.Fatalf("plan incremental: %v", err)
+	}
+	if got := src.incrementalResources["items"].CursorEpochUnit; got != "milliseconds" {
+		t.Fatalf("cursor epoch unit = %q, want %q", got, "milliseconds")
+	}
+}
