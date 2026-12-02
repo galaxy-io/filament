@@ -16,8 +16,8 @@ The Google Search Console source reads sites, sitemaps, and search analytics dat
 | `client_id` | Connection | | Required. Google OAuth 2.0 Client ID created in Google Cloud Console. |
 | `client_secret` | Connection | | Required. Secret. Google OAuth 2.0 Client Secret. |
 | `refresh_token` | Connection | | Required. Secret. Google OAuth 2.0 Refresh Token authorized with the `https://www.googleapis.com/auth/webmasters.readonly` scope. |
-| `start_date` | Pipeline | | Optional. Inclusive start date in `YYYY-MM-DD` format for search analytics queries. |
-| `end_date` | Pipeline | | Optional. End date in `YYYY-MM-DD` format for search analytics queries. |
+| `start_date` | Pipeline | `2026-01-01` | Optional. Inclusive start date in `YYYY-MM-DD` format for search analytics queries. |
+| `end_date` | Pipeline | | Required. Inclusive end date in `YYYY-MM-DD` format for search analytics queries. Incremental runs stop at this date. |
 | `base_url` | Connection | `https://searchconsole.googleapis.com` | Optional. Google Search Console API base URL. |
 
 Connection testing sends `GET /webmasters/v3/sites`.
@@ -32,7 +32,7 @@ All resources are selected by default. Top-level resources list verified sites. 
 | `sitemaps` | `GET /webmasters/v3/sites/{site_url}/sitemaps` | `site_url`, `path` | `sites` |
 | `search_analytics` | `POST /webmasters/v3/sites/{site_url}/searchAnalytics/query` | `site_url`, `date`, `query`, `page`, `country`, `device` | `sites` |
 
-`sites` lists all Search Console web properties accessible to the authenticated credentials and captures the permission level for each property.
+`sites` lists verified Search Console web properties accessible to the authenticated credentials and skips `siteUnverifiedUser` entries so unverified properties do not fail child extraction for verified sites.
 
 `sitemaps` retrieves all submitted sitemaps for each site, including processing status, warning counts, error counts, and last download timestamps.
 

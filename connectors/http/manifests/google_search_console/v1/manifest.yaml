@@ -28,9 +28,9 @@ config:
   end_date:
     type: string
     scope: pipeline
-    default: ""
+    required: true
     format: date
-    help: "End date (YYYY-MM-DD) for search analytics queries"
+    help: "Required inclusive end date (YYYY-MM-DD) for search analytics queries"
   base_url:
     type: string
     default: "https://searchconsole.googleapis.com"
@@ -72,7 +72,7 @@ resources:
     path: /webmasters/v3/sites
     primary_key: [site_url]
     response:
-      records: $.siteEntry
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#'
       cardinality: many
       pagination: none
     fields:
@@ -111,7 +111,7 @@ resources:
       encoding: json
       template:
         startDate: '{{ config.start_date | default "2026-01-01" }}'
-        endDate: '{{ config.end_date | default "2026-12-31" }}'
+        endDate: "{{ config.end_date }}"
         dimensions:
           - date
           - query
