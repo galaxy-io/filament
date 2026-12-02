@@ -1,0 +1,130 @@
+---
+title: "ChatGPT Enterprise source connector"
+sidebarTitle: "ChatGPT Enterprise"
+description: "Read daily ChatGPT and Codex usage, Codex analytics, members, groups, and spend limits from a ChatGPT Enterprise workspace"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-openai-dark.svg"
+---
+
+Connector ID `chatgpt`
+
+The ChatGPT Enterprise source reads daily ChatGPT and Codex usage, credits, and cost for
+a ChatGPT Enterprise workspace. It also reads Codex task and code review
+analytics, the workspace's members, invites, groups, and service accounts, and
+its monthly spend limits. It calls the ChatGPT
+[Admin API](https://chatgpt.com/public/admin/api-reference) through an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+It has been checked against OpenAI's API reference and tested with mock
+responses, but has not yet been tested against a live workspace.
+It targets API version `v1`.
+
+This connector covers ChatGPT and Codex seat usage in a ChatGPT Enterprise
+workspace. API usage billed to an OpenAI Platform organization is read by the
+OpenAI source, `openai`.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_key` | Connection | | Required. Secret. ChatGPT Admin API key that starts with `sk-admin-`. |
+| `workspace_id` | Connection | | Required. ChatGPT Enterprise workspace ID, a UUID. |
+
+The key needs a read scope for each family of resources you select.
+
+| Scope | Resources |
+|---|---|
+| `enterprise.analytics.usage.read` | `daily_user_usage`, `daily_workspace_usage` |
+| `codex.enterprise.analytics.read` | `codex_turn_insights`, `codex_code_reviews`, `codex_code_review_responses` |
+| `chatgpt.enterprise.user.read` | `users` |
+| `chatgpt.enterprise.invite.read` | `invites` |
+| `chatgpt.enterprise.directory.read` | `groups`, `group_users` |
+| `chatgpt.enterprise.service_account.read` | `service_accounts` |
+| `chatgpt.enterprise.usage_limit.read` | `user_usage_limits`, `group_usage_limits`, `workspace_usage_limit` |
+
+The Codex analytics scope does not grant the daily usage endpoint, so a key
+for both needs both scopes. The connection test reads `daily_user_usage`.
+See [OpenAI's Analytics API guide](https://learn.chatgpt.com/docs/enterprise/analytics-api)
+for enabling the endpoint and creating keys.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `daily_user_usage` | `GET /v1/analytics/workspaces/{workspace_id}/usage` | |
+| `daily_workspace_usage` | `GET /v1/analytics/workspaces/{workspace_id}/usage` | |
+| `codex_turn_insights` | `GET /v1/analytics/codex/workspaces/{workspace_id}/turn-insights` | |
+| `codex_code_reviews` | `GET /v1/analytics/codex/workspaces/{workspace_id}/code_reviews` | |
+| `codex_code_review_responses` | `GET /v1/analytics/codex/workspaces/{workspace_id}/code_review_responses` | |
+| `users` | `GET /v1/manage/workspaces/{workspace_id}/users` | |
+| `invites` | `GET /v1/manage/workspaces/{workspace_id}/invites` | |
+| `groups` | `GET /v1/manage/workspaces/{workspace_id}/groups` | |
+| `group_users` | `GET /v1/manage/workspaces/{workspace_id}/groups/{group_id}/users` | `groups` |
+| `service_accounts` | `GET /v1/manage/workspaces/{workspace_id}/service-accounts` | |
+| `user_usage_limits` | `GET /v1/manage/workspaces/{workspace_id}/usage_limits/users` | |
+| `group_usage_limits` | `GET /v1/manage/workspaces/{workspace_id}/usage_limits/groups` | |
+| `workspace_usage_limit` | `GET /v1/manage/workspaces/{workspace_id}/usage_limits/workspace` | |
+
+Every resource is selected by default.
+
+`daily_user_usage` has one row per member per UTC day with activity. It
+combines ChatGPT, Codex, and Work usage. Columns hold chats, messages,
+credits, native USD cost, the estimated USD cost of credit usage, and text
+tokens. `clients`, `models`, `plugins`, `skills_invoked`, `tools`, and
+`code_attribution` keep the per-client, per-model, extension, and
+lines-of-code breakdowns as JSON. Cost and token fields are null when OpenAI
+has no data for them, and a zero stays zero. Removed members drop out of these
+rows.
+
+`daily_workspace_usage` has one row per UTC day with the same columns. Its
+totals keep the activity of members who were later removed.
+
+`codex_turn_insights` has one row per UTC day for each combination of agent
+type and task classification seen in the window, with turns, credits, and
+USD cost. Classifications can be null. `codex_code_reviews` and
+`codex_code_review_responses` have one row per UTC day with pull requests
+reviewed, comments by severity, and how people replied and reacted.
+
+`users` lists active members with their role and seat type. `user_usage_limits`
+adds each member's usage for the current and previous month and the monthly
+limit that applies to them, including where that limit comes from.
+
+The connector leaves out several Admin API families.
+
+- **Codex daily usage.** `GET /v1/analytics/codex/workspaces/{workspace_id}/usage`
+  is deprecated and retires on December 15, 2026. `daily_user_usage` covers it.
+- **Bulk monthly usage reads.** They need a list of user IDs per request.
+  `user_usage_limits` returns the same monthly totals for every member.
+- **Compliance API.** Conversation content, Codex tasks, files, and audit log
+  files need a separate Compliance API key and are out of scope.
+- **OpenAI API Platform usage and costs.** API key usage on
+  `api.openai.com` is a separate API with its own organization key.
+
+## Modes
+
+All resources support full reads.
+
+The four daily analytics resources return the last 30 UTC days on every read.
+OpenAI revises recent days as late data arrives, and the current day is
+partial. Use **upsert** for `daily_user_usage`, `daily_workspace_usage`,
+`codex_code_reviews`, and `codex_code_review_responses` so each run corrects
+recent days and older days stay stored. Schedule at least every 30 days to
+avoid gaps. The API offers no history older than the window on first run.
+
+`codex_turn_insights` has no stable key because classifications can be null.
+Use **full replace** to keep the latest 30 days.
+
+Use **full replace** for the other resources to drop removed members, groups,
+invites, and service accounts.
+
+## Behavior
+
+- **Auth.** The Admin key is sent as a bearer token to
+  `https://api.chatgpt.com/v1`. Every path includes the configured workspace ID.
+- **Pagination.** Daily usage and code review reads page with `page` and
+  `next_page`. Users and invites page with `after`. Groups, group members,
+  service accounts, and usage limits page with `cursor`. Turn insights come in
+  one response.
+- **Rate limits.** OpenAI allows 100 requests a minute per route for each
+  workspace by default. Filament paces requests at 1.5 a second and retries
+  HTTP 429 after `Retry-After`.
+- **Freshness.** Users, invites, and groups come from an eventually consistent
+  index, so a change can take a short time to appear.
