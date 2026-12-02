@@ -225,6 +225,31 @@ func TestExtractTimestampAcceptsNumericOffset(t *testing.T) {
 	}
 }
 
+func TestExtractTimestampAcceptsUnixEpochNumbers(t *testing.T) {
+	// APIs such as the ChatGPT Admin API send times as Unix seconds, some
+	// fractional. A JSON number must reach the epoch parser rather than be
+	// read as RFC 3339 text.
+	for _, tc := range []struct{ value, wantPrefix string }{
+		{`1764547200`, "2025-12-01T00:00:00Z"},
+		{`1764547200.5`, "2025-12-01T00:00:00.5Z"},
+		{`1764547200000`, "2025-12-01T00:00:00Z"},
+		{`"2025-12-01T00:00:00Z"`, "2025-12-01T00:00:00Z"},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			rows, err := extractValue(t, "timestamptz", tc.value)
+			if err != nil {
+				t.Fatalf("rows=%q, err=%v, want a parsed timestamp", rows, err)
+			}
+			if len(rows) != 1 || !strings.Contains(rows[0], tc.wantPrefix) {
+				t.Fatalf("rows=%q, want the UTC instant %q", rows, tc.wantPrefix)
+			}
+		})
+	}
+	if rows, err := extractValue(t, "timestamptz", `"1764547200"`); err == nil {
+		t.Fatalf("rows=%q, want a quoted number rejected as timestamp text", rows)
+	}
+}
+
 // extractValue extracts one record whose field n is declared as typ and holds
 // the JSON value, and returns the rows read back from the Arrow batch.
 func extractValue(t *testing.T, typ, value string) ([]string, error) {

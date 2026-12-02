@@ -293,7 +293,12 @@ func projectedPathValue(path string, record map[string]any, parent Capture) (any
 
 func coerceValue(fieldType string, value any) (any, error) {
 	switch fieldType {
-	case "string", "date", "time", "timestamp", "timestamptz", "uuid", "decimal":
+	case "timestamp", "timestamptz":
+		if number, ok := value.(json.Number); ok {
+			return number, nil
+		}
+		return scalarString(value)
+	case "string", "date", "time", "uuid", "decimal":
 		return scalarString(value)
 	case "json_string":
 		if text, ok := scalar.String(value); ok {
