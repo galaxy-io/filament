@@ -547,6 +547,9 @@ func finishContinuousAttempt(ctx context.Context, cfg ContinuousConfig, lease fi
 		reason = filament.AttemptReasonShutdown
 	}
 	endErr := cfg.Store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: lease, Termination: termination, Reason: reason})
+	if cleanupErr != nil {
+		cleanupErr = fmt.Errorf("%w: %w", ErrCleanupUnproven, cleanupErr)
+	}
 	err := errors.Join(result, cleanupErr, endErr)
 	if err == nil {
 		return nil

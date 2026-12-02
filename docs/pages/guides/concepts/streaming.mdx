@@ -201,9 +201,15 @@ with its node, or unable to confirm that it closed its sink. An attempt whose
 worker never reported carries the reason `worker lost`. The restart can replay
 the epoch that was in progress, as any recovery can.
 
+Kubernetes confirms that a pod has stopped before it removes the pod. A force
+deletion skips that confirmation, and so does deleting a node whose machine is
+still running. Recovery treats a removed pod as stopped, so force delete a
+worker pod only when its worker is known to be dead.
+
 The long-lived worker of a deployment without Kubernetes has no Job to check.
-It recovers an attempt that ended inside the running process. If the process
-itself is killed, the execution stays `blocked`.
+It recovers an attempt that returned inside the running process with its sink
+closed. If the sink could not confirm that it closed, or the process itself is
+killed, the execution stays `blocked`.
 
 An upgrade restarts running streams the same way. Each attempt records the
 release that dispatched it. When the control plane comes up on a newer

@@ -16,10 +16,10 @@ import (
 	"github.com/galaxy-io/filament/version"
 )
 
-// workloadProber is a dispatcher that can report whether a run's worker is
-// still up.
+// workloadProber is a dispatcher that can report whether an attempt's worker
+// is still up.
 type workloadProber interface {
-	Workload(context.Context, filament.RunID) (filament.Workload, error)
+	AttemptWorkload(ctx context.Context, run filament.RunID, executionID string) (filament.Workload, error)
 }
 
 // probeInterval spaces the checks of one blocked attempt, so many blocked
@@ -219,8 +219,9 @@ func (s *Supervisor) recordReturn(stream, id string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.running, id)
-	// An attempt this process never claimed may be running elsewhere.
-	if errors.Is(err, runner.ErrAttemptNotClaimed) || s.launched[stream] != id {
+	// An attempt this process never claimed may be running elsewhere, and one
+	// that could not confirm its sink closed may still have a write in flight.
+	if errors.Is(err, runner.ErrAttemptNotClaimed) || errors.Is(err, runner.ErrCleanupUnproven) || s.launched[stream] != id {
 		return
 	}
 	s.returned[stream] = id
@@ -253,7 +254,8 @@ func (s *Supervisor) recoverLost(ctx context.Context, run filament.RunID, a *fil
 
 // workerGone reports whether the attempt's worker has provably stopped. A
 // dispatcher answers for the workload it launched. In process, only an attempt
-// that this process ran to its return is known to have stopped.
+// that this process ran to its return with its sink closed is known to have
+// stopped.
 func (s *Supervisor) workerGone(ctx context.Context, run filament.RunID, a *filament.Attempt) (bool, string, error) {
 	if s.dispatch == nil {
 		s.mu.Lock()
@@ -267,7 +269,7 @@ func (s *Supervisor) workerGone(ctx context.Context, run filament.RunID, a *fila
 	if s.prober == nil {
 		return false, "dispatcher cannot report workloads", nil
 	}
-	workload, err := s.prober.Workload(ctx, run)
+	workload, err := s.prober.AttemptWorkload(ctx, run, a.Lease.Attempt.ExecutionID)
 	if err != nil {
 		return false, "", err
 	}

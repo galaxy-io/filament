@@ -3,6 +3,7 @@ package streamsupervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -135,7 +136,7 @@ func (d *probeDispatcher) Dispatch(context.Context, filament.RunSpec) (filament.
 	return nil, errors.New("unexpected dispatch")
 }
 func (d *probeDispatcher) Name() string { return "probe" }
-func (d *probeDispatcher) Workload(context.Context, filament.RunID) (filament.Workload, error) {
+func (d *probeDispatcher) AttemptWorkload(context.Context, filament.RunID, string) (filament.Workload, error) {
 	d.probes++
 	return d.workload, d.err
 }
@@ -168,7 +169,7 @@ func TestReconcileReapsLostAttemptOnlyOnProof(t *testing.T) {
 			a.ExpiresAt = time.Now().Add(time.Minute)
 		}},
 		{name: "in process and killed", attempt: lost},
-		{name: "in process and returned", attempt: unproven, returned: true, want: true},
+		{name: "in process and returned", attempt: lost, returned: true, want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			run, state := liveRun("a", version.Version)
@@ -198,6 +199,15 @@ func TestLateReturnKeepsTheNewerExecutionsRecord(t *testing.T) {
 	s.recordReturn("stream", "first", nil)
 	if got := s.returned["stream"]; got != "second" {
 		t.Fatalf("returned %q, want the newer execution", got)
+	}
+}
+
+func TestUnprovenReturnIsNotRecorded(t *testing.T) {
+	s := New(runner.Deps{}, nil)
+	s.launched["stream"] = "exec"
+	s.recordReturn("stream", "exec", fmt.Errorf("%w: close uncertain", runner.ErrCleanupUnproven))
+	if got, ok := s.returned["stream"]; ok {
+		t.Fatalf("returned %q, want no record of an unproven return", got)
 	}
 }
 

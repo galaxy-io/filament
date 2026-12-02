@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"reflect"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/galaxy-io/filament"
 )
@@ -36,17 +38,18 @@ func TestJobFinishedRequiresTerminalCondition(t *testing.T) {
 	}
 }
 
-// A pod that has not stopped keeps the run Active when its Job is gone or
-// already carries a terminal condition.
-func TestWorkloadCountsPodsThatHaveNotStopped(t *testing.T) {
-	labels := func(run string) map[string]string {
-		return map[string]string{"filament.getgalaxy.io/run-id": run}
+// A pod that has not stopped keeps the attempt Active when its Job is gone or
+// already carries a terminal condition. Another attempt's Job does not answer
+// for it.
+func TestAttemptWorkloadReadsOnlyThatAttempt(t *testing.T) {
+	labels := func(exec string) map[string]string {
+		return map[string]string{"filament.getgalaxy.io/run-id": "r", "filament.getgalaxy.io/execution-id": executionToken(exec)}
 	}
-	job := func(run string, status batchv1.JobStatus) *batchv1.Job {
-		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-" + run, Namespace: "ns", Labels: labels(run)}, Status: status}
+	job := func(exec string, status batchv1.JobStatus) *batchv1.Job {
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-" + exec, Namespace: "ns", Labels: labels(exec)}, Status: status}
 	}
-	pod := func(run string, phase corev1.PodPhase) *corev1.Pod {
-		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-" + run, Namespace: "ns", Labels: labels(run)}, Status: corev1.PodStatus{Phase: phase}}
+	pod := func(exec string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-" + exec, Namespace: "ns", Labels: labels(exec)}, Status: corev1.PodStatus{Phase: phase}}
 	}
 	failed := batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}
 	for _, tt := range []struct {
@@ -55,23 +58,38 @@ func TestWorkloadCountsPodsThatHaveNotStopped(t *testing.T) {
 		want    filament.Workload
 	}{
 		{name: "nothing left", want: filament.WorkloadAbsent},
-		{name: "job running", objects: []runtime.Object{job("r", batchv1.JobStatus{Active: 1}), pod("r", corev1.PodRunning)}, want: filament.WorkloadActive},
-		{name: "job finished and pod stopped", objects: []runtime.Object{job("r", failed), pod("r", corev1.PodFailed)}, want: filament.WorkloadFinished},
-		{name: "job finished and pod still up", objects: []runtime.Object{job("r", failed), pod("r", corev1.PodRunning)}, want: filament.WorkloadActive},
-		{name: "job deleted and pod still up", objects: []runtime.Object{pod("r", corev1.PodRunning)}, want: filament.WorkloadActive},
-		{name: "job deleted and pod stopped", objects: []runtime.Object{pod("r", corev1.PodSucceeded)}, want: filament.WorkloadAbsent},
-		{name: "pod of another run", objects: []runtime.Object{pod("other", corev1.PodRunning)}, want: filament.WorkloadAbsent},
+		{name: "job running", objects: []runtime.Object{job("e", batchv1.JobStatus{Active: 1}), pod("e", corev1.PodRunning)}, want: filament.WorkloadActive},
+		{name: "job finished and pod stopped", objects: []runtime.Object{job("e", failed), pod("e", corev1.PodFailed)}, want: filament.WorkloadFinished},
+		{name: "job finished and pod still up", objects: []runtime.Object{job("e", failed), pod("e", corev1.PodRunning)}, want: filament.WorkloadActive},
+		{name: "job deleted and pod still up", objects: []runtime.Object{pod("e", corev1.PodRunning)}, want: filament.WorkloadActive},
+		{name: "job deleted and pod stopped", objects: []runtime.Object{pod("e", corev1.PodSucceeded)}, want: filament.WorkloadAbsent},
+		{name: "earlier attempt still pending", objects: []runtime.Object{job("old", batchv1.JobStatus{Active: 1}), pod("old", corev1.PodPending), job("e", failed), pod("e", corev1.PodFailed)}, want: filament.WorkloadFinished},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &Module{cfg: Config{Namespace: "ns"}, client: &client{clientset: fake.NewClientset(tt.objects...)}}
-			got, err := m.Workload(context.Background(), "r")
+			got, err := m.AttemptWorkload(context.Background(), "r", "e")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got != tt.want {
-				t.Fatalf("Workload() = %s, want %s", got, tt.want)
+				t.Fatalf("AttemptWorkload() = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// The reaper's probe reads Jobs alone, so it answers under a Role that cannot
+// list pods.
+func TestWorkloadNeedsNoPodAccess(t *testing.T) {
+	failed := batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}
+	cs := fake.NewClientset(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job", Namespace: "ns", Labels: map[string]string{"filament.getgalaxy.io/run-id": "r"}}, Status: failed})
+	cs.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("pods is forbidden")
+	})
+	m := &Module{cfg: Config{Namespace: "ns"}, client: &client{clientset: cs}}
+	got, err := m.Workload(context.Background(), "r")
+	if err != nil || got != filament.WorkloadFinished {
+		t.Fatalf("Workload() = %s, %v, want finished", got, err)
 	}
 }
 

@@ -829,6 +829,9 @@ func TestContinuousUsesFreshFiniteSinks(t *testing.T) {
 				if phase == "close failure" {
 					want = filament.AttemptUnproven
 				}
+				if got := errors.Is(err, ErrCleanupUnproven); got != (phase == "close failure") {
+					t.Fatalf("unproven cleanup reported %v: %v", got, err)
+				}
 				if store.state.Attempt.Termination != want || store.state.Attempt.Reason == "" {
 					t.Fatalf("termination=%v reason=%q want=%v with a reason", store.state.Attempt.Termination, store.state.Attempt.Reason, want)
 				}

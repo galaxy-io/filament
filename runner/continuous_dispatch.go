@@ -14,6 +14,10 @@ import (
 // ran the attempt.
 var ErrAttemptNotClaimed = errors.New("continuous attempt not claimed")
 
+// ErrCleanupUnproven reports that the attempt returned without proof that its
+// sink went quiet, so a destination write may still be in flight.
+var ErrCleanupUnproven = errors.New("continuous cleanup unproven")
+
 // ExecuteContinuousAttempt executes a supervisor-admitted identity exactly once.
 // It never allocates an attempt or falls back to a bounded lifecycle.
 func ExecuteContinuousAttempt(ctx context.Context, deps Deps, spec filament.RunSpec) (err error) {
