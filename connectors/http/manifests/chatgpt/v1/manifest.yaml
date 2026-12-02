@@ -1,0 +1,312 @@
+version: 1
+name: chatgpt
+display_name: ChatGPT Enterprise
+description: AI assistant workspace where organizations give members ChatGPT and Codex under shared admin controls, usage analytics and monthly spend limits.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-openai-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-openai-light.svg
+api_version: "v1"
+config:
+  api_key:
+    type: secret
+    required: true
+    help: ChatGPT Admin API key (sk-admin-...) with the read scopes listed in the docs.
+  workspace_id:
+    type: string
+    required: true
+    help: ChatGPT Enterprise workspace ID, a UUID.
+defaults:
+  method: GET
+  response:
+    pagination:
+      cursor:
+        response: cursor
+        request: query.cursor
+        more: has_more
+        null_terminates: true
+connection:
+  base_url: https://api.chatgpt.com/v1
+  auth:
+    bearer: config.api_key
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  rate_limit:
+    requests_per_second: 1.5
+resources:
+  # One row per user per UTC day with usage, for the last 30 UTC days.
+  - name: daily_user_usage
+    path: /analytics/workspaces/{workspace_id}/usage?include=plugins&include=skills&include=tools
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "1000"}
+    records: $.data
+    primary_key: [start_time, user_id]
+    fields:
+      start_time: timestamptz
+      end_time: timestamptz
+      user_id: string
+      email: {path: actor.email, type: string, nullable: true}
+      chats: {path: totals.chats, type: int64}
+      messages: {path: totals.messages, type: int64}
+      credits: {path: totals.credits, type: decimal, nullable: true}
+      cost_usd: {path: totals.cost_usd, type: decimal, nullable: true}
+      estimated_cost_usd: {path: totals.estimated_cost_usd, type: decimal, nullable: true}
+      uncached_text_input_tokens: {path: totals.uncached_text_input_tokens, type: int64, nullable: true}
+      cached_text_input_tokens: {path: totals.cached_text_input_tokens, type: int64, nullable: true}
+      text_output_tokens: {path: totals.text_output_tokens, type: int64, nullable: true}
+      text_total_tokens: {path: totals.text_total_tokens, type: int64, nullable: true}
+      clients: json
+      models: json?
+      plugins: json?
+      skills_invoked: json?
+      tools: json?
+      code_attribution: json?
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+
+  # One row per UTC day for the last 30 UTC days. Unlike the per-user rows,
+  # totals keep the activity of users who were later removed.
+  - name: daily_workspace_usage
+    path: /analytics/workspaces/{workspace_id}/usage?include=plugins&include=skills&include=tools
+    params: {workspace_id: config.workspace_id}
+    query: {group: workspace, limit: "1000"}
+    records: $.data
+    primary_key: [start_time]
+    fields:
+      start_time: timestamptz
+      end_time: timestamptz
+      chats: {path: totals.chats, type: int64}
+      messages: {path: totals.messages, type: int64}
+      credits: {path: totals.credits, type: decimal, nullable: true}
+      cost_usd: {path: totals.cost_usd, type: decimal, nullable: true}
+      estimated_cost_usd: {path: totals.estimated_cost_usd, type: decimal, nullable: true}
+      uncached_text_input_tokens: {path: totals.uncached_text_input_tokens, type: int64, nullable: true}
+      cached_text_input_tokens: {path: totals.cached_text_input_tokens, type: int64, nullable: true}
+      text_output_tokens: {path: totals.text_output_tokens, type: int64, nullable: true}
+      text_total_tokens: {path: totals.text_total_tokens, type: int64, nullable: true}
+      clients: json
+      models: json?
+      plugins: json?
+      skills_invoked: json?
+      tools: json?
+      code_attribution: json?
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+
+  # Daily Codex turns and spend by agent type and task classification for
+  # the last 30 UTC days. Classifications can be null, so rows have no key.
+  - name: codex_turn_insights
+    path: /analytics/codex/workspaces/{workspace_id}/turn-insights?group_by[]=agent_type&group_by[]=classification.level_1&group_by[]=classification.level_2
+    params: {workspace_id: config.workspace_id}
+    records: $.daily
+    primary_key: []
+    fields:
+      start_time: timestamptz
+      end_time: timestamptz
+      agent_type: {path: dimensions.agent_type, type: string, nullable: true}
+      classification_level_1: {path: dimensions.classification.level_1, type: string, nullable: true}
+      classification_level_2: {path: dimensions.classification.level_2, type: string, nullable: true}
+      turns: int64
+      credits: decimal?
+      cost_usd: decimal?
+      raw: {path: $, type: json, mode: remainder}
+    pagination: none
+
+  - name: codex_code_reviews
+    path: /analytics/codex/workspaces/{workspace_id}/code_reviews
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "1000"}
+    records: $.data
+    primary_key: [start_time]
+    fields:
+      start_time: timestamptz
+      end_time: timestamptz
+      pull_request_reviews: int64
+      comments: int64
+      comment_details: json
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+
+  - name: codex_code_review_responses
+    path: /analytics/codex/workspaces/{workspace_id}/code_review_responses
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "1000"}
+    records: $.data
+    primary_key: [start_time]
+    fields:
+      start_time: timestamptz
+      end_time: timestamptz
+      pull_request_reviews: int64
+      comments: int64
+      replies: int64
+      reactions: int64
+      comment_response_details: json
+      reaction_details: json
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+
+  - name: users
+    path: /manage/workspaces/{workspace_id}/users
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "1000"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      email: string
+      name: string?
+      role: string
+      seat_type: string?
+      is_scim_managed: bool?
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: last_id
+        request: query.after
+        more: has_more
+        null_terminates: true
+
+  - name: invites
+    path: /manage/workspaces/{workspace_id}/invites
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "1000"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      email: string
+      role: string
+      status: string
+      seat_type: string?
+      created_at: timestamptz
+      last_sent_at: timestamptz?
+      is_scim_managed: bool?
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: last_id
+        request: query.after
+        more: has_more
+        null_terminates: true
+
+  - name: groups
+    path: /manage/workspaces/{workspace_id}/groups
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      workspace_id: string
+      name: string
+      created_at: timestamptz
+      member_count: int64
+      source: string
+      scim: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {group_id: id}
+
+  - name: group_users
+    path: /manage/workspaces/{workspace_id}/groups/{group_id}/users
+    params: {workspace_id: config.workspace_id, group_id: parent.group_id}
+    for_each: groups
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [group_id, id]
+    fields:
+      group_id: {path: parent.group_id, type: string}
+      id: string
+      email: string?
+      name: string?
+      role: string?
+      status: string?
+      group_role: string?
+      created_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: service_accounts
+    path: /manage/workspaces/{workspace_id}/service-accounts
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      workspace_id: string
+      name: string
+      enabled: bool
+      created_by: json?
+      created_at: timestamptz
+      deactivated_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Current and previous month usage per user, with each user's effective
+  # monthly limit. A snapshot that changes as members use credits.
+  - name: user_usage_limits
+    path: /manage/workspaces/{workspace_id}/usage_limits/users
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "500"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      account_user_id: string
+      email: string?
+      name: string?
+      role: string
+      seat_type: string?
+      current_month_usage: decimal?
+      last_month_usage: decimal?
+      current_month_usage_unit: string?
+      current_month_usage_amount: json?
+      override_monthly_usage_limit: json?
+      effective_monthly_usage_limit: json?
+      inherited_monthly_usage_limit: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: group_usage_limits
+    path: /manage/workspaces/{workspace_id}/usage_limits/groups
+    params: {workspace_id: config.workspace_id}
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      group_name: string
+      num_members: int64
+      default_user_monthly_usage_limit: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: workspace_usage_limit
+    path: /manage/workspaces/{workspace_id}/usage_limits/workspace
+    params: {workspace_id: config.workspace_id}
+    primary_key: [id]
+    fields:
+      id: string
+      default_user_monthly_usage_limit: json?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $
+      cardinality: one
+      pagination: none
+discovery:
+  mode: static
