@@ -219,7 +219,8 @@ func resolveExecutable(path string) (string, error) {
 }
 
 func homebrewManaged(executable string) bool {
-	return strings.Contains(filepath.ToSlash(executable), "/Cellar/filament/")
+	path := filepath.ToSlash(executable)
+	return strings.Contains(path, "/Caskroom/filament/") || strings.Contains(path, "/Cellar/filament/")
 }
 
 func fetchRelease(ctx context.Context, client *http.Client, url string) (release, error) {
