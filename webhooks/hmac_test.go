@@ -11,6 +11,7 @@ import (
 	"hash"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -205,6 +206,112 @@ func TestHMACRejectsInvalidParams(t *testing.T) {
 	} {
 		if _, err := BuildVerifier(HMAC, json.RawMessage(params)); err == nil {
 			t.Errorf("%s: built", name)
+		}
+	}
+}
+
+// bodyThenID signs the raw body followed directly by a delivery ID sent in a
+// header, with no timestamp. Framer forms sign this way.
+const bodyThenID = `{"signature":{"header":"Framer-Signature","prefix":"sha256="},"signed":"{body}{delivery_id}","delivery_id":{"header":"Framer-Webhook-Submission-Id"},"key":{"min_length":32}}`
+
+// The vector was computed independently with Node's crypto module, following
+// Framer's documented verification:
+//
+//	"sha256=" + createHmac("sha256", secret).update(rawBody).update(submissionId).digest("hex")
+//
+// https://www.framer.com/help/articles/framer-form-webhook-setup/
+const (
+	framerSecret     = "fmr-test-vector-secret-0123456789abcdef"
+	framerBody       = `{"name":"Ada Lovelace","email":"ada@example.com","message":"Hello from Framer"}`
+	framerSubmission = "5f0c2a4e-8b1d-4c3e-9a7f-2d6b1e0c9f13"
+	framerSignature  = "sha256=8b1f51a6669e60ae04de66803576a6130f77b61f0ab150e22121d3f338ce2de2"
+)
+
+func bodyThenIDHeader(signature, id string) http.Header {
+	header := http.Header{}
+	header.Set("Framer-Signature", signature)
+	header.Set("Framer-Webhook-Submission-Id", id)
+	return header
+}
+
+func TestHMACFramerDocumentedExample(t *testing.T) {
+	v := mustHMAC(t, bodyThenID)
+	keys := [][]byte{[]byte(framerSecret)}
+	id, err := v.Verify(bodyThenIDHeader(framerSignature, framerSubmission), []byte(framerBody), keys, time.Unix(0, 0))
+	if err != nil || id != framerSubmission {
+		t.Fatalf("Verify = %q, %v", id, err)
+	}
+	otherKey := "sha256=" + hex.EncodeToString(sign(sha256.New, []byte("another-secret-of-at-least-32-chars!"), []byte(framerBody+framerSubmission)))
+	for name, tc := range map[string]struct {
+		header http.Header
+		body   string
+	}{
+		"wrong secret":        {bodyThenIDHeader(otherKey, framerSubmission), framerBody},
+		"tampered body":       {bodyThenIDHeader(framerSignature, framerSubmission), strings.Replace(framerBody, "Ada", "Eve", 1)},
+		"re-serialized body":  {bodyThenIDHeader(framerSignature, framerSubmission), strings.ReplaceAll(framerBody, ",", ", ")},
+		"other delivery ID":   {bodyThenIDHeader(framerSignature, "another-submission"), framerBody},
+		"missing delivery ID": {http.Header{"Framer-Signature": {framerSignature}}, framerBody},
+		"unsigned":            {http.Header{"Framer-Webhook-Submission-Id": {framerSubmission}}, framerBody},
+		"repeated signature": {http.Header{
+			"Framer-Signature":             {framerSignature, framerSignature},
+			"Framer-Webhook-Submission-Id": {framerSubmission},
+		}, framerBody},
+	} {
+		if _, err := v.Verify(tc.header, []byte(tc.body), keys, time.Unix(0, 0)); !errors.Is(err, ErrUnauthorized) {
+			t.Errorf("%s: err = %v, want ErrUnauthorized", name, err)
+		}
+	}
+}
+
+// Each endpoint accepts only its own scheme, even under the same key. The
+// generic webhook source does not fall back to a provider's scheme.
+func TestVerifiersAcceptOnlyTheirOwnScheme(t *testing.T) {
+	generic, _ := BuildVerifier(GenericHMAC, nil)
+	key := []byte(framerSecret)
+	now := time.Unix(1_700_000_000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	body := []byte(framerBody)
+
+	if _, err := generic.Verify(bodyThenIDHeader(framerSignature, framerSubmission), body, [][]byte{key}, now); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("generic endpoint, provider request: err = %v, want ErrUnauthorized", err)
+	}
+	filamentRequest := http.Header{}
+	filamentRequest.Set("X-Filament-Delivery-Id", "d1")
+	filamentRequest.Set("X-Filament-Timestamp", ts)
+	filamentRequest.Set("X-Filament-Signature", "sha256="+hex.EncodeToString(sign(sha256.New, key, []byte(ts+".d1."+string(body)))))
+	if _, err := generic.Verify(filamentRequest, body, [][]byte{key}, now); err != nil {
+		t.Fatalf("generic endpoint, Filament request: %v", err)
+	}
+	if _, err := mustHMAC(t, bodyThenID).Verify(filamentRequest, body, [][]byte{key}, now); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("provider endpoint, Filament request: err = %v, want ErrUnauthorized", err)
+	}
+}
+
+// key.min_length is the shortest secret the sender accepts. Minted secrets
+// meet it and shorter imported secrets are rejected.
+func TestHMACKeyMinLength(t *testing.T) {
+	format := mustHMAC(t, bodyThenID).(KeyFormat)
+	if err := format.ValidateKey(strings.Repeat("k", 31)); err == nil {
+		t.Fatal("a 31 character secret was accepted")
+	}
+	if err := format.ValidateKey(strings.Repeat("k", 32)); err != nil {
+		t.Fatalf("a 32 character secret was rejected: %v", err)
+	}
+	// Every key encoding mints a secret that meets the longest allowed minimum.
+	for _, key := range []string{`"min_length":43`, `"encoding":"hex","min_length":43`, `"encoding":"base64","prefix":"whsec_","min_length":43`} {
+		minter := mustHMAC(t, `{"signature":{"header":"X-Signature"},"delivery_id":{"header":"X-Delivery"},"key":{`+key+`}}`).(KeyFormat)
+		minted, err := minter.MintKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := minter.ValidateKey(minted); err != nil {
+			t.Fatalf("%s: minted secret of %d characters: %v", key, len(minted), err)
+		}
+	}
+	for _, length := range []string{"-1", "44"} {
+		params := `{"signature":{"header":"X-Signature"},"delivery_id":{"header":"X-Delivery"},"key":{"min_length":` + length + `}}`
+		if _, err := BuildVerifier(HMAC, json.RawMessage(params)); err == nil {
+			t.Errorf("min_length %s was accepted", length)
 		}
 	}
 }

@@ -1,0 +1,29 @@
+version: 1
+name: framer
+display_name: Framer
+description: Website builder for designing and publishing sites without code, with built-in forms that send each submission to a webhook.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-framer-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-framer-light.svg
+
+# A Framer form posts each submission straight to its webhook. Framer signs
+# the raw body followed directly by the submission ID with HMAC-SHA256, and
+# the submission ID stays constant across its retries, so it deduplicates
+# them. Framer sends no timestamp, so there is no freshness check and replay
+# protection rests on the submission ID alone. Framer refuses a secret under
+# 32 characters.
+# https://www.framer.com/help/articles/framer-form-webhook-setup/
+webhook:
+  # Each form posts to a resource the connection names, and its inputs become
+  # columns. There is no API to read.
+  dynamic_resources: true
+  verifier:
+    profile: hmac
+    params:
+      signature: {header: Framer-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+      delivery_id: {header: Framer-Webhook-Submission-Id}
+      key: {min_length: 32}
+  setup: |-
+    In Framer, select the form on the canvas, click **Add…** next to **Send To** and choose **Webhook**. Set the webhook URL to {{delivery_url}} followed by `/` and a resource name you add to the pipeline, such as `/contact_form`. Framer accepts only `https://` URLs. Paste this connection's signing key as the secret.
+
+    Run a pipeline that reads this source before the form goes live. Until one has run, Filament answers `503`, and Framer drops a submission after five retries.

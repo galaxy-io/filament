@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,10 +83,14 @@ func (r *receipts) Accept(ctx context.Context, d inbox.Delivery) (inbox.Receipt,
 	return receipt, err
 }
 
-// Framer retries a submission until it gets a 2xx. A retry carries the same
-// submission ID and bytes, so the inbox returns the original receipt and keeps
-// one message.
-func TestFramerRetryIsStoredOnce(t *testing.T) {
+// bodyThenID is the hmac profile as a Framer form signs: the raw body followed
+// directly by a delivery ID sent in a header, with no timestamp.
+const bodyThenID = `{"signature":{"header":"Framer-Signature","prefix":"sha256="},"signed":"{body}{delivery_id}","delivery_id":{"header":"Framer-Webhook-Submission-Id"}}`
+
+// A sender with no timestamp relies on its delivery ID for replay protection.
+// It retries until it gets a 2xx, with the same delivery ID and bytes, so the
+// inbox returns the original receipt and keeps one message.
+func TestWebhookRetryIsStoredOnce(t *testing.T) {
 	ctx := context.Background()
 	i, _, err := openStandaloneWebhooks(ctx, embeddedNATS(t), testWebhookConfig)
 	if err != nil {
@@ -101,7 +106,8 @@ func TestFramerRetryIsStoredOnce(t *testing.T) {
 	receiver := &webhooks.Receiver{
 		Endpoints: framerEndpoint{webhooks.Resolved{
 			Endpoint: webhooks.Endpoint{
-				Tenant: filament.DefaultTenantID, SourceID: source, Verifier: webhooks.Framer,
+				Tenant: filament.DefaultTenantID, SourceID: source,
+				Verifier: webhooks.HMAC, VerifierParams: json.RawMessage(bodyThenID),
 				Enabled: true, Accepting: true, Resources: []string{"contact_form"},
 				SuccessStatus: http.StatusAccepted,
 			},

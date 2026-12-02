@@ -28,6 +28,10 @@ discovery: {}         # static or dynamic
 webhook: {}           # optional; the provider pushes records to Filament
 ```
 
+A [webhook-only provider](#webhook-only-providers) is the one exception. It
+declares `webhook` and none of `config`, `defaults`, `field_sets`,
+`connection`, `resources` or `discovery`.
+
 Metadata belongs in the manifest, not in constructor arguments. Resolve real
 logo URLs using [wiring.md](wiring.md).
 
@@ -500,6 +504,10 @@ verifier:
     key: {prefix: whsec_, encoding: base64}         # how the stored secret becomes the key. Default raw
 ```
 
+Add `key.min_length` when the sender refuses short secrets. An imported secret
+shorter than it is rejected, and generated secrets always meet it. The largest
+value is 43, the length of a generated secret.
+
 The delivery ID must stay constant across the provider's retries. Without one,
 retries become duplicate rows.
 
@@ -522,6 +530,48 @@ resources:
     events: [push]
     ...
 ```
+
+### Webhook-only providers
+
+Some senders have no API to read and no fixed event types. A form tool posts
+whatever inputs each form has. Set `dynamic_resources: true` and declare
+nothing but the catalog metadata and the `webhook` block.
+
+```yaml
+version: 1
+name: example
+display_name: Example
+description: Form builder that sends each submission to a webhook.
+dark_logo_url: https://cdn.example.com/example-dark.svg
+light_logo_url: https://cdn.example.com/example-light.svg
+webhook:
+  dynamic_resources: true
+  verifier:
+    profile: hmac
+    params:
+      signature: {header: Example-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+      delivery_id: {header: Example-Submission-Id}
+      key: {min_length: 32}
+  setup: Set the webhook URL to {{delivery_url}} followed by `/` and a resource name.
+```
+
+The generic webhook source serves the manifest, so it behaves as that source
+does with the provider's verifier. Each connection names its own resources on
+its endpoint, such as one per form, and every delivery is read as a message.
+Rows carry `delivery_id`, `provider_delivery_id`, `received_at` and
+`metadata`, with the JSON body in `payload` or projected into columns under a
+schema evolution policy. The connection has the batch settings and no
+`ingestion` field.
+
+Validation rejects `config`, `defaults`, `field_sets`, `connection`,
+`resources`, `discovery` and `route`. Setup text uses `{{delivery_url}}`,
+which is the URL without a resource. `{{delivery_url:<resource>}}` is rejected
+because no resource name is fixed.
+
+Use fixed `mode: webhook` resources instead when the provider documents its
+event types and their fields, as PostHog and Metronome do. A provider with
+fixed webhook resources and no API still needs a `connection` block today.
 
 ### Subscription challenges
 

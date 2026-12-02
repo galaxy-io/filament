@@ -14,6 +14,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
+	"github.com/galaxy-io/filament/connectors/webhook"
 )
 
 //go:embed manifests
@@ -55,6 +56,9 @@ type catalogEntry struct {
 	isPreview bool
 	isDefault bool
 	data      []byte
+	// provider is set for a webhook-only manifest, which the generic webhook
+	// source serves instead of the HTTP engine.
+	provider *webhook.Provider
 }
 
 var catalogName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
@@ -181,12 +185,29 @@ func loadCatalogEntry(files fs.FS, root string, registration catalogRegistry, ve
 	if parsed.DisplayName == "" || parsed.Description == "" || parsed.DarkLogoURL == "" || parsed.LightLogoURL == "" {
 		return catalogEntry{}, fmt.Errorf("%s: missing catalog presentation metadata", manifestPath)
 	}
-	return catalogEntry{name: registration.Name, version: version, isPreview: release.IsPreview, isDefault: version == registration.DefaultVersion, data: data}, nil
+	entry := catalogEntry{name: registration.Name, version: version, isPreview: release.IsPreview, isDefault: version == registration.DefaultVersion, data: data}
+	if parsed.IsWebhookProvider() {
+		// Validation built the verifier from these params, so they encode.
+		params, _ := parsed.Webhook.Verifier.ParamsJSON()
+		entry.provider = &webhook.Provider{
+			Name: entry.key(), DisplayName: parsed.DisplayName, Description: parsed.Description,
+			DarkLogoURL: parsed.DarkLogoURL, LightLogoURL: parsed.LightLogoURL,
+			Version: version, APIVersion: parsed.APIVersion,
+			Verifier: parsed.Webhook.Verifier.Profile, VerifierParams: params,
+			Setup: parsed.Webhook.Setup, SecretIssuer: parsed.Webhook.Secret,
+		}
+	}
+	return entry, nil
 }
 
 func (entry catalogEntry) key() string { return entry.name + "@" + entry.version }
 
 func (entry catalogEntry) source() filament.Source {
+	if entry.provider != nil {
+		provider := *entry.provider
+		provider.VerifierParams = bytes.Clone(provider.VerifierParams)
+		return webhook.NewProvider(provider)
+	}
 	// Parse per instance so mutable manifest maps and slices never cross runs.
 	source := NewManifest(entry.data)
 	source.name = entry.key()

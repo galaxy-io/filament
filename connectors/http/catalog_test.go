@@ -7,7 +7,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/registry"
+	"github.com/galaxy-io/filament/webhooks"
+	"github.com/galaxy-io/filament/webhooks/stream"
 )
 
 func catalogSource(t *testing.T, key string) *Source {
@@ -35,7 +38,6 @@ func TestEmbeddedCatalogRegistration(t *testing.T) {
 	}
 	for _, entry := range entries {
 		t.Run(entry.key(), func(t *testing.T) {
-			source := catalogSource(t, entry.key())
 			spec, err := registry.DefaultSources.Spec(entry.key())
 			if err != nil {
 				t.Fatal(err)
@@ -43,6 +45,14 @@ func TestEmbeddedCatalogRegistration(t *testing.T) {
 			if spec.Name != entry.key() || spec.Version != entry.version || spec.IsPreview != entry.isPreview {
 				t.Fatalf("incorrect catalog identity: %#v", spec)
 			}
+			if entry.provider != nil {
+				// A webhook-only provider is served by the webhook source.
+				if alias, err := registry.DefaultSources.Spec(entry.name); entry.isDefault && (err != nil || alias.Version != entry.version) {
+					t.Fatalf("default did not resolve to concrete version: %#v, %v", alias, err)
+				}
+				return
+			}
+			source := catalogSource(t, entry.key())
 			second := catalogSource(t, entry.key())
 			if source == second || source.embeddedManifest == second.embeddedManifest {
 				t.Fatal("source instances share mutable state")
@@ -288,4 +298,75 @@ func TestCatalogExpandsManifestFragments(t *testing.T) {
 		return
 	}
 	t.Fatal("composed version missing")
+}
+
+// A webhook-only manifest is served by the generic webhook source, configured
+// from the manifest. It has no API, so it adds no ingestion setting and reads
+// every delivery as a message for a resource the connection names.
+func TestCatalogServesWebhookProvider(t *testing.T) {
+	registration, err := json.Marshal(catalogRegistry{SchemaVersion: 1, Name: "forms", DefaultVersion: unversionedAPI, Versions: map[string]catalogVersion{
+		unversionedAPI: {IsPreview: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := loadCatalog(fstest.MapFS{
+		"manifests/forms/registry.json": {Data: registration},
+		"manifests/forms/unversioned/manifest.yaml": {Data: []byte(`version: 1
+name: forms
+display_name: Forms
+description: Webhook-only fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+webhook:
+  dynamic_resources: true
+  verifier:
+    profile: hmac
+    params:
+      signature: {header: X-Signature}
+      delivery_id: {header: X-Delivery}
+      key: {min_length: 32}
+  setup: Post to {{delivery_url}} followed by the resource name.
+`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := registry.NewSources()
+	registerCatalog(sources, entries)
+	for _, key := range []string{"forms", "forms@unversioned"} {
+		source, err := sources.Resolve(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := source.Spec()
+		if spec.Name != "forms@unversioned" || spec.DisplayName != "Forms" || spec.Version != unversionedAPI || spec.APIVersion != "" {
+			t.Fatalf("%s: identity %#v", key, spec)
+		}
+		hook := spec.Webhook
+		if hook == nil || hook.Verifier != webhooks.HMAC || !hook.DynamicResources || hook.IngestionField != "" ||
+			len(hook.Resources) != 0 || hook.Setup == "" || !strings.Contains(string(hook.VerifierParams), `"min_length":32`) {
+			t.Fatalf("%s: webhook spec %#v", key, hook)
+		}
+		if !hook.Enabled(filament.NewConfig(nil)) {
+			t.Fatalf("%s: a connection with no settings does not receive webhooks", key)
+		}
+		if _, err := webhooks.BuildVerifier(hook.Verifier, hook.VerifierParams); err != nil {
+			t.Fatalf("%s: verifier does not build: %v", key, err)
+		}
+		if spec.Stream == nil || spec.Stream.Input != filament.InputMessages {
+			t.Fatalf("%s: stream %#v", key, spec.Stream)
+		}
+		if _, ok := source.(stream.InboxReader); !ok {
+			t.Fatalf("%s: source cannot attach to the webhook inbox", key)
+		}
+		if _, ok := source.(filament.MessageSchemaSource); !ok {
+			t.Fatalf("%s: source cannot project message columns", key)
+		}
+	}
+	first, _ := sources.Resolve("forms")
+	second, _ := sources.Resolve("forms")
+	if first == second {
+		t.Fatal("source instances are shared")
+	}
 }

@@ -3,6 +3,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -20,11 +21,38 @@ const PositionCodec = inbox.PositionCodec
 // Source reads accepted deliveries from the managed webhook inbox.
 type Source struct {
 	stream.Link
-	batch stream.Batch
+	batch    stream.Batch
+	provider *Provider
 }
 
-// New returns a source that attaches to the inbox the process supplies.
+// Provider describes one sender whose deliveries the source receives: its
+// catalog identity and how the receiver verifies it. A provider needs no code
+// of its own, because the source treats every sender's deliveries alike.
+type Provider struct {
+	Name, DisplayName, Description string
+	DarkLogoURL, LightLogoURL      string
+	Version, APIVersion            string
+	// Verifier names a webhooks verifier profile and VerifierParams
+	// configure it.
+	Verifier       string
+	VerifierParams json.RawMessage
+	// Setup is Markdown telling the user how to configure the sender.
+	Setup string
+	// SecretIssuer is filament.WebhookSecretFilament, the default, or
+	// filament.WebhookSecretProvider.
+	SecretIssuer string
+}
+
+// New returns the generic webhook source, which verifies Filament's own
+// signing scheme. It attaches to the inbox the process supplies.
 func New() *Source { return &Source{batch: stream.DefaultBatch()} }
+
+// NewProvider returns a source that receives one provider's deliveries.
+func NewProvider(p Provider) *Source {
+	s := New()
+	s.provider = &p
+	return s
+}
 
 // NewWithInbox uses an already open inbox, for local execution and tests.
 func NewWithInbox(i *inbox.Inbox) *Source {
@@ -34,8 +62,8 @@ func NewWithInbox(i *inbox.Inbox) *Source {
 }
 
 // Spec describes the webhook source connector and its stream capabilities.
-func (*Source) Spec() filament.ConnectorSpec {
-	return filament.ConnectorSpec{
+func (s *Source) Spec() filament.ConnectorSpec {
+	spec := filament.ConnectorSpec{
 		Name: "webhook", DisplayName: "Webhook", Version: "1",
 		Description:  "Receive signed webhook deliveries through Filament's durable inbox.",
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-webhook-dark.svg",
@@ -48,6 +76,16 @@ func (*Source) Spec() filament.ConnectorSpec {
 		Config:  filament.ConfigSchema{Fields: stream.BatchFields()},
 		Webhook: &filament.WebhookSpec{Verifier: webhooks.GenericHMAC, DynamicResources: true},
 	}
+	if p := s.provider; p != nil {
+		spec.Name, spec.DisplayName, spec.Description = p.Name, p.DisplayName, p.Description
+		spec.DarkLogoURL, spec.LightLogoURL = p.DarkLogoURL, p.LightLogoURL
+		spec.Version, spec.APIVersion = p.Version, p.APIVersion
+		spec.Webhook = &filament.WebhookSpec{
+			Verifier: p.Verifier, VerifierParams: p.VerifierParams, DynamicResources: true,
+			Setup: p.Setup, SecretIssuer: p.SecretIssuer,
+		}
+	}
+	return spec
 }
 
 // Validate checks the source's batch configuration.

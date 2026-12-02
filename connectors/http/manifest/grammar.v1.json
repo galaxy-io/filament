@@ -2,8 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "HTTP Connector Manifest v1",
   "type": "object",
-  "required": ["version", "name", "display_name", "description", "dark_logo_url", "light_logo_url", "connection"],
-  "anyOf": [{ "required": ["resources"] }, { "required": ["includes"] }],
+  "required": ["version", "name", "display_name", "description", "dark_logo_url", "light_logo_url"],
+  "if": { "required": ["webhook"], "properties": { "webhook": { "required": ["dynamic_resources"] } } },
+  "then": {
+    "properties": {
+      "includes": false,
+      "config": false,
+      "defaults": false,
+      "field_sets": false,
+      "connection": false,
+      "resources": false,
+      "discovery": false,
+      "webhook": { "properties": { "route": false } }
+    }
+  },
+  "else": {
+    "required": ["connection"],
+    "anyOf": [{ "required": ["resources"] }, { "required": ["includes"] }]
+  },
   "additionalProperties": false,
   "properties": {
     "includes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
@@ -163,6 +179,7 @@
             "event": { "$ref": "#/$defs/webhook_value" }
           }
         },
+        "dynamic_resources": { "const": true },
         "setup": { "type": "string" },
         "secret": { "enum": ["filament", "provider"] }
       }

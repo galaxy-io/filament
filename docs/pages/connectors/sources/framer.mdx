@@ -10,9 +10,10 @@ Connector ID `framer`
 The Framer source receives form submissions that a Framer site posts as
 webhooks. Framer sends each submission straight to Filament with no relay in
 between. Each form posts to its own resource and produces append-only rows in a
-continuous run. The source shares the
-[webhook source](/pages/connectors/sources/webhook)'s inbox, delivery
-lifecycle, and limits.
+continuous run. It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
+shares the [webhook source](/pages/connectors/sources/webhook)'s inbox,
+delivery lifecycle, and limits.
 
 ## Setup
 

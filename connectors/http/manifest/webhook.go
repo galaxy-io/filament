@@ -30,6 +30,12 @@ type WebhookSpec struct {
 	// Verifier selects a webhooks verifier profile and its parameters. The
 	// server authenticates deliveries with it, without the manifest.
 	Verifier WebhookVerifier `yaml:"verifier"`
+	// DynamicResources makes the manifest a webhook-only provider. It
+	// declares no connection and no resources. Each connection's endpoint
+	// names its own resources, such as one per form, and every delivery is
+	// read as a message whose JSON members become columns. The generic
+	// webhook source serves it, verifying with this block's verifier.
+	DynamicResources bool `yaml:"dynamic_resources,omitempty"`
 	// Route, when set, accepts every delivery at the endpoint's single URL
 	// and routes it to the webhook resource whose events name its type.
 	Route *WebhookRoute `yaml:"route,omitempty"`
@@ -104,6 +110,35 @@ func (m *Manifest) IngressJSON() json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+// IsWebhookProvider reports whether the manifest is a webhook-only provider,
+// whose connections name their own resources.
+func (m *Manifest) IsWebhookProvider() bool {
+	return m.Webhook != nil && m.Webhook.DynamicResources
+}
+
+// validateWebhookProvider checks a webhook-only provider. The grammar already
+// rejects a connection, resources, config and a route, so only the verifier
+// and the setup text remain.
+func (m *Manifest) validateWebhookProvider() error {
+	var agg errs.ManifestErrors
+	if m.Name == "" {
+		_ = agg.Addf("name", "is required")
+	}
+	params, err := m.Webhook.Verifier.ParamsJSON()
+	if err == nil {
+		_, err = webhooks.BuildVerifier(m.Webhook.Verifier.Profile, params)
+	}
+	if err != nil {
+		_ = agg.Addf("webhook.verifier", "%v", err)
+	}
+	for _, match := range SetupDeliveryURL.FindAllStringSubmatch(m.Webhook.Setup, -1) {
+		if match[1] != "" {
+			_ = agg.Addf("webhook.setup", "%s names a resource, but each connection names its own; use {{delivery_url}}", match[0])
+		}
+	}
+	return agg.AsError()
 }
 
 // IsWebhook reports whether the resource is read from webhook deliveries.

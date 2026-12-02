@@ -180,3 +180,67 @@ func TestParseRoutedWebhook(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+const webhookProviderBase = `version: 1
+name: forms
+display_name: Forms
+description: Webhook-only fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+webhook:
+  dynamic_resources: true
+  verifier:
+    profile: hmac
+    params:
+      signature: {header: X-Signature}
+      delivery_id: {header: X-Delivery}
+`
+
+// A webhook-only provider declares no connection and no resources. Each
+// connection names its own.
+func TestParseWebhookProvider(t *testing.T) {
+	m, err := Parse([]byte(webhookProviderBase + "  setup: Post to {{delivery_url}} followed by the resource name.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsWebhookProvider() || len(m.Resources) != 0 || m.Connection.BaseURL != "" {
+		t.Fatalf("webhook provider = %#v", m)
+	}
+	api, err := Parse([]byte(strings.Replace(strings.Replace(webhookBase, "%s", validWebhookBlock, 1), "%s", `
+  - name: events_webhook
+    mode: webhook
+    fields: {id: string}`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if api.IsWebhookProvider() {
+		t.Fatal("a manifest with fixed webhook resources is not a webhook-only provider")
+	}
+}
+
+func TestParseRejectsInvalidWebhookProviders(t *testing.T) {
+	for name, extra := range map[string]string{
+		"connection": "connection: {base_url: https://example.com}\n",
+		"resources": `resources:
+  - name: submissions
+    mode: webhook
+    fields: {id: string}
+`,
+		"config":             "config:\n  api_key: {type: secret}\n",
+		"discovery":          "discovery: {mode: static}\n",
+		"route":              "  route: {event: {header: X-Event}}\n",
+		"resource in setup":  "  setup: Post to {{delivery_url:submissions}}.\n",
+		"unknown field":      "  setup: ok\nwebhook_typo: true\n",
+		"not a boolean true": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := webhookProviderBase + extra
+			if name == "not a boolean true" {
+				doc = strings.Replace(webhookProviderBase, "dynamic_resources: true", "dynamic_resources: false", 1)
+			}
+			if _, err := Parse([]byte(doc)); err == nil {
+				t.Fatal("manifest was accepted")
+			}
+		})
+	}
+}

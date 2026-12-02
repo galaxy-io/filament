@@ -132,6 +132,9 @@ func mergeStringDefaults(defaults, local map[string]string) map[string]string {
 //
 //nolint:gocyclo,funlen // linear sequence of independent field validations
 func (m *Manifest) validateSemantics() error {
+	if m.IsWebhookProvider() {
+		return m.validateWebhookProvider()
+	}
 	var agg errs.ManifestErrors
 	if m.Defaults.Response.Empty != nil {
 		_ = agg.Addf("defaults.response.empty", "must be declared on individual resources")

@@ -71,10 +71,14 @@ type HMACTimestamp struct {
 }
 
 // HMACKey decodes a stored secret: Prefix, such as "whsec_", is removed and
-// the rest decoded by Encoding, raw (the default), base64 or hex.
+// the rest decoded by Encoding, raw (the default), base64 or hex. MinLength
+// is the shortest secret the sender accepts, in characters as the user
+// pastes it. A shorter imported secret is rejected, and minted secrets are
+// at least that long.
 type HMACKey struct {
-	Prefix   string `json:"prefix,omitempty"`
-	Encoding string `json:"encoding,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
+	Encoding  string `json:"encoding,omitempty"`
+	MinLength int    `json:"min_length,omitempty"`
 }
 
 const (
@@ -177,6 +181,9 @@ func (v *hmacVerifier) normalizeKey() error {
 	case encodingRaw, encodingHex, encodingBase64:
 	default:
 		return fmt.Errorf("hmac: unknown key encoding %q", v.key.Encoding)
+	}
+	if v.key.MinLength < 0 || v.key.MinLength > maxMintedKeyLength {
+		return fmt.Errorf("hmac: key.min_length must be between 0 and %d", maxMintedKeyLength)
 	}
 	return nil
 }
@@ -409,9 +416,16 @@ func (v hmacVerifier) hmacKey(secret []byte) ([]byte, error) {
 	return key, nil
 }
 
+// mintedKeyBytes is the entropy of a minted secret. Every encoding of it,
+// before any prefix, is at least maxMintedKeyLength characters.
+const (
+	mintedKeyBytes     = 32
+	maxMintedKeyLength = 43
+)
+
 // MintKey returns a random secret in the form the key settings decode.
 func (v hmacVerifier) MintKey() (string, error) {
-	raw := make([]byte, 32)
+	raw := make([]byte, mintedKeyBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
@@ -427,6 +441,9 @@ func (v hmacVerifier) MintKey() (string, error) {
 
 // ValidateKey reports why an imported secret cannot verify deliveries.
 func (v hmacVerifier) ValidateKey(key string) error {
+	if len(key) < v.key.MinLength {
+		return fmt.Errorf("the signing secret must be at least %d characters", v.key.MinLength)
+	}
 	_, err := v.hmacKey([]byte(key))
 	return err
 }
