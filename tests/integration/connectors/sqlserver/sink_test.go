@@ -713,27 +713,6 @@ func TestSQLServerSink(t *testing.T) {
 		}
 	})
 
-	t.Run("an ordered write refuses a batch behind one it folded", func(t *testing.T) {
-		s, policy := open(t, filament.IngestionCDCMerge, "ordered", sinkKVSchema)
-		batch := func(seq uint64, v int64) *arrowbatch.Batch {
-			b := testutil.BuildBatch("ordered", sinkKVSchema, [][]any{{"a", v}}, nil)
-			b.Seq = seq
-			return b
-		}
-		if err := apply(t, s, policy, batch(5, 5)); err != nil {
-			t.Fatal(err)
-		}
-		if err := apply(t, s, policy, batch(3, 3)); err == nil || !strings.Contains(err.Error(), "in sequence") {
-			t.Fatalf("stale batch error = %v", err)
-		}
-		if err := apply(t, s, policy, batch(6, 6)); err != nil {
-			t.Fatal(err)
-		}
-		if got := kv(t, "ordered"); got["a"] != 6 {
-			t.Fatalf("ordered table = %v, want a=6", got)
-		}
-	})
-
 	t.Run("existing varchar columns get their own code page", func(t *testing.T) {
 		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
 			CREATE TABLE landing.codepages (k nvarchar(50) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,

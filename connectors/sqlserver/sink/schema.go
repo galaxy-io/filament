@@ -48,7 +48,6 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	qualified := quoteIdent(t.schema) + "." + quoteIdent(resource)
 	tbl := &table{
-		folded:    map[int]uint64{},
 		qualified: qualified,
 		fields:    schema.Fields,
 		names:     make([]string, len(schema.Fields)),

@@ -46,11 +46,9 @@ type Sink struct {
 // table is one resource's ensured destination.
 type table struct {
 	qualified string
-	// folded is the last batch sequence an ordered write folded, by part.
-	folded   map[int]uint64
-	objectID int64 // the table's object_id, which tells two names for one table apart
-	fields   []rowmodel.Field
-	names    []string // unquoted column names, schema order, for INSERT BULK
+	objectID  int64 // the table's object_id, which tells two names for one table apart
+	fields    []rowmodel.Field
+	names     []string // unquoted column names, schema order, for INSERT BULK
 	// liveNames spells each column as the destination table does, which the
 	// direct load names. A case-insensitive catalog may differ from names.
 	liveNames []string
