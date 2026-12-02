@@ -98,7 +98,7 @@ func (s *Sink) publish(ctx context.Context, state *tableState) error {
 	statement = fmt.Sprintf("-- filament-segment:%x\n%s", digest, statement)
 	// A resume has a new durable dispatch identity; redelivery retains it.
 	// Missing execution IDs intentionally fail closed on differing replays.
-	err := s.runQuery(ctx, statement, jobID(s.run, s.execution, table.qualified, "publish_v3", 0, 0, string(mode)))
+	err := s.runQuery(ctx, statement, jobID(s.run, table.qualified, "publish_v3", 0, 0, s.execution+"\x00"+string(mode)))
 	if err == nil {
 		state.published = true
 	}

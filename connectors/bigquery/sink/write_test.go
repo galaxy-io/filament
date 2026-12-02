@@ -536,7 +536,7 @@ func TestPublicationSegmentRecovery(t *testing.T) {
 	if err := sink.publish(context.Background(), state); err != nil {
 		t.Fatal(err)
 	}
-	identity := jobID(sink.run, sink.execution, state.definition.qualified, "publish_v3", 0, 0, string(filament.WriteAppend))
+	identity := jobID(sink.run, state.definition.qualified, "publish_v3", 0, 0, sink.execution+"\x00"+string(filament.WriteAppend))
 	marker, _, _ := strings.Cut(fake.statements[0], "\n")
 	// Recovery with identical data/checkpoints can use another staging table.
 	if err := sink.runQuery(context.Background(), marker+"\nINSERT FROM ANOTHER STAGE", identity); err != nil {
@@ -561,39 +561,48 @@ func TestPublicationSegmentRecovery(t *testing.T) {
 func TestOpenSettlesEarlierPublications(t *testing.T) {
 	sink, fake := newFixture(t, filament.IngestionCDCMerge, "one")
 	sink.execution = "current"
-	seed := func(id, state string) string {
+	seed := func(id, state string, labels map[string]string) string {
 		fake.jobs[id] = map[string]any{
 			"jobReference":  map[string]any{"projectId": "project", "jobId": id, "location": "US"},
-			"configuration": map[string]any{"query": map[string]any{"query": "MERGE"}},
+			"configuration": map[string]any{"labels": labels, "query": map[string]any{"query": "MERGE"}},
 			"status":        map[string]any{"state": state},
 		}
 		return id
 	}
-	publish := func(run filament.RunID, execution string) string {
-		return jobID(run, execution, "project.dataset.one", "publish_v3", 0, 0, string(filament.WriteMerge))
+	labels := func(run filament.RunID, execution string) map[string]string {
+		return (&Sink{run: run, execution: execution}).jobLabels()
 	}
-	pending := seed(publish(sink.run, "earlier-pending"), "PENDING")
-	running := seed(publish(sink.run, "earlier-running"), "RUNNING")
-	seed(publish(sink.run, "earlier-finished"), "DONE")
-	seed(publish(sink.run, sink.execution), "RUNNING")
-	seed(publish("another-run", "earlier"), "RUNNING")
-	seed("unrelated_job", "RUNNING")
+	pending := seed("earlier-pending", "PENDING", labels(sink.run, "earlier-pending"))
+	running := seed("earlier-running", "RUNNING", labels(sink.run, "earlier-running"))
+	seed("earlier-finished", "DONE", labels(sink.run, "earlier-finished"))
+	seed("same-execution", "RUNNING", labels(sink.run, sink.execution))
+	seed("another-run", "RUNNING", labels("another-run", "earlier"))
+	// A job submitted before jobs were labelled cannot be told apart.
+	seed("unlabelled", "RUNNING", nil)
 	// Each job outlives its cancel by one status check.
 	fake.cancelLag = 2
 	if err := sink.settlePredecessors(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// A publication carries the labels a later worker looks for.
+	if err := sink.runQuery(context.Background(), "-- filament-segment:x\nMERGE", "labelled"); err != nil {
+		t.Fatal(err)
+	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	slices.Sort(fake.cancels)
-	want := []string{pending, running}
-	slices.Sort(want)
-	if !slices.Equal(fake.cancels, want) {
+	if want := []string{pending, running}; !slices.Equal(fake.cancels, want) {
 		t.Fatalf("cancelled %v, want only this run's earlier jobs %v", fake.cancels, want)
 	}
-	for _, id := range want {
+	for _, id := range fake.cancels {
 		if state := fake.jobs[id]["status"].(map[string]any)["state"]; state != "DONE" {
 			t.Fatalf("job %s left %v, want it finished before the write starts", id, state)
+		}
+	}
+	submitted := fake.jobs["labelled"]["configuration"].(map[string]any)["labels"].(map[string]any)
+	for key, value := range sink.jobLabels() {
+		if submitted[key] != value {
+			t.Fatalf("label %s = %v, want %s", key, submitted[key], value)
 		}
 	}
 }

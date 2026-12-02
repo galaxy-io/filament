@@ -266,6 +266,7 @@ func (s *Sink) runQuery(ctx context.Context, statement, id string) error {
 		query := s.client.Query(statement)
 		query.JobID = id
 		query.Location = s.location
+		query.Labels = s.jobLabels()
 		job, err = query.Run(ctx)
 		if err != nil {
 			// Submission may have succeeded even when the response was lost.
@@ -297,24 +298,23 @@ func (s *Sink) runQuery(ctx context.Context, statement, id string) error {
 	return status.Err()
 }
 
-// jobID names one publication job. It leads with the run and then the
-// execution, so a later worker can tell this run's jobs from a job listing and
-// its own write's jobs from an earlier one's.
-func jobID(run filament.RunID, execution, destination, phase string, part int, seq uint64, identity string) string {
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%s", run, execution, destination, phase, part, seq, identity)))
-	return fmt.Sprintf("%s%s_%x", jobScope(run, execution), phase, digest[:16])
+func jobID(run filament.RunID, destination, phase string, part int, seq uint64, identity string) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d\x00%s", run, destination, phase, part, seq, identity)))
+	return fmt.Sprintf("filament_%s_%x", phase, digest[:16])
 }
 
-// runJobScope is the job ID prefix of every job of a run.
-func runJobScope(run filament.RunID) string {
-	token := sha256.Sum256([]byte(run))
-	return fmt.Sprintf("filament_%x_", token[:8])
-}
+// Job labels carry the run and execution of a publication, so a later worker
+// can tell this run's jobs from a job listing and its own write's jobs from an
+// earlier one's. The job ID stays as it was, so a redelivery still finds the
+// job its execution already submitted.
+const (
+	runLabel       = "filament_run"
+	executionLabel = "filament_execution"
+)
 
-// jobScope is the job ID prefix of every job of one execution of a run.
-func jobScope(run filament.RunID, execution string) string {
-	token := sha256.Sum256([]byte(execution))
-	return fmt.Sprintf("%s%x_", runJobScope(run), token[:8])
+func (s *Sink) jobLabels() map[string]string {
+	run, execution := sha256.Sum256([]byte(s.run)), sha256.Sum256([]byte(s.execution))
+	return map[string]string{runLabel: fmt.Sprintf("%x", run[:8]), executionLabel: fmt.Sprintf("%x", execution[:8])}
 }
 
 // settlePredecessors stops the jobs an earlier worker of this run left pending
@@ -323,7 +323,7 @@ func jobScope(run filament.RunID, execution string) string {
 // this write publishes. Jobs of this write's own execution stay: a redelivery
 // adopts them in runQuery.
 func (s *Sink) settlePredecessors(ctx context.Context) error {
-	run, own := runJobScope(s.run), jobScope(s.run, s.execution)
+	own := s.jobLabels()
 	var earlier []*bigquery.Job
 	// Pending is read first so a job that starts between the two listings is
 	// still seen.
@@ -338,7 +338,12 @@ func (s *Sink) settlePredecessors(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(job.ID(), run) && !strings.HasPrefix(job.ID(), own) {
+			config, err := job.Config()
+			if err != nil {
+				return err
+			}
+			query, ok := config.(*bigquery.QueryConfig)
+			if ok && query.Labels[runLabel] == own[runLabel] && query.Labels[executionLabel] != own[executionLabel] {
 				earlier = append(earlier, job)
 			}
 		}
