@@ -125,14 +125,19 @@ func boundedDecimal(f rowmodel.Field) bool {
 const maxKeyBytes = 900
 
 // keyColumnTypes returns the declaration of each primary key column. An index
-// key cannot hold a max type, so text and bytes get bounded types: the
-// fixed-size key columns take their storage size, and the variable ones share
-// the rest of the 900 bytes equally, so a wide value fails its own load with a
-// clear error rather than the fold of a valid one. String keys get a binary
-// collation.
-func keyColumnTypes(fields []rowmodel.Field, pk []string) (map[string]string, error) {
+// key cannot hold a max type, so text and bytes get bounded types. The
+// fixed-size key columns take their storage size. With sameEngine, a text or
+// binary key whose SQL Server source declares its width keeps that width when
+// every such width fits what the fixed-size columns leave of the 900 bytes,
+// so a key of nvarchar(400) and nvarchar(50) stays that. The variable columns
+// without a width share what remains equally, and when the known widths do not
+// fit, every variable column shares the budget. A wide value then fails its
+// own load with a clear error rather than the fold of a valid one. String keys
+// get a binary collation.
+func keyColumnTypes(fields []rowmodel.Field, pk []string, sameEngine bool) (map[string]string, error) {
 	out := make(map[string]string, len(pk))
-	budget, variable := maxKeyBytes, 0
+	budget := maxKeyBytes
+	var variable []rowmodel.Field
 	for _, k := range pk {
 		i := slices.IndexFunc(fields, func(f rowmodel.Field) bool { return f.Name == k })
 		if i < 0 {
@@ -144,27 +149,67 @@ func keyColumnTypes(fields []rowmodel.Field, pk []string) (map[string]string, er
 			budget -= fixedSize(f)
 			continue
 		}
-		variable++
+		variable = append(variable, f)
 	}
-	if variable == 0 {
+	if len(variable) == 0 {
 		return out, nil
 	}
-	share := budget / variable
-	if share < 2 {
+	// Known widths, in bytes, of the variable columns that declare one.
+	known := map[string]int{}
+	knownBytes := 0
+	if sameEngine {
+		for _, f := range variable {
+			if n, ok := keyWidth(f); ok {
+				known[f.Name] = n
+				knownBytes += n
+			}
+		}
+	}
+	rest, open := budget-knownBytes, len(variable)-len(known)
+	if knownBytes > budget || (open > 0 && rest/open < 2) {
+		known, rest, open = nil, budget, len(variable)
+	}
+	share := 0
+	if open > 0 {
+		share = rest / open
+	}
+	if open > 0 && share < 2 {
 		return nil, fmt.Errorf("primary key %v leaves %d bytes for its text and binary columns", pk, max(budget, 0))
 	}
-	for _, k := range pk {
-		if _, done := out[k]; done {
-			continue
+	for _, f := range variable {
+		size, ok := known[f.Name]
+		if !ok {
+			size = share
 		}
-		f := fields[slices.IndexFunc(fields, func(f rowmodel.Field) bool { return f.Name == k })]
 		if f.Logical == rowmodel.LogicalBytes {
-			out[k] = fmt.Sprintf("varbinary(%d)", share)
+			out[f.Name] = fmt.Sprintf("varbinary(%d)", size)
 		} else {
-			out[k] = fmt.Sprintf("nvarchar(%d) COLLATE %s", share/2, keyCollation)
+			out[f.Name] = fmt.Sprintf("nvarchar(%d) COLLATE %s", size/2, keyCollation)
 		}
 	}
 	return out, nil
+}
+
+// keyWidth returns the bytes a text or binary key column needs for every value
+// its SQL Server source declaration allows: two a character for text, which
+// lands as nvarchar, one a byte for binary.
+func keyWidth(f rowmodel.Field) (int, bool) {
+	typ, ok := boundedNative(f)
+	if !ok {
+		return 0, false
+	}
+	var n int
+	for _, prefix := range []string{"nvarchar(%d)", "nchar(%d)"} {
+		if _, err := fmt.Sscanf(typ, prefix, &n); err == nil {
+			return 2 * n, true
+		}
+	}
+	for _, prefix := range []string{"varbinary(%d)", "binary(%d)"} {
+		if _, err := fmt.Sscanf(typ, prefix, &n); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 // fixedSize is the storage size in bytes of a fixed-size key type.

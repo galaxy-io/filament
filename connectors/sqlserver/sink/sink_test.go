@@ -76,25 +76,63 @@ func TestKeyColumnTypes(t *testing.T) {
 	uid := func(n string) rowmodel.Field { return rowmodel.Field{Name: n, Logical: rowmodel.LogicalUUID} }
 	wide := rowmodel.Field{Name: "w", Logical: rowmodel.LogicalDecimal, Precision: 50}
 	text := func(n int) string { return fmt.Sprintf("nvarchar(%d) COLLATE %s", n, keyCollation) }
+	native := func(f rowmodel.Field, decl string) rowmodel.Field { f.Native = decl; return f }
 	for _, tc := range []struct {
 		name   string
 		fields []rowmodel.Field
 		pk     []string
 		want   map[string]string
+		same   bool // the schema comes from a SQL Server source
 	}{
-		{"one string", []rowmodel.Field{str("a")}, []string{"a"}, map[string]string{"a": text(450)}},
-		{"one binary", []rowmodel.Field{bin("a")}, []string{"a"}, map[string]string{"a": "varbinary(900)"}},
-		{"two strings share", []rowmodel.Field{str("a"), str("b")}, []string{"a", "b"}, map[string]string{"a": text(225), "b": text(225)}},
+		{"one string", []rowmodel.Field{str("a")}, []string{"a"}, map[string]string{"a": text(450)}, false},
+		{"one binary", []rowmodel.Field{bin("a")}, []string{"a"}, map[string]string{"a": "varbinary(900)"}, false},
+		{"two strings share", []rowmodel.Field{str("a"), str("b")}, []string{"a", "b"}, map[string]string{"a": text(225), "b": text(225)}, false},
 		{
 			"fixed keys take their size",
 			[]rowmodel.Field{i64("n"), uid("u"), str("a"), bin("b")},
 			[]string{"n", "u", "a", "b"},
 			map[string]string{"n": "bigint", "u": "uniqueidentifier", "a": text(219), "b": "varbinary(438)"},
+			false,
 		},
-		{"wide decimal is text", []rowmodel.Field{wide}, []string{"w"}, map[string]string{"w": text(450)}},
-		{"no variable keys", []rowmodel.Field{i64("n")}, []string{"n"}, map[string]string{"n": "bigint"}},
+		{"wide decimal is text", []rowmodel.Field{wide}, []string{"w"}, map[string]string{"w": text(450)}, false},
+		{"no variable keys", []rowmodel.Field{i64("n")}, []string{"n"}, map[string]string{"n": "bigint"}, false},
+		{
+			"known widths that fit are kept",
+			[]rowmodel.Field{native(str("a"), "nvarchar(400)"), native(str("b"), "varchar(50)")},
+			[]string{"a", "b"},
+			map[string]string{"a": text(400), "b": text(50)},
+			true,
+		},
+		{
+			"known widths are ignored for other engines",
+			[]rowmodel.Field{native(str("a"), "nvarchar(400)"), native(str("b"), "varchar(50)")},
+			[]string{"a", "b"},
+			map[string]string{"a": text(225), "b": text(225)},
+			false,
+		},
+		{
+			"columns without a width share the rest",
+			[]rowmodel.Field{i64("n"), native(str("a"), "nchar(100)"), native(bin("b"), "binary(16)"), str("c"), bin("d")},
+			[]string{"n", "a", "b", "c", "d"},
+			map[string]string{"n": "bigint", "a": text(100), "b": "varbinary(16)", "c": text(169), "d": "varbinary(338)"},
+			true,
+		},
+		{
+			"known widths too wide fall back to shares",
+			[]rowmodel.Field{native(str("a"), "nvarchar(400)"), native(str("b"), "nvarchar(100)")},
+			[]string{"a", "b"},
+			map[string]string{"a": text(225), "b": text(225)},
+			true,
+		},
+		{
+			"known widths that leave too little fall back to shares",
+			[]rowmodel.Field{native(bin("a"), "varbinary(899)"), str("b")},
+			[]string{"a", "b"},
+			map[string]string{"a": "varbinary(450)", "b": text(225)},
+			true,
+		},
 	} {
-		got, err := keyColumnTypes(tc.fields, tc.pk)
+		got, err := keyColumnTypes(tc.fields, tc.pk, tc.same)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -121,7 +159,7 @@ func TestKeyColumnTypes(t *testing.T) {
 			t.Errorf("%s: key declares %d bytes", tc.name, total)
 		}
 	}
-	if _, err := keyColumnTypes([]rowmodel.Field{str("a")}, []string{"missing"}); err == nil {
+	if _, err := keyColumnTypes([]rowmodel.Field{str("a")}, []string{"missing"}, false); err == nil {
 		t.Error("missing key column accepted")
 	}
 }
@@ -147,7 +185,7 @@ func TestDeclaration(t *testing.T) {
 	}
 	// The sink's own key types read back as the declarations it creates, which
 	// is what lets repeatedKeys trust its hash.
-	keys, _ := keyColumnTypes([]rowmodel.Field{{Name: "a", Logical: rowmodel.LogicalString}}, []string{"a"})
+	keys, _ := keyColumnTypes([]rowmodel.Field{{Name: "a", Logical: rowmodel.LogicalString}}, []string{"a"}, false)
 	if got := declaration("nvarchar", 900, 0, 0, keyCollation); got != keys["a"] {
 		t.Errorf("live %q != created %q", got, keys["a"])
 	}

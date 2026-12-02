@@ -102,7 +102,10 @@ An index key cannot hold a `max` type, and SQL Server caps a clustered key at
 900 bytes. A lone text key is `nvarchar(450)` and a lone binary key
 `varbinary(900)`. Several text or binary key columns share what the fixed-size
 key columns leave of the 900 bytes, so a key of two strings is `nvarchar(225)`
-twice. A longer key value fails its batch. String keys use the
+twice. From a SQL Server source, key columns keep their declared widths when
+those fit together, so a key of `nvarchar(400)` and `nvarchar(50)` stays that,
+and the columns without a width share the rest. A longer key value fails its
+batch. String keys use the
 `Latin1_General_100_BIN2` collation. A database's default collation usually
 ignores case, which would merge the keys `A` and `a` into one row.
 

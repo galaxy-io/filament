@@ -42,7 +42,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		// The fold's temp table adds two bookkeeping columns to the table's.
 		return t.errorf("resource %q has %d columns, and a keyed write can stage at most %d", resource, len(schema.Fields), maxColumns-2)
 	}
-	keyTypes, err := keyColumnTypes(schema.Fields, schema.PrimaryKey)
+	keyTypes, err := keyColumnTypes(schema.Fields, schema.PrimaryKey, schema.Engine == sourceEngine)
 	if err != nil {
 		return t.errorf("%s: %w", resource, err)
 	}

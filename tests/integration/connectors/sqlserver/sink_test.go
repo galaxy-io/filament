@@ -336,6 +336,26 @@ func TestSQLServerSink(t *testing.T) {
 		}
 	})
 
+	t.Run("composite keys from SQL Server keep widths that fit the index key", func(t *testing.T) {
+		schema := rowmodel.Schema{Engine: "sqlserver", PrimaryKey: []string{"a", "b"}, Fields: []rowmodel.Field{
+			{Name: "a", Logical: rowmodel.LogicalString, Native: "nvarchar(400)"},
+			{Name: "b", Logical: rowmodel.LogicalString, Native: "nvarchar(50)"},
+			{Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionCDCMerge, "knownkey", schema)
+		a := strings.Repeat("x", 300)
+		if err := apply(t, s, policy, testutil.BuildBatch("knownkey", schema, [][]any{{a, strings.Repeat("y", 50), int64(1)}}, nil)); err != nil {
+			t.Fatal(err)
+		}
+		var n, alen int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*), MAX(LEN(a)) FROM landing.knownkey`).Scan(&n, &alen); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 || alen != 300 {
+			t.Fatalf("rows %d, key length %d", n, alen)
+		}
+	})
+
 	t.Run("an existing table with a case-insensitive key", func(t *testing.T) {
 		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
 			CREATE TABLE landing.ci (k nvarchar(50) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL PRIMARY KEY, v bigint NULL)`); err != nil {

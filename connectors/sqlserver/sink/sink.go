@@ -257,8 +257,10 @@ func (t *Sink) modeFor(resource string) filament.WriteMode {
 // Commit confirms batches that are already durable.
 func (t *Sink) Commit(context.Context) error { return nil }
 
-// Abort empties replacement tables. Append, upsert and merge effects are
-// idempotent on resume and survive cleanup of a later failed write.
+// Abort empties replacement tables and keeps every other table's rows. Upsert
+// and merge converge on resume through the key. Append delivers at least once:
+// a batch that committed before its checkpoint loads again on resume, so a
+// keyless append table can hold its rows twice.
 func (t *Sink) Abort(ctx context.Context) error {
 	if t.db == nil {
 		return nil
