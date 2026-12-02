@@ -2,7 +2,9 @@ package iceberg
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"strings"
 	"testing"
@@ -297,11 +299,103 @@ func TestMutationRowsStreamFromSpilledBuffer(t *testing.T) {
 	}
 }
 
+// TestDeleteGroupsBoundWhatAWriteHolds folds a spilled buffer and hands its
+// keys out in groups. Every key reaches exactly one group, no group outgrows
+// its size by more than the batch that filled it, and a key file that fails
+// to read ends the groups with its error instead of handing it to a writer.
+func TestDeleteGroupsBoundWhatAWriteHolds(t *testing.T) {
+	rb := newRecordBuf(newStageBudget(0)) // every batch spills
+	keyed(t, rb)
+	defer func() { _ = rb.close(context.Background()) }()
+	const batches, perBatch = 8, 50
+	for b := range batches {
+		var rows []mutationRow
+		for i := range perBatch {
+			rows = append(rows, mutationRow{[]any{int64(b*perBatch + i)}, "v", rowmodel.OpInsert})
+		}
+		applyRows(t, testSchema, rows, true)(func(batch *arrowbatch.Batch) {
+			if err := rb.append(batch, arrowbatch.Bytes(batch.Rows())); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	m, err := foldMutations(nil, rb, []string{"id"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := arrowbatch.Schema(testSchema)
+	batchBytes := int64(perBatch * 8) // one int64 key per row
+	groupBytes := 3 * batchBytes
+
+	seen := map[int64]int{}
+	groups := 0
+	err = m.deleteGroups(context.Background(), target, groupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		groups++
+		var size int64
+		for rec, err := range keys {
+			if err != nil {
+				t.Fatalf("group %d carries an error: %v", groups, err)
+			}
+			size += arrowbatch.Bytes(rec)
+			for i := range int(rec.NumRows()) {
+				seen[rec.Column(0).(*array.Int64).Value(i)]++
+			}
+		}
+		if size > groupBytes+batchBytes {
+			t.Errorf("group %d holds %d bytes, over %d", groups, size, groupBytes+batchBytes)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups < 2 {
+		t.Fatalf("groups = %d, want several", groups)
+	}
+	if len(seen) != batches*perBatch {
+		t.Fatalf("keys = %d, want %d", len(seen), batches*perBatch)
+	}
+	for k, n := range seen {
+		if n != 1 {
+			t.Fatalf("key %d reached %d groups", k, n)
+		}
+	}
+
+	stop := errors.New("writer failed")
+	if err := m.deleteGroups(context.Background(), target, groupBytes, func(iter.Seq2[arrow.RecordBatch, error]) error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("writer error = %v, want %v", err, stop)
+	}
+
+	// Cut the key file short, so reading it back fails partway.
+	info, err := rb.keys.file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rb.keys.file.Truncate(info.Size() / 2); err != nil {
+		t.Fatal(err)
+	}
+	err = m.deleteGroups(context.Background(), target, groupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		for _, err := range keys {
+			if err != nil {
+				t.Fatalf("group carries the read error: %v", err)
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("a truncated key file read back without an error")
+	}
+}
+
 // TestMergeOverSpilledEpoch commits a merge whose buffer spilled across many
 // batches, under both update modes, so the writers read every row back from
 // disk. Keys change in several batches, some are deleted and some reinserted.
 func TestMergeOverSpilledEpoch(t *testing.T) {
 	const keys, batches = 4000, 12
+	// Small row groups split the equality deletes across several writes.
+	previous := rowGroupBytes
+	rowGroupBytes = 64 << 10
+	t.Cleanup(func() { rowGroupBytes = previous })
 	for _, mode := range updateModes {
 		t.Run(mode, func(t *testing.T) {
 			env := newTestEnv(t)

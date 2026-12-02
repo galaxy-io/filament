@@ -52,6 +52,14 @@ var rowGroupBytes int64 = 64 << 20
 // tables still writes row groups readers can scan efficiently.
 const minFileRowGroupBytes = 4 << 20
 
+// streamWidthDrift is how much wider than its first batch a data file stream's
+// rows may grow before the stream starts a new file. The stream cuts its row
+// groups for rows this many times its first batch's width, so a row group
+// stays within the share fileRowGroupBytes gives it however the width drifts.
+// A smaller drift writes larger row groups and starts more files when widths
+// vary.
+const streamWidthDrift = 2
+
 // fileRowGroupBytes splits budget between the run's append and replace tables,
 // each of which keeps a data file open, and so a row group buffered, from its
 // first batch until the file rotates or commits. Each share is halved because
@@ -109,9 +117,9 @@ func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier, groupBy
 func (a *streamedFiles) write(ctx context.Context, rows arrow.RecordBatch) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// A batch much wider than the stream's row group cap assumed would let one
-	// row group outgrow rowGroupBytes, so it starts a new file sized for it.
-	if a.current != nil && (time.Since(a.current.started) >= streamRotateAfter || bytesPerRow(rows) > 2*a.current.rowBytes) {
+	// A batch wider than the stream's row group cap allows would let one row
+	// group outgrow its share, so it starts a new file sized for it.
+	if a.current != nil && (time.Since(a.current.started) >= streamRotateAfter || bytesPerRow(rows) > a.current.rowBytes) {
 		if err := a.finishCurrent(ctx); err != nil {
 			return err
 		}
@@ -121,7 +129,7 @@ func (a *streamedFiles) write(ctx context.Context, rows arrow.RecordBatch) error
 		if err != nil {
 			return fmt.Errorf("load table: %w", err)
 		}
-		stream, err := startDataFileStream(tbl, bytesPerRow(rows), a.groupBytes)
+		stream, err := startDataFileStream(tbl, streamWidthDrift*bytesPerRow(rows), a.groupBytes)
 		if err != nil {
 			return err
 		}
@@ -308,7 +316,7 @@ func (a *streamedFiles) abort(ctx context.Context) error {
 type dataFileStream struct {
 	schema   *arrow.Schema
 	started  time.Time
-	rowBytes int64 // the row width its row group cap was sized for
+	rowBytes int64 // the widest row it takes, which its row group cap was sized for
 	cancel   context.CancelFunc
 	expire   *time.Timer // closes the input once the stream is due to rotate
 	records  chan arrow.RecordBatch

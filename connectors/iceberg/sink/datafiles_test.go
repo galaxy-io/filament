@@ -206,8 +206,8 @@ func TestStreamedFilesRotateWhenRowsWiden(t *testing.T) {
 	}
 	// Each file holds one batch's rows, so its row count says which cap applies.
 	limits := map[int64]int64{
-		int64(narrow.NumRows()): rowGroupBytes / bytesPerRow(narrow.Rows()),
-		int64(wide.NumRows()):   rowGroupBytes / bytesPerRow(wide.Rows()),
+		int64(narrow.NumRows()): rowGroupBytes / (streamWidthDrift * bytesPerRow(narrow.Rows())),
+		int64(wide.NumRows()):   rowGroupBytes / (streamWidthDrift * bytesPerRow(wide.Rows())),
 	}
 	for _, path := range files {
 		rdr, err := file.OpenParquetFile(path, false)
@@ -227,6 +227,46 @@ func TestStreamedFilesRotateWhenRowsWiden(t *testing.T) {
 	}
 	if got := tableRows(t, env, "events"); got != 2200 {
 		t.Fatalf("rows = %d, want 2200", got)
+	}
+}
+
+// TestStreamedFilesBoundRowGroupsAsRowsDrift starts a stream on one width,
+// then sends rows almost streamWidthDrift times wider. They stay in the same
+// file, and its row groups still fit rowGroupBytes at the wider width.
+func TestStreamedFilesBoundRowGroupsAsRowsDrift(t *testing.T) {
+	previous := rowGroupBytes
+	rowGroupBytes = 64 << 10
+	t.Cleanup(func() { rowGroupBytes = previous })
+	env := newTestEnv(t)
+	first := wideBatch(t, 0, 2000, 100)
+	defer first.Release()
+	wider := wideBatch(t, 2000, 2000, 190)
+	defer wider.Release()
+	if bytesPerRow(wider.Rows()) > streamWidthDrift*bytesPerRow(first.Rows()) {
+		t.Fatal("the wider batch would start a new file")
+	}
+	env.run(t, eventsPolicy(filament.IngestionFullAppend), func(apply func(*arrowbatch.Batch)) {
+		apply(first)
+		apply(wider)
+	})
+
+	files := parquetFiles(t, env)
+	if len(files) != 1 {
+		t.Fatalf("data files = %d, want 1", len(files))
+	}
+	rdr, err := file.OpenParquetFile(files[0], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdr.Close()
+	width := bytesPerRow(wider.Rows())
+	for i := range rdr.NumRowGroups() {
+		if size := rdr.RowGroup(i).NumRows() * width; size > rowGroupBytes {
+			t.Errorf("row group %d holds about %d Arrow bytes, over %d", i, size, rowGroupBytes)
+		}
+	}
+	if got := tableRows(t, env, "events"); got != 4000 {
+		t.Fatalf("rows = %d, want 4000", got)
 	}
 }
 
@@ -256,7 +296,7 @@ func TestStreamedFilesCutRowGroupsBySize(t *testing.T) {
 	env := newTestEnv(t)
 	batch := idBatch(t, 0, 2000)
 	defer batch.Release()
-	limit := rowGroupBytes / bytesPerRow(batch.Rows())
+	limit := rowGroupBytes / (streamWidthDrift * bytesPerRow(batch.Rows()))
 	env.run(t, eventsPolicy(filament.IngestionFullAppend), func(apply func(*arrowbatch.Batch)) { apply(batch) })
 
 	files := parquetFiles(t, env)

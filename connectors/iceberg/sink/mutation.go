@@ -123,6 +123,54 @@ func (m *mutation) deletes(ctx context.Context, target *arrow.Schema) iter.Seq2[
 	}
 }
 
+// deleteGroups hands write the touched keys of deletes in groups of about
+// groupBytes, one group at a time. iceberg-go holds every key batch of one
+// write until it reaches the table's target file size, 512 MiB by default, so
+// one write of the whole epoch would hold all of its keys before writing any.
+// A group's batches stay valid until write returns. The groups carry no
+// errors: iceberg-go v0.7.0 panics on an input error in a goroutine nothing
+// recovers, so a read error ends the groups here and is returned instead.
+func (m *mutation) deleteGroups(ctx context.Context, target *arrow.Schema, groupBytes int64, write func(iter.Seq2[arrow.RecordBatch, error]) error) error {
+	var (
+		group []arrow.RecordBatch
+		size  int64
+	)
+	release := func() {
+		for _, b := range group {
+			b.Release()
+		}
+		group, size = group[:0], 0
+	}
+	defer release()
+	flush := func() error {
+		if len(group) == 0 {
+			return nil
+		}
+		err := write(func(yield func(arrow.RecordBatch, error) bool) {
+			for _, b := range group {
+				if !yield(b, nil) {
+					return
+				}
+			}
+		})
+		release()
+		return err
+	}
+	for keys, err := range m.deletes(ctx, target) {
+		if err != nil {
+			return err
+		}
+		keys.Retain()
+		group = append(group, keys)
+		if size += arrowbatch.Bytes(keys); size >= groupBytes {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+	}
+	return flush()
+}
+
 // live streams each key's last row unless it is a delete, conformed to
 // target, reading the buffer back as the writer consumes it. Batches are
 // borrowed for the duration of the yield. Both sequences can be ranged again,

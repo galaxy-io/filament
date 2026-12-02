@@ -3,6 +3,7 @@ package iceberg
 import (
 	"context"
 	"fmt"
+	"iter"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -248,12 +249,19 @@ func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []
 	txn := it.tbl.NewTransaction()
 	rd := txn.NewRowDelta(nil)
 	// WriteEqualityDeletes retains what it keeps and releases nothing it is
-	// handed, so it takes the batches borrowed.
-	deletes, err := txn.WriteEqualityDeletes(ctx, deleteIDs, m.deletes(ctx, deleteSchema))
+	// handed, so it takes the batches borrowed. Each group of keys is written
+	// before the next is read, so the deletes hold one row group's worth.
+	err := m.deleteGroups(ctx, deleteSchema, rowGroupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		deletes, err := txn.WriteEqualityDeletes(ctx, deleteIDs, keys)
+		if err != nil {
+			return err
+		}
+		rd.AddDeletes(deletes...)
+		return nil
+	})
 	if err != nil {
 		return fmt.Errorf("write equality deletes: %w", err)
 	}
-	rd.AddDeletes(deletes...)
 	// WriteRecords releases every batch it is handed, including the one it
 	// stops on.
 	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema)), writeOptions(it.tbl, m.rb.rowBytes, rowGroupBytes)...) {
