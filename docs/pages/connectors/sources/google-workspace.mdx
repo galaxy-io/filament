@@ -111,8 +111,11 @@ longer appear. The connector does not emit deletion records.
 - **Empty lists** may omit `users`, `groups`, or `members`. They produce zero rows.
   Permission errors remain errors instead of being treated as empty results.
 - **Rate limits** are conservatively paced at one API request per second per
-  source instance. This does not coordinate other instances or applications
-  sharing Google's quotas. See Google's
+  source instance. HTTP 403 responses with `userRateLimitExceeded` or
+  `quotaExceeded` in the error reasons use the engine's bounded exponential
+  backoff. Other HTTP 403 responses remain terminal errors. HTTP 429 uses
+  the engine's existing rate-limit retry handling. Request pacing does not
+  coordinate other instances or applications sharing Google's quotas. See Google's
   [Directory API limits](https://developers.google.com/workspace/admin/directory/v1/limits).
 - **Consistency** follows the live Directory API. A full read is not a
   point-in-time snapshot across users, groups, and memberships. A group removed

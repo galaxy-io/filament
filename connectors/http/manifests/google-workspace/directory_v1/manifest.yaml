@@ -43,6 +43,15 @@ connection:
   rate_limit:
     requests_per_second: 1
     burst: 1
+    responses:
+      - status: 403
+        body_path: 'error.errors.#(reason=="userRateLimitExceeded").reason'
+        body_contains: userRateLimitExceeded
+        backoff_seconds: 1
+      - status: 403
+        body_path: 'error.errors.#(reason=="quotaExceeded").reason'
+        body_contains: quotaExceeded
+        backoff_seconds: 1
 resources:
   - name: users
     path: /admin/directory/v1/users
