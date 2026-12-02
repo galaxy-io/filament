@@ -12,6 +12,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -107,6 +108,11 @@ func textFor(f arrow.Field) valueFn {
 			return arrowtext.AppendDecimal(dst, col.(*array.Decimal128).Value(i), scale)
 		}
 	case arrow.STRING:
+		if arrowbatch.LogicalOf(f) == rowmodel.LogicalDecimal { // unbounded numeric travels as text
+			return func(dst []byte, col arrow.Array, i int) []byte {
+				return appendDecimalText(dst, col.(*array.String).Value(i))
+			}
+		}
 		return func(dst []byte, col arrow.Array, i int) []byte {
 			return appendEscaped(dst, col.(*array.String).Value(i))
 		}
@@ -148,6 +154,16 @@ func appendFloat(dst []byte, v float64, bits int) []byte {
 		return append(dst, '\\', 'N')
 	}
 	return strconv.AppendFloat(dst, v, 'g', -1, bits)
+}
+
+// appendDecimalText appends a decimal carried as text; NaN and the infinities
+// have no MySQL decimal form and land as null, as in appendFloat.
+func appendDecimalText(dst []byte, s string) []byte {
+	switch s {
+	case "NaN", "Infinity", "-Infinity":
+		return append(dst, '\\', 'N')
+	}
+	return appendEscaped(dst, s)
 }
 
 // appendEscaped appends s for a LOAD DATA field: backslash, tab, newline,
