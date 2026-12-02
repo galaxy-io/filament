@@ -86,6 +86,8 @@ type continuousTestSource struct {
 	openBlocks bool
 	// readErr replaces the context error a blocked read returns.
 	readErr error
+	// closeErr fails the session close and the teardown.
+	closeErr error
 	filament.Source
 	store  *continuousTestStore
 	writer arrowbatch.RowWriter
@@ -103,7 +105,7 @@ func (*continuousTestSource) Spec() filament.ConnectorSpec {
 }
 
 func (*continuousTestSource) Configure(context.Context, filament.Config) error { return nil }
-func (*continuousTestSource) Teardown(context.Context) error                   { return nil }
+func (s *continuousTestSource) Teardown(context.Context) error                 { return s.closeErr }
 func (s *continuousTestSource) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (filament.StreamSession, error) {
 	s.sourceConnectionID = opts.SourceConnectionID
 	if s.openBlocks {
@@ -113,7 +115,7 @@ func (s *continuousTestSource) OpenStream(ctx context.Context, opts filament.Str
 	}
 	return s, nil
 }
-func (s *continuousTestSource) Close(context.Context) error { return nil }
+func (s *continuousTestSource) Close(context.Context) error { return s.closeErr }
 func (s *continuousTestSource) Read(ctx context.Context, out filament.StreamRecordSink, _ filament.Boundary) (filament.Coverage, error) {
 	if s.idle {
 		s.started.Do(func() { close(s.opened) })
@@ -366,6 +368,20 @@ func TestContinuousShutdownDuringStartupEndsClean(t *testing.T) {
 	defer store.mu.Unlock()
 	if store.state.Attempt.Termination != filament.AttemptClean || store.state.Attempt.Reason != filament.AttemptReasonShutdown {
 		t.Fatalf("shutdown ended %s %q, want clean worker shut down", store.state.Attempt.Termination, store.state.Attempt.Reason)
+	}
+}
+
+// A source that fails to close says nothing about the destination.
+func TestContinuousSourceCloseFailureEndsClean(t *testing.T) {
+	cfg, store, src, _ := continuousFixture(t)
+	src.closeErr = errors.New("connection already closed")
+	if err := RunContinuous(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.state.Attempt.Termination != filament.AttemptClean || store.state.Attempt.Reason != "" {
+		t.Fatalf("ended %s %q, want clean", store.state.Attempt.Termination, store.state.Attempt.Reason)
 	}
 }
 
@@ -813,8 +829,11 @@ func TestContinuousUsesFreshFiniteSinks(t *testing.T) {
 				if phase == "close failure" {
 					want = filament.AttemptUnproven
 				}
-				if store.state.Attempt.Termination != want {
-					t.Fatalf("termination=%v want=%v", store.state.Attempt.Termination, want)
+				if got := errors.Is(err, ErrCleanupUnproven); got != (phase == "close failure") {
+					t.Fatalf("unproven cleanup reported %v: %v", got, err)
+				}
+				if store.state.Attempt.Termination != want || store.state.Attempt.Reason == "" {
+					t.Fatalf("termination=%v reason=%q want=%v with a reason", store.state.Attempt.Termination, store.state.Attempt.Reason, want)
 				}
 				if first.closed != 1 {
 					t.Fatalf("close calls=%d", first.closed)
