@@ -181,6 +181,7 @@
               "pages/connectors/sources/metronome",
               "pages/connectors/sources/monday",
               "pages/connectors/sources/notion",
+              "pages/connectors/sources/openai",
               "pages/connectors/sources/pipedrive",
               "pages/connectors/sources/posthog",
               "pages/connectors/sources/pylon",
