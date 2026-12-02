@@ -120,6 +120,32 @@ resources:
       created_at: timestamptz?
       updated_at: timestamptz?
       raw: {path: $, type: json, mode: remainder}
+    capture:
+      event_uri: uri
+
+  - name: scheduled_event_invitees
+    path: /scheduled_events/{{ parent.event_uri | basename }}/invitees
+    for_each: scheduled_events
+    query:
+      count: "100"
+    primary_key: [event_uri, uri]
+    fields:
+      event_uri: {path: parent.event_uri, type: string}
+      uri: string
+      email: string?
+      name: string?
+      status: string?
+      timezone: string?
+      created_at: timestamptz?
+      updated_at: timestamptz?
+      questions_and_answers: json?
+      tracking: json?
+      reschedule_url: string?
+      cancel_url: string?
+      rescheduled: bool?
+      no_show: json?
+      reconfirmation: json?
+      raw: {path: $, type: json, mode: remainder}
 
   - name: routing_forms
     path: /routing_forms

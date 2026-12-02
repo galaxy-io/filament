@@ -25,11 +25,12 @@ Generate a personal access token in **Integrations → API and Webhooks** inside
 | `organization_memberships` | `GET /organization_memberships` | `users` |
 | `event_types` | `GET /event_types` | `users` |
 | `scheduled_events` | `GET /scheduled_events` | `users` |
+| `scheduled_event_invitees` | `GET /scheduled_events/{uuid}/invitees` | `scheduled_events` |
 | `routing_forms` | `GET /routing_forms` | `users` |
 | `webhook_subscriptions` | `GET /webhook_subscriptions` | `users` |
 | `user_availability_schedules` | `GET /user_availability_schedules` | `users` |
 
-`users`, `organization_memberships`, `event_types`, and `scheduled_events` are selected by default. `routing_forms`, `webhook_subscriptions`, and `user_availability_schedules` are optional.
+`users`, `organization_memberships`, `event_types`, and `scheduled_events` are selected by default. `scheduled_event_invitees`, `routing_forms`, `webhook_subscriptions`, and `user_availability_schedules` are optional.
 
 `users` queries `/users/me` to fetch the authenticated user profile and captures the organization URI to drive downstream organization resources.
 
@@ -45,7 +46,7 @@ Generate a personal access token in **Integrations → API and Webhooks** inside
 
 `user_availability_schedules` lists the authenticated user's weekly availability schedules and timezone settings.
 
-Event invitees (`/scheduled_events/{uuid}/invitees`) are excluded because Calendly returns canonical URI references instead of discrete IDs in list payloads. Key invitee metrics and host memberships are captured directly on `scheduled_events`.
+`scheduled_event_invitees` reads invitee details, responses to booking questions, reschedule and cancel URLs, and attendance status for each scheduled event.
 
 ## Modes
 
