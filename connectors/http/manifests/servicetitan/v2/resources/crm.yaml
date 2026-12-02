@@ -223,3 +223,22 @@ resources:
       start_param: from
       inject_into: query
       checkpoint_key: location_contacts_export_token
+  - name: booking_provider_tags
+    path: /crm/v2/tenant/{{ config.tenant_id }}/booking-provider-tags
+    primary_key: [id]
+    fields:
+      id: int64
+      tagName: string?
+      description: string?
+      type: string?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
