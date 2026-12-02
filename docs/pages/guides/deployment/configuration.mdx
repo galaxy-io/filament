@@ -30,6 +30,20 @@ empty, or invalid configured directories stop startup. The variable does not mou
 [private catalog setup](/pages/connectors/building-a-connector/http-manifests#load-a-private-catalog-at-startup)
 for the directory structure and override behavior.
 
+### Reverse SSH tunnels
+
+| Variable | Default | Description |
+|---|---|---|
+| `SSH_REVERSE_TUNNEL_HOST` | unset | Host where reverse SSH tunnels listen. Set it to add the reverse SSH tunnel method to database connections, which dial this host on the port entered for the connection. Unset leaves the method out |
+
+Set it on every worker. A reverse tunnel is opened from inside the database's
+network to a server you run, and Filament connects to the port that tunnel
+opens. Filament does not run that server or register keys on it.
+
+The port is not an access control. Any connection can name any port on the
+host, the same as it can in the ordinary host and port fields. Restrict which
+workloads reach each port with network policy.
+
 ### Connector allowlist
 
 | Variable | Default | Description |
@@ -131,13 +145,22 @@ may need cleanup.
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | Metrics-specific OTLP endpoint |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | — | Trace-specific OTLP endpoint |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | Transport for both exporters: `grpc` or `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` | `OTEL_EXPORTER_OTLP_PROTOCOL` | Transport for metrics alone |
+| `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | `OTEL_EXPORTER_OTLP_PROTOCOL` | Transport for traces alone |
+| `OTEL_METRICS_EXPORTER` | `otlp` | Set to `none` to send no metrics |
+| `OTEL_TRACES_EXPORTER` | `otlp` | Set to `none` to send no traces |
+| `OTEL_SDK_DISABLED` | `false` | Set to `true` to send no metrics or traces, whatever else is set |
 | `OTEL_SERVICE_NAME` | SDK default | Service name attached to telemetry |
+| `OTEL_RESOURCE_ATTRIBUTES` | — | Resource attributes attached to telemetry, overriding `service.version` and `service.instance.id` |
 
-Filament enables OpenTelemetry export when any OTLP endpoint is set. It
-creates both metrics and trace exporters using the selected protocol. The
+Filament exports a signal when the shared endpoint or that signal's own
+endpoint is set. Set `OTEL_TRACES_EXPORTER=none` when the endpoint takes only
+metrics, such as Prometheus. [Metrics](/pages/guides/deployment/metrics) lists
+what is exported. The
 exporters also honor the standard OTLP headers, TLS, timeout, and compression
-variables for that transport. Application logs remain JSON on standard output;
-Filament does not export logs through OTLP.
+variables for that transport. Export errors are logged at `WARN`. Each process
+flushes buffered telemetry on exit, waiting up to 10 seconds. Application logs
+remain JSON on standard output; Filament does not export logs through OTLP.
 
 ### Alchemy
 
@@ -189,19 +212,20 @@ In a split deployment, webhooks require the shared PostgreSQL datastore and NATS
 The server verifies signed deliveries and stores them in a dedicated inbox.
 Workers consume the inbox after acceptance. The control plane purges it.
 Standalone uses SQLite and embedded NATS for the same flow. Set `WEBHOOKS_ENABLED=true`
-to serve `/hooks/`. Standalone defaults to a 64 MiB inbox, a 2 MiB message
+to serve `/hooks/`. Standalone serves it on its one listener. Standalone defaults to a 64 MiB inbox, a 2 MiB message
 limit, and one replica. The other webhook variables below also apply to it.
 
 | Variable | Default | Description |
 |---|---|---|
 | `WEBHOOKS_ENABLED` | `false` | Enable the `/hooks/` delivery path and inbox retention |
+| `WEBHOOK_ADDR` | `:8088` | Listen address for `/hooks/` on the server. It carries only deliveries and health checks, never the API or UI |
 | `WEBHOOK_MAX_IN_FLIGHT` | `64` | Maximum concurrent deliveries per server replica. Excess requests return `503` with `Retry-After` |
-| `WEBHOOK_PUBLIC_BASE_URL` | unset | Public origin senders reach, such as `https://filament.example.com`. The API and UI show delivery URLs when set. Unset makes the delivery URL unavailable in the UI |
+| `WEBHOOK_PUBLIC_BASE_URL` | unset | Public origin senders reach on the webhook listener, such as `https://webhooks.example.com`. The API and UI show delivery URLs when set. Unset makes the delivery URL unavailable in the UI |
 | `WEBHOOK_INBOX_MAX_BYTES` | — | Required in a split deployment. Standalone defaults to 64 MiB. Increasing it expands the existing stream on startup. A lower value does not shrink the stream |
 | `WEBHOOK_INBOX_MAX_MESSAGE_BYTES` | — | Required in a split deployment. Standalone defaults to 2 MiB and allows up to 32 MiB. Increasing it expands the existing stream on startup. A lower value limits this server but does not shrink the stream |
 | `WEBHOOK_INBOX_REPLICAS` | — | Required in a split deployment. Standalone uses one replica. Changing it on an existing stream requires a coordinated migration |
 | `WEBHOOK_INBOX_RETENTION_HOURS` | `168` | Hours a delivery stays in the inbox before it may be purged. Also how long a sender retry is recognized as a duplicate |
-| `WEBHOOK_INBOX_MAX_HOLD_HOURS` | `720` | Most hours a delivery no pipeline has read stays in the inbox. Past it the delivery is dropped and counted in `filament_webhook_expired_total`. At least the retention period |
+| `WEBHOOK_INBOX_MAX_HOLD_HOURS` | `720` | Most hours a delivery no pipeline has read stays in the inbox. Past it the delivery is dropped and counted in `filament.webhook.inbox.expirations`. At least the retention period |
 
 The Helm chart sets the server values through `server.webhooks` and the
 retention through `controlPlane.webhookRetentionHours` and
@@ -214,8 +238,11 @@ defaults to 1 MiB. The server refuses to start otherwise. The bundled Compose
 file and the chart's vendored NATS raise it to 2 MiB to match the default
 limit. Set it on any other NATS deployment.
 
-Expose only the `/hooks/` path to webhook senders. Every other path on the
-server listener is the API and UI.
+The server serves deliveries on `WEBHOOK_ADDR`, apart from the API and UI on
+`SERVER_ADDR`. Expose the webhook listener to senders and keep the API listener
+private. The chart creates a separate webhook Service when webhooks are enabled
+and a separate Ingress for `/hooks/` when `server.webhooks.ingress.enabled` is
+true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 
 ### Authentication
 

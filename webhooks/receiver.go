@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/webhooks/inbox"
 )
 
@@ -38,14 +39,14 @@ type Inbox interface {
 	Resolve(ctx context.Context, tenant, endpoint, providerID string, body []byte) (inbox.Receipt, error)
 }
 
-// Receiver serves the delivery route on the server's listener.
+// Receiver serves the delivery routes. The server gives it its own listener.
 type Receiver struct {
 	Endpoints EndpointResolver
 	Inbox     Inbox
 	Now       func() time.Time
 	// Slots bounds concurrent deliveries. A full receiver answers 503.
 	Slots   chan struct{}
-	Metrics filament.Metrics
+	Metrics *telemetry.Set
 }
 
 // Mount adds the delivery routes to mux.
@@ -56,9 +57,9 @@ func (h *Receiver) Mount(mux *http.ServeMux) {
 }
 
 // ServeHTTP authenticates the bounded body, then stores it before answering.
-// An enabled endpoint stores new deliveries for its configured resources while
-// a pipeline can read them. When every reading pipeline is stopped, a new
-// delivery gets 503 so the sender retries later instead of filling the inbox.
+// An enabled endpoint stores new deliveries for its configured resources once
+// a stream reads its source, whatever state that stream is in. With no stream
+// to resume, a new delivery gets 503 so the sender keeps it and retries.
 // Any other authenticated request only resolves a retry of an earlier delivery.
 //
 // A delivery sent to the endpoint's single URL is routed by its event type
@@ -66,9 +67,7 @@ func (h *Receiver) Mount(mux *http.ServeMux) {
 // acknowledged and dropped.
 func (h *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	outcome := h.serve(w, r)
-	if h.Metrics != nil {
-		h.Metrics.Counter("filament_webhook_requests_total", filament.Label{Key: "outcome", Value: outcome}).Inc()
-	}
+	h.Metrics.WebhookRequest(r.Context(), outcome)
 }
 
 func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
