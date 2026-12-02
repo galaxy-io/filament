@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"context"
 	"maps"
 	"reflect"
 	"testing"
@@ -8,6 +9,8 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/galaxy-io/filament"
 )
@@ -28,6 +31,45 @@ func TestJobFinishedRequiresTerminalCondition(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := jobFinished(&tt.job); got != tt.want {
 				t.Fatalf("jobFinished() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A pod that has not stopped keeps the run Active when its Job is gone or
+// already carries a terminal condition.
+func TestWorkloadCountsPodsThatHaveNotStopped(t *testing.T) {
+	labels := func(run string) map[string]string {
+		return map[string]string{"filament.getgalaxy.io/run-id": run}
+	}
+	job := func(run string, status batchv1.JobStatus) *batchv1.Job {
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-" + run, Namespace: "ns", Labels: labels(run)}, Status: status}
+	}
+	pod := func(run string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-" + run, Namespace: "ns", Labels: labels(run)}, Status: corev1.PodStatus{Phase: phase}}
+	}
+	failed := batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}
+	for _, tt := range []struct {
+		name    string
+		objects []runtime.Object
+		want    filament.Workload
+	}{
+		{name: "nothing left", want: filament.WorkloadAbsent},
+		{name: "job running", objects: []runtime.Object{job("r", batchv1.JobStatus{Active: 1}), pod("r", corev1.PodRunning)}, want: filament.WorkloadActive},
+		{name: "job finished and pod stopped", objects: []runtime.Object{job("r", failed), pod("r", corev1.PodFailed)}, want: filament.WorkloadFinished},
+		{name: "job finished and pod still up", objects: []runtime.Object{job("r", failed), pod("r", corev1.PodRunning)}, want: filament.WorkloadActive},
+		{name: "job deleted and pod still up", objects: []runtime.Object{pod("r", corev1.PodRunning)}, want: filament.WorkloadActive},
+		{name: "job deleted and pod stopped", objects: []runtime.Object{pod("r", corev1.PodSucceeded)}, want: filament.WorkloadAbsent},
+		{name: "pod of another run", objects: []runtime.Object{pod("other", corev1.PodRunning)}, want: filament.WorkloadAbsent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &Module{cfg: Config{Namespace: "ns"}, client: &client{clientset: fake.NewClientset(tt.objects...)}}
+			got, err := m.Workload(context.Background(), "r")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("Workload() = %s, want %s", got, tt.want)
 			}
 		})
 	}

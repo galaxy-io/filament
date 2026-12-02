@@ -194,9 +194,9 @@ require their own corrective action.
 
 A blocked execution recovers once the worker is proven gone. Under Kubernetes
 dispatch the control plane waits for the lease to expire, then checks the
-worker's Job. When the Job has finished with no pod left running, the attempt
-is recorded as reaped and the stream restarts from the last committed position
-with the usual backoff. This covers a worker that was killed for memory, lost
+worker's Job and pods. When the Job has finished or been removed and no pod of
+the run is still running, the attempt is recorded as reaped and the stream
+restarts from the last committed position with the usual backoff. This covers a worker that was killed for memory, lost
 with its node, or unable to confirm that it closed its sink. An attempt whose
 worker never reported carries the reason `worker lost`. The restart can replay
 the epoch that was in progress, as any recovery can.

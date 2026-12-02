@@ -64,6 +64,12 @@ func jobFinished(j *batchv1.Job) bool {
 	return false
 }
 
+// podStopped reports whether every container of the pod has exited. A pod
+// that is terminating keeps its running phase until they have.
+func podStopped(p *corev1.Pod) bool {
+	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
+}
+
 // k8sLabelValue returns value when it is a valid label value, else a stable
 // token derived from it.
 func k8sLabelValue(value string) string {

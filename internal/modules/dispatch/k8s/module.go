@@ -135,12 +135,16 @@ func (m *Module) Dispatch(ctx context.Context, spec filament.RunSpec) (filament.
 // Workload reports the run's Job state for the reaper. A Job without a
 // terminal condition is Active even when its pod counter reads zero, which
 // happens briefly while the controller reconciles; a Job with one is Finished;
-// no Job at all is Absent.
+// no Job at all is Absent. A pod of the run that has not stopped makes it
+// Active whatever the Jobs say: a pod outlives a Job deleted from under it,
+// and clusters that do not count terminating pods finish a Job while one is
+// still shutting down.
 func (m *Module) Workload(ctx context.Context, run filament.RunID) (filament.Workload, error) {
 	if m.client == nil {
 		return filament.WorkloadAbsent, errors.New("k8sdispatch: module is not mounted")
 	}
-	jobs, err := m.client.listJobs(ctx, m.cfg.Namespace, "filament.getgalaxy.io/run-id="+string(run))
+	selector := "filament.getgalaxy.io/run-id=" + string(run)
+	jobs, err := m.client.listJobs(ctx, m.cfg.Namespace, selector)
 	if err != nil {
 		return filament.WorkloadAbsent, err
 	}
@@ -150,6 +154,15 @@ func (m *Module) Workload(ctx context.Context, run filament.RunID) (filament.Wor
 			return filament.WorkloadActive, nil
 		}
 		workload = filament.WorkloadFinished
+	}
+	pods, err := m.client.listPods(ctx, m.cfg.Namespace, selector)
+	if err != nil {
+		return filament.WorkloadAbsent, err
+	}
+	for _, p := range pods {
+		if !podStopped(&p) {
+			return filament.WorkloadActive, nil
+		}
 	}
 	return workload, nil
 }

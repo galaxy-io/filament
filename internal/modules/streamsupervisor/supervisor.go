@@ -45,6 +45,8 @@ type Supervisor struct {
 	workers  sync.WaitGroup
 	mu       sync.Mutex
 	running  map[string]bool
+	// launched holds, per stream, the last execution this process started.
+	launched map[string]string
 	// returned holds, per stream, the last execution this process claimed and
 	// ran to its return.
 	returned map[string]string
@@ -58,7 +60,7 @@ type Supervisor struct {
 // New creates a supervisor; a nil dispatcher executes workers in process.
 func New(deps runner.Deps, dispatch filament.Dispatcher) *Supervisor {
 	prober, _ := dispatch.(workloadProber)
-	return &Supervisor{deps: deps, store: deps.StreamStore, dispatch: dispatch, prober: prober, running: map[string]bool{}, returned: map[string]string{}, held: map[string]heldAttempt{}}
+	return &Supervisor{deps: deps, store: deps.StreamStore, dispatch: dispatch, prober: prober, running: map[string]bool{}, launched: map[string]string{}, returned: map[string]string{}, held: map[string]heldAttempt{}}
 }
 
 // Start begins reconciliation until cancellation or Close. Call it once.
@@ -196,23 +198,32 @@ func (s *Supervisor) reconcileRun(ctx context.Context, r filament.RunState) erro
 		return nil
 	}
 	s.running[id] = true
+	s.launched[stream] = id
 	s.workers.Add(1)
 	s.mu.Unlock()
 	go func(spec filament.RunSpec) {
 		defer s.workers.Done()
 		err := runner.ExecuteContinuousAttempt(ctx, s.deps, spec)
-		s.mu.Lock()
-		delete(s.running, id)
-		// An attempt this process never claimed may be running elsewhere.
-		if !errors.Is(err, runner.ErrAttemptNotClaimed) {
-			s.returned[stream] = id
-		}
-		s.mu.Unlock()
+		s.recordReturn(stream, id, err)
 		if err != nil && s.deps.Log != nil {
 			s.deps.Log.Error("continuous attempt ended", err, filament.Field{Key: "execution_id", Value: id})
 		}
 	}(a.Spec)
 	return nil
+}
+
+// recordReturn notes that an execution this process ran has returned. A return
+// that arrives after the stream started a later execution is dropped, so it
+// cannot replace that execution's record.
+func (s *Supervisor) recordReturn(stream, id string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.running, id)
+	// An attempt this process never claimed may be running elsewhere.
+	if errors.Is(err, runner.ErrAttemptNotClaimed) || s.launched[stream] != id {
+		return
+	}
+	s.returned[stream] = id
 }
 
 // recoverLost reaps an attempt that did not end clean once its lease has

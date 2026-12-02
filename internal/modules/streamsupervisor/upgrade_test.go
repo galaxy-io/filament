@@ -191,6 +191,16 @@ func TestReconcileReapsLostAttemptOnlyOnProof(t *testing.T) {
 	}
 }
 
+func TestLateReturnKeepsTheNewerExecutionsRecord(t *testing.T) {
+	s := New(runner.Deps{}, nil)
+	s.launched["stream"] = "second"
+	s.recordReturn("stream", "second", nil)
+	s.recordReturn("stream", "first", nil)
+	if got := s.returned["stream"]; got != "second" {
+		t.Fatalf("returned %q, want the newer execution", got)
+	}
+}
+
 func TestReconcileSpacesProbesOfABlockedAttempt(t *testing.T) {
 	run, state := liveRun("a", version.Version)
 	state.Attempt.ExpiresAt = time.Now().Add(-time.Second)
