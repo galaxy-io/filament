@@ -36,6 +36,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	}
 	st := s.active
 	cat := s.cat
+	groupBytes := s.fileGroupBytes
 	s.mu.Unlock()
 
 	if err := policy.ValidateBatch(b.Resource, b); err != nil {
@@ -46,7 +47,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	st.mu.Lock()
 	rb := st.buf[b.Resource]
 	if rb == nil {
-		rb = newRecordBuf(s.stageBufLimitBytes)
+		rb = newRecordBuf(st.budget)
 		st.buf[b.Resource] = rb
 	}
 	st.mu.Unlock()
@@ -60,7 +61,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	if mode := policy.Capability.Mode; mode == filament.WriteAppend || mode == filament.WriteReplace {
 		// Append and replace write data files now; Commit only attaches them.
 		ident := it.tbl.Identifier()
-		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident) })
+		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) })
 	} else {
 		err = rb.append(b, nbytes)
 	}
@@ -255,7 +256,7 @@ func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []
 	rd.AddDeletes(deletes...)
 	// WriteRecords releases every batch it is handed, including the one it
 	// stops on.
-	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema))) {
+	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema)), writeOptions(it.tbl, m.rb.rowBytes, rowGroupBytes)...) {
 		if err != nil {
 			return fmt.Errorf("write data files: %w", err)
 		}
