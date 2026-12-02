@@ -263,6 +263,12 @@ func TestFoldStatements(t *testing.T) {
 	if on < 0 || on > merge || off < merge || strings.Contains(ident, "t.[seq] =") || !strings.Contains(ident, "UPDATE SET t.[v] = s.[c2]") {
 		t.Errorf("identity fold:\n%s", ident)
 	}
+	// Fixed-width columns stage as variable width, except in the key.
+	wide, _, _, _ := foldStatements("[dbo].[w]", []string{"[k]", "[b]", "[c]", "[n]"}, []int{0},
+		[]string{"char(10) COLLATE Latin1_General_BIN2", "binary(8000)", "char(5) COLLATE Greek_CI_AS", "nchar(3)"}, []bool{false, false, false, false})
+	if !strings.Contains(wide, "[c0] char(10) COLLATE Latin1_General_BIN2 NOT NULL, [c1] varbinary(8000) NULL, [c2] varchar(5) COLLATE Greek_CI_AS NULL, [c3] nvarchar(3) NULL") {
+		t.Errorf("wide stage DDL = %s", wide)
+	}
 }
 
 func TestRepeatedKeys(t *testing.T) {

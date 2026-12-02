@@ -101,7 +101,11 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 			return t.errorf("resources %q and %q both name the table %s", other, resource, qualified)
 		}
 	}
-	live, err := t.addColumns(ctx, tbl, add, t.modeFor(resource) == filament.WriteReplace)
+	var unique []string // the key a keyed write needs the table to enforce
+	if mode := t.modeFor(resource); len(keyIdents) > 0 && (mode == filament.WriteUpsert || mode == filament.WriteMerge) {
+		unique = schema.PrimaryKey
+	}
+	live, err := t.addColumns(ctx, tbl, add, t.modeFor(resource) == filament.WriteReplace, unique)
 	if err != nil {
 		return t.errorf("%w", err)
 	}
@@ -109,11 +113,6 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	if len(keyIdents) > 0 {
 		if err := tbl.prepareFold(schema, keyTypes, live); err != nil {
 			return t.errorf("%w", err)
-		}
-		if mode := t.modeFor(resource); mode == filament.WriteUpsert || mode == filament.WriteMerge {
-			if err := t.uniqueKey(ctx, tbl); err != nil {
-				return t.errorf("%w", err)
-			}
 		}
 	}
 	t.tables[resource] = tbl
@@ -125,14 +124,20 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 // truncate it first empties the table, for replace, so a new column lands on
 // an empty table. It checks the columns that exist before it changes anything,
 // then truncates and adds in one transaction, so a refused schema or a failed
-// ALTER leaves the table and its rows as they were.
-func (t *Sink) addColumns(ctx context.Context, tbl *table, add []string, truncate bool) (map[string]liveColumn, error) {
+// ALTER leaves the table and its rows as they were. unique, when set, names
+// the key columns a unique index must cover, checked with the rest.
+func (t *Sink) addColumns(ctx context.Context, tbl *table, add []string, truncate bool, unique []string) (map[string]liveColumn, error) {
 	live, err := resolveColumns(ctx, t.db, tbl.qualified, tbl.names)
 	if err != nil {
 		return nil, fmt.Errorf("columns %s: %w", tbl.qualified, err)
 	}
 	if err := tbl.checkColumns(live); err != nil {
 		return nil, err
+	}
+	if len(unique) > 0 {
+		if err := t.uniqueKey(ctx, tbl.qualified, unique, live); err != nil {
+			return nil, err
+		}
 	}
 	var missing []int
 	for i, name := range tbl.names {
@@ -194,46 +199,50 @@ func (tbl *table) nameColumns(live map[string]liveColumn) error {
 // uniqueKey fails unless a unique index or constraint of the table covers
 // only fold key columns, so a key matches at most one row. A table keyed by
 // (tenant_id, id) folded by id alone would let one delete remove every
-// tenant's row. A filtered or disabled index guarantees nothing.
-func (t *Sink) uniqueKey(ctx context.Context, tbl *table) error {
+// tenant's row. A filtered or disabled index guarantees nothing. key holds
+// the source's key column names, matched to the table's through live. A key
+// column the table lacks is in no index, so the check fails before it is
+// added.
+func (t *Sink) uniqueKey(ctx context.Context, qualified string, key []string, live map[string]liveColumn) error {
 	const q = `SELECT i.index_id, c.name
 FROM sys.indexes AS i
 JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE i.object_id = OBJECT_ID(@p1) AND i.is_unique = 1 AND i.has_filter = 0
 	AND i.is_disabled = 0 AND i.is_hypothetical = 0 AND ic.is_included_column = 0`
-	rows, err := t.db.QueryContext(ctx, q, tbl.qualified)
+	rows, err := t.db.QueryContext(ctx, q, qualified)
 	if err != nil {
-		return fmt.Errorf("unique keys of %s: %w", tbl.qualified, err)
+		return fmt.Errorf("unique keys of %s: %w", qualified, err)
 	}
 	defer func() { _ = rows.Close() }()
-	keys := make(map[string]bool, len(tbl.keyIdx))
-	for _, i := range tbl.keyIdx {
-		keys[tbl.liveNames[i]] = true
+	names := make([]string, len(key))
+	keys := make(map[string]bool, len(key))
+	for i, k := range key {
+		names[i] = k
+		if col, ok := live[k]; ok {
+			names[i] = col.name
+			keys[col.name] = true
+		}
 	}
 	within := map[int]bool{} // index id: every column so far is a key column
 	for rows.Next() {
 		var id int
 		var name string
 		if err := rows.Scan(&id, &name); err != nil {
-			return fmt.Errorf("unique keys of %s: %w", tbl.qualified, err)
+			return fmt.Errorf("unique keys of %s: %w", qualified, err)
 		}
 		ok, seen := within[id]
 		within[id] = keys[name] && (ok || !seen)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("unique keys of %s: %w", tbl.qualified, err)
+		return fmt.Errorf("unique keys of %s: %w", qualified, err)
 	}
 	for _, ok := range within {
 		if ok {
 			return nil
 		}
 	}
-	names := make([]string, 0, len(tbl.keyIdx))
-	for _, i := range tbl.keyIdx {
-		names = append(names, tbl.liveNames[i])
-	}
-	return fmt.Errorf("%s has no unique key or index on the key columns %s alone, so one key could match several rows", tbl.qualified, strings.Join(names, ", "))
+	return fmt.Errorf("%s has no unique key or index on the key columns %s alone, so one key could match several rows", qualified, strings.Join(names, ", "))
 }
 
 // checkColumns refuses source columns the table cannot take: one the table
@@ -306,6 +315,26 @@ func (tbl *table) prepareFold(schema rowmodel.Schema, keyTypes map[string]string
 // by, and clear of its bookkeeping columns.
 func stageColumn(i int) string { return "c" + strconv.Itoa(i) }
 
+// varying returns the variable-width form of a fixed-width binary or text
+// declaration, and any other unchanged. A row's fixed-width columns must fit
+// in 8,060 bytes, and the temp table adds its bookkeeping columns to the
+// destination's, so a destination near that limit could not be staged. The
+// value lands the same either way: the fold pads it to the destination's
+// width, as a direct load would. Key columns keep their type, since a key
+// compares under it.
+func varying(decl string) string {
+	lower := strings.ToLower(decl)
+	for _, typ := range []string{"binary(", "char(", "nchar("} {
+		if strings.HasPrefix(lower, typ) {
+			if typ == "nchar(" {
+				return "nvarchar(" + decl[len(typ):]
+			}
+			return "var" + decl
+		}
+	}
+	return decl
+}
+
 // foldStatements builds the temp table DDL, the statement that collapses
 // repeated keys in it to their last row, and the fold of a staged batch into
 // the destination. target holds the destination's quoted column names, keyIdx
@@ -334,11 +363,11 @@ func foldStatements(qualified string, target []string, keyIdx []int, decls []str
 		// A key value the encoder turns to NULL, such as a date before year
 		// 1, fails the staging load. A NULL key would match no row, so a
 		// replay could insert it again.
-		null := " NULL"
+		decl, null := varying(decls[i]), " NULL"
 		if isKey[i] {
-			null = " NOT NULL"
+			decl, null = decls[i], " NOT NULL"
 		}
-		defs[i] = stage[i] + " " + decls[i] + null
+		defs[i] = stage[i] + " " + decl + null
 	}
 	op, ord := quoteIdent(opColumn), quoteIdent(ordColumn)
 	stageDDL = "CREATE TABLE " + stageTable + " (" + strings.Join(defs, ", ") + ", " + op + " tinyint NOT NULL, " + ord + " int NOT NULL)"

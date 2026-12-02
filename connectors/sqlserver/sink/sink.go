@@ -6,11 +6,13 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -202,7 +204,7 @@ func sharedTables(ctx context.Context, db *sql.DB, resources []string) error {
 	if _, err := conn.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("check table names: %w", err)
 	}
-	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `DROP TABLE #filament_tables`) }()
+	defer dropTemp(ctx, conn, `DROP TABLE #filament_tables`)
 	const chunk = 500 // two parameters a row, under the limit of 2,100
 	for lo := 0; lo < len(resources); lo += chunk {
 		hi := min(lo+chunk, len(resources))
@@ -227,6 +229,21 @@ func sharedTables(ctx context.Context, db *sql.DB, resources []string) error {
 		return fmt.Errorf("check table names: %w", err)
 	}
 	return fmt.Errorf("resources %q and %q name the same table in this database", resources[a], resources[b])
+}
+
+// cleanupTimeout bounds the drop of a session's temporary table.
+const cleanupTimeout = 10 * time.Second
+
+// dropTemp drops a temporary table of conn's session, even when ctx is
+// canceled, but waits no longer than cleanupTimeout on a server that stopped
+// answering. When the drop fails, the session is discarded instead of going
+// back to the pool, where it would keep the table.
+func dropTemp(ctx context.Context, conn *sql.Conn, drop string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if _, err := conn.ExecContext(ctx, drop); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
 }
 
 func (t *Sink) modeFor(resource string) filament.WriteMode {

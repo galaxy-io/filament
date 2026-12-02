@@ -40,8 +40,9 @@ bulk load statement, so it lands whole or not at all.
 `table_lock` takes a bulk update lock for each load. Under the simple or
 bulk-logged recovery model this can make a load minimally logged when the
 table is eligible, such as an empty heap or empty clustered index that is not
-replicated. It also blocks readers and other writers of the table for the length of
-each load.
+replicated. For the length of each load it blocks readers and ordinary
+writers of the table. It does not serialize loads. On a heap, other bulk
+loads that take the same lock run alongside it.
 
 The sink prefers batches of 16,384 rows or 32 MiB.
 
@@ -89,7 +90,9 @@ Different tables fold in parallel.
 
 When the source is SQL Server, a bounded `varchar(n)`, `nvarchar(n)` or
 `char(n)` column lands as `nvarchar(n)`, `nchar(n)` stays `nchar(n)`, and
-`varbinary(n)` and `binary(n)` keep their type. Text lands as Unicode because
+`varbinary(n)` and `binary(n)` keep their type. SQL Server bounds `nvarchar(n)`
+and `nchar(n)` at a length of 4,000, so a wider `varchar(n)` or `char(n)` lands
+as `nvarchar(max)`. Text lands as Unicode because
 the source declaration carries no collation. Every value of the source column
 fits, and `char` values keep their padding. A fixed-width `nchar(n)` for a
 `char(n)` column would double its share of the row's 8,060 fixed bytes. Bounded columns load and fold faster than `max` ones, about twice as
@@ -131,7 +134,9 @@ append, upsert and merge. Replace cannot empty it, because SQL Server refuses
 `TRUNCATE TABLE` on a table with system versioning on. Bulk loads check the
 table's `CHECK` and foreign key constraints, so a violating row fails its
 batch. Upsert and merge stage each batch in a temporary table with those same types,
-so keys compare under the table's collation and values convert the way the
+except that a `binary`, `char` or `nchar` column outside the key stages as its
+variable-width form, so a table near the 8,060 byte row limit can still be
+staged. The fold pads those values to the column's width. Keys compare under the table's collation and values convert the way the
 table converts them. A key that compares differently from the sink's own key
 types, such as a case-insensitive string, makes every batch collapse its
 repeated keys on the server.

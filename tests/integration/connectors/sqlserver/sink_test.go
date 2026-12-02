@@ -655,7 +655,7 @@ func TestSQLServerSink(t *testing.T) {
 			t.Fatalf("distinct tables: %v", err)
 		}
 		// Case-sensitive data with a case-insensitive catalog, as Azure SQL
-		// allows: the names still name one table.
+		// and SQL Server 2019 and later allow: the names still name one table.
 		if _, err := ms.DB.ExecContext(ctx, `CREATE DATABASE filament_split COLLATE Latin1_General_100_CS_AS WITH CATALOG_COLLATION = SQL_Latin1_General_CP1_CI_AS`); err != nil {
 			t.Fatal(err)
 		}
@@ -695,11 +695,21 @@ func TestSQLServerSink(t *testing.T) {
 			t.Fatal(err)
 		}
 		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
-			{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: "v", Logical: rowmodel.LogicalInt64, Nullable: true},
+			{Name: "payload", Logical: rowmodel.LogicalString, Nullable: true},
 		}}
 		// A delete of id 7 would remove id 7 for every tenant.
 		if err := ensure(t, ms.DSN, "tenants", schema, filament.IngestionCDCMerge); err == nil || !strings.Contains(err.Error(), "no unique key") {
 			t.Fatalf("non-unique fold key error = %v", err)
+		}
+		// The refusal comes before the table changes.
+		var added int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('landing.tenants') AND name = 'payload'`).Scan(&added); err != nil {
+			t.Fatal(err)
+		}
+		if added != 0 {
+			t.Fatal("a refused keyed write added the payload column")
 		}
 		// Append matches no rows by key, so it needs no unique key.
 		if err := ensure(t, ms.DSN, "tenants", schema, filament.IngestionFullAppend); err != nil {
@@ -710,6 +720,35 @@ func TestSQLServerSink(t *testing.T) {
 		}
 		if err := ensure(t, ms.DSN, "tenants", schema, filament.IngestionCDCMerge); err != nil {
 			t.Fatalf("with a unique index on the key: %v", err)
+		}
+	})
+
+	t.Run("a table at the fixed-width row limit stages its keyed writes", func(t *testing.T) {
+		// 4 + 8,000 + 49 fixed bytes plus row overhead fill the 8,060 a row
+		// holds. Staged with the same types and the bookkeeping columns, the
+		// temp table would not fit.
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+			CREATE TABLE landing.widerow (id int NOT NULL PRIMARY KEY, payload binary(8000) NULL, padding binary(49) NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		schema := rowmodel.Schema{PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32},
+			{Name: "payload", Logical: rowmodel.LogicalBytes, Nullable: true},
+			{Name: "padding", Logical: rowmodel.LogicalBytes, Nullable: true},
+		}}
+		s, policy := open(t, filament.IngestionFullUpsert, "widerow", schema)
+		rows := [][]any{{int32(1), []byte{1, 2}, []byte{3}}, {int32(1), []byte{4, 5}, nil}}
+		if err := apply(t, s, policy, testutil.BuildBatch("widerow", schema, rows, nil)); err != nil {
+			t.Fatal(err)
+		}
+		// The value lands padded to the column's width, as a direct load pads it.
+		var n, size int
+		var head []byte
+		if err := ms.DB.QueryRowContext(ctx, `SELECT COUNT(*), MAX(DATALENGTH(payload)), MAX(SUBSTRING(payload, 1, 3)) FROM landing.widerow`).Scan(&n, &size, &head); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 || size != 8000 || string(head) != string([]byte{4, 5, 0}) {
+			t.Fatalf("rows %d, payload size %d, head %v", n, size, head)
 		}
 	})
 
