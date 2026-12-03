@@ -17,6 +17,7 @@ package checkpoint
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 
 	"github.com/galaxy-io/filament"
@@ -106,6 +107,13 @@ type KeysetShard struct {
 	// batch that has not landed yet. Sequence numbers restart each run,
 	// so a resumed plan resets Seq to zero (see ResetShardSeq).
 	Seq uint64
+	// Pending buffers shard deltas that folded ahead of their predecessors,
+	// keyed by batch sequence. It lives in the checkpoint itself, not in
+	// tracker memory: a buffered delta's batch fact is acked once folded,
+	// so only durable state lets a restarted tracker replay it when the
+	// missing predecessor lands. An empty key is a sequence-only delta
+	// (a chunk that carried no key of its own).
+	Pending map[uint64][]string
 }
 
 // KeysetCheckpoint is the decoded cursor for one resource — keyset, bitmap, or ctid,
@@ -127,13 +135,29 @@ func (k KeysetCheckpoint) ToCheckpoint(resource string) *filament.CheckpointData
 	}
 	shards := make([]any, len(k.Shards))
 	for i, sh := range k.Shards {
-		shards[i] = map[string]any{
+		entry := map[string]any{
 			"lo":   strsToAny(sh.Lo),
 			"hi":   strsToAny(sh.Hi),
 			"key":  strsToAny(sh.Key),
 			"done": sh.Done,
 			"seq":  int64(sh.Seq), //nolint:gosec // per-run batch counter, never near int64 max
 		}
+		if len(sh.Pending) > 0 {
+			seqs := make([]uint64, 0, len(sh.Pending))
+			for seq := range sh.Pending {
+				seqs = append(seqs, seq)
+			}
+			slices.Sort(seqs)
+			pending := make([]any, len(seqs))
+			for j, seq := range seqs {
+				pending[j] = map[string]any{
+					"seq": int64(seq), //nolint:gosec // per-run batch counter, never near int64 max
+					"key": strsToAny(sh.Pending[seq]),
+				}
+			}
+			entry["pending"] = pending
+		}
+		shards[i] = entry
 	}
 	cursor := map[string]any{
 		"mode":   mode,
@@ -167,13 +191,24 @@ func ParseKeyset(cp filament.Checkpoint) (KeysetCheckpoint, bool) {
 	for _, s := range anySlice(raw["shards"]) {
 		m, _ := s.(map[string]any)
 		done, _ := m["done"].(bool)
-		out.Shards = append(out.Shards, KeysetShard{
+		shard := KeysetShard{
 			Lo:   anyToStrs(m["lo"]),
 			Hi:   anyToStrs(m["hi"]),
 			Key:  anyToStrs(m["key"]),
 			Done: done,
 			Seq:  uint64(anyToInt(m["seq"])), //nolint:gosec // seq written as a non-negative int64 in ToCheckpoint
-		})
+		}
+		for _, p := range anySlice(m["pending"]) {
+			pm, _ := p.(map[string]any)
+			if pm == nil {
+				continue
+			}
+			if shard.Pending == nil {
+				shard.Pending = map[uint64][]string{}
+			}
+			shard.Pending[uint64(anyToInt(pm["seq"]))] = anyToStrs(pm["key"]) //nolint:gosec // seq written as a non-negative int64 in ToCheckpoint
+		}
+		out.Shards = append(out.Shards, shard)
 	}
 	return out, true
 }
@@ -236,8 +271,10 @@ func decodeStrings(value string) ([]string, bool) {
 // NewShardDelta is the per-batch checkpoint delta: shard part advanced to key.
 // seq is the batch's per-part sequence in read order. Concurrent writers can
 // finish batches out of order, so the fold applies deltas in seq order only:
-// a delta ahead of its predecessors waits, and a delta behind them is a
-// redelivery.
+// a delta ahead of its predecessors waits in the shard's pending buffer, and
+// a delta behind them is a redelivery. An empty key is a sequence-only
+// delta: the batch carried no key of its own, so folding it advances the
+// sequence past the batch without moving the shard key.
 func NewShardDelta(resource string, part int, key []string, seq uint64) *filament.CheckpointData {
 	return &filament.CheckpointData{ResourceName: resource, Cursor: map[string]any{
 		"mode": ModeKeyset,
@@ -247,12 +284,88 @@ func NewShardDelta(resource string, part int, key []string, seq uint64) *filamen
 	}}
 }
 
+// ApplyShardDelta folds one shard delta into the checkpoint in per-part
+// sequence order and reports whether the shard state changed. The delta the
+// shard expects next applies at once and replays any buffered successors;
+// a delta ahead of its predecessors is buffered in the shard's Pending map
+// (part of the persisted checkpoint, so a restart recovers it); a delta
+// behind them was already folded and changes nothing. An empty key
+// advances the sequence only and never clears the shard key.
+func (k *KeysetCheckpoint) ApplyShardDelta(part int, seq uint64, key []string) bool {
+	if part < 0 || part >= len(k.Shards) {
+		return false
+	}
+	shard := &k.Shards[part]
+	if seq < shard.Seq {
+		return false // already folded
+	}
+	if seq > shard.Seq {
+		if existing, buffered := shard.Pending[seq]; buffered && slices.Equal(existing, key) {
+			return false // redelivery of a buffered delta
+		}
+		if shard.Pending == nil {
+			shard.Pending = map[uint64][]string{}
+		}
+		shard.Pending[seq] = slices.Clone(key)
+		return true
+	}
+	apply := func(k []string) {
+		if len(k) > 0 {
+			shard.Key = slices.Clone(k)
+		}
+		shard.Seq++
+	}
+	apply(key)
+	for {
+		next, buffered := shard.Pending[shard.Seq]
+		if !buffered {
+			break
+		}
+		delete(shard.Pending, shard.Seq)
+		apply(next)
+	}
+	return true
+}
+
+// DrainShardPending applies every buffered shard delta in sequence order,
+// skipping sequences that never folded. Call it only when completion
+// proves every batch of the resource landed: at that point a missing
+// sequence is a delta whose fact was acked before a tracker restart and
+// will never be redelivered, not a batch still in flight. Draining moves
+// the shard key to the last buffered key; without it the checkpoint would
+// stay stranded behind the lost sequence. Reports whether state changed.
+func (k *KeysetCheckpoint) DrainShardPending() bool {
+	changed := false
+	for i := range k.Shards {
+		shard := &k.Shards[i]
+		if len(shard.Pending) == 0 {
+			continue
+		}
+		seqs := make([]uint64, 0, len(shard.Pending))
+		for seq := range shard.Pending {
+			seqs = append(seqs, seq)
+		}
+		slices.Sort(seqs)
+		for _, seq := range seqs {
+			if seq < shard.Seq {
+				continue
+			}
+			if key := shard.Pending[seq]; len(key) > 0 {
+				shard.Key = slices.Clone(key)
+			}
+			shard.Seq = seq + 1
+		}
+		shard.Pending = nil
+		changed = true
+	}
+	return changed
+}
+
 // MergeShardDelta applies a NewShardDelta onto base, advancing one shard's key.
 // base must carry the shard layout from the plan; a delta for an out-of-range part is ignored.
-// Only the delta the shard expects next (seq == shard.Seq) applies. An older
-// delta was already folded, and a newer one has predecessors that have not
-// landed yet, so both leave base unchanged; the caller buffers newer deltas
-// and replays them in order.
+// Deltas fold in sequence order (see ApplyShardDelta): a delta ahead of its
+// predecessors is buffered inside the returned checkpoint, so persisting it
+// keeps the buffered delta recoverable after a restart.
 func MergeShardDelta(base, delta filament.Checkpoint) filament.Checkpoint {
 	if delta == nil {
 		return base
@@ -269,23 +382,19 @@ func MergeShardDelta(base, delta filament.Checkpoint) filament.Checkpoint {
 	if !ok {
 		return base
 	}
-	if part < 0 || part >= len(ks.Shards) {
+	if !ks.ApplyShardDelta(part, seq, key) {
 		return base
 	}
-	if seq != ks.Shards[part].Seq {
-		return base
-	}
-	ks.Shards[part].Key = key
-	ks.Shards[part].Seq = seq + 1
 	return ks.ToCheckpoint(base.Resource())
 }
 
-// ResetShardSeq zeroes every shard's expected batch sequence. Batch
-// sequences restart each run, so a plan that reuses a persisted layout
-// resets them before the run's first batch folds.
+// ResetShardSeq zeroes every shard's expected batch sequence and drops its
+// buffered deltas. Batch sequences restart each run, so a plan that reuses
+// a persisted layout resets them before the run's first batch folds.
 func (k *KeysetCheckpoint) ResetShardSeq() {
 	for i := range k.Shards {
 		k.Shards[i].Seq = 0
+		k.Shards[i].Pending = nil
 	}
 }
 

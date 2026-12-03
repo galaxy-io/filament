@@ -186,7 +186,7 @@ func TestTrackerEvictsAccumulatorsOnTerminal(t *testing.T) {
 
 	deliver(t, m, 2, events.RunCompleted, env, events.RunCompletedEvent{Records: 5, Bytes: 100})
 	m.mu.Lock()
-	leaked := len(m.cp) + len(m.since) + len(m.bm) + len(m.shard) + len(m.every) + len(m.boundary)
+	leaked := len(m.cp) + len(m.since) + len(m.bm) + len(m.persisted) + len(m.every) + len(m.boundary)
 	m.mu.Unlock()
 	if leaked != 0 {
 		t.Fatalf("accumulator entries after terminal = %d, want 0", leaked)
@@ -298,5 +298,180 @@ func TestTrackerFoldsShardDeltasInSequenceOrder(t *testing.T) {
 	written(4, "300", 2)
 	if got := storedKey(); len(got) != 1 || got[0] != "300" {
 		t.Fatalf("checkpoint after seq 2 = %v, want [300]", got)
+	}
+}
+
+// TestTrackerShardCheckpointSurvivesRestart buffers an out-of-order shard
+// delta, restarts the tracker, and then delivers the missing predecessor.
+// The buffered delta was acked before the restart, so the bus will not
+// redeliver it: the fold must recover it from durable state instead of
+// stranding the shard checkpoint behind a sequence that never returns.
+func TestTrackerShardCheckpointSurvivesRestart(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	written := func(mod *Module, factSeq uint64, key string, batchSeq uint64) {
+		t.Helper()
+		deliver(t, mod, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{key}, batchSeq),
+			CheckpointPolicy: filament.CheckpointAfterBatch,
+		})
+	}
+
+	// Batch seq 1 lands first and is buffered. The tracker restarts before
+	// seq 0 arrives, so the buffered delta survives only if it was durable.
+	written(m, 1, "200", 1)
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	written(restarted, 2, "100", 0)
+	written(restarted, 3, "300", 2)
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok {
+		t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "300" {
+		t.Fatalf("checkpoint after restart = %v, want [300] (buffered seq 1 must survive the restart)", got)
+	}
+}
+
+// TestTrackerShardCheckpointDrainsAtCompletionAfterRestart covers the
+// commit-gated policy, where progress checkpoints are deferred by design
+// and a restart can still lose a buffered delta. Resource completion
+// proves every batch landed, so the completion flush must drain the
+// buffered deltas across the lost sequence instead of persisting a
+// checkpoint stranded behind it.
+func TestTrackerShardCheckpointDrainsAtCompletionAfterRestart(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	written := func(mod *Module, factSeq uint64, key string, batchSeq uint64) {
+		t.Helper()
+		deliver(t, mod, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{key}, batchSeq),
+			CheckpointPolicy: filament.CheckpointAfterCommit,
+		})
+	}
+
+	written(m, 1, "200", 1)
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	written(restarted, 2, "100", 0)
+	written(restarted, 3, "300", 2)
+	deliver(t, restarted, 4, events.ResourceCompleted, resource, events.ResourceCompletedEvent{Records: 3})
+	runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+	deliver(t, restarted, 5, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 3})
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok {
+		t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "300" {
+		t.Fatalf("checkpoint after completion = %v, want [300] (completion must drain across the lost seq 1)", got)
+	}
+}
+
+// flakyCheckpointStore fails the first SaveCheckpoint call after arming,
+// standing in for a transient store error during a shard fold.
+type flakyCheckpointStore struct {
+	filament.DataStore
+	failNext bool
+}
+
+func (s *flakyCheckpointStore) SaveCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, cp filament.Checkpoint) error {
+	if s.failNext {
+		s.failNext = false
+		return errors.New("store unavailable")
+	}
+	return s.DataStore.SaveCheckpoint(ctx, tenant, run, cp)
+}
+
+// TestTrackerShardSaveFailureNaksAndRetries pins the ack contract: a
+// shard fold whose checkpoint save fails naks the fact, and the
+// redelivery retries the cursor save (totals stay deduped) instead of
+// acking past an undurable fold.
+func TestTrackerShardSaveFailureNaksAndRetries(t *testing.T) {
+	ds := sqlite.NewMemory()
+	store := &flakyCheckpointStore{DataStore: ds}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	fact := events.NewFact(events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"100"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+
+	store.failNext = true
+	if err := m.onFact(ctx, fakeMsg{fact: fact, seq: 1}); err == nil {
+		t.Fatal("onFact with failing checkpoint save = nil, want nak error")
+	}
+	if err := m.onFact(ctx, fakeMsg{fact: fact, seq: 1}); err != nil {
+		t.Fatalf("redelivered onFact: %v", err)
+	}
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok {
+		t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "100" {
+		t.Fatalf("checkpoint after retry = %v, want [100]", got)
 	}
 }
