@@ -8,7 +8,7 @@
 //	for !state.Done {
 //	    bodyOverrides, err := p.Apply(req, state)
 //	    ...merge overrides into body template, send req...
-//	    state, err = p.Next(resp, body, records)
+//	    state, err = pagination.Advance(p, resp, body, records)
 //	}
 //
 // # Adding a new strategy
@@ -21,6 +21,10 @@
 //	        return &myPaginator{...}, nil
 //	    })
 //	}
+//
+// Strategies that page off the contents of the records (rather than their
+// count) also implement the optional RecordPaginator interface; the engine
+// calls its NextRecords method instead of Next.
 //
 // The manifest's `pagination.type` field then accepts the new name. The
 // JSON schema in manifest/schema.json must also be updated to allow the
@@ -43,7 +47,7 @@ import (
 // fields they care about; others stay zero-valued.
 type State struct {
 	Cursor  string `json:"cursor,omitempty"`
-	NextURL string `json:"next_url,omitempty"` // absolute URL — overrides req.URL when non-empty
+	NextURL string `json:"next_url,omitempty"` // absolute URL - overrides req.URL when non-empty
 	Page    int    `json:"page,omitempty"`
 	Offset  int    `json:"offset,omitempty"`
 	Done    bool   `json:"done,omitempty"`
@@ -94,10 +98,35 @@ type Paginator interface {
 	Apply(req *http.Request, state State) (map[string]any, error)
 
 	// Next consumes a response and returns the next State. When no more pages
-	// remain, the returned State has Done == true. records is the page's
-	// decoded record list; strategies that page off record contents
-	// (last_record) read it, others use len(records) or ignore it.
-	Next(resp *http.Response, body map[string]any, records []map[string]any) (State, error)
+	// remain, the returned State has Done == true. recordCount is the number
+	// of records on the page; strategies that stop on a short page compare
+	// it against their page size.
+	Next(resp *http.Response, body map[string]any, recordCount int) (State, error)
+}
+
+// RecordPaginator is an optional interface for paginators that page off the
+// contents of the records on a page rather than their count (for example
+// last_record, which takes its cursor from a field of the last record).
+// The engine calls NextRecords when the paginator implements it and falls
+// back to Next otherwise, so custom paginators registered against the
+// original Next contract keep working unchanged.
+type RecordPaginator interface {
+	Paginator
+
+	// NextRecords consumes a response and the page's decoded records and
+	// returns the next State. When no more pages remain, the returned State
+	// has Done == true.
+	NextRecords(resp *http.Response, body map[string]any, records []map[string]any) (State, error)
+}
+
+// Advance moves p to the next page. Paginators that implement
+// RecordPaginator receive the decoded records; every other paginator
+// receives only the record count, matching the original Next contract.
+func Advance(p Paginator, resp *http.Response, body map[string]any, records []map[string]any) (State, error) {
+	if rp, ok := p.(RecordPaginator); ok {
+		return rp.NextRecords(resp, body, records)
+	}
+	return p.Next(resp, body, len(records))
 }
 
 // Factory builds a Paginator from a spec. Returned by registry lookups and
@@ -120,7 +149,7 @@ var (
 // to call from init(). Names are case-sensitive and must match what the
 // manifest's `pagination.type` will carry.
 //
-// Replacing a built-in strategy is permitted but discouraged outside tests —
+// Replacing a built-in strategy is permitted but discouraged outside tests -
 // it makes manifest behavior depend on init order.
 func Register(name string, f Factory) {
 	if f == nil {
@@ -145,7 +174,7 @@ func Registered() []string {
 
 // New constructs the Paginator for a given spec.
 //
-// An empty spec.Type means the resource declares no pagination — New returns
+// An empty spec.Type means the resource declares no pagination - New returns
 // (nil, nil) and the connector issues a single request. Non-empty unknown
 // types are an error. There is no "none" strategy.
 func New(spec manifest.PaginationSpec) (Paginator, error) {

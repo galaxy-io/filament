@@ -20,8 +20,9 @@ import (
 // lacks the field, or repeats an earlier cursor, is an error, never a
 // silent stop: either condition means the walk cannot make progress.
 //
-// Single-threaded per resource extraction: seen records every cursor Next
-// has returned, so a cursor repeated from any earlier page is an error.
+// Single-threaded per resource extraction: seen records every cursor
+// NextRecords has returned, so a cursor repeated from any earlier page is an
+// error.
 type lastRecordPaginator struct {
 	field       string
 	cursorParam string
@@ -74,7 +75,9 @@ func (p *lastRecordPaginator) Apply(req *http.Request, s State) (map[string]any,
 	return nil, nil
 }
 
-func (p *lastRecordPaginator) Next(_ *http.Response, _ map[string]any, records []map[string]any) (State, error) {
+// NextRecords implements the RecordPaginator interface: the cursor comes from
+// a field of the last record on the page.
+func (p *lastRecordPaginator) NextRecords(_ *http.Response, _ map[string]any, records []map[string]any) (State, error) {
 	if len(records) < p.pageSize {
 		return State{Done: true}, nil
 	}
@@ -98,4 +101,16 @@ func (p *lastRecordPaginator) Next(_ *http.Response, _ map[string]any, records [
 	}
 	p.seen[cur] = true
 	return State{Cursor: cur}, nil
+}
+
+// Next implements the base Paginator contract for callers that only have a
+// record count. A short page ends the walk; a full page cannot advance
+// without the records, so it errors instead of guessing a cursor. The
+// engine advances this strategy via pagination.Advance, which calls
+// NextRecords, so this path is only reached by direct Next callers.
+func (p *lastRecordPaginator) Next(_ *http.Response, _ map[string]any, recordCount int) (State, error) {
+	if recordCount < p.pageSize {
+		return State{Done: true}, nil
+	}
+	return State{}, fmt.Errorf("last_record pagination: a full page of %d records needs the records to take the next cursor (advance via pagination.Advance)", recordCount)
 }

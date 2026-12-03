@@ -54,7 +54,7 @@ func TestLastRecordNextEndsOnEmptyPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := p.Next(nil, nil, nil)
+	next, err := p.NextRecords(nil, nil, nil)
 	if err != nil || !next.Done {
 		t.Fatalf("next=%+v err=%v, want Done on an empty page", next, err)
 	}
@@ -68,7 +68,7 @@ func TestLastRecordNextEndsOnShortPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := p.Next(nil, nil, lastRecordFixtures(t, 2, "last-id"))
+	next, err := p.NextRecords(nil, nil, lastRecordFixtures(t, 2, "last-id"))
 	if err != nil || !next.Done {
 		t.Fatalf("next=%+v err=%v, want Done on a short page", next, err)
 	}
@@ -86,7 +86,7 @@ func TestLastRecordNextContinuesWithLastRecordID(t *testing.T) {
 	if _, err := p.Apply(req, State{}); err != nil {
 		t.Fatal(err)
 	}
-	next, err := p.Next(nil, nil, lastRecordFixtures(t, 3, "last-id"))
+	next, err := p.NextRecords(nil, nil, lastRecordFixtures(t, 3, "last-id"))
 	if err != nil || next.Done || next.Cursor != "last-id" {
 		t.Fatalf("next=%+v err=%v, want Cursor last-id", next, err)
 	}
@@ -104,7 +104,7 @@ func TestLastRecordNextErrorsOnMissingField(t *testing.T) {
 		{"id": "a"},
 		{"name": "no id here"},
 	}
-	if _, err := p.Next(nil, nil, records); err == nil {
+	if _, err := p.NextRecords(nil, nil, records); err == nil {
 		t.Fatal("want an error when the last record of a full page lacks the field")
 	}
 }
@@ -122,7 +122,7 @@ func TestLastRecordNextErrorsOnNullAndEmptyField(t *testing.T) {
 			{"id": "a"},
 			{"id": value},
 		}
-		if _, err := p.Next(nil, nil, records); err == nil {
+		if _, err := p.NextRecords(nil, nil, records); err == nil {
 			t.Fatalf("want an error when the last record field is %v", value)
 		}
 	}
@@ -140,10 +140,10 @@ func TestLastRecordNextErrorsOnRepeatedCursor(t *testing.T) {
 		{"id": "first"},
 		{"id": "same-id"},
 	}
-	if _, err := p.Next(nil, nil, records); err != nil {
-		t.Fatalf("first Next err=%v, want Cursor same-id", err)
+	if _, err := p.NextRecords(nil, nil, records); err != nil {
+		t.Fatalf("first NextRecords err=%v, want Cursor same-id", err)
 	}
-	if _, err := p.Next(nil, nil, records); err == nil {
+	if _, err := p.NextRecords(nil, nil, records); err == nil {
 		t.Fatal("want an error when the new cursor repeats an earlier one")
 	}
 }
@@ -162,12 +162,12 @@ func TestLastRecordNextErrorsOnCursorCycle(t *testing.T) {
 		{{"id": "third"}, {"id": "A"}},
 	}
 	for i, last := range []string{"A", "B"} {
-		next, err := p.Next(nil, nil, pages[i])
+		next, err := p.NextRecords(nil, nil, pages[i])
 		if err != nil || next.Cursor != last {
 			t.Fatalf("page %d next=%+v err=%v, want Cursor %q", i+1, next, err, last)
 		}
 	}
-	if _, err := p.Next(nil, nil, pages[2]); err == nil {
+	if _, err := p.NextRecords(nil, nil, pages[2]); err == nil {
 		t.Fatal("want an error when the cursor repeats one seen on an earlier page (A, B, A)")
 	}
 }
@@ -181,7 +181,7 @@ func TestLastRecordNextAllowsDistinctCursors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, last := range []string{"A", "B", "C"} {
-		next, err := p.Next(nil, nil, []map[string]any{{"id": "first"}, {"id": last}})
+		next, err := p.NextRecords(nil, nil, []map[string]any{{"id": "first"}, {"id": last}})
 		if err != nil || next.Cursor != last {
 			t.Fatalf("cursor %q next=%+v err=%v, want Cursor %q", last, next, err, last)
 		}
@@ -200,7 +200,7 @@ func TestLastRecordCoercesNumericField(t *testing.T) {
 		{"seq": 41},
 		{"seq": 42},
 	}
-	next, err := p.Next(nil, nil, records)
+	next, err := p.NextRecords(nil, nil, records)
 	if err != nil || next.Cursor != "42" {
 		t.Fatalf("next=%+v err=%v, want Cursor 42", next, err)
 	}
