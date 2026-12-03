@@ -104,8 +104,9 @@ type pgCDCRun struct {
 	limit     int
 	limited   bool
 	inTxn     bool
+	commitLSN pglogrepl.LSN
 	lastLSN   pglogrepl.LSN
-	floors    map[string]pglogrepl.LSN
+	floors    map[string]cdcPosition
 }
 
 // writer returns the resource's row writer, opening it on first use.
@@ -206,7 +207,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			}
 		}
 		for _, resource := range bootstrapResources {
-			run.floors[resource] = bootstrapFloor
+			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
 		}
 	default:
 		bootstrapShards, err = s.planShards(ctx, bootstrapResources, 1)
@@ -234,7 +235,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			}
 		}()
 		for _, resource := range bootstrapResources {
-			run.floors[resource] = bootstrapFloor
+			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
 		}
 	}
 
@@ -883,12 +884,12 @@ func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64
 		if !ok {
 			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
 		}
-		lsn, err := pglogrepl.ParseLSN(raw)
+		pos, err := parseCDCPosition(raw)
 		if err != nil {
 			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
 		}
-		if !found || lsn < start {
-			start = lsn
+		if !found || pos.commit < start {
+			start = pos.commit
 			found = true
 		}
 		if seq > maxSeq {
@@ -898,8 +899,8 @@ func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64
 	return start, maxSeq, found, nil
 }
 
-func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]pglogrepl.LSN, error) {
-	floors := make(map[string]pglogrepl.LSN, len(cps))
+func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]cdcPosition, error) {
+	floors := make(map[string]cdcPosition, len(cps))
 	for resource, cp := range cps {
 		if cp == nil {
 			continue
@@ -908,13 +909,47 @@ func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]pglo
 		if !ok {
 			return nil, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
 		}
-		lsn, err := pglogrepl.ParseLSN(raw)
+		pos, err := parseCDCPosition(raw)
 		if err != nil {
 			return nil, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
 		}
-		floors[resource] = lsn
+		floors[resource] = pos
 	}
 	return floors, nil
+}
+
+// cdcPosition places a change in the order pgoutput sends it: by the commit
+// LSN of its transaction, then by its own LSN. A transaction arrives whole
+// once it commits, so a change's own LSN can sit below a position an earlier
+// cycle already passed, while its commit LSN cannot. A plain LSN (a stream
+// mark, a bootstrap floor, or a row cursor from before this format) has no
+// change part, so it comes before every change of a transaction that commits
+// at or after it.
+type cdcPosition struct {
+	commit, change pglogrepl.LSN
+}
+
+func (p cdcPosition) String() string { return p.change.String() + "@" + p.commit.String() }
+
+func (p cdcPosition) before(q cdcPosition) bool {
+	return p.commit < q.commit || p.commit == q.commit && p.change < q.change
+}
+
+func parseCDCPosition(raw string) (cdcPosition, error) {
+	change, commit, ok := strings.Cut(raw, "@")
+	if !ok {
+		lsn, err := pglogrepl.ParseLSN(raw)
+		return cdcPosition{commit: lsn}, err
+	}
+	var p cdcPosition
+	var err error
+	if p.commit, err = pglogrepl.ParseLSN(commit); err != nil {
+		return cdcPosition{}, err
+	}
+	if p.change, err = pglogrepl.ParseLSN(change); err != nil {
+		return cdcPosition{}, err
+	}
+	return p, nil
 }
 
 func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
@@ -925,6 +960,7 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 	switch msg := msg.(type) {
 	case *pglogrepl.BeginMessage:
 		r.inTxn = true
+		r.commitLSN = msg.FinalLSN
 	case *pglogrepl.CommitMessage:
 		r.inTxn = false
 		return msg.TransactionEndLSN, nil
@@ -1021,7 +1057,8 @@ func (r *pgCDCRun) relation(id uint32) (*cdcRelation, bool) {
 // carries only its key columns, the rest null), stamped with its operation and
 // stream position.
 func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
-	if !r.pastFloor(rel.message.RelationName, lsn) {
+	pos := cdcPosition{commit: r.commitLSN, change: lsn}
+	if !r.pastFloor(rel.message.RelationName, pos) {
 		return nil
 	}
 	w, err := r.writer(rel.message.RelationName)
@@ -1032,7 +1069,7 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 		return err
 	}
 	r.seq++
-	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: lsn.String(), Seq: r.seq}); err != nil {
+	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq}); err != nil {
 		return err
 	}
 	r.emitted++
@@ -1042,9 +1079,9 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 	return nil
 }
 
-func (r *pgCDCRun) pastFloor(resource string, lsn pglogrepl.LSN) bool {
+func (r *pgCDCRun) pastFloor(resource string, pos cdcPosition) bool {
 	floor, ok := r.floors[resource]
-	return !ok || lsn >= floor
+	return !ok || !pos.before(floor)
 }
 
 // pushStreamMarks drains every resource's writer at the cycle's final position,
