@@ -374,8 +374,10 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := cfg.Store.RenewLease(runCtx, lease, cfg.LeaseTTL); err != nil {
 			return err
 		}
+		// The epoch is certified, so a shutdown that cuts the acknowledgement
+		// short loses nothing: the next attempt acknowledges durable progress.
 		if err := session.Acknowledge(runCtx, coverage); err != nil {
-			return err
+			return stop.interrupted(runCtx, err)
 		}
 		// Certifying a baseline admits its members and moves the membership
 		// revision, which the next epoch must carry.
