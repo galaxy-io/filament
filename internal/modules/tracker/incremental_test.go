@@ -76,7 +76,7 @@ func TestIncrementalCheckpointBecomesDurableOnlyAfterCommit(t *testing.T) {
 	if stored.Checkpoint.String("watermark") != "2026-08-04T00:00:00Z" {
 		t.Fatalf("stored checkpoint = %#v", stored.Checkpoint.Raw())
 	}
-	if got := m.loadCheckpoint(ctx, "tenant", "run-a", "users"); got == nil || got.String("watermark") == "" {
+	if got, err := m.loadCheckpoint(ctx, "tenant", "run-a", "users"); err != nil || got == nil || got.String("watermark") == "" {
 		t.Fatalf("loaded checkpoint = %#v", got)
 	}
 }
@@ -329,7 +329,11 @@ func TestReplayableJobStatePersistsPerRunBeforeCommit(t *testing.T) {
 	}
 	restarted := New()
 	restarted.ds = store
-	ks, _ = checkpoint.ParseKeyset(restarted.loadCheckpoint(ctx, "tenant", "run", "items"))
+	loaded, err := restarted.loadCheckpoint(ctx, "tenant", "run", "items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, _ = checkpoint.ParseKeyset(loaded)
 	if ks.Shards[0].Key[0] != "active-job" {
 		t.Fatal("restart lost job identity")
 	}

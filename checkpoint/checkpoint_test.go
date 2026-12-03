@@ -292,6 +292,63 @@ func TestMergeShardDeltaSeqOnly(t *testing.T) {
 	}
 }
 
+// TestTentativeShardState covers the pre-commit persisted form: the
+// resume key and sequence stay at the durable values, folded progress
+// moves into Pending, and a drain (or a gap-filling fold) reconstructs
+// the folded state from it.
+func TestTentativeShardState(t *testing.T) {
+	durable := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []KeysetShard{{}},
+	}
+	folded := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []KeysetShard{{
+			Key: []string{"200"}, Seq: 2,
+			Pending: map[uint64][]string{4: {"400"}},
+		}},
+	}
+	tentative := folded.Tentative(durable)
+	shard := tentative.Shards[0]
+	if len(shard.Key) != 0 || shard.Seq != 0 {
+		t.Fatalf("tentative resume cursor = %v seq %d, want initial plan", shard.Key, shard.Seq)
+	}
+	if !reflect.DeepEqual(shard.Pending[1], []string{"200"}) {
+		t.Fatalf("tentative pending[1] = %v, want [200] (folded prefix)", shard.Pending[1])
+	}
+	if !reflect.DeepEqual(shard.Pending[4], []string{"400"}) {
+		t.Fatalf("tentative pending[4] = %v, want [400] (buffered delta)", shard.Pending[4])
+	}
+
+	// A gap-filling fold reconstructs the folded prefix from Pending.
+	replayed := tentative
+	if !replayed.ApplyShardDelta(0, 0, []string{"100"}) {
+		t.Fatal("gap-filling fold reported no change")
+	}
+	if got := replayed.Shards[0]; !reflect.DeepEqual(got.Key, []string{"200"}) || got.Seq != 2 {
+		t.Fatalf("after gap fill = %v seq %d, want [200] seq 2", got.Key, got.Seq)
+	}
+
+	// A completion drain reaches the last buffered key.
+	drained := tentative
+	if !drained.DrainShardPending() {
+		t.Fatal("drain reported no change")
+	}
+	if got := drained.Shards[0]; !reflect.DeepEqual(got.Key, []string{"400"}) || got.Seq != 5 {
+		t.Fatalf("after drain = %v seq %d, want [400] seq 5", got.Key, got.Seq)
+	}
+
+	// A folded prefix ending in a sequence-only delta keeps the key.
+	seqOnly := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []KeysetShard{{Key: []string{"100"}, Seq: 2}},
+	}
+	drained = seqOnly.Tentative(durable)
+	drained.DrainShardPending()
+	if got := drained.Shards[0]; !reflect.DeepEqual(got.Key, []string{"100"}) || got.Seq != 2 {
+		t.Fatalf("seq-only drain = %v seq %d, want [100] seq 2", got.Key, got.Seq)
+	}
+}
+
 func TestMergeIncrementalDelta(t *testing.T) {
 	base := KeysetCheckpoint{
 		Mode: ModeIncremental, Cols: []string{"updated_at", "id"},

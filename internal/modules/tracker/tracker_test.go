@@ -170,9 +170,18 @@ func TestTrackerTerminalStampIsFirstWriteWins(t *testing.T) {
 }
 
 func TestTrackerEvictsAccumulatorsOnTerminal(t *testing.T) {
-	m, _ := mounted(t)
+	m, ds := mounted(t)
 	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
 	res := events.Envelope{Tenant: "t1", Run: "r1", Resource: "users", At: time.Now()}
+	if err := ds.SaveRun(context.Background(), filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunRunning}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(context.Background(), "t1", "r1", plan); err != nil {
+		t.Fatal(err)
+	}
 
 	deliver(t, m, 1, events.BatchWritten, res, events.BatchWrittenEvent{
 		Records: 5, Bytes: 100, Checkpoint: checkpoint.NewCoarseAck("users", 0, 5),
@@ -473,5 +482,277 @@ func TestTrackerShardSaveFailureNaksAndRetries(t *testing.T) {
 	}
 	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "100" {
 		t.Fatalf("checkpoint after retry = %v, want [100]", got)
+	}
+}
+
+// flakyLoadStore fails LoadCheckpoint while armed, standing in for a
+// transient store error while a fold recovers its layout.
+type flakyLoadStore struct {
+	filament.DataStore
+	failLoad bool
+}
+
+func (s *flakyLoadStore) LoadCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, resource string) (filament.Checkpoint, error) {
+	if s.failLoad {
+		return nil, errors.New("store unavailable")
+	}
+	return s.DataStore.LoadCheckpoint(ctx, tenant, run, resource)
+}
+
+// TestTrackerShardLoadFailureNaksAndRetries pins the load contract: a
+// transient checkpoint load failure must nak the fact and leave the
+// layout uncached, so the redelivery folds the delta instead of acking
+// past it and stranding the shard for the rest of the run.
+func TestTrackerShardLoadFailureNaksAndRetries(t *testing.T) {
+	ds := sqlite.NewMemory()
+	store := &flakyLoadStore{DataStore: ds}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	fact := events.NewFact(events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"100"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+
+	store.failLoad = true
+	if err := m.onFact(ctx, fakeMsg{fact: fact, seq: 1}); err == nil {
+		t.Fatal("onFact with failing checkpoint load = nil, want nak error")
+	}
+	store.failLoad = false
+	if err := m.onFact(ctx, fakeMsg{fact: fact, seq: 1}); err != nil {
+		t.Fatalf("redelivered onFact: %v", err)
+	}
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok {
+		t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "100" {
+		t.Fatalf("checkpoint after retry = %v, want [100]", got)
+	}
+}
+
+// TestTrackerCoarseRedeliveryDoesNotDoubleCount delivers a coarse ack,
+// redelivers it through the duplicate path, and checks the ack is counted
+// once: counting it twice would flip the shard Done before its last
+// chunk lands and resume past rows that were never written.
+func TestTrackerCoarseRedeliveryDoesNotDoubleCount(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	done := func() bool {
+		t.Helper()
+		stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, ok := checkpoint.ParseKeyset(stored)
+		if !ok {
+			t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+		}
+		return ks.Shards[0].Done
+	}
+	ack := events.NewFact(events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 2, Checkpoint: checkpoint.NewCoarseAck("users", 0, 2),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	if err := m.onFact(ctx, fakeMsg{fact: ack, seq: 1}); err != nil {
+		t.Fatalf("ack onFact: %v", err)
+	}
+	// The redelivery takes the duplicate path; it must not count the ack again.
+	if err := m.onFact(ctx, fakeMsg{fact: ack, seq: 1}); err != nil {
+		t.Fatalf("redelivered ack onFact: %v", err)
+	}
+	deliver(t, m, 2, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Checkpoint:       checkpoint.NewCoarseDone("users", 0, 3),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	if done() {
+		t.Fatal("shard Done after want=3 with 2 acked rows, want not done (redelivered ack counted twice)")
+	}
+	deliver(t, m, 3, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewCoarseAck("users", 0, 1),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	if !done() {
+		t.Fatal("shard not Done after the third acked row, want done")
+	}
+}
+
+// TestTrackerCommitGatedShardSurvivesRestartAllAcked covers the
+// commit-gated restart gap: every shard fact is acked, then the tracker
+// restarts before completion. Tentative progress must survive the
+// restart without becoming the resume cursor before commit, so
+// completion promotes the final key instead of the initial layout.
+func TestTrackerCommitGatedShardSurvivesRestartAllAcked(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	written := func(mod *Module, factSeq uint64, key string, batchSeq uint64) {
+		t.Helper()
+		deliver(t, mod, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{key}, batchSeq),
+			CheckpointPolicy: filament.CheckpointAfterCommit,
+		})
+	}
+
+	written(m, 1, "100", 0)
+	written(m, 2, "200", 1)
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	deliver(t, restarted, 3, events.ResourceCompleted, resource, events.ResourceCompletedEvent{Records: 2})
+	runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+	deliver(t, restarted, 4, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 2})
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok {
+		t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "200" {
+		t.Fatalf("checkpoint after restart and completion = %v, want [200] (acked tentative progress must survive the restart)", got)
+	}
+}
+
+// flakySaveRunStore fails SaveRun while armed, standing in for a
+// transient store error during a totals flush.
+type flakySaveRunStore struct {
+	filament.DataStore
+	failSaveRun bool
+}
+
+func (s *flakySaveRunStore) SaveRun(ctx context.Context, state filament.RunState) error {
+	if s.failSaveRun {
+		return errors.New("store unavailable")
+	}
+	return s.DataStore.SaveRun(ctx, state)
+}
+
+// TestTrackerRetryFlushesTotalsBeforeCursor pins the fold ordering on
+// the retry path: totals reach the store before the cursor that covers
+// them, so a redelivery whose totals flush still fails must not make
+// the cursor durable first.
+func TestTrackerRetryFlushesTotalsBeforeCursor(t *testing.T) {
+	ds := sqlite.NewMemory()
+	store := &flakySaveRunStore{DataStore: ds}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	storedKey := func() []string {
+		t.Helper()
+		stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, ok := checkpoint.ParseKeyset(stored)
+		if !ok {
+			t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+		}
+		return ks.Shards[0].Key
+	}
+
+	// First batch flushes its totals at once. The second lands inside
+	// the flush interval, so its totals are still pending when its
+	// cursor fold tries to flush them.
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"100"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	second := events.NewFact(events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"200"}, 1),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	store.failSaveRun = true
+	if err := m.onFact(ctx, fakeMsg{fact: second, seq: 2}); err == nil {
+		t.Fatal("onFact with failing totals flush = nil, want nak error")
+	}
+	// The redelivery retries the cursor save, but the totals flush
+	// still fails: the cursor must not become durable first.
+	if err := m.onFact(ctx, fakeMsg{fact: second, seq: 2}); err == nil {
+		t.Fatal("redelivered onFact with failing totals flush = nil, want nak error")
+	}
+	if got := storedKey(); len(got) != 1 || got[0] != "100" {
+		t.Fatalf("checkpoint while totals flush fails = %v, want [100]", got)
+	}
+	store.failSaveRun = false
+	if err := m.onFact(ctx, fakeMsg{fact: second, seq: 2}); err != nil {
+		t.Fatalf("redelivered onFact after store recovers: %v", err)
+	}
+	if got := storedKey(); len(got) != 1 || got[0] != "200" {
+		t.Fatalf("checkpoint after retry = %v, want [200]", got)
+	}
+	state, err := ds.LoadRun(ctx, "t1", run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Records != 2 {
+		t.Fatalf("run records after retry = %d, want 2", state.Records)
 	}
 }
