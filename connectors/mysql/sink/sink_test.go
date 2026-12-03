@@ -109,8 +109,11 @@ func TestLoadPayload(t *testing.T) {
 
 func TestMergeStatements(t *testing.T) {
 	tbl := &table{qualified: "`db`.`t`", idents: []string{"`a`", "`b`", "`v`"}, keyIdx: []int{0, 1}, json: []bool{false, false, true}}
-	tbl.prepareMerge("t", []string{"bigint", "varchar(20)", "json"})
-	if want := "CREATE TEMPORARY TABLE IF NOT EXISTS `_filament_t_merge` (`a` bigint NULL, `b` varchar(20) NULL, `v` json NULL, `_filament_ord` INT NOT NULL, `_filament_op` TINYINT NOT NULL)"; tbl.mergeTempSQL != want {
+	fields := []rowmodel.Field{{Name: "a"}, {Name: "b"}, {Name: "v"}}
+	// Text columns take the live table's collation, others none.
+	collations := map[string]string{"b": "utf8mb4_bin", "v": "utf8mb4_bin"}
+	tbl.prepareMerge("t", fields, []string{"bigint", "varchar(20)", "json"}, collations)
+	if want := "CREATE TEMPORARY TABLE IF NOT EXISTS `_filament_t_merge` (`a` bigint NULL, `b` varchar(20) COLLATE utf8mb4_bin NULL, `v` json NULL, `_filament_ord` INT NOT NULL, `_filament_op` TINYINT NOT NULL)"; tbl.mergeTempSQL != want {
 		t.Fatalf("temp DDL\n got %s\nwant %s", tbl.mergeTempSQL, want)
 	}
 	if !slices.Equal(tbl.mergeIdents, []string{"`a`", "`b`", "`v`", "`_filament_ord`", "`_filament_op`"}) || !slices.Equal(tbl.mergeJSON, []bool{false, false, true, false, false}) {

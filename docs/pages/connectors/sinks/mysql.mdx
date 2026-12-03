@@ -150,8 +150,9 @@ then loads every other key's last row straight into the table with
 temporary table.
 
 Other keys, such as text compared by its collation, fold through the
-temporary table. The whole batch loads there with each row's position and
-operation. A multi-table `DELETE` removes the keys whose last change is a
+temporary table. Its text columns take the destination's collations, so keys
+compare as the table compares them. The whole batch loads there with each
+row's position and operation. A multi-table `DELETE` removes the keys whose last change is a
 delete, and `REPLACE … SELECT` writes the rest.
 
 Non-CDC batches commit as they are applied, so partial data is visible mid-run.
