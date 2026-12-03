@@ -159,6 +159,33 @@ func TestCastFor(t *testing.T) {
 	}
 }
 
+func TestAssignmentCheck(t *testing.T) {
+	// OIDs are stand-ins: text 25, text[] 1009, mood 16384, mood[] 16385,
+	// varchar 1043. Only the choice of which OID is checked matters.
+	tests := []struct {
+		staged           string
+		baseOID, elemOID uint32
+		wantType         string
+		wantOID          uint32
+	}{
+		// A scalar staged value against a domain over text[] must check
+		// the array type itself: the element (text) would look
+		// assignment-compatible while the merge still fails with 42804.
+		{"text", 1009, 25, "text", 1009},
+		// An array staged value checks the element type, as before.
+		{"text[]", 1009, 25, "text", 25},
+		{"text[]", 16385, 16384, "text", 16384},
+		// Scalar against a scalar destination checks the base type.
+		{"text", 1043, 1043, "text", 1043},
+		{"text", 16384, 16384, "text", 16384},
+	}
+	for _, tt := range tests {
+		if gotType, gotOID := assignmentCheck(tt.staged, tt.baseOID, tt.elemOID); gotType != tt.wantType || gotOID != tt.wantOID {
+			t.Errorf("assignmentCheck(%q, %d, %d) = (%q, %d), want (%q, %d)", tt.staged, tt.baseOID, tt.elemOID, gotType, gotOID, tt.wantType, tt.wantOID)
+		}
+	}
+}
+
 func TestQualifyCastTarget(t *testing.T) {
 	tests := []struct {
 		schema, formatted, want string
@@ -175,6 +202,12 @@ func TestQualifyCastTarget(t *testing.T) {
 		// win the unqualified lookup.
 		{"public", "_filament_users", `"public"."_filament_users"`},
 		{"public", "geometry(Point,4326)", `"public"."geometry"(Point,4326)`},
+		// A quoted name may contain dots or parentheses: the scan only
+		// splits on dots and parens outside quotes.
+		{"public", `"order.status"`, `"public"."order.status"`},
+		{"public", `"public"."order.status"`, `"public"."order.status"`},
+		{"public", `"weird(name)"`, `"public"."weird(name)"`},
+		{"public", `"order.status"[]`, `"public"."order.status"[]`},
 	}
 	for _, tt := range tests {
 		if got := qualifyCastTarget(tt.schema, tt.formatted); got != tt.want {
@@ -268,6 +301,17 @@ func TestCopierPicksFormat(t *testing.T) {
 	if !c.binary {
 		t.Fatal("bigint column has a binary form")
 	}
+	// A direct COPY renders for the destination types: a domain or enum
+	// destination has no binary send form for the staged text, so the
+	// whole table rides the text format instead of failing the COPY.
+	for _, typ := range []string{"pos_int", "mood", "mood[]", "tags"} {
+		if c := newCopier(schema, []int{0, 1}, []string{"bigint", typ}); c.binary {
+			t.Fatalf("%s destination must force text COPY", typ)
+		}
+	}
+	if c := newCopier(schema, []int{0, 1}, []string{"bigint", "text"}); !c.binary {
+		t.Fatal("text destination keeps binary COPY")
+	}
 	col := &collect{}
 	b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 4}, col)
 	b.Int64(1)
@@ -313,7 +357,7 @@ func TestCopierRejectsUnpreparedBatchSchema(t *testing.T) {
 		{idents: []string{`"value"`}, types: []string{"text"}},
 		{idents: []string{`"payload_field"`, `"value"`}, types: []string{"text", "text"}},
 	} {
-		if _, err := tbl.copierFor(rows, false); err == nil {
+		if _, err := tbl.copierFor(rows, false, false); err == nil {
 			t.Fatal("unprepared COPY layout accepted")
 		}
 	}

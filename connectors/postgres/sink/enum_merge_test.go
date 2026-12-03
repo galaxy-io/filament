@@ -133,6 +133,101 @@ func TestMergePreexistingEnumAndDomainColumns(t *testing.T) {
 		mergeCount(t, ctx, s, "t_short", 1)
 	})
 
+	t.Run("enum array column", func(t *testing.T) {
+		ctx, s, policy := mergeSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_mood_arr"}.Sanitize()+` (id integer PRIMARY KEY, moods `+pgx.Identifier{s.schema, "mood"}.Sanitize()+`[])`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_mood_arr", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "moods", Logical: rowmodel.LogicalArray, Native: "mood[]"},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_mood_arr", model); err != nil {
+			t.Fatal(err)
+		}
+		// Arrays travel as utf8, so the batch carries the Postgres array
+		// literal; the fold must cast it to mood[] instead of failing 42804.
+		if err := mergeApply(t, ctx, s, policy, "t_mood_arr", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("{calm,panic}") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT moods::text FROM `+pgx.Identifier{s.schema, "t_mood_arr"}.Sanitize()+` WHERE id = 1`); got != "{calm,panic}" {
+			t.Fatalf("moods = %q, want {calm,panic}", got)
+		}
+		if err := mergeApply(t, ctx, s, policy, "t_mood_arr", model, rowmodel.OpUpdate, func(b *arrowbatch.Builder) { b.Int32(1); b.String("{alert}") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT moods::text FROM `+pgx.Identifier{s.schema, "t_mood_arr"}.Sanitize()+` WHERE id = 1`); got != "{alert}" {
+			t.Fatalf("moods = %q, want {alert}", got)
+		}
+		// An unknown label must fail on the enum value, not on the cast.
+		err := mergeApply(t, ctx, s, policy, "t_mood_arr", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(2); b.String("{nope}") })
+		if err == nil {
+			t.Fatal("unknown enum label accepted")
+		}
+		if strings.Contains(err.Error(), "42804") {
+			t.Fatalf("array failure is still a cast error: %v", err)
+		}
+		if !strings.Contains(err.Error(), "invalid input value for enum") {
+			t.Fatalf("array failure is not an enum value error: %v", err)
+		}
+		mergeCount(t, ctx, s, "t_mood_arr", 1)
+	})
+
+	t.Run("domain over text array", func(t *testing.T) {
+		ctx, s, policy := mergeSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_tags"}.Sanitize()+` (id integer PRIMARY KEY, c_tags `+pgx.Identifier{s.schema, "tags"}.Sanitize()+`)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_tags", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "c_tags", Logical: rowmodel.LogicalString, Native: pgx.Identifier{s.schema, "tags"}.Sanitize()},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_tags", model); err != nil {
+			t.Fatal(err)
+		}
+		// A scalar staged text value against a domain over text[] must
+		// cast: the domain unwraps to text, which looks
+		// assignment-compatible, but the uncast assignment fails 42804.
+		if err := mergeApply(t, ctx, s, policy, "t_tags", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("{a,b}") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT c_tags::text FROM `+pgx.Identifier{s.schema, "t_tags"}.Sanitize()+` WHERE id = 1`); got != "{a,b}" {
+			t.Fatalf("c_tags = %q, want {a,b}", got)
+		}
+		if err := mergeApply(t, ctx, s, policy, "t_tags", model, rowmodel.OpUpdate, func(b *arrowbatch.Builder) { b.Int32(1); b.String("{c}") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT c_tags::text FROM `+pgx.Identifier{s.schema, "t_tags"}.Sanitize()+` WHERE id = 1`); got != "{c}" {
+			t.Fatalf("c_tags = %q, want {c}", got)
+		}
+	})
+
+	t.Run("enum type with a dot in its name", func(t *testing.T) {
+		ctx, s, policy := mergeSink(t)
+		// A quoted type name may contain a dot: the cast target must
+		// carry the whole name, not the part after the dot.
+		typ := pgx.Identifier{s.schema, "order.status"}.Sanitize()
+		if _, err := s.pool.Exec(ctx, `CREATE TYPE `+typ+` AS ENUM ('open', 'closed')`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_dot"}.Sanitize()+` (id integer PRIMARY KEY, s `+typ+`)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_dot", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "s", Logical: rowmodel.LogicalString, Native: typ},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_dot", model); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeApply(t, ctx, s, policy, "t_dot", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("open") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT s::text FROM `+pgx.Identifier{s.schema, "t_dot"}.Sanitize()+` WHERE id = 1`); got != "open" {
+			t.Fatalf("s = %q, want open", got)
+		}
+	})
+
 	t.Run("enum type named like the staging table", func(t *testing.T) {
 		ctx, s, policy := mergeSink(t)
 		// A destination type whose name matches the staging temp table
@@ -170,6 +265,84 @@ func TestMergePreexistingEnumAndDomainColumns(t *testing.T) {
 	})
 }
 
+// TestReplaceSnapshotEnumAndDomainColumns runs a full-snapshot replace
+// (COPY straight into the destination, no merge fold) against the same
+// pre-existing enum and domain tables: stale rows must be gone after
+// EnsureSchema, and the COPY load must land instead of failing on the
+// enum or domain destination types.
+func TestReplaceSnapshotEnumAndDomainColumns(t *testing.T) {
+	t.Run("enum column", func(t *testing.T) {
+		ctx, s, policy := replaceSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_enum"}.Sanitize()+` (id integer PRIMARY KEY, m `+pgx.Identifier{s.schema, "mood"}.Sanitize()+`)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `INSERT INTO `+pgx.Identifier{s.schema, "t_enum"}.Sanitize()+` VALUES (99, 'panic')`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_enum", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "m", Logical: rowmodel.LogicalString, Native: "mood"},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_enum", model); err != nil {
+			t.Fatal(err)
+		}
+		mergeCount(t, ctx, s, "t_enum", 0)
+		if err := mergeApply(t, ctx, s, policy, "t_enum", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("calm") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT m::text FROM `+pgx.Identifier{s.schema, "t_enum"}.Sanitize()+` WHERE id = 1`); got != "calm" {
+			t.Fatalf("m = %q, want calm", got)
+		}
+		mergeCount(t, ctx, s, "t_enum", 1)
+	})
+
+	t.Run("domain column", func(t *testing.T) {
+		ctx, s, policy := replaceSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_dom"}.Sanitize()+` (id integer PRIMARY KEY, c_pos `+pgx.Identifier{s.schema, "pos_int"}.Sanitize()+`)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `INSERT INTO `+pgx.Identifier{s.schema, "t_dom"}.Sanitize()+` VALUES (99, 7)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_dom", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "c_pos", Logical: rowmodel.LogicalString, Native: "pos_int"},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_dom", model); err != nil {
+			t.Fatal(err)
+		}
+		mergeCount(t, ctx, s, "t_dom", 0)
+		if err := mergeApply(t, ctx, s, policy, "t_dom", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("5") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT c_pos::text FROM `+pgx.Identifier{s.schema, "t_dom"}.Sanitize()+` WHERE id = 1`); got != "5" {
+			t.Fatalf("c_pos = %q, want 5", got)
+		}
+		mergeCount(t, ctx, s, "t_dom", 1)
+	})
+}
+
+// replaceSink is mergeSink for a full-snapshot replace run: the same
+// pre-existing types, but the run policy is IngestionFullReplace, so Apply
+// COPYs straight into the destination table. The default policy is installed
+// so modeFor resolves Replace for every resource under test.
+func replaceSink(t *testing.T) (context.Context, *Sink, filament.WritePolicy) {
+	t.Helper()
+	ctx, s, spec := driftSink(t, "", filament.IngestionFullReplace, false)
+	s.policies[""] = spec.WritePolicies["items"]
+	for _, ddl := range []string{
+		`CREATE TYPE ` + pgx.Identifier{s.schema, "mood"}.Sanitize() + ` AS ENUM ('calm', 'alert', 'panic')`,
+		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "pos_int"}.Sanitize() + ` AS integer CHECK (VALUE > 0)`,
+		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "short_text"}.Sanitize() + ` AS varchar(3)`,
+		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "tags"}.Sanitize() + ` AS text[]`,
+	} {
+		if _, err := s.pool.Exec(ctx, ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ctx, s, spec.WritePolicies["items"]
+}
+
 // mergeSink opens a legacy-mode merge sink on its own scratch schema and
 // creates the pre-existing types from the issue repro inside that schema,
 // so each subtest owns its definitions and the schema cleanup drops them.
@@ -182,6 +355,7 @@ func mergeSink(t *testing.T) (context.Context, *Sink, filament.WritePolicy) {
 		`CREATE TYPE ` + pgx.Identifier{s.schema, "mood"}.Sanitize() + ` AS ENUM ('calm', 'alert', 'panic')`,
 		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "pos_int"}.Sanitize() + ` AS integer CHECK (VALUE > 0)`,
 		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "short_text"}.Sanitize() + ` AS varchar(3)`,
+		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "tags"}.Sanitize() + ` AS text[]`,
 	} {
 		if _, err := s.pool.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
