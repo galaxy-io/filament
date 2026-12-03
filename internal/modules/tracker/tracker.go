@@ -269,15 +269,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		// resources. A failed resource's cursor is promoted only when its
 		// writes were durable on Apply; commit-gated progress was aborted.
 		skip := m.uncommittedFailures(env.Run, d.FailedResources)
-		// Completion proves every non-failed resource's batches landed,
-		// so their buffered shard deltas drain across any sequence lost
-		// to a tracker restart. Failed resources keep the stranded
-		// cursor: their missing batches must be re-read.
-		drainExcept := make(map[string]bool, len(d.FailedResources))
-		for _, name := range d.FailedResources {
-			drainExcept[name] = true
-		}
-		return m.terminalExcept(ctx, env, "completed", "", true, skip, true, drainExcept, func(r *filament.RunState) {
+		return m.terminalExcept(ctx, env, "completed", "", true, skip, true, drainExceptFor(d.FailedResources), func(r *filament.RunState) {
 			r.Status = filament.RunCompleted
 			// The terminal fact carries the engine's authoritative totals.
 			r.Records = d.Records
@@ -514,6 +506,19 @@ func (m *Module) discardResource(run filament.RunID, resource string) {
 	delete(m.since, key)
 	delete(m.bm, key)
 	delete(m.persisted, key)
+}
+
+// drainExceptFor names the resources whose buffered shard deltas must not
+// drain at run completion. Completion proves every non-failed resource's
+// batches landed, so their deltas drain across any sequence lost to a
+// tracker restart; a failed resource keeps the stranded cursor because
+// its missing batches must be re-read.
+func drainExceptFor(failed []string) map[string]bool {
+	except := make(map[string]bool, len(failed))
+	for _, name := range failed {
+		except[name] = true
+	}
+	return except
 }
 
 // uncommittedFailures returns the failed resources whose progress the run's
