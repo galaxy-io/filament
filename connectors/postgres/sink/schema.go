@@ -251,10 +251,13 @@ func mergeTempSQL(name string, idents, types []string) string {
 	return "CREATE TEMP TABLE IF NOT EXISTS " + name + " (" + strings.Join(cols, ", ") + "); TRUNCATE " + name
 }
 
-// mergeSQL folds the merge temp table into the destination in one statement.
-// The last row per key decides: a delete removes the key, anything else
-// inserts it or updates it by primary key. Each key has one last row, so the
-// delete and the upsert never touch the same key.
+// mergeSQL folds the merge temp table into the destination. The last row per
+// key decides: a delete removes the key, anything else inserts it or updates
+// it by primary key. The DELETE runs as its own statement before the upsert,
+// so the upsert sees its effect. Inside one statement, as a data-modifying
+// WITH, it would not: a batch that deletes one row and inserts another with
+// the same value of a unique non-key column would fail on the deleted row. The
+// two statements go in one string, one round trip in the caller's transaction.
 func mergeSQL(tbl *table) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}
@@ -271,12 +274,13 @@ func mergeSQL(tbl *table) string {
 	}
 	cols, keyList := strings.Join(tbl.idents, ", "), strings.Join(keys, ", ")
 	del := strconv.Itoa(int(rowmodel.OpDelete))
-	q := fmt.Sprintf("WITH last AS MATERIALIZED (SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC), "+
-		"gone AS (DELETE FROM %s AS t USING last AS s WHERE %s AND s._op = %s) "+
-		"INSERT INTO %s (%s) SELECT %s FROM last WHERE _op <> %s ON CONFLICT (%s) DO ",
-		keyList, cols, tbl.mergeTemp, keyList,
-		tbl.qualified, strings.Join(match, " AND "), del,
-		tbl.qualified, cols, cols, del, keyList)
+	last := func(selected string) string {
+		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, tbl.mergeTemp, keyList)
+	}
+	q := fmt.Sprintf("DELETE FROM %s AS t USING %s WHERE %s AND s._op = %s; "+
+		"INSERT INTO %s (%s) SELECT %s FROM %s WHERE s._op <> %s ON CONFLICT (%s) DO ",
+		tbl.qualified, last(keyList), strings.Join(match, " AND "), del,
+		tbl.qualified, cols, cols, last(cols), del, keyList)
 	if len(sets) == 0 {
 		return q + "NOTHING"
 	}

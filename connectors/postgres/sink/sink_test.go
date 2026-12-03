@@ -67,9 +67,11 @@ func TestStatements(t *testing.T) {
 		t.Fatalf("upsert\n got %s\nwant %s", got, want)
 	}
 	merge := mergeSQL(tbl)
-	wantMerge := `WITH last AS MATERIALIZED (SELECT DISTINCT ON ("tenant_id", "id") "tenant_id", "id", "name", _op FROM "_filament_users_merge" ORDER BY "tenant_id", "id", _ord DESC), ` +
-		`gone AS (DELETE FROM "public"."users" AS t USING last AS s WHERE t."tenant_id" = s."tenant_id" AND t."id" = s."id" AND s._op = 2) ` +
-		`INSERT INTO "public"."users" ("tenant_id", "id", "name") SELECT "tenant_id", "id", "name" FROM last WHERE _op <> 2 ON CONFLICT ("tenant_id", "id") DO UPDATE SET "name" = excluded."name"`
+	// The delete is its own statement ahead of the upsert, so the upsert sees it.
+	wantMerge := `DELETE FROM "public"."users" AS t USING (SELECT DISTINCT ON ("tenant_id", "id") "tenant_id", "id", _op FROM "_filament_users_merge" ORDER BY "tenant_id", "id", _ord DESC) AS s ` +
+		`WHERE t."tenant_id" = s."tenant_id" AND t."id" = s."id" AND s._op = 2; ` +
+		`INSERT INTO "public"."users" ("tenant_id", "id", "name") SELECT "tenant_id", "id", "name" FROM (SELECT DISTINCT ON ("tenant_id", "id") "tenant_id", "id", "name", _op FROM "_filament_users_merge" ORDER BY "tenant_id", "id", _ord DESC) AS s ` +
+		`WHERE s._op <> 2 ON CONFLICT ("tenant_id", "id") DO UPDATE SET "name" = excluded."name"`
 	if merge != wantMerge {
 		t.Fatalf("merge\n got %s\nwant %s", merge, wantMerge)
 	}

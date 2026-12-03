@@ -132,10 +132,14 @@ copy into a per-connection temporary table and merge into the destination with
 `ON CONFLICT`, inside one transaction.
 
 A CDC merge batch is copied whole to a temporary table with each row's position
-and operation, then folded by one statement inside **one transaction per
-batch**. The last change to each key decides. A delete removes the row and
-anything else upserts it, the same table that applying the changes in order
-leaves. A merge against a keyless resource is an error.
+and operation, then folded inside **one transaction per batch**. The last
+change to each key decides. A `DELETE` first removes the keys whose last change
+is a delete, then `INSERT … ON CONFLICT` upserts the rest, so a row inserted
+in the batch can take a unique value that a deleted row held. This leaves the
+same table that applying the changes in order leaves, with one exception. A key
+deleted and inserted again in one batch is updated in place, so a column only
+the destination has keeps its value instead of returning to its default. A
+merge against a keyless resource is an error.
 
 Before sending a COPY payload, the sink verifies a CRC embedded in its encoded
 form. It returns that checksum as `EncodedCRC` alongside the Arrow batch

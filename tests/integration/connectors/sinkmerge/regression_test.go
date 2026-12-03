@@ -10,6 +10,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	mysqlsink "github.com/galaxy-io/filament/connectors/mysql/sink"
+	pgsink "github.com/galaxy-io/filament/connectors/postgres/sink"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
 	"github.com/galaxy-io/filament/tests/testcontainers"
@@ -101,5 +102,38 @@ func TestMySQLMergeKeepsTheKeyCollation(t *testing.T) {
 	}
 	if got, want := keys(t, my.DB, "SELECT k FROM landing.cased ORDER BY k"), []string{"A", "a", "b"}; !slices.Equal(got, want) {
 		t.Fatalf("keys %v, want %v", got, want)
+	}
+}
+
+// A batch that deletes a row and inserts another with the deleted row's value
+// of a unique non-key column applies, as it would in order.
+func TestPostgresMergeDeletesBeforeItInserts(t *testing.T) {
+	pg := testcontainers.Postgres(t)
+	ctx := context.Background()
+	for _, ddl := range []string{
+		"CREATE SCHEMA landing",
+		"CREATE TABLE landing.people (id bigint PRIMARY KEY, email text UNIQUE)",
+		"INSERT INTO landing.people VALUES (1, 'a')",
+	} {
+		if _, err := pg.Pool().Exec(ctx, ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := rowmodel.Schema{Resource: "people", PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "email", Logical: rowmodel.LogicalString, Nullable: true},
+	}}
+	err := mergeBatches(t, pgsink.New(), map[string]any{"dsn": pg.DSN(), "schema": "landing"}, schema,
+		[][][]any{{{int64(1), nil}, {int64(2), "a"}}},
+		[][]rowmodel.Operation{{rowmodel.OpDelete, rowmodel.OpInsert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	var email string
+	if err := pg.Pool().QueryRow(ctx, "SELECT id, email FROM landing.people").Scan(&id, &email); err != nil {
+		t.Fatal(err)
+	}
+	if id != 2 || email != "a" {
+		t.Fatalf("row (%d, %s), want (2, a)", id, email)
 	}
 }
