@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/galaxy-io/filament/rowmodel"
@@ -323,13 +325,46 @@ func coercible(v any, to valueType) bool {
 			return x >= -1<<15 && x < 1<<15
 		case rowmodel.LogicalInt32:
 			return x >= -1<<31 && x < 1<<31
-		case rowmodel.LogicalInt64, rowmodel.LogicalFloat32, rowmodel.LogicalFloat64:
+		case rowmodel.LogicalInt64:
 			return true
+		case rowmodel.LogicalFloat32:
+			return intFitsFloat(x, 24)
+		case rowmodel.LogicalFloat64:
+			return intFitsFloat(x, 53)
 		}
 	case float64:
-		return to.logical == rowmodel.LogicalFloat32 || to.logical == rowmodel.LogicalFloat64
+		switch to.logical {
+		case rowmodel.LogicalFloat64:
+			return true
+		case rowmodel.LogicalFloat32:
+			// NaN and the infinities exist in float32 too, so they
+			// stand in without losing anything. A finite literal
+			// must survive the round trip exactly: one that rounds
+			// to a neighbour, or overflows to an infinity, is left
+			// for check to reject.
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return true
+			}
+			return float64(float32(x)) == x
+		}
 	}
 	return false
+}
+
+// intFitsFloat reports whether x is exactly representable in a float with
+// prec significant bits (24 for float32, 53 for float64). Trailing zero
+// bits carry no information, so what matters is the width of what remains
+// once they are stripped: 2^53 and 2^53+2 fit in float64, 2^53+1 does not.
+func intFitsFloat(x int64, prec int) bool {
+	ux := uint64(x) //nolint:gosec // a negative x is replaced below, so the wrap is not used
+	if x < 0 {
+		ux = uint64(-(x + 1)) + 1 //nolint:gosec // -(x+1) is non-negative when x < 0
+	}
+	if ux == 0 {
+		return true
+	}
+	ux >>= bits.TrailingZeros64(ux)
+	return bits.Len64(ux) <= prec
 }
 
 // literalType returns the logical type of a literal Expr admits.
