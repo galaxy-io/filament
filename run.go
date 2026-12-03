@@ -166,9 +166,13 @@ type RunSubmission struct {
 
 // ResourceCursorConfig selects one resource's durable incremental field and
 // optional overlap window for late transactions.
+//
+// Start replaces the first run's backfill with a read of the rows whose
+// cursor is greater than it. Only a CursorStartSource accepts it.
 type ResourceCursorConfig struct {
 	Field           string
 	LookbackSeconds int64
+	Start           string
 }
 
 // ResourceCheckpointKey returns the stable cross-run key for resource. False
