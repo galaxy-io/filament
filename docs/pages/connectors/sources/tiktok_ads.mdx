@@ -1,0 +1,144 @@
+---
+title: "TikTok Ads source connector"
+sidebarTitle: "TikTok Ads"
+description: "Read TikTok ad accounts, campaigns, ad groups, ads, assets, and performance reports with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-tiktok_ads-dark.svg"
+---
+
+Connector ID `tiktok_ads`
+
+The TikTok Ads source reads every ad account that authorized your developer app,
+along with its campaign structure, creative assets, audiences, pixels, and
+synchronous reports. It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
+and targets TikTok API for Business version `v1.3`. The connector is in preview.
+It has been checked against TikTok's API docs and tested with mock responses,
+but has not been tested against a live ad account.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `access_token` | Connection | | Required. Secret. Long-term access token for the authorized ad accounts. |
+| `app_id` | Connection | | Required. App ID of the developer app that issued the token. |
+| `app_secret` | Connection | | Required. Secret. Secret of the same developer app. |
+| `start_date` | Pipeline | | Inclusive first day for daily and audience reports, as `YYYY-MM-DD`. |
+| `end_date` | Pipeline | | Inclusive last day for daily and audience reports, as `YYYY-MM-DD`. |
+
+Create a developer app in the
+[TikTok API for Business portal](https://business-api.tiktok.com/portal) and
+have each advertiser authorize it. Exchange the authorization code for a
+long-term token with
+[`/oauth2/access_token/`](https://business-api.tiktok.com/portal/docs?id=1739965703387137).
+The token does not expire until it is revoked. The app ID and secret are shown
+under **My Apps → App Detail → Basic Information**. Grant the app the permission
+scopes that cover the resources you select. TikTok returns code `40001` for a
+missing permission.
+
+Connection testing lists the authorized ad accounts with the token, app ID, and
+secret. Every read starts from that list.
+
+Daily and audience reports require both dates. TikTok reads them in each ad
+account's time zone and rejects a span longer than 30 days. Lifetime reports and
+the other resources ignore the dates.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `advertisers` | `GET /open_api/v1.3/advertiser/info/` | Authorized ad accounts |
+| `campaigns` | `GET /open_api/v1.3/campaign/get/` | Authorized ad accounts |
+| `ad_groups` | `GET /open_api/v1.3/adgroup/get/` | Authorized ad accounts |
+| `ads` | `GET /open_api/v1.3/ad/get/` | Authorized ad accounts |
+| `custom_audiences` | `GET /open_api/v1.3/dmp/custom_audience/list/` | Authorized ad accounts |
+| `pixels` | `GET /open_api/v1.3/pixel/list/` | Authorized ad accounts |
+| `images` | `GET /open_api/v1.3/file/image/ad/search/` | Authorized ad accounts |
+| `videos` | `GET /open_api/v1.3/file/video/ad/search/` | Authorized ad accounts |
+| `advertiser_report_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `campaign_report_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_group_report_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_report_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `advertiser_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `campaign_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_group_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `campaign_audience_age_gender_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `campaign_audience_country_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `campaign_audience_platform_daily` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+
+The authorized ad accounts come from `GET /open_api/v1.3/oauth2/advertiser/get/`.
+That list is read on every run and never written. Every other resource makes
+its requests once per ad account.
+
+`advertisers`, `campaigns`, `ad_groups`, `ads`, and the four lifetime reports
+are selected by default. The other resources are optional. Daily and audience
+reports stay off by default because they need a date window.
+
+Campaigns, ad groups, and ads include deleted objects. Each row keeps its
+advertiser ID, and IDs are globally unique, so the object ID alone is the key.
+Audiences, pixels, images, and videos are keyed by advertiser ID and object ID,
+since audiences and pixels can be shared with several ad accounts. Image,
+video, cover, and license URLs expire within hours and change on every read.
+
+Basic reports group by one ID and, for daily reports, by `stat_time_day`. Their
+keys are the ID alone for lifetime reports and the ID with `stat_time_day` for
+daily reports. Ad-level reports group by `ad_id`, which TikTok reports at
+creative level for Upgraded Smart+ ads. Each level adds the names and settings
+TikTok returns as attribute metrics, such as `campaign_name` and `currency`. All
+levels read the same 58 metrics, which cover cost, delivery, reach,
+conversions, results, video views, engagement, app installs, and website
+events. Audience reports read campaign data by day and by age and gender,
+country, or operating system, with 28 metrics.
+
+Metric values are strings exactly as TikTok returns them. TikTok returns `-`
+when a metric does not apply, such as a result at campaign level, so values are
+not cast to numbers. `stat_time_day` is the start of the day in the ad account's
+time zone.
+
+## Modes
+
+All resources support full reads. Use **full upsert** to refresh existing rows,
+or **full replace** to also remove rows that TikTok no longer returns.
+
+Incremental reads are not supported. Campaign and ad group listings have no
+modified-time filter. The ad listing has one, but it shares one watermark across
+every ad account and TikTok suggests keeping it within six months. Reports have
+no change cursor. TikTok restates recent days as real-time data is replaced by
+processed data, so move the date window over recent days and upsert.
+
+## Behavior
+
+- **Auth** sends the token in the `Access-Token` header. Listing the authorized
+  ad accounts also sends the app ID and secret as query parameters, as TikTok
+  requires.
+- **Errors** arrive as HTTP 200 responses with a nonzero `code`. Codes `0` and
+  `20001` (partial success) are read as success. Any other code fails the read
+  with TikTok's message, including server and maintenance codes, which are not
+  retried.
+- **Pagination** requests pages from 1 up to `page_info.total_page`. Listings
+  and reports use 1,000 rows per page. Audiences, images, and videos use 100,
+  and pixels use 20.
+- **Rate limiting** is five requests per second across the connection. Codes
+  `40100` and `40016` mark an app-level limit and back off from 30 seconds.
+  Code `40133` marks an advertiser-level limit and backs off from 5 seconds.
+  TikTok asks callers that hit a per-minute limit to wait five minutes and a
+  daily limit to wait until midnight UTC. Filament does not track those quotas.
+- **Report windows** cover at most 30 days with a day breakdown and are not
+  split into smaller requests. Backfill longer periods one window at a time.
+- **Deleted objects** are included in reports through a status filter of
+  `STATUS_ALL` on the campaign, ad group, or ad level. Rows under a deleted
+  parent may still be left out by TikTok's default filters at lower levels.
+- **Truncation** applies to synchronous reports, which return at most 20,000
+  ads per request. Ad-level reports for larger accounts are incomplete. TikTok
+  signals this in the `X-Tt-Ads-Throttle` header, which Filament does not read.
+- **Latency** varies by metric. Reach and frequency settle after about 16
+  hours. Audience breakdowns lag by 10 to 16 hours depending on the dimension.
+- **Scope** follows TikTok's defaults. Promote campaigns made in the TikTok app
+  and TopView ads are excluded from entity listings. Branded Mission data
+  appears only in advertiser-level reports.
+
+This version covers ad management objects, assets, and synchronous basic and
+audience reports. Hourly and asynchronous reports, playable, DSA, Business
+Center, and GMV Max reports, Business Center assets, identities, saved
+audiences, lead forms, catalogs, and the v2.0 reporting API are outside its
+scope.
