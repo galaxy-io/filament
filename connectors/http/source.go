@@ -643,6 +643,7 @@ func (s *Source) PlanResume(_ context.Context, resources []string, prev map[stri
 			if len(ks.Shards[0].Key) > len(cols) {
 				ks.Shards[0].Key = ks.Shards[0].Key[:len(cols)]
 			}
+			ks.ResetShardSeq() // batch sequences restart each run
 			plan[resource] = ks.ToCheckpoint(resource)
 			continue
 		}
@@ -1248,6 +1249,7 @@ func (s *Source) PlanIncremental(_ context.Context, resources []string, prev map
 		if old, ok := checkpoint.ParseKeyset(prev[resource]); ok && len(old.Shards) > 0 {
 			if old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) && len(old.Shards) == 1 {
 				old.Types = types
+				old.ResetShardSeq() // batch sequences restart each run
 				plan[resource] = old.ToCheckpoint(resource)
 				continue
 			}
@@ -1443,6 +1445,7 @@ func (s *Source) planResponseCursor(resource string, res manifest.Resource, prev
 	cp := checkpoint.KeysetCheckpoint{Mode: checkpoint.ModeIncremental, Cols: cols, Types: []string{"string"}, Meta: map[string]string{"response_cursor": identity}, Shards: []checkpoint.KeysetShard{{Key: watermarkKey(spec.Initial)}}}
 	if old, ok := checkpoint.ParseKeyset(previous); ok && old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) && len(old.Shards) == 1 && old.Meta["response_cursor"] == identity {
 		cp.Shards = old.Shards
+		cp.ResetShardSeq() // batch sequences restart each run
 	}
 	return cp.ToCheckpoint(resource), nil
 }

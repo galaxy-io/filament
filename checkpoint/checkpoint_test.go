@@ -20,8 +20,8 @@ func TestMergeStream(t *testing.T) {
 		{"late row", mark, row, mark},
 		{"tie keeps delta", row, NewStreamDelta("orders", "opaque", 3), NewStreamDelta("orders", "opaque", 3)},
 		{"nil delta", row, nil, row},
-		{"invalid delta", row, NewShardDelta("orders", 0, nil), row},
-		{"non-stream base", NewShardDelta("orders", 0, nil), row, row},
+		{"invalid delta", row, NewShardDelta("orders", 0, nil, 0), row},
+		{"non-stream base", NewShardDelta("orders", 0, nil, 0), row, row},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := MergeStream(tt.base, tt.delta); !reflect.DeepEqual(got, tt.want) {
@@ -77,7 +77,7 @@ func TestDecodeDeltaKinds(t *testing.T) {
 		cp   filament.Checkpoint
 		kind DeltaKind
 	}{
-		{name: "shard", cp: NewShardDelta("users", 2, []string{"42"}), kind: DeltaShard},
+		{name: "shard", cp: NewShardDelta("users", 2, []string{"42"}, 7), kind: DeltaShard},
 		{name: "stream", cp: NewStreamDelta("users", "0/16B6C50", 8), kind: DeltaStream},
 		{name: "coarse", cp: NewCoarseDone("users", 2, 10), kind: DeltaCoarse},
 	}
@@ -102,7 +102,7 @@ func TestMergeShardDelta(t *testing.T) {
 		},
 	}.ToCheckpoint("orders")
 
-	merged := MergeShardDelta(base, NewShardDelta("orders", 1, []string{"742"}))
+	merged := MergeShardDelta(base, NewShardDelta("orders", 1, []string{"742"}, 0))
 	ks, ok := ParseKeyset(merged)
 	if !ok {
 		t.Fatal("merged not keyset")
@@ -118,14 +118,57 @@ func TestMergeShardDelta(t *testing.T) {
 	}
 
 	// Out-of-range part is a no-op.
-	same := MergeShardDelta(merged, NewShardDelta("orders", 9, []string{"x"}))
+	same := MergeShardDelta(merged, NewShardDelta("orders", 9, []string{"x"}, 0))
 	if !reflect.DeepEqual(same.Raw(), merged.Raw()) {
 		t.Fatal("out-of-range delta mutated the checkpoint")
 	}
 
 	// A delta onto a base with no layout is dropped (no shards invented).
-	if got := MergeShardDelta(nil, NewShardDelta("orders", 0, []string{"1"})); got != nil {
+	if got := MergeShardDelta(nil, NewShardDelta("orders", 0, []string{"1"}, 0)); got != nil {
 		t.Fatalf("merge onto nil base = %v, want nil", got)
+	}
+}
+
+// TestMergeShardDeltaOutOfOrder folds shard deltas the way parallel writers
+// deliver them: completion order, not read order. The shard key must only
+// advance over the contiguous sequence, so it never passes a batch that has
+// not landed and never moves backwards.
+func TestMergeShardDeltaOutOfOrder(t *testing.T) {
+	base := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []KeysetShard{{}},
+	}.ToCheckpoint("orders")
+
+	keyOf := func(cp filament.Checkpoint) []string {
+		t.Helper()
+		ks, ok := ParseKeyset(cp)
+		if !ok {
+			t.Fatal("checkpoint not keyset")
+		}
+		return ks.Shards[0].Key
+	}
+
+	// The batch ending at 200 (seq 1) folds before the batch ending at 100
+	// (seq 0). The key must not jump to 200 while seq 0 is missing.
+	merged := MergeShardDelta(base, NewShardDelta("orders", 0, []string{"200"}, 1))
+	if got := keyOf(merged); got != nil {
+		t.Fatalf("key after out-of-order fold = %v, want nil (seq 0 has not landed)", got)
+	}
+
+	// Seq 0 lands: the key advances to 100. The caller replays the buffered
+	// seq 1 delta, which now applies.
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"100"}, 0))
+	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"100"}) {
+		t.Fatalf("key after seq 0 = %v, want [100]", got)
+	}
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"200"}, 1))
+	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"200"}) {
+		t.Fatalf("key after replayed seq 1 = %v, want [200]", got)
+	}
+
+	// A redelivered seq 0 delta changes nothing.
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"100"}, 0))
+	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"200"}) {
+		t.Fatalf("key after redelivered seq 0 = %v, want [200]", got)
 	}
 }
 
@@ -134,7 +177,7 @@ func TestMergeIncrementalDelta(t *testing.T) {
 		Mode: ModeIncremental, Cols: []string{"updated_at", "id"},
 		Types: []string{"timestamptz", "bigint"}, Shards: []KeysetShard{{}},
 	}.ToCheckpoint("users")
-	merged := MergeShardDelta(base, NewShardDelta("users", 0, []string{"2026-08-04T12:00:00Z", "42"}))
+	merged := MergeShardDelta(base, NewShardDelta("users", 0, []string{"2026-08-04T12:00:00Z", "42"}, 0))
 	got, ok := ParseKeyset(merged)
 	if !ok || got.Mode != ModeIncremental {
 		t.Fatalf("incremental checkpoint = %#v", merged)

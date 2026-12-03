@@ -68,6 +68,9 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 			if intact, err := s.ctidGuardIntact(ctx, table, prevKs); err != nil {
 				return nil, err
 			} else if intact {
+				// Batch sequences restart each run; the reused layout starts
+				// expecting sequence zero again.
+				prevKs.ResetShardSeq()
 				plan[table] = prevKs.ToCheckpoint(table)
 				continue
 			}

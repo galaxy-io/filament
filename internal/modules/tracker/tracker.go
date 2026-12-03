@@ -31,8 +31,9 @@ type Module struct {
 	mu    sync.Mutex
 	cp    map[ckKey]filament.Checkpoint
 	since map[ckKey]int
-	every map[filament.RunID]int // cached per-run CheckpointEvery cadence
-	bm    map[ckKey]*bmAccount   // bitmap per-shard ack/want counters
+	every map[filament.RunID]int  // cached per-run CheckpointEvery cadence
+	bm    map[ckKey]*bmAccount    // bitmap per-shard ack/want counters
+	shard map[ckKey]*shardAccount // keyset per-shard out-of-order delta buffer
 	// boundary records whether the sink acknowledgement is durable enough to
 	// persist each resource's accumulated cursor.
 	boundary map[ckKey]filament.CheckpointPolicy
@@ -54,6 +55,19 @@ func newBmAccount() *bmAccount {
 	return &bmAccount{acked: map[int]int{}, want: map[int]int{}, wantSet: map[int]bool{}}
 }
 
+// shardAccount buffers keyset shard deltas that folded ahead of their
+// predecessors. Parallel writers publish batch facts in completion order,
+// so a shard's deltas can arrive out of read order; the shard cursor only
+// advances over the contiguous sequence, and buffered deltas replay as
+// their predecessors land.
+type shardAccount struct {
+	pending map[int]map[uint64][]string // part -> batch seq -> shard key
+}
+
+func newShardAccount() *shardAccount {
+	return &shardAccount{pending: map[int]map[uint64][]string{}}
+}
+
 type ckKey struct {
 	run      filament.RunID
 	resource string
@@ -70,7 +84,7 @@ const (
 func New() *Module {
 	return &Module{
 		cp: map[ckKey]filament.Checkpoint{}, since: map[ckKey]int{}, every: map[filament.RunID]int{},
-		bm: map[ckKey]*bmAccount{}, boundary: map[ckKey]filament.CheckpointPolicy{},
+		bm: map[ckKey]*bmAccount{}, shard: map[ckKey]*shardAccount{}, boundary: map[ckKey]filament.CheckpointPolicy{},
 	}
 }
 
@@ -468,6 +482,11 @@ func (m *Module) evictRun(run filament.RunID) {
 			delete(m.bm, key)
 		}
 	}
+	for key := range m.shard {
+		if key.run == run {
+			delete(m.shard, key)
+		}
+	}
 	for key := range m.boundary {
 		if key.run == run {
 			delete(m.boundary, key)
@@ -496,6 +515,7 @@ func (m *Module) discardResource(run filament.RunID, resource string) {
 	delete(m.cp, key)
 	delete(m.since, key)
 	delete(m.bm, key)
+	delete(m.shard, key)
 }
 
 // uncommittedFailures returns the failed resources whose progress the run's
@@ -546,9 +566,20 @@ func (m *Module) foldCursor(ctx context.Context, env events.Envelope, cp *filame
 		return m.foldBitmap(ctx, env, delta.Part, delta.Ack, delta.Want, delta.HasWant)
 	case checkpoint.DeltaStream:
 		return m.foldStream(ctx, env, cp)
+	case checkpoint.DeltaShard:
+		return m.foldShard(ctx, env, delta)
 	case checkpoint.DeltaUnknown:
 		return nil, false
 	}
+	return nil, false
+}
+
+// foldShard folds a keyset shard delta in per-part sequence order. A delta
+// ahead of its predecessors waits in the shard account; when the missing
+// batch lands, the buffered deltas replay in order. The shard cursor
+// therefore never passes a batch that has not been written, and never moves
+// backwards when writers finish out of order.
+func (m *Module) foldShard(ctx context.Context, env events.Envelope, delta checkpoint.Delta) (filament.Checkpoint, bool) {
 	key := ckKey{env.Run, env.Resource}
 
 	m.mu.Lock()
@@ -557,11 +588,43 @@ func (m *Module) foldCursor(ctx context.Context, env events.Envelope, cp *filame
 		base = m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover layout after a restart
 		m.cp[key] = base
 	}
-	merged := checkpoint.MergeShardDelta(base, cp)
-	if merged == nil {
+	ks, ok := checkpoint.ParseKeyset(base)
+	if !ok || delta.Part < 0 || delta.Part >= len(ks.Shards) {
 		m.mu.Unlock()
-		return nil, false
+		return nil, false // layout not seeded yet, or delta for an unknown shard
 	}
+	acct, ok := m.shard[key]
+	if !ok {
+		acct = newShardAccount()
+		m.shard[key] = acct
+	}
+	shard := &ks.Shards[delta.Part]
+	if delta.Seq < shard.Seq {
+		m.mu.Unlock()
+		return nil, false // already folded
+	}
+	if delta.Seq > shard.Seq {
+		pending := acct.pending[delta.Part]
+		if pending == nil {
+			pending = map[uint64][]string{}
+			acct.pending[delta.Part] = pending
+		}
+		pending[delta.Seq] = delta.Key
+		m.mu.Unlock()
+		return nil, false // predecessors have not landed yet
+	}
+	shard.Key = delta.Key
+	shard.Seq++
+	for {
+		nextKey, buffered := acct.pending[delta.Part][shard.Seq]
+		if !buffered {
+			break
+		}
+		delete(acct.pending[delta.Part], shard.Seq)
+		shard.Key = nextKey
+		shard.Seq++
+	}
+	merged := ks.ToCheckpoint(base.Resource())
 	m.cp[key] = merged
 	m.since[key]++
 	persist := checkpoint.RequiresReplay(merged) || m.since[key] >= m.cadence(ctx, env.Tenant, env.Run)
