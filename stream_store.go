@@ -90,17 +90,24 @@ type Attempt struct {
 	EndedAt              *time.Time
 }
 
-// AttemptTermination describes how a worker ended.
-// Successful session closure, not inferred workload disappearance, is necessary
-// to record clean termination. Detailed takeover proofs land with their owner.
+// AttemptTermination describes how a worker ended. Clean is the worker's own
+// record of a closed session. Unproven is its record that closure failed.
+// Reaped is the supervisor's record that the worker is gone: its lease lapsed
+// and whatever ran it confirmed it stopped. An expired lease alone proves
+// nothing.
 type AttemptTermination string
 
-// Termination outcomes distinguish proven closure from inferred or unproven shutdown.
+// Termination outcomes distinguish proven closure from unproven shutdown.
 const (
 	AttemptClean    AttemptTermination = "clean"
 	AttemptReaped   AttemptTermination = "reaped"
 	AttemptUnproven AttemptTermination = "unproven"
 )
+
+// AllowsTakeover reports whether a successor may start after this attempt.
+func (t AttemptTermination) AllowsTakeover() bool {
+	return t == AttemptClean || t == AttemptReaped
+}
 
 // AttemptReasonUpgrade is the clean end reason of an attempt that yielded to a
 // successor on a newer release. The supervisor restarts it without backoff.
@@ -110,6 +117,10 @@ const AttemptReasonUpgrade = "yielded for upgrade"
 // asked to stop, as when its pod is evicted. The supervisor restarts it without
 // backoff.
 const AttemptReasonShutdown = "worker shut down"
+
+// AttemptReasonWorkerLost is the reason of a reaped attempt whose worker never
+// reported how it ended.
+const AttemptReasonWorkerLost = "worker lost"
 
 // EndAttemptRequest conditionally records termination under the owning lease.
 type EndAttemptRequest struct {
@@ -172,6 +183,11 @@ type ContinuousRunStore interface {
 	// YieldAttempt marks the live attempt holding the lease. An attempt that
 	// already ended is left as it is.
 	YieldAttempt(context.Context, LeaseToken) error
+	// ReapAttempt records that the worker of a claimed attempt is gone, which
+	// lets a successor start. The caller holds the proof. The attempt must not
+	// have ended clean and its lease must have expired, or the call returns
+	// ErrTakeoverBlocked.
+	ReapAttempt(context.Context, LeaseToken) error
 	PendingStreamRuns(context.Context, string, int) ([]RunState, error)
 	StreamProgress(context.Context, TenantID, RunID) (int64, int64, time.Time, error)
 }

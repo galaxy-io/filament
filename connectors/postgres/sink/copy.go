@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
+
+	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // copier renders rows of one Arrow schema as a COPY payload for a subset of the
@@ -59,13 +61,14 @@ func (c *copier) sql(qualified string, idents []string) string {
 
 // encode renders rows [lo, hi) of rows as one complete COPY payload; ordered adds
 // a trailing _ord column holding each row's position in the range, for folds that
-// must keep batch order.
-func (c *copier) encode(rows arrow.RecordBatch, lo, hi int, ordered bool) ([]byte, uint32) {
-	dst := make([]byte, 0, len(copyHeader)+(hi-lo)*8*(len(c.cols)+1))
+// must keep batch order. ops, when set, adds an _op column after it holding each
+// row's operation, for the merge fold.
+func (c *copier) encode(rows arrow.RecordBatch, lo, hi int, ordered bool, ops func(int) rowmodel.Operation) ([]byte, uint32) {
+	dst := make([]byte, 0, len(copyHeader)+(hi-lo)*8*(len(c.cols)+2))
 	if c.binary {
-		dst = c.encodeBinary(dst, rows, lo, hi, ordered)
+		dst = c.encodeBinary(dst, rows, lo, hi, ordered, ops)
 	} else {
-		dst = c.encodeText(dst, rows, lo, hi, ordered)
+		dst = c.encodeText(dst, rows, lo, hi, ordered, ops)
 	}
 	return dst, crc32.Checksum(dst, copyCRCTable)
 }
@@ -83,11 +86,14 @@ func verifyCopyChecksum(payload []byte, expected uint32) error {
 // copyHeader opens a binary COPY stream: signature, flags, extension length.
 var copyHeader = []byte("PGCOPY\n\377\r\n\000\x00\x00\x00\x00\x00\x00\x00\x00")
 
-func (c *copier) encodeBinary(dst []byte, rows arrow.RecordBatch, lo, hi int, ord bool) []byte {
+func (c *copier) encodeBinary(dst []byte, rows arrow.RecordBatch, lo, hi int, ord bool, ops func(int) rowmodel.Operation) []byte {
 	dst = append(dst, copyHeader...)
 	cols := rows.Columns()
 	ncols := len(c.cols)
 	if ord {
+		ncols++
+	}
+	if ops != nil {
 		ncols++
 	}
 	for i := lo; i < hi; i++ {
@@ -107,11 +113,15 @@ func (c *copier) encodeBinary(dst []byte, rows arrow.RecordBatch, lo, hi int, or
 			dst = binary.BigEndian.AppendUint32(dst, 4)
 			dst = binary.BigEndian.AppendUint32(dst, uint32(i-lo)) //nolint:gosec // row position
 		}
+		if ops != nil {
+			dst = binary.BigEndian.AppendUint32(dst, 2)
+			dst = binary.BigEndian.AppendUint16(dst, uint16(ops(i))) //nolint:gosec // operation code
+		}
 	}
 	return append(dst, 0xff, 0xff) // trailer: -1 column count
 }
 
-func (c *copier) encodeText(dst []byte, rows arrow.RecordBatch, lo, hi int, ord bool) []byte {
+func (c *copier) encodeText(dst []byte, rows arrow.RecordBatch, lo, hi int, ord bool, ops func(int) rowmodel.Operation) []byte {
 	cols := rows.Columns()
 	for i := lo; i < hi; i++ {
 		for n, cc := range c.cols {
@@ -128,6 +138,10 @@ func (c *copier) encodeText(dst []byte, rows arrow.RecordBatch, lo, hi int, ord 
 		if ord {
 			dst = append(dst, '\t')
 			dst = strconv.AppendInt(dst, int64(i-lo), 10)
+		}
+		if ops != nil {
+			dst = append(dst, '\t')
+			dst = strconv.AppendInt(dst, int64(ops(i)), 10)
 		}
 		dst = append(dst, '\n')
 	}

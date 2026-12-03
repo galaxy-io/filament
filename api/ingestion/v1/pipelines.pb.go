@@ -474,8 +474,11 @@ type ResourceCursorConfig struct {
 	Resource        string                 `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
 	Field           string                 `protobuf:"bytes,2,opt,name=field,proto3" json:"field,omitempty"`
 	LookbackSeconds int64                  `protobuf:"varint,3,opt,name=lookback_seconds,json=lookbackSeconds,proto3" json:"lookback_seconds,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// start is a cursor value in the source's text form. When set, the first run
+	// reads only rows whose cursor is greater than it instead of backfilling.
+	Start         string `protobuf:"bytes,4,opt,name=start,proto3" json:"start,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ResourceCursorConfig) Reset() {
@@ -527,6 +530,13 @@ func (x *ResourceCursorConfig) GetLookbackSeconds() int64 {
 		return x.LookbackSeconds
 	}
 	return 0
+}
+
+func (x *ResourceCursorConfig) GetStart() string {
+	if x != nil {
+		return x.Start
+	}
+	return ""
 }
 
 type PipelineGraph struct {
@@ -2151,11 +2161,12 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12\x1e\n" +
 	"\n" +
 	"partitions\x18\x02 \x03(\tR\n" +
-	"partitions\"s\n" +
+	"partitions\"\x89\x01\n" +
 	"\x14ResourceCursorConfig\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12\x14\n" +
 	"\x05field\x18\x02 \x01(\tR\x05field\x12)\n" +
-	"\x10lookback_seconds\x18\x03 \x01(\x03R\x0flookbackSeconds\"s\n" +
+	"\x10lookback_seconds\x18\x03 \x01(\x03R\x0flookbackSeconds\x12\x14\n" +
+	"\x05start\x18\x04 \x01(\tR\x05start\"s\n" +
 	"\rPipelineGraph\x120\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x1a.ingestion.v1.PipelineNodeR\x05nodes\x120\n" +
 	"\x05edges\x18\x02 \x03(\v2\x1a.ingestion.v1.PipelineEdgeR\x05edges\"\xb3\x02\n" +
