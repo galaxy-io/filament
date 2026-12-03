@@ -40,7 +40,7 @@ func TestLinkHeaderNextSpellings(t *testing.T) {
 		{"uri rel path case differs", []string{`<https://api.example.com/items?page=2>; rel="https://example.com/rel/Next"`}, "https://example.com/rel/next", "https://api.example.com/items?page=2"},
 		{"urn rel case differs", []string{`<https://api.example.com/items?page=2>; rel="URN:EXAMPLE:NEXT"`}, "urn:example:next", "https://api.example.com/items?page=2"},
 		{"uri rel different path", []string{`<https://api.example.com/items?page=2>; rel="https://example.com/rel/last"`}, "https://example.com/rel/next", ""},
-		{"urn rel case differs", []string{`<https://api.example.com/items?page=2>; rel="urn:example:Next"`}, "urn:example:next", ""},
+		{"urn rel different name", []string{`<https://api.example.com/items?page=2>; rel="urn:example:last"`}, "urn:example:next", ""},
 		{"no rel", []string{`<https://api.example.com/items?page=2>; type="application/json"`}, "", ""},
 		{"empty header", []string{``}, "", ""},
 		{"malformed no brackets", []string{`https://api.example.com/items?page=2; rel="next"`}, "", ""},
