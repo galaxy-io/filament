@@ -96,7 +96,9 @@ func TestPlanRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.inst.name != old.name || plan.stop != next.start || !plan.rotating {
+	// The newer instance serves its own start, so the older read ends just
+	// before it.
+	if plan.inst.name != old.name || plan.stop != next.start.prev() || !plan.rotating {
 		t.Fatalf("rotation plan = %+v", plan)
 	}
 	plan, err = planRead(tbl, []captureInstance{old, next}, mustLSN(t, "00000020000000000001"))

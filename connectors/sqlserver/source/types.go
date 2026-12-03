@@ -329,9 +329,9 @@ func floatDecoder(l rowmodel.LogicalType) decodeFunc {
 			}
 			// A float read into a real field when the column was widened
 			// after the catalog read: a value real cannot hold would become
-			// infinity.
+			// infinity, or zero when it is too small.
 			n := float32(f)
-			if !math.IsInf(f, 0) && math.IsInf(float64(n), 0) {
+			if !math.IsInf(f, 0) && math.IsInf(float64(n), 0) || f != 0 && n == 0 {
 				return fmt.Errorf("value %g does not fit %s; the column was widened since the catalog was read", f, l)
 			}
 			w.Float32(n)

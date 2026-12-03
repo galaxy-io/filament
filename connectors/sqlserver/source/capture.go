@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // captureInstance is one change table of a source table.
@@ -56,8 +57,11 @@ func (s *Source) requireCDC(ctx context.Context) error {
 // when the table has none and the source manages capture.
 func (s *Source) captureInstances(ctx context.Context, t *table) ([]captureInstance, error) {
 	instances, err := s.readCaptureInstances(ctx, t)
-	if err != nil || len(instances) > 0 {
-		return instances, err
+	if err != nil {
+		return nil, err
+	}
+	if len(instances) > 0 {
+		return s.awaitLowEndpoints(ctx, t, instances)
 	}
 	if !s.manageCapture {
 		return nil, fmt.Errorf("sqlserver cdc: table %s has no capture instance; run EXEC sys.sp_cdc_enable_table or set manage_capture", t.qualified)
@@ -74,7 +78,46 @@ func (s *Source) captureInstances(ctx context.Context, t *table) ([]captureInsta
 	if err == nil && len(instances) == 0 {
 		err = fmt.Errorf("sqlserver cdc: capture on %s was enabled but no capture instance is listed", t.qualified)
 	}
-	return instances, err
+	if err != nil {
+		return nil, err
+	}
+	return s.awaitLowEndpoints(ctx, t, instances)
+}
+
+// awaitLowEndpoints waits until every instance has a low endpoint. A new
+// instance reports a NULL start_lsn until the capture process establishes
+// it, and read as zero it would let a bootstrap floor sit below the start
+// capture later sets, so checkRetained would fail the replay after the
+// snapshot. Instances that already have one return at once.
+func (s *Source) awaitLowEndpoints(ctx context.Context, t *table, instances []captureInstance) ([]captureInstance, error) {
+	deadline := time.Now().Add(captureWait)
+	for {
+		pending := ""
+		for _, inst := range instances {
+			if inst.start.isZero() {
+				pending = inst.name
+				break
+			}
+		}
+		if pending == "" {
+			return instances, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("sqlserver cdc: capture instance %q of %s has no low endpoint after %s; check that the capture job is running", pending, t.qualified, captureWait)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(capturePoll):
+		}
+		var err error
+		if instances, err = s.readCaptureInstances(ctx, t); err != nil {
+			return nil, err
+		}
+		if len(instances) == 0 {
+			return nil, fmt.Errorf("sqlserver cdc: capture on %s was disabled while waiting for capture instance %q to start", t.qualified, pending)
+		}
+	}
 }
 
 func (s *Source) readCaptureInstances(ctx context.Context, t *table) ([]captureInstance, error) {
@@ -173,7 +216,8 @@ ORDER BY c.column_id`
 // position, the older one is read up to where the newer one starts.
 type readPlan struct {
 	inst *captureInstance
-	// stop caps the read at the newer instance's start; zero means no cap.
+	// stop caps the read just below the newer instance's start, which holds
+	// the changes from its start on; zero means no cap.
 	stop lsn
 	// rotating is set while reading an older instance that a newer one
 	// replaces.
@@ -197,7 +241,9 @@ func planRead(t *table, instances []captureInstance, from lsn) (readPlan, error)
 	}
 	for i := len(instances) - 2; i >= 0; i-- {
 		if instances[i].start.compare(first) <= 0 {
-			plan := readPlan{inst: &instances[i], stop: newest.start, rotating: true}
+			// The newer instance serves its start LSN and can supply columns
+			// the older one lacks, so the older read ends just before it.
+			plan := readPlan{inst: &instances[i], stop: newest.start.prev(), rotating: true}
 			for _, f := range t.schema.Fields {
 				if _, ok := plan.inst.cols[f.Name]; !ok {
 					plan.uncaptured = append(plan.uncaptured, f.Name)
