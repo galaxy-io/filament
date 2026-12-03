@@ -155,7 +155,14 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 					filament.Field{Key: "event.name", Value: "tracker.checkpoint.persist_failed"},
 					filament.Field{Key: "run_id", Value: string(env.Run)})
 			}
+			// Nak instead of acking past an undurable fold: the totals
+			// dedup mark already covers this fact, so the redelivery
+			// retries only the cursor save (retryCursor). Acking here
+			// would strand a shard checkpoint behind a sequence gap
+			// after a restart.
+			return err
 		}
+		m.markPersisted(env, cp)
 	}
 	return dedupErr
 }

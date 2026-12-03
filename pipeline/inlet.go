@@ -148,9 +148,11 @@ type slot struct {
 	resource string
 	part     int
 	seq      uint64
-	// shardSeq counts only the chunks that carry a shard delta. A source
-	// may key just its final row (earlier batches carry no delta), and the
-	// shard fold expects delta sequences with no gaps.
+	// shardSeq counts the chunks that carry a shard delta, keyed or
+	// sequence-only. A source may key just its final row; the earlier
+	// chunks still take sequence numbers (with sequence-only deltas), so
+	// the keyed chunk's delta cannot fold, and persist its key, before
+	// those chunks land.
 	shardSeq uint64
 	gate     *resourceGate
 }
@@ -272,16 +274,17 @@ func (p *Pipeline) quarantineErr(quarantined error) error {
 // tracker sums toward the shard's expected total. A keyset read carries the last
 // row's key and the chunk's per-part delta sequence, so the tracker can fold shard
 // deltas in read order even when parallel writers finish them out of order. A
-// plain ctid read carries neither → nil.
+// chunk whose last row carries no key (a source that keys only its final row, or
+// a plain ctid read) carries a sequence-only shard delta: it holds the chunk's
+// place in the sequence so a later keyed chunk cannot persist its key before
+// this chunk lands. Resources without a shard layout drop the delta at the
+// tracker, and a ctid shard's sequence advance is inert beside its Done flag.
 func cursorOf(resource string, part int, last filament.RowMeta, rows int, seq uint64) *filament.CheckpointData {
 	if last.LSN != "" {
 		return checkpoint.NewStreamDelta(resource, last.LSN, last.Seq)
 	}
 	if last.Coarse {
 		return checkpoint.NewCoarseAck(resource, part, rows)
-	}
-	if last.Key == nil {
-		return nil
 	}
 	return checkpoint.NewShardDelta(resource, part, last.Key, seq)
 }

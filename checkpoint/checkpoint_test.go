@@ -154,11 +154,11 @@ func TestMergeShardDeltaOutOfOrder(t *testing.T) {
 		t.Fatalf("key after out-of-order fold = %v, want nil (seq 0 has not landed)", got)
 	}
 
-	// Seq 0 lands: the key advances to 100. The caller replays the buffered
-	// seq 1 delta, which now applies.
+	// Seq 0 lands: the key advances over it and the buffered seq 1 delta
+	// replays from the checkpoint, landing on 200.
 	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"100"}, 0))
-	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"100"}) {
-		t.Fatalf("key after seq 0 = %v, want [100]", got)
+	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"200"}) {
+		t.Fatalf("key after seq 0 = %v, want [200] (buffered seq 1 replays)", got)
 	}
 	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"200"}, 1))
 	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"200"}) {
@@ -169,6 +169,126 @@ func TestMergeShardDeltaOutOfOrder(t *testing.T) {
 	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"100"}, 0))
 	if got := keyOf(merged); !reflect.DeepEqual(got, []string{"200"}) {
 		t.Fatalf("key after redelivered seq 0 = %v, want [200]", got)
+	}
+}
+
+// TestMergeShardDeltaBuffersOutOfOrder pins the durable half of the shard
+// fold: an out-of-order delta is buffered inside the checkpoint itself, so
+// persisting the checkpoint makes the buffered delta recoverable after a
+// restart. When the missing predecessor folds, the buffered delta replays
+// without the caller resending it.
+func TestMergeShardDeltaBuffersOutOfOrder(t *testing.T) {
+	base := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []KeysetShard{{}},
+	}.ToCheckpoint("orders")
+
+	merged := MergeShardDelta(base, NewShardDelta("orders", 0, []string{"200"}, 1))
+	ks, ok := ParseKeyset(merged)
+	if !ok {
+		t.Fatal("merged not keyset")
+	}
+	if ks.Shards[0].Key != nil {
+		t.Fatalf("key after buffering seq 1 = %v, want nil (seq 0 has not landed)", ks.Shards[0].Key)
+	}
+	if got := ks.Shards[0].Pending[1]; !reflect.DeepEqual(got, []string{"200"}) {
+		t.Fatalf("pending after buffering seq 1 = %v, want [200] stored in the checkpoint", got)
+	}
+
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"100"}, 0))
+	ks, ok = ParseKeyset(merged)
+	if !ok {
+		t.Fatal("merged not keyset")
+	}
+	if got := ks.Shards[0].Key; !reflect.DeepEqual(got, []string{"200"}) {
+		t.Fatalf("key after seq 0 = %v, want [200] (buffered seq 1 replays from the checkpoint)", got)
+	}
+	if len(ks.Shards[0].Pending) != 0 {
+		t.Fatalf("pending after replay = %v, want empty", ks.Shards[0].Pending)
+	}
+}
+
+// TestMergeShardDeltaShardsIndependent pins per-shard sequencing: a gap
+// on one shard buffers only that shard's deltas and never blocks another
+// shard's fold.
+func TestMergeShardDeltaShardsIndependent(t *testing.T) {
+	base := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []KeysetShard{{Hi: []string{"500"}}, {Lo: []string{"500"}}},
+	}.ToCheckpoint("orders")
+
+	merged := MergeShardDelta(base, NewShardDelta("orders", 1, []string{"900"}, 1))
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, []string{"100"}, 0))
+	ks, ok := ParseKeyset(merged)
+	if !ok {
+		t.Fatal("merged not keyset")
+	}
+	if got := ks.Shards[0].Key; !reflect.DeepEqual(got, []string{"100"}) {
+		t.Fatalf("shard 0 key = %v, want [100] (shard 1 gap must not block it)", got)
+	}
+	if ks.Shards[1].Key != nil {
+		t.Fatalf("shard 1 key = %v, want nil (its seq 0 has not landed)", ks.Shards[1].Key)
+	}
+
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 1, []string{"700"}, 0))
+	ks, ok = ParseKeyset(merged)
+	if !ok {
+		t.Fatal("merged not keyset")
+	}
+	if got := ks.Shards[1].Key; !reflect.DeepEqual(got, []string{"900"}) {
+		t.Fatalf("shard 1 key = %v, want [900] (buffered seq 1 replays)", got)
+	}
+}
+
+// TestDrainShardPending covers the completion drain: buffered deltas
+// apply in sequence order across a sequence that never folded (its fact
+// was acked before a restart), and a sequence-only buffered delta does
+// not clear the key.
+func TestDrainShardPending(t *testing.T) {
+	ks := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []KeysetShard{{
+			Key: []string{"100"}, Seq: 1,
+			Pending: map[uint64][]string{3: {"400"}, 2: nil},
+		}},
+	}
+	if !ks.DrainShardPending() {
+		t.Fatal("drain reported no change with pending deltas buffered")
+	}
+	shard := ks.Shards[0]
+	if !reflect.DeepEqual(shard.Key, []string{"400"}) {
+		t.Fatalf("key after drain = %v, want [400]", shard.Key)
+	}
+	if shard.Seq != 4 {
+		t.Fatalf("seq after drain = %d, want 4", shard.Seq)
+	}
+	if len(shard.Pending) != 0 {
+		t.Fatalf("pending after drain = %v, want empty", shard.Pending)
+	}
+	if ks.DrainShardPending() {
+		t.Fatal("second drain reported a change with nothing pending")
+	}
+}
+
+// TestMergeShardDeltaSeqOnly covers a chunk that carries no key of its own
+// (a source that keys only its final row). Its delta advances the sequence
+// so the fold can move past the chunk once it lands, and it must never
+// clear the shard key a predecessor already set.
+func TestMergeShardDeltaSeqOnly(t *testing.T) {
+	base := KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []KeysetShard{{}},
+	}.ToCheckpoint("orders")
+
+	merged := MergeShardDelta(base, NewShardDelta("orders", 0, []string{"100"}, 0))
+	merged = MergeShardDelta(merged, NewShardDelta("orders", 0, nil, 1))
+	ks, ok := ParseKeyset(merged)
+	if !ok {
+		t.Fatal("merged not keyset")
+	}
+	if got := ks.Shards[0].Key; !reflect.DeepEqual(got, []string{"100"}) {
+		t.Fatalf("key after seq-only delta = %v, want [100] preserved", got)
+	}
+	if ks.Shards[0].Seq != 2 {
+		t.Fatalf("seq after seq-only delta = %d, want 2", ks.Shards[0].Seq)
 	}
 }
 

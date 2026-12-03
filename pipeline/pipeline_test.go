@@ -13,6 +13,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/rowmodel"
 	schemadrift "github.com/galaxy-io/filament/schema"
@@ -646,11 +647,12 @@ func TestPipelineDrainPublishesMarker(t *testing.T) {
 	}
 }
 
-// TestPipelineShardDeltaSeqSkipsUnkeyedChunks covers a source that keys
-// only its final row: earlier chunks carry no shard delta, so the delta
-// sequence must count delta-carrying chunks only. Counting every chunk
-// would leave a gap the tracker waits on forever.
-func TestPipelineShardDeltaSeqSkipsUnkeyedChunks(t *testing.T) {
+// TestPipelineShardDeltaSeqCountsUnkeyedChunks covers a source that keys
+// only its final row. Earlier chunks carry no key, but they still occupy
+// the shard sequence with a sequence-only delta: the keyed chunk must not
+// fold (and persist its key) before those chunks land, or a restart
+// resumes past their rows and skips them.
+func TestPipelineShardDeltaSeqCountsUnkeyedChunks(t *testing.T) {
 	sink := &fakeSink{}
 	c := &collector{}
 	p := New(Config{
@@ -680,13 +682,21 @@ func TestPipelineShardDeltaSeqSkipsUnkeyedChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seqs []int
+	var keys [][]string
 	for _, f := range c.events() {
 		if d, ok := f.Data.(events.BatchWrittenEvent); ok && d.Checkpoint != nil && d.Checkpoint.String("mode") == "keyset" {
 			seqs = append(seqs, d.Checkpoint.Int("seq"))
+			keys = append(keys, checkpoint.DecodeDelta(d.Checkpoint).Key)
 		}
 	}
-	if len(seqs) != 2 || seqs[0] != 0 || seqs[1] != 1 {
-		t.Fatalf("shard delta seqs = %v, want [0 1] (final chunk, then drained marker)", seqs)
+	if len(seqs) != 4 || seqs[0] != 0 || seqs[1] != 1 || seqs[2] != 2 || seqs[3] != 3 {
+		t.Fatalf("shard delta seqs = %v, want [0 1 2 3] (two unkeyed chunks, final chunk, drained marker)", seqs)
+	}
+	if len(keys[0]) != 0 || len(keys[1]) != 0 {
+		t.Fatalf("unkeyed chunk keys = %v, %v, want both empty (sequence-only deltas)", keys[0], keys[1])
+	}
+	if len(keys[2]) != 1 || keys[2][0] != "4" || len(keys[3]) != 1 || keys[3][0] != "4" {
+		t.Fatalf("keyed delta keys = %v, %v, want [4] and [4]", keys[2], keys[3])
 	}
 }
 
