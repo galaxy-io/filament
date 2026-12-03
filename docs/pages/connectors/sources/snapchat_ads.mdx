@@ -1,0 +1,144 @@
+---
+title: "Snapchat Ads source connector"
+sidebarTitle: "Snapchat Ads"
+description: "Read Snapchat ad accounts, campaigns, ad squads, ads, creatives, audiences, and delivery stats with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-snapchat_ads-dark.svg"
+---
+
+Connector ID `snapchat_ads`
+
+The Snapchat Ads source reads organizations, ad accounts, the campaign hierarchy,
+creatives, media, audience segments, and delivery stats from the
+[Snap Marketing API](https://developers.snap.com/api/marketing-api/Ads-API/introduction).
+It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
+and targets API version `v1`. The connector is in preview. It has been checked
+against Snap's API docs and tested with mock responses, but has not yet been
+tested against a live account.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `client_id` | Connection | | Required. OAuth client ID of your Snap app. |
+| `client_secret` | Connection | | Required. Secret. OAuth client secret of your Snap app. |
+| `refresh_token` | Connection | | Required. Secret. Refresh token issued to the authorizing member. |
+| `start_date` | Pipeline | | First day of the daily stats window. Required by daily stats resources only. |
+| `end_date` | Pipeline | | Day after the last day of the daily stats window. Must be later than `start_date`. |
+
+An Organization Admin creates the OAuth app in the **Business Details** section
+of [Snap Business Manager](https://business.snapchat.com/) and sets a redirect
+URI. Open the authorization URL with the `snapchat-marketing-api` scope,
+approve access, then exchange the returned code for tokens. See
+[Snap's authentication guide](https://developers.snap.com/api/marketing-api/Ads-API/authentication)
+for the full flow. Filament exchanges the refresh token for a new access token
+whenever it needs one.
+
+Tokens carry the authorizing member's permissions. That member needs access to
+every ad account in each organization it can see, because a forbidden ad account
+fails the resources that read it. An Organization Admin has that access. Invoices
+also need the Organization Admin, Ad Account Admin, or Campaign Manager role. The
+refresh token stops working when the member loses access, so authorize with an
+account your team keeps. Connection testing lists the member's organizations.
+
+Dates use `YYYY-MM-DD`. Snap reads daily windows in each ad account's time zone
+and treats `end_date` as exclusive. A window covers at most 31 days.
+
+## Resources
+
+The default selection includes the entity resources and lifetime stats for ad
+accounts and campaigns. All other resources are opt-in.
+
+### Accounts and campaigns
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `organizations` | `GET /v1/me/organizations` | |
+| `ad_accounts` | `GET /v1/organizations/{organization_id}/adaccounts` | `organizations` |
+| `campaigns` | `GET /v1/adaccounts/{ad_account_id}/campaigns` | `ad_accounts` |
+| `ad_squads` | `GET /v1/adaccounts/{ad_account_id}/adsquads` | `ad_accounts` |
+| `ads` | `GET /v1/adaccounts/{ad_account_id}/ads` | `ad_accounts` |
+| `creatives` | `GET /v1/adaccounts/{ad_account_id}/creatives` | `ad_accounts` |
+| `media` | `GET /v1/adaccounts/{ad_account_id}/media` | `ad_accounts` |
+| `segments` | `GET /v1/adaccounts/{ad_account_id}/segments` | `ad_accounts` |
+
+### Stats
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `ad_account_stats_lifetime` | `GET /v1/adaccounts/{ad_account_id}/stats` | `ad_accounts` |
+| `campaign_stats_lifetime` | `GET /v1/campaigns/{campaign_id}/stats` | `campaigns` |
+| `ad_squad_stats_lifetime` | `GET /v1/adsquads/{ad_squad_id}/stats` | `ad_squads` |
+| `ad_stats_lifetime` | `GET /v1/ads/{ad_id}/stats` | `ads` |
+| `ad_account_stats_daily` | `GET /v1/adaccounts/{ad_account_id}/stats` | `ad_accounts` |
+| `campaign_stats_daily` | `GET /v1/campaigns/{campaign_id}/stats` | `campaigns` |
+| `ad_squad_stats_daily` | `GET /v1/adsquads/{ad_squad_id}/stats` | `ad_squads` |
+| `ad_stats_daily` | `GET /v1/ads/{ad_id}/stats` | `ads` |
+
+### Organization and billing
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `funding_sources` | `GET /v1/organizations/{organization_id}/fundingsources` | `organizations` |
+| `billing_centers` | `GET /v1/organizations/{organization_id}/billingcenters` | `organizations` |
+| `members` | `GET /v1/organizations/{organization_id}/members` | `organizations` |
+| `organization_roles` | `GET /v1/organizations/{organization_id}/roles` | `organizations` |
+| `ad_account_roles` | `GET /v1/adaccounts/{ad_account_id}/roles` | `ad_accounts` |
+| `pixels` | `GET /v1/organizations/{organization_id}/pixels` | `organizations` |
+| `mobile_apps` | `GET /v1/organizations/{organization_id}/mobile_apps` | `organizations` |
+| `invoices` | `GET /v1/adaccounts/{ad_account_id}/invoices` | `ad_accounts` |
+
+Entity resources have one row per entity, keyed by `id`. Deleted campaigns, ad
+squads, and ads are not requested. Targeting, placement, delivery status, and
+other nested settings stay in JSON columns. `ad_squads` asks for `placement_v2`.
+
+Lifetime stats have one row per entity, keyed by its ID. Snap serves lifetime
+stats as finalized data only, about 48 to 72 hours behind. Daily stats have one
+row per entity and day, keyed by the entity ID and `start_time`. Days with no
+activity are omitted. `start_time` and `end_time` are stored in UTC and mark
+midnight in the ad account's time zone, which `ad_accounts.timezone` records.
+
+Ad account stats report spend only. Campaign, ad squad, and ad stats request a
+fixed set of delivery, video, reach, install, and conversion metrics, including
+`conversion_purchases_value`. Attribution uses Snap's defaults of a 28-day swipe
+window, a 1-day view window, and conversion-time reporting. Metrics that do not
+apply to an ad's type are null.
+
+Monetary values such as `spend` and `daily_budget_micro` are in micro-currency of
+the ad account's currency, where 1,000,000 equals one unit. Invoice amounts are in
+cents. IDs are stored as strings. Optional fields are nullable, timestamps include
+time zones, and the `raw` column keeps fields that aren't mapped to their own
+columns.
+
+`funding_sources` includes card brand, the last four card digits, and expiry for
+card funding sources. `members` includes member email addresses.
+
+## Modes
+
+All resources support full reads. Use **full upsert** to refresh existing rows,
+or **full replace** to also remove rows Snap no longer returns.
+
+Incremental reads are not supported. Entity lists have no updated-since filter,
+and recent stats keep changing until Snap finalizes them. Daily stats read the
+configured window on every run. Move the window forward and use full upsert to
+build history, or rerun recent days to pick up finalized values.
+
+## Behavior
+
+- **Auth.** Every request sends a bearer access token obtained from the refresh
+  token at `accounts.snapchat.com`.
+- **Pagination.** Lists request 500 entities per page and follow
+  `paging.next_link` until it is absent. Stats requests cover one entity each.
+- **Fan-out.** Stats make one request per selected entity. Ad squad and ad
+  stats can take a long time on large accounts. Filament also lists the parent
+  entities a selected child needs, even when the parent isn't selected.
+- **Rate limiting.** Five requests per second, below Snap's documented limit of
+  10 per token. Throttled requests are retried.
+- **Errors.** A response that carries an `error_code` fails the read. Snap
+  rejects stats responses that are too large with error `E9001`.
+
+This version covers the Ads API entity hierarchy, delivery stats, and account
+administration. Hourly stats, breakdowns by geography or demographics,
+asynchronous reports, creative and media stats, audit logs, catalogs and product
+feeds, lead form submissions, previews, and targeting reference data are outside
+its scope. The Conversions API, Public Profile API, and MMM API are separate
+products.
