@@ -21,11 +21,13 @@ checked locally, but live account reads have not been validated.
 | `client_id` | Connection | | Required. App ID of your Reddit developer application. |
 | `client_secret` | Connection | | Required secret. Secret of the same developer application. |
 | `refresh_token` | Connection | | Required secret. Refresh token from a permanent authorization with the `adsread` scope. Filament saves replacement tokens automatically for saved connections. |
-| `start_date` | Pipeline | | Inclusive UTC date for report resources. |
-| `end_date` | Pipeline | | Exclusive UTC date for report resources. Must be later than `start_date`. |
+| `end_date` | Pipeline | `2100-01-01` | Exclusive UTC end date for report resources, as `YYYY-MM-DD`. The default leaves the window open. |
 
-Dates use `YYYY-MM-DD` and are sent at UTC midnight. Report resources require
-both `start_date` and `end_date`. Other resources do not use a date window.
+Report resources need no date settings. Each run starts from the report's
+saved watermark as [Modes](#modes) describes. `end_date` is sent at UTC midnight
+as the report's `ends_at`. Leave it at the default so every run reads through
+the latest data. Set a real date only to stop reports at a fixed day, or if
+Reddit rejects the open window. Other resources do not use a date window.
 
 ### Get a refresh token
 
@@ -66,7 +68,8 @@ Every ad account Filament reads is reached through those businesses.
 ## Resources
 
 The default selection includes `businesses`, `ad_accounts`, `campaigns`,
-`ad_groups`, and `ads`. All other resources are opt-in.
+`ad_groups`, `ads`, and the account, campaign, ad group, and ad daily reports.
+All other resources are opt-in.
 
 ### Accounts and campaigns
 
@@ -121,8 +124,10 @@ definitions. The v3 API does not list submitted leads.
 
 ### Daily reports
 
-Each report calls `POST /ad_accounts/{ad_account_id}/reports` once for every ad
-account with the configured window and a fixed set of breakdowns.
+Each report calls `POST /ad_accounts/{ad_account_id}/reports` for every ad
+account with a fixed set of breakdowns and follows `pagination.next_url` with
+the same request body. The v3 API has no asynchronous report job to create,
+poll, and download, so reports are read synchronously.
 
 | Resource | Breakdowns | Key |
 |---|---|---|
@@ -146,11 +151,11 @@ Rates and counts are returned as Reddit computes them. See the
 
 Reports read UTC days, which is the API default when no time zone is sent.
 Daily totals can differ from views localized to the ad account's time zone.
-Reddit keeps 24 months of
-delivery data. Metrics settle within about six hours, and late conversions keep
-arriving with Reddit's daily refresh.
+Reddit keeps 24 months of delivery data. Metrics settle within about six hours,
+and late conversions keep arriving with Reddit's daily refresh.
 
 Each row has columns for its breakdowns, `date`, and the requested metrics.
+`date` is the start of the UTC day as a timestamp.
 Every resource ends with `raw`, which holds fields the manifest does not project.
 IDs remain strings, timestamps carry time zones, and nested settings such as
 targeting, schedules, and delivery status remain JSON.
@@ -175,16 +180,32 @@ of the keyword, community, interest, and language breakdowns per request. See
 
 ## Modes
 
-All resources use full reads. Reddit's list endpoints have no modified-since
+Entity and reference resources use full reads. Reddit's list endpoints have no modified-since
 filter, so each run reads every object again. Use upsert on the declared keys
 for the entity resources. Full upsert does not remove objects that Reddit stops
 returning.
 
-Reports read only the configured window. Upsert on the report keys so that
-rereading a window replaces earlier values for the same days. Move the window
-forward between runs and overlap it by a few days to pick up late conversions.
-Filament cannot compute a rolling window, so the dates stay as configured until
-you change them.
+Reports are incremental on `date`. Each report keeps one watermark, the latest
+`date` it has read across all ad accounts. A run requests days from that
+watermark less 29 days through `end_date`. With the default `end_date` the
+window stays open, so the current partial day is read and corrected by later
+runs. Use upsert on the report keys so that reread days replace earlier values.
+
+The 29-day lookback covers the longest attribution window Reddit offers, a
+28-day click window, plus one day for the daily refresh that applies late
+conversions. See [web attribution overview](https://business.reddithelp.com/articles/Knowledge/Web-Attribution-Overview)
+and [Get A Report](https://ads-api.reddit.com/docs/v3/api/get-a-report). A
+pipeline's lookback setting replaces the 29 days for that pipeline.
+
+The first run starts at December 3, 2025, which is January 1, 2026 less the
+lookback. The start is fixed in the manifest and cannot be set per pipeline.
+A larger lookback reaches further back on the first run, and on every later run.
+
+Because one watermark spans every ad account, a run rereads the same recent days
+for all of them. An account with no recent rows loses nothing, since its older
+days are already settled. An ad account that becomes visible after the first
+run, such as one moved into an authorized business, is read only from the
+current lookback onward. Its earlier history needs a full resync of the report.
 
 ## Behavior
 
@@ -205,7 +226,7 @@ you change them.
 - **Parents** are fetched for selected child resources even when the parent is
   not selected for output. A run with many ad accounts makes one request per
   account for each selected child resource and report.
-- **Recovery** restarts child and report reads. Pagination checkpoints are not
-  update-based incremental replication.
+- **Recovery** restarts child and report reads. A report's watermark advances
+  only after a run completes, so a failed run rereads the same window.
 - **Errors** remain visible. Missing permissions and rejected report requests
   fail the read instead of producing empty data.
