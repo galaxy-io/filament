@@ -9,7 +9,7 @@ config:
   token:
     type: secret
     required: true
-    help: Calendly personal access token from Integrations > API and Webhooks, or OAuth access token.
+    help: Calendly personal access token from Profile > Developer > Personal access tokens (or Integrations > API and Webhooks), or an OAuth access token.
 defaults:
   method: GET
   response:
@@ -28,7 +28,7 @@ connection:
     User-Agent: filament/1.0
   timeout_seconds: 60
   rate_limit:
-    requests_per_second: 1.5
+    requests_per_second: 0.8
     burst: 3
     dynamic:
       remaining_header: X-RateLimit-Remaining

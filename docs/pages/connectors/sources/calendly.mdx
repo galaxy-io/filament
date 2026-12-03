@@ -15,7 +15,11 @@ The Calendly source reads user profiles, organization memberships, event types, 
 |---|---|---|---|
 | `token` | Connection | | Required. Secret. Calendly personal access token or OAuth access token. |
 
-Generate a personal access token in **Integrations → API and Webhooks** inside your Calendly account. OAuth 2.0 access tokens with the required scopes are also accepted as bearer credentials. The default `scheduled_events` read passes the `organization` parameter, which Calendly limits to an organization admin or owner. Use a token for an organization admin or owner. A regular member token can read `/users/me`, but the default `scheduled_events` read fails.
+Generate a personal access token in **Profile → Developer → Personal access tokens** (or **Integrations → API and Webhooks** on older accounts). OAuth 2.0 access tokens with the required scopes are also accepted as bearer credentials. These tokens expire after two hours, and this connector does not refresh them. Reads fail after expiry unless you replace the token. Use a personal access token for unattended runs.
+
+Default resources require `users:read`, `organization_memberships:read`, `event_types:read`, and `scheduled_events:read` (which also covers `scheduled_event_invitees`). Optional resources require `routing_forms:read`, `webhooks:read`, and `user_availability_schedules:read` when enabled.
+
+The default `scheduled_events` read passes the `organization` parameter, which Calendly limits to an organization admin or owner. Use a token for an organization admin or owner. A regular member token can read `/users/me`, but the default `scheduled_events` read fails.
 
 ## Resources
 
@@ -56,6 +60,6 @@ All resources use full reads. Calendly does not provide an `updated_at` filter o
 
 - **Auth**: requests send the token as an HTTP Bearer credential in the `Authorization` header to `https://api.calendly.com`.
 - **Pagination**: cursor pagination with `page_token` in query parameters and `pagination.next_page_token` in response envelopes. Pages request 100 items at a time.
-- **Rate limiting**: throttled at 1.5 requests per second with a burst allowance of 3 requests to stay within Calendly's 100 requests per minute limit. Dynamic rate limit adaptation respects `X-RateLimit-Remaining` and `X-RateLimit-Reset` response headers.
+- **Rate limiting**: throttled at 0.8 requests per second with a burst allowance of 3 requests to stay within Calendly's 50 requests per minute Free-plan limit (500 requests per minute on paid plans, shared across a user's integrations). Dynamic rate limit adaptation respects `X-RateLimit-Remaining` and `X-RateLimit-Reset` response headers.
 - **Dependencies**: `users` runs first as the root resource to capture the organization URI and user URI required by dependent child resources.
 - The `raw` column preserves unmapped response fields as JSON.
