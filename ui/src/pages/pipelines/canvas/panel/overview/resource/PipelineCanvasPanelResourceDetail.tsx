@@ -49,6 +49,7 @@ import {
   getEdgeResourceStatus,
 } from "@/pages/pipelines/canvas/utils";
 import { usePipelineResourceSinkFields } from "@/pages/pipelines/components/resource/hooks/usePipelineResourceSinkFields";
+import PipelineResourceCursorStartField from "@/pages/pipelines/components/resource/PipelineResourceCursorStartField";
 import PipelineResourceSinkField from "@/pages/pipelines/components/resource/PipelineResourceSinkField";
 import { PipelineResourceStatusField } from "@/pages/pipelines/components/resource/types";
 import {
@@ -97,6 +98,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     cursorOptions,
     defaultCursor,
     isManagedIncremental,
+    hasCursorStart,
     isColumnSelectable,
     partitions,
     sinkConnection,
@@ -110,11 +112,13 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     writeMode,
     cursors,
     cursor,
+    cursorStart,
     readModeSelectOptions,
     writeModeSelectOptions,
     handleReadModeChange,
     handleWriteModeChange,
     handleCursorChange,
+    handleCursorStartChange,
   } = usePipelineCanvasEdgeConfig(edge, {
     readModeOptions,
     writeModeOptions,
@@ -300,13 +304,22 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                   (isManagedIncremental ? (
                     <Text size={TextSize.BODY_SM}>Incremental state is managed by the source.</Text>
                   ) : (
-                    <PipelineCanvasPanelResourceCursorField
-                      value={cursor ?? ""}
-                      options={cursorOptions}
-                      isDisabled={isReadOnly || isLoading}
-                      error={getFieldError(PipelineResourceStatusField.CURSOR)}
-                      onChange={handleCursorChange}
-                    />
+                    <>
+                      <PipelineCanvasPanelResourceCursorField
+                        value={cursor ?? ""}
+                        options={cursorOptions}
+                        isDisabled={isReadOnly || isLoading}
+                        error={getFieldError(PipelineResourceStatusField.CURSOR)}
+                        onChange={handleCursorChange}
+                      />
+                      {hasCursorStart && (
+                        <PipelineResourceCursorStartField
+                          value={cursorStart}
+                          isDisabled={isReadOnly || isLoading}
+                          onChange={handleCursorStartChange}
+                        />
+                      )}
+                    </>
                   ))}
                 <SelectInput
                   label="Write mode"
