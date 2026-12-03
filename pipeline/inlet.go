@@ -148,6 +148,10 @@ type slot struct {
 	resource string
 	part     int
 	seq      uint64
+	// shardSeq counts only the chunks that carry a shard delta. A source
+	// may key just its final row (earlier batches carry no delta), and the
+	// shard fold expects delta sequences with no gaps.
+	shardSeq uint64
 	gate     *resourceGate
 }
 
@@ -162,7 +166,10 @@ func (s *slot) Chunk(b *arrowbatch.Batch) error {
 	b.Part = s.part
 	b.Seq = seq
 	if s.p.stream == nil {
-		b.Cursor = cursorOf(s.resource, s.part, b.Last, int(rows), seq)
+		b.Cursor = cursorOf(s.resource, s.part, b.Last, int(rows), s.shardSeq)
+		if b.Cursor != nil && checkpoint.DecodeDelta(b.Cursor).Kind == checkpoint.DeltaShard {
+			s.shardSeq++
+		}
 	}
 	if err := s.send(b); err != nil {
 		if errors.Is(err, errDropped) {
@@ -186,7 +193,8 @@ func (s *slot) Drained(meta filament.RowMeta, total int) error {
 	case meta.LSN != "":
 		cursor = checkpoint.NewStreamDelta(s.resource, meta.LSN, meta.Seq)
 	case len(meta.Key) > 0:
-		cursor = checkpoint.NewShardDelta(s.resource, s.part, meta.Key, s.seq)
+		cursor = checkpoint.NewShardDelta(s.resource, s.part, meta.Key, s.shardSeq)
+		s.shardSeq++
 	default:
 		cursor = checkpoint.NewCoarseDone(s.resource, s.part, total)
 	}
@@ -262,7 +270,7 @@ func (p *Pipeline) quarantineErr(quarantined error) error {
 // change stream (LSN) carries the last row's stream position. A bitmap (Coarse) read
 // has no key cursor, so the delta is an ack of this chunk's row count, which the
 // tracker sums toward the shard's expected total. A keyset read carries the last
-// row's key and the chunk's per-part sequence, so the tracker can fold shard
+// row's key and the chunk's per-part delta sequence, so the tracker can fold shard
 // deltas in read order even when parallel writers finish them out of order. A
 // plain ctid read carries neither → nil.
 func cursorOf(resource string, part int, last filament.RowMeta, rows int, seq uint64) *filament.CheckpointData {
