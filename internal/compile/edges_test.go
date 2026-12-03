@@ -206,3 +206,20 @@ func TestSubsetGroupsKeepTheNamedResources(t *testing.T) {
 		t.Fatalf("subsetGroups must not change the full route: %v", resources)
 	}
 }
+
+func TestGroupEdgesTrimsCursorStart(t *testing.T) {
+	nodes := map[string]*ingestionv1.PipelineNode{"src": {Id: "src"}, "snk": {Id: "snk"}}
+	groups, err := groupEdges([]*ingestionv1.PipelineEdge{{
+		FromNode: "src", ToNode: "snk", Resource: "orders",
+		Cursors: []*ingestionv1.ResourceCursorConfig{
+			{Resource: "orders", Field: "id", Start: " 10 "},
+		},
+	}}, nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := groups[0].cursorConfigs()["orders"]
+	if got.Field != "id" || got.Start != "10" {
+		t.Fatalf("cursor config = %+v, want field id with the start trimmed", got)
+	}
+}

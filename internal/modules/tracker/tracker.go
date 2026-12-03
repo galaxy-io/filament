@@ -268,20 +268,20 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 		return m.terminalExcept(ctx, env, "failed", d.ErrorType, false, nil, func(r *filament.RunState) {
 			r.Status = filament.RunFailed
 			r.Error = d.Error
-			raiseTotals(r, d.Records, d.Bytes)
+			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPartialEvent:
 		return m.terminal(ctx, env, "partial", false, func(r *filament.RunState) {
 			r.Status = filament.RunPartial
 			r.Error = d.Error
-			raiseTotals(r, d.Records, d.Bytes)
+			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunCanceledEvent:
 		return m.terminal(ctx, env, "canceled", false, func(r *filament.RunState) {
 			r.Status = filament.RunCanceled
-			raiseTotals(r, d.Records, d.Bytes)
+			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPausedEvent:

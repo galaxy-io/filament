@@ -250,6 +250,7 @@ func InspectionsToProto(inspections []filament.Inspection) []*workerv1.Inspectio
 			Columns:            CursorColumnsToProto(inspection.Columns),
 			Ranked:             inspection.Ranked,
 			ManagedIncremental: inspection.ManagedIncremental,
+			CursorStart:        inspection.CursorStart,
 			Schema:             schemaToProto(inspection.Schema),
 			Partitions:         inspection.Partitions,
 		})
@@ -273,6 +274,7 @@ func InspectionsFromProto(inspections []*workerv1.Inspection) ([]filament.Inspec
 			Columns:            CursorColumnsFromProto(inspection.GetColumns()),
 			Ranked:             inspection.GetRanked(),
 			ManagedIncremental: inspection.GetManagedIncremental(),
+			CursorStart:        inspection.GetCursorStart(),
 			Schema:             schemaFromProto(inspection.GetName(), inspection.GetSchema()),
 			Partitions:         inspection.GetPartitions(),
 		})
