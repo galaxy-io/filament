@@ -21,7 +21,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		Version:      "2",
 		Config: filament.ConfigSchema{Fields: append(icebergcatalog.Fields(), []filament.ConfigField{
 			{Name: "namespace", Type: filament.FieldString, Default: defaultNamespace, Scope: filament.ScopePipeline, Help: "Destination namespace (database) for this pipeline's tables. Empty defaults to the normalized source connection name."},
-			{Name: "stage_buffer_limit_mb", Type: filament.FieldInt, Scope: filament.ScopePipeline, Help: "Staging buffer flush threshold in MiB."},
+			{Name: "stage_buffer_limit_mb", Type: filament.FieldInt, Scope: filament.ScopePipeline, Help: "Memory budget in MiB for staged upsert, delete, and merge rows, and again for append and replace tables' open data files."},
 			{Name: "commit_interval", Type: filament.FieldDuration, Default: "1m", Scope: filament.ScopePipeline, Help: "How often a continuous run commits to the table"},
 			{Name: "commit_concurrency", Type: filament.FieldInt, Default: defaultCommitConcurrency, Scope: filament.ScopePipeline, Help: "Append and replace tables committed at once at the end of a run or boundary; 1 through 64. Upsert, delete, and merge tables commit one at a time."},
 			{Name: "update_mode", Type: filament.FieldEnum, Default: icetable.WriteModeCopyOnWrite, Enum: updateModeOptions, Scope: filament.ScopePipeline, Help: "How tables this pipeline creates apply updates and deletes. Use copy-on-write when a query engine cannot read equality deletes."},
@@ -32,7 +32,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		Capabilities: filament.SinkCapabilities{
 			Schematized:            true,
 			PreferredBatchRows:     100_000,
-			PreferredBatchBytes:    defaultStageBufLimitBytes,
+			PreferredBatchBytes:    preferredBatchBytes,
 			PreferredEpochBoundary: new(commitBoundary(defaultCommitInterval, defaultStageBufLimitBytes)),
 			WritePolicies: commitDurableCapabilities(
 				filament.IngestionFullReplace,
