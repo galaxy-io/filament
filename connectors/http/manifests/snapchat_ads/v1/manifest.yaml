@@ -31,7 +31,7 @@ config:
     default: ''
     format: date
     order: 4
-    help: First day of the daily stats window, in each ad account's time zone. Use YYYY-MM-DD. Only daily stats resources use it.
+    help: First day of the daily stats window, in each ad account's time zone. Use YYYY-MM-DD. Only daily stats and stats report resources use it.
     requires: [end_date]
     before: end_date
   end_date:
@@ -40,7 +40,7 @@ config:
     default: ''
     format: date
     order: 5
-    help: Day after the last day of the daily stats window. The window spans at most 31 days. Use YYYY-MM-DD.
+    help: Day after the last day of the daily stats window. Daily stats resources accept at most 31 days and stats reports have no span limit. Use YYYY-MM-DD.
     requires: [start_date]
 connection:
   base_url: https://adsapi.snapchat.com/v1
@@ -480,6 +480,99 @@ resources:
     use_fields: [daily_bucket, entity_metrics]
     fields:
       ad_id: {path: parent.ad_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # Async stats reports run one job per ad account and have no window cap.
+  # Snap documents the job flow but not the CSV columns, so every column is
+  # kept in raw and the rows carry no key or incremental cursor.
+  - name: campaign_stats_daily_report
+    mode: export
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    primary_key: []
+    export:
+      parent_key: [ad_account_id]
+      start:
+        method: GET
+        path: /adaccounts/{{ parent.ad_account_id }}/stats
+        query:
+          async: "true"
+          async_format: csv
+          breakdown: campaign
+          granularity: DAY
+          fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens
+          start_time: "{{ config.start_date }}T00:00:00"
+          end_time: "{{ config.end_date }}T00:00:00"
+          omit_empty: "true"
+        capture:
+          report_run_id: async_stats_reports.0.async_stats_report.report_run_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /adaccounts/{{ parent.ad_account_id }}/stats_report
+          query:
+            report_run_id: "{{ job.report_run_id }}"
+        state:
+          path: async_stats_reports.0.async_stats_report.async_status
+          pending: [STARTED, RUNNING]
+          ready: [COMPLETED]
+        capture:
+          result_url: async_stats_reports.0.async_stats_report.result
+        interval_seconds: 15
+        timeout_seconds: 3600
+      result:
+        url: "{{ job.result_url }}"
+        auth: none
+        allowed_hosts: [data-transfer.snapads.com]
+        format: csv
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_stats_daily_report
+    mode: export
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    primary_key: []
+    export:
+      parent_key: [ad_account_id]
+      start:
+        method: GET
+        path: /adaccounts/{{ parent.ad_account_id }}/stats
+        query:
+          async: "true"
+          async_format: csv
+          breakdown: ad
+          granularity: DAY
+          fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens
+          start_time: "{{ config.start_date }}T00:00:00"
+          end_time: "{{ config.end_date }}T00:00:00"
+          omit_empty: "true"
+        capture:
+          report_run_id: async_stats_reports.0.async_stats_report.report_run_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /adaccounts/{{ parent.ad_account_id }}/stats_report
+          query:
+            report_run_id: "{{ job.report_run_id }}"
+        state:
+          path: async_stats_reports.0.async_stats_report.async_status
+          pending: [STARTED, RUNNING]
+          ready: [COMPLETED]
+        capture:
+          result_url: async_stats_reports.0.async_stats_report.result
+        interval_seconds: 15
+        timeout_seconds: 3600
+      result:
+        url: "{{ job.result_url }}"
+        auth: none
+        allowed_hosts: [data-transfer.snapads.com]
+        format: csv
+    fields:
       ad_account_id: {path: parent.ad_account_id, type: string}
       raw: {path: $, type: json, mode: remainder}
 

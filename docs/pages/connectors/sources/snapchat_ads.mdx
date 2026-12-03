@@ -41,7 +41,8 @@ refresh token stops working when the member loses access, so authorize with an
 account your team keeps. Connection testing lists the member's organizations.
 
 Dates use `YYYY-MM-DD`. Snap reads daily windows in each ad account's time zone
-and treats `end_date` as exclusive. A window covers at most 31 days.
+and treats `end_date` as exclusive. Daily stats resources accept at most 31 days.
+Stats reports have no span limit. The same window applies to both.
 
 ## Resources
 
@@ -73,6 +74,8 @@ accounts and campaigns. All other resources are opt-in.
 | `campaign_stats_daily` | `GET /v1/campaigns/{campaign_id}/stats` | `campaigns` |
 | `ad_squad_stats_daily` | `GET /v1/adsquads/{ad_squad_id}/stats` | `ad_squads` |
 | `ad_stats_daily` | `GET /v1/ads/{ad_id}/stats` | `ads` |
+| `campaign_stats_daily_report` | `GET /v1/adaccounts/{ad_account_id}/stats` with `async=true` | `ad_accounts` |
+| `ad_stats_daily_report` | `GET /v1/adaccounts/{ad_account_id}/stats` with `async=true` | `ad_accounts` |
 
 ### Organization and billing
 
@@ -97,6 +100,14 @@ row per entity and day, keyed by the entity ID and `start_time`. Days with no
 activity are omitted. `start_time` and `end_time` are stored in UTC and mark
 midnight in the ad account's time zone, which `ad_accounts.timezone` records.
 
+`campaign_stats_daily_report` and `ad_stats_daily_report` run one
+[asynchronous report](https://developers.snap.com/api/marketing-api/Ads-API/measurement#asynchronous-reporting-requests)
+per ad account, broken down by campaign or by ad at daily granularity. Each row
+is one line of Snap's CSV file, stored whole in `raw` as text next to
+`ad_account_id`. Snap does not document the file's columns, so these rows have
+no typed metrics and no key. Use them with **full replace**, or prefer the typed
+daily stats resources when a window of 31 days or less is enough.
+
 Ad account stats report spend only. Campaign, ad squad, and ad stats request a
 fixed set of delivery, video, reach, install, and conversion metrics, including
 `conversion_purchases_value`. Attribution uses Snap's defaults of a 28-day swipe
@@ -117,10 +128,13 @@ card funding sources. `members` includes member email addresses.
 All resources support full reads. Use **full upsert** to refresh existing rows,
 or **full replace** to also remove rows Snap no longer returns.
 
-Incremental reads are not supported. Entity lists have no updated-since filter,
-and recent stats keep changing until Snap finalizes them. Daily stats read the
-configured window on every run. Move the window forward and use full upsert to
-build history, or rerun recent days to pick up finalized values.
+Incremental reads are not supported. Entity lists have no updated-since filter.
+Daily stats and stats reports read the configured window on every run, because
+Snap requires an end date for daily data and the connector has no way to name the
+current day. Move the window forward and use full upsert to build history. Rerun
+at least the last 28 days to pick up late conversions under the default swipe
+attribution window, and at least the last 3 days to pick up finalized delivery
+metrics. The report resources have no key, so use full replace for them.
 
 ## Behavior
 
@@ -129,7 +143,15 @@ build history, or rerun recent days to pick up finalized values.
 - **Pagination.** Lists request 500 entities per page and follow
   `paging.next_link` until it is absent. Stats requests cover one entity each.
 - **Fan-out.** Stats make one request per selected entity. Ad squad and ad
-  stats can take a long time on large accounts. Filament also lists the parent
+  stats can take a long time on large accounts. Stats reports make one job per
+  ad account instead.
+- **Report jobs.** Each report job is created once, then polled every 15
+  seconds until Snap marks it completed, for up to an hour. The CSV is
+  downloaded from `data-transfer.snapads.com` without credentials. Any status
+  other than started, running, or completed fails the read. An interrupted run
+  resumes polling the jobs it already created. A run that stops while a job is
+  being created cannot tell whether Snap created it, so the next run fails until
+  the saved state is reset. Filament also lists the parent
   entities a selected child needs, even when the parent isn't selected.
 - **Rate limiting.** Five requests per second, below Snap's documented limit of
   10 per token. Throttled requests are retried.
@@ -137,8 +159,9 @@ build history, or rerun recent days to pick up finalized values.
   rejects stats responses that are too large with error `E9001`.
 
 This version covers the Ads API entity hierarchy, delivery stats, and account
-administration. Hourly stats, breakdowns by geography or demographics,
-asynchronous reports, creative and media stats, audit logs, catalogs and product
-feeds, lead form submissions, previews, and targeting reference data are outside
-its scope. The Conversions API, Public Profile API, and MMM API are separate
+administration. Hourly stats, breakdowns by geography or demographics, creative
+and media stats, audit logs, catalogs and product feeds, lead form submissions,
+previews, and targeting reference data are outside its scope. Creative and media
+stats are unavailable for some creative and media types that the lists return,
+so a fan-out over every creative would fail. The Conversions API, Public Profile API, and MMM API are separate
 products.
