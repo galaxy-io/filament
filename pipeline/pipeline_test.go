@@ -646,6 +646,50 @@ func TestPipelineDrainPublishesMarker(t *testing.T) {
 	}
 }
 
+// TestPipelineShardDeltaSeqSkipsUnkeyedChunks covers a source that keys
+// only its final row: earlier chunks carry no shard delta, so the delta
+// sequence must count delta-carrying chunks only. Counting every chunk
+// would leave a gap the tracker waits on forever.
+func TestPipelineShardDeltaSeqSkipsUnkeyedChunks(t *testing.T) {
+	sink := &fakeSink{}
+	c := &collector{}
+	p := New(Config{
+		Tenant: "t1", Run: "r1", Sink: sink, Emit: c.emit,
+		WritePolicies: defaultWritePolicies([]row{rec("users", 0)}),
+		Options:       filament.RunOptions{BatchMaxRows: 2},
+		FlushInterval: time.Hour,
+	})
+	p.Start(context.Background())
+	w, _ := p.Records().Builder("users", 0, schema)
+	for i := range 5 {
+		w.Int64(int64(i))
+		w.Null()
+		meta := filament.RowMeta{}
+		if i == 4 {
+			meta.Key = []string{"4"}
+		}
+		if err := w.EndRow(meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Drain(filament.RowMeta{Key: []string{"4"}}); err != nil {
+		t.Fatal(err)
+	}
+	p.CloseIngest(nil)
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	var seqs []int
+	for _, f := range c.events() {
+		if d, ok := f.Data.(events.BatchWrittenEvent); ok && d.Checkpoint != nil && d.Checkpoint.String("mode") == "keyset" {
+			seqs = append(seqs, d.Checkpoint.Int("seq"))
+		}
+	}
+	if len(seqs) != 2 || seqs[0] != 0 || seqs[1] != 1 {
+		t.Fatalf("shard delta seqs = %v, want [0 1] (final chunk, then drained marker)", seqs)
+	}
+}
+
 // stuckSink wedges Apply until the pipeline context is cancelled, so
 // backpressure fills the channel and blocks the builder.
 type stuckSink struct{ fakeSink }
