@@ -16,6 +16,7 @@ import (
 	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/streamkit"
 	"github.com/galaxy-io/filament/telemetry"
+	"github.com/galaxy-io/filament/transform"
 )
 
 // DefaultLeaseTTL bounds worker ownership between renewals.
@@ -29,6 +30,8 @@ const DefaultDrainTimeout = 30 * time.Second
 type ContinuousConfig struct {
 	messagePolicy  schema.Policy
 	messageSchemas map[string]schema.MessageLayout
+	transform      *transform.Definition
+	contracts      transform.Contracts
 	Bus            eventbus.Bus
 	Log            filament.Logger
 	Metrics        *telemetry.Set
@@ -47,6 +50,10 @@ type ContinuousConfig struct {
 	LeaseTTL, DrainTimeout time.Duration
 	// MaxEpochs bounds integration runs; zero runs until stopped or canceled.
 	MaxEpochs int
+	// Functions backs alchemy steps in Spec.Transform; nil fails a stream
+	// that calls one.
+	Functions     transform.FunctionService
+	FunctionBatch pipeline.FunctionBatch
 }
 
 // errShutdown ends an attempt whose worker was asked to stop during startup or
@@ -151,6 +158,9 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	cleanupInstalled = true
 	emitContinuousStarted(cfg)
 	opened = true // Close must also clean up a partially successful Open.
+	if err := prepareContinuousTransform(readCtx, &cfg); err != nil {
+		return stop.interrupted(runCtx, err)
+	}
 	plan, err := prepareContinuousConnectors(readCtx, &cfg)
 	if err != nil {
 		return stop.interrupted(runCtx, err)
@@ -397,9 +407,14 @@ func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) erro
 		return nil
 	} // Message schemas are complete only after the epoch probe.
 	if schemaSink, ok := cfg.Sink.(filament.Schematized); ok {
-		audit := continuousAudit(cfg.Spec)
 		for _, resource := range cfg.Spec.Resources {
-			shaped, err := auditSchema(cfg.Schemas[resource], audit.CDC, audit.CDCAppend)
+			shaped, err := continuousSinkSchema(cfg, resource, cfg.Schemas[resource])
+			if errors.Is(err, errPlannedTransform) {
+				// A discovery schema may lack columns the first batch infers. The
+				// pipeline compiles the transform against the actual layout and
+				// prepares the destination before that resource's first write.
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -409,6 +424,49 @@ func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) erro
 			}
 		}
 	}
+	return nil
+}
+
+// errPlannedTransform reports a transform that does not compile against a
+// resource's planned schema.
+var errPlannedTransform = errors.New("transform does not compile against the planned schema")
+
+// continuousSinkSchema is the layout a resource lands in: the source schema,
+// through the stream's transform when it names the resource, then shaped with
+// CDC history and lineage the way the pipeline builds every batch.
+func continuousSinkSchema(cfg *ContinuousConfig, resource string, source rowmodel.Schema) (rowmodel.Schema, error) {
+	audit := continuousAudit(cfg.Spec)
+	if cfg.transform != nil {
+		if _, ok := cfg.transform.Resources[resource]; ok {
+			if source.Resource == "" {
+				source.Resource = resource
+			}
+			// The source has already narrowed the schema to the selection.
+			plan, err := transform.Compile(cfg.transform, rowmodel.InputFor(source, nil, audit.CDC), transform.WithContracts(cfg.contracts))
+			if err != nil {
+				return rowmodel.Schema{}, fmt.Errorf("%w: %q: %w", errPlannedTransform, resource, err)
+			}
+			source = plan.Schema()
+		}
+	}
+	return auditSchema(source, audit.CDC, audit.CDCAppend)
+}
+
+// prepareContinuousTransform parses the stream's transform and resolves the
+// alchemy contracts it calls, once per attempt, before any destination effect.
+func prepareContinuousTransform(ctx context.Context, cfg *ContinuousConfig) error {
+	if cfg.Spec.Transform == "" {
+		return nil
+	}
+	def, err := transform.Parse([]byte(cfg.Spec.Transform))
+	if err != nil {
+		return telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err))
+	}
+	contracts, err := resolveContracts(ctx, cfg.Spec.Tenant, cfg.Functions, def, cfg.Spec.Resources)
+	if err != nil {
+		return telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err))
+	}
+	cfg.transform, cfg.contracts = def, contracts
 	return nil
 }
 
@@ -478,17 +536,17 @@ func continuousAudit(spec filament.RunSpec) pipeline.AuditConfig {
 func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*pipeline.Pipeline, error) {
 	spec := cfg.Spec
 	audit := continuousAudit(spec)
-	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit}
+	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit, Transform: cfg.transform, Contracts: cfg.contracts, Functions: cfg.Functions, FunctionBatch: cfg.FunctionBatch}
 	if schemaSink, ok := cfg.Sink.(filament.Schematized); ok {
-		// The pipeline hands over the shaped layout, so compare against the
-		// planned schema shaped the same way.
+		// The pipeline hands over the layout the sink receives, so compare
+		// against the planned schema transformed and shaped the same way.
 		pipelineConfig.PrepareSchema = func(ctx context.Context, resource string, schema rowmodel.Schema) error {
 			if planned, ok := cfg.Schemas[resource]; cfg.messagePolicy == "" && ok {
-				shaped, err := auditSchema(planned, audit.CDC, audit.CDCAppend)
-				if err != nil {
+				shaped, err := continuousSinkSchema(cfg, resource, planned)
+				if err != nil && !errors.Is(err, errPlannedTransform) {
 					return err
 				}
-				if shaped.Equal(schema) {
+				if err == nil && shaped.Equal(schema) {
 					return nil
 				}
 			}
