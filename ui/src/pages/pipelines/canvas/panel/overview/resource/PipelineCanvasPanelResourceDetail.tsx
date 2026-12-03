@@ -84,7 +84,6 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
   const {
     isContinuous,
     hasReadLevers,
-    isTransformable,
     isLoading,
     isLoadingColumns,
     sourceConnectionId,
@@ -382,29 +381,28 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                 onChange={handlePartitionsChange}
               />
             )}
-            {isTransformable &&
-              (isLoadingColumns ? (
-                <PipelineCanvasPanelResourceTransformSectionPending />
-              ) : (
-                <CatchBoundary
-                  getResetKey={() => edge.id}
-                  errorComponent={PipelineCanvasPanelResourceTransformSectionError}
-                >
-                  <Suspense fallback={<PipelineCanvasPanelResourceTransformSectionPending />}>
-                    <PipelineTransformFieldsProvider
-                      definition={edge.data?.transform}
-                      onChange={handleTransformChange}
-                      resource={resource}
-                      columns={selectedColumns}
-                      columnSelection={selectedColumnNames}
-                      sourceConnectionId={sourceConnectionId}
-                      isReadOnly={isReadOnly}
-                    >
-                      <PipelineCanvasPanelResourceTransformSection />
-                    </PipelineTransformFieldsProvider>
-                  </Suspense>
-                </CatchBoundary>
-              ))}
+            {isLoadingColumns ? (
+              <PipelineCanvasPanelResourceTransformSectionPending />
+            ) : (
+              <CatchBoundary
+                getResetKey={() => edge.id}
+                errorComponent={PipelineCanvasPanelResourceTransformSectionError}
+              >
+                <Suspense fallback={<PipelineCanvasPanelResourceTransformSectionPending />}>
+                  <PipelineTransformFieldsProvider
+                    definition={edge.data?.transform}
+                    onChange={handleTransformChange}
+                    resource={resource}
+                    columns={selectedColumns}
+                    columnSelection={selectedColumnNames}
+                    sourceConnectionId={sourceConnectionId}
+                    isReadOnly={isReadOnly}
+                  >
+                    <PipelineCanvasPanelResourceTransformSection />
+                  </PipelineTransformFieldsProvider>
+                </Suspense>
+              </CatchBoundary>
+            )}
           </Flex>
         </ScrollArea>
       </FlexItem>
