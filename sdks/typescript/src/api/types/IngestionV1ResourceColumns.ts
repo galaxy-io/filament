@@ -11,4 +11,6 @@ export interface IngestionV1ResourceColumns {
     selectableColumns?: boolean | undefined;
     /** The resource's partitions an edge may select; empty when it is not partitioned. */
     partitions?: string[] | undefined;
+    /** The source takes a cursor start value in place of a first-run backfill. */
+    cursorStart?: boolean | undefined;
 }
