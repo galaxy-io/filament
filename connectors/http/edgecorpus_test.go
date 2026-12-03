@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"math/big"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
@@ -91,6 +92,9 @@ func TestEdgeCorpusDecimals(t *testing.T) {
 				if !w.wrote {
 					t.Fatalf("decimal %s into (%d,%d): nothing written", c.Text, c.Precision, c.Scale)
 				}
+				if want := expectedDecimal(c.Text, c.Scale, t); w.decimal != want {
+					t.Fatalf("decimal %s into (%d,%d) = %v, want %v", c.Text, c.Precision, c.Scale, w.decimal, want)
+				}
 			case edgecorpus.Loud:
 				if err == nil {
 					t.Fatalf("decimal %s into (%d,%d) accepted, want an error", c.Text, c.Precision, c.Scale)
@@ -103,4 +107,22 @@ func TestEdgeCorpusDecimals(t *testing.T) {
 func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// expectedDecimal derives the coefficient of text at the given scale
+// independently of the production parser: the text as an exact rational,
+// scaled by 10^scale, must be a whole number, and that number is the
+// decimal128 coefficient.
+func expectedDecimal(text string, scale int, t *testing.T) decimal128.Num {
+	t.Helper()
+	r, ok := new(big.Rat).SetString(text)
+	if !ok {
+		t.Fatalf("expectedDecimal: cannot parse %q", text)
+	}
+	mul := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
+	coeff := new(big.Rat).Mul(r, new(big.Rat).SetInt(mul))
+	if !coeff.IsInt() {
+		t.Fatalf("expectedDecimal: %q at scale %d is not a whole coefficient", text, scale)
+	}
+	return decimal128.FromBigInt(coeff.Num())
 }

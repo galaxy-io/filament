@@ -28,9 +28,9 @@ import "github.com/galaxy-io/filament/rowmodel"
 type Expectation int
 
 const (
-	// Exact: the value converts, and the result is the same value.
+	// Exact means the value converts, and the result is the same value.
 	Exact Expectation = iota
-	// Loud: the value cannot be represented exactly, so the conversion
+	// Loud means the value cannot be represented exactly, so the conversion
 	// must fail with an error. Silently rounding, clamping, folding or
 	// substituting a different value is the bug this corpus exists for.
 	Loud
