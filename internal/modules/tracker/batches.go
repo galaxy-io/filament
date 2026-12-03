@@ -143,7 +143,13 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 	}
 
 	m.rememberBoundary(env, d.CheckpointPolicy)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	cp, persist, err := m.foldCursor(ctx, env, seq, d.Checkpoint)
+	if err != nil {
+		// Nak: the totals dedup mark already covers this fact, so the
+		// redelivery retries only the cursor fold (retryCursor).
+		return err
+	}
+	if cp != nil && persist {
 		// Totals reach the store before the cursor that covers them.
 		if err := m.flushTotals(ctx, env.Tenant, env.Run); err != nil {
 			return err

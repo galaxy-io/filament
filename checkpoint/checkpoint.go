@@ -327,13 +327,49 @@ func (k *KeysetCheckpoint) ApplyShardDelta(part int, seq uint64, key []string) b
 	return true
 }
 
+// Tentative returns the form of k that may be persisted before the
+// commit boundary promotes it: each shard keeps durable's resume key,
+// sequence and Done flag, and the progress folded since durable moves
+// into Pending. The folded prefix is represented by its last sequence
+// and key, which is all a later drain or gap-filling fold needs to
+// reconstruct the folded state. A tracker restart therefore recovers
+// tentative progress from Pending without the stored checkpoint ever
+// advancing the resume cursor before commit.
+func (k KeysetCheckpoint) Tentative(durable KeysetCheckpoint) KeysetCheckpoint {
+	out := k
+	out.Shards = make([]KeysetShard, len(k.Shards))
+	for i, shard := range k.Shards {
+		frozen := KeysetShard{Lo: shard.Lo, Hi: shard.Hi}
+		if i < len(durable.Shards) {
+			frozen.Key = durable.Shards[i].Key
+			frozen.Seq = durable.Shards[i].Seq
+			frozen.Done = durable.Shards[i].Done
+		}
+		if len(shard.Pending) > 0 {
+			frozen.Pending = make(map[uint64][]string, len(shard.Pending))
+			for seq, key := range shard.Pending {
+				frozen.Pending[seq] = slices.Clone(key)
+			}
+		}
+		if shard.Seq > frozen.Seq {
+			if frozen.Pending == nil {
+				frozen.Pending = map[uint64][]string{}
+			}
+			frozen.Pending[shard.Seq-1] = slices.Clone(shard.Key)
+		}
+		out.Shards[i] = frozen
+	}
+	return out
+}
+
 // DrainShardPending applies every buffered shard delta in sequence order,
 // skipping sequences that never folded. Call it only when completion
 // proves every batch of the resource landed: at that point a missing
-// sequence is a delta whose fact was acked before a tracker restart and
-// will never be redelivered, not a batch still in flight. Draining moves
-// the shard key to the last buffered key; without it the checkpoint would
-// stay stranded behind the lost sequence. Reports whether state changed.
+// sequence belongs to a landed batch whose fact never folded (a dropped
+// publish, or a nak still awaiting redelivery), not a batch still in
+// flight. Draining moves the shard key to the last buffered key; without
+// it the checkpoint would stay stranded behind the missing sequence.
+// Reports whether state changed.
 func (k *KeysetCheckpoint) DrainShardPending() bool {
 	changed := false
 	for i := range k.Shards {
