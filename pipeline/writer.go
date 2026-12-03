@@ -82,7 +82,7 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		p.registryMu.Lock()
 		registered := p.schemas[b.Resource]
 		p.registryMu.Unlock()
-		registered.preparation.once.Do(func() { registered.preparation.err = p.prepareSchema(ctx, b.Resource, registered.model.Clone()) })
+		registered.preparation.once.Do(func() { registered.preparation.err = p.prepareSchema(ctx, b.Resource, registered.output.Clone()) })
 		if err := registered.preparation.err; err != nil {
 			p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("prepare schema for %s: %w", b.Resource, err))})
 			return false

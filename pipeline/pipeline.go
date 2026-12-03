@@ -50,7 +50,9 @@ type Config struct {
 	MessageSchemaPolicy schemadrift.Policy
 	MessageSchemas      map[string]schemadrift.MessageLayout
 	// PrepareSchema runs once per admitted resource layout, on the writer,
-	// before its first Apply. Live message layouts change only between epochs.
+	// before its first Apply, with the layout the sink receives: after the
+	// transform, CDC history and lineage. Live message layouts change only
+	// between epochs.
 	PrepareSchema func(context.Context, string, rowmodel.Schema) error
 	Tenant        filament.TenantID
 	Run           filament.RunID
