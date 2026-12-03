@@ -157,6 +157,7 @@ resources:
       origin: string?
       bundle_sid: string?
       uri: string
+      subresource_uris: json
       raw: {path: $, type: json, mode: remainder}
 discovery:
   mode: static
