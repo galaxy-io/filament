@@ -1,0 +1,122 @@
+---
+title: "OpenAI source connector"
+sidebarTitle: "OpenAI"
+description: "Read API usage, costs, projects, API keys, rate limits, members, and audit logs from an OpenAI Platform organization"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-openai-dark.svg"
+---
+
+Connector ID `openai`
+
+The OpenAI source reads daily API usage and costs for an OpenAI Platform
+organization, along with the projects, members, API keys, and rate limits
+behind them, and the organization's audit log. It calls the OpenAI
+[Administration API](https://developers.openai.com/api/reference/administration/overview)
+through an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+It has been checked against OpenAI's API reference and tested with mock
+responses, but has not yet been tested against a live organization.
+It targets API version `v1`.
+
+This connector covers API usage billed to the Platform organization. ChatGPT
+and Codex seat usage in a ChatGPT Enterprise workspace is read by the
+ChatGPT Enterprise source, `chatgpt`.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `admin_api_key` | Connection | | Required. Secret. Admin API key that starts with `sk-admin-`. |
+
+Create the key in the OpenAI Platform under **Settings → Organization → Admin
+keys**. Admin keys only work with the Administration API. A project or user
+API key is rejected. The connection test reads `projects`.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `projects` | `GET /v1/organization/projects` | |
+| `project_users` | `GET /v1/organization/projects/{project_id}/users` | `projects` |
+| `project_service_accounts` | `GET /v1/organization/projects/{project_id}/service_accounts` | `projects` |
+| `project_api_keys` | `GET /v1/organization/projects/{project_id}/api_keys` | `projects` |
+| `project_rate_limits` | `GET /v1/organization/projects/{project_id}/rate_limits` | `projects` |
+| `users` | `GET /v1/organization/users` | |
+| `invites` | `GET /v1/organization/invites` | |
+| `admin_api_keys` | `GET /v1/organization/admin_api_keys` | |
+| `audit_logs` | `GET /v1/organization/audit_logs` | |
+| `usage_completions` | `GET /v1/organization/usage/completions` | |
+| `usage_decisions` | `GET /v1/organization/usage/decisions` | |
+| `usage_embeddings` | `GET /v1/organization/usage/embeddings` | |
+| `usage_moderations` | `GET /v1/organization/usage/moderations` | |
+| `usage_images` | `GET /v1/organization/usage/images` | |
+| `usage_audio_speeches` | `GET /v1/organization/usage/audio_speeches` | |
+| `usage_audio_transcriptions` | `GET /v1/organization/usage/audio_transcriptions` | |
+| `usage_vector_stores` | `GET /v1/organization/usage/vector_stores` | |
+| `usage_code_interpreter_sessions` | `GET /v1/organization/usage/code_interpreter_sessions` | |
+| `usage_file_search_calls` | `GET /v1/organization/usage/file_search_calls` | |
+| `usage_web_search_calls` | `GET /v1/organization/usage/web_search_calls` | |
+| `costs` | `GET /v1/organization/costs` | |
+
+Every resource except `audit_logs` is selected by default. Audit logging can be
+turned off for an organization, so select it only when it is on.
+
+Each usage resource and `costs` has one row per UTC day. `start_time` and
+`end_time` hold the day's bounds in Unix seconds, and `bucket_start` and
+`bucket_end` hold the same bounds as timestamps. The `results` column is a
+JSON array with one entry per combination of the dimensions OpenAI allows for
+that report.
+
+| Resource | Grouped by |
+|---|---|
+| `usage_completions`, `usage_decisions` | Project, user, API key, model, batch, service tier, API source |
+| `usage_embeddings`, `usage_moderations`, `usage_audio_speeches`, `usage_audio_transcriptions` | Project, user, API key, model |
+| `usage_images` | Project, user, API key, model, size, source |
+| `usage_vector_stores`, `usage_code_interpreter_sessions` | Project |
+| `usage_file_search_calls` | Project, user, API key, vector store |
+| `usage_web_search_calls` | Project, user, API key, model, context level, API source |
+| `costs` | Project, line item, API key, API source |
+
+Completions entries hold input, cached, audio, image, and output tokens and the
+request count. Other reports hold their own measure, such as images, characters,
+seconds, bytes, or sessions. `costs` entries hold `amount.value` in the
+lowercase `amount.currency`, usually `usd`, with the line item's quantity and
+unit. Days with no usage are returned with an empty `results` array.
+
+`projects` includes archived projects. `project_api_keys` lists keys whether
+or not their owner still has project access, with the redacted value and owner.
+Full key values are never returned. `audit_logs` keeps each event's
+type-specific details, such as `project.created`, in `raw`.
+
+The connector leaves out a few families. Per-user cost grouping is left out
+because OpenAI rejects some user and project combinations. Organization roles,
+groups, and their project assignments are not included yet.
+
+## Modes
+
+All resources support full reads. Usage resources and `costs` also support
+incremental reads on `start_time`. Each run sends the saved day as
+`start_time`, with a three-day lookback by default, so recent days are read
+again as late data arrives. The checkpoint key is the resource name followed by
+`_start_time`, such as `usage_completions_start_time`, and uses the `numeric`
+comparator.
+
+Use **upsert** keyed on `start_time` for usage and cost resources. A re-read
+day replaces the stored row and its whole `results` array. Full reads and the
+first incremental run start at January 1, 2020.
+
+`audit_logs` supports incremental reads on `effective_at`, sent as
+`effective_at[gte]` with a five-minute lookback. Its checkpoint key is
+`audit_logs_effective_at`. Use **append** or **upsert** keyed on `id`.
+
+The other resources are read in full. Full replacement removes deleted
+members, invites, and keys.
+
+## Behavior
+
+- **Auth.** The Admin key is sent as a bearer token to
+  `https://api.openai.com/v1`.
+- **Pagination.** Usage and cost reports page with `page` and `next_page`, 31
+  days at a time. Lists page with `after` and `has_more`, 100 items at a time.
+- **Rate limits.** Requests are paced at two per second. HTTP 429 responses are
+  retried after `Retry-After`.
+- **Backfill.** A first read covers every day since 2020 for each usage
+  resource, about 80 requests per resource.

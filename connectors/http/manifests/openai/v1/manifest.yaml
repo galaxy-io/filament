@@ -1,0 +1,482 @@
+version: 1
+name: openai
+display_name: OpenAI
+description: Developer platform for building with GPT and other frontier models through the API, where organizations manage projects, keys and rate limits and track usage and spend.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-openai-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-openai-light.svg
+api_version: "v1"
+config:
+  admin_api_key:
+    type: secret
+    required: true
+    help: Admin API key (sk-admin-...) from the OpenAI Platform organization settings.
+defaults:
+  method: GET
+  response:
+    pagination:
+      cursor:
+        response: last_id
+        request: query.after
+        more: has_more
+        null_terminates: true
+field_sets:
+  report_bucket:
+    start_time: int64
+    end_time: int64
+    bucket_start: {path: start_time, type: timestamptz}
+    bucket_end: {path: end_time, type: timestamptz}
+    results: json
+connection:
+  base_url: https://api.openai.com/v1
+  auth:
+    bearer: config.admin_api_key
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  rate_limit:
+    requests_per_second: 2
+resources:
+  - name: projects
+    path: /organization/projects
+    query: {limit: "100", include_archived: "true"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      object: string
+      name: string?
+      status: string?
+      residency: string?
+      external_key_id: string?
+      created_at: timestamptz
+      archived_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {project_id: id}
+
+  - name: project_users
+    path: /organization/projects/{project_id}/users
+    params: {project_id: parent.project_id}
+    for_each: projects
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [project_id, id]
+    fields:
+      project_id: {path: parent.project_id, type: string}
+      id: string
+      object: string
+      email: string?
+      name: string?
+      role: string
+      added_at: timestamptz
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: project_service_accounts
+    path: /organization/projects/{project_id}/service_accounts
+    params: {project_id: parent.project_id}
+    for_each: projects
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [project_id, id]
+    fields:
+      project_id: {path: parent.project_id, type: string}
+      id: string
+      object: string
+      name: string
+      role: string
+      created_at: timestamptz
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: project_api_keys
+    path: /organization/projects/{project_id}/api_keys
+    params: {project_id: parent.project_id}
+    for_each: projects
+    query: {limit: "100", owner_project_access: any}
+    records: $.data
+    primary_key: [project_id, id]
+    fields:
+      project_id: {path: parent.project_id, type: string}
+      id: string
+      object: string
+      name: string
+      redacted_value: string
+      owner_project_access: string
+      owner_type: {path: owner.type, type: string, nullable: true}
+      owner: json?
+      created_at: timestamptz
+      last_used_at: timestamptz?
+      expires_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: project_rate_limits
+    path: /organization/projects/{project_id}/rate_limits
+    params: {project_id: parent.project_id}
+    for_each: projects
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [project_id, id]
+    fields:
+      project_id: {path: parent.project_id, type: string}
+      id: string
+      object: string
+      model: string
+      max_requests_per_1_minute: int64?
+      max_tokens_per_1_minute: int64?
+      max_requests_per_1_day: int64?
+      max_images_per_1_minute: int64?
+      max_audio_megabytes_per_1_minute: int64?
+      batch_1_day_max_input_tokens: int64?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: users
+    path: /organization/users
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      object: string
+      email: string?
+      name: string?
+      role: string?
+      added_at: timestamptz
+      projects: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: invites
+    path: /organization/invites
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      object: string
+      email: string
+      role: string
+      status: string
+      created_at: timestamptz
+      expires_at: timestamptz?
+      accepted_at: timestamptz?
+      projects: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: admin_api_keys
+    path: /organization/admin_api_keys
+    query: {limit: "100", order: asc}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      object: string
+      name: string?
+      redacted_value: string
+      owner: json?
+      created_at: timestamptz
+      last_used_at: timestamptz?
+      expires_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Audit logging can be turned off for an organization, so this resource
+  # is not selected by default.
+  - name: audit_logs
+    path: /organization/audit_logs
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      effective_at: int64
+      occurred_at: {path: effective_at, type: timestamptz}
+      actor: json?
+      project: json?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: effective_at
+      start_param: effective_at[gte]
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: audit_logs_effective_at
+      overlap_seconds: 300
+
+  # Usage and cost reports have one row per UTC day. results holds one entry
+  # per combination of the grouped dimensions, so a re-read day replaces
+  # that day's rows whole. Full reads and first incremental runs start at
+  # 2020-01-01.
+
+  - name: usage_completions
+    path: /organization/usage/completions?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model&group_by=batch&group_by=service_tier&group_by=api_source
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_completions_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_decisions
+    path: /organization/usage/decisions?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model&group_by=batch&group_by=service_tier&group_by=api_source
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_decisions_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_embeddings
+    path: /organization/usage/embeddings?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_embeddings_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_moderations
+    path: /organization/usage/moderations?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_moderations_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_images
+    path: /organization/usage/images?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model&group_by=size&group_by=source
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_images_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_audio_speeches
+    path: /organization/usage/audio_speeches?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_audio_speeches_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_audio_transcriptions
+    path: /organization/usage/audio_transcriptions?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_audio_transcriptions_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_vector_stores
+    path: /organization/usage/vector_stores?group_by=project_id
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_vector_stores_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_code_interpreter_sessions
+    path: /organization/usage/code_interpreter_sessions?group_by=project_id
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_code_interpreter_sessions_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_file_search_calls
+    path: /organization/usage/file_search_calls?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=vector_store_id
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_file_search_calls_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+
+  - name: usage_web_search_calls
+    path: /organization/usage/web_search_calls?group_by=project_id&group_by=user_id&group_by=api_key_id&group_by=model&group_by=context_level&group_by=api_source
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: usage_web_search_calls_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+  - name: costs
+    path: /organization/costs?group_by=project_id&group_by=line_item&group_by=api_key_id&group_by=api_source
+    query: {start_time: "1577836800", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [start_time]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: start_time
+      start_param: start_time
+      inject_into: query
+      comparator: numeric
+      checkpoint_key: costs_start_time
+      initial: "1577836800"
+      overlap_seconds: 259200
+discovery:
+  mode: static
+  default_resources: [projects, project_users, project_service_accounts, project_api_keys, project_rate_limits, users, invites, admin_api_keys, usage_completions, usage_decisions, usage_embeddings, usage_moderations, usage_images, usage_audio_speeches, usage_audio_transcriptions, usage_vector_stores, usage_code_interpreter_sessions, usage_file_search_calls, usage_web_search_calls, costs]
