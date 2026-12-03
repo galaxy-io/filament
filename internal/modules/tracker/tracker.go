@@ -52,10 +52,14 @@ type bmAccount struct {
 	acked   map[int]int
 	want    map[int]int
 	wantSet map[int]bool
+	// seen holds the stream sequences already counted, so a redelivered
+	// ack is not added twice. Entries live as long as the account: one
+	// per coarse batch of the run, evicted with it at the terminal fact.
+	seen map[uint64]bool
 }
 
 func newBmAccount() *bmAccount {
-	return &bmAccount{acked: map[int]int{}, want: map[int]int{}, wantSet: map[int]bool{}}
+	return &bmAccount{acked: map[int]int{}, want: map[int]int{}, wantSet: map[int]bool{}, seen: map[uint64]bool{}}
 }
 
 type ckKey struct {
@@ -162,7 +166,7 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 			m.logDuplicate(f, msg.Seq())
 			// Totals are deduped, but a cursor save from the first
 			// delivery may still be owed after a failed persist.
-			return m.retryCursor(ctx, f.Envelope, d)
+			return m.retryCursor(ctx, f.Envelope, msg.Seq(), d)
 		}
 		return m.foldBatch(ctx, f.Envelope, msg.Seq(), d)
 	}
@@ -314,8 +318,7 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 		}); err != nil {
 			return err
 		}
-		m.flushResource(ctx, env.Tenant, env.Run, env.Resource)
-		return nil
+		return m.flushResource(ctx, env.Tenant, env.Run, env.Resource)
 
 	case events.ResourceFailedEvent:
 		if err := m.mutate(ctx, env, func(r *filament.RunState) {
@@ -400,7 +403,11 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 		return err
 	}
 	m.observeBatch(ctx, env, pipeline, d.Records, d.Bytes)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	cp, persist, err := m.foldCursor(ctx, env, 0, d.Checkpoint)
+	if err != nil {
+		return err
+	}
+	if cp != nil && persist {
 		if err := m.saveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
 			m.observeCheckpointFailure(ctx)
 			if m.log != nil {
@@ -568,22 +575,26 @@ func (m *Module) rememberBoundary(env events.Envelope, policy filament.Checkpoin
 // foldCursor merges a batch.written keyset delta into the resource's accumulated
 // checkpoint and reports whether the run's persist cadence is due. Returns (nil,false)
 // for a non-keyset batch or before the shard layout (the plan) has been seeded.
-func (m *Module) foldCursor(ctx context.Context, env events.Envelope, cp *filament.CheckpointData) (filament.Checkpoint, bool) {
+// seq is the fact's stream sequence, used to dedupe coarse acks; zero means
+// the caller has no sequence and the fold counts the delivery as new. A
+// checkpoint load failure is returned as an error so the fact naks and its
+// redelivery folds the delta, instead of acking past it.
+func (m *Module) foldCursor(ctx context.Context, env events.Envelope, seq uint64, cp *filament.CheckpointData) (filament.Checkpoint, bool, error) {
 	if cp == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	delta := checkpoint.DecodeDelta(cp)
 	switch delta.Kind {
 	case checkpoint.DeltaCoarse:
-		return m.foldBitmap(ctx, env, delta.Part, delta.Ack, delta.Want, delta.HasWant)
+		return m.foldBitmap(ctx, env, seq, delta.Part, delta.Ack, delta.Want, delta.HasWant)
 	case checkpoint.DeltaStream:
 		return m.foldStream(ctx, env, cp)
 	case checkpoint.DeltaShard:
 		return m.foldShard(ctx, env, delta)
 	case checkpoint.DeltaUnknown:
-		return nil, false
+		return nil, false, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // foldShard folds a keyset shard delta in per-part sequence order. A delta
@@ -598,23 +609,30 @@ func (m *Module) foldCursor(ctx context.Context, env events.Envelope, cp *filame
 // rebuilt from later deltas after a restart: an acked-but-unpersisted fold
 // leaves a sequence gap no redelivery fills, and the shard checkpoint
 // strands behind it. Persisting the fold (buffer included) makes the ack
-// safe. Commit-gated resources still defer the actual write to the commit
-// boundary inside persistCheckpoint; their restart gap is closed by the
-// completion drain in flushResource and flushRunFor.
-func (m *Module) foldShard(ctx context.Context, env events.Envelope, delta checkpoint.Delta) (filament.Checkpoint, bool) {
+// safe. Commit-gated resources persist the fold as tentative run progress
+// inside persistCheckpoint, durable across a tracker restart but not the
+// resume cursor until completion promotes it.
+func (m *Module) foldShard(ctx context.Context, env events.Envelope, delta checkpoint.Delta) (filament.Checkpoint, bool, error) {
 	key := ckKey{env.Run, env.Resource}
 
 	m.mu.Lock()
 	base, ok := m.cp[key]
 	if !ok {
-		base = m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover layout after a restart
-		m.cp[key] = base
-		m.persisted[key] = base
+		loaded, err := m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover layout after a restart
+		if err != nil {
+			m.mu.Unlock()
+			return nil, false, err // leave the cache unseeded so the redelivery loads again
+		}
+		base = loaded
+		if base != nil {
+			m.cp[key] = base
+			m.persisted[key] = base
+		}
 	}
 	ks, ok := checkpoint.ParseKeyset(base)
 	if !ok || delta.Part < 0 || delta.Part >= len(ks.Shards) {
 		m.mu.Unlock()
-		return nil, false // layout not seeded yet, or delta for an unknown shard
+		return nil, false, nil // layout not seeded yet, or delta for an unknown shard
 	}
 	if !ks.ApplyShardDelta(delta.Part, delta.Seq, delta.Key) {
 		// Already folded, or a redelivery of a buffered delta. A save is
@@ -623,12 +641,12 @@ func (m *Module) foldShard(ctx context.Context, env events.Envelope, delta check
 		owed := m.cp[key] != m.persisted[key]
 		cp := m.cp[key]
 		m.mu.Unlock()
-		return cp, owed
+		return cp, owed, nil
 	}
 	merged := ks.ToCheckpoint(base.Resource())
 	m.cp[key] = merged
 	m.mu.Unlock()
-	return merged, true
+	return merged, true, nil
 }
 
 // markPersisted records cp as the resource's durable cursor state after a
@@ -639,14 +657,23 @@ func (m *Module) markPersisted(env events.Envelope, cp filament.Checkpoint) {
 	m.mu.Unlock()
 }
 
-// retryCursor re-attempts a shard cursor save a redelivered batch fact
-// still owes. The fact's totals were already applied and deduped, so only
-// the cursor fold runs again; it is idempotent by sequence and reports a
-// save as owed only while the folded state is not yet durable.
-func (m *Module) retryCursor(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
-	cp, persist := m.foldCursor(ctx, env, d.Checkpoint)
+// retryCursor re-attempts a cursor save a redelivered batch fact still
+// owes. The fact's totals were already applied and deduped, so only the
+// cursor fold runs again; every fold is idempotent under redelivery
+// (shard and stream by sequence, coarse acks by stream sequence) and
+// reports a save as owed only while the folded state is not yet durable.
+// Pending totals flush first, keeping the foldBatch ordering: totals
+// reach the store before the cursor that covers them.
+func (m *Module) retryCursor(ctx context.Context, env events.Envelope, seq uint64, d events.BatchWrittenEvent) error {
+	cp, persist, err := m.foldCursor(ctx, env, seq, d.Checkpoint)
+	if err != nil {
+		return err
+	}
 	if cp == nil || !persist {
 		return nil
+	}
+	if err := m.flushTotals(ctx, env.Tenant, env.Run); err != nil {
+		return err
 	}
 	if err := m.saveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
 		m.observeCheckpointFailure(ctx)
@@ -659,19 +686,24 @@ func (m *Module) retryCursor(ctx context.Context, env events.Envelope, d events.
 // foldStream folds a change-stream position delta: the newer position (guarded by the
 // per-run seq, since concurrent writers can publish batch facts out of order) replaces
 // the resource's cursor wholesale — a stream cursor has no shard layout to merge into.
-func (m *Module) foldStream(ctx context.Context, env events.Envelope, cp *filament.CheckpointData) (filament.Checkpoint, bool) {
+func (m *Module) foldStream(ctx context.Context, env events.Envelope, cp *filament.CheckpointData) (filament.Checkpoint, bool, error) {
 	key := ckKey{env.Run, env.Resource}
 
 	m.mu.Lock()
 	base, ok := m.cp[key]
 	if !ok {
-		base = m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover position after a restart
+		loaded, err := m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover position after a restart
+		if err != nil {
+			m.mu.Unlock()
+			return nil, false, err // leave the cache unseeded so the redelivery loads again
+		}
+		base = loaded
 		m.cp[key] = base
 	}
 	merged := checkpoint.MergeStream(base, cp)
 	if merged == nil {
 		m.mu.Unlock()
-		return nil, false
+		return nil, false, nil
 	}
 	m.cp[key] = merged
 	m.since[key]++
@@ -680,14 +712,14 @@ func (m *Module) foldStream(ctx context.Context, env events.Envelope, cp *filame
 		m.since[key] = 0
 	}
 	m.mu.Unlock()
-	return merged, persist
+	return merged, persist, nil
 }
 
 // foldBitmap accumulates a bitmap shard's write acks against its expected total and, when
 // the part is fully written, flips its Done flag in the resource checkpoint and persists.
 // Returns (nil, false) for a plain ack or before completion. Order-independent of whether
 // the want marker or the acks land first, so it is correct under parallel writers.
-func (m *Module) foldBitmap(ctx context.Context, env events.Envelope, part, ack, want int, hasWant bool) (filament.Checkpoint, bool) {
+func (m *Module) foldBitmap(ctx context.Context, env events.Envelope, seq uint64, part, ack, want int, hasWant bool) (filament.Checkpoint, bool, error) {
 	key := ckKey{env.Run, env.Resource}
 
 	m.mu.Lock()
@@ -695,13 +727,29 @@ func (m *Module) foldBitmap(ctx context.Context, env events.Envelope, part, ack,
 
 	base, ok := m.cp[key]
 	if !ok {
-		base = m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover layout after a restart
-		m.cp[key] = base
+		loaded, err := m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource) // recover layout after a restart
+		if err != nil {
+			return nil, false, err // leave the cache unseeded so the redelivery loads again
+		}
+		base = loaded
+		if base != nil {
+			m.cp[key] = base
+		}
 	}
 	acct, ok := m.bm[key]
 	if !ok {
 		acct = newBmAccount()
 		m.bm[key] = acct
+	}
+	if seq > 0 && acct.seen[seq] {
+		// Already counted. A save is still owed when the Done flip from
+		// the first delivery did not persist, so the redelivery retries
+		// it instead of counting the ack again.
+		cp := m.cp[key]
+		return cp, cp != nil && cp != m.persisted[key], nil
+	}
+	if seq > 0 {
+		acct.seen[seq] = true
 	}
 	acct.acked[part] += ack
 	if hasWant {
@@ -709,34 +757,43 @@ func (m *Module) foldBitmap(ctx context.Context, env events.Envelope, part, ack,
 		acct.wantSet[part] = true
 	}
 	if !acct.wantSet[part] || acct.acked[part] < acct.want[part] {
-		return nil, false // shard not fully written yet
+		return nil, false, nil // shard not fully written yet
 	}
 
 	ks, ok := checkpoint.ParseKeyset(base)
 	if !ok || part < 0 || part >= len(ks.Shards) || ks.Shards[part].Done {
-		return nil, false // layout not seeded yet, or already complete
+		return nil, false, nil // layout not seeded yet, or already complete
 	}
 	ks.Shards[part].Done = true
 	merged := ks.ToCheckpoint(base.Resource())
 	m.cp[key] = merged
-	return merged, true // a completed shard is durable progress — persist immediately
+	return merged, true, nil // a completed shard is durable progress — persist immediately
 }
 
 // flushResource flushes apply-durable progress at resource completion. A
 // commit-gated cursor remains tentative until the completed run fact proves
-// that sink Commit succeeded.
-func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, run filament.RunID, resource string) {
+// that sink Commit succeeded. A load or persist failure is returned so the
+// completion fact naks and its redelivery retries the flush.
+func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, run filament.RunID, resource string) error {
 	key := ckKey{run, resource}
 	m.mu.Lock()
 	cp := m.cp[key]
 	if cp == nil {
-		cp = m.loadCheckpoint(ctx, tenant, run, resource)
+		loaded, err := m.loadCheckpoint(ctx, tenant, run, resource)
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		cp = loaded
 	}
-	// Resource completion proves every batch landed (facts are delivered
-	// in stream order, so this resource's batch facts all folded first).
-	// A shard sequence still missing at this point is a delta acked
-	// before a tracker restart, never a batch in flight: drain the
-	// buffered deltas across it instead of persisting a stranded cursor.
+	// Resource completion is published only after the sink commit
+	// succeeds and every writer has finished, so a shard sequence
+	// still missing here belongs to a batch that landed but whose
+	// fact never folded (a dropped publish, or a nak still awaiting
+	// redelivery), never to a batch in flight. Drain the buffered
+	// deltas across it instead of persisting a stranded cursor. A
+	// resource whose batch failed never completes, and failed
+	// resources are excluded from the run-level drain.
 	if ks, ok := checkpoint.ParseKeyset(cp); ok && ks.DrainShardPending() {
 		cp = ks.ToCheckpoint(cp.Resource())
 		m.cp[key] = cp
@@ -758,10 +815,11 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 					filament.Field{Key: "reason", Value: string(checkpointReasonResourceCompleted)},
 				)
 			}
-		} else {
-			m.markPersisted(events.Envelope{Run: run, Resource: resource}, cp)
+			return err
 		}
+		m.markPersisted(events.Envelope{Run: run, Resource: resource}, cp)
 	}
+	return nil
 }
 
 // flushRunFor persists every accumulated cursor for the run. Incremental and CDC
@@ -770,10 +828,12 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 // attempt-local resume behavior.
 //
 // When drain is set (run completion), each resource not in drainExcept has
-// its buffered shard deltas drained across any lost sequence first, as in
-// flushResource: completion proves its batches landed. Failed, canceled
-// and paused runs never drain, because a missing sequence there can still
-// be a batch that never landed, and the resume must re-read it.
+// its buffered shard deltas drained across any missing sequence first, as
+// in flushResource: completion follows a successful sink commit with every
+// writer finished, so a missing sequence belongs to a landed batch whose
+// fact never folded. Failed, canceled and paused runs never drain,
+// because a missing sequence there can still be a batch that never
+// landed, and the resume must re-read it.
 func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason, drain bool, drainExcept map[string]bool) error {
 	m.mu.Lock()
 	pending := make(map[string]filament.Checkpoint)
@@ -862,14 +922,35 @@ func (m *Module) persistCheckpoint(
 	m.mu.Lock()
 	boundary := m.boundary[ckKey{run: run, resource: cp.Resource()}]
 	m.mu.Unlock()
-	if boundary == filament.CheckpointAfterCommit && !promoteCommitGated {
-		return false, nil
-	}
 	state, err := m.ds.LoadRun(ctx, tenant, run)
 	if err != nil {
 		return false, err
 	}
 	mode := filament.SourcePolicyForIngestion(filament.TypeFor(state.Request.IngestionTypes, cp.Resource())).Mode
+	if boundary == filament.CheckpointAfterCommit && !promoteCommitGated {
+		if mode == filament.ModeIncremental || mode == filament.ModeCDC {
+			return false, nil
+		}
+		// Snapshot progress is saved in tentative form: the stored
+		// resume key stays at its promoted value and folded progress
+		// moves into the shard pending buffer, so a tracker restart
+		// recovers it without the checkpoint advancing before commit.
+		// Completion promotes the full state through the path below.
+		save := cp
+		if ks, ok := checkpoint.ParseKeyset(cp); ok {
+			stored, err := m.ds.LoadCheckpoint(ctx, tenant, run, cp.Resource())
+			if err != nil && !errors.Is(err, filament.ErrNotFound) {
+				return false, err
+			}
+			durable, _ := checkpoint.ParseKeyset(stored)
+			save = ks.Tentative(durable).ToCheckpoint(cp.Resource())
+		}
+		if err := m.ds.SaveCheckpoint(ctx, tenant, run, save); err != nil {
+			return false, err
+		}
+		m.logCheckpointPersisted(run, save, mode, "run", reason)
+		return true, nil
+	}
 	if mode == filament.ModeIncremental || mode == filament.ModeCDC {
 		if !promoteCommitGated {
 			return false, nil
@@ -916,29 +997,42 @@ func (m *Module) logCheckpointPersisted(
 	m.log.Debug("checkpoint persisted", fields...)
 }
 
-// loadCheckpoint returns the persisted cursor for (run, resource) or nil.
-func (m *Module) loadCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, resource string) filament.Checkpoint {
-	if cp, err := m.ds.LoadCheckpoint(ctx, tenant, run, resource); err == nil && checkpoint.RequiresReplay(cp) {
-		return cp
+// loadCheckpoint returns the persisted cursor for (run, resource). A
+// genuinely absent cursor returns (nil, nil); a store failure returns
+// the error, so callers nak and retry instead of caching the failure as
+// an absent layout.
+func (m *Module) loadCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, resource string) (filament.Checkpoint, error) {
+	cp, cpErr := m.ds.LoadCheckpoint(ctx, tenant, run, resource)
+	if cpErr != nil && !errors.Is(cpErr, filament.ErrNotFound) {
+		return nil, cpErr
+	}
+	if cpErr == nil && checkpoint.RequiresReplay(cp) {
+		return cp, nil
 	}
 
-	if state, err := m.ds.LoadRun(ctx, tenant, run); err == nil {
+	state, err := m.ds.LoadRun(ctx, tenant, run)
+	if err != nil && !errors.Is(err, filament.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil {
 		mode := filament.SourcePolicyForIngestion(filament.TypeFor(state.Request.IngestionTypes, resource)).Mode
 		if mode == filament.ModeIncremental || mode == filament.ModeCDC {
 			if key, ok := state.Request.ResourceCheckpointKey(resource); ok {
 				stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
-				if err == nil {
-					return stored.Checkpoint
+				if errors.Is(err, filament.ErrNotFound) {
+					return nil, nil
 				}
-				return nil
+				if err != nil {
+					return nil, err
+				}
+				return stored.Checkpoint, nil
 			}
 		}
 	}
-	cp, err := m.ds.LoadCheckpoint(ctx, tenant, run, resource)
-	if err != nil {
-		return nil
+	if errors.Is(cpErr, filament.ErrNotFound) {
+		return nil, nil
 	}
-	return cp
+	return cp, nil
 }
 
 // mutate loads the run, applies fn, and saves it back — the read-modify-write
