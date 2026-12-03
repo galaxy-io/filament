@@ -32,9 +32,16 @@ import (
 
 // roundTrip extracts one table with the Postgres source and applies the
 // batches to the sink, mirroring the snapshot and CDC suites. It returns
-// the record IDs the source rendered, so key rendering is asserted before
-// the sink is involved.
-func roundTrip(t *testing.T, ctx context.Context, src *pgsource.Source, dst *pgsink.Sink, table, key string) []string {
+// the record IDs rebuilt from the Arrow rows and the key text the source
+// itself rendered for each record, so both are asserted before the sink
+// is involved. The two are not interchangeable: the ID is rebuilt by the
+// test helper from the Arrow column, so a source that renders
+// 9007199254740993 as 9007199254740992 while keeping the Arrow value
+// exact passes an ID comparison and fails the key comparison. The
+// keyset extraction this drives stamps every row with its rendered key;
+// a record without one means the extraction path changed, which is a
+// failure here rather than a silent skip.
+func roundTrip(t *testing.T, ctx context.Context, src *pgsource.Source, dst *pgsink.Sink, table, key string) (ids []string, keys [][]string) {
 	t.Helper()
 	plan, err := src.PlanResume(ctx, []string{table}, nil)
 	if err != nil {
@@ -57,11 +64,24 @@ func roundTrip(t *testing.T, ctx context.Context, src *pgsource.Source, dst *pgs
 	if err := testutil.ApplyAll(ctx, dst, collected.BatchesFor(table), policy); err != nil {
 		t.Fatalf("apply %s: %v", table, err)
 	}
-	var ids []string
 	for _, record := range testutil.DataRecords(collected.Records) {
+		if len(record.Key) == 0 {
+			t.Fatalf("extract %s: record %q carries no source key", table, record.ID)
+		}
 		ids = append(ids, record.ID)
+		keys = append(keys, record.Key)
 	}
-	return ids
+	return ids, keys
+}
+
+// equalKeys compares two sets of rendered keys part by part, in any
+// order. Parts are compared as slices, never folded into one string:
+// folding is how two different keys collide into one.
+func equalKeys(got, want [][]string) bool {
+	g, w := slices.Clone(got), slices.Clone(want)
+	slices.SortFunc(g, slices.Compare)
+	slices.SortFunc(w, slices.Compare)
+	return slices.EqualFunc(g, w, slices.Equal)
 }
 
 func TestPostgresEdgeCorpusRoundTrip(t *testing.T) {
@@ -118,8 +138,11 @@ func TestPostgresEdgeCorpusRoundTrip(t *testing.T) {
 	// Integer keys at the float64 exactness boundary and the int64 ends:
 	// the storage-level half of the #840 class. A float anywhere in the
 	// chain turns 2^53+1 into 2^53 and the row count still looks right,
-	// so the values themselves are compared, as rendered record IDs and
-	// as read back from the destination.
+	// so the values themselves are compared three ways: as the key text
+	// the source rendered, as the IDs rebuilt from the Arrow rows, and
+	// as read back from the destination. The source text is the one a
+	// float rendering corrupts first, while the Arrow value and the
+	// destination stay exact.
 	keyValues := []int64{1<<53 - 1, 1 << 53, 1<<53 + 1, 1<<53 + 2, math.MaxInt64, math.MinInt64}
 	if _, err := pg.Pool().Exec(ctx, `CREATE TABLE edge_keys (id bigint PRIMARY KEY, note text NOT NULL)`); err != nil {
 		t.Fatal(err)
@@ -174,12 +197,13 @@ func TestPostgresEdgeCorpusRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := map[string][]string{}
+	keys := map[string][][]string{}
 	for _, table := range tables {
 		key := "id"
 		if table == "edge_text_keys" {
 			key = "k"
 		}
-		ids[table] = roundTrip(t, ctx, src, dst, table, key)
+		ids[table], keys[table] = roundTrip(t, ctx, src, dst, table, key)
 	}
 	if err := dst.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -241,11 +265,18 @@ func TestPostgresEdgeCorpusRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Integer keys: the source rendered each one exactly, and the
-	// destination holds the same set.
+	// Integer keys: the source rendered each one exactly, the Arrow
+	// rows rebuild the same IDs, and the destination holds the same
+	// set.
 	var wantIDs []string
+	var wantSrcKeys [][]string
 	for _, v := range keyValues {
-		wantIDs = append(wantIDs, strconv.FormatInt(v, 10))
+		text := strconv.FormatInt(v, 10)
+		wantIDs = append(wantIDs, text)
+		wantSrcKeys = append(wantSrcKeys, []string{text})
+	}
+	if !equalKeys(keys["edge_keys"], wantSrcKeys) {
+		t.Fatalf("source keys = %v, want %v", keys["edge_keys"], wantSrcKeys)
 	}
 	slices.Sort(wantIDs)
 	gotIDs := slices.Clone(ids["edge_keys"])
@@ -276,7 +307,15 @@ func TestPostgresEdgeCorpusRoundTrip(t *testing.T) {
 		t.Fatalf("destination keys = %v, want %v", gotKeys, wantKeys)
 	}
 
-	// Text keys: every value survived as its own row, byte for byte.
+	// Text keys: the source rendered every value byte for byte, and
+	// every value survived at the destination as its own row.
+	var wantTextSrcKeys [][]string
+	for _, k := range textKeys {
+		wantTextSrcKeys = append(wantTextSrcKeys, []string{k})
+	}
+	if !equalKeys(keys["edge_text_keys"], wantTextSrcKeys) {
+		t.Fatalf("source text keys = %q, want %q", keys["edge_text_keys"], wantTextSrcKeys)
+	}
 	textRows, err := pg.Pool().Query(ctx, `SELECT k FROM edge_dst.edge_text_keys`)
 	if err != nil {
 		t.Fatal(err)
