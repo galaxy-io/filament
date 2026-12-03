@@ -1,0 +1,1579 @@
+# Reddit Ads API v3. Contract from https://ads-api.reddit.com/api/v3/openapi.json
+# and https://ads-api.reddit.com/docs/v3/. Every list returns {data, pagination}
+# and pages by following pagination.next_url as Reddit instructs.
+version: 1
+name: reddit_ads
+display_name: Reddit Ads
+description: Advertising platform for building and managing campaigns that promote posts in Reddit feeds and communities, with audience targeting and performance reporting.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-reddit-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-reddit-light.svg
+api_version: "v3"
+config:
+  client_id:
+    order: 1
+    type: string
+    required: true
+    help: App ID of your Reddit developer application.
+  client_secret:
+    order: 2
+    type: secret
+    required: true
+    help: Secret of your Reddit developer application.
+  refresh_token:
+    order: 3
+    type: secret
+    required: true
+    help: Refresh token from authorizing the app with duration=permanent and the adsread scope. Saved connections keep replacement tokens.
+  start_date:
+    type: string
+    scope: pipeline
+    default: ""
+    format: date
+    requires: [end_date]
+    before: end_date
+    help: Inclusive UTC start date for report resources, as YYYY-MM-DD. Reddit keeps 24 months of delivery data.
+  end_date:
+    type: string
+    scope: pipeline
+    default: ""
+    format: date
+    requires: [start_date]
+    help: Exclusive UTC end date for report resources, as YYYY-MM-DD.
+connection:
+  base_url: https://ads-api.reddit.com/api/v3
+  auth:
+    oauth2:
+      token_url: https://www.reddit.com/api/v1/access_token
+      grant_type: refresh_token
+      client_auth: client_secret_basic
+      client_id: config.client_id
+      client_secret: config.client_secret
+      refresh_token: config.refresh_token
+      managed_refresh: true
+      binding: [reddit_ads, "{{ config.client_id }}", "{{ config.client_secret }}"]
+  headers:
+    Accept: application/json
+    # Reddit throttles generic user agents and asks for platform:app:version.
+    User-Agent: "filament:{{ config.client_id }}:1.0"
+  timeout_seconds: 60
+  rate_limit:
+    # Reporting allows 60 requests a minute and most read groups allow more.
+    # Lower quotas such as billing and leads fall back to 429 retries.
+    requests_per_second: 1
+    burst: 1
+defaults:
+  method: GET
+  response:
+    records: $.data
+    pagination: {next_url: pagination.next_url}
+resources:
+  # The first top-level resource is the connection probe.
+  - name: businesses
+    path: /me/businesses
+    query: {page.size: "100"}
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      industry: string?
+      country: string?
+      website_url: string?
+      phone: string?
+      agency_affiliated: bool?
+      creator_id: string?
+      primary_contact_id: string?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {business_id: id}
+
+  # Ad accounts shared with a business by a partner are not listed here.
+  - name: ad_accounts
+    path: /businesses/{business_id}/ad_accounts
+    params: {business_id: parent.business_id}
+    for_each: businesses
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      business_id: string?
+      name: string?
+      type: string?
+      admin_approval: string?
+      suspension_reason: string?
+      currency: string?
+      time_zone_id: string?
+      attribution_type: string?
+      click_attribution_window: string?
+      view_attribution_window: string?
+      app_attribution_type: string?
+      app_click_attribution_window: string?
+      app_view_attribution_window: string?
+      primary_contact_member_id: string?
+      spend_cap_type: string?
+      excluded_communities: json?
+      excluded_keywords: json?
+      pixel_partner_preferences: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {ad_account_id: id}
+
+  - name: campaigns
+    path: /ad_accounts/{ad_account_id}/campaigns
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      name: string?
+      objective: string?
+      type: string?
+      is_max: bool?
+      configured_status: string?
+      effective_status: string?
+      delivery_status: json?
+      funding_instrument_id: string?
+      is_campaign_budget_optimization: bool?
+      goal_type: string?
+      goal_value: int64?
+      spend_cap: int64?
+      bid_strategy: string?
+      bid_type: string?
+      bid_value: int64?
+      optimization_goal: string?
+      view_through_conversion_type: string?
+      conversion_pixel_id: string?
+      app_id: string?
+      use_catalog: bool?
+      special_ad_categories: json?
+      start_time: string?
+      end_time: string?
+      schedule: json?
+      invoice_label: string?
+      skadnetwork_metadata: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_groups
+    path: /ad_accounts/{ad_account_id}/ad_groups
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      campaign_id: string?
+      name: string?
+      type: string?
+      configured_status: string?
+      effective_status: string?
+      delivery_status: json?
+      campaign_objective_type: string?
+      is_campaign_budget_optimization: bool?
+      goal_type: string?
+      goal_value: int64?
+      bid_strategy: string?
+      bid_type: string?
+      bid_value: int64?
+      optimization_goal: string?
+      optimization_strategy_type: string?
+      view_through_conversion_type: string?
+      conversion_pixel_id: string?
+      app_id: string?
+      saved_audience_id: string?
+      product_set_id: string?
+      shopping_type: string?
+      shopping_targeting: json?
+      targeting: json?
+      start_time: string?
+      end_time: string?
+      schedule: json?
+      skadnetwork_metadata: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Reddit lists one ad for each Max campaign.
+  - name: ads
+    path: /ad_accounts/{ad_account_id}/ads
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      campaign_id: string?
+      ad_group_id: string?
+      name: string?
+      type: string?
+      configured_status: string?
+      effective_status: string?
+      delivery_status: json?
+      rejection_reason: string?
+      campaign_objective_type: string?
+      post_id: string?
+      post_url: string?
+      profile_id: string?
+      click_url: string?
+      click_url_query_parameters: json?
+      event_trackers: json?
+      products: json?
+      shopping_creative: json?
+      materialization_status: string?
+      preview_url: string?
+      preview_expiry: timestamptz?
+      skadnetwork_metadata: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  # A funding instrument can serve several ad accounts, so rows are per account.
+  - name: funding_instruments
+    path: /ad_accounts/{ad_account_id}/funding_instruments
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {mode: ALL, page.size: "500"}
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      id: string
+      name: string?
+      currency: string?
+      credit_limit: int64?
+      billable_amount: int64?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      is_servable: bool?
+      reasons_not_servable: json?
+      invoice_group_status: string?
+      authorize_status: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Pixels belong to a business and can be associated with several ad accounts.
+  - name: pixels
+    path: /ad_accounts/{ad_account_id}/pixels
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      id: string
+      business_id: string?
+      name: string?
+      automatic_matching_config: json?
+      enhanced_signal_collection_config: json?
+      created_by: string?
+      modified_by: string?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: custom_audiences
+    path: /ad_accounts/{ad_account_id}/custom_audiences
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      business_id: string?
+      name: string?
+      type: string?
+      status: string?
+      delivery_status: json?
+      size_range_lower: int64?
+      size_range_upper: int64?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: saved_audiences
+    path: /ad_accounts/{ad_account_id}/saved_audiences
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      name: string?
+      type: string?
+      status: string?
+      delivery_status: json?
+      active_ad_groups_count: int64?
+      size_range_lower: int64?
+      size_range_upper: int64?
+      targeting: json?
+      created_at: timestamptz?
+      updated_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Form definitions only. The v3 API does not list submitted leads.
+  - name: lead_gen_forms
+    path: /ad_accounts/{ad_account_id}/lead_gen_forms
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      name: string?
+      prompt: string?
+      privacy_link: string?
+      questions: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: apps
+    path: /ad_accounts/{ad_account_id}/apps
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      id: string
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: profiles
+    path: /businesses/{business_id}/profiles
+    params: {business_id: parent.business_id}
+    for_each: businesses
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      business_id: string?
+      name: string?
+      reddit_user_id: string?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {profile_id: id}
+
+  # Organic and promoted posts authored by each business profile.
+  - name: posts
+    path: /profiles/{profile_id}/posts
+    params: {profile_id: parent.profile_id}
+    for_each: profiles
+    query: {page.size: "100"}
+    primary_key: [id]
+    fields:
+      id: string
+      profile_id: {path: parent.profile_id, type: string}
+      type: string?
+      headline: string?
+      body: string?
+      is_richtext: bool?
+      allow_comments: bool?
+      post_url: string?
+      thumbnail_url: string?
+      content: json?
+      created_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: product_catalogs
+    path: /businesses/{business_id}/product_catalogs
+    params: {business_id: parent.business_id}
+    for_each: businesses
+    primary_key: [id]
+    fields:
+      id: string
+      business_id: string?
+      name: string?
+      default_currency: string?
+      default_language: string?
+      event_sources: json?
+      data_sources: json?
+      summary: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {catalog_id: id}
+    response:
+      records: $.data
+      pagination: none
+
+  - name: product_sets
+    path: /product_catalogs/{catalog_id}/product_sets
+    params: {catalog_id: parent.catalog_id}
+    for_each: product_catalogs
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      catalog_id: string?
+      name: string?
+      filter: string?
+      summary: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Reference data used to read targeting and account settings.
+  - name: time_zones
+    path: /time_zones
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      code: string?
+      name: string?
+      offset: int64?
+      dst_offset: int64?
+      is_dst_active: bool?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: industries
+    path: /industries
+    primary_key: [id]
+    fields:
+      id: string
+      display: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.data
+      pagination: none
+
+  - name: interests
+    path: /targeting/interests
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      category: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.data
+      pagination: none
+
+  - name: carriers
+    path: /targeting/carriers
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      country_code: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: languages
+    path: /targeting/languages
+    query: {page.size: "500"}
+    primary_key: [code]
+    fields:
+      code: string
+      name: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: third_party_audiences
+    path: /targeting/third_party_audiences
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      full_name: string?
+      size: int64?
+      cost: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Reports need start_date and end_date. They read UTC days, the API default
+  # when time_zone_id is omitted. SPEND, CPC, CPV, ECPM and *_ECPA are in
+  # microcurrency. *_TOTAL_VALUE is in hundredths of the account currency.
+  # One row per ad account and UTC day.
+  - name: ad_account_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [DATE]
+          fields:
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+            - REACH
+            - FREQUENCY
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      reach: int64?
+      frequency: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per campaign and UTC day.
+  - name: campaign_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [CAMPAIGN_ID, DATE]
+          fields:
+            - CAMPAIGN_ID
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+            - REACH
+            - FREQUENCY
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, campaign_id, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      campaign_id: string
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      reach: int64?
+      frequency: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per ad group and UTC day.
+  - name: ad_group_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [AD_GROUP_ID, DATE]
+          fields:
+            - AD_GROUP_ID
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+            - REACH
+            - FREQUENCY
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, ad_group_id, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      ad_group_id: string
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      reach: int64?
+      frequency: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per ad and UTC day.
+  - name: ad_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [AD_ID, DATE]
+          fields:
+            - AD_ID
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+            - REACH
+            - FREQUENCY
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, ad_id, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      ad_id: string
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      reach: int64?
+      frequency: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per campaign, country and UTC day.
+  - name: campaign_country_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [CAMPAIGN_ID, COUNTRY, DATE]
+          fields:
+            - CAMPAIGN_ID
+            - COUNTRY
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, campaign_id, country, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      campaign_id: string
+      country: string
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per campaign, community and UTC day.
+  - name: campaign_community_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [CAMPAIGN_ID, COMMUNITY, DATE]
+          fields:
+            - CAMPAIGN_ID
+            - COMMUNITY
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, campaign_id, community, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      campaign_id: string
+      community: string
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per campaign, placement and UTC day.
+  - name: campaign_placement_daily_report
+    path: /ad_accounts/{ad_account_id}/reports
+    method: POST
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query: {page.size: "1000"}
+    body:
+      encoding: json
+      template:
+        data:
+          starts_at: "{{ config.start_date }}T00:00:00Z"
+          ends_at: "{{ config.end_date }}T00:00:00Z"
+          breakdowns: [CAMPAIGN_ID, PLACEMENT, DATE]
+          fields:
+            - CAMPAIGN_ID
+            - PLACEMENT
+            - DATE
+            - IMPRESSIONS
+            - CLICKS
+            - SPEND
+            - CPC
+            - CTR
+            - ECPM
+            - CPV
+            - ENGAGED_CLICK
+            - REDDIT_LEADS
+            - KEY_CONVERSION_CLICKS
+            - KEY_CONVERSION_VIEWS
+            - KEY_CONVERSION_TOTAL_COUNT
+            - KEY_CONVERSION_ECPA
+            - KEY_CONVERSION_RATE
+            - CONVERSION_ROAS
+            - CONVERSION_PURCHASE_CLICKS
+            - CONVERSION_PURCHASE_VIEWS
+            - CONVERSION_PURCHASE_TOTAL_ITEMS
+            - CONVERSION_PURCHASE_TOTAL_VALUE
+            - CONVERSION_PURCHASE_AVG_VALUE
+            - CONVERSION_PURCHASE_ECPA
+            - CONVERSION_ADD_TO_CART_CLICKS
+            - CONVERSION_ADD_TO_CART_VIEWS
+            - CONVERSION_ADD_TO_CART_TOTAL_VALUE
+            - CONVERSION_ADD_TO_CART_ECPA
+            - CONVERSION_ADD_TO_WISHLIST_CLICKS
+            - CONVERSION_ADD_TO_WISHLIST_VIEWS
+            - CONVERSION_ADD_TO_WISHLIST_TOTAL_VALUE
+            - CONVERSION_ADD_TO_WISHLIST_ECPA
+            - CONVERSION_LEAD_CLICKS
+            - CONVERSION_LEAD_VIEWS
+            - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_ECPA
+            - CONVERSION_SIGN_UP_CLICKS
+            - CONVERSION_SIGN_UP_VIEWS
+            - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGN_UP_ECPA
+            - CONVERSION_PAGE_VISIT_CLICKS
+            - CONVERSION_PAGE_VISIT_VIEWS
+            - CONVERSION_PAGE_VISIT_ECPA
+            - CONVERSION_VIEW_CONTENT_CLICKS
+            - CONVERSION_VIEW_CONTENT_VIEWS
+            - CONVERSION_VIEW_CONTENT_ECPA
+            - CONVERSION_SEARCH_CLICKS
+            - CONVERSION_SEARCH_VIEWS
+            - CONVERSION_SEARCH_ECPA
+            - VIDEO_STARTED
+            - VIDEO_VIEWABLE_IMPRESSIONS
+            - VIDEO_FULLY_VIEWABLE_IMPRESSIONS
+            - VIDEO_PLAYS_WITH_SOUND
+            - VIDEO_PLAYS_EXPANDED
+            - VIDEO_WATCHED_3_SECONDS
+            - VIDEO_WATCHED_5_SECONDS
+            - VIDEO_WATCHED_10_SECONDS
+            - VIDEO_WATCHED_25_PERCENT
+            - VIDEO_WATCHED_50_PERCENT
+            - VIDEO_WATCHED_75_PERCENT
+            - VIDEO_WATCHED_95_PERCENT
+            - VIDEO_WATCHED_100_PERCENT
+            - VIDEO_VIEWABLE_WATCHED_6_SECONDS
+            - VIDEO_VIEWABLE_WATCHED_15_SECONDS
+            - VIDEO_VIEW_RATE
+            - VIDEO_COMPLETION_RATE
+    response: {records: $.data.metrics}
+    primary_key: [ad_account_id, campaign_id, placement, date]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      campaign_id: string
+      placement: string
+      date: date
+      impressions: int64?
+      clicks: int64?
+      spend: int64?
+      cpc: float64?
+      ctr: float64?
+      ecpm: float64?
+      cpv: float64?
+      engaged_click: int64?
+      reddit_leads: int64?
+      key_conversion_clicks: int64?
+      key_conversion_views: int64?
+      key_conversion_total_count: int64?
+      key_conversion_ecpa: float64?
+      key_conversion_rate: float64?
+      conversion_roas: float64?
+      conversion_purchase_clicks: int64?
+      conversion_purchase_views: int64?
+      conversion_purchase_total_items: int64?
+      conversion_purchase_total_value: int64?
+      conversion_purchase_avg_value: float64?
+      conversion_purchase_ecpa: float64?
+      conversion_add_to_cart_clicks: int64?
+      conversion_add_to_cart_views: int64?
+      conversion_add_to_cart_total_value: int64?
+      conversion_add_to_cart_ecpa: float64?
+      conversion_add_to_wishlist_clicks: int64?
+      conversion_add_to_wishlist_views: int64?
+      conversion_add_to_wishlist_total_value: int64?
+      conversion_add_to_wishlist_ecpa: float64?
+      conversion_lead_clicks: int64?
+      conversion_lead_views: int64?
+      conversion_lead_total_value: int64?
+      conversion_lead_ecpa: float64?
+      conversion_sign_up_clicks: int64?
+      conversion_sign_up_views: int64?
+      conversion_signup_total_value: int64?
+      conversion_sign_up_ecpa: float64?
+      conversion_page_visit_clicks: int64?
+      conversion_page_visit_views: int64?
+      conversion_page_visit_ecpa: float64?
+      conversion_view_content_clicks: int64?
+      conversion_view_content_views: int64?
+      conversion_view_content_ecpa: float64?
+      conversion_search_clicks: int64?
+      conversion_search_views: int64?
+      conversion_search_ecpa: float64?
+      video_started: int64?
+      video_viewable_impressions: int64?
+      video_fully_viewable_impressions: int64?
+      video_plays_with_sound: int64?
+      video_plays_expanded: int64?
+      video_watched_3_seconds: int64?
+      video_watched_5_seconds: int64?
+      video_watched_10_seconds: int64?
+      video_watched_25_percent: int64?
+      video_watched_50_percent: int64?
+      video_watched_75_percent: int64?
+      video_watched_95_percent: int64?
+      video_watched_100_percent: int64?
+      video_viewable_watched_6_seconds: int64?
+      video_viewable_watched_15_seconds: int64?
+      video_view_rate: float64?
+      video_completion_rate: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+discovery:
+  mode: static
+  default_resources: [businesses, ad_accounts, campaigns, ad_groups, ads]
