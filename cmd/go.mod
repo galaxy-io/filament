@@ -325,9 +325,7 @@ replace github.com/galaxy-io/filament/connectors/snowflake => ../connectors/snow
 
 replace github.com/galaxy-io/filament/connectors/sqlserver => ../connectors/sqlserver
 
-// The SQL Server source needs go-mssqldb's RawRows API, carried by a fork until
-// it is released.
-replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.1.0
+replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.2.0
 
 replace github.com/galaxy-io/filament/identity/keycloak => ../identity/keycloak
 
