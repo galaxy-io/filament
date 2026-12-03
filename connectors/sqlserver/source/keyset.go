@@ -66,6 +66,7 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 		// would read only the rows after it.
 		if old, ok := checkpoint.ParseKeyset(prev[name]); ok && old.Mode != checkpoint.ModeIncremental && len(old.Shards) > 0 &&
 			slices.Equal(old.Cols, columnNames(t.pks)) && slices.Equal(old.Types, columnDecls(t.pks)) && checkShardBounds(old) == nil {
+			old.ResetShardSeq() // batch sequences restart each run
 			plan[name] = old.ToCheckpoint(name)
 			continue
 		}

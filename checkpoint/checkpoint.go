@@ -84,7 +84,7 @@ func DecodeDelta(cp filament.Checkpoint) Delta {
 			return Delta{Kind: DeltaCoarse, Part: part, Ack: ack, Want: want, HasWant: hasWant}
 		}
 	case ModeKeyset:
-		return Delta{Kind: DeltaShard, Part: anyToInt(raw["part"]), Key: anyToStrs(raw["key"])}
+		return Delta{Kind: DeltaShard, Part: anyToInt(raw["part"]), Key: anyToStrs(raw["key"]), Seq: uint64(anyToInt(raw["seq"]))} //nolint:gosec // seq written as a non-negative int64 in NewShardDelta
 	}
 	// Legacy stream deltas carried lsn/seq without a mode.
 	if lsn, seq, ok := ParseStream(cp); ok {
@@ -100,6 +100,12 @@ type KeysetShard struct {
 	Key []string // resume cursor; nil = not started
 	// Done marks a bitmap/ctid shard fully read and written. Resume skips Done shards.
 	Done bool
+	// Seq is the next batch sequence this shard expects in the current run.
+	// Key only advances over batches folded in sequence order, so a batch
+	// that finishes writing out of order cannot move the cursor past a
+	// batch that has not landed yet. Sequence numbers restart each run,
+	// so a resumed plan resets Seq to zero (see ResetShardSeq).
+	Seq uint64
 }
 
 // KeysetCheckpoint is the decoded cursor for one resource — keyset, bitmap, or ctid,
@@ -126,6 +132,7 @@ func (k KeysetCheckpoint) ToCheckpoint(resource string) *filament.CheckpointData
 			"hi":   strsToAny(sh.Hi),
 			"key":  strsToAny(sh.Key),
 			"done": sh.Done,
+			"seq":  int64(sh.Seq), //nolint:gosec // per-run batch counter, never near int64 max
 		}
 	}
 	cursor := map[string]any{
@@ -165,6 +172,7 @@ func ParseKeyset(cp filament.Checkpoint) (KeysetCheckpoint, bool) {
 			Hi:   anyToStrs(m["hi"]),
 			Key:  anyToStrs(m["key"]),
 			Done: done,
+			Seq:  uint64(anyToInt(m["seq"])), //nolint:gosec // seq written as a non-negative int64 in ToCheckpoint
 		})
 	}
 	return out, true
@@ -226,16 +234,25 @@ func decodeStrings(value string) ([]string, bool) {
 }
 
 // NewShardDelta is the per-batch checkpoint delta: shard part advanced to key.
-func NewShardDelta(resource string, part int, key []string) *filament.CheckpointData {
+// seq is the batch's per-part sequence in read order. Concurrent writers can
+// finish batches out of order, so the fold applies deltas in seq order only:
+// a delta ahead of its predecessors waits, and a delta behind them is a
+// redelivery.
+func NewShardDelta(resource string, part int, key []string, seq uint64) *filament.CheckpointData {
 	return &filament.CheckpointData{ResourceName: resource, Cursor: map[string]any{
 		"mode": ModeKeyset,
 		"part": part,
 		"key":  strsToAny(key),
+		"seq":  int64(seq), //nolint:gosec // per-run batch counter, never near int64 max
 	}}
 }
 
 // MergeShardDelta applies a NewShardDelta onto base, advancing one shard's key.
 // base must carry the shard layout from the plan; a delta for an out-of-range part is ignored.
+// Only the delta the shard expects next (seq == shard.Seq) applies. An older
+// delta was already folded, and a newer one has predecessors that have not
+// landed yet, so both leave base unchanged; the caller buffers newer deltas
+// and replays them in order.
 func MergeShardDelta(base, delta filament.Checkpoint) filament.Checkpoint {
 	if delta == nil {
 		return base
@@ -246,6 +263,7 @@ func MergeShardDelta(base, delta filament.Checkpoint) filament.Checkpoint {
 	}
 	part := anyToInt(d["part"])
 	key := anyToStrs(d["key"])
+	seq := uint64(anyToInt(d["seq"])) //nolint:gosec // seq written as a non-negative int64 in NewShardDelta
 
 	ks, ok := ParseKeyset(base)
 	if !ok {
@@ -254,8 +272,21 @@ func MergeShardDelta(base, delta filament.Checkpoint) filament.Checkpoint {
 	if part < 0 || part >= len(ks.Shards) {
 		return base
 	}
+	if seq != ks.Shards[part].Seq {
+		return base
+	}
 	ks.Shards[part].Key = key
+	ks.Shards[part].Seq = seq + 1
 	return ks.ToCheckpoint(base.Resource())
+}
+
+// ResetShardSeq zeroes every shard's expected batch sequence. Batch
+// sequences restart each run, so a plan that reuses a persisted layout
+// resets them before the run's first batch folds.
+func (k *KeysetCheckpoint) ResetShardSeq() {
+	for i := range k.Shards {
+		k.Shards[i].Seq = 0
+	}
 }
 
 // NewStreamDelta is the per-batch checkpoint of a change-stream read: the stream

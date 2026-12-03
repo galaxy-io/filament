@@ -186,7 +186,7 @@ func TestTrackerEvictsAccumulatorsOnTerminal(t *testing.T) {
 
 	deliver(t, m, 2, events.RunCompleted, env, events.RunCompletedEvent{Records: 5, Bytes: 100})
 	m.mu.Lock()
-	leaked := len(m.cp) + len(m.since) + len(m.bm) + len(m.every) + len(m.boundary)
+	leaked := len(m.cp) + len(m.since) + len(m.bm) + len(m.shard) + len(m.every) + len(m.boundary)
 	m.mu.Unlock()
 	if leaked != 0 {
 		t.Fatalf("accumulator entries after terminal = %d, want 0", leaked)
@@ -209,7 +209,7 @@ func TestTrackerDefersCommitGatedCheckpoint(t *testing.T) {
 	}
 	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
 	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
-		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"42"}),
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"42"}, 0),
 		CheckpointPolicy: filament.CheckpointAfterCommit,
 	})
 	deliver(t, m, 2, events.ResourceCompleted, resource, events.ResourceCompletedEvent{Records: 1})
@@ -231,5 +231,72 @@ func TestTrackerDefersCommitGatedCheckpoint(t *testing.T) {
 	after, _ := checkpoint.ParseKeyset(stored)
 	if len(after.Shards[0].Key) != 1 || after.Shards[0].Key[0] != "42" {
 		t.Fatalf("checkpoint after commit = %v, want [42]", after.Shards[0].Key)
+	}
+}
+
+// TestTrackerFoldsShardDeltasInSequenceOrder delivers batch facts the way
+// parallel writers publish them: completion order, not read order. The
+// shard checkpoint must wait for the missing batch instead of jumping past
+// it, then replay the buffered delta once the gap fills.
+func TestTrackerFoldsShardDeltasInSequenceOrder(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+		Options:        filament.RunOptions{CheckpointEvery: 1},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	storedKey := func() []string {
+		t.Helper()
+		stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, ok := checkpoint.ParseKeyset(stored)
+		if !ok {
+			t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+		}
+		return ks.Shards[0].Key
+	}
+	written := func(factSeq uint64, key string, batchSeq uint64) {
+		t.Helper()
+		deliver(t, m, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{key}, batchSeq),
+			CheckpointPolicy: filament.CheckpointAfterBatch,
+		})
+	}
+
+	// Batch seq 1 (key 200) finishes first. The checkpoint must not move:
+	// batch seq 0 has not landed, so resuming from 200 would skip its rows.
+	written(1, "200", 1)
+	if got := storedKey(); len(got) != 0 {
+		t.Fatalf("checkpoint after out-of-order batch = %v, want empty", got)
+	}
+
+	// Batch seq 0 (key 100) lands. The buffered seq 1 replays, so the
+	// checkpoint advances straight to 200.
+	written(2, "100", 0)
+	if got := storedKey(); len(got) != 1 || got[0] != "200" {
+		t.Fatalf("checkpoint after gap filled = %v, want [200]", got)
+	}
+
+	// A redelivered seq 0 changes nothing, and seq 2 advances normally.
+	written(3, "100", 0)
+	if got := storedKey(); len(got) != 1 || got[0] != "200" {
+		t.Fatalf("checkpoint after redelivered batch = %v, want [200]", got)
+	}
+	written(4, "300", 2)
+	if got := storedKey(); len(got) != 1 || got[0] != "300" {
+		t.Fatalf("checkpoint after seq 2 = %v, want [300]", got)
 	}
 }

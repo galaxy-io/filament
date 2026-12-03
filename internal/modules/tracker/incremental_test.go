@@ -249,7 +249,7 @@ func TestOpaqueTerminalTokenRequiresSuccessfulCommit(t *testing.T) {
 			m := New()
 			m.ds = store
 			m.cp[ckKey{run: "run", resource: "jobs"}] = initial
-			if err := m.apply(ctx, events.NewFact(events.BatchWritten, events.Envelope{Tenant: "tenant", Run: "run", Resource: "jobs"}, events.BatchWrittenEvent{Checkpoint: checkpoint.NewShardDelta("jobs", 0, []string{"new"}), CheckpointPolicy: filament.CheckpointAfterCommit})); err != nil {
+			if err := m.apply(ctx, events.NewFact(events.BatchWritten, events.Envelope{Tenant: "tenant", Run: "run", Resource: "jobs"}, events.BatchWrittenEvent{Checkpoint: checkpoint.NewShardDelta("jobs", 0, []string{"new"}, 0), CheckpointPolicy: filament.CheckpointAfterCommit})); err != nil {
 				t.Fatal(err)
 			}
 			if err := m.flushRunFor(ctx, "tenant", "run", false, checkpointReason("flush")); err != nil {
