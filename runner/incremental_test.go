@@ -2,12 +2,17 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/datastore/sqlite"
+	"github.com/galaxy-io/filament/eventbus"
+	"github.com/galaxy-io/filament/eventbus/inproc"
+	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/registry"
 )
 
 type incrementalTestSource struct {
@@ -134,6 +139,83 @@ func TestResolveExtractorCarriesCheckpointAcrossRuns(t *testing.T) {
 	}
 	if second.cursors["users"].Field != "updated_at" {
 		t.Fatalf("cursor config = %#v", second.cursors)
+	}
+}
+
+type resyncTestSink struct {
+	incrementalTestSink
+	openErr error
+}
+
+func (s *resyncTestSink) Open(context.Context, filament.RunSpec) error {
+	return s.openErr
+}
+
+func TestRunOneResyncCheckpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		owner      filament.RunID
+		openErr    error
+		wantRead   bool
+		wantResume bool
+		wantSaved  string
+	}{
+		{name: "fresh resync ignores previous run", owner: "old-run", wantRead: true, wantSaved: "initial"},
+		{name: "resumed resync keeps its own checkpoint", owner: "run", wantRead: true, wantResume: true, wantSaved: "saved"},
+		{name: "sink open failure keeps previous checkpoint", owner: "old-run", openErr: errors.New("sink unavailable"), wantSaved: "saved"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := sqlite.NewMemory()
+			defer func() { _ = store.Close() }()
+			bus := inproc.New()
+			defer func() { _ = bus.Close() }()
+			facts, err := bus.Subscribe(events.AllPattern(), eventbus.SubOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = facts.Close() }()
+
+			spec := filament.RunSpec{
+				Tenant: "tenant", Run: "run", PipelineID: "pipe", PipelineVersionID: "v1", CheckpointRoute: "route",
+				Source: filament.Ref{Connector: "test"}, Sink: filament.Ref{Connector: "test-sink"},
+				Resources: []string{"users"}, Resync: []string{"users"},
+				IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+				CursorConfigs:  map[string]filament.ResourceCursorConfig{"users": {Field: "updated_at"}},
+			}
+			key, _ := spec.ResourceCheckpointKey("users")
+			saved := filament.NewCheckpoint("users").Set("position", "saved")
+			if err := store.SaveResourceCheckpoint(ctx, spec.Tenant, filament.ResourceCheckpointState{Key: key, Run: tc.owner, Checkpoint: saved}); err != nil {
+				t.Fatal(err)
+			}
+
+			source := &incrementalTestSource{}
+			sources, sinks := registry.NewSources(), registry.NewSinks()
+			sources.Register("test", func() filament.Source { return source })
+			sinks.Register("test-sink", func() filament.Sink { return &resyncTestSink{openErr: tc.openErr} })
+			deps := Deps{Bus: bus, DataStore: store, Sources: sources, Sinks: sinks}
+			if err := RunOne(ctx, deps, spec); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRead {
+				waitForFact(t, facts, events.RunCompleted.Name())
+			} else {
+				waitForFact(t, facts, events.RunFailed.Name())
+			}
+			if got := source.previous != nil; got != tc.wantRead {
+				t.Fatalf("planned a read = %v, want %v", got, tc.wantRead)
+			}
+			if got := source.previous["users"] != nil; got != tc.wantResume {
+				t.Fatalf("planned from previous checkpoint = %v, want %v", got, tc.wantResume)
+			}
+			state, err := store.LoadResourceCheckpoint(ctx, spec.Tenant, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := state.Checkpoint.String("position"); got != tc.wantSaved {
+				t.Fatalf("stored checkpoint position = %q, want %q", got, tc.wantSaved)
+			}
+		})
 	}
 }
 
