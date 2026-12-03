@@ -89,15 +89,33 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 
 	}
 
+	destTypes, err := t.directTypes(ctx, resource, schema, types)
+	if err != nil {
+		return err
+	}
+
 	tbl := &table{
 		model:     checked,
 		qualified: qualified,
 		idents:    idents,
 		types:     types,
+		destTypes: destTypes,
 		resumable: resumable || mode == filament.WriteAppend,
 		copier:    map[*arrow.Schema]*copier{},
+		direct:    map[*arrow.Schema]*copier{},
 		keys:      map[*arrow.Schema]*copier{},
 	}
+	if err := t.prepareMergeFold(ctx, resource, schema, tbl, idents, types); err != nil {
+		return err
+	}
+	t.installTable(resource, tbl, schema)
+	return nil
+}
+
+// prepareMergeFold wires the key-based fold for a table with a primary key:
+// the temp tables and their SQL, plus the merge casts in legacy mode.
+// Keyless tables need none of it.
+func (t *Sink) prepareMergeFold(ctx context.Context, resource string, schema rowmodel.Schema, tbl *table, idents, types []string) error {
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {
 			if f.Name == k {
@@ -105,16 +123,23 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 			}
 		}
 	}
-	if len(tbl.keyIdx) > 0 {
-		tbl.temp = pgx.Identifier{"_filament_" + resource}.Sanitize()
-		tbl.keysTemp = pgx.Identifier{"_filament_" + resource + "_keys"}.Sanitize()
-		tbl.tempSQL = tempTableSQL(tbl.temp, idents, types, true)
-		tbl.upsertSQL = upsertSQL(tbl)
-		keyIdents, keyTypes := pick(idents, tbl.keyIdx), pick(types, tbl.keyIdx)
-		tbl.keysTempSQL = tempTableSQL(tbl.keysTemp, keyIdents, keyTypes, false)
-		tbl.deleteSQL = deleteSQL(tbl.qualified, tbl.keysTemp, keyIdents)
+	if len(tbl.keyIdx) == 0 {
+		return nil
 	}
-	t.installTable(resource, tbl, schema)
+	tbl.temp = pgx.Identifier{"_filament_" + resource}.Sanitize()
+	tbl.keysTemp = pgx.Identifier{"_filament_" + resource + "_keys"}.Sanitize()
+	if t.evolution == "" {
+		casts, err := t.destinationCasts(ctx, resource, schema.Fields, types)
+		if err != nil {
+			return err
+		}
+		tbl.castTo = casts
+	}
+	tbl.tempSQL = tempTableSQL(tbl.temp, idents, types, true)
+	tbl.upsertSQL = upsertSQL(tbl)
+	keyIdents, keyTypes := pick(idents, tbl.keyIdx), pick(types, tbl.keyIdx)
+	tbl.keysTempSQL = tempTableSQL(tbl.keysTemp, keyIdents, keyTypes, false)
+	tbl.deleteSQL = deleteSQL(tbl)
 	return nil
 }
 
@@ -200,6 +225,248 @@ func columnType(f rowmodel.Field, keepNative bool) string {
 	}
 }
 
+// destinationCasts returns, per column in fields order, the destination type
+// to cast staged values to, or "" when a staged value lands as-is. A cast is
+// needed only for a user-defined destination type - an enum, a domain, an
+// extension type - where Postgres has no assignment cast from the staged
+// form to it, so the fold fails with 42804. A pg_catalog built-in
+// (varchar, numeric, timestamptz) takes the staged value through its
+// assignment cast, and the same type under another spelling needs none.
+// A domain whose base type does take the staged value by assignment -
+// text into a domain over varchar(n), for example - keeps the uncast
+// assignment path, so an over-length value errors like assignment or COPY
+// would instead of being silently truncated by the explicit cast.
+// Only the legacy path needs this: a schema policy blocks user-defined
+// native types before any write, so a destination under one can only hold
+// them in legacy mode.
+func (t *Sink) destinationCasts(ctx context.Context, resource string, fields []rowmodel.Field, staged []string) ([]string, error) {
+	// baseOID is the destination type's assignment target: the base type
+	// for a domain, unwrapped one level. checkOID unwraps one level
+	// further, to the element type for an array, so a domain over varchar
+	// and an array of enums both resolve to the type the staged value is
+	// actually assigned to - but only when the staged value is an array
+	// itself. A scalar staged value against an array destination checks
+	// baseOID: a domain over text[] would otherwise unwrap to text and
+	// look assignment-compatible while the merge still fails with 42804.
+	const q = `SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+		t.typnamespace = 'pg_catalog'::regnamespace,
+		tn.nspname,
+		bt.oid,
+		COALESCE(NULLIF(et.typbasetype, 0), et.oid)
+		FROM pg_catalog.pg_attribute a
+		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+		JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+		JOIN pg_catalog.pg_type bt ON bt.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
+		JOIN pg_catalog.pg_type et ON et.oid = CASE WHEN bt.typelem <> 0 THEN bt.typelem ELSE bt.oid END
+		WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped`
+	query := t.pool.Query
+	if t.session.active != nil {
+		query = t.session.active.tx.Query
+	}
+	rows, err := query(ctx, q, t.schema, resource)
+	if err != nil {
+		return nil, fmt.Errorf("resolve destination types: %w", err)
+	}
+	defer rows.Close()
+	type destType struct {
+		typ      string
+		builtin  bool
+		schema   string
+		baseOID  uint32
+		checkOID uint32
+	}
+	byName := make(map[string]destType)
+	for rows.Next() {
+		var name string
+		var d destType
+		if err := rows.Scan(&name, &d.typ, &d.builtin, &d.schema, &d.baseOID, &d.checkOID); err != nil {
+			return nil, fmt.Errorf("resolve destination types: %w", err)
+		}
+		byName[name] = d
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("resolve destination types: %w", err)
+	}
+	casts := make([]string, len(fields))
+	for i, f := range fields {
+		d, ok := byName[f.Name]
+		if !ok || d.builtin {
+			continue
+		}
+		assignable, err := t.assignmentCastExists(ctx, staged[i], d.baseOID, d.checkOID)
+		if err != nil {
+			return nil, err
+		}
+		casts[i] = castFor(staged[i], qualifyCastTarget(d.schema, d.typ), d.builtin, assignable)
+	}
+	return casts, nil
+}
+
+// directTypes returns the destination column types a direct COPY renders
+// for: the reconciled types under schema evolution, the catalog types in
+// legacy mode.
+func (t *Sink) directTypes(ctx context.Context, resource string, schema rowmodel.Schema, staged []string) ([]string, error) {
+	if t.evolution != "" {
+		return staged, nil
+	}
+	return t.destinationTypes(ctx, resource, schema.Fields, staged)
+}
+
+// destinationTypes returns, per column in fields order, the destination
+// table's actual column types: the catalog spelling for columns that
+// already exist, the staged type for columns the DDL just added. Direct
+// COPYs land in the destination table, so the copier must render for these
+// types, not the staged ones: binary COPY of a text "5" into a pos_int
+// (integer domain) column fails with 08P01, while the text form lands.
+func (t *Sink) destinationTypes(ctx context.Context, resource string, fields []rowmodel.Field, staged []string) ([]string, error) {
+	const q = `SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod)
+		FROM pg_catalog.pg_attribute a
+		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped`
+	query := t.pool.Query
+	if t.session.active != nil {
+		query = t.session.active.tx.Query
+	}
+	rows, err := query(ctx, q, t.schema, resource)
+	if err != nil {
+		return nil, fmt.Errorf("resolve destination types: %w", err)
+	}
+	defer rows.Close()
+	byName := make(map[string]string)
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			return nil, fmt.Errorf("resolve destination types: %w", err)
+		}
+		byName[name] = typ
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("resolve destination types: %w", err)
+	}
+	types := make([]string, len(fields))
+	for i, f := range fields {
+		if typ, ok := byName[f.Name]; ok {
+			types[i] = typ
+		} else {
+			types[i] = staged[i]
+		}
+	}
+	return types, nil
+}
+
+// assignmentCastExists reports whether a staged value of the given type
+// lands in the destination type by assignment: either it is the same type,
+// or pg_cast holds an assignment or implicit cast from it. The check runs
+// against the destination's unwrapped base type, so a domain over varchar
+// answers for its base type. Element types are compared only when the
+// staged value is itself an array: pg_cast holds no array-to-array rows,
+// array casts are derived from the element cast. A scalar staged value
+// against an array destination must check the array type itself, or a
+// domain over text[] would look assignment-compatible (its element is
+// text) while the merge still fails with 42804.
+func (t *Sink) assignmentCastExists(ctx context.Context, staged string, baseOID, elemOID uint32) (bool, error) {
+	checkType, checkOID := assignmentCheck(staged, baseOID, elemOID)
+	const q = `SELECT COALESCE(to_regtype($1) = $2::oid, false) OR EXISTS (
+		SELECT 1 FROM pg_catalog.pg_cast
+		WHERE castsource = to_regtype($1) AND casttarget = $2::oid AND castcontext IN ('a', 'i')
+	)`
+	query := t.pool.QueryRow
+	if t.session.active != nil {
+		query = t.session.active.tx.QueryRow
+	}
+	var ok bool
+	if err := query(ctx, q, checkType, checkOID).Scan(&ok); err != nil {
+		return false, fmt.Errorf("resolve assignment cast: %w", err)
+	}
+	return ok, nil
+}
+
+// assignmentCheck picks the type the assignment-cast check runs against:
+// the element type when the staged value is an array, the destination base
+// type otherwise. Kept separate so the choice is unit-testable without a
+// database.
+func assignmentCheck(staged string, baseOID, elemOID uint32) (string, uint32) {
+	if strings.HasSuffix(staged, "[]") {
+		return stagedElementType(staged), elemOID
+	}
+	return staged, baseOID
+}
+
+// stagedElementType strips the array suffix from a staged column type, so
+// the assignment-cast check compares element types.
+func stagedElementType(staged string) string {
+	for strings.HasSuffix(staged, "[]") {
+		staged = strings.TrimSuffix(staged, "[]")
+	}
+	return staged
+}
+
+// qualifyCastTarget builds the schema-qualified CAST target for a
+// user-defined destination type from its schema and the format_type
+// spelling, keeping any array suffix and type modifier. The schema comes
+// from pg_type, not from format_type: format_type qualifies only when the
+// type is not visible on the current search_path, and the merge runs under
+// a different one, so an unqualified name could resolve to the staging
+// temp table's row type instead of the destination type. The name is read
+// from the formatted spelling with quote-aware scanning: a quoted name may
+// contain dots or parentheses, so splitting on '.' or '(' would cut it in
+// half ("order.status" became "status", and an array type's own name
+// "_mood" would stand in for the element type "mood").
+func qualifyCastTarget(schema, formatted string) string {
+	arrays := ""
+	for strings.HasSuffix(formatted, "[]") {
+		arrays += "[]"
+		formatted = strings.TrimSuffix(formatted, "[]")
+	}
+	// Scan for the last '.' and the first '(' outside double quotes.
+	// Inside quotes, "" is an escaped quote, not a terminator.
+	nameStart, nameEnd := 0, len(formatted)
+	inQuotes := false
+	for i := 0; i < len(formatted); i++ {
+		c := formatted[i]
+		if inQuotes {
+			if c == '"' {
+				if i+1 < len(formatted) && formatted[i+1] == '"' {
+					i++
+				} else {
+					inQuotes = false
+				}
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inQuotes = true
+		case '.':
+			nameStart = i + 1
+		case '(':
+			nameEnd = i
+			i = len(formatted)
+		}
+	}
+	name := formatted[nameStart:nameEnd]
+	// Unquote the name spelling: strip surrounding quotes, un-double
+	// embedded quotes.
+	if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
+		name = strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+	}
+	modifier := formatted[nameEnd:]
+	return pgx.Identifier{schema, name}.Sanitize() + modifier + arrays
+}
+
+// castFor reports the destination type to cast a staged value of staged type
+// to, or "" when the value lands as-is. The destination type is already
+// schema-qualified by the caller.
+func castFor(staged, dest string, builtin, assignable bool) string {
+	if dest == "" || builtin || assignable || baseType(dest) == baseType(staged) {
+		return ""
+	}
+	return dest
+}
+
 // tempTableSQL creates the per-connection scratch table a key-based fold loads
 // into: the given columns, nullable, plus _ord (row order within the batch) when
 // ordered. It is emptied before every load; a merge folds several runs through
@@ -218,7 +485,11 @@ func tempTableSQL(name string, idents, types []string, ordered bool) string {
 // upsertSQL folds the temp table into the destination: the last row per key wins
 // within the batch, then INSERT … ON CONFLICT DO UPDATE by primary key makes the
 // write idempotent (an at-least-once resume re-delivers rows past the last
-// persisted cursor).
+// persisted cursor). A staged column whose destination type is user-defined
+// and takes no assignment cast is cast to it in the SELECT list, so enum
+// and domain columns fold instead of failing with 42804. A destination
+// that takes the staged value by assignment keeps the uncast path, so an
+// over-length value errors instead of being silently truncated.
 func upsertSQL(tbl *table) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}
@@ -232,8 +503,15 @@ func upsertSQL(tbl *table) string {
 		}
 	}
 	cols := strings.Join(tbl.idents, ", ")
+	selects := make([]string, len(tbl.idents))
+	for i, id := range tbl.idents {
+		selects[i] = id
+		if i < len(tbl.castTo) && tbl.castTo[i] != "" {
+			selects[i] = "CAST(" + id + " AS " + tbl.castTo[i] + ")"
+		}
+	}
 	q := fmt.Sprintf("INSERT INTO %s (%s) SELECT DISTINCT ON (%s) %s FROM %s ORDER BY %s, _ord DESC ON CONFLICT (%s) DO ",
-		tbl.qualified, cols, strings.Join(keys, ", "), cols, tbl.temp, strings.Join(keys, ", "), strings.Join(keys, ", "))
+		tbl.qualified, cols, strings.Join(keys, ", "), strings.Join(selects, ", "), tbl.temp, strings.Join(keys, ", "), strings.Join(keys, ", "))
 	if len(sets) == 0 {
 		return q + "NOTHING"
 	}
@@ -241,12 +519,19 @@ func upsertSQL(tbl *table) string {
 }
 
 // deleteSQL removes every destination row whose key is in the keys temp table.
-func deleteSQL(qualified, keysTemp string, keyIdents []string) string {
-	where := make([]string, len(keyIdents))
-	for i, k := range keyIdents {
-		where[i] = "t." + k + " = k." + k
+// A key landing in a user-defined destination type is cast to it, so an enum
+// or domain primary key matches instead of comparing across types.
+func deleteSQL(tbl *table) string {
+	keys := pick(tbl.idents, tbl.keyIdx)
+	where := make([]string, len(keys))
+	for n, k := range keys {
+		rhs := "k." + k
+		if i := tbl.keyIdx[n]; i < len(tbl.castTo) && tbl.castTo[i] != "" {
+			rhs = "CAST(k." + k + " AS " + tbl.castTo[i] + ")"
+		}
+		where[n] = "t." + k + " = " + rhs
 	}
-	return fmt.Sprintf("DELETE FROM %s AS t USING %s AS k WHERE %s", qualified, keysTemp, strings.Join(where, " AND "))
+	return fmt.Sprintf("DELETE FROM %s AS t USING %s AS k WHERE %s", tbl.qualified, tbl.keysTemp, strings.Join(where, " AND "))
 }
 
 func pick[T any](all []T, idx []int) []T {

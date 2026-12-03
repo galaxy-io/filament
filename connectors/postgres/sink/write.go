@@ -69,8 +69,10 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 
 // copierFor returns the batch's COPY renderer over all columns, built once per
 // Arrow schema (one per source builder). Column order is the schema's; the
-// destination column list is the same order.
-func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly bool) (*copier, error) {
+// destination column list is the same order. A direct COPY lands in the
+// destination table, so it renders for the destination column types; a
+// temp-table COPY renders for the staged types.
+func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly, direct bool) (*copier, error) {
 	schema := rows.Schema()
 	if tbl.input != nil && !tbl.input.Equal(schema) {
 		return nil, blocked(tbl.model.Resource, "batch schema differs from the schema prepared for writing")
@@ -88,6 +90,8 @@ func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly bool) (*copier, err
 	cache := tbl.copier
 	if keysOnly {
 		cache = tbl.keys
+	} else if direct {
+		cache = tbl.direct
 	}
 	if c := cache[schema]; c != nil {
 		return c, nil
@@ -97,6 +101,9 @@ func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly bool) (*copier, err
 		idx[i] = i
 	}
 	types := tbl.types
+	if direct && tbl.destTypes != nil {
+		types = tbl.destTypes
+	}
 	if keysOnly {
 		idx, types = tbl.keyIdx, pick(tbl.types, tbl.keyIdx)
 	}
@@ -108,7 +115,7 @@ func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly bool) (*copier, err
 // write COPYs the whole batch into the table.
 func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows, false)
+	c, err := tbl.copierFor(rows, false, true)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
@@ -180,7 +187,7 @@ func (t *Sink) upsertRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowb
 		return 0, 0, copyError("temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows, false)
+	c, err := tbl.copierFor(rows, false, false)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -207,7 +214,7 @@ func (t *Sink) deleteRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowb
 		return 0, 0, copyError("keys temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows, true)
+	c, err := tbl.copierFor(rows, true, false)
 	if err != nil {
 		return 0, 0, err
 	}

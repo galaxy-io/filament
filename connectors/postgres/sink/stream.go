@@ -92,7 +92,7 @@ func (t *Sink) applyWrite(ctx context.Context, b *arrowbatch.Batch, opts filamen
 		t.session.lifecycle.Fail(err)
 		return filament.WriteReceipt{}, err
 	}
-	c, err := tbl.copierFor(b.Rows(), false)
+	c, err := tbl.copierFor(b.Rows(), false, true)
 	if err != nil {
 		t.session.lifecycle.Fail(err)
 		return filament.WriteReceipt{}, err
