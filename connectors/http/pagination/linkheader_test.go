@@ -44,6 +44,9 @@ func TestLinkHeaderNextSpellings(t *testing.T) {
 		{"malformed no brackets", []string{`https://api.example.com/items?page=2; rel="next"`}, "", ""},
 		{"malformed unterminated target", []string{`<https://api.example.com/items?page=2; rel="next"`}, "", ""},
 		{"malformed unterminated quote", []string{`<https://api.example.com/items?page=2>; rel="next`}, "", ""},
+		{"escaped space in rel list", []string{`<https://api.example.com/items?page=2>; rel="next\ alternate"`}, "", "https://api.example.com/items?page=2"},
+		{"empty target before real next", []string{`<>; rel="next", <https://api.example.com/items?page=2>; rel="next"`}, "", "https://api.example.com/items?page=2"},
+		{"garbage before link", []string{`junk, <https://api.example.com/items?page=2>; rel="next"`}, "", "https://api.example.com/items?page=2"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
