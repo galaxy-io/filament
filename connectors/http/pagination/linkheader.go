@@ -180,22 +180,13 @@ func scanParamValue(s string) (string, string, bool) {
 }
 
 // relMatches reports whether the rel value names targetRel. The value is a
-// whitespace separated list of relation types. Registered names compare
-// without case, while URI relation types compare exactly.
+// whitespace separated list of relation types. RFC 8288 compares both
+// registered names and extension relation URIs without case.
 func relMatches(rel, targetRel string) bool {
 	for _, token := range strings.Fields(rel) {
-		if relTokenMatches(token, targetRel) {
+		if strings.EqualFold(token, targetRel) {
 			return true
 		}
 	}
 	return false
-}
-
-func relTokenMatches(token, targetRel string) bool {
-	// A registered relation name never holds a colon, so a token with one
-	// is a URI relation type and compares exactly.
-	if strings.Contains(token, ":") || strings.Contains(targetRel, ":") {
-		return token == targetRel
-	}
-	return strings.EqualFold(token, targetRel)
 }
