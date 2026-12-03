@@ -34,6 +34,7 @@ func (w *corpusWriter) Decimal(n decimal128.Num) {
 	w.decimal = n
 	w.wrote = true
 }
+
 func (w *corpusWriter) Timestamp(us int64) {
 	w.timestamp = us
 	w.wrote = true
