@@ -1172,27 +1172,32 @@ func (m *Module) persistCheckpoint(
 			return false, nil
 		}
 		if key, ok := state.Request.ResourceCheckpointKey(cp.Resource()); ok {
-			stale, err := m.stalePromotion(ctx, tenant, run, key, state)
-			if err != nil {
-				return false, err
-			}
-			if stale {
-				// A newer run already promoted this route. This
-				// terminal fact is a late redelivery; saving
-				// would move the route checkpoint backward.
-				return true, nil
-			}
-			if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp}); err != nil {
-				return false, err
-			}
-			m.logCheckpointPersisted(run, cp, mode, "pipeline", reason)
-			return true, nil
+			return m.promotePipelineCheckpoint(ctx, tenant, run, key, cp, state, mode, reason)
 		}
 	}
 	if err := m.ds.SaveCheckpoint(ctx, tenant, run, cp); err != nil {
 		return false, err
 	}
 	m.logCheckpointPersisted(run, cp, mode, "run", reason)
+	return true, nil
+}
+
+// promotePipelineCheckpoint saves cp as the route's pipeline
+// checkpoint unless a newer run already promoted the route. A stale
+// terminal fact is a late redelivery; saving would move the route
+// checkpoint backward, so it counts as persisted without writing.
+func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState, mode filament.ReadMode, reason checkpointReason) (bool, error) {
+	stale, err := m.stalePromotion(ctx, tenant, run, key, state)
+	if err != nil {
+		return false, err
+	}
+	if stale {
+		return true, nil
+	}
+	if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp}); err != nil {
+		return false, err
+	}
+	m.logCheckpointPersisted(run, cp, mode, "pipeline", reason)
 	return true, nil
 }
 
