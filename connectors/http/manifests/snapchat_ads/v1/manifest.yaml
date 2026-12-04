@@ -1,0 +1,927 @@
+# Snap Marketing API (Ads API) v1.
+# Reference https://developers.snap.com/api/marketing-api/Ads-API/introduction
+# Entity lists wrap each item as {sub_request_status, <entity>: {...}} and page
+# through paging.next_link. Stats come from GET /{entity}/{id}/stats.
+version: 1
+name: snapchat_ads
+display_name: Snapchat Ads
+description: Advertising platform for running campaigns on Snapchat, managing ad accounts, ad squads, ads, creatives and audiences, and reporting on delivery, spend and conversions.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat-light.svg
+api_version: "v1"
+config:
+  client_id:
+    type: string
+    required: true
+    order: 1
+    help: OAuth client ID of the Snap Marketing API app from the Business Details section of Snap Business Manager.
+  client_secret:
+    type: secret
+    required: true
+    order: 2
+    help: OAuth client secret shown once when the OAuth app is created.
+  refresh_token:
+    type: secret
+    required: true
+    order: 3
+    help: Refresh token from authorizing the app with the snapchat-marketing-api scope as a member who can read every ad account in the organization.
+  start_date:
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    order: 4
+    help: First day of the stats window, in each ad account's time zone. Use YYYY-MM-DD. Only daily stats, hourly stats and stats report resources use it.
+    requires: [end_date]
+    before: end_date
+  end_date:
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    order: 5
+    help: Day after the last day of the stats window. Hourly stats accept at most 7 days, daily stats at most 31 days and stats reports have no span limit. Use YYYY-MM-DD.
+    requires: [start_date]
+connection:
+  base_url: https://adsapi.snapchat.com/v1
+  auth:
+    oauth2:
+      token_url: https://accounts.snapchat.com/login/oauth2/access_token
+      grant_type: refresh_token
+      client_id: config.client_id
+      client_secret: config.client_secret
+      refresh_token: config.refresh_token
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  # Documented limits are 20 requests per second per app and 10 per token.
+  rate_limit:
+    requests_per_second: 5
+defaults:
+  method: GET
+  response:
+    pagination:
+      next_url: paging.next_link
+    error:
+      path: error_code
+      when_present: true
+      message_path: display_message
+      code_path: error_code
+field_sets:
+  entity:
+    id: string
+    created_at: timestamptz?
+    updated_at: timestamptz?
+    sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+  entity_metrics:
+    impressions: {path: stats.impressions, type: int64, nullable: true}
+    swipes: {path: stats.swipes, type: int64, nullable: true}
+    spend: {path: stats.spend, type: int64, nullable: true}
+    screen_time_millis: {path: stats.screen_time_millis, type: int64, nullable: true}
+    avg_screen_time_millis: {path: stats.avg_screen_time_millis, type: float64, nullable: true}
+    quartile_1: {path: stats.quartile_1, type: int64, nullable: true}
+    quartile_2: {path: stats.quartile_2, type: int64, nullable: true}
+    quartile_3: {path: stats.quartile_3, type: int64, nullable: true}
+    view_completion: {path: stats.view_completion, type: int64, nullable: true}
+    video_views: {path: stats.video_views, type: int64, nullable: true}
+    video_views_15s: {path: stats.video_views_15s, type: int64, nullable: true}
+    uniques: {path: stats.uniques, type: int64, nullable: true}
+    frequency: {path: stats.frequency, type: float64, nullable: true}
+    swipe_up_percent: {path: stats.swipe_up_percent, type: float64, nullable: true}
+    android_installs: {path: stats.android_installs, type: int64, nullable: true}
+    ios_installs: {path: stats.ios_installs, type: int64, nullable: true}
+    total_installs: {path: stats.total_installs, type: int64, nullable: true}
+    story_opens: {path: stats.story_opens, type: int64, nullable: true}
+    story_completes: {path: stats.story_completes, type: int64, nullable: true}
+    conversion_purchases: {path: stats.conversion_purchases, type: int64, nullable: true}
+    conversion_purchases_value: {path: stats.conversion_purchases_value, type: float64, nullable: true}
+    conversion_add_cart: {path: stats.conversion_add_cart, type: int64, nullable: true}
+    conversion_start_checkout: {path: stats.conversion_start_checkout, type: int64, nullable: true}
+    conversion_view_content: {path: stats.conversion_view_content, type: int64, nullable: true}
+    conversion_page_views: {path: stats.conversion_page_views, type: int64, nullable: true}
+    conversion_sign_ups: {path: stats.conversion_sign_ups, type: int64, nullable: true}
+    conversion_app_opens: {path: stats.conversion_app_opens, type: int64, nullable: true}
+    video_views_time_based: {path: stats.video_views_time_based, type: int64, nullable: true}
+    attachment_impressions: {path: stats.attachment_impressions, type: int64, nullable: true}
+    attachment_quartile_1: {path: stats.attachment_quartile_1, type: int64, nullable: true}
+    attachment_quartile_2: {path: stats.attachment_quartile_2, type: int64, nullable: true}
+    attachment_quartile_3: {path: stats.attachment_quartile_3, type: int64, nullable: true}
+    attachment_view_completion: {path: stats.attachment_view_completion, type: int64, nullable: true}
+    attachment_total_view_time_millis: {path: stats.attachment_total_view_time_millis, type: int64, nullable: true}
+    attachment_avg_view_time_millis: {path: stats.attachment_avg_view_time_millis, type: float64, nullable: true}
+    paid_impressions: {path: stats.paid_impressions, type: int64, nullable: true}
+    earned_impressions: {path: stats.earned_impressions, type: int64, nullable: true}
+    total_impressions: {path: stats.total_impressions, type: int64, nullable: true}
+    play_time_millis: {path: stats.play_time_millis, type: int64, nullable: true}
+    shares: {path: stats.shares, type: int64, nullable: true}
+    saves: {path: stats.saves, type: int64, nullable: true}
+    native_leads: {path: stats.native_leads, type: int64, nullable: true}
+    coupon_used_local: {path: stats.coupon_used_local, type: int64, nullable: true}
+    coupon_used_usd: {path: stats.coupon_used_usd, type: int64, nullable: true}
+    conversion_save: {path: stats.conversion_save, type: int64, nullable: true}
+    conversion_add_billing: {path: stats.conversion_add_billing, type: int64, nullable: true}
+    conversion_searches: {path: stats.conversion_searches, type: int64, nullable: true}
+    conversion_level_completes: {path: stats.conversion_level_completes, type: int64, nullable: true}
+    conversion_subscribe: {path: stats.conversion_subscribe, type: int64, nullable: true}
+    conversion_ad_click: {path: stats.conversion_ad_click, type: int64, nullable: true}
+    conversion_ad_view: {path: stats.conversion_ad_view, type: int64, nullable: true}
+    conversion_complete_tutorial: {path: stats.conversion_complete_tutorial, type: int64, nullable: true}
+    conversion_invite: {path: stats.conversion_invite, type: int64, nullable: true}
+    conversion_login: {path: stats.conversion_login, type: int64, nullable: true}
+    conversion_share: {path: stats.conversion_share, type: int64, nullable: true}
+    conversion_reserve: {path: stats.conversion_reserve, type: int64, nullable: true}
+    conversion_achievement_unlocked: {path: stats.conversion_achievement_unlocked, type: int64, nullable: true}
+    conversion_add_to_wishlist: {path: stats.conversion_add_to_wishlist, type: int64, nullable: true}
+    conversion_spend_credits: {path: stats.conversion_spend_credits, type: int64, nullable: true}
+    conversion_rate: {path: stats.conversion_rate, type: int64, nullable: true}
+    conversion_start_trial: {path: stats.conversion_start_trial, type: int64, nullable: true}
+    conversion_list_view: {path: stats.conversion_list_view, type: int64, nullable: true}
+    custom_event_1: {path: stats.custom_event_1, type: int64, nullable: true}
+    custom_event_2: {path: stats.custom_event_2, type: int64, nullable: true}
+    custom_event_3: {path: stats.custom_event_3, type: int64, nullable: true}
+    custom_event_4: {path: stats.custom_event_4, type: int64, nullable: true}
+    custom_event_5: {path: stats.custom_event_5, type: int64, nullable: true}
+    attachment_uniques: {path: stats.attachment_uniques, type: int64, nullable: true}
+    attachment_frequency: {path: stats.attachment_frequency, type: float64, nullable: true}
+    total_reach: {path: stats.total_reach, type: float64, nullable: true}
+    earned_reach: {path: stats.earned_reach, type: float64, nullable: true}
+  lifetime_window:
+    start_time: timestamptz?
+    end_time: timestamptz?
+    finalized_data_end_time: timestamptz?
+    conversion_data_processed_end_time: timestamptz?
+    sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+  stats_bucket:
+    start_time: timestamptz
+    end_time: timestamptz?
+resources:
+  # /me/organizations is unpaginated and also serves as the connection probe.
+  - name: organizations
+    path: /me/organizations
+    response:
+      records: $.organizations
+      unwrap: {variants: [organization], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      name: string?
+      type: string?
+      country: string?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      organization_id: id
+
+  - name: ad_accounts
+    path: /organizations/{organization_id}/adaccounts
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.adaccounts
+      unwrap: {variants: [adaccount], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      name: string?
+      type: string?
+      status: string?
+      currency: string?
+      timezone: string?
+      advertiser: string?
+      billing_type: string?
+      funding_source_ids: json?
+      lifetime_spend_cap_micro: int64?
+      delivery_status: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      ad_account_id: id
+
+  - name: campaigns
+    path: /adaccounts/{ad_account_id}/campaigns
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.campaigns
+      unwrap: {variants: [campaign], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      status: string?
+      objective: string?
+      buy_model: string?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      daily_budget_micro: int64?
+      lifetime_spend_cap_micro: int64?
+      delivery_status: json?
+      creation_state: string?
+      objective_v2_properties: json?
+      measurement_spec: json?
+      product_properties: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      campaign_id: id
+
+  - name: ad_squads
+    path: /adaccounts/{ad_account_id}/adsquads
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+      return_placement_v2: "true"
+    response:
+      records: $.adsquads
+      unwrap: {variants: [adsquad], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      campaign_id: string?
+      name: string?
+      status: string?
+      type: string?
+      billing_event: string?
+      bid_strategy: string?
+      bid_micro: int64?
+      daily_budget_micro: int64?
+      lifetime_budget_micro: int64?
+      optimization_goal: string?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      pixel_id: string?
+      delivery_status: json?
+      targeting: json?
+      placement_v2: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      ad_squad_id: id
+
+  - name: ads
+    path: /adaccounts/{ad_account_id}/ads
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.ads
+      unwrap: {variants: [ad], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      ad_squad_id: string?
+      creative_id: string?
+      name: string?
+      status: string?
+      type: string?
+      render_type: string?
+      review_status: string?
+      review_status_reasons: json?
+      delivery_status: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      ad_id: id
+
+  - name: creatives
+    path: /adaccounts/{ad_account_id}/creatives
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.creatives
+      unwrap: {variants: [creative], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      type: string?
+      headline: string?
+      brand_name: string?
+      call_to_action: string?
+      review_status: string?
+      top_snap_media_id: string?
+      top_snap_crop_position: string?
+      shareable: bool?
+      ad_product: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: media
+    path: /adaccounts/{ad_account_id}/media
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.media
+      unwrap: {variants: [media], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      type: string?
+      media_status: string?
+      file_name: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: segments
+    path: /adaccounts/{ad_account_id}/segments
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.segments
+      unwrap: {variants: [segment], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      description: string?
+      status: string?
+      source_type: string?
+      retention_in_days: int64?
+      approximate_number_users: int64?
+      targetable_status: string?
+      upload_status: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Ad account stats report spend only. TOTAL without a window is lifetime.
+  - name: ad_account_stats_lifetime
+    path: /adaccounts/{ad_account_id}/stats
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      granularity: TOTAL
+      fields: spend
+    response:
+      records: $.total_stats
+      unwrap: {variants: [total_stat], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [ad_account_id]
+    fields:
+      ad_account_id: {path: id, type: string}
+      spend: {path: stats.spend, type: int64, nullable: true}
+      finalized_data_end_time: timestamptz?
+      sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: campaign_stats_lifetime
+    path: /campaigns/{campaign_id}/stats
+    params:
+      campaign_id: parent.campaign_id
+    for_each: campaigns
+    query:
+      granularity: LIFETIME
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+    response:
+      records: $.lifetime_stats
+      unwrap: {variants: [lifetime_stat], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [campaign_id]
+    use_fields: [lifetime_window, entity_metrics]
+    fields:
+      campaign_id: {path: id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_squad_stats_lifetime
+    path: /adsquads/{ad_squad_id}/stats
+    params:
+      ad_squad_id: parent.ad_squad_id
+    for_each: ad_squads
+    query:
+      granularity: LIFETIME
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+    response:
+      records: $.lifetime_stats
+      unwrap: {variants: [lifetime_stat], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [ad_squad_id]
+    use_fields: [lifetime_window, entity_metrics]
+    fields:
+      ad_squad_id: {path: id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_stats_lifetime
+    path: /ads/{ad_id}/stats
+    params:
+      ad_id: parent.ad_id
+    for_each: ads
+    query:
+      granularity: LIFETIME
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+    response:
+      records: $.lifetime_stats
+      unwrap: {variants: [lifetime_stat], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [ad_id]
+    use_fields: [lifetime_window, entity_metrics]
+    fields:
+      ad_id: {path: id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # DAY windows must fall on day boundaries in the ad account's time zone and
+  # span at most 31 days. Offset-free times follow the documented examples,
+  # whose buckets come back in the ad account's offset. end_time is exclusive.
+  - name: ad_account_stats_daily
+    path: /adaccounts/{ad_account_id}/stats
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query:
+      granularity: DAY
+      fields: spend
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [ad_account_id, start_time]
+    use_fields: [stats_bucket]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      spend: {path: stats.spend, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: campaign_stats_daily
+    path: /campaigns/{campaign_id}/stats
+    params:
+      campaign_id: parent.campaign_id
+    for_each: campaigns
+    required_config: [start_date, end_date]
+    query:
+      granularity: DAY
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [campaign_id, start_time]
+    use_fields: [stats_bucket, entity_metrics]
+    fields:
+      campaign_id: {path: parent.campaign_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_squad_stats_daily
+    path: /adsquads/{ad_squad_id}/stats
+    params:
+      ad_squad_id: parent.ad_squad_id
+    for_each: ad_squads
+    required_config: [start_date, end_date]
+    query:
+      granularity: DAY
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [ad_squad_id, start_time]
+    use_fields: [stats_bucket, entity_metrics]
+    fields:
+      ad_squad_id: {path: parent.ad_squad_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_stats_daily
+    path: /ads/{ad_id}/stats
+    params:
+      ad_id: parent.ad_id
+    for_each: ads
+    required_config: [start_date, end_date]
+    query:
+      granularity: DAY
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [ad_id, start_time]
+    use_fields: [stats_bucket, entity_metrics]
+    fields:
+      ad_id: {path: parent.ad_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # HOUR windows must fall on hour boundaries and span at most 7 days. The
+  # shared window starts and ends at midnight, so it is always hour aligned.
+  # Reach and uniques metrics are not available hourly.
+  - name: ad_account_stats_hourly
+    path: /adaccounts/{ad_account_id}/stats
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    query:
+      granularity: HOUR
+      fields: spend
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [ad_account_id, start_time]
+    use_fields: [stats_bucket]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      spend: {path: stats.spend, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: campaign_stats_hourly
+    path: /campaigns/{campaign_id}/stats
+    params:
+      campaign_id: parent.campaign_id
+    for_each: campaigns
+    required_config: [start_date, end_date]
+    query:
+      granularity: HOUR
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [campaign_id, start_time]
+    use_fields: [stats_bucket, entity_metrics]
+    exclude_fields: [uniques, frequency, attachment_uniques, attachment_frequency, total_reach, earned_reach]
+    fields:
+      campaign_id: {path: parent.campaign_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_squad_stats_hourly
+    path: /adsquads/{ad_squad_id}/stats
+    params:
+      ad_squad_id: parent.ad_squad_id
+    for_each: ad_squads
+    required_config: [start_date, end_date]
+    query:
+      granularity: HOUR
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [ad_squad_id, start_time]
+    use_fields: [stats_bucket, entity_metrics]
+    exclude_fields: [uniques, frequency, attachment_uniques, attachment_frequency, total_reach, earned_reach]
+    fields:
+      ad_squad_id: {path: parent.ad_squad_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_stats_hourly
+    path: /ads/{ad_id}/stats
+    params:
+      ad_id: parent.ad_id
+    for_each: ads
+    required_config: [start_date, end_date]
+    query:
+      granularity: HOUR
+      fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5
+      swipe_up_attribution_window: 28_DAY
+      view_attribution_window: 1_DAY
+      action_report_time: conversion
+      start_time: "{{ config.start_date }}T00:00:00"
+      end_time: "{{ config.end_date }}T00:00:00"
+      omit_empty: "true"
+    response:
+      records: $.timeseries_stats.0.timeseries_stat.timeseries
+      required_objects: [timeseries_stats.0.timeseries_stat]
+    primary_key: [ad_id, start_time]
+    use_fields: [stats_bucket, entity_metrics]
+    exclude_fields: [uniques, frequency, attachment_uniques, attachment_frequency, total_reach, earned_reach]
+    fields:
+      ad_id: {path: parent.ad_id, type: string}
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # Async stats reports run one job per ad account and have no window cap.
+  # Snap documents the job flow but not the CSV columns, so every column is
+  # kept in raw and the rows carry no key or incremental cursor.
+  - name: campaign_stats_daily_report
+    mode: export
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    primary_key: []
+    export:
+      parent_key: [ad_account_id]
+      start:
+        method: GET
+        path: /adaccounts/{{ parent.ad_account_id }}/stats
+        query:
+          async: "true"
+          async_format: csv
+          breakdown: campaign
+          granularity: DAY
+          fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+          swipe_up_attribution_window: 28_DAY
+          view_attribution_window: 1_DAY
+          action_report_time: conversion
+          start_time: "{{ config.start_date }}T00:00:00"
+          end_time: "{{ config.end_date }}T00:00:00"
+          omit_empty: "true"
+        capture:
+          report_run_id: async_stats_reports.0.async_stats_report.report_run_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /adaccounts/{{ parent.ad_account_id }}/stats_report
+          query:
+            report_run_id: "{{ job.report_run_id }}"
+        state:
+          path: async_stats_reports.0.async_stats_report.async_status
+          pending: [STARTED, RUNNING]
+          ready: [COMPLETED]
+        capture:
+          result_url: async_stats_reports.0.async_stats_report.result
+        interval_seconds: 15
+        timeout_seconds: 3600
+      result:
+        url: "{{ job.result_url }}"
+        auth: none
+        allowed_hosts: [data-transfer.snapads.com]
+        format: csv
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_stats_daily_report
+    mode: export
+    for_each: ad_accounts
+    required_config: [start_date, end_date]
+    primary_key: []
+    export:
+      parent_key: [ad_account_id]
+      start:
+        method: GET
+        path: /adaccounts/{{ parent.ad_account_id }}/stats
+        query:
+          async: "true"
+          async_format: csv
+          breakdown: ad
+          granularity: DAY
+          fields: impressions,swipes,spend,screen_time_millis,avg_screen_time_millis,quartile_1,quartile_2,quartile_3,view_completion,video_views,video_views_15s,uniques,frequency,swipe_up_percent,android_installs,ios_installs,total_installs,story_opens,story_completes,conversion_purchases,conversion_purchases_value,conversion_add_cart,conversion_start_checkout,conversion_view_content,conversion_page_views,conversion_sign_ups,conversion_app_opens,video_views_time_based,attachment_impressions,attachment_quartile_1,attachment_quartile_2,attachment_quartile_3,attachment_view_completion,attachment_total_view_time_millis,attachment_avg_view_time_millis,paid_impressions,earned_impressions,total_impressions,play_time_millis,shares,saves,native_leads,coupon_used_local,coupon_used_usd,conversion_save,conversion_add_billing,conversion_searches,conversion_level_completes,conversion_subscribe,conversion_ad_click,conversion_ad_view,conversion_complete_tutorial,conversion_invite,conversion_login,conversion_share,conversion_reserve,conversion_achievement_unlocked,conversion_add_to_wishlist,conversion_spend_credits,conversion_rate,conversion_start_trial,conversion_list_view,custom_event_1,custom_event_2,custom_event_3,custom_event_4,custom_event_5,attachment_uniques,attachment_frequency,total_reach,earned_reach
+          swipe_up_attribution_window: 28_DAY
+          view_attribution_window: 1_DAY
+          action_report_time: conversion
+          start_time: "{{ config.start_date }}T00:00:00"
+          end_time: "{{ config.end_date }}T00:00:00"
+          omit_empty: "true"
+        capture:
+          report_run_id: async_stats_reports.0.async_stats_report.report_run_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /adaccounts/{{ parent.ad_account_id }}/stats_report
+          query:
+            report_run_id: "{{ job.report_run_id }}"
+        state:
+          path: async_stats_reports.0.async_stats_report.async_status
+          pending: [STARTED, RUNNING]
+          ready: [COMPLETED]
+        capture:
+          result_url: async_stats_reports.0.async_stats_report.result
+        interval_seconds: 15
+        timeout_seconds: 3600
+      result:
+        url: "{{ job.result_url }}"
+        auth: none
+        allowed_hosts: [data-transfer.snapads.com]
+        format: csv
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: funding_sources
+    path: /organizations/{organization_id}/fundingsources
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    response:
+      records: $.fundingsources
+      unwrap: {variants: [fundingsource], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: {path: parent.organization_id, type: string}
+      type: string?
+      name: string?
+      status: string?
+      currency: string?
+      available_credit_micro: int64?
+      total_budget_micro: int64?
+      budget_spent_micro: int64?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: billing_centers
+    path: /organizations/{organization_id}/billingcenters
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.billingcenters
+      unwrap: {variants: [billingcenter], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      name: string?
+      email_address: string?
+      country: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: members
+    path: /organizations/{organization_id}/members
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    response:
+      records: $.members
+      unwrap: {variants: [member], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      email: string?
+      display_name: string?
+      member_status: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: organization_roles
+    path: /organizations/{organization_id}/roles
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.roles
+      unwrap: {variants: [role], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      member_id: string?
+      container_kind: string?
+      container_id: string?
+      type: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ad_account_roles
+    path: /adaccounts/{ad_account_id}/roles
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.roles
+      unwrap: {variants: [role], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      member_id: string?
+      container_kind: string?
+      container_id: string?
+      type: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: pixels
+    path: /organizations/{organization_id}/pixels
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.pixels
+      unwrap: {variants: [pixel], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      name: string?
+      status: string?
+      effective_status: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: mobile_apps
+    path: /organizations/{organization_id}/mobile_apps
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.mobile_apps
+      unwrap: {variants: [mobile_app], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: {path: parent.organization_id, type: string}
+      name: string?
+      container_kind: string?
+      container_id: string?
+      ios_app_id: string?
+      android_app_url: string?
+      visible_to: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Listing invoices needs the Organization Admin, Ad Account Admin or
+  # Campaign Manager role. The list omits invoice_content.
+  - name: invoices
+    path: /adaccounts/{ad_account_id}/invoices
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    response:
+      records: $.invoices
+      unwrap: {variants: [invoice], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [invoice_id]
+    fields:
+      invoice_id: string
+      ad_account_id: string?
+      org_id: string?
+      document_number: string?
+      invoice_status: string?
+      amount_cent: int64?
+      currency: string?
+      billing_period: string?
+      due_date: timestamptz?
+      created_at: timestamptz?
+      last_modified: timestamptz?
+      line_last_modified: timestamptz?
+      sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+discovery:
+  mode: static
+  default_resources:
+    - organizations
+    - ad_accounts
+    - campaigns
+    - ad_squads
+    - ads
+    - creatives
+    - media
+    - segments
+    - ad_account_stats_lifetime
+    - campaign_stats_lifetime
