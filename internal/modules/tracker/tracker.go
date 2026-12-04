@@ -835,7 +835,7 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 // drains too. Failed, partial, canceled and uncommitted-pause terminals
 // never drain, because a missing sequence there can still be a batch
 // that never landed, and the resume must re-read it.
-func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason, drain bool, drainExcept map[string]bool, skip map[string]bool) error {
+func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason, drain bool, drainExcept, skip map[string]bool) error {
 	// A promoting terminal (run completion, or a pause whose sink
 	// commit succeeded) proves every emitted batch landed and every
 	// writer finished, so buffered shard deltas drain across a lost
