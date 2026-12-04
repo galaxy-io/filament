@@ -356,7 +356,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 				return nil
 			}
 		}
-		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
+		finishControlled(ctx, deps, spec, plan, snk, em, resources, quarantined, signal)
 		return nil
 	}
 
@@ -383,7 +383,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		}
 	}
 	if signal := control.seal(); signal != controlNone {
-		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
+		finishControlled(ctx, deps, spec, plan, snk, em, resources, quarantined, signal)
 		return nil
 	}
 	if err := snk.Commit(ctx); err != nil {
@@ -506,6 +506,7 @@ func finishControlled(
 	sink filament.Sink,
 	em *emitter,
 	resources []string,
+	quarantined map[string]pipeline.Quarantine,
 	signal controlSignal,
 ) {
 	if signal == controlCancel {
@@ -533,7 +534,7 @@ func finishControlled(
 		abortSink(ctx, deps, sink)
 	}
 	logControlBoundary(deps.Log, "pause", action, em, checkpointResources)
-	em.paused(committed)
+	em.paused(committed, pipeline.QuarantinedResources(quarantined))
 }
 
 func logControlBoundary(

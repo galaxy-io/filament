@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -296,8 +297,16 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 		})
 
 	case events.RunPausedEvent:
-		return m.terminal(ctx, env, "paused", d.Committed, func(r *filament.RunState) {
+		// A committed pause after isolated failures commits only the
+		// healthy resources. Failed resources' writes were aborted, so
+		// their progress is discarded or held from draining exactly as
+		// at run completion.
+		skip := m.uncommittedFailures(env.Run, d.FailedResources)
+		return m.terminalExcept(ctx, env, "paused", "", d.Committed, skip, false, drainExceptFor(d.FailedResources), func(r *filament.RunState) {
 			r.Status = filament.RunPaused
+			for _, name := range d.FailedResources {
+				resourceRef(r, name).Status = filament.RunFailed
+			}
 		})
 
 	case events.ResourceStartedEvent:
@@ -653,7 +662,9 @@ func (m *Module) foldShard(ctx context.Context, env events.Envelope, delta check
 // successful save, so later folds know no save is owed for it.
 func (m *Module) markPersisted(env events.Envelope, cp filament.Checkpoint) {
 	m.mu.Lock()
-	m.persisted[ckKey{run: env.Run, resource: env.Resource}] = cp
+	key := ckKey{run: env.Run, resource: env.Resource}
+	m.persisted[key] = cp
+	m.since[key] = 0
 	m.mu.Unlock()
 }
 
@@ -665,6 +676,9 @@ func (m *Module) markPersisted(env events.Envelope, cp filament.Checkpoint) {
 // Pending totals flush first, keeping the foldBatch ordering: totals
 // reach the store before the cursor that covers them.
 func (m *Module) retryCursor(ctx context.Context, env events.Envelope, seq uint64, d events.BatchWrittenEvent) error {
+	// A restarted tracker has no boundary memory: restore it from the
+	// redelivered fact so a commit-gated fold still saves tentatively.
+	m.rememberBoundary(env, d.CheckpointPolicy)
 	cp, persist, err := m.foldCursor(ctx, env, seq, d.Checkpoint)
 	if err != nil {
 		return err
@@ -707,10 +721,10 @@ func (m *Module) foldStream(ctx context.Context, env events.Envelope, cp *filame
 	}
 	m.cp[key] = merged
 	m.since[key]++
+	// The cadence counter resets only when the save lands
+	// (markPersisted), so a failed save stays owed and the
+	// redelivery retries it instead of counting toward cadence again.
 	persist := m.since[key] >= m.cadence(ctx, env.Tenant, env.Run)
-	if persist {
-		m.since[key] = 0
-	}
 	m.mu.Unlock()
 	return merged, persist, nil
 }
@@ -831,10 +845,11 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 // its buffered shard deltas drained across any missing sequence first, as
 // in flushResource: completion follows a successful sink commit with every
 // writer finished, so a missing sequence belongs to a landed batch whose
-// fact never folded. A committed pause proves the same boundary and
-// drains too. Failed, partial, canceled and uncommitted-pause terminals
-// never drain, because a missing sequence there can still be a batch
-// that never landed, and the resume must re-read it.
+// fact never folded. A committed pause proves the same boundary for the
+// resources that did not fail and drains those too; failed resources are
+// excluded, because their missing sequences can be batches that never
+// landed. Failed, partial, canceled and uncommitted-pause terminals
+// never drain.
 func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason, drain bool, drainExcept, skip map[string]bool) error {
 	// A promoting terminal (run completion, or a pause whose sink
 	// commit succeeded) proves every emitted batch landed and every
@@ -843,6 +858,41 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 	// never promote and never drain.
 	completed := drain
 	drain = drain || promoteCommitGated
+	var runState *filament.RunState
+	if promoteCommitGated {
+		// Resource failure facts are best effort, so the stored run
+		// state is the second source for the failed set: a resource
+		// recorded failed whose writes were aborted must not drain
+		// or promote even when the terminal fact's list is missing.
+		state, err := m.ds.LoadRun(ctx, tenant, run)
+		if err != nil && !errors.Is(err, filament.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			runState = &state
+			if skip == nil {
+				skip = make(map[string]bool)
+			}
+			if drainExcept == nil {
+				drainExcept = make(map[string]bool)
+			}
+			m.mu.Lock()
+			for _, resource := range state.Resources {
+				if resource.Status != filament.RunFailed {
+					continue
+				}
+				if m.boundary[ckKey{run: run, resource: resource.Resource}] != filament.CheckpointAfterBatch {
+					skip[resource.Resource] = true
+				} else {
+					drainExcept[resource.Resource] = true
+				}
+			}
+			m.mu.Unlock()
+			for resource := range skip {
+				m.discardResource(run, resource)
+			}
+		}
+	}
 	m.mu.Lock()
 	pending := make(map[string]filament.Checkpoint)
 	for key, cp := range m.cp {
@@ -866,12 +916,31 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 		// completion signal the restarted tracker sees. Recover each
 		// missing resource's saved progress from the store instead of
 		// promoting nothing and re-reading the whole increment.
-		recovered, err := m.recoverRunCheckpoints(ctx, tenant, run, pending, skip, drain, drainExcept, completed)
+		recovered, err := m.recoverRunCheckpoints(ctx, tenant, run, runState, pending, skip, drain, drainExcept)
 		if err != nil {
 			return err
 		}
 		for resource, cp := range recovered {
 			pending[resource] = cp
+		}
+	}
+	if completed {
+		// Run completion converts finished backfills to the initial
+		// incremental watermark for every eligible checkpoint, cached
+		// or recovered: a lost resource-completion fact must not leave
+		// a backfill checkpoint where the watermark belongs. Failed
+		// resources keep their backfill form; their backfill did not
+		// finish.
+		for resource, cp := range pending {
+			if drainExcept[resource] {
+				continue
+			}
+			if promoted, ok := checkpoint.PromoteIncrementalBackfill(cp); ok {
+				pending[resource] = promoted
+				m.mu.Lock()
+				m.cp[ckKey{run: run, resource: resource}] = promoted
+				m.mu.Unlock()
+			}
 		}
 	}
 	persisted := 0
@@ -910,16 +979,12 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 // (commit-gated failures whose writes were aborted) never recover.
 // Recovered keyset progress drains across lost sequences, as
 // flushResource does at resource completion: a promoting terminal
-// proves every emitted batch landed. Run completion also promotes
-// finished backfills; a committed pause does not, because the resource
-// has not completed.
-func (m *Module) recoverRunCheckpoints(ctx context.Context, tenant filament.TenantID, run filament.RunID, pending map[string]filament.Checkpoint, skip map[string]bool, drain bool, drainExcept map[string]bool, completed bool) (map[string]filament.Checkpoint, error) {
-	state, err := m.ds.LoadRun(ctx, tenant, run)
-	if errors.Is(err, filament.ErrNotFound) {
+// proves every emitted batch of a resource that did not fail landed.
+// Backfill conversion happens centrally in flushRunFor at run
+// completion, for cached and recovered checkpoints alike.
+func (m *Module) recoverRunCheckpoints(ctx context.Context, tenant filament.TenantID, run filament.RunID, state *filament.RunState, pending map[string]filament.Checkpoint, skip map[string]bool, drain bool, drainExcept map[string]bool) (map[string]filament.Checkpoint, error) {
+	if state == nil {
 		return nil, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	resources := make(map[string]bool)
 	for _, resource := range state.Request.Resources {
@@ -950,11 +1015,6 @@ func (m *Module) recoverRunCheckpoints(ctx context.Context, tenant filament.Tena
 				cp = ks.ToCheckpoint(cp.Resource())
 			}
 		}
-		if completed {
-			if promoted, ok := checkpoint.PromoteIncrementalBackfill(cp); ok {
-				cp = promoted
-			}
-		}
 		recovered[resource] = cp
 	}
 	return recovered, nil
@@ -975,6 +1035,10 @@ func (m *Module) durableKeyset(ctx context.Context, tenant filament.TenantID, ru
 				return checkpoint.KeysetCheckpoint{}, err
 			}
 			durable, _ := checkpoint.ParseKeyset(stored.Checkpoint)
+			// Batch sequences restart each run: freeze at the
+			// promoted key with sequence zero, whatever sequence
+			// the previous run's promotion left behind.
+			durable.ResetShardSeq()
 			return durable, nil
 		}
 	}
@@ -1046,6 +1110,21 @@ func (m *Module) persistCheckpoint(
 			durable, err := m.durableKeyset(ctx, tenant, run, cp, mode, state)
 			if err != nil {
 				return false, err
+			}
+			// A layout change (a backfill converted to its
+			// incremental watermark at resource completion) has no
+			// shard-by-shard projection onto the durable layout:
+			// Tentative would replace the new key with the old
+			// layout's and lose the watermark. Save the converted
+			// checkpoint as run progress instead; promotion still
+			// waits for the terminal fact, and sources resume from
+			// the pipeline checkpoint until then.
+			if len(durable.Shards) > 0 && (ks.Mode != durable.Mode || len(ks.Shards) != len(durable.Shards) || !slices.Equal(ks.Cols, durable.Cols)) {
+				if err := m.ds.SaveCheckpoint(ctx, tenant, run, cp); err != nil {
+					return false, err
+				}
+				m.logCheckpointPersisted(run, cp, mode, "run", reason)
+				return true, nil
 			}
 			save := ks.Tentative(durable).ToCheckpoint(cp.Resource())
 			if err := m.ds.SaveCheckpoint(ctx, tenant, run, save); err != nil {
@@ -1159,6 +1238,14 @@ func (m *Module) loadCheckpoint(ctx context.Context, tenant filament.TenantID, r
 				}
 				if err != nil {
 					return nil, err
+				}
+				// Batch sequences restart each run: the fold base
+				// expects sequence zero at the promoted key, even
+				// when the stored checkpoint still carries the
+				// previous run's sequence.
+				if ks, ok := checkpoint.ParseKeyset(stored.Checkpoint); ok {
+					ks.ResetShardSeq()
+					return ks.ToCheckpoint(resource), nil
 				}
 				return stored.Checkpoint, nil
 			}
