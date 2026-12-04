@@ -14,9 +14,11 @@ import (
 )
 
 // producerName is stable across run, attempt, and epoch so a retry reuses the
-// broker deduplication sequence for one destination stream.
-func producerName(tenant, pipeline, connection, streamName string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{tenant, pipeline, connection, streamName}, "\x00")))
+// broker deduplication sequence for one resource on one destination stream.
+// Resources that share a stream keep separate sequences, because each resource
+// numbers _filament_sequence from its own start.
+func producerName(tenant, pipeline, connection, streamName, resource string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{tenant, pipeline, connection, streamName, resource}, "\x00")))
 	return "filament-" + hex.EncodeToString(sum[:8])
 }
 
@@ -37,8 +39,8 @@ func watermarkFromQuery(last int64, err error) (int64, error) {
 // assignPublishingIDs chooses one strictly increasing publishing id per row.
 // sequences is nil when the batch has no _filament_sequence column. Those rows
 // continue at watermark+1 and cannot be deduplicated on a later replay.
-// When every sequence is at or below the watermark the same ids are returned
-// so the broker drops the replay instead of storing a second copy.
+// The same ids are returned on either side of the watermark. The broker drops
+// ids at or below it and stores the rest, so a partial publish can be retried.
 func assignPublishingIDs(sequences []int64, watermark int64, rows int) ([]int64, error) {
 	if rows == 0 {
 		return nil, nil
@@ -61,15 +63,14 @@ func assignPublishingIDs(sequences []int64, watermark int64, rows int) ([]int64,
 	if len(sequences) != rows {
 		return nil, fmt.Errorf("rabbitmq sink: sequence count differs from row count")
 	}
+	for _, id := range sequences {
+		if id < 0 {
+			return nil, fmt.Errorf("rabbitmq sink: %s must be non-negative", rowmodel.AuditSequenceField)
+		}
+	}
 	for i := 1; i < len(sequences); i++ {
 		if sequences[i] <= sequences[i-1] {
 			return nil, fmt.Errorf("rabbitmq sink: %s must strictly increase", rowmodel.AuditSequenceField)
-		}
-	}
-	above := sequences[0] > watermark
-	for _, id := range sequences[1:] {
-		if (id > watermark) != above {
-			return nil, fmt.Errorf("rabbitmq sink: publishing ids must be entirely above or entirely at or below the producer watermark %d", watermark)
 		}
 	}
 	return append([]int64(nil), sequences...), nil

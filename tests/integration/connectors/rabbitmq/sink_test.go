@@ -64,6 +64,16 @@ func TestRabbitMQSink(t *testing.T) {
 			t.Fatal("missing stream accepted")
 		}
 	})
+	t.Run("snapshot null sequence", func(t *testing.T) {
+		name := "filament_" + uuid.NewString()
+		env := declare(t, uri, name)
+		defer env.Close()
+		apply(t, uri, name, snapshotBatch(t, []row{{id: "a", event: "snap-a"}, {id: "b", event: "snap-b"}}), false)
+		got := consume(t, env, name, 2)
+		if got[0]["id"] != "a" || got[1]["id"] != "b" {
+			t.Fatalf("snapshot payloads: %#v", got)
+		}
+	})
 	t.Run("fresh watermark", func(t *testing.T) {
 		name := "fresh_" + uuid.NewString()
 		env := declare(t, uri, name)
@@ -111,6 +121,28 @@ func batch(t *testing.T, rows []row) *arrowbatch.Batch {
 		default:
 			ops[i] = filament.OpDelete
 		}
+	}
+	b := arrowbatch.NewBatch(rb.NewRecordBatch(), arrowbatch.NewOperations(ops))
+	b.Resource = "events"
+	t.Cleanup(b.Release)
+	return b
+}
+
+func snapshotBatch(t *testing.T, rows []row) *arrowbatch.Batch {
+	t.Helper()
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalString},
+		{Name: rowmodel.AuditSequenceField, Logical: rowmodel.LogicalInt64, Nullable: true},
+		{Name: rowmodel.EventIDField, Logical: rowmodel.LogicalString},
+	}}
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(schema))
+	defer rb.Release()
+	ops := make([]filament.Operation, len(rows))
+	for i, row := range rows {
+		rb.Field(0).(*array.StringBuilder).Append(row.id)
+		rb.Field(1).(*array.Int64Builder).AppendNull()
+		rb.Field(2).(*array.StringBuilder).Append(row.event)
+		ops[i] = filament.OpInsert
 	}
 	b := arrowbatch.NewBatch(rb.NewRecordBatch(), arrowbatch.NewOperations(ops))
 	b.Resource = "events"
