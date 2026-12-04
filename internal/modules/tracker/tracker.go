@@ -313,7 +313,9 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 		return m.mutate(ctx, env, func(r *filament.RunState) {
 			rs := resourceRef(r, env.Resource)
 			rs.Enabled = true
-			if rs.Status == filament.RunRequested {
+			// A start after a failure is a retry attempt: the
+			// historical failure no longer describes the resource.
+			if rs.Status == filament.RunRequested || rs.Status == filament.RunFailed {
 				rs.Status = filament.RunRunning
 			}
 		})
@@ -1130,7 +1132,7 @@ func (m *Module) persistCheckpoint(
 			// checkpoint as run progress instead; promotion still
 			// waits for the terminal fact, and sources resume from
 			// the pipeline checkpoint until then.
-			if len(durable.Shards) > 0 && (ks.Mode != durable.Mode || len(ks.Shards) != len(durable.Shards) || !slices.Equal(ks.Cols, durable.Cols)) {
+			if len(durable.Shards) > 0 && (ks.Mode != durable.Mode || len(ks.Shards) != len(durable.Shards) || !slices.Equal(ks.Cols, durable.Cols)) || tentativeLosesKey(ks, durable) {
 				if err := m.ds.SaveCheckpoint(ctx, tenant, run, cp); err != nil {
 					return false, err
 				}
@@ -1170,6 +1172,16 @@ func (m *Module) persistCheckpoint(
 			return false, nil
 		}
 		if key, ok := state.Request.ResourceCheckpointKey(cp.Resource()); ok {
+			stale, err := m.stalePromotion(ctx, tenant, run, key, state)
+			if err != nil {
+				return false, err
+			}
+			if stale {
+				// A newer run already promoted this route. This
+				// terminal fact is a late redelivery; saving
+				// would move the route checkpoint backward.
+				return true, nil
+			}
 			if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp}); err != nil {
 				return false, err
 			}
@@ -1182,6 +1194,60 @@ func (m *Module) persistCheckpoint(
 	}
 	m.logCheckpointPersisted(run, cp, mode, "run", reason)
 	return true, nil
+}
+
+// stalePromotion reports whether the stored pipeline checkpoint was
+// promoted by a run created after this one. Terminal facts can
+// redeliver after a newer run has promoted the same route, and the
+// stale run's promotion must not replace the newer checkpoint.
+func (m *Module) stalePromotion(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, state filament.RunState) (bool, error) {
+	stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if stored.Run == run || state.CreatedAt.IsZero() {
+		return false, nil
+	}
+	storedRun, err := m.ds.LoadRun(ctx, tenant, stored.Run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return storedRun.CreatedAt.After(state.CreatedAt), nil
+}
+
+// tentativeLosesKey reports whether projecting folded progress onto
+// the durable layout would drop a shard key entirely. A converted
+// backfill watermark sits at sequence zero, where Tentative has no
+// pending slot for it when the durable base is empty, so the
+// projection would silently discard the watermark.
+func tentativeLosesKey(folded, durable checkpoint.KeysetCheckpoint) bool {
+	tentative := folded.Tentative(durable)
+	for i, shard := range folded.Shards {
+		if len(shard.Key) == 0 || i >= len(tentative.Shards) {
+			continue
+		}
+		kept := tentative.Shards[i]
+		if slices.Equal(kept.Key, shard.Key) {
+			continue
+		}
+		found := false
+		for _, pending := range kept.Pending {
+			if slices.Equal(pending, shard.Key) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Module) logCheckpointPersisted(
