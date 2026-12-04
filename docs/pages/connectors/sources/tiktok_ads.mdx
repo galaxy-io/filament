@@ -177,6 +177,8 @@ window report over recent days and upsert.
   outcome is unknown, so start a new run instead. This applies to the whole
   attempt when any ad account's task creation failed. An attempt that failed
   only while polling or downloading keeps its task IDs and resumes those tasks.
+  A task that ended as `FAILED` or `CANCELED` fails again on resume, so start a
+  new run for that case too.
 - **Pagination** requests pages from 1 up to `page_info.total_page`. Listings
   and synchronous reports use 1,000 rows per page. Audiences, images, and
   videos use 100, and pixels use 20. Report tasks return one unpaged file.
