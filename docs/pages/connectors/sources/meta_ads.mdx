@@ -1,0 +1,196 @@
+---
+title: "Meta Ads source connector"
+sidebarTitle: "Meta Ads"
+description: "Read Meta ad accounts, campaigns, ad sets, ads, creatives, audiences, and daily insights with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-meta_ads-dark.svg"
+---
+
+Connector ID `meta_ads`
+
+The Meta Ads source reads every ad account an access token can reach, along
+with its campaigns, ad sets, ads, creatives, assets, audiences, conversions,
+change history, and daily performance insights. It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
+targets Marketing API version `v27.0`. The connector is in preview. It has been
+checked against Meta's API docs and tested with mock responses, but has not
+been tested against a live ad account.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `access_token` | Connection | | Required. Secret. System user or long-lived user access token with the `ads_read` permission. |
+| `insights_date_preset` | Pipeline | `last_28d` | Relative date range that every insights resource reads. |
+
+Create a Meta app with the Marketing API product. Then create a system user in
+[Business settings](https://business.facebook.com/settings/) under
+**System Users**, assign it your ad accounts, and generate a token for your app
+with `ads_read`.
+[System user tokens](https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/authentication)
+do not expire, so they suit a scheduled pipeline. A long-lived user token lasts
+about 60 days and must then be replaced. Reading ad accounts that belong to
+other people needs advanced access to `ads_read`. See
+[Authorization](https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/authorization).
+
+Leave **Require App Secret** off in the app's advanced settings. The connector
+does not sign requests with `appsecret_proof`, so Meta rejects every call when
+that setting is on.
+
+Connection testing lists the ad accounts with `GET /v27.0/me/adaccounts`. Every
+read starts from that list, so the connector reads each ad account the token can
+access. To read fewer accounts, assign the system user only those accounts.
+
+`insights_date_preset` takes any of Meta's
+[`date_preset` values](https://developers.facebook.com/documentation/ads-commerce/marketing-api/reference/ad-account/insights),
+such as `last_7d`, `last_28d`, `last_90d`, `this_month`, or `maximum`. Meta
+caps `maximum` at 37 months.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `ad_accounts` | `GET /v27.0/me/adaccounts` | |
+| `campaigns` | `GET /v27.0/{ad_account}/campaigns` | Ad accounts |
+| `ad_sets` | `GET /v27.0/{ad_account}/adsets` | Ad accounts |
+| `ads` | `GET /v27.0/{ad_account}/ads` | Ad accounts |
+| `ad_creatives` | `GET /v27.0/{ad_account}/adcreatives` | Ad accounts |
+| `ad_images` | `GET /v27.0/{ad_account}/adimages` | Ad accounts |
+| `ad_videos` | `GET /v27.0/{ad_account}/advideos` | Ad accounts |
+| `custom_audiences` | `GET /v27.0/{ad_account}/customaudiences` | Ad accounts |
+| `saved_audiences` | `GET /v27.0/{ad_account}/saved_audiences` | Ad accounts |
+| `custom_conversions` | `GET /v27.0/{ad_account}/customconversions` | Ad accounts |
+| `ads_pixels` | `GET /v27.0/{ad_account}/adspixels` | Ad accounts |
+| `ad_labels` | `GET /v27.0/{ad_account}/adlabels` | Ad accounts |
+| `ad_rules` | `GET /v27.0/{ad_account}/adrules_library` | Ad accounts |
+| `activities` | `GET /v27.0/{ad_account}/activities` | Ad accounts |
+| `account_insights` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `campaign_insights` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `ad_set_insights` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `ad_insights` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `ad_insights_age_gender` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `ad_insights_country` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `ad_insights_region` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `ad_insights_placement` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+| `campaign_insights_hourly` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+
+`{ad_account}` is the `act_` ID that `GET /v27.0/me/adaccounts` returns. That
+list is read on every run and never written. Every other resource except
+`ad_accounts` makes its requests once per ad account.
+
+`ad_accounts`, `campaigns`, `ad_sets`, `ads`, `ad_creatives`, and the account,
+campaign, ad set, and ad insights are selected by default. The other resources
+are optional.
+
+Each request names the fields it reads with the `fields` parameter. Nested
+objects such as targeting, bid settings, promoted objects, story specs, and
+action lists are kept as JSON columns. Money fields keep the values Meta
+returns, without currency conversion. The connector does not read
+signed media URLs such as creative thumbnails, image download URLs, or video
+sources, because Meta's signed URLs expire. `permalink_url`, `image_hash`, and
+`video_id` identify the assets instead. Ad account billing fields that Meta
+gates behind the `MANAGE` task, such as funding source details, are not read.
+
+Campaigns, ad sets, and ads include archived objects through an
+`effective_status` filter. Deleted objects are left out, because Meta returns an
+error when that filter names `DELETED`. Campaigns, ad sets, ads, creatives,
+images, labels, and rules are keyed by their ID. Videos, custom audiences, saved
+audiences, custom conversions, and pixels are keyed by `ad_account_id` and ID,
+so an asset that several ad accounts list keeps one row per account.
+`ad_account_id` is the numeric ID of the ad account that listed the row.
+
+Each insights row covers one day, through `time_increment=1`. The row's level
+sets its key, which is `account_id`, `campaign_id`, `adset_id`, or `ad_id`
+together with `date_start`. These four resources read impressions, clicks, spend, reach,
+frequency, cost metrics, link clicks, outbound clicks, actions and action
+values, conversions, return on ad spend, and video views. Actions and other
+per-action metrics are JSON arrays of action types and values. `ad_insights`
+also reads the quality, engagement rate, and conversion rate rankings.
+Campaign, ad set, and ad insights filter on `effective_status` with every status
+including `ARCHIVED` and `DELETED`, so delivery from objects archived or deleted
+later still appears.
+
+Breakdown resources read ad-level daily insights split by `age` and `gender`,
+by `country`, by `region`, or by `publisher_platform` and `platform_position`.
+Their keys add the breakdown columns to `ad_id` and `date_start`. They leave out
+video metrics, which Meta does not support with every breakdown.
+`campaign_insights_hourly` reads campaign insights by
+`hourly_stats_aggregated_by_advertiser_time_zone`, which is part of its key. It
+reads delivery, cost, click, and action metrics. It leaves out reach,
+frequency, `cpp`, video, and conversion metrics. Meta does not allow reach,
+frequency, or video metrics with hourly breakdowns.
+
+## Modes
+
+All resources support full reads. Use **full upsert** for insights. Each run
+rereads the days in `insights_date_preset` and replaces those rows by key.
+**Full replace** would delete every day outside the preset, so avoid it for
+insights. Meta says insights
+[do not change after 28 days](https://developers.facebook.com/documentation/ads-commerce/marketing-api/insights/best-practices),
+which is why the default preset is `last_28d`. To backfill, run once with
+`maximum` and then set the preset back to a shorter range.
+
+Entity resources are full only. Use full upsert to refresh existing rows, or
+full replace to also drop rows Meta no longer returns, such as deleted
+campaigns. The campaigns listing has no modified-time filter. The ad set and ad
+listings accept `updated_since`, but one watermark would be shared across every
+ad account. A campaign's paused or archived status also passes down to its ad
+sets and ads as their `effective_status`, and Meta does not document whether
+that changes the child's update time.
+
+`activities` also supports **incremental append** on `event_time`. Each run
+sends the watermark as `since` in Unix seconds, one hour earlier to cover
+activity logged while other ad accounts were read. Activity rows have no ID, so
+they are keyless, and rows inside that hour can repeat. Every column of a
+repeated row matches, so `SELECT DISTINCT` removes them. The watermark is shared
+across every ad account. A newly added ad account starts at the shared
+watermark, so a full read is needed to load its earlier history. The first run
+and every full read send no `since` and receive Meta's default range, which Meta
+does not document.
+
+Insights do not support incremental reads. Meta's `time_range` needs an end
+date, and the manifest cannot compute the current date.
+
+## Behavior
+
+- **Auth** sends the token as a bearer token in the `Authorization` header, so the token
+  never appears in page URLs or error messages.
+- **Pagination** follows the `paging.next` URL Meta returns with each page until
+  a page has none. A page can be empty and still link to the next one. Lists use
+  100 rows per page. Creatives and custom audiences use 25, since their
+  responses carry large specs.
+- **Rate limiting** sends at most two requests per second across the connection.
+  Meta's throttling errors back off from 30 seconds and retry. These are codes
+  `4`, `17`, `341`, `613`, `80000`, `80003`, `80004`, and `80014`, and insights
+  subcode `1504043`, when Meta returns them with HTTP 400 or 403. An app with
+  Limited access to the Marketing API gets a much smaller ad account budget and
+  is blocked for five minutes when it runs out. See
+  [rate limiting](https://developers.facebook.com/documentation/ads-commerce/marketing-api/overview/rate-limiting).
+  Filament does not read Meta's usage headers or track quotas shared with other
+  apps.
+- **Errors** other than throttling fail the read with Meta's message, including
+  expired tokens, missing permissions, and invalid parameters. Server errors are
+  retried up to three times.
+- **Insights timeouts** happen when a synchronous request asks for too much
+  data. Meta returns code `100` subcode `1504018` or code `2` subcode `1504038`
+  and the read fails. Ad-level and breakdown insights over a long preset on a
+  large account are the likeliest to time out. Use a shorter preset when that
+  happens.
+- **Insights history** follows Meta's retention. `maximum` returns at most 37
+  months. Breakdown queries that start more than 13 months ago leave out reach,
+  frequency, and `cpp`. Hourly queries that start more than 13 months ago return
+  no data.
+- **Attribution** follows each ad set's attribution setting, which Meta reports
+  in `attribution_setting`. Meta has ignored `use_unified_attribution_setting`
+  and `action_report_time` since June 2025. The connector sends neither and
+  leaves `action_attribution_windows` at Meta's default.
+- **Off-Meta actions** are not returned with the `region` breakdown or hourly
+  insights. On-Meta metrics such as impressions and link clicks still are.
+- **Hourly insights** use the advertiser time zone, which `ad_accounts` reports
+  as `timezone_name`.
+
+This version covers ad accounts, campaign structure, creative assets,
+audiences, conversions, pixels, labels, rules, change history, and synchronous
+insights. Asynchronous insights report runs are not supported, because their
+results are paged and the manifest's export reads one response. Lead ads data,
+business-level assets, product catalogs, lift studies, ad previews, and ad
+account users are outside its scope.

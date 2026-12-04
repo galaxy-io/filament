@@ -178,6 +178,7 @@
               "pages/connectors/sources/jira",
               "pages/connectors/sources/linear",
               "pages/connectors/sources/mailchimp",
+              "pages/connectors/sources/meta_ads",
               "pages/connectors/sources/metronome",
               "pages/connectors/sources/monday",
               "pages/connectors/sources/notion",
