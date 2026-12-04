@@ -90,7 +90,8 @@ accounts and campaigns. All other resources are opt-in.
 | `mobile_apps` | `GET /v1/organizations/{organization_id}/mobile_apps` | `organizations` |
 | `invoices` | `GET /v1/adaccounts/{ad_account_id}/invoices` | `ad_accounts` |
 
-Entity resources have one row per entity, keyed by `id`. Deleted campaigns, ad
+Entity resources have one row per entity, keyed by `id`. `invoices` is keyed by
+`invoice_id` instead. Deleted campaigns, ad
 squads, and ads are not requested. Targeting, placement, delivery status, and
 other nested settings stay in JSON columns. `ad_squads` asks for `placement_v2`.
 
@@ -103,9 +104,9 @@ midnight in the ad account's time zone, which `ad_accounts.timezone` records.
 `campaign_stats_daily_report` and `ad_stats_daily_report` run one
 [asynchronous report](https://developers.snap.com/api/marketing-api/Ads-API/measurement#asynchronous-reporting-requests)
 per ad account, broken down by campaign or by ad at daily granularity. Each row
-is one line of Snap's CSV file, stored whole in `raw` as text next to
-`ad_account_id`. Snap does not document the file's columns, so these rows have
-no typed metrics and no key. Use them with **full replace**, or prefer the typed
+is one line of Snap's CSV file, parsed into a JSON object in `raw` that maps
+each column header to its value as a string, next to `ad_account_id`. Snap does
+not document the file's columns, so these rows have no typed metrics and no key. Use them with **full replace**, or prefer the typed
 daily stats resources when a window of 31 days or less is enough.
 
 Ad account stats report spend only. Campaign, ad squad, and ad stats request a
