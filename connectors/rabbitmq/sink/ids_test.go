@@ -39,6 +39,10 @@ func TestAssignPublishingIDs(t *testing.T) {
 	if err != nil || !sameIDs(ids, []int64{4, 5}) {
 		t.Fatalf("ids above watermark: %v %v", ids, err)
 	}
+	ids, err = assignPublishingIDs([]int64{2, 4}, 3, 2)
+	if err != nil || !sameIDs(ids, []int64{2, 4}) {
+		t.Fatalf("partial replay must keep original ids, got %v %v", ids, err)
+	}
 	ids, err = assignPublishingIDs(nil, 10, 2)
 	if err != nil || !sameIDs(ids, []int64{11, 12}) {
 		t.Fatalf("synthetic ids: %v %v", ids, err)
@@ -46,8 +50,8 @@ func TestAssignPublishingIDs(t *testing.T) {
 	if _, err := assignPublishingIDs([]int64{1, 1}, -1, 2); err == nil {
 		t.Fatal("non-increasing sequence accepted")
 	}
-	if _, err := assignPublishingIDs([]int64{2, 4}, 3, 2); err == nil {
-		t.Fatal("mixed watermark accepted")
+	if _, err := assignPublishingIDs([]int64{-1, 0}, -1, 2); err == nil {
+		t.Fatal("negative sequence accepted")
 	}
 	if _, err := assignPublishingIDs(nil, math.MaxInt64, 1); err == nil {
 		t.Fatal("exhausted id space accepted")

@@ -11,19 +11,9 @@ import (
 	"github.com/rabbitmq/rabbitmq-stream-go-client/pkg/stream"
 )
 
-// confirmFaultForTest, when set, fails the next fully confirmed batch. Tests
-// use it to replay messages the broker has already stored.
+// confirmFaultForTest, when set, fails the next fully confirmed batch. The
+// setter is compiled only into integration builds.
 var confirmFaultForTest atomic.Pointer[func() error]
-
-// SetConfirmFaultForTest installs a one-shot fault applied after the broker
-// confirms every message in the next batch. Pass nil to clear it.
-func SetConfirmFaultForTest(fn func() error) {
-	if fn == nil {
-		confirmFaultForTest.Store(nil)
-		return
-	}
-	confirmFaultForTest.Store(&fn)
-}
 
 func takeConfirmFault() error {
 	fn := confirmFaultForTest.Swap(nil)
