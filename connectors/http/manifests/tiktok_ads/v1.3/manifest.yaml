@@ -127,6 +127,10 @@ field_sets:
       path: metrics.cost_per_conversion
       type: string
       nullable: true
+    conversion_rate:
+      path: metrics.conversion_rate
+      type: string
+      nullable: true
     conversion_rate_v2:
       path: metrics.conversion_rate_v2
       type: string
@@ -137,6 +141,10 @@ field_sets:
       nullable: true
     real_time_cost_per_conversion:
       path: metrics.real_time_cost_per_conversion
+      type: string
+      nullable: true
+    real_time_conversion_rate:
+      path: metrics.real_time_conversion_rate
       type: string
       nullable: true
     real_time_conversion_rate_v2:
@@ -231,6 +239,22 @@ field_sets:
       path: metrics.engaged_view_15s
       type: string
       nullable: true
+    paid_engaged_view:
+      path: metrics.paid_engaged_view
+      type: string
+      nullable: true
+    paid_engagement_engaged_view:
+      path: metrics.paid_engagement_engaged_view
+      type: string
+      nullable: true
+    paid_engaged_view_15s:
+      path: metrics.paid_engaged_view_15s
+      type: string
+      nullable: true
+    paid_engagement_engaged_view_15s:
+      path: metrics.paid_engagement_engaged_view_15s
+      type: string
+      nullable: true
     follows:
       path: metrics.follows
       type: string
@@ -271,6 +295,74 @@ field_sets:
       path: metrics.real_time_app_install
       type: string
       nullable: true
+    real_time_app_install_cost:
+      path: metrics.real_time_app_install_cost
+      type: string
+      nullable: true
+    purchase:
+      path: metrics.purchase
+      type: string
+      nullable: true
+    cost_per_purchase:
+      path: metrics.cost_per_purchase
+      type: string
+      nullable: true
+    purchase_rate:
+      path: metrics.purchase_rate
+      type: string
+      nullable: true
+    total_purchase:
+      path: metrics.total_purchase
+      type: string
+      nullable: true
+    total_purchase_value:
+      path: metrics.total_purchase_value
+      type: string
+      nullable: true
+    registration:
+      path: metrics.registration
+      type: string
+      nullable: true
+    cost_per_registration:
+      path: metrics.cost_per_registration
+      type: string
+      nullable: true
+    registration_rate:
+      path: metrics.registration_rate
+      type: string
+      nullable: true
+    sales_lead:
+      path: metrics.sales_lead
+      type: string
+      nullable: true
+    cost_per_sales_lead:
+      path: metrics.cost_per_sales_lead
+      type: string
+      nullable: true
+    sales_lead_rate:
+      path: metrics.sales_lead_rate
+      type: string
+      nullable: true
+    cost_per_total_sales_lead:
+      path: metrics.cost_per_total_sales_lead
+      type: string
+      nullable: true
+    total_sales_lead_value:
+      path: metrics.total_sales_lead_value
+      type: string
+      nullable: true
+    total_app_event_add_to_cart:
+      path: metrics.total_app_event_add_to_cart
+      type: string
+      nullable: true
+    cost_per_total_app_event_add_to_cart:
+      path: metrics.cost_per_total_app_event_add_to_cart
+      type: string
+      nullable: true
+    total_view_content:
+      path: metrics.total_view_content
+      type: string
+      nullable: true
     complete_payment:
       path: metrics.complete_payment
       type: string
@@ -309,6 +401,70 @@ field_sets:
       nullable: true
     total_landing_page_view:
       path: metrics.total_landing_page_view
+      type: string
+      nullable: true
+    total_pageview:
+      path: metrics.total_pageview
+      type: string
+      nullable: true
+    page_content_view_events:
+      path: metrics.page_content_view_events
+      type: string
+      nullable: true
+    on_web_order:
+      path: metrics.on_web_order
+      type: string
+      nullable: true
+    cost_per_on_web_order:
+      path: metrics.cost_per_on_web_order
+      type: string
+      nullable: true
+    on_web_order_rate:
+      path: metrics.on_web_order_rate
+      type: string
+      nullable: true
+    value_per_on_web_order:
+      path: metrics.value_per_on_web_order
+      type: string
+      nullable: true
+    total_on_web_order_value:
+      path: metrics.total_on_web_order_value
+      type: string
+      nullable: true
+    onsite_shopping:
+      path: metrics.onsite_shopping
+      type: string
+      nullable: true
+    total_onsite_shopping_value:
+      path: metrics.total_onsite_shopping_value
+      type: string
+      nullable: true
+    onsite_on_web_detail:
+      path: metrics.onsite_on_web_detail
+      type: string
+      nullable: true
+    onsite_on_web_cart:
+      path: metrics.onsite_on_web_cart
+      type: string
+      nullable: true
+    vta_conversion:
+      path: metrics.vta_conversion
+      type: string
+      nullable: true
+    cta_conversion:
+      path: metrics.cta_conversion
+      type: string
+      nullable: true
+    engaged_view_through_conversions:
+      path: metrics.engaged_view_through_conversions
+      type: string
+      nullable: true
+    vta_purchase:
+      path: metrics.vta_purchase
+      type: string
+      nullable: true
+    cta_purchase:
+      path: metrics.cta_purchase
       type: string
       nullable: true
   audience_metrics:
@@ -372,6 +528,18 @@ field_sets:
       path: metrics.result_rate
       type: string
       nullable: true
+    real_time_result:
+      path: metrics.real_time_result
+      type: string
+      nullable: true
+    real_time_cost_per_result:
+      path: metrics.real_time_cost_per_result
+      type: string
+      nullable: true
+    real_time_result_rate:
+      path: metrics.real_time_result_rate
+      type: string
+      nullable: true
     video_play_actions:
       path: metrics.video_play_actions
       type: string
@@ -424,6 +592,232 @@ field_sets:
       path: metrics.profile_visits
       type: string
       nullable: true
+    clicks_on_music_disc:
+      path: metrics.clicks_on_music_disc
+      type: string
+      nullable: true
+  audience_reach_metrics:
+    reach:
+      path: metrics.reach
+      type: string
+      nullable: true
+    cost_per_1000_reached:
+      path: metrics.cost_per_1000_reached
+      type: string
+      nullable: true
+    frequency:
+      path: metrics.frequency
+      type: string
+      nullable: true
+  country_metrics:
+    spend:
+      path: metrics.spend
+      type: string
+      nullable: true
+    cpc:
+      path: metrics.cpc
+      type: string
+      nullable: true
+    cpm:
+      path: metrics.cpm
+      type: string
+      nullable: true
+    impressions:
+      path: metrics.impressions
+      type: string
+      nullable: true
+    gross_impressions:
+      path: metrics.gross_impressions
+      type: string
+      nullable: true
+    clicks:
+      path: metrics.clicks
+      type: string
+      nullable: true
+    ctr:
+      path: metrics.ctr
+      type: string
+      nullable: true
+    reach:
+      path: metrics.reach
+      type: string
+      nullable: true
+    frequency:
+      path: metrics.frequency
+      type: string
+      nullable: true
+    conversion:
+      path: metrics.conversion
+      type: string
+      nullable: true
+    cost_per_conversion:
+      path: metrics.cost_per_conversion
+      type: string
+      nullable: true
+    conversion_rate:
+      path: metrics.conversion_rate
+      type: string
+      nullable: true
+    real_time_conversion:
+      path: metrics.real_time_conversion
+      type: string
+      nullable: true
+    real_time_cost_per_conversion:
+      path: metrics.real_time_cost_per_conversion
+      type: string
+      nullable: true
+    real_time_conversion_rate:
+      path: metrics.real_time_conversion_rate
+      type: string
+      nullable: true
+    result:
+      path: metrics.result
+      type: string
+      nullable: true
+    cost_per_result:
+      path: metrics.cost_per_result
+      type: string
+      nullable: true
+    result_rate:
+      path: metrics.result_rate
+      type: string
+      nullable: true
+    real_time_result:
+      path: metrics.real_time_result
+      type: string
+      nullable: true
+    real_time_cost_per_result:
+      path: metrics.real_time_cost_per_result
+      type: string
+      nullable: true
+    real_time_result_rate:
+      path: metrics.real_time_result_rate
+      type: string
+      nullable: true
+    video_play_actions:
+      path: metrics.video_play_actions
+      type: string
+      nullable: true
+    video_watched_2s:
+      path: metrics.video_watched_2s
+      type: string
+      nullable: true
+    video_watched_6s:
+      path: metrics.video_watched_6s
+      type: string
+      nullable: true
+    video_views_p25:
+      path: metrics.video_views_p25
+      type: string
+      nullable: true
+    video_views_p50:
+      path: metrics.video_views_p50
+      type: string
+      nullable: true
+    video_views_p75:
+      path: metrics.video_views_p75
+      type: string
+      nullable: true
+    video_views_p100:
+      path: metrics.video_views_p100
+      type: string
+      nullable: true
+    average_video_play:
+      path: metrics.average_video_play
+      type: string
+      nullable: true
+    engaged_view:
+      path: metrics.engaged_view
+      type: string
+      nullable: true
+    engaged_view_15s:
+      path: metrics.engaged_view_15s
+      type: string
+      nullable: true
+    follows:
+      path: metrics.follows
+      type: string
+      nullable: true
+    likes:
+      path: metrics.likes
+      type: string
+      nullable: true
+    comments:
+      path: metrics.comments
+      type: string
+      nullable: true
+    shares:
+      path: metrics.shares
+      type: string
+      nullable: true
+    profile_visits:
+      path: metrics.profile_visits
+      type: string
+      nullable: true
+    profile_visits_rate:
+      path: metrics.profile_visits_rate
+      type: string
+      nullable: true
+    clicks_on_music_disc:
+      path: metrics.clicks_on_music_disc
+      type: string
+      nullable: true
+    app_install:
+      path: metrics.app_install
+      type: string
+      nullable: true
+    cost_per_app_install:
+      path: metrics.cost_per_app_install
+      type: string
+      nullable: true
+    real_time_app_install:
+      path: metrics.real_time_app_install
+      type: string
+      nullable: true
+    real_time_app_install_cost:
+      path: metrics.real_time_app_install_cost
+      type: string
+      nullable: true
+    purchase:
+      path: metrics.purchase
+      type: string
+      nullable: true
+    cost_per_purchase:
+      path: metrics.cost_per_purchase
+      type: string
+      nullable: true
+    purchase_rate:
+      path: metrics.purchase_rate
+      type: string
+      nullable: true
+    registration:
+      path: metrics.registration
+      type: string
+      nullable: true
+    cost_per_registration:
+      path: metrics.cost_per_registration
+      type: string
+      nullable: true
+    registration_rate:
+      path: metrics.registration_rate
+      type: string
+      nullable: true
+    complete_payment:
+      path: metrics.complete_payment
+      type: string
+      nullable: true
+    cost_per_complete_payment:
+      path: metrics.cost_per_complete_payment
+      type: string
+      nullable: true
+    form:
+      path: metrics.form
+      type: string
+      nullable: true
+    total_landing_page_view:
+      path: metrics.total_landing_page_view
+      type: string
+      nullable: true
   export_metrics:
     spend: string?
     cpc: string?
@@ -437,9 +831,11 @@ field_sets:
     frequency: string?
     conversion: string?
     cost_per_conversion: string?
+    conversion_rate: string?
     conversion_rate_v2: string?
     real_time_conversion: string?
     real_time_cost_per_conversion: string?
+    real_time_conversion_rate: string?
     real_time_conversion_rate_v2: string?
     result: string?
     cost_per_result: string?
@@ -463,6 +859,10 @@ field_sets:
     average_video_play_per_user: string?
     engaged_view: string?
     engaged_view_15s: string?
+    paid_engaged_view: string?
+    paid_engagement_engaged_view: string?
+    paid_engaged_view_15s: string?
+    paid_engagement_engaged_view_15s: string?
     follows: string?
     likes: string?
     comments: string?
@@ -473,6 +873,23 @@ field_sets:
     app_install: string?
     cost_per_app_install: string?
     real_time_app_install: string?
+    real_time_app_install_cost: string?
+    purchase: string?
+    cost_per_purchase: string?
+    purchase_rate: string?
+    total_purchase: string?
+    total_purchase_value: string?
+    registration: string?
+    cost_per_registration: string?
+    registration_rate: string?
+    sales_lead: string?
+    cost_per_sales_lead: string?
+    sales_lead_rate: string?
+    cost_per_total_sales_lead: string?
+    total_sales_lead_value: string?
+    total_app_event_add_to_cart: string?
+    cost_per_total_app_event_add_to_cart: string?
+    total_view_content: string?
     complete_payment: string?
     cost_per_complete_payment: string?
     value_per_complete_payment: string?
@@ -483,6 +900,22 @@ field_sets:
     user_registration: string?
     form: string?
     total_landing_page_view: string?
+    total_pageview: string?
+    page_content_view_events: string?
+    on_web_order: string?
+    cost_per_on_web_order: string?
+    on_web_order_rate: string?
+    value_per_on_web_order: string?
+    total_on_web_order_value: string?
+    onsite_shopping: string?
+    total_onsite_shopping_value: string?
+    onsite_on_web_detail: string?
+    onsite_on_web_cart: string?
+    vta_conversion: string?
+    cta_conversion: string?
+    engaged_view_through_conversions: string?
+    vta_purchase: string?
+    cta_purchase: string?
   export_hourly_metrics:
     spend: string?
     cpc: string?
@@ -493,9 +926,11 @@ field_sets:
     ctr: string?
     conversion: string?
     cost_per_conversion: string?
+    conversion_rate: string?
     conversion_rate_v2: string?
     real_time_conversion: string?
     real_time_cost_per_conversion: string?
+    real_time_conversion_rate: string?
     real_time_conversion_rate_v2: string?
     secondary_goal_result: string?
     cost_per_secondary_goal_result: string?
@@ -522,6 +957,23 @@ field_sets:
     app_install: string?
     cost_per_app_install: string?
     real_time_app_install: string?
+    real_time_app_install_cost: string?
+    purchase: string?
+    cost_per_purchase: string?
+    purchase_rate: string?
+    total_purchase: string?
+    total_purchase_value: string?
+    registration: string?
+    cost_per_registration: string?
+    registration_rate: string?
+    sales_lead: string?
+    cost_per_sales_lead: string?
+    sales_lead_rate: string?
+    cost_per_total_sales_lead: string?
+    total_sales_lead_value: string?
+    total_app_event_add_to_cart: string?
+    cost_per_total_app_event_add_to_cart: string?
+    total_view_content: string?
     complete_payment: string?
     cost_per_complete_payment: string?
     value_per_complete_payment: string?
@@ -532,6 +984,17 @@ field_sets:
     user_registration: string?
     form: string?
     total_landing_page_view: string?
+    total_pageview: string?
+    page_content_view_events: string?
+    on_web_order: string?
+    cost_per_on_web_order: string?
+    on_web_order_rate: string?
+    value_per_on_web_order: string?
+    total_on_web_order_value: string?
+    vta_conversion: string?
+    cta_conversion: string?
+    vta_purchase: string?
+    cta_purchase: string?
   export_audience_metrics:
     spend: string?
     cpc: string?
@@ -558,6 +1021,7 @@ field_sets:
     shares: string?
     follows: string?
     profile_visits: string?
+    clicks_on_music_disc: string?
 resources:
   - name: authorized_advertisers
     path: /oauth2/advertiser/get/
@@ -743,6 +1207,9 @@ resources:
       identity_type: string?
       video_id: string?
       image_ids: json?
+      tiktok_item_id: string?
+      music_id: string?
+      card_id: string?
       is_aco: bool?
       operation_status: string?
       secondary_status: string?
@@ -798,6 +1265,8 @@ resources:
     query:
       advertiser_id: "{{ parent.advertiser_id }}"
     primary_key: [advertiser_id, pixel_id]
+    capture:
+      pixel_id: pixel_id
     fields:
       advertiser_id:
         path: parent.advertiser_id
@@ -895,6 +1364,130 @@ resources:
           size: query.page_size
           page_size: 100
           total_pages: data.page_info.total_page
+  - name: music
+    path: /file/music/get/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      filtering: '{"sources":["USER"]}'
+    primary_key: [advertiser_id, music_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      music_id: string
+      material_id: string?
+      name: string?
+      file_name: string?
+      sources: json?
+      duration: float64?
+      style: string?
+      signature: string?
+      copyright: string?
+      url: string?
+      create_time: string?
+      modify_time: string?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      records: $.data.musics
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: creative_portfolios
+    path: /creative/portfolio/list/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, creative_portfolio_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      creative_portfolio_id: string
+      creative_portfolio_type: string?
+      creative_portfolio_preview_url: string?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      records: $.data.creative_portfolios
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 100
+          total_pages: data.page_info.total_page
+  - name: spark_ads
+    path: /tt_video/list/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, item_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      item_id:
+        path: item_info.item_id
+        type: string
+      item_type:
+        path: item_info.item_type
+        type: string
+        nullable: true
+      status:
+        path: item_info.status
+        type: string
+        nullable: true
+      text:
+        path: item_info.text
+        type: string
+        nullable: true
+      tiktok_name:
+        path: user_info.tiktok_name
+        type: string
+        nullable: true
+      identity_id:
+        path: user_info.identity_id
+        type: string
+        nullable: true
+      identity_type:
+        path: user_info.identity_type
+        type: string
+        nullable: true
+      ad_auth_status:
+        path: auth_info.ad_auth_status
+        type: string
+        nullable: true
+      invite_start_time:
+        path: auth_info.invite_start_time
+        type: timestamp
+        nullable: true
+      auth_start_time:
+        path: auth_info.auth_start_time
+        type: timestamp
+        nullable: true
+      auth_end_time:
+        path: auth_info.auth_end_time
+        type: timestamp
+        nullable: true
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 50
+          total_pages: data.page_info.total_page
   - name: advertiser_report_daily
     mode: export
     for_each: authorized_advertisers
@@ -919,7 +1512,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_ADVERTISER
             dimensions: [advertiser_id, stat_time_day]
-            metrics: [advertiser_name, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [advertiser_name, currency, cash_spend, voucher_spend, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, paid_engaged_view, paid_engagement_engaged_view, paid_engaged_view_15s, paid_engagement_engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, onsite_shopping, total_onsite_shopping_value, onsite_on_web_detail, onsite_on_web_cart, vta_conversion, cta_conversion, engaged_view_through_conversions, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -951,6 +1544,8 @@ resources:
       stat_time_day: timestamp
       advertiser_name: string?
       currency: string?
+      cash_spend: string?
+      voucher_spend: string?
   - name: campaign_report_daily
     mode: export
     for_each: authorized_advertisers
@@ -975,7 +1570,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_CAMPAIGN
             dimensions: [campaign_id, stat_time_day]
-            metrics: [campaign_name, objective_type, campaign_automation_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [campaign_name, objective_type, campaign_automation_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, paid_engaged_view, paid_engagement_engaged_view, paid_engaged_view_15s, paid_engagement_engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, onsite_shopping, total_onsite_shopping_value, onsite_on_web_detail, onsite_on_web_cart, vta_conversion, cta_conversion, engaged_view_through_conversions, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1036,7 +1631,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_ADGROUP
             dimensions: [adgroup_id, stat_time_day]
-            metrics: [campaign_id, campaign_name, adgroup_name, placement_type, promotion_type, billing_event, bid_strategy, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [campaign_id, campaign_name, adgroup_name, placement_type, promotion_type, billing_event, bid_strategy, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, paid_engaged_view, paid_engagement_engaged_view, paid_engaged_view_15s, paid_engagement_engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, onsite_shopping, total_onsite_shopping_value, onsite_on_web_detail, onsite_on_web_cart, vta_conversion, cta_conversion, engaged_view_through_conversions, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1076,6 +1671,10 @@ resources:
       promotion_type: string?
       billing_event: string?
       bid_strategy: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
       currency: string?
   - name: ad_report_daily
     mode: export
@@ -1101,7 +1700,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_AD
             dimensions: [ad_id, stat_time_day]
-            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, call_to_action, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, call_to_action, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, reach, cost_per_1000_reached, frequency, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, result, cost_per_result, result_rate, real_time_result, real_time_cost_per_result, real_time_result_rate, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, average_video_play_per_user, engaged_view, engaged_view_15s, paid_engaged_view, paid_engagement_engaged_view, paid_engaged_view_15s, paid_engagement_engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, onsite_shopping, total_onsite_shopping_value, onsite_on_web_detail, onsite_on_web_cart, vta_conversion, cta_conversion, engaged_view_through_conversions, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1141,6 +1740,12 @@ resources:
       ad_name: string?
       ad_text: string?
       call_to_action: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
       currency: string?
   - name: advertiser_report_hourly
     mode: export
@@ -1166,7 +1771,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_ADVERTISER
             dimensions: [advertiser_id, stat_time_hour]
-            metrics: [advertiser_name, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [advertiser_name, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, vta_conversion, cta_conversion, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1222,7 +1827,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_CAMPAIGN
             dimensions: [campaign_id, stat_time_hour]
-            metrics: [campaign_name, objective_type, campaign_automation_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [campaign_name, objective_type, campaign_automation_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, vta_conversion, cta_conversion, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1283,7 +1888,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_ADGROUP
             dimensions: [adgroup_id, stat_time_hour]
-            metrics: [campaign_id, campaign_name, adgroup_name, placement_type, promotion_type, billing_event, bid_strategy, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [campaign_id, campaign_name, adgroup_name, placement_type, promotion_type, billing_event, bid_strategy, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, vta_conversion, cta_conversion, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1323,6 +1928,10 @@ resources:
       promotion_type: string?
       billing_event: string?
       bid_strategy: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
       currency: string?
   - name: ad_report_hourly
     mode: export
@@ -1348,7 +1957,7 @@ resources:
             report_type: BASIC
             data_level: AUCTION_AD
             dimensions: [ad_id, stat_time_hour]
-            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, call_to_action, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view]
+            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, call_to_action, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, currency, spend, cpc, cpm, impressions, gross_impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, conversion_rate_v2, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, real_time_conversion_rate_v2, secondary_goal_result, cost_per_secondary_goal_result, secondary_goal_result_rate, engagements, engagement_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, engaged_view, engaged_view_15s, follows, likes, comments, shares, profile_visits, profile_visits_rate, clicks_on_music_disc, app_install, cost_per_app_install, real_time_app_install, real_time_app_install_cost, purchase, cost_per_purchase, purchase_rate, total_purchase, total_purchase_value, registration, cost_per_registration, registration_rate, sales_lead, cost_per_sales_lead, sales_lead_rate, cost_per_total_sales_lead, total_sales_lead_value, total_app_event_add_to_cart, cost_per_total_app_event_add_to_cart, total_view_content, complete_payment, cost_per_complete_payment, value_per_complete_payment, total_complete_payment_rate, complete_payment_roas, initiate_checkout, web_event_add_to_cart, user_registration, form, total_landing_page_view, total_pageview, page_content_view_events, on_web_order, cost_per_on_web_order, on_web_order_rate, value_per_on_web_order, total_on_web_order_value, vta_conversion, cta_conversion, vta_purchase, cta_purchase]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1388,7 +1997,124 @@ resources:
       ad_name: string?
       ad_text: string?
       call_to_action: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
       currency: string?
+  - name: advertiser_audience_age_gender_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [advertiser_id, stat_time_day, age, gender]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: advertiser_audience_age_gender_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_ADVERTISER
+            dimensions: [advertiser_id, stat_time_day, age, gender]
+            metrics: [spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id: string
+      stat_time_day: timestamp
+      age: string
+      gender: string
+  - name: advertiser_audience_platform_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [advertiser_id, stat_time_day, platform]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: advertiser_audience_platform_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_ADVERTISER
+            dimensions: [advertiser_id, stat_time_day, platform]
+            metrics: [spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id: string
+      stat_time_day: timestamp
+      platform: string
   - name: campaign_audience_age_gender_daily
     mode: export
     for_each: authorized_advertisers
@@ -1413,7 +2139,7 @@ resources:
             report_type: AUDIENCE
             data_level: AUCTION_CAMPAIGN
             dimensions: [campaign_id, stat_time_day, age, gender]
-            metrics: [spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits]
+            metrics: [campaign_name, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1448,6 +2174,7 @@ resources:
       stat_time_day: timestamp
       age: string
       gender: string
+      campaign_name: string?
   - name: campaign_audience_platform_daily
     mode: export
     for_each: authorized_advertisers
@@ -1472,7 +2199,7 @@ resources:
             report_type: AUDIENCE
             data_level: AUCTION_CAMPAIGN
             dimensions: [campaign_id, stat_time_day, platform]
-            metrics: [spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits]
+            metrics: [campaign_name, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
             start_date: '2019-01-01'
             end_date: '2099-12-31'
             enable_report_title_translation: false
@@ -1506,6 +2233,353 @@ resources:
       campaign_id: string
       stat_time_day: timestamp
       platform: string
+      campaign_name: string?
+  - name: ad_group_audience_age_gender_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [adgroup_id, stat_time_day, age, gender]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: ad_group_audience_age_gender_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_ADGROUP
+            dimensions: [adgroup_id, stat_time_day, age, gender]
+            metrics: [campaign_id, campaign_name, adgroup_name, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      adgroup_id: string
+      stat_time_day: timestamp
+      age: string
+      gender: string
+      campaign_id: string?
+      campaign_name: string?
+      adgroup_name: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
+  - name: ad_group_audience_platform_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [adgroup_id, stat_time_day, platform]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: ad_group_audience_platform_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_ADGROUP
+            dimensions: [adgroup_id, stat_time_day, platform]
+            metrics: [campaign_id, campaign_name, adgroup_name, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      adgroup_id: string
+      stat_time_day: timestamp
+      platform: string
+      campaign_id: string?
+      campaign_name: string?
+      adgroup_name: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
+  - name: ad_audience_age_gender_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [ad_id, stat_time_day, age, gender]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: ad_audience_age_gender_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_AD
+            dimensions: [ad_id, stat_time_day, age, gender]
+            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      ad_id: string
+      stat_time_day: timestamp
+      age: string
+      gender: string
+      campaign_id: string?
+      campaign_name: string?
+      adgroup_id: string?
+      adgroup_name: string?
+      ad_name: string?
+      ad_text: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
+  - name: ad_audience_platform_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [ad_id, stat_time_day, platform]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: ad_audience_platform_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_AD
+            dimensions: [ad_id, stat_time_day, platform]
+            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      ad_id: string
+      stat_time_day: timestamp
+      platform: string
+      campaign_id: string?
+      campaign_name: string?
+      adgroup_id: string?
+      adgroup_name: string?
+      ad_name: string?
+      ad_text: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
+  - name: ad_audience_province_daily
+    mode: export
+    for_each: authorized_advertisers
+    primary_key: [ad_id, stat_time_day, province_id]
+    incremental:
+      cursor_field: stat_time_day
+      start_param: start_date
+      inject_into: body
+      comparator: time
+      value_date_format: '2006-01-02'
+      overlap_seconds: 2419200
+      checkpoint_key: ad_audience_province_daily_stat_time_day
+    export:
+      parent_key: [advertiser_id]
+      start:
+        method: POST
+        path: /report/task/create/
+        body:
+          encoding: json
+          template:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            report_type: AUDIENCE
+            data_level: AUCTION_AD
+            dimensions: [ad_id, stat_time_day, province_id]
+            metrics: [campaign_id, campaign_name, adgroup_id, adgroup_name, ad_name, ad_text, placement_type, promotion_type, tt_app_id, tt_app_name, mobile_app_id, dpa_target_audience_type, spend, cpc, cpm, impressions, clicks, ctr, conversion, cost_per_conversion, conversion_rate, real_time_conversion, real_time_cost_per_conversion, real_time_conversion_rate, video_play_actions, video_watched_2s, video_watched_6s, video_views_p25, video_views_p50, video_views_p75, video_views_p100, average_video_play, likes, comments, shares, follows, profile_visits, clicks_on_music_disc]
+            start_date: '2019-01-01'
+            end_date: '2099-12-31'
+            enable_report_title_translation: false
+            output_format: CSV_STRING
+        capture:
+          task_id: $.data.task_id
+      wait:
+        type: job
+        request:
+          method: GET
+          path: /report/task/check/
+          query:
+            advertiser_id: "{{ parent.advertiser_id }}"
+            task_id: "{{ job.task_id }}"
+        state:
+          path: $.data.status
+          pending: [QUEUING, PROCESSING]
+          ready: [SUCCESS]
+          failed: [FAILED, CANCELED]
+        interval_seconds: 30
+        timeout_seconds: 10800
+      result:
+        url: "/open_api/v1.3/report/task/download/?advertiser_id={{ parent.advertiser_id }}&task_id={{ job.task_id }}"
+        auth: connection
+        format: csv
+    use_fields: [export_audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      ad_id: string
+      stat_time_day: timestamp
+      province_id: string
+      campaign_id: string?
+      campaign_name: string?
+      adgroup_id: string?
+      adgroup_name: string?
+      ad_name: string?
+      ad_text: string?
+      placement_type: string?
+      promotion_type: string?
+      tt_app_id: string?
+      tt_app_name: string?
+      mobile_app_id: string?
+      dpa_target_audience_type: string?
   - name: advertiser_report_lifetime
     path: /report/integrated/get/
     for_each: authorized_advertisers
@@ -1514,7 +2588,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_ADVERTISER
       dimensions: '["advertiser_id"]'
-      metrics: '["advertiser_name","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["advertiser_name","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       query_lifetime: 'true'
     primary_key: [advertiser_id]
     use_fields: [report_metrics]
@@ -1545,7 +2619,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_CAMPAIGN
       dimensions: '["campaign_id"]'
-      metrics: '["campaign_name","objective_type","campaign_automation_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["campaign_name","objective_type","campaign_automation_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       filtering: '[{"field_name":"campaign_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       query_lifetime: 'true'
     primary_key: [campaign_id]
@@ -1588,7 +2662,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_ADGROUP
       dimensions: '["adgroup_id"]'
-      metrics: '["campaign_id","campaign_name","adgroup_name","placement_type","promotion_type","billing_event","bid_strategy","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["campaign_id","campaign_name","adgroup_name","placement_type","promotion_type","billing_event","bid_strategy","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       filtering: '[{"field_name":"adgroup_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       query_lifetime: 'true'
     primary_key: [adgroup_id]
@@ -1628,6 +2702,22 @@ resources:
         path: metrics.bid_strategy
         type: string
         nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
       currency:
         path: metrics.currency
         type: string
@@ -1647,7 +2737,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_AD
       dimensions: '["ad_id"]'
-      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","call_to_action","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","call_to_action","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       query_lifetime: 'true'
     primary_key: [ad_id]
@@ -1687,6 +2777,30 @@ resources:
         path: metrics.call_to_action
         type: string
         nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
       currency:
         path: metrics.currency
         type: string
@@ -1709,7 +2823,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_ADVERTISER
       dimensions: '["advertiser_id","stat_time_day"]'
-      metrics: '["advertiser_name","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["advertiser_name","currency","cash_spend","voucher_spend","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
     primary_key: [advertiser_id, stat_time_day]
@@ -1727,6 +2841,14 @@ resources:
         nullable: true
       currency:
         path: metrics.currency
+        type: string
+        nullable: true
+      cash_spend:
+        path: metrics.cash_spend
+        type: string
+        nullable: true
+      voucher_spend:
+        path: metrics.voucher_spend
         type: string
         nullable: true
     response:
@@ -1747,7 +2869,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_CAMPAIGN
       dimensions: '["campaign_id","stat_time_day"]'
-      metrics: '["campaign_name","objective_type","campaign_automation_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["campaign_name","objective_type","campaign_automation_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       filtering: '[{"field_name":"campaign_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
@@ -1797,7 +2919,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_ADGROUP
       dimensions: '["adgroup_id","stat_time_day"]'
-      metrics: '["campaign_id","campaign_name","adgroup_name","placement_type","promotion_type","billing_event","bid_strategy","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["campaign_id","campaign_name","adgroup_name","placement_type","promotion_type","billing_event","bid_strategy","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       filtering: '[{"field_name":"adgroup_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
@@ -1841,6 +2963,22 @@ resources:
         path: metrics.bid_strategy
         type: string
         nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
       currency:
         path: metrics.currency
         type: string
@@ -1863,7 +3001,7 @@ resources:
       report_type: BASIC
       data_level: AUCTION_AD
       dimensions: '["ad_id","stat_time_day"]'
-      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","call_to_action","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
+      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","call_to_action","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","paid_engaged_view","paid_engagement_engaged_view","paid_engaged_view_15s","paid_engagement_engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","total_purchase","total_purchase_value","registration","cost_per_registration","registration_rate","sales_lead","cost_per_sales_lead","sales_lead_rate","cost_per_total_sales_lead","total_sales_lead_value","total_app_event_add_to_cart","cost_per_total_app_event_add_to_cart","total_view_content","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view","total_pageview","page_content_view_events","on_web_order","cost_per_on_web_order","on_web_order_rate","value_per_on_web_order","total_on_web_order_value","onsite_shopping","total_onsite_shopping_value","onsite_on_web_detail","onsite_on_web_cart","vta_conversion","cta_conversion","engaged_view_through_conversions","vta_purchase","cta_purchase"]'
       filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
@@ -1907,10 +3045,213 @@ resources:
         path: metrics.call_to_action
         type: string
         nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
       currency:
         path: metrics.currency
         type: string
         nullable: true
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_group_report_country_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: BASIC
+      data_level: AUCTION_ADGROUP
+      dimensions: '["adgroup_id","stat_time_day","country_code"]'
+      metrics: '["spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","frequency","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","registration","cost_per_registration","registration_rate","complete_payment","cost_per_complete_payment","form","total_landing_page_view"]'
+      filtering: '[{"field_name":"adgroup_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [adgroup_id, stat_time_day, country_code]
+    use_fields: [country_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      adgroup_id:
+        path: dimensions.adgroup_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      country_code:
+        path: dimensions.country_code
+        type: string
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_report_country_daily_window
+    path: /report/integrated/get/
+    for_each: campaigns
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: BASIC
+      data_level: AUCTION_AD
+      dimensions: '["ad_id","stat_time_day","country_code"]'
+      metrics: '["spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","frequency","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","real_time_app_install_cost","purchase","cost_per_purchase","purchase_rate","registration","cost_per_registration","registration_rate","complete_payment","cost_per_complete_payment","form","total_landing_page_view"]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [ad_id, stat_time_day, country_code]
+    use_fields: [country_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      campaign_id:
+        path: parent.campaign_id
+        type: string
+      ad_id:
+        path: dimensions.ad_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      country_code:
+        path: dimensions.country_code
+        type: string
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: advertiser_audience_age_gender_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_ADVERTISER
+      dimensions: '["advertiser_id","stat_time_day","age","gender"]'
+      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc","reach","cost_per_1000_reached","frequency"]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [advertiser_id, stat_time_day, age, gender]
+    use_fields: [audience_metrics, audience_reach_metrics]
+    fields:
+      advertiser_id:
+        path: dimensions.advertiser_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      age:
+        path: dimensions.age
+        type: string
+      gender:
+        path: dimensions.gender
+        type: string
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: advertiser_audience_country_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_ADVERTISER
+      dimensions: '["advertiser_id","stat_time_day","country_code"]'
+      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [advertiser_id, stat_time_day, country_code]
+    use_fields: [audience_metrics]
+    fields:
+      advertiser_id:
+        path: dimensions.advertiser_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      country_code:
+        path: dimensions.country_code
+        type: string
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: advertiser_audience_platform_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_ADVERTISER
+      dimensions: '["advertiser_id","stat_time_day","platform"]'
+      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [advertiser_id, stat_time_day, platform]
+    use_fields: [audience_metrics]
+    fields:
+      advertiser_id:
+        path: dimensions.advertiser_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      platform:
+        path: dimensions.platform
+        type: string
     response:
       pagination:
         page:
@@ -1929,12 +3270,12 @@ resources:
       report_type: AUDIENCE
       data_level: AUCTION_CAMPAIGN
       dimensions: '["campaign_id","stat_time_day","age","gender"]'
-      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits"]'
+      metrics: '["campaign_name","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc","reach","cost_per_1000_reached","frequency"]'
       filtering: '[{"field_name":"campaign_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
     primary_key: [campaign_id, stat_time_day, age, gender]
-    use_fields: [audience_metrics]
+    use_fields: [audience_metrics, audience_reach_metrics]
     fields:
       advertiser_id:
         path: parent.advertiser_id
@@ -1951,6 +3292,10 @@ resources:
       gender:
         path: dimensions.gender
         type: string
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
     response:
       pagination:
         page:
@@ -1969,7 +3314,7 @@ resources:
       report_type: AUDIENCE
       data_level: AUCTION_CAMPAIGN
       dimensions: '["campaign_id","stat_time_day","country_code"]'
-      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits"]'
+      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
       filtering: '[{"field_name":"campaign_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
@@ -2006,7 +3351,7 @@ resources:
       report_type: AUDIENCE
       data_level: AUCTION_CAMPAIGN
       dimensions: '["campaign_id","stat_time_day","platform"]'
-      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits"]'
+      metrics: '["campaign_name","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
       filtering: '[{"field_name":"campaign_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
@@ -2025,6 +3370,10 @@ resources:
       platform:
         path: dimensions.platform
         type: string
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
     response:
       pagination:
         page:
@@ -2032,6 +3381,513 @@ resources:
           size: query.page_size
           page_size: 1000
           total_pages: data.page_info.total_page
+  - name: ad_group_audience_age_gender_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_ADGROUP
+      dimensions: '["adgroup_id","stat_time_day","age","gender"]'
+      metrics: '["campaign_id","campaign_name","adgroup_name","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc","reach","cost_per_1000_reached","frequency"]'
+      filtering: '[{"field_name":"adgroup_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [adgroup_id, stat_time_day, age, gender]
+    use_fields: [audience_metrics, audience_reach_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      adgroup_id:
+        path: dimensions.adgroup_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      age:
+        path: dimensions.age
+        type: string
+      gender:
+        path: dimensions.gender
+        type: string
+      campaign_id:
+        path: metrics.campaign_id
+        type: string
+        nullable: true
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
+      adgroup_name:
+        path: metrics.adgroup_name
+        type: string
+        nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_group_audience_country_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_ADGROUP
+      dimensions: '["adgroup_id","stat_time_day","country_code"]'
+      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
+      filtering: '[{"field_name":"adgroup_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [adgroup_id, stat_time_day, country_code]
+    use_fields: [audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      adgroup_id:
+        path: dimensions.adgroup_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      country_code:
+        path: dimensions.country_code
+        type: string
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_group_audience_platform_daily_window
+    path: /report/integrated/get/
+    for_each: authorized_advertisers
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_ADGROUP
+      dimensions: '["adgroup_id","stat_time_day","platform"]'
+      metrics: '["campaign_id","campaign_name","adgroup_name","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
+      filtering: '[{"field_name":"adgroup_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [adgroup_id, stat_time_day, platform]
+    use_fields: [audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      adgroup_id:
+        path: dimensions.adgroup_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      platform:
+        path: dimensions.platform
+        type: string
+      campaign_id:
+        path: metrics.campaign_id
+        type: string
+        nullable: true
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
+      adgroup_name:
+        path: metrics.adgroup_name
+        type: string
+        nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_audience_age_gender_daily_window
+    path: /report/integrated/get/
+    for_each: campaigns
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_AD
+      dimensions: '["ad_id","stat_time_day","age","gender"]'
+      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc","reach","cost_per_1000_reached","frequency"]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [ad_id, stat_time_day, age, gender]
+    use_fields: [audience_metrics, audience_reach_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      ad_id:
+        path: dimensions.ad_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      age:
+        path: dimensions.age
+        type: string
+      gender:
+        path: dimensions.gender
+        type: string
+      campaign_id:
+        path: metrics.campaign_id
+        type: string
+        nullable: true
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
+      adgroup_id:
+        path: metrics.adgroup_id
+        type: string
+        nullable: true
+      adgroup_name:
+        path: metrics.adgroup_name
+        type: string
+        nullable: true
+      ad_name:
+        path: metrics.ad_name
+        type: string
+        nullable: true
+      ad_text:
+        path: metrics.ad_text
+        type: string
+        nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_audience_country_daily_window
+    path: /report/integrated/get/
+    for_each: campaigns
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_AD
+      dimensions: '["ad_id","stat_time_day","country_code"]'
+      metrics: '["spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [ad_id, stat_time_day, country_code]
+    use_fields: [audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      campaign_id:
+        path: parent.campaign_id
+        type: string
+      ad_id:
+        path: dimensions.ad_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      country_code:
+        path: dimensions.country_code
+        type: string
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_audience_platform_daily_window
+    path: /report/integrated/get/
+    for_each: campaigns
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_AD
+      dimensions: '["ad_id","stat_time_day","platform"]'
+      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc"]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [ad_id, stat_time_day, platform]
+    use_fields: [audience_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      ad_id:
+        path: dimensions.ad_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      platform:
+        path: dimensions.platform
+        type: string
+      campaign_id:
+        path: metrics.campaign_id
+        type: string
+        nullable: true
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
+      adgroup_id:
+        path: metrics.adgroup_id
+        type: string
+        nullable: true
+      adgroup_name:
+        path: metrics.adgroup_name
+        type: string
+        nullable: true
+      ad_name:
+        path: metrics.ad_name
+        type: string
+        nullable: true
+      ad_text:
+        path: metrics.ad_text
+        type: string
+        nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_audience_province_daily_window
+    path: /report/integrated/get/
+    for_each: campaigns
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      report_type: AUDIENCE
+      data_level: AUCTION_AD
+      dimensions: '["ad_id","stat_time_day","province_id"]'
+      metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","placement_type","promotion_type","tt_app_id","tt_app_name","mobile_app_id","dpa_target_audience_type","spend","cpc","cpm","impressions","clicks","ctr","conversion","cost_per_conversion","conversion_rate","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","likes","comments","shares","follows","profile_visits","clicks_on_music_disc","reach","cost_per_1000_reached","frequency"]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      start_date: "{{ config.start_date }}"
+      end_date: "{{ config.end_date }}"
+    primary_key: [ad_id, stat_time_day, province_id]
+    use_fields: [audience_metrics, audience_reach_metrics]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      ad_id:
+        path: dimensions.ad_id
+        type: string
+      stat_time_day:
+        path: dimensions.stat_time_day
+        type: timestamp
+      province_id:
+        path: dimensions.province_id
+        type: string
+      campaign_id:
+        path: metrics.campaign_id
+        type: string
+        nullable: true
+      campaign_name:
+        path: metrics.campaign_name
+        type: string
+        nullable: true
+      adgroup_id:
+        path: metrics.adgroup_id
+        type: string
+        nullable: true
+      adgroup_name:
+        path: metrics.adgroup_name
+        type: string
+        nullable: true
+      ad_name:
+        path: metrics.ad_name
+        type: string
+        nullable: true
+      ad_text:
+        path: metrics.ad_text
+        type: string
+        nullable: true
+      placement_type:
+        path: metrics.placement_type
+        type: string
+        nullable: true
+      promotion_type:
+        path: metrics.promotion_type
+        type: string
+        nullable: true
+      tt_app_id:
+        path: metrics.tt_app_id
+        type: string
+        nullable: true
+      tt_app_name:
+        path: metrics.tt_app_name
+        type: string
+        nullable: true
+      mobile_app_id:
+        path: metrics.mobile_app_id
+        type: string
+        nullable: true
+      dpa_target_audience_type:
+        path: metrics.dpa_target_audience_type
+        type: string
+        nullable: true
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: pixel_event_statistics_window
+    path: /pixel/event/stats/
+    for_each: pixels
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      pixel_ids: '["{{ parent.pixel_id }}"]'
+      date_range: '{"start_date":"{{ config.start_date }}","end_date":"{{ config.end_date }}"}'
+    primary_key: [advertiser_id, pixel_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      pixel_id: string
+      statistics: json?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination: none
 discovery:
   mode: static
   default_resources:

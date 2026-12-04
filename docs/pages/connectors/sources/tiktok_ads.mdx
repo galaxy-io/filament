@@ -8,8 +8,8 @@ icon: "https://cdn.getgalaxy.io/sources/source-icon-tiktok_ads-dark.svg"
 Connector ID `tiktok_ads`
 
 The TikTok Ads source reads every ad account that authorized your developer app,
-along with its campaign structure, creative assets, audiences, pixels, and
-performance reports. Daily, hourly, and audience report tasks run
+along with its campaign structure, creative assets, Spark Ads posts, audiences,
+pixels, pixel event statistics, and performance reports. Daily, hourly, and audience report tasks run
 asynchronously and read incrementally per ad account. Synchronous window
 reports cover apps without access to report tasks. It uses an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
@@ -46,8 +46,9 @@ resource. Window and lifetime reports do not need the allowlist. See
 [TikTok's asynchronous report docs](https://business-api.tiktok.com/portal/docs?id=1738864800380930).
 
 Window reports require both dates. TikTok reads them in each ad account's time
-zone and rejects a span longer than 30 days. Every other resource ignores the
-dates.
+zone and rejects a span longer than 30 days. `pixel_event_statistics_window`
+reads the same dates in UTC with the same limit. Every other resource ignores
+the dates.
 
 ## Resources
 
@@ -61,6 +62,9 @@ dates.
 | `pixels` | `GET /open_api/v1.3/pixel/list/` | Authorized ad accounts |
 | `images` | `GET /open_api/v1.3/file/image/ad/search/` | Authorized ad accounts |
 | `videos` | `GET /open_api/v1.3/file/video/ad/search/` | Authorized ad accounts |
+| `music` | `GET /open_api/v1.3/file/music/get/` | Authorized ad accounts |
+| `creative_portfolios` | `GET /open_api/v1.3/creative/portfolio/list/` | Authorized ad accounts |
+| `spark_ads` | `GET /open_api/v1.3/tt_video/list/` | Authorized ad accounts |
 | `advertiser_report_daily` | Report task | Authorized ad accounts |
 | `campaign_report_daily` | Report task | Authorized ad accounts |
 | `ad_group_report_daily` | Report task | Authorized ad accounts |
@@ -69,8 +73,15 @@ dates.
 | `campaign_report_hourly` | Report task | Authorized ad accounts |
 | `ad_group_report_hourly` | Report task | Authorized ad accounts |
 | `ad_report_hourly` | Report task | Authorized ad accounts |
+| `advertiser_audience_age_gender_daily` | Report task | Authorized ad accounts |
+| `advertiser_audience_platform_daily` | Report task | Authorized ad accounts |
 | `campaign_audience_age_gender_daily` | Report task | Authorized ad accounts |
 | `campaign_audience_platform_daily` | Report task | Authorized ad accounts |
+| `ad_group_audience_age_gender_daily` | Report task | Authorized ad accounts |
+| `ad_group_audience_platform_daily` | Report task | Authorized ad accounts |
+| `ad_audience_age_gender_daily` | Report task | Authorized ad accounts |
+| `ad_audience_platform_daily` | Report task | Authorized ad accounts |
+| `ad_audience_province_daily` | Report task | Authorized ad accounts |
 | `advertiser_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `ad_group_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
@@ -79,14 +90,28 @@ dates.
 | `campaign_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `ad_group_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `ad_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
+| `ad_group_report_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_report_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
+| `advertiser_audience_age_gender_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `advertiser_audience_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `advertiser_audience_platform_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_audience_age_gender_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_audience_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_audience_platform_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_group_audience_age_gender_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_group_audience_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_group_audience_platform_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_audience_age_gender_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
+| `ad_audience_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
+| `ad_audience_platform_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
+| `ad_audience_province_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
+| `pixel_event_statistics_window` | `GET /open_api/v1.3/pixel/event/stats/` | `pixels` |
 
 The authorized ad accounts come from `GET /open_api/v1.3/oauth2/advertiser/get/`.
 That list is read on every run and never written. Every other resource makes
-its requests once per ad account, except `ad_report_lifetime` and
-`ad_report_daily_window`, which make them once per campaign.
+its requests once per ad account, with two exceptions. Ad-level lifetime and
+window reports make them once per campaign. `pixel_event_statistics_window`
+makes them once per pixel.
 
 A report task resource runs one task per ad account. It creates the task with
 [`POST /open_api/v1.3/report/task/create/`](https://business-api.tiktok.com/portal/docs?id=1740302766489602),
@@ -103,26 +128,53 @@ reports stay off because they need a date window.
 
 Campaigns, ad groups, and ads include deleted objects. Each row keeps its
 advertiser ID, and IDs are globally unique, so the object ID alone is the key.
-Audiences, pixels, images, and videos are keyed by advertiser ID and object ID,
-since audiences and pixels can be shared with several ad accounts. Image,
-video, cover, and license URLs expire within hours and change on every read.
+Audiences, pixels, images, videos, music, creative portfolios, and Spark Ads
+posts are keyed by advertiser ID and object ID, since audiences and pixels can
+be shared with several ad accounts. A Spark Ads post's object ID is `item_id`.
+Image, video, music, cover, and license URLs expire within hours and change on
+every read. Ads carry `tiktok_item_id`, `music_id`, and `card_id`, which point
+to the Spark Ads post, the music, and the creative portfolio they use.
+
+`music` reads only music the ad account uploaded. TikTok's music library is
+shared by every account and caps paging at 100,000 tracks, so it is left out.
+`pixel_event_statistics_window` returns one row per pixel with its event
+statistics for the whole window as JSON. TikTok can list a pixel shared with an
+ad account without letting that account read its statistics. TikTok then
+returns an error code, which fails the read.
 
 Basic reports group by one ID and by `stat_time_day` or `stat_time_hour`, or by
 the ID alone for lifetime reports. That grouping is the key. Ad-level reports
 group by `ad_id`, which TikTok reports at creative level for Upgraded Smart+
 ads. Each level adds the names and settings TikTok returns as attribute
-metrics, such as `campaign_name` and `currency`. Daily, lifetime, and window
-reports read the same 58 metrics, which cover cost, delivery, reach,
-conversions, results, video views, engagement, app installs, and website
-events. Hourly reports read 48 of them and leave out reach, frequency, results,
-and the other unique-user metrics.
+metrics, such as `campaign_name`, `currency`, and the app and placement fields
+of ad groups and ads. Daily, lifetime, and window reports read the same 97
+metrics. They cover cost, delivery, reach, conversions, results, video views,
+focused views, engagement, app events, website events, TikTok Shop, and
+view-through and click-through attribution. Advertiser daily reports add cash
+and voucher spend, which TikTok reports only at advertiser level and not for
+lifetime or hourly reports. Hourly reports read 78 of the 97. They leave out
+reach, frequency, results, and the other unique-user metrics, along with the
+Shop, paid focused view, and engaged-view-through metrics, which TikTok
+supports only by day or for the lifetime.
 
-Audience reports read campaign data by day and by age and gender, country, or
-operating system. Their keys add those columns to the campaign ID and day.
-Window audience reports read 28 metrics. Report task audience reports read 25,
-since TikTok does not allow unique-user metrics with audience dimensions in
-report tasks. The country breakdown is only a window report, because TikTok
-documents that report tasks return the country name in `country_code`.
+The country reports for ad groups and ads add `country_code` to the key. They
+read the 52 metrics TikTok supports with a country breakdown and no attribute
+metrics. TikTok groups by country only by day, so there is no hourly country
+report.
+
+Audience reports read data by day at advertiser, campaign, ad group, or ad
+level, broken down by age and gender, country, or operating system. Ad audience
+reports also break down by province. Their keys add those columns to the ID and
+day. Window audience reports read 32 metrics. The age and gender and province
+breakdowns add reach, frequency, and cost per 1,000 reached, which TikTok
+allows with those dimensions and not with operating system. Report task
+audience reports read 26, since TikTok does not allow unique-user metrics with
+audience dimensions in report tasks. Campaign, ad group, and ad audience
+reports add the names and settings of their level, except country breakdowns,
+for which TikTok lists no attribute metrics. Country breakdowns are only window
+reports, because TikTok documents that report tasks return the country name in
+`country_code`. Audience reports have no lifetime version, since TikTok does
+not support lifetime metrics for them.
 
 Metric values are strings exactly as TikTok returns them. TikTok returns `-`
 when a metric does not apply, such as a result at campaign level, so values are
@@ -152,7 +204,7 @@ after about 16 hours. Report task data refreshes every few hours, and the
 current day may be inaccurate. Days older than 28 days are not reread, so a
 later correction to them needs a full read.
 
-Entity listings, lifetime reports, and window reports are full only. Campaign
+Entity and asset listings, lifetime reports, and window reports are full only. Campaign
 and ad group listings have no modified-time filter. The ad listing has one, but
 it shares one watermark across every ad account and TikTok suggests keeping it
 within six months. Lifetime reports have no date. Move the date window of a
@@ -179,9 +231,11 @@ window report over recent days and upsert.
   only while polling or downloading keeps its task IDs and resumes those tasks.
   A task that ended as `FAILED` or `CANCELED` fails again on resume, so start a
   new run for that case too.
-- **Pagination** requests pages from 1 up to `page_info.total_page`. Listings
-  and synchronous reports use 1,000 rows per page. Audiences, images, and
-  videos use 100, and pixels use 20. Report tasks return one unpaged file.
+- **Pagination** requests pages from 1 up to `page_info.total_page`. Listings,
+  music, and synchronous reports use 1,000 rows per page. Audiences, images,
+  videos, and creative portfolios use 100. Spark Ads posts use 50 and pixels
+  use 20. Pixel statistics are unpaged, and report tasks return one unpaged
+  file.
 - **Rate limiting** is one request per second across the connection, which
   holds report task creation to TikTok's limit of one per second per app.
   TikTok also allows 500 task creations per ad account per hour. Codes `40100`
@@ -193,6 +247,8 @@ window report over recent days and upsert.
   share the app.
 - **Window reports** cover at most 30 days with a day breakdown and are not
   split into smaller requests. Backfill longer periods one window at a time.
+  TikTok caps synchronous hourly reports at one day, so hourly data comes only
+  from report tasks.
 - **Deleted objects** are included in synchronous reports through a status
   filter of `STATUS_ALL` on the campaign, ad group, or ad level. Rows under a
   deleted parent may still be left out by TikTok's default filters at lower
@@ -214,8 +270,9 @@ window report over recent days and upsert.
   and TopView ads are excluded from entity listings. Branded Mission data
   appears only in advertiser-level reports.
 
-This version covers ad management objects, assets, basic and audience reports
-through report tasks, and synchronous lifetime and window reports. Playable,
-DSA, Business Center, and GMV Max reports, Business Center assets, identities,
-saved audiences, lead forms, catalogs, and the v2.0 reporting API are outside
+This version covers ad management objects, assets, Spark Ads posts, pixel event
+statistics, basic and audience reports through report tasks, and synchronous
+lifetime and window reports. Playable, DSA, Business Center, and GMV Max
+reports, Business Center assets, identities, saved audiences, lead forms,
+catalogs, Instant Page event lookups, and the v2.0 reporting API are outside
 its scope.
