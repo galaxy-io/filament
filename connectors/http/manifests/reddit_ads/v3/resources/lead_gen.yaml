@@ -1,0 +1,18 @@
+resources:
+  # Form definitions only. The v3 API does not list submitted leads.
+  - name: lead_gen_forms
+    path: /ad_accounts/{ad_account_id}/lead_gen_forms
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      name: string?
+      prompt: string?
+      privacy_link: string?
+      questions: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
