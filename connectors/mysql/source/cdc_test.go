@@ -111,4 +111,17 @@ func TestStreamSeqFloor(t *testing.T) {
 	if run.seq != 5001 {
 		t.Fatalf("first emitted seq = %d, want 5001 (outranks the stored checkpoint)", run.seq)
 	}
+
+	// The seed only matters through the cross-run fold: the first
+	// seeded delta must outrank the stored checkpoint, and an
+	// unseeded delta must not. Pin both sides of that contract.
+	base := cps["orders"]
+	seeded := checkpoint.MergeStream(base, checkpoint.NewStreamDelta("orders", "mysql-bin.000001:1100", run.seq))
+	if _, seq, ok := checkpoint.ParseStream(seeded); !ok || seq != 5001 {
+		t.Fatalf("fold of seeded delta = seq %d ok %v, want 5001", seq, ok)
+	}
+	unseeded := checkpoint.MergeStream(base, checkpoint.NewStreamDelta("orders", "mysql-bin.000001:1100", 1))
+	if _, seq, ok := checkpoint.ParseStream(unseeded); !ok || seq != 5000 {
+		t.Fatalf("fold of unseeded delta = seq %d ok %v, want 5000 (stored checkpoint stands)", seq, ok)
+	}
 }
