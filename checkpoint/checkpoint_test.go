@@ -8,6 +8,33 @@ import (
 	"github.com/galaxy-io/filament"
 )
 
+func TestResetCheckpointMarker(t *testing.T) {
+	marker := NewResetCheckpoint("orders")
+	if !IsResetCheckpoint(marker) {
+		t.Fatalf("IsResetCheckpoint(NewResetCheckpoint) = false, want true")
+	}
+	raw, err := json.Marshal(marker.Raw())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !IsResetCheckpoint(&filament.CheckpointData{ResourceName: "orders", Cursor: decoded}) {
+		t.Fatalf("IsResetCheckpoint after JSON round trip = false, want true")
+	}
+	if IsResetCheckpoint(nil) || IsResetCheckpoint(NewStreamDelta("orders", "0/1", 1)) {
+		t.Fatalf("IsResetCheckpoint matched a non-marker checkpoint")
+	}
+	if _, ok := ParseKeyset(marker); ok {
+		t.Fatalf("ParseKeyset accepted the reset marker as a keyset plan")
+	}
+	if _, _, ok := ParseStream(marker); ok {
+		t.Fatalf("ParseStream accepted the reset marker as a stream position")
+	}
+}
+
 func TestMergeStream(t *testing.T) {
 	row := NewStreamDelta("orders", "0/1D753D8", 3)
 	mark := NewStreamDelta("orders", "0/1D75498", 4)

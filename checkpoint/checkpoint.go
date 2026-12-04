@@ -39,7 +39,37 @@ const (
 	// per-run sequence guard. Unlike the shard-based cursors above it has no layout;
 	// resume simply restarts the stream at the recorded position.
 	ModeStream = "stream"
+	// ModeReset marks a route checkpoint a resync run discarded before
+	// reading the resource again. It carries no progress: readers treat
+	// it as an absent checkpoint, and its owning run orders it after
+	// every pre-reset promotion, so a stale terminal redelivering
+	// between the reset and the resync run's planning cannot resurrect
+	// the discarded progress.
+	ModeReset = "reset"
 )
+
+// NewResetCheckpoint returns the reset marker a resync run saves in
+// place of the route checkpoint it discards. Saving the marker under
+// the resync run (instead of deleting the row) keeps the reset
+// ordered against promotions: the tracker rejects a pre-reset run's
+// promotion while the marker stands, and the resync run's own
+// planning and promotion replace it.
+func NewResetCheckpoint(resource string) *filament.CheckpointData {
+	return &filament.CheckpointData{ResourceName: resource, Cursor: map[string]any{
+		"mode": ModeReset,
+	}}
+}
+
+// IsResetCheckpoint reports whether cp is a reset marker: durable
+// proof a resync discarded the route progress, carrying no resume
+// point of its own.
+func IsResetCheckpoint(cp filament.Checkpoint) bool {
+	if cp == nil {
+		return false
+	}
+	mode, _ := cp.Raw()["mode"].(string)
+	return mode == ModeReset
+}
 
 // DeltaKind identifies the progress operation carried by a batch checkpoint.
 // Plans and durable checkpoints remain connector-shaped; deltas use this small
