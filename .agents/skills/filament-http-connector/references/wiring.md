@@ -15,9 +15,14 @@ guidance below for UI metadata.
 Prefer the existing catalog CDN convention:
 
 ```text
-https://cdn.getgalaxy.io/sources/source-icon-<name>-dark.svg
-https://cdn.getgalaxy.io/sources/source-icon-<name>-light.svg
+https://cdn.getgalaxy.io/sources/source-icon-<brand>-dark.svg
+https://cdn.getgalaxy.io/sources/source-icon-<brand>-light.svg
 ```
+
+`<brand>` is the company or product logo, not the connector name. Several
+connectors for one company share its logo. `meta_ads` uses `source-icon-meta-*`
+and `snapchat_ads` uses `source-icon-snapchat-*`. Ask the user when the brand
+the logo should show is unclear.
 
 Verify both URLs actually serve SVGs. A plausible filename is not evidence that
 an asset exists. If HEAD is unsupported, check GET. A 403 does not establish
