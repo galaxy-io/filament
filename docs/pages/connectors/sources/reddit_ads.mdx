@@ -228,7 +228,12 @@ current lookback onward. Its earlier history needs a full resync of the report.
 - **Parents** are fetched for selected child resources even when the parent is
   not selected for output. A run with many ad accounts makes one request per
   account for each selected child resource and report.
-- **Recovery** restarts child and report reads. A report's watermark advances
-  only after a run completes, so a failed run rereads the same window.
+- **Recovery** restarts child and report reads. A report's watermark can
+  advance during a run as rows from finished ad accounts are written, because
+  the engine cannot hold back the checkpoint of a per-account resource. A run
+  that fails partway then restarts from that watermark less the lookback. An
+  account that failed loses any days older than the lookback that it had not
+  read, which matters mostly on the first backfill. A full read of the report
+  recovers them.
 - **Errors** remain visible. Missing permissions and rejected report requests
   fail the read instead of producing empty data.
