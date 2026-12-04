@@ -99,8 +99,16 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.destinations = map[string]*destination{}
 	s.tenant, s.pipeline, s.connection = string(run.Tenant), run.PipelineID, run.SinkConnectionID
 	if !resolved.stream.perResource() {
-		if _, err := s.destination(ctx, "resource"); err != nil {
+		name := resolved.stream.expand("resource")
+		if err := validStreamName(name); err != nil {
 			return err
+		}
+		exists, err := env.StreamExists(name)
+		if err != nil {
+			return fmt.Errorf("rabbitmq sink: stream %q lookup: %w", name, err)
+		}
+		if !exists {
+			return fmt.Errorf("rabbitmq sink: stream %q does not exist", name)
 		}
 	}
 	s.lifecycle.Open()
@@ -113,7 +121,8 @@ func (s *Sink) destination(ctx context.Context, resource string) (*destination, 
 		return nil, err
 	}
 	name := s.cfg.stream.expand(resource)
-	if d, ok := s.destinations[name]; ok {
+	key := name + "\x00" + resource
+	if d, ok := s.destinations[key]; ok {
 		return d, nil
 	}
 	if err := validStreamName(name); err != nil {
@@ -131,7 +140,7 @@ func (s *Sink) destination(ctx context.Context, resource string) (*destination, 
 		queue = minProducerQueue
 	}
 	opts := stream.NewProducerOptions().
-		SetProducerName(producerName(s.tenant, s.pipeline, s.connection, name)).
+		SetProducerName(producerName(s.tenant, s.pipeline, s.connection, name, resource)).
 		SetQueueSize(queue).
 		SetBatchSize(1).
 		SetSubEntrySize(1).
@@ -143,7 +152,7 @@ func (s *Sink) destination(ctx context.Context, resource string) (*destination, 
 	}
 	d := &destination{name: name, producer: producer}
 	go d.readConfirms(producer.NotifyPublishConfirmation())
-	s.destinations[name] = d
+	s.destinations[key] = d
 	return d, nil
 }
 
@@ -178,7 +187,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		return empty, s.fail(err)
 	}
 	if len(prepared.messages) > 0 {
-		d := s.destinations[prepared.encoded.stream]
+		d := prepared.dest
 		if d == nil {
 			return empty, s.fail(errors.New("rabbitmq sink: destination missing"))
 		}
