@@ -1359,3 +1359,175 @@ func TestTrackerPausedCommittedUsesEventFailedList(t *testing.T) {
 		t.Fatalf("failed resource checkpoint after committed pause = %v, want [50] (the pause event's failed list must exclude the drain)", got)
 	}
 }
+
+// TestTrackerResumedFailedResourcePromotes covers the pause-resume
+// cycle: a resource marked failed at a committed pause retries after
+// the resume, and its successful retry must promote at run completion
+// instead of staying excluded by its historical failure.
+func TestTrackerResumedFailedResourcePromotes(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+	}.ToCheckpoint("users")
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: plan}); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+	// First attempt: seq 0 never lands, seq 1 buffers, resource fails,
+	// committed pause holds the checkpoint at 50.
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"200"}, 1),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	deliver(t, m, 2, events.ResourceFailed, resource, events.ResourceFailedEvent{Error: "write failed", Discarded: true})
+	deliver(t, m, 3, events.RunPaused, runEnv, events.RunPausedEvent{Committed: true, FailedResources: []string{"users"}})
+	// Resume: the retry starts, both batches land this time, and the
+	// run completes with no failed resources.
+	deliver(t, m, 4, events.ResourceStarted, resource, events.ResourceStartedEvent{})
+	deliver(t, m, 5, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"100"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	deliver(t, m, 6, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"200"}, 1),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	deliver(t, m, 7, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 2})
+
+	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok {
+		t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "200" {
+		t.Fatalf("pipeline checkpoint after resumed retry = %v, want [200] (a successful retry must clear the historical failure)", got)
+	}
+}
+
+// TestTrackerStaleTerminalDoesNotMoveRouteBackward covers a
+// redelivered terminal fact from an older run arriving after a newer
+// run promoted the same route: the stale promotion must not replace
+// the newer checkpoint.
+func TestTrackerStaleTerminalDoesNotMoveRouteBackward(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r0", Checkpoint: plan}); err != nil {
+		t.Fatal(err)
+	}
+	runOnce := func(run filament.RunID, created time.Time, factSeq uint64, k string) {
+		t.Helper()
+		if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request, CreatedAt: created}); err != nil {
+			t.Fatal(err)
+		}
+		resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+		deliver(t, m, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{k}, 0),
+			CheckpointPolicy: filament.CheckpointAfterCommit,
+		})
+		runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+		deliver(t, m, factSeq+1, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+	}
+	base := time.Unix(1700000000, 0)
+	runOnce("r1", base, 1, "100")
+	runOnce("r2", base.Add(time.Hour), 3, "200")
+
+	// Run r1's terminal fact redelivers late, after r2 promoted.
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	runEnv := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+
+	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok {
+		t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "200" {
+		t.Fatalf("pipeline checkpoint after stale terminal = %v, want [200] (a stale run must not move the route backward)", got)
+	}
+}
+
+// TestTrackerBackfillWatermarkWithoutPipelineCheckpoint covers a
+// run-scoped backfill finishing before any pipeline checkpoint
+// exists: the converted watermark must survive a tracker restart.
+func TestTrackerBackfillWatermarkWithoutPipelineCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	store := sqlite.NewMemory()
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	backfill := checkpoint.AsIncrementalBackfill(
+		checkpoint.KeysetCheckpoint{Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}}},
+		[]string{"updated_at", "id"}, []string{"timestamptz", "bigint"},
+		[]string{"2026-08-04T00:00:00Z", "9"}, 300,
+	).ToCheckpoint("users")
+	// Run-scoped only: no pipeline checkpoint exists yet.
+	if err := store.SaveCheckpoint(ctx, "tenant", "run-a", backfill); err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	m.ds = store
+	m.boundary[ckKey{run: "run-a", resource: "users"}] = filament.CheckpointAfterCommit
+	if err := m.flushResource(ctx, "tenant", "run-a", "users"); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := New()
+	restarted.ds = store
+	if err := restarted.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("completed"), true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := request.ResourceCheckpointKey("users")
+	stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok || plan.Mode != checkpoint.ModeIncremental {
+		t.Fatalf("checkpoint was not promoted after restart: %#v", stored.Checkpoint.Raw())
+	}
+	if got := plan.Shards[0].Key; len(got) != 2 || got[0] != "2026-08-04T00:00:00Z" || got[1] != "9" {
+		t.Fatalf("promoted watermark after restart = %v, want [2026-08-04T00:00:00Z 9]", got)
+	}
+}
