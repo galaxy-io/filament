@@ -4,8 +4,8 @@ version: 1
 name: meta_ads
 display_name: Meta Ads
 description: Advertising platform for creating, managing, and measuring ad campaigns across Facebook, Instagram, Messenger, Threads, and the Meta Audience Network.
-dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-meta_ads-dark.svg
-light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-meta_ads-light.svg
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-meta-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-meta-light.svg
 api_version: "v27.0"
 config:
   access_token:
