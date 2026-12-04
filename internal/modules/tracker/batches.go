@@ -203,7 +203,10 @@ func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) erro
 			rs := resourceRef(r, name)
 			rs.Records += rt.records
 			rs.Bytes += rt.bytes
-			if rs.Status == filament.RunRequested {
+			// A batch folding after a failure is a retry writing
+			// again; redeliveries of pre-failure batches take the
+			// retry path and never reach this mutate.
+			if rs.Status == filament.RunRequested || rs.Status == filament.RunFailed {
 				rs.Status = filament.RunRunning
 			}
 		}
