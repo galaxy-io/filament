@@ -320,7 +320,7 @@ func TestTentativeShardState(t *testing.T) {
 	}
 
 	// A gap-filling fold reconstructs the folded prefix from Pending.
-	replayed := tentative
+	replayed := folded.Tentative(durable)
 	if !replayed.ApplyShardDelta(0, 0, []string{"100"}) {
 		t.Fatal("gap-filling fold reported no change")
 	}
@@ -329,7 +329,7 @@ func TestTentativeShardState(t *testing.T) {
 	}
 
 	// A completion drain reaches the last buffered key.
-	drained := tentative
+	drained := folded.Tentative(durable)
 	if !drained.DrainShardPending() {
 		t.Fatal("drain reported no change")
 	}

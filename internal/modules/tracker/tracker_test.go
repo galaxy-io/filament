@@ -939,9 +939,10 @@ func TestTrackerRetryFlushesTotalsBeforeCursor(t *testing.T) {
 		return ks.Shards[0].Key
 	}
 
-	// First batch flushes its totals at once. The second lands inside
-	// the flush interval, so its totals are still pending when its
-	// cursor fold tries to flush them.
+	// A fixed clock keeps the second batch inside the totals flush
+	// interval however long the test takes, so its totals are still
+	// pending when its cursor fold tries to flush them.
+	m.now = func() time.Time { return time.Unix(1700000000, 0) }
 	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
 		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"100"}, 0),
 		CheckpointPolicy: filament.CheckpointAfterBatch,
@@ -975,5 +976,386 @@ func TestTrackerRetryFlushesTotalsBeforeCursor(t *testing.T) {
 	}
 	if state.Records != 2 {
 		t.Fatalf("run records after retry = %d, want 2", state.Records)
+	}
+}
+
+// TestTrackerRetryCursorRestoresBoundaryAfterRestart pins the retry
+// path's checkpoint policy: a commit-gated batch whose checkpoint save
+// failed is redelivered to a restarted tracker, which must restore the
+// after-commit boundary from the fact before saving. Without it the
+// folded key lands as the resume cursor before the sink commits, and
+// an abort followed by a resume skips those rows.
+func TestTrackerRetryCursorRestoresBoundaryAfterRestart(t *testing.T) {
+	ds := sqlite.NewMemory()
+	store := &flakyCheckpointStore{DataStore: ds}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveCheckpoint(ctx, "t1", run, plan); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	fact := events.NewFact(events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"42"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+
+	store.failNext = true
+	if err := m.onFact(ctx, fakeMsg{fact: fact, seq: 1}); err == nil {
+		t.Fatal("onFact with failing checkpoint save = nil, want nak error")
+	}
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	if err := restarted.onFact(ctx, fakeMsg{fact: fact, seq: 1}); err != nil {
+		t.Fatalf("redelivered onFact: %v", err)
+	}
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok {
+		t.Fatalf("stored checkpoint is not a keyset: %#v", stored.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 0 {
+		t.Fatalf("stored resume key after retry = %v, want empty (tentative progress must not become the resume cursor before commit)", got)
+	}
+	if got := ks.Shards[0].Pending[0]; len(got) != 1 || got[0] != "42" {
+		t.Fatalf("stored pending = %v, want [42] at sequence 0", ks.Shards[0].Pending)
+	}
+}
+
+// TestTrackerStreamSaveFailureRetriesOnRedelivery pins the stream
+// fold's retry contract: when the cadence save fails, the redelivery
+// retries the outstanding save instead of counting the batch toward
+// cadence again and acking past an undurable cursor.
+func TestTrackerStreamSaveFailureRetriesOnRedelivery(t *testing.T) {
+	ds := sqlite.NewMemory()
+	store := &flakyCheckpointStore{DataStore: ds}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert},
+		Options:        filament.RunOptions{CheckpointEvery: 2},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewStreamDelta("users", "0/100", 1),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	second := events.NewFact(events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewStreamDelta("users", "0/200", 2),
+		CheckpointPolicy: filament.CheckpointAfterBatch,
+	})
+	store.failNext = true
+	if err := m.onFact(ctx, fakeMsg{fact: second, seq: 2}); err == nil {
+		t.Fatal("onFact with failing checkpoint save = nil, want nak error")
+	}
+	if err := m.onFact(ctx, fakeMsg{fact: second, seq: 2}); err != nil {
+		t.Fatalf("redelivered onFact: %v", err)
+	}
+
+	stored, err := ds.LoadCheckpoint(ctx, "t1", run, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lsn, _, ok := checkpoint.ParseStream(stored)
+	if !ok || lsn != "0/200" {
+		t.Fatalf("stored stream cursor = %q (ok=%v), want 0/200 (redelivery must retry the outstanding save)", lsn, ok)
+	}
+}
+
+// TestTrackerRunCompletedConvertsCachedBackfillWithoutResourceCompleted
+// covers a lost resource-completion fact with the tracker still up:
+// the cached backfill checkpoint must convert to the initial
+// incremental watermark at run completion, exactly as the recovered
+// path converts it after a restart.
+func TestTrackerRunCompletedConvertsCachedBackfillWithoutResourceCompleted(t *testing.T) {
+	ctx := context.Background()
+	store := sqlite.NewMemory()
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	backfill := checkpoint.AsIncrementalBackfill(
+		checkpoint.KeysetCheckpoint{Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}}},
+		[]string{"updated_at", "id"}, []string{"timestamptz", "bigint"},
+		[]string{"2026-08-04T00:00:00Z", "9"}, 300,
+	).ToCheckpoint("users")
+	key, _ := request.ResourceCheckpointKey("users")
+	if err := store.SaveResourceCheckpoint(ctx, "tenant", filament.ResourceCheckpointState{Key: key, Run: "run-a", Checkpoint: backfill}); err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	m.ds = store
+	m.boundary[ckKey{run: "run-a", resource: "users"}] = filament.CheckpointAfterCommit
+	m.cp[ckKey{run: "run-a", resource: "users"}] = backfill
+	// No flushResource: the resource-completion fact was lost.
+	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("completed"), true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok || plan.Mode != checkpoint.ModeIncremental {
+		t.Fatalf("checkpoint was not converted at run completion: %#v", stored.Checkpoint.Raw())
+	}
+	if got := plan.Shards[0].Key; len(got) != 2 || got[0] != "2026-08-04T00:00:00Z" || got[1] != "9" {
+		t.Fatalf("promoted watermark = %v, want [2026-08-04T00:00:00Z 9]", got)
+	}
+}
+
+// TestTrackerBackfillTentativeSurvivesRestart covers the converted
+// backfill's tentative save: resource completion converts the layout
+// to the incremental watermark, and the tentative form must keep that
+// watermark recoverable across a restart instead of projecting it
+// onto the old backfill layout.
+func TestTrackerBackfillTentativeSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	store := sqlite.NewMemory()
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	backfill := checkpoint.AsIncrementalBackfill(
+		checkpoint.KeysetCheckpoint{Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}}},
+		[]string{"updated_at", "id"}, []string{"timestamptz", "bigint"},
+		[]string{"2026-08-04T00:00:00Z", "9"}, 300,
+	).ToCheckpoint("users")
+	key, _ := request.ResourceCheckpointKey("users")
+	if err := store.SaveResourceCheckpoint(ctx, "tenant", filament.ResourceCheckpointState{Key: key, Run: "run-a", Checkpoint: backfill}); err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	m.ds = store
+	m.boundary[ckKey{run: "run-a", resource: "users"}] = filament.CheckpointAfterCommit
+	if err := m.flushResource(ctx, "tenant", "run-a", "users"); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := New()
+	restarted.ds = store
+	if err := restarted.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("completed"), true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok || plan.Mode != checkpoint.ModeIncremental {
+		t.Fatalf("checkpoint was not promoted after restart: %#v", stored.Checkpoint.Raw())
+	}
+	if got := plan.Shards[0].Key; len(got) != 2 || got[0] != "2026-08-04T00:00:00Z" || got[1] != "9" {
+		t.Fatalf("promoted watermark after restart = %v, want [2026-08-04T00:00:00Z 9]", got)
+	}
+}
+
+// TestTrackerPausedCommittedSkipsFailedResource covers the committed
+// pause after an isolated resource failure: the failed resource's
+// writes were aborted, so its buffered deltas must not drain and its
+// commit-gated progress must not promote. The healthy resource still
+// promotes and drains.
+func TestTrackerPausedCommittedSkipsFailedResource(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users", "orders"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert, "orders": filament.IngestionIncrementalUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(resource string) filament.ResourceCheckpointKey {
+		t.Helper()
+		plan := checkpoint.KeysetCheckpoint{
+			Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+			Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+		}.ToCheckpoint(resource)
+		key, ok := request.ResourceCheckpointKey(resource)
+		if !ok {
+			t.Fatal("resource checkpoint key unavailable")
+		}
+		if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: plan}); err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	usersKey := seed("users")
+	ordersKey := seed("orders")
+	users := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	orders := events.Envelope{Tenant: "t1", Run: run, Resource: "orders", At: time.Now()}
+	written := func(mod *Module, env events.Envelope, factSeq uint64, k string, batchSeq uint64) {
+		t.Helper()
+		deliver(t, mod, factSeq, events.BatchWritten, env, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta(env.Resource, 0, []string{k}, batchSeq),
+			CheckpointPolicy: filament.CheckpointAfterCommit,
+		})
+	}
+	// users: seq 0 never lands, seq 1 buffers, then the resource fails
+	// and its writes are discarded. orders: both batches land.
+	written(m, users, 1, "200", 1)
+	written(m, orders, 2, "100", 0)
+	written(m, orders, 3, "200", 1)
+	deliver(t, m, 4, events.ResourceFailed, users, events.ResourceFailedEvent{Error: "write failed", Discarded: true})
+
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+	deliver(t, restarted, 5, events.RunPaused, runEnv, events.RunPausedEvent{Committed: true})
+
+	pipelineKey := func(key filament.ResourceCheckpointKey) []string {
+		t.Helper()
+		stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+		if !ok {
+			t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
+		}
+		return ks.Shards[0].Key
+	}
+	if got := pipelineKey(usersKey); len(got) != 1 || got[0] != "50" {
+		t.Fatalf("failed resource checkpoint after committed pause = %v, want [50] (aborted writes must not promote or drain)", got)
+	}
+	if got := pipelineKey(ordersKey); len(got) != 1 || got[0] != "200" {
+		t.Fatalf("healthy resource checkpoint after committed pause = %v, want [200]", got)
+	}
+}
+
+// TestTrackerIncrementalTentativeWithStalePipelineSeq covers a
+// pipeline checkpoint that still carries the previous run's batch
+// sequence: batch sequences restart each run, so folds and tentative
+// saves must freeze against the promoted key at sequence zero, not
+// reject the new run's first batches as already folded.
+func TestTrackerIncrementalTentativeWithStalePipelineSeq(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	stale := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}, Seq: 2}},
+	}.ToCheckpoint("users")
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: stale}); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"100"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+
+	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok {
+		t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "100" {
+		t.Fatalf("pipeline checkpoint = %v, want [100] (the new run's first batch must fold against sequence zero)", got)
+	}
+}
+
+// TestTrackerPausedCommittedUsesEventFailedList covers the lost-fact
+// form of the failed-resource pause: the resource-failed fact never
+// reached the tracker, so the pause event's failed list is the only
+// signal keeping the aborted resource's deltas from draining.
+func TestTrackerPausedCommittedUsesEventFailedList(t *testing.T) {
+	m, ds := mounted(t)
+	ctx := context.Background()
+	run := filament.RunID("r1")
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+	}.ToCheckpoint("users")
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: plan}); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"200"}, 1),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	// No ResourceFailed fact: it was lost. The pause event names the
+	// failed resource instead.
+	runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+	deliver(t, m, 2, events.RunPaused, runEnv, events.RunPausedEvent{Committed: true, FailedResources: []string{"users"}})
+
+	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok {
+		t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "50" {
+		t.Fatalf("failed resource checkpoint after committed pause = %v, want [50] (the pause event's failed list must exclude the drain)", got)
 	}
 }

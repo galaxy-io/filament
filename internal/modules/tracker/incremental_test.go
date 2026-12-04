@@ -210,7 +210,9 @@ func TestCompletedBackfillPromotesInitialWatermarkAfterRunCommit(t *testing.T) {
 	m := New()
 	m.ds = store
 	m.boundary[ckKey{run: "run-a", resource: "users"}] = filament.CheckpointAfterCommit
-	m.flushResource(ctx, "tenant", "run-a", "users")
+	if err := m.flushResource(ctx, "tenant", "run-a", "users"); err != nil {
+		t.Fatal(err)
+	}
 	beforeCommit, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
 	if err != nil {
 		t.Fatal(err)
