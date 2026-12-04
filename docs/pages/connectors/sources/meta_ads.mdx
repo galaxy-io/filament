@@ -19,16 +19,19 @@ Meta's API docs but has not been tested against a live ad account.
 | Field | Scope | Default | Description |
 |---|---|---|---|
 | `access_token` | Connection | | Required. Secret. System user or long-lived user access token with the `ads_read` permission. |
-| `insights_date_preset` | Pipeline | `last_28d` | Relative date range that every insights resource reads. |
+| `insights_date_preset` | Pipeline | `last_28d` | Relative date range that every daily insights resource reads. |
+| `hourly_insights_date_preset` | Pipeline | `last_28d` | Relative date range that `campaign_insights_hourly` reads. |
 | `activities_start_date` | Pipeline | | Required for `activities`. YYYY-MM-DD date that full reads and the first incremental run start from. |
 
 Create a Meta app with the Marketing API product. Then create a system user in
 [Business settings](https://business.facebook.com/settings/) under
 **System Users**, assign it your ad accounts, and generate a token for your app
 with `ads_read`.
-[System user tokens](https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/authentication)
-do not expire, so they suit a scheduled pipeline. A long-lived user token lasts
-about 60 days and must then be replaced. Reading ad accounts that belong to
+[System user tokens](https://developers.facebook.com/docs/business-management-apis/system-users/install-apps-and-generate-tokens/)
+can be generated to never expire or to expire after 60 days, and some businesses
+must use the expiring kind. Check the token's expiration when you generate it,
+and renew an expiring token before it lapses or scheduled runs start failing. A
+long-lived user token also lasts about 60 days and must then be replaced. Reading ad accounts that belong to
 other people needs advanced access to `ads_read`. See
 [Authorization](https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/authorization).
 
@@ -45,7 +48,10 @@ accounts the token can list but no longer read.
 `insights_date_preset` takes any of Meta's
 [`date_preset` values](https://developers.facebook.com/documentation/ads-commerce/marketing-api/reference/ad-account/insights),
 such as `last_7d`, `last_28d`, `last_90d`, `this_month`, or `maximum`. Meta
-caps `maximum` at 37 months.
+caps `maximum` at 37 months. `hourly_insights_date_preset` offers the same
+presets up to `this_year` and leaves out `last_year`, `maximum`, and
+`data_maximum`, because Meta returns no hourly data for a range that starts more
+than 13 months ago.
 
 ## Resources
 
@@ -207,15 +213,15 @@ so they keep the `ad_id` and `date_start` key.
 but are missing from Meta's combination table, so Meta may reject them.
 
 `campaign_insights_hourly` reads campaign insights by
-`hourly_stats_aggregated_by_advertiser_time_zone`, which is part of its key. It
-reads delivery, cost, click, and action metrics. Meta returns `0` for reach and
+`hourly_stats_aggregated_by_advertiser_time_zone`, which is part of its key,
+over `hourly_insights_date_preset`. It reads delivery, cost, click, and action metrics. Meta returns `0` for reach and
 frequency with hourly breakdowns and does not allow video metrics, so the
 resource reads neither.
 
 ## Modes
 
 All resources support full reads. Use **full upsert** for insights. Each run
-rereads the days in `insights_date_preset` and replaces those rows by key.
+rereads the days in its preset and replaces those rows by key.
 **Full replace** would delete every day outside the preset, so avoid it for
 insights. Meta says insights
 [do not change after 28 days](https://developers.facebook.com/documentation/ads-commerce/marketing-api/insights/best-practices),
@@ -277,14 +283,15 @@ date, and the manifest cannot compute the current date.
   and the read fails. Ad-level and breakdown insights over a long preset on a
   large account are the likeliest to time out. Meta's remedy is an asynchronous
   report or a request split into shorter date ranges, and the connector supports
-  neither. A preset shorter than 28 days avoids the timeout but leaves older
-  days stale, as described in Modes. A backfill with `maximum` is likeliest to
+  neither. A shorter preset can reduce the timeout risk, but Meta sets no
+  size below which a query is sure to finish, and a preset shorter than 28 days
+  leaves older days stale, as described in Modes. A backfill with `maximum` is likeliest to
   finish for account and campaign insights and likeliest to time out for
   ad-level and breakdown insights on large accounts.
 - **Insights history** follows Meta's retention. `maximum` returns at most 37
   months. Breakdown queries that start more than 13 months ago leave out reach,
   frequency, and `cpp`. Hourly queries that start more than 13 months ago return
-  no data.
+  no data, so the hourly preset offers no range that reaches that far.
 - **Attribution** follows each ad set's attribution setting, which Meta reports
   in `attribution_setting`. Meta has ignored `use_unified_attribution_setting`
   and `action_report_time` since June 2025. The connector sends neither and
