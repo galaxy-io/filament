@@ -1051,6 +1051,11 @@ func (m *Module) durableKeyset(ctx context.Context, tenant filament.TenantID, ru
 			if err != nil {
 				return checkpoint.KeysetCheckpoint{}, err
 			}
+			if checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+				// A reset marker carries no promoted progress to
+				// freeze at.
+				return checkpoint.KeysetCheckpoint{}, nil
+			}
 			durable, _ := checkpoint.ParseKeyset(stored.Checkpoint)
 			// Batch sequences restart each run: freeze at the
 			// promoted key with sequence zero, whatever sequence
@@ -1209,7 +1214,10 @@ func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.
 // decides first: a promotion from a run that started before the
 // run that promoted the stored checkpoint is stale, and a
 // promotion from a later run saves even when its progress is
-// lower, because a resync resets progress on purpose. Run stamps
+// lower, because a resync resets progress on purpose. A resync
+// reset saves a marker under the resync run, so run order also
+// rejects a pre-reset promotion redelivering before the resync
+// run plans or promotes. Run stamps
 // can tie (millisecond storage) or invert (a scheduled run is
 // created before it fires), so run order falls through every
 // stamp both runs carry. On a full stamp tie the runs cannot be
@@ -1226,6 +1234,20 @@ func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.
 func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState) (filament.Checkpoint, bool, error) {
 	stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
 	if errors.Is(err, filament.ErrNotFound) {
+		// An absent route checkpoint is a first promotion, unless a
+		// resync reset the route first. A version-scoped reset saves
+		// a marker under the resync run, so it lands in the stored
+		// path below and run order rejects this promotion. A stream
+		// reset returns the member to pending instead, which hides
+		// its checkpoint: when a resync run started at or after this
+		// run, the promotion is pre-reset progress and must not save.
+		if key.ReplicationStreamID != "" {
+			if reset, err := m.streamResetPending(ctx, tenant, key, run, state); err != nil {
+				return nil, false, err
+			} else if reset {
+				return nil, false, nil
+			}
+		}
 		return cp, true, nil
 	}
 	if err != nil {
@@ -1264,6 +1286,43 @@ func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, 
 		return cp, true, nil
 	}
 	return nil, false, nil
+}
+
+// streamResetPending reports whether a resync run that started at
+// or after the promoting run discarded this stream resource's
+// progress. A stream reset returns the member to pending, which
+// looks the same as a member that has never bootstrapped, so
+// membership alone cannot separate a reset from a first bootstrap:
+// the resync run itself is the record. The promoting run is never
+// its own reset. A resync run older than the promoting run already
+// had its reset read past, so it does not block the promotion.
+func (m *Module) streamResetPending(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, state filament.RunState) (bool, error) {
+	filter := filament.RunFilter{Tenant: tenant, PipelineID: key.PipelineID, Limit: 100}
+	if !state.StartedAt.IsZero() {
+		filter.Since = state.StartedAt
+	}
+	for {
+		runs, total, err := m.ds.ListRuns(ctx, filter)
+		if err != nil {
+			return false, err
+		}
+		for _, candidate := range runs {
+			if candidate.Run == run || !slices.Contains(candidate.Request.Resync, key.Resource) {
+				continue
+			}
+			candidateKey, ok := candidate.Request.ResourceCheckpointKey(key.Resource)
+			if !ok || candidateKey != key {
+				continue
+			}
+			if compareRunOrder(candidate, state) >= 0 {
+				return true, nil
+			}
+		}
+		filter.Offset += len(runs)
+		if len(runs) == 0 || filter.Offset >= total {
+			return false, nil
+		}
+	}
 }
 
 // compareRunOrder orders two runs by execution: started, then
@@ -1391,6 +1450,11 @@ func (m *Module) loadCheckpoint(ctx context.Context, tenant filament.TenantID, r
 				}
 				if err != nil {
 					return nil, err
+				}
+				if checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+					// A resync discarded this route's progress:
+					// folds start from no base, like a first run.
+					return nil, nil
 				}
 				// Batch sequences restart each run: the fold base
 				// expects sequence zero at the promoted key, even

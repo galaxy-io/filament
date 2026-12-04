@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
 	oauthsecrets "github.com/galaxy-io/filament/oauth/secrets"
@@ -404,6 +405,29 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	acknowledgeDurableChanges(ctx, deps, spec, src, em.streamCheckpoints())
 	cleanupRetiredReplicationStreams(ctx, deps, spec, src)
 	return nil
+}
+
+// resetResyncCheckpoint discards one resynced resource's durable
+// progress before this run plans its reads. A version-scoped route
+// saves a reset marker under this run: the marker orders the reset
+// after every pre-reset promotion, so a stale terminal fact landing
+// before planning cannot save the discarded progress back, and
+// planning treats the marker as no progress at all. A replication
+// stream route keeps the store's stream reset instead, which
+// returns the member to pending for a fresh bootstrap; the tracker
+// rejects stale promotions while a newer resync run is on record.
+func resetResyncCheckpoint(ctx context.Context, ds filament.DataStore, spec filament.RunSpec, key filament.ResourceCheckpointKey) error {
+	if key.ReplicationStreamID != "" {
+		if _, ok := ds.(filament.ReplicationStreamStore); ok {
+			if err := ds.DeleteResourceCheckpoint(ctx, spec.Tenant, key); err != nil && !errors.Is(err, filament.ErrNotFound) {
+				return err
+			}
+			return nil
+		}
+	}
+	return ds.SaveResourceCheckpoint(ctx, spec.Tenant, filament.ResourceCheckpointState{
+		Key: key, Run: spec.Run, Checkpoint: checkpoint.NewResetCheckpoint(key.Resource),
+	})
 }
 
 func scopedRunLogger(log filament.Logger, spec filament.RunSpec) filament.Logger {
