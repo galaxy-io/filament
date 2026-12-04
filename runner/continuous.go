@@ -158,9 +158,6 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	cleanupInstalled = true
 	emitContinuousStarted(cfg)
 	opened = true // Close must also clean up a partially successful Open.
-	if err := prepareContinuousTransform(readCtx, &cfg); err != nil {
-		return stop.interrupted(runCtx, err)
-	}
 	plan, err := prepareContinuousConnectors(readCtx, &cfg)
 	if err != nil {
 		return stop.interrupted(runCtx, err)
@@ -480,7 +477,12 @@ func continuousReason(err error) string {
 	return err.Error()
 }
 
+// prepareContinuousConnectors prepares the transform, then configures the
+// source and sink and plans the ingestion.
 func prepareContinuousConnectors(ctx context.Context, cfg *ContinuousConfig) (filament.IngestionPlan, error) {
+	if err := prepareContinuousTransform(ctx, cfg); err != nil {
+		return filament.IngestionPlan{}, err
+	}
 	if err := cfg.Source.Configure(ctx, filament.NewConfig(cfg.Spec.Source.Config)); err != nil {
 		return filament.IngestionPlan{}, err
 	}
