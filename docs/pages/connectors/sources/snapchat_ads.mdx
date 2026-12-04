@@ -145,12 +145,16 @@ or **full replace** to also remove rows Snap no longer returns.
 Incremental reads are not supported. Entity lists have no updated-since filter.
 Daily stats, hourly stats, and stats reports read the configured window on every
 run, because Snap requires an end time for daily and hourly data and the
-connector has no way to name the current day. Move the window forward and use
-full upsert to build history. Rerun at least the last 28 days to pick up late
-conversions under the default swipe attribution window, and at least the last 3
-days to pick up finalized delivery metrics. A 7-day hourly window cannot cover
-28 days, so hourly rows stop picking up late conversions once the window moves
-past them. The report resources have no key, so use full replace for them.
+connector has no way to name the current day. For daily and hourly stats, move
+the window forward and use full upsert to build history. Rerun at least the last
+3 days to pick up finalized delivery metrics. Stats request conversion-time
+reporting, so a conversion counts on the day it happens rather than on the day
+of the swipe or view it is attributed to. The attribution window does not by
+itself call for a longer rerun.
+
+The report resources have no key, so use full replace for them. Each run then
+overwrites the previous report window, and keeping report history needs storage
+outside this pipeline.
 
 ## Behavior
 
