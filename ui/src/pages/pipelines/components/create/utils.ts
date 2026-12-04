@@ -25,9 +25,11 @@ export const createInitialCreatePipelineModalState = (): CreatePipelineModalStat
   resourceSelection: {},
   resourceReadModes: {},
   resourceCursors: {},
+  resourceCursorStarts: {},
   resourceColumns: {},
   resourcePartitions: {},
   resourceWriteModes: {},
+  resourceSinkConfigs: {},
   sinkWriteModes: {},
   nodeConfigs: {},
   name: "",
@@ -39,6 +41,7 @@ export const createInitialCreatePipelineModalState = (): CreatePipelineModalStat
   },
   notifiers: [],
   workerConfiguration: PIPELINE_WORKER_CONFIGURATION_DEFAULT_TEXT,
+  failOnError: false,
   isSubmitting: false,
 });
 
