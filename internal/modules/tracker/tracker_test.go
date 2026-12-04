@@ -1487,96 +1487,27 @@ func TestTrackerStaleTerminalDoesNotMoveRouteBackward(t *testing.T) {
 	}
 }
 
-// tiedRunTimesStore reports every run with the same lifecycle stamps,
-// the way millisecond storage does for two runs created inside one
-// tick. Promotion ordering must not depend on those stamps alone.
-type tiedRunTimesStore struct {
-	*sqlite.Store
-}
-
-func (s tiedRunTimesStore) LoadRun(ctx context.Context, tenant filament.TenantID, run filament.RunID) (filament.RunState, error) {
-	state, err := s.Store.LoadRun(ctx, tenant, run)
-	if err != nil {
-		return state, err
-	}
-	tied := time.Unix(1700000000, 0)
-	state.CreatedAt = tied
-	state.RequestedAt = tied
-	state.StartedAt = tied
-	state.UpdatedAt = tied
-	return state, nil
-}
-
-// TestTrackerStaleTerminalWithTiedRunTimes is the tied-stamp case of
-// the stale-terminal guard: with every run stamp equal, the newer
-// run still promotes and the older run's redelivered terminal still
+// TestTrackerStaleTerminalWithTiedRunTimes covers runs created
+// inside one storage tick: creation, request and start stamps tie,
+// and only the end stamps order the runs. The later-ending run
+// still promotes, and the earlier run's redelivered terminal still
 // cannot move the route backward.
 func TestTrackerStaleTerminalWithTiedRunTimes(t *testing.T) {
-	ds := tiedRunTimesStore{Store: sqlite.NewMemory()}
-	m := New()
-	ctx := context.Background()
-	if err := m.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
-		t.Fatalf("mount: %v", err)
-	}
-	request := filament.RunRequest{
-		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
-		Resources:      []string{"users"},
-		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
-	}
-	key, ok := request.ResourceCheckpointKey("users")
-	if !ok {
-		t.Fatal("resource checkpoint key unavailable")
-	}
-	plan := checkpoint.KeysetCheckpoint{
-		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
-		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
-	}.ToCheckpoint("users")
-	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r0", Checkpoint: plan}); err != nil {
-		t.Fatal(err)
-	}
-	runOnce := func(run filament.RunID, factSeq uint64, k string) {
-		t.Helper()
-		if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
-			t.Fatal(err)
-		}
-		resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
-		deliver(t, m, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
-			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{k}, 0),
-			CheckpointPolicy: filament.CheckpointAfterCommit,
-		})
-		runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
-		deliver(t, m, factSeq+1, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
-	}
-	runOnce("r1", 1, "100")
-	runOnce("r2", 3, "200")
-
-	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	base := time.Unix(1700000000, 0)
+	ended1 := base.Add(time.Minute)
+	ended2 := base.Add(2 * time.Minute)
+	ds := &runStampsStore{Store: sqlite.NewMemory(), stamps: map[filament.RunID]filament.RunState{
+		"r1": {StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended1},
+		"r2": {StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended2},
+	}}
+	before, stored := runStaleTerminalScenario(t, ds, []string{"bigint"}, map[filament.RunID]string{"r1": "100", "r2": "200"}, []filament.RunID{"r1", "r2"})
+	ks, ok := checkpoint.ParseKeyset(before)
 	if !ok || len(ks.Shards[0].Key) != 1 || ks.Shards[0].Key[0] != "200" {
-		t.Fatalf("pipeline checkpoint after newer run = %#v, want key [200]", stored.Checkpoint.Raw())
+		t.Fatalf("pipeline checkpoint after newer run = %#v, want key [200]", before.Raw())
 	}
-
-	// Run r1's terminal fact redelivers late, after r2 promoted.
-	restarted := New()
-	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
-		t.Fatalf("remount: %v", err)
-	}
-	runEnv := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
-	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
-
-	stored, err = ds.LoadResourceCheckpoint(ctx, "t1", key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ks, ok = checkpoint.ParseKeyset(stored.Checkpoint)
-	if !ok {
-		t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
-	}
-	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "200" {
-		t.Fatalf("pipeline checkpoint after stale terminal with tied run times = %v, want [200] (a stale run must not move the route backward)", got)
+	ks, ok = checkpoint.ParseKeyset(stored)
+	if !ok || len(ks.Shards[0].Key) != 1 || ks.Shards[0].Key[0] != "200" {
+		t.Fatalf("pipeline checkpoint after stale terminal with tied run times = %#v, want key [200] (a stale run must not move the route backward)", stored.Raw())
 	}
 }
 
@@ -1712,6 +1643,167 @@ func TestTrackerFullTieKeepsStoredStringCursor(t *testing.T) {
 	ks, ok = checkpoint.ParseKeyset(stored)
 	if !ok || len(ks.Shards[0].Key) != 1 || ks.Shards[0].Key[0] != "cursor-b" {
 		t.Fatalf("pipeline checkpoint with every stamp tied = %#v, want key [cursor-b] (unorderable progress on a full tie keeps the stored checkpoint)", stored.Raw())
+	}
+}
+
+// TestTrackerFullTieKeepsStoredGreaterProgress covers the numeric
+// case of the full tie: greater progress alone cannot prove the
+// incoming run is newer, because the same shape is a pre-resync
+// terminal redelivering after a reset. The stored checkpoint stays
+// and the next run re-reads the overlap.
+func TestTrackerFullTieKeepsStoredGreaterProgress(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	ended := base.Add(time.Minute)
+	tied := filament.RunState{StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended}
+	ds := &runStampsStore{Store: sqlite.NewMemory(), stamps: map[filament.RunID]filament.RunState{"r1": tied, "r2": tied}}
+	before, stored := runStaleTerminalScenario(t, ds, []string{"bigint"}, map[filament.RunID]string{"r1": "150", "r2": "200"}, []filament.RunID{"r1", "r2"})
+	ks, ok := checkpoint.ParseKeyset(before)
+	if !ok || len(ks.Shards[0].Key) != 1 || ks.Shards[0].Key[0] != "150" {
+		t.Fatalf("pipeline checkpoint after the greater-progress run on a full tie = %#v, want key [150] (greater progress on a full tie keeps the stored checkpoint)", before.Raw())
+	}
+	ks, ok = checkpoint.ParseKeyset(stored)
+	if !ok || len(ks.Shards[0].Key) != 1 || ks.Shards[0].Key[0] != "150" {
+		t.Fatalf("pipeline checkpoint with every stamp tied = %#v, want key [150] (greater progress on a full tie keeps the stored checkpoint)", stored.Raw())
+	}
+}
+
+// TestTrackerResyncResetFullTieRejectsPreResetTerminal covers the
+// resync shape of the full tie: run r1 promotes 200, a resync run
+// resets the route checkpoint and promotes 150, then r1's terminal
+// redelivers with every stamp tied. Saving r1's greater progress
+// would resurrect pre-reset progress and skip rows the reset run
+// had not reached, so the stored checkpoint stays at 150.
+func TestTrackerResyncResetFullTieRejectsPreResetTerminal(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	ended := base.Add(time.Minute)
+	tied := filament.RunState{StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended}
+	ds := &runStampsStore{Store: sqlite.NewMemory(), stamps: map[filament.RunID]filament.RunState{"r1": tied, "r2": tied}}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r0", Checkpoint: plan}); err != nil {
+		t.Fatal(err)
+	}
+	runOnce := func(run filament.RunID, factSeq uint64, k string) {
+		t.Helper()
+		if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+			t.Fatal(err)
+		}
+		resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+		deliver(t, m, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{k}, 0),
+			CheckpointPolicy: filament.CheckpointAfterCommit,
+		})
+		runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+		deliver(t, m, factSeq+1, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+	}
+	storedKey := func() string {
+		t.Helper()
+		stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+		if !ok || len(ks.Shards[0].Key) != 1 {
+			t.Fatalf("pipeline checkpoint is not a single-key keyset: %#v", stored.Checkpoint.Raw())
+		}
+		return ks.Shards[0].Key[0]
+	}
+
+	runOnce("r1", 1, "200")
+	if got := storedKey(); got != "200" {
+		t.Fatalf("pipeline checkpoint after r1 = %v, want [200]", got)
+	}
+
+	// The resync run forgets the route progress before reading, the
+	// way the runner resets a resynced resource. The extractor then
+	// seeds the run checkpoint with the shard plan, which is the
+	// fold base the resync run's deltas apply onto.
+	if err := ds.DeleteResourceCheckpoint(ctx, "t1", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r2", Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SaveCheckpoint(ctx, "t1", "r2", plan); err != nil {
+		t.Fatal(err)
+	}
+	runOnce("r2", 3, "150")
+	if got := storedKey(); got != "150" {
+		t.Fatalf("pipeline checkpoint after resync run = %v, want [150]", got)
+	}
+
+	// Run r1's terminal fact redelivers late, after the resync run
+	// promoted, with every comparable stamp tied.
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	runEnv := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+
+	if got := storedKey(); got != "150" {
+		t.Fatalf("pipeline checkpoint after pre-reset terminal redelivery = %v, want [150] (a pre-reset terminal must not resurrect progress past the reset)", got)
+	}
+}
+
+// TestPromotionTargetFullTieStreamProgress covers the stream side
+// of the full tie: a higher sequence from an unordered run does
+// not save, while the identical position does.
+func TestPromotionTargetFullTieStreamProgress(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	ended := base.Add(time.Minute)
+	tied := filament.RunState{StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended}
+	ds := &runStampsStore{Store: sqlite.NewMemory(), stamps: map[filament.RunID]filament.RunState{"r1": tied, "r2": tied}}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionCDCMerge},
+	}
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r2", Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	stored := checkpoint.NewStreamDelta("users", "0/100", 5)
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r2", Checkpoint: stored}); err != nil {
+		t.Fatal(err)
+	}
+	state := tied
+	state.Run = "r1"
+	state.Tenant = "t1"
+	state.Request = request
+
+	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/200", 7), state); err != nil || save {
+		t.Fatalf("promotionTarget with greater stream progress on a full tie = save %v, err %v, want no save", save, err)
+	}
+	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/300", 5), state); err != nil || save {
+		t.Fatalf("promotionTarget with tied stream sequence at another position = save %v, err %v, want no save", save, err)
+	}
+	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/100", 5), state); err != nil || !save {
+		t.Fatalf("promotionTarget with equal stream progress on a full tie = save %v, err %v, want save", save, err)
 	}
 }
 
