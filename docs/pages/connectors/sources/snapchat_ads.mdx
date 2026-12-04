@@ -178,6 +178,12 @@ outside this pipeline.
 - **Errors.** A response that carries an `error_code` fails the read. Snap
   rejects stats responses that are too large with error `E9001`. A shorter
   window makes each response smaller.
+- **Item status.** Snap wraps each listed entity with its own
+  `sub_request_status`, which lands in the `sub_request_status` column. The
+  connector does not check it, because Snap's examples spell success as both
+  `SUCCESS` and `success`. A failed item that still carries its entity is
+  written as a row, so filter on that column if you need only successful items.
+  A failed item without its entity fails the read.
 
 This version covers the Ads API entity hierarchy, delivery stats, and account
 administration. Breakdowns by geography or demographics, conversion breakouts
