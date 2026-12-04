@@ -909,3 +909,45 @@ func TestContinuousBoundaryAmortizesFreshSessions(t *testing.T) {
 		t.Fatal("expected configured boundary error")
 	}
 }
+
+// A stream applies its route's transform, and its destination takes the
+// transformed layout whether the planned schema is complete or the first batch
+// supplies the columns the transform reads.
+func TestContinuousAppliesTransform(t *testing.T) {
+	planned := rowmodel.Schema{Resource: "events", Fields: []rowmodel.Field{{Name: "value", Logical: rowmodel.LogicalString}}}
+	for _, tc := range []struct {
+		name   string
+		schema rowmodel.Schema
+		calls  int
+	}{
+		// The transform cannot compile before the first batch, so only the
+		// pipeline prepares the destination.
+		{"inferred", rowmodel.Schema{}, 1},
+		{"planned", planned, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _, _, sink := continuousFixture(t)
+			cfg.Spec.Transform = `{"version":1,"resources":{"events":{"steps":[{"rename":{"value":"label"}}]}}}`
+			cfg.Schemas["events"] = tc.schema
+			typed := &inferredSchemaSink{continuousTestSink: sink}
+			cfg.Sink = typed
+			if err := RunContinuous(t.Context(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if len(typed.ensured.Fields) == 0 || typed.ensured.Fields[0].Name != "label" || typed.calls != tc.calls || sink.commits != 2 {
+				t.Fatalf("ensured %v in %d calls, commits=%d", typed.ensured.Fields, typed.calls, sink.commits)
+			}
+		})
+	}
+}
+
+// A transform that calls alchemy fails the attempt before any destination
+// write on a worker without alchemy.
+func TestContinuousTransformWithoutAlchemyFails(t *testing.T) {
+	cfg, store, src, sink := continuousFixture(t)
+	cfg.Spec.Transform = `{"version":1,"resources":{"events":{"steps":[{"alchemy":{"function":"fn","version":1}}]}}}`
+	err := RunContinuous(t.Context(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "alchemy is not configured") || sink.rows != 0 || src.ack != 0 || store.cert != nil {
+		t.Fatalf("err=%v rows=%d ack=%d", err, sink.rows, src.ack)
+	}
+}

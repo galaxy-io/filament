@@ -97,7 +97,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	}
 	pumpCtx, cancel := context.WithCancel(ctx)
 	session := &walSession{
-		conn: conn, domain: domain, lifecycle: lifecycle, start: start, acknowledged: slot.start, bootstrap: bootstrap, cancel: cancel, events: make(chan walEvent, 64), acks: make(chan walAck), done: make(chan struct{}), checkAuthority: opts.CheckAuthority,
+		conn: conn, domain: domain, lifecycle: lifecycle, start: start, acknowledged: slot.start, bootstrap: bootstrap, pumpCtx: pumpCtx, cancel: cancel, events: make(chan walEvent, 64), acks: make(chan walAck), done: make(chan struct{}), checkAuthority: opts.CheckAuthority,
 		decoder: s.walDecoder(opts, tracked, bootstrap), activated: pendingMembers(opts), membershipRevision: opts.MembershipRevision,
 	}
 	go session.pump(pumpCtx)
@@ -139,6 +139,9 @@ type walAck struct {
 	done   chan error
 }
 type walSession struct {
+	// pumpCtx ends the pump. Its cancellation is how a caller shutting the
+	// stream down sees the pump stop.
+	pumpCtx        context.Context
 	conn           *pgconn.PgConn
 	domain         filament.DomainKey
 	lifecycle      stream.SourceLifecycle
@@ -297,6 +300,11 @@ func (s *walSession) Acknowledge(ctx context.Context, c filament.Coverage) error
 func (s *walSession) pumpFailure() error {
 	if s.pumpErr != nil {
 		return s.pumpErr
+	}
+	// A pump stopped by cancellation reports it, so a reader shutting down
+	// sees the cancellation it asked for whichever stop it noticed first.
+	if err := s.pumpCtx.Err(); err != nil {
+		return err
 	}
 	return errors.New("postgres continuous: replication session closed")
 }
