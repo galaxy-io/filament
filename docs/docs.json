@@ -157,6 +157,8 @@
             "pages": [
               "pages/connectors/sources/postgres",
               "pages/connectors/sources/mysql",
+              "pages/connectors/sources/sqlserver",
+              "pages/connectors/sources/azuresql",
               "pages/connectors/sources/kafka",
               "pages/connectors/sources/nats",
               "pages/connectors/sources/webhook",
@@ -198,6 +200,7 @@
             "pages": [
               "pages/connectors/sinks/postgres",
               "pages/connectors/sinks/mysql",
+              "pages/connectors/sinks/sqlserver",
               "pages/connectors/sinks/kafka",
               "pages/connectors/sinks/nats",
               "pages/connectors/sinks/clickhouse",
@@ -231,6 +234,7 @@
         "pages": [
           "pages/guides/deployment/overview",
           "pages/guides/deployment/configuration",
+          "pages/guides/deployment/metrics",
           "pages/guides/deployment/kubernetes",
           "pages/guides/deployment/railway",
           "pages/guides/deployment/render",

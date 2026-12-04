@@ -132,16 +132,24 @@ func TestRunRejectsChecksumMismatchWithoutReplacingExecutable(t *testing.T) {
 
 func TestRunRejectsHomebrewManagedExecutable(t *testing.T) {
 	t.Parallel()
-	executable := filepath.Join(t.TempDir(), "Cellar", "filament", "1.0.0", "bin", "filament")
-	if err := os.MkdirAll(filepath.Dir(executable), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(executable, []byte("filament"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Run(context.Background(), Options{Executable: executable})
-	if !errors.Is(err, ErrHomebrewManaged) {
-		t.Fatalf("Run() error = %v, want ErrHomebrewManaged", err)
+	for name, path := range map[string][]string{
+		"cask":    {"Caskroom", "filament", "1.0.0", "filament"},
+		"formula": {"Cellar", "filament", "1.0.0", "bin", "filament"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			executable := filepath.Join(append([]string{t.TempDir()}, path...)...)
+			if err := os.MkdirAll(filepath.Dir(executable), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(executable, []byte("filament"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Run(context.Background(), Options{Executable: executable})
+			if !errors.Is(err, ErrHomebrewManaged) {
+				t.Fatalf("Run() error = %v, want ErrHomebrewManaged", err)
+			}
+		})
 	}
 }
 

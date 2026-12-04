@@ -45,9 +45,14 @@ func executionToken(executionID string) string {
 }
 
 // jobFinished reports whether the Job controller has stamped a terminal
-// condition. Pod counters can read zero mid-reconcile, so this is the boundary
-// the reaper's Alive probe trusts.
+// condition and counts no pod still running. Pod counters can read zero
+// mid-reconcile, so the condition is the boundary the workload probe trusts.
+// A counted pod overrides it, because older clusters stamp the condition
+// while a pod is still terminating.
 func jobFinished(j *batchv1.Job) bool {
+	if j.Status.Active > 0 || (j.Status.Terminating != nil && *j.Status.Terminating > 0) {
+		return false
+	}
 	for _, condition := range j.Status.Conditions {
 		if condition.Status != corev1.ConditionTrue {
 			continue
@@ -57,6 +62,12 @@ func jobFinished(j *batchv1.Job) bool {
 		}
 	}
 	return false
+}
+
+// podStopped reports whether every container of the pod has exited. A pod
+// that is terminating keeps its running phase until they have.
+func podStopped(p *corev1.Pod) bool {
+	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
 }
 
 // k8sLabelValue returns value when it is a valid label value, else a stable

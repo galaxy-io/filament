@@ -46,3 +46,70 @@ resources:
       start_param: from
       inject_into: query
       checkpoint_key: estimates_export_token
+  - name: proposal_types
+    path: /sales/v2/tenant/{{ config.tenant_id }}/proposal-types
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      type: string?
+      isDefault: bool?
+      isSystemDefault: bool?
+      options: json?
+      active: bool?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination: none
+  - name: estimate_templates
+    path: /sales/v2/tenant/{{ config.tenant_id }}/estimate-templates
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      internalName: string?
+      mode: string?
+      summary: string?
+      businessUnitId: int64?
+      items: json?
+      totalCost: {type: decimal, nullable: true, precision: 38, scale: 9, rounding: half_even}
+      totalPrice: {type: decimal, nullable: true, precision: 38, scale: 9, rounding: half_even}
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: proposal_templates
+    path: /sales/v2/tenant/{{ config.tenant_id }}/proposal-templates
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      description: string?
+      status: string?
+      proposalTypeId: int64?
+      proposalTypeName: string?
+      businessUnitIds: json?
+      estimateAssignments: json?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore

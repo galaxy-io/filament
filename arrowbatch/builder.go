@@ -3,6 +3,7 @@ package arrowbatch
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -19,6 +20,12 @@ type Options struct {
 	MaxBytes int64 // approximate value bytes per chunk; 0 = unbounded
 }
 
+// reserveBytes is the fixed-width storage a Builder reserves ahead of each
+// chunk. Arrow grows the columns from there. A chunk keeps part of what was
+// reserved for it, so reserving for MaxRows left a chunk of a few rows holding
+// megabytes per column.
+const reserveBytes = 1 << 20
+
 // Builder is the filament.RowWriter for one (resource, part): typed column
 // builders in schema order that become an Arrow record batch when a chunk fills.
 // It belongs to the one goroutine that appends to it; the only thing another
@@ -32,9 +39,11 @@ type Builder struct {
 	recv   Receiver
 
 	cols     []array.Builder
-	cur      int   // columns appended to the open row
-	rows     int   // rows in the open chunk
-	bytes    int64 // value bytes in the open chunk
+	widths   []int64 // fixed-width bytes one value of each column takes
+	reserved int     // rows reserved ahead of each chunk
+	cur      int     // columns appended to the open row
+	rows     int     // rows in the open chunk
+	bytes    int64   // value bytes in the open chunk
 	ops      []rowmodel.Operation
 	last     rowmodel.Meta
 	total    int // rows ever completed, for the coarse completion marker
@@ -52,12 +61,28 @@ func NewBuilder(schema *arrow.Schema, alloc memory.Allocator, opts Options, recv
 		alloc = memory.DefaultAllocator
 	}
 	cols := make([]array.Builder, schema.NumFields())
+	widths := make([]int64, len(cols))
+	var row int64
 	for i, f := range schema.Fields() {
 		cols[i] = array.NewBuilder(alloc, f.Type)
+		widths[i] = valueWidth(f.Type)
+		row += widths[i]
 	}
-	b := &Builder{schema: schema, alloc: alloc, opts: opts, recv: recv, cols: cols}
+	b := &Builder{schema: schema, alloc: alloc, opts: opts, recv: recv, cols: cols, widths: widths, reserved: opts.MaxRows}
+	if row > 0 {
+		b.reserved = min(opts.MaxRows, max(1, int(reserveBytes/row)))
+	}
 	b.reserve()
 	return b
+}
+
+// valueWidth is the fixed-width storage one value of typ takes, null or not:
+// its slot, or its offset when the value's bytes live apart.
+func valueWidth(typ arrow.DataType) int64 {
+	if fixed, ok := typ.(arrow.FixedWidthDataType); ok {
+		return int64(max(1, fixed.Bytes()))
+	}
+	return 4
 }
 
 // Schema returns the Arrow schema rows are built in.
@@ -65,7 +90,7 @@ func (b *Builder) Schema() *arrow.Schema { return b.schema }
 
 func (b *Builder) reserve() {
 	for _, c := range b.cols {
-		c.Reserve(b.opts.MaxRows)
+		c.Reserve(b.reserved)
 	}
 }
 
@@ -91,10 +116,12 @@ func (b *Builder) mismatch(want string) {
 	b.err = fmt.Errorf("batch: %s append on column %q (%s)", want, f.Name, f.Type)
 }
 
-// Null appends a null to the current column.
+// Null appends a null to the current column. A null still takes its column's
+// fixed width, so it counts toward MaxBytes.
 func (b *Builder) Null() {
 	if c := b.open(); c != nil {
 		c.AppendNull()
+		b.bytes += b.widths[b.cur]
 		b.cur++
 	}
 }
@@ -296,7 +323,9 @@ func (b *Builder) Timestamp(micros int64) {
 
 // EndRow closes the row with its meta and flushes the chunk once it reaches
 // MaxRows or MaxBytes, or a flush was requested. It returns the builder's sticky
-// error, including a row short of columns.
+// error, including a row short of columns. meta.Key is borrowed until the next
+// EndRow: the builder copies the key of a chunk's last row into the chunk, so a
+// source may reuse one key slice for every row.
 func (b *Builder) EndRow(meta rowmodel.Meta) error {
 	if b.closed.Load() {
 		return ErrClosed
@@ -406,6 +435,7 @@ func (b *Builder) flush() error {
 	}
 	out := NewBatch(rec, takeOperations(b.ops))
 	out.Last = b.last
+	out.Last.Key = slices.Clone(b.last.Key)
 	b.ops = nil
 	b.rows = 0
 	b.bytes = 0
