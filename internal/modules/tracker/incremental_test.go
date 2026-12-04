@@ -59,14 +59,14 @@ func TestIncrementalCheckpointBecomesDurableOnlyAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.cp[ckKey{run: "run-a", resource: "users"}] = cp
-	if err := m.flushRunFor(ctx, "tenant", "run-a", false, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run-a", false, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	key, _ := request.ResourceCheckpointKey("users")
 	if _, err := store.LoadResourceCheckpoint(ctx, "tenant", key); err == nil {
 		t.Fatal("partial run persisted a tentative checkpoint")
 	}
-	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
@@ -168,14 +168,14 @@ func TestCDCCheckpointBecomesDurableOnlyAfterCommit(t *testing.T) {
 	m.ds = store
 	cp := checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
 	m.cp[ckKey{run: "run-a", resource: "users"}] = cp
-	if err := m.flushRunFor(ctx, "tenant", "run-a", false, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run-a", false, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	key, _ := request.ResourceCheckpointKey("users")
 	if _, err := store.LoadResourceCheckpoint(ctx, "tenant", key); err == nil {
 		t.Fatal("partial CDC run persisted a tentative checkpoint")
 	}
-	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
@@ -219,7 +219,7 @@ func TestCompletedBackfillPromotesInitialWatermarkAfterRunCommit(t *testing.T) {
 	if !ok || beforePlan.Mode != checkpoint.ModeIncrementalBackfill {
 		t.Fatalf("resource completion promoted checkpoint before commit: %#v", beforeCommit.Checkpoint.Raw())
 	}
-	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run-a", true, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
@@ -252,7 +252,7 @@ func TestOpaqueTerminalTokenRequiresSuccessfulCommit(t *testing.T) {
 			if err := m.apply(ctx, events.NewFact(events.BatchWritten, events.Envelope{Tenant: "tenant", Run: "run", Resource: "jobs"}, events.BatchWrittenEvent{Checkpoint: checkpoint.NewShardDelta("jobs", 0, []string{"new"}, 0), CheckpointPolicy: filament.CheckpointAfterCommit})); err != nil {
 				t.Fatal(err)
 			}
-			if err := m.flushRunFor(ctx, "tenant", "run", false, checkpointReason("flush"), false, nil); err != nil {
+			if err := m.flushRunFor(ctx, "tenant", "run", false, checkpointReason("flush"), false, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := store.LoadResourceCheckpoint(ctx, "tenant", key)
@@ -263,7 +263,7 @@ func TestOpaqueTerminalTokenRequiresSuccessfulCommit(t *testing.T) {
 			if cp.Shards[0].Key[0] != "old" {
 				t.Fatal("checkpoint advanced before commit")
 			}
-			if err := m.flushRunFor(ctx, "tenant", "run", commit, checkpointReason("flush"), false, nil); err != nil {
+			if err := m.flushRunFor(ctx, "tenant", "run", commit, checkpointReason("flush"), false, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			stored, err = store.LoadResourceCheckpoint(ctx, "tenant", key)
@@ -308,7 +308,7 @@ func TestReplayableJobStatePersistsPerRunBeforeCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.cp[slot] = active
-	if err := m.flushRunFor(ctx, "tenant", "run", false, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run", false, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.LoadCheckpoint(ctx, "tenant", "run", "items")
@@ -337,7 +337,7 @@ func TestReplayableJobStatePersistsPerRunBeforeCommit(t *testing.T) {
 	if ks.Shards[0].Key[0] != "active-job" {
 		t.Fatal("restart lost job identity")
 	}
-	if err := m.flushRunFor(ctx, "tenant", "run", true, checkpointReason("flush"), false, nil); err != nil {
+	if err := m.flushRunFor(ctx, "tenant", "run", true, checkpointReason("flush"), false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	durable, err = store.LoadResourceCheckpoint(ctx, "tenant", key)
