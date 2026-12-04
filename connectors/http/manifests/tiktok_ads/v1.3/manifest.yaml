@@ -617,6 +617,9 @@ resources:
       advertiser_id: "{{ parent.advertiser_id }}"
       filtering: '{"primary_status":"STATUS_ALL"}'
     primary_key: [campaign_id]
+    capture:
+      advertiser_id: advertiser_id
+      campaign_id: campaign_id
     fields:
       campaign_id: string
       advertiser_id: string
@@ -1638,14 +1641,14 @@ resources:
           total_pages: data.page_info.total_page
   - name: ad_report_lifetime
     path: /report/integrated/get/
-    for_each: authorized_advertisers
+    for_each: campaigns
     query:
       advertiser_id: "{{ parent.advertiser_id }}"
       report_type: BASIC
       data_level: AUCTION_AD
       dimensions: '["ad_id"]'
       metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","call_to_action","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
-      filtering: '[{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       query_lifetime: 'true'
     primary_key: [ad_id]
     use_fields: [report_metrics]
@@ -1851,7 +1854,7 @@ resources:
           total_pages: data.page_info.total_page
   - name: ad_report_daily_window
     path: /report/integrated/get/
-    for_each: authorized_advertisers
+    for_each: campaigns
     required_config:
       - start_date
       - end_date
@@ -1861,7 +1864,7 @@ resources:
       data_level: AUCTION_AD
       dimensions: '["ad_id","stat_time_day"]'
       metrics: '["campaign_id","campaign_name","adgroup_id","adgroup_name","ad_name","ad_text","call_to_action","currency","spend","cpc","cpm","impressions","gross_impressions","clicks","ctr","reach","cost_per_1000_reached","frequency","conversion","cost_per_conversion","conversion_rate_v2","real_time_conversion","real_time_cost_per_conversion","real_time_conversion_rate_v2","result","cost_per_result","result_rate","real_time_result","real_time_cost_per_result","real_time_result_rate","secondary_goal_result","cost_per_secondary_goal_result","secondary_goal_result_rate","engagements","engagement_rate","video_play_actions","video_watched_2s","video_watched_6s","video_views_p25","video_views_p50","video_views_p75","video_views_p100","average_video_play","average_video_play_per_user","engaged_view","engaged_view_15s","follows","likes","comments","shares","profile_visits","profile_visits_rate","clicks_on_music_disc","app_install","cost_per_app_install","real_time_app_install","complete_payment","cost_per_complete_payment","value_per_complete_payment","total_complete_payment_rate","complete_payment_roas","initiate_checkout","web_event_add_to_cart","user_registration","form","total_landing_page_view"]'
-      filtering: '[{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
+      filtering: '[{"field_name":"campaign_ids","filter_type":"IN","filter_value":"[\"{{ parent.campaign_id }}\"]"},{"field_name":"ad_status","filter_type":"IN","filter_value":"[\"STATUS_ALL\"]"}]'
       start_date: "{{ config.start_date }}"
       end_date: "{{ config.end_date }}"
     primary_key: [ad_id, stat_time_day]

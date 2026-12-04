@@ -9,8 +9,9 @@ Connector ID `tiktok_ads`
 
 The TikTok Ads source reads every ad account that authorized your developer app,
 along with its campaign structure, creative assets, audiences, pixels, and
-performance reports. Daily, hourly, and audience reports run as asynchronous
-report tasks and read incrementally per ad account. It uses an
+performance reports. Daily, hourly, and audience report tasks run
+asynchronously and read incrementally per ad account. Synchronous window
+reports cover apps without access to report tasks. It uses an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
 and targets TikTok API for Business version `v1.3`. The connector is in preview.
 It has been checked against TikTok's API docs and tested with mock responses,
@@ -40,8 +41,8 @@ Connection testing lists the authorized ad accounts with the token, app ID, and
 secret. Every read starts from that list.
 
 Asynchronous reports are open only to allowlisted developer apps. Ask your
-TikTok representative to enable them before you select a daily, hourly, or
-audience report. See
+TikTok representative to enable them before you select a report task
+resource. Window and lifetime reports do not need the allowlist. See
 [TikTok's asynchronous report docs](https://business-api.tiktok.com/portal/docs?id=1738864800380930).
 
 Window reports require both dates. TikTok reads them in each ad account's time
@@ -73,11 +74,11 @@ dates.
 | `advertiser_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `ad_group_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
-| `ad_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_report_lifetime` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
 | `advertiser_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `ad_group_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
-| `ad_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
+| `ad_report_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
 | `campaign_audience_age_gender_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_audience_country_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
 | `campaign_audience_platform_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | Authorized ad accounts |
@@ -171,6 +172,8 @@ window report over recent days and upsert.
   read because the response has no status. A task that ends as `FAILED` or
   `CANCELED` fails the read, as does a task still pending after three hours.
   A failed run commits no watermark, so the next run creates fresh tasks.
+  Resuming the failed attempt itself stops because the creation outcome is
+  unknown, so start a new run instead.
 - **Pagination** requests pages from 1 up to `page_info.total_page`. Listings
   and synchronous reports use 1,000 rows per page. Audiences, images, and
   videos use 100, and pixels use 20. Report tasks return one unpaged file.
@@ -191,9 +194,10 @@ window report over recent days and upsert.
   levels. Report tasks accept no status filter, so they follow TikTok's
   defaults, which TikTok does not document.
 - **Truncation** applies to synchronous reports, which return at most 20,000
-  ads per request. Ad-level lifetime and window reports for larger accounts are
-  incomplete. TikTok signals this in the `X-Tt-Ads-Throttle` header, which
-  Filament does not read. TikTok documents no such limit for report tasks.
+  ads per request. Ad-level lifetime and window reports request one campaign at
+  a time with a `campaign_ids` filter, as TikTok recommends, so each request
+  stays under the cap. That costs one request per campaign. TikTok documents no
+  such limit for report tasks.
 - **Downloads** fail the read past 1 GiB per task. A first hourly read of a
   large ad account covers its whole history in one file and may reach that
   limit.
