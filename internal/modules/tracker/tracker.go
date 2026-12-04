@@ -889,9 +889,11 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 	// commit succeeded) proves every non-failed resource's emitted
 	// batches landed and its writers finished, so buffered shard
 	// deltas drain across a lost sequence there too. Failed
-	// resources are excluded from promotion and draining below,
-	// and failed, partial and canceled terminals never promote
-	// and never drain.
+	// resources never drain below: a commit-gated failure is
+	// excluded from promotion as well, while a failed resource on
+	// per-batch checkpoints still promotes the progress it already
+	// persisted batch by batch. Failed, partial and canceled
+	// terminals never promote and never drain.
 	completed := drain
 	drain = drain || promoteCommitGated
 	var runState *filament.RunState
@@ -1209,11 +1211,15 @@ func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.
 // promotion from a later run saves even when its progress is
 // lower, because a resync resets progress on purpose. Run stamps
 // can tie (millisecond storage) or invert (a scheduled run is
-// created before it fires), so a tie falls to checkpoint progress:
-// the promotion saves only when it does not resume behind the
-// stored checkpoint, merging per shard when each side is ahead
-// somewhere. Progress that cannot be ordered saves, matching the
-// behavior before this guard learned to compare.
+// created before it fires), so run order falls through every
+// stamp both runs carry before a tie falls to checkpoint
+// progress: the promotion saves only when it does not resume
+// behind the stored checkpoint, merging per shard when each side
+// is ahead somewhere. Progress that cannot be ordered at all,
+// such as differing string cursors, keeps the stored checkpoint
+// on a full stamp tie rather than risk a stale terminal moving
+// the route backward; the next run re-reads from the stored
+// checkpoint and its stamps order it newer.
 func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState) (filament.Checkpoint, bool, error) {
 	stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
 	if errors.Is(err, filament.ErrNotFound) {
@@ -1249,28 +1255,46 @@ func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, 
 				if merged, ok := checkpoint.MergeKeysetProgress(current, incoming); ok {
 					return merged.ToCheckpoint(cp.Resource()), true, nil
 				}
-				return cp, true, nil
+				return nil, false, nil
 			}
 		}
 	}
-	if checkpoint.CompareStreamProgress(cp, stored.Checkpoint) == checkpoint.ProgressLess {
+	switch checkpoint.CompareStreamProgress(cp, stored.Checkpoint) {
+	case checkpoint.ProgressLess:
 		return nil, false, nil
+	case checkpoint.ProgressIncomparable:
+		// Equal sequences at different positions cannot be
+		// ordered without source-specific rules, so a full stamp
+		// tie keeps the stored position. Checkpoints of kinds
+		// with no progress ordering at all still save.
+		if _, _, ok := checkpoint.ParseStream(cp); ok {
+			if _, _, ok := checkpoint.ParseStream(stored.Checkpoint); ok {
+				return nil, false, nil
+			}
+		}
 	}
 	return cp, true, nil
 }
 
 // compareRunOrder orders two runs by execution: started, then
-// requested, then created, using the first stamp both runs carry.
-// Started leads because a scheduled run is created long before it
-// fires, so creation order can invert execution order. It returns
-// a positive value when a ran after b, negative when a ran before
-// b, and zero when the stamps tie or neither run carries a
-// comparable stamp.
+// requested, then scheduled, then created, then ended. Started
+// leads because a scheduled run is created long before it fires,
+// so creation order can invert execution order. A stamp both
+// runs carry decides only when it differs: tied stamps fall
+// through to the next stamp instead of declaring the runs
+// unordered, because millisecond storage ties one stamp while a
+// later stamp still orders the runs. It returns a positive value
+// when a ran after b, negative when a ran before b, and zero
+// when every comparable stamp ties or neither run carries one.
 func compareRunOrder(a, b filament.RunState) int {
 	stamps := [][2]time.Time{
 		{a.StartedAt, b.StartedAt},
 		{a.RequestedAt, b.RequestedAt},
+		{a.ScheduledAt, b.ScheduledAt},
 		{a.CreatedAt, b.CreatedAt},
+	}
+	if a.EndedAt != nil && b.EndedAt != nil {
+		stamps = append(stamps, [2]time.Time{*a.EndedAt, *b.EndedAt})
 	}
 	for _, pair := range stamps {
 		if pair[0].IsZero() || pair[1].IsZero() {
@@ -1279,7 +1303,6 @@ func compareRunOrder(a, b filament.RunState) int {
 		if cmp := pair[0].Compare(pair[1]); cmp != 0 {
 			return cmp
 		}
-		return 0
 	}
 	return 0
 }
