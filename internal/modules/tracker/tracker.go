@@ -1212,14 +1212,17 @@ func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.
 // lower, because a resync resets progress on purpose. Run stamps
 // can tie (millisecond storage) or invert (a scheduled run is
 // created before it fires), so run order falls through every
-// stamp both runs carry before a tie falls to checkpoint
-// progress: the promotion saves only when it does not resume
-// behind the stored checkpoint, merging per shard when each side
-// is ahead somewhere. Progress that cannot be ordered at all,
-// such as differing string cursors, keeps the stored checkpoint
-// on a full stamp tie rather than risk a stale terminal moving
-// the route backward; the next run re-reads from the stored
-// checkpoint and its stamps order it newer.
+// stamp both runs carry. On a full stamp tie the runs cannot be
+// ordered at all, and progress cannot order them either: greater
+// progress is exactly what a pre-resync terminal redelivering
+// after a reset carries, and saving it would resurrect pre-reset
+// progress past rows the reset run had not reached. Runs carry
+// no durable sequence to break the tie with (their ids are
+// random), so a full tie keeps the stored checkpoint unless the
+// incoming progress is equal, which resumes at the same point
+// either way. Keeping the stored checkpoint only costs a
+// re-read: the next run resumes from it and its stamps order it
+// newer.
 func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState) (filament.Checkpoint, bool, error) {
 	stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
 	if errors.Is(err, filament.ErrNotFound) {
@@ -1244,36 +1247,23 @@ func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, 
 	case order < 0:
 		return cp, true, nil
 	}
+	// Full stamp tie: the runs are unordered, so only progress
+	// that resumes at exactly the stored point may save. Greater,
+	// lesser, merged and unorderable progress all keep the stored
+	// checkpoint, because none of them can prove the incoming run
+	// is the newer one.
 	if incoming, ok := checkpoint.ParseKeyset(cp); ok {
 		if current, ok := checkpoint.ParseKeyset(stored.Checkpoint); ok {
-			switch checkpoint.CompareKeysetProgress(incoming, current) {
-			case checkpoint.ProgressLess:
-				return nil, false, nil
-			case checkpoint.ProgressGreater, checkpoint.ProgressEqual:
+			if checkpoint.CompareKeysetProgress(incoming, current) == checkpoint.ProgressEqual {
 				return cp, true, nil
-			case checkpoint.ProgressIncomparable:
-				if merged, ok := checkpoint.MergeKeysetProgress(current, incoming); ok {
-					return merged.ToCheckpoint(cp.Resource()), true, nil
-				}
-				return nil, false, nil
 			}
+			return nil, false, nil
 		}
 	}
-	switch checkpoint.CompareStreamProgress(cp, stored.Checkpoint) {
-	case checkpoint.ProgressLess:
-		return nil, false, nil
-	case checkpoint.ProgressIncomparable:
-		// Equal sequences at different positions cannot be
-		// ordered without source-specific rules, so a full stamp
-		// tie keeps the stored position. Checkpoints of kinds
-		// with no progress ordering at all still save.
-		if _, _, ok := checkpoint.ParseStream(cp); ok {
-			if _, _, ok := checkpoint.ParseStream(stored.Checkpoint); ok {
-				return nil, false, nil
-			}
-		}
+	if checkpoint.CompareStreamProgress(cp, stored.Checkpoint) == checkpoint.ProgressEqual {
+		return cp, true, nil
 	}
-	return cp, true, nil
+	return nil, false, nil
 }
 
 // compareRunOrder orders two runs by execution: started, then

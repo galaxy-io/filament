@@ -58,35 +58,6 @@ func CompareKeysetProgress(a, b KeysetCheckpoint) ProgressOrder {
 	}
 }
 
-// MergeKeysetProgress returns the per-shard maximum of a and b: the
-// checkpoint that resumes furthest on every shard. It reports false
-// when the layouts differ or any shard pair cannot be compared, so
-// a caller never merges on a guessed ordering. Equal shards keep
-// a's shard, and the merged metadata prefers b's when b carries
-// any.
-func MergeKeysetProgress(a, b KeysetCheckpoint) (KeysetCheckpoint, bool) {
-	if !sameKeysetLayout(a, b) {
-		return KeysetCheckpoint{}, false
-	}
-	merged := a
-	merged.Shards = make([]KeysetShard, len(a.Shards))
-	for i := range a.Shards {
-		cmp, ok := compareShardProgress(a.Shards[i], b.Shards[i], a.Types)
-		if !ok {
-			return KeysetCheckpoint{}, false
-		}
-		if cmp < 0 {
-			merged.Shards[i] = b.Shards[i]
-		} else {
-			merged.Shards[i] = a.Shards[i]
-		}
-	}
-	if len(b.Meta) > 0 {
-		merged.Meta = b.Meta
-	}
-	return merged, true
-}
-
 // CompareStreamProgress orders two stream checkpoints by sequence.
 // Sequences seed from the stored checkpoint across runs, so a higher
 // sequence is further along the log. Equal sequences with different
