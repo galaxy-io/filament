@@ -495,7 +495,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [DATE]
           fields:
@@ -657,7 +657,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [CAMPAIGN_ID, DATE]
           fields:
@@ -821,7 +821,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [AD_GROUP_ID, DATE]
           fields:
@@ -985,7 +985,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [AD_ID, DATE]
           fields:
@@ -1149,7 +1149,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [CAMPAIGN_ID, COUNTRY, DATE]
           fields:
@@ -1311,7 +1311,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [CAMPAIGN_ID, COMMUNITY, DATE]
           fields:
@@ -1473,7 +1473,7 @@ resources:
       encoding: json
       template:
         data:
-          starts_at: "{{ state.starts_at }}"
+          starts_at: '{{ state.starts_at | default "2025-12-03T00:00:00Z" }}'
           ends_at: "{{ config.end_date }}T00:00:00Z"
           breakdowns: [CAMPAIGN_ID, PLACEMENT, DATE]
           fields:

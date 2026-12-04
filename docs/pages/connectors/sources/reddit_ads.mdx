@@ -201,6 +201,8 @@ The first run starts at December 3, 2025, which is January 1, 2026 less the
 lookback. The start is fixed in the manifest and cannot be set per pipeline.
 A larger lookback reaches further back on the first run, and on every later run.
 
+A full read of a report, with no watermark, also starts at December 3, 2025.
+
 Because one watermark spans every ad account, a run rereads the same recent days
 for all of them. An account with no recent rows loses nothing, since its older
 days are already settled. An ad account that becomes visible after the first
