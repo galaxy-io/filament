@@ -22,8 +22,8 @@ tested against a live account.
 | `client_id` | Connection | | Required. OAuth client ID of your Snap app. |
 | `client_secret` | Connection | | Required. Secret. OAuth client secret of your Snap app. |
 | `refresh_token` | Connection | | Required. Secret. Refresh token issued to the authorizing member. |
-| `start_date` | Pipeline | | First day of the daily stats window. Required by daily stats resources only. |
-| `end_date` | Pipeline | | Day after the last day of the daily stats window. Must be later than `start_date`. |
+| `start_date` | Pipeline | | First day of the stats window. Required by daily stats, hourly stats, and stats report resources only. |
+| `end_date` | Pipeline | | Day after the last day of the stats window. Must be later than `start_date`. |
 
 An Organization Admin creates the OAuth app in the **Business Details** section
 of [Snap Business Manager](https://business.snapchat.com/) and sets a redirect
@@ -40,9 +40,12 @@ also need the Organization Admin, Ad Account Admin, or Campaign Manager role. Th
 refresh token stops working when the member loses access, so authorize with an
 account your team keeps. Connection testing lists the member's organizations.
 
-Dates use `YYYY-MM-DD`. Snap reads daily windows in each ad account's time zone
-and treats `end_date` as exclusive. Daily stats resources accept at most 31 days.
-Stats reports have no span limit. The same window applies to both.
+Dates use `YYYY-MM-DD`. Snap reads the window in each ad account's time zone
+and treats `end_date` as exclusive. Hourly stats resources accept at most 7 days
+and daily stats resources at most 31 days. Snap rejects a longer window for
+them. Stats reports have no span limit. One window applies to all of them, so
+read hourly stats in their own pipeline when you want daily stats over a longer
+window.
 
 ## Resources
 
@@ -74,6 +77,10 @@ accounts and campaigns. All other resources are opt-in.
 | `campaign_stats_daily` | `GET /v1/campaigns/{campaign_id}/stats` | `campaigns` |
 | `ad_squad_stats_daily` | `GET /v1/adsquads/{ad_squad_id}/stats` | `ad_squads` |
 | `ad_stats_daily` | `GET /v1/ads/{ad_id}/stats` | `ads` |
+| `ad_account_stats_hourly` | `GET /v1/adaccounts/{ad_account_id}/stats` | `ad_accounts` |
+| `campaign_stats_hourly` | `GET /v1/campaigns/{campaign_id}/stats` | `campaigns` |
+| `ad_squad_stats_hourly` | `GET /v1/adsquads/{ad_squad_id}/stats` | `ad_squads` |
+| `ad_stats_hourly` | `GET /v1/ads/{ad_id}/stats` | `ads` |
 | `campaign_stats_daily_report` | `GET /v1/adaccounts/{ad_account_id}/stats` with `async=true` | `ad_accounts` |
 | `ad_stats_daily_report` | `GET /v1/adaccounts/{ad_account_id}/stats` with `async=true` | `ad_accounts` |
 
@@ -97,9 +104,11 @@ other nested settings stay in JSON columns. `ad_squads` asks for `placement_v2`.
 
 Lifetime stats have one row per entity, keyed by its ID. Snap serves lifetime
 stats as finalized data only, about 48 to 72 hours behind. Daily stats have one
-row per entity and day, keyed by the entity ID and `start_time`. Days with no
-activity are omitted. `start_time` and `end_time` are stored in UTC and mark
-midnight in the ad account's time zone, which `ad_accounts.timezone` records.
+row per entity and day, and hourly stats have one row per entity and hour. Both
+are keyed by the entity ID and `start_time`. Days and hours with no activity are
+omitted. `start_time` and `end_time` are stored in UTC. For daily stats they
+mark midnight in the ad account's time zone, which `ad_accounts.timezone`
+records.
 
 `campaign_stats_daily_report` and `ad_stats_daily_report` run one
 [asynchronous report](https://developers.snap.com/api/marketing-api/Ads-API/measurement#asynchronous-reporting-requests)
@@ -110,10 +119,14 @@ not document the file's columns, so these rows have no typed metrics and no key.
 daily stats resources when a window of 31 days or less is enough.
 
 Ad account stats report spend only. Campaign, ad squad, and ad stats request a
-fixed set of delivery, video, reach, install, and conversion metrics, including
-`conversion_purchases_value`. Attribution uses Snap's defaults of a 28-day swipe
-window, a 1-day view window, and conversion-time reporting. Metrics that do not
-apply to an ad's type are null.
+fixed set of delivery, video, attachment, lens, lead, coupon, reach, install, and
+conversion metrics. Conversions cover the Snap Pixel standard events other than
+visits, the five custom events, and `conversion_purchases_value`. Hourly stats leave out
+the reach metrics `uniques`, `frequency`, `attachment_uniques`,
+`attachment_frequency`, `total_reach`, and `earned_reach`, which Snap does not
+serve by the hour. Every stats request sets a 28-day swipe attribution window, a
+1-day view attribution window, and conversion-time reporting, which are Snap's
+defaults. Metrics that do not apply to an ad's type are null.
 
 Monetary values such as `spend` and `daily_budget_micro` are in micro-currency of
 the ad account's currency, where 1,000,000 equals one unit. Invoice amounts are in
@@ -130,12 +143,14 @@ All resources support full reads. Use **full upsert** to refresh existing rows,
 or **full replace** to also remove rows Snap no longer returns.
 
 Incremental reads are not supported. Entity lists have no updated-since filter.
-Daily stats and stats reports read the configured window on every run, because
-Snap requires an end date for daily data and the connector has no way to name the
-current day. Move the window forward and use full upsert to build history. Rerun
-at least the last 28 days to pick up late conversions under the default swipe
-attribution window, and at least the last 3 days to pick up finalized delivery
-metrics. The report resources have no key, so use full replace for them.
+Daily stats, hourly stats, and stats reports read the configured window on every
+run, because Snap requires an end time for daily and hourly data and the
+connector has no way to name the current day. Move the window forward and use
+full upsert to build history. Rerun at least the last 28 days to pick up late
+conversions under the default swipe attribution window, and at least the last 3
+days to pick up finalized delivery metrics. A 7-day hourly window cannot cover
+28 days, so hourly rows stop picking up late conversions once the window moves
+past them. The report resources have no key, so use full replace for them.
 
 ## Behavior
 
@@ -144,8 +159,8 @@ metrics. The report resources have no key, so use full replace for them.
 - **Pagination.** Lists request 500 entities per page and follow
   `paging.next_link` until it is absent. Stats requests cover one entity each.
 - **Fan-out.** Stats make one request per selected entity. Ad squad and ad
-  stats can take a long time on large accounts. Stats reports make one job per
-  ad account instead.
+  stats can take a long time on large accounts, hourly stats most of all.
+  Stats reports make one job per ad account instead.
 - **Report jobs.** Each report job is created once, then polled every 15
   seconds until Snap marks it completed, for up to an hour. The CSV is
   downloaded from `data-transfer.snapads.com` without credentials. Any status
@@ -157,12 +172,13 @@ metrics. The report resources have no key, so use full replace for them.
 - **Rate limiting.** Five requests per second, below Snap's documented limit of
   10 per token. Throttled requests are retried.
 - **Errors.** A response that carries an `error_code` fails the read. Snap
-  rejects stats responses that are too large with error `E9001`.
+  rejects stats responses that are too large with error `E9001`. A shorter
+  window makes each response smaller.
 
 This version covers the Ads API entity hierarchy, delivery stats, and account
-administration. Hourly stats, breakdowns by geography or demographics, creative
-and media stats, audit logs, catalogs and product feeds, lead form submissions,
-previews, and targeting reference data are outside its scope. Creative and media
-stats are unavailable for some creative and media types that the lists return,
-so a fan-out over every creative would fail. The Conversions API, Public Profile API, and MMM API are separate
-products.
+administration. Breakdowns by geography or demographics, conversion breakouts
+by source, SKAdNetwork metrics, creative and media stats, audit logs, catalogs
+and product feeds, lead form submissions, previews, and targeting reference data
+are outside its scope. Creative and media stats are unavailable for some creative
+and media types that the lists return, so a fan-out over every creative would
+fail. The Conversions API, Public Profile API, and MMM API are separate products.
