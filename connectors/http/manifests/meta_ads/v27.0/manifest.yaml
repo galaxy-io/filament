@@ -172,8 +172,8 @@ includes:
   - resources/conversions.yaml
   - resources/labels.yaml
   - resources/rules.yaml
-  - resources/insights_breakdowns.yaml
   - resources/insights.yaml
+  - resources/insights_breakdowns.yaml
 discovery:
   mode: static
   default_resources:

@@ -71,11 +71,11 @@ defaults:
 includes:
   - fields/shared.yaml
   - resources/organizations.yaml
-  - resources/billing.yaml
   - resources/campaigns.yaml
   - resources/creatives.yaml
   - resources/audiences.yaml
   - resources/conversions.yaml
+  - resources/billing.yaml
   - resources/stats.yaml
 discovery:
   mode: static

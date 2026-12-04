@@ -35,7 +35,9 @@ with `manifest.ReadFS` from a throwaway test or script and compare the result
 with the original single file. Root keys and field sets should match exactly,
 and every resource should match by name. Then confirm the connection probe,
 the first top-level resource that is not a stream, export or webhook, is the
-same one. Delete the throwaway code before committing.
+same one. Grouping by family usually changes the resource order, which users
+see in discovery. Print the composed order and check that it still reads
+sensibly. Delete the throwaway code before committing.
 
 ## Review the API contract
 

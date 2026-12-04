@@ -215,6 +215,10 @@ includes:
 - Resources compose in order, root first, then each include as listed. The
   connection probe is the first top-level resource that is not a stream, export
   or webhook, so list the file that holds it first.
+- Static discovery returns resources in that composed order, and the pipeline
+  resource table shows them that way until a user sorts it. List core entities
+  first, then supporting and reference data, then reports, with a base report
+  ahead of its breakdowns.
 - Put a field set used by several families in `fields/`. Keep one used by a
   single family beside its resources.
 - Do not use YAML anchors across files. Each file parses on its own.
