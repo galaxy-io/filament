@@ -1446,9 +1446,13 @@ func TestTrackerStaleTerminalDoesNotMoveRouteBackward(t *testing.T) {
 	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r0", Checkpoint: plan}); err != nil {
 		t.Fatal(err)
 	}
-	runOnce := func(run filament.RunID, created time.Time, factSeq uint64, k string) {
+	// SaveRun stamps its own creation time, so this test cannot
+	// order the runs by a supplied CreatedAt. The runs execute in
+	// delivery order here, and the tied-stamp case below covers
+	// the ordering the stamps cannot prove.
+	runOnce := func(run filament.RunID, factSeq uint64, k string) {
 		t.Helper()
-		if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request, CreatedAt: created}); err != nil {
+		if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
 			t.Fatal(err)
 		}
 		resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
@@ -1459,9 +1463,8 @@ func TestTrackerStaleTerminalDoesNotMoveRouteBackward(t *testing.T) {
 		runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
 		deliver(t, m, factSeq+1, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
 	}
-	base := time.Unix(1700000000, 0)
-	runOnce("r1", base, 1, "100")
-	runOnce("r2", base.Add(time.Hour), 3, "200")
+	runOnce("r1", 1, "100")
+	runOnce("r2", 3, "200")
 
 	// Run r1's terminal fact redelivers late, after r2 promoted.
 	restarted := New()
@@ -1481,6 +1484,99 @@ func TestTrackerStaleTerminalDoesNotMoveRouteBackward(t *testing.T) {
 	}
 	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "200" {
 		t.Fatalf("pipeline checkpoint after stale terminal = %v, want [200] (a stale run must not move the route backward)", got)
+	}
+}
+
+// tiedRunTimesStore reports every run with the same lifecycle stamps,
+// the way millisecond storage does for two runs created inside one
+// tick. Promotion ordering must not depend on those stamps alone.
+type tiedRunTimesStore struct {
+	*sqlite.Store
+}
+
+func (s tiedRunTimesStore) LoadRun(ctx context.Context, tenant filament.TenantID, run filament.RunID) (filament.RunState, error) {
+	state, err := s.Store.LoadRun(ctx, tenant, run)
+	if err != nil {
+		return state, err
+	}
+	tied := time.Unix(1700000000, 0)
+	state.CreatedAt = tied
+	state.RequestedAt = tied
+	state.StartedAt = tied
+	state.UpdatedAt = tied
+	return state, nil
+}
+
+// TestTrackerStaleTerminalWithTiedRunTimes is the tied-stamp case of
+// the stale-terminal guard: with every run stamp equal, the newer
+// run still promotes and the older run's redelivered terminal still
+// cannot move the route backward.
+func TestTrackerStaleTerminalWithTiedRunTimes(t *testing.T) {
+	ds := tiedRunTimesStore{Store: sqlite.NewMemory()}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r0", Checkpoint: plan}); err != nil {
+		t.Fatal(err)
+	}
+	runOnce := func(run filament.RunID, factSeq uint64, k string) {
+		t.Helper()
+		if err := ds.SaveRun(ctx, filament.RunState{Run: run, Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+			t.Fatal(err)
+		}
+		resource := events.Envelope{Tenant: "t1", Run: run, Resource: "users", At: time.Now()}
+		deliver(t, m, factSeq, events.BatchWritten, resource, events.BatchWrittenEvent{
+			Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{k}, 0),
+			CheckpointPolicy: filament.CheckpointAfterCommit,
+		})
+		runEnv := events.Envelope{Tenant: "t1", Run: run, At: time.Now()}
+		deliver(t, m, factSeq+1, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+	}
+	runOnce("r1", 1, "100")
+	runOnce("r2", 3, "200")
+
+	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok || len(ks.Shards[0].Key) != 1 || ks.Shards[0].Key[0] != "200" {
+		t.Fatalf("pipeline checkpoint after newer run = %#v, want key [200]", stored.Checkpoint.Raw())
+	}
+
+	// Run r1's terminal fact redelivers late, after r2 promoted.
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	runEnv := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+
+	stored, err = ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok = checkpoint.ParseKeyset(stored.Checkpoint)
+	if !ok {
+		t.Fatalf("pipeline checkpoint is not a keyset: %#v", stored.Checkpoint.Raw())
+	}
+	if got := ks.Shards[0].Key; len(got) != 1 || got[0] != "200" {
+		t.Fatalf("pipeline checkpoint after stale terminal with tied run times = %v, want [200] (a stale run must not move the route backward)", got)
 	}
 }
 
