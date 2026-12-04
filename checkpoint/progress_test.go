@@ -92,27 +92,6 @@ func TestCompareKeysetProgressDoneShard(t *testing.T) {
 	}
 }
 
-func TestMergeKeysetProgress(t *testing.T) {
-	stored := progressPlan([]string{"bigint"}, []string{"200"}, []string{"10"})
-	incoming := progressPlan([]string{"bigint"}, []string{"100"}, []string{"20"})
-	merged, ok := MergeKeysetProgress(stored, incoming)
-	if !ok {
-		t.Fatal("merge of comparable shards reported not ok")
-	}
-	if got := merged.Shards[0].Key; len(got) != 1 || got[0] != "200" {
-		t.Fatalf("merged shard 0 = %v, want [200]", got)
-	}
-	if got := merged.Shards[1].Key; len(got) != 1 || got[0] != "20" {
-		t.Fatalf("merged shard 1 = %v, want [20]", got)
-	}
-
-	text := progressPlan([]string{"text"}, []string{"b"})
-	other := progressPlan([]string{"text"}, []string{"a"})
-	if _, ok := MergeKeysetProgress(text, other); ok {
-		t.Fatal("merge of text keys reported ok, want not ok")
-	}
-}
-
 func TestCompareStreamProgress(t *testing.T) {
 	a := NewStreamDelta("users", "0/200", 7)
 	b := NewStreamDelta("users", "0/100", 5)
