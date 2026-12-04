@@ -6,8 +6,8 @@ version: 1
 name: snapchat_ads
 display_name: Snapchat Ads
 description: Advertising platform for running campaigns on Snapchat, managing ad accounts, ad squads, ads, creatives and audiences, and reporting on delivery, spend and conversions.
-dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat_ads-dark.svg
-light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat_ads-light.svg
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat-light.svg
 api_version: "v1"
 config:
   client_id:
