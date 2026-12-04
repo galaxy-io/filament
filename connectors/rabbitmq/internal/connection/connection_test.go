@@ -25,4 +25,8 @@ func TestValidateURI(t *testing.T) {
 	if err := Validate(filament.NewConfig(nil)); err == nil || !strings.Contains(err.Error(), "uri is required") {
 		t.Fatal(err)
 	}
+	err := Validate(filament.NewConfig(map[string]any{"uri": "rabbitmq-stream://user:s3cret@broker:5552/%zz"}))
+	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "rabbitmq-stream://") {
+		t.Fatalf("parse error leaked the uri: %v", err)
+	}
 }
