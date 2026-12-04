@@ -886,10 +886,12 @@ func (m *Module) excludeStoredFailures(ctx context.Context, tenant filament.Tena
 
 func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason, drain bool, drainExcept, skip map[string]bool) error {
 	// A promoting terminal (run completion, or a pause whose sink
-	// commit succeeded) proves every emitted batch landed and every
-	// writer finished, so buffered shard deltas drain across a lost
-	// sequence there too. Failed, partial and canceled terminals
-	// never promote and never drain.
+	// commit succeeded) proves every non-failed resource's emitted
+	// batches landed and its writers finished, so buffered shard
+	// deltas drain across a lost sequence there too. Failed
+	// resources are excluded from promotion and draining below,
+	// and failed, partial and canceled terminals never promote
+	// and never drain.
 	completed := drain
 	drain = drain || promoteCommitGated
 	var runState *filament.RunState
@@ -1187,43 +1189,99 @@ func (m *Module) persistCheckpoint(
 // terminal fact is a late redelivery; saving would move the route
 // checkpoint backward, so it counts as persisted without writing.
 func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState, mode filament.ReadMode, reason checkpointReason) (bool, error) {
-	stale, err := m.stalePromotion(ctx, tenant, run, key, state)
+	save, ok, err := m.promotionTarget(ctx, tenant, run, key, cp, state)
 	if err != nil {
 		return false, err
 	}
-	if stale {
+	if !ok {
 		return true, nil
 	}
-	if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp}); err != nil {
+	if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: save}); err != nil {
 		return false, err
 	}
-	m.logCheckpointPersisted(run, cp, mode, "pipeline", reason)
+	m.logCheckpointPersisted(run, save, mode, "pipeline", reason)
 	return true, nil
 }
 
-// stalePromotion reports whether the stored pipeline checkpoint was
-// promoted by a run created after this one. Terminal facts can
-// redeliver after a newer run has promoted the same route, and the
-// stale run's promotion must not replace the newer checkpoint.
-func (m *Module) stalePromotion(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, state filament.RunState) (bool, error) {
+// promotionTarget decides what a promotion may save. Run order
+// decides first: a promotion from a run that started before the
+// run that promoted the stored checkpoint is stale, and a
+// promotion from a later run saves even when its progress is
+// lower, because a resync resets progress on purpose. Run stamps
+// can tie (millisecond storage) or invert (a scheduled run is
+// created before it fires), so a tie falls to checkpoint progress:
+// the promotion saves only when it does not resume behind the
+// stored checkpoint, merging per shard when each side is ahead
+// somewhere. Progress that cannot be ordered saves, matching the
+// behavior before this guard learned to compare.
+func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState) (filament.Checkpoint, bool, error) {
 	stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
 	if errors.Is(err, filament.ErrNotFound) {
-		return false, nil
+		return cp, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	if stored.Run == run || state.CreatedAt.IsZero() {
-		return false, nil
+	if stored.Run == run {
+		return cp, true, nil
 	}
 	storedRun, err := m.ds.LoadRun(ctx, tenant, stored.Run)
 	if errors.Is(err, filament.ErrNotFound) {
-		return false, nil
+		return cp, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return storedRun.CreatedAt.After(state.CreatedAt), nil
+	switch order := compareRunOrder(storedRun, state); {
+	case order > 0:
+		return nil, false, nil
+	case order < 0:
+		return cp, true, nil
+	}
+	if incoming, ok := checkpoint.ParseKeyset(cp); ok {
+		if current, ok := checkpoint.ParseKeyset(stored.Checkpoint); ok {
+			switch checkpoint.CompareKeysetProgress(incoming, current) {
+			case checkpoint.ProgressLess:
+				return nil, false, nil
+			case checkpoint.ProgressGreater, checkpoint.ProgressEqual:
+				return cp, true, nil
+			case checkpoint.ProgressIncomparable:
+				if merged, ok := checkpoint.MergeKeysetProgress(current, incoming); ok {
+					return merged.ToCheckpoint(cp.Resource()), true, nil
+				}
+				return cp, true, nil
+			}
+		}
+	}
+	if checkpoint.CompareStreamProgress(cp, stored.Checkpoint) == checkpoint.ProgressLess {
+		return nil, false, nil
+	}
+	return cp, true, nil
+}
+
+// compareRunOrder orders two runs by execution: started, then
+// requested, then created, using the first stamp both runs carry.
+// Started leads because a scheduled run is created long before it
+// fires, so creation order can invert execution order. It returns
+// a positive value when a ran after b, negative when a ran before
+// b, and zero when the stamps tie or neither run carries a
+// comparable stamp.
+func compareRunOrder(a, b filament.RunState) int {
+	stamps := [][2]time.Time{
+		{a.StartedAt, b.StartedAt},
+		{a.RequestedAt, b.RequestedAt},
+		{a.CreatedAt, b.CreatedAt},
+	}
+	for _, pair := range stamps {
+		if pair[0].IsZero() || pair[1].IsZero() {
+			continue
+		}
+		if cmp := pair[0].Compare(pair[1]); cmp != 0 {
+			return cmp
+		}
+		return 0
+	}
+	return 0
 }
 
 // tentativeLosesKey reports whether projecting folded progress onto
