@@ -42,7 +42,7 @@ const CreatePipelineModalResourcesCursorCell: FC<CreatePipelineModalResourcesCur
   const options = getCursorSelectOptions(row.cursorOptions);
 
   const handleCursorChange = (id: string | null) => {
-    if (id === null) return;
+    if (id === null || id === row.cursorField) return;
     setResourceCursor({ sinkId: activeSinkId, resource: row.name, cursorField: id });
   };
 
