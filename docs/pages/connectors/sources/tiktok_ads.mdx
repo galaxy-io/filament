@@ -174,8 +174,9 @@ window report over recent days and upsert.
   `CANCELED` fails the read, as does a task still pending after three hours.
   A failed run commits no watermark, so the next run creates fresh tasks.
   When task creation failed, resuming that attempt stops because the creation
-  outcome is unknown, so start a new run instead. An attempt that failed while
-  polling or downloading keeps its task ID and resumes that task.
+  outcome is unknown, so start a new run instead. This applies to the whole
+  attempt when any ad account's task creation failed. An attempt that failed
+  only while polling or downloading keeps its task IDs and resumes those tasks.
 - **Pagination** requests pages from 1 up to `page_info.total_page`. Listings
   and synchronous reports use 1,000 rows per page. Audiences, images, and
   videos use 100, and pixels use 20. Report tasks return one unpaged file.
