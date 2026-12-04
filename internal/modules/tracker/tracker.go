@@ -858,7 +858,7 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 // so the stored state is the second source for the failed set: a
 // resource recorded failed whose writes were aborted must not drain
 // or promote even when the terminal fact's list is missing.
-func (m *Module) excludeStoredFailures(ctx context.Context, tenant filament.TenantID, run filament.RunID, skip, drainExcept *map[string]bool) (*filament.RunState, error) {
+func (m *Module) excludeStoredFailures(ctx context.Context, tenant filament.TenantID, run filament.RunID, skip, drainExcept map[string]bool) (*filament.RunState, error) {
 	state, err := m.ds.LoadRun(ctx, tenant, run)
 	if errors.Is(err, filament.ErrNotFound) {
 		return nil, nil
@@ -866,25 +866,19 @@ func (m *Module) excludeStoredFailures(ctx context.Context, tenant filament.Tena
 	if err != nil {
 		return nil, err
 	}
-	if *skip == nil {
-		*skip = make(map[string]bool)
-	}
-	if *drainExcept == nil {
-		*drainExcept = make(map[string]bool)
-	}
 	m.mu.Lock()
 	for _, resource := range state.Resources {
 		if resource.Status != filament.RunFailed {
 			continue
 		}
 		if m.boundary[ckKey{run: run, resource: resource.Resource}] != filament.CheckpointAfterBatch {
-			(*skip)[resource.Resource] = true
+			skip[resource.Resource] = true
 		} else {
-			(*drainExcept)[resource.Resource] = true
+			drainExcept[resource.Resource] = true
 		}
 	}
 	m.mu.Unlock()
-	for resource := range *skip {
+	for resource := range skip {
 		m.discardResource(run, resource)
 	}
 	return &state, nil
@@ -900,7 +894,13 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 	drain = drain || promoteCommitGated
 	var runState *filament.RunState
 	if promoteCommitGated {
-		state, err := m.excludeStoredFailures(ctx, tenant, run, &skip, &drainExcept)
+		if skip == nil {
+			skip = make(map[string]bool)
+		}
+		if drainExcept == nil {
+			drainExcept = make(map[string]bool)
+		}
+		state, err := m.excludeStoredFailures(ctx, tenant, run, skip, drainExcept)
 		if err != nil {
 			return err
 		}
