@@ -532,10 +532,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -611,10 +613,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
@@ -695,10 +699,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -775,10 +781,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
@@ -859,10 +867,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -939,10 +949,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
@@ -1023,10 +1035,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -1103,10 +1117,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
@@ -1188,10 +1204,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -1267,10 +1285,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
@@ -1350,10 +1370,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -1429,10 +1451,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
@@ -1512,10 +1536,12 @@ resources:
             - CONVERSION_LEAD_CLICKS
             - CONVERSION_LEAD_VIEWS
             - CONVERSION_LEAD_TOTAL_VALUE
+            - CONVERSION_LEAD_AVG_VALUE
             - CONVERSION_LEAD_ECPA
             - CONVERSION_SIGN_UP_CLICKS
             - CONVERSION_SIGN_UP_VIEWS
             - CONVERSION_SIGNUP_TOTAL_VALUE
+            - CONVERSION_SIGNUP_AVG_VALUE
             - CONVERSION_SIGN_UP_ECPA
             - CONVERSION_PAGE_VISIT_CLICKS
             - CONVERSION_PAGE_VISIT_VIEWS
@@ -1591,10 +1617,12 @@ resources:
       conversion_lead_clicks: int64?
       conversion_lead_views: int64?
       conversion_lead_total_value: int64?
+      conversion_lead_avg_value: float64?
       conversion_lead_ecpa: float64?
       conversion_sign_up_clicks: int64?
       conversion_sign_up_views: int64?
       conversion_signup_total_value: int64?
+      conversion_signup_avg_value: float64?
       conversion_sign_up_ecpa: float64?
       conversion_page_visit_clicks: int64?
       conversion_page_visit_views: int64?
