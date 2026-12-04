@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kinesis"
+	"github.com/aws/smithy-go"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -38,6 +39,8 @@ var (
 )
 
 // TestConnection checks credentials and API access without writing records.
+// ListStreams is account-wide and a run needs only stream-scoped actions, so
+// a denied call still proves the credentials.
 func (*Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 	c, err := connection(cfg)
 	if err != nil {
@@ -48,6 +51,10 @@ func (*Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 		return err
 	}
 	if _, err := cl.ListStreams(ctx, &kinesis.ListStreamsInput{Limit: aws.Int32(1)}); err != nil {
+		var denied smithy.APIError
+		if errors.As(err, &denied) && denied.ErrorCode() == "AccessDeniedException" {
+			return nil
+		}
 		return fmt.Errorf("kinesis sink: list streams: %w", err)
 	}
 	return nil

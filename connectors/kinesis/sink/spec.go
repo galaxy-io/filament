@@ -20,7 +20,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-kinesis-light.svg",
 		Version:      "1",
 		Config: filament.ConfigSchema{Fields: []filament.ConfigField{
-			{Name: "region", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "AWS region; defaults to the SDK's resolved region."},
+			{Name: "region", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "AWS region."},
 			{Name: "endpoint", Type: filament.FieldString, Scope: filament.ScopeConnection, Help: "Custom Kinesis endpoint; defaults to AWS."},
 			{Name: "auth_method", Type: filament.FieldEnum, Default: authMethodInstanceProfile, Scope: filament.ScopeConnection, Help: "How Filament authenticates to Kinesis.", Enum: []filament.EnumOption{
 				{Value: authMethodInstanceProfile, Label: "Instance Profile"},

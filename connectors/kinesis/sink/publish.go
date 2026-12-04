@@ -43,8 +43,9 @@ func requestLen(entries []types.PutRecordsRequestEntry) int {
 	return len(entries)
 }
 
-// put resends only the records Kinesis rejected until the context ends. A
-// resent record lands after later records already accepted on its shard.
+// put resends rejected records until the context ends. Later records with a
+// rejected record's partition key are resent with it, accepted or not, so a
+// key's records end in input order. The accepted ones land twice.
 func (s *Sink) put(ctx context.Context, stream string, pending []types.PutRecordsRequestEntry) error {
 	backoff := retry.NewExponentialJitterBackoff(maxBackoff)
 	for attempt := 0; ; attempt++ {
@@ -61,9 +62,14 @@ func (s *Sink) put(ctx context.Context, stream string, pending []types.PutRecord
 			return fmt.Errorf("kinesis sink: %d results for %d records", len(out.Records), len(pending))
 		}
 		failed, code := pending[:0], ""
+		rejected := map[string]bool{}
 		for i, r := range out.Records {
+			key := *pending[i].PartitionKey
 			if r.ErrorCode != nil {
-				failed, code = append(failed, pending[i]), *r.ErrorCode
+				rejected[key], code = true, *r.ErrorCode
+			}
+			if rejected[key] {
+				failed = append(failed, pending[i])
 			}
 		}
 		if len(failed) == 0 {
@@ -77,7 +83,7 @@ func (s *Sink) put(ctx context.Context, stream string, pending []types.PutRecord
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
-			return fmt.Errorf("kinesis sink: %d records rejected by %q (%s): %w", len(pending), stream, code, ctx.Err())
+			return fmt.Errorf("kinesis sink: %d records pending after rejection by %q (%s): %w", len(pending), stream, code, ctx.Err())
 		}
 	}
 }
