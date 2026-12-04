@@ -1,0 +1,33 @@
+resources:
+  - name: custom_audiences
+    path: /dmp/custom_audience/list/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, audience_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      audience_id: string
+      name: string?
+      audience_type: string?
+      cover_num: int64?
+      is_valid: bool?
+      is_expiring: bool?
+      expired_time: string?
+      shared: bool?
+      is_creator: bool?
+      calculate_type: string?
+      create_time: string?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 100
+          total_pages: data.page_info.total_page
