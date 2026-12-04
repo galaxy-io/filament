@@ -15,14 +15,15 @@ guidance below for UI metadata.
 Prefer the existing catalog CDN convention:
 
 ```text
-https://cdn.getgalaxy.io/sources/source-icon-<brand>-dark.svg
-https://cdn.getgalaxy.io/sources/source-icon-<brand>-light.svg
+https://cdn.getgalaxy.io/sources/source-icon-<name>-dark.svg
+https://cdn.getgalaxy.io/sources/source-icon-<name>-light.svg
 ```
 
-`<brand>` is the company or product logo, not the connector name. Several
-connectors for one company share its logo. `meta_ads` uses `source-icon-meta-*`
-and `snapchat_ads` uses `source-icon-snapchat-*`. Ask the user when the brand
-the logo should show is unclear.
+The UI reads both URLs from the manifest as written and derives nothing from
+the filename, so the asset name only has to exist. It usually matches the
+connector name. Use the brand's asset when the CDN has no connector-named one,
+as the ads connectors do with `source-icon-meta-*` for `meta_ads` and
+`source-icon-snapchat-*` for `snapchat_ads`.
 
 Verify both URLs actually serve SVGs. A plausible filename is not evidence that
 an asset exists. If HEAD is unsupported, check GET. A 403 does not establish
@@ -164,7 +165,10 @@ creating connections with versioned keys, which older workers cannot resolve.
 
 ## Source page
 
-Create `docs/pages/connectors/sources/<name>.mdx`. Read the nearby source docs,
+Create `docs/pages/connectors/sources/<name>.mdx`, named exactly after the
+connector's YAML `name`. The connection form's Setup guide link is built as
+`/pages/connectors/sources/<name>` from the connector name, without the
+`@version`, so any other filename breaks that link. Read the nearby source docs,
 especially Granola and Gong, and match their prose, formatting, and level of
 detail as well as their section structure:
 
