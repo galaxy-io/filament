@@ -200,9 +200,11 @@ window report over recent days and upsert.
   defaults, which TikTok does not document.
 - **Truncation** applies to synchronous reports, which return at most 20,000
   ads per request. Ad-level lifetime and window reports request one campaign at
-  a time with a `campaign_ids` filter, as TikTok recommends, so each request
-  stays under the cap. That costs one request per campaign. TikTok documents no
-  such limit for report tasks.
+  a time with a `campaign_ids` filter, as TikTok recommends, at one request per
+  campaign. TikTok documents no limit on ads per campaign, so a campaign with
+  more than 20,000 reportable ads, deleted ads included, would still come back
+  truncated without an error. Report tasks have no such limit and suit those
+  accounts.
 - **Downloads** fail the read past 1 GiB per task. A first hourly read of a
   large ad account covers its whole history in one file and may reach that
   limit.
