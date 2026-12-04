@@ -6,8 +6,8 @@ version: 1
 name: tiktok_ads
 display_name: TikTok Ads
 description: Advertising platform for creating, managing, and measuring ad campaigns on TikTok and its partner placements, with reporting on spend, delivery, and conversions.
-dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-tiktok_ads-dark.svg
-light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-tiktok_ads-light.svg
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-tiktok-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-tiktok-light.svg
 api_version: v1.3
 config:
   access_token:
