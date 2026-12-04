@@ -789,3 +789,27 @@ resources:
           size: query.pageSize
           page_size: 50
           more: hasMore
+  - name: remittance_vendors
+    path: /accounting/v2/tenant/{{ config.tenant_id }}/remittance-vendors
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      customerId: string?
+      isApproved: bool?
+      isVerified: bool?
+      address: json?
+      contactInfo: json?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore

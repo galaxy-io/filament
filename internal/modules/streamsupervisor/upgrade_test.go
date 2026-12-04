@@ -2,6 +2,8 @@ package streamsupervisor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -15,6 +17,12 @@ type upgradeTestStore struct {
 	runs    []filament.RunState
 	states  map[filament.RunID]filament.StreamState
 	yielded []filament.LeaseToken
+	reaped  []filament.LeaseToken
+}
+
+func (s *upgradeTestStore) ReapAttempt(_ context.Context, lease filament.LeaseToken) error {
+	s.reaped = append(s.reaped, lease)
+	return nil
 }
 
 func (s *upgradeTestStore) PendingStreamRuns(context.Context, string, int) ([]filament.RunState, error) {
@@ -106,9 +114,127 @@ func TestRetryPolicyRestartsYieldedAttemptAtOnce(t *testing.T) {
 	if delay != 0 || exhausted {
 		t.Fatalf("yielded attempt: delay %s exhausted %v", delay, exhausted)
 	}
+	state.Attempt.Reason = filament.AttemptReasonShutdown
+	state.Attempt.Lease.Attempt.Token++
+	if delay, exhausted := s.retryPolicy(state); delay != 0 || exhausted {
+		t.Fatalf("shut down attempt: delay %s exhausted %v", delay, exhausted)
+	}
 	state.Attempt.Reason = "network unavailable"
 	state.Attempt.Lease.Attempt.Token++
 	if delay, _ := s.retryPolicy(state); delay != 5*time.Second {
 		t.Fatalf("first failure after a roll: delay %s, want 5s", delay)
+	}
+}
+
+type probeDispatcher struct {
+	workload filament.Workload
+	err      error
+	probes   int
+}
+
+func (d *probeDispatcher) Dispatch(context.Context, filament.RunSpec) (filament.RunHandle, error) {
+	return nil, errors.New("unexpected dispatch")
+}
+func (d *probeDispatcher) Name() string { return "probe" }
+func (d *probeDispatcher) AttemptWorkload(context.Context, filament.RunID, string) (filament.Workload, error) {
+	d.probes++
+	return d.workload, d.err
+}
+
+type blindDispatcher struct{ filament.Dispatcher }
+
+func TestReconcileReapsLostAttemptOnlyOnProof(t *testing.T) {
+	expired, ended := time.Now().Add(-time.Second), time.Now().Add(-time.Minute)
+	lost := func(a *filament.Attempt) { a.ExpiresAt = expired }
+	unproven := func(a *filament.Attempt) {
+		a.ExpiresAt, a.EndedAt, a.Termination = expired, &ended, filament.AttemptUnproven
+	}
+	for _, tt := range []struct {
+		name     string
+		dispatch filament.Dispatcher
+		attempt  func(*filament.Attempt)
+		desired  filament.StreamDesiredState
+		returned bool
+		want     bool
+	}{
+		{name: "lost and finished", dispatch: &probeDispatcher{workload: filament.WorkloadFinished}, attempt: lost, want: true},
+		{name: "lost and collected", dispatch: &probeDispatcher{workload: filament.WorkloadAbsent}, attempt: lost, want: true},
+		{name: "lost and still up", dispatch: &probeDispatcher{workload: filament.WorkloadActive}, attempt: lost},
+		{name: "probe failed", dispatch: &probeDispatcher{workload: filament.WorkloadFinished, err: errors.New("api down")}, attempt: lost},
+		{name: "no probe", dispatch: blindDispatcher{}, attempt: lost},
+		{name: "unproven and finished", dispatch: &probeDispatcher{workload: filament.WorkloadFinished}, attempt: unproven, want: true},
+		{name: "unproven on a stopped stream", dispatch: &probeDispatcher{workload: filament.WorkloadFinished}, attempt: unproven, desired: filament.StreamStopped, want: true},
+		{name: "unproven under a live lease", dispatch: &probeDispatcher{workload: filament.WorkloadFinished}, attempt: func(a *filament.Attempt) {
+			unproven(a)
+			a.ExpiresAt = time.Now().Add(time.Minute)
+		}},
+		{name: "in process and killed", attempt: lost},
+		{name: "in process and returned", attempt: lost, returned: true, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			run, state := liveRun("a", version.Version)
+			tt.attempt(state.Attempt)
+			if tt.desired != "" {
+				state.Desired = tt.desired
+			}
+			store := &upgradeTestStore{runs: []filament.RunState{run}, states: map[filament.RunID]filament.StreamState{run.Run: state}}
+			s := New(runner.Deps{StreamStore: store}, tt.dispatch)
+			if tt.returned {
+				s.returned[state.Stream.ID] = state.Attempt.Lease.Attempt.ExecutionID
+			}
+			if err := s.Reconcile(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(store.reaped) == 1 && store.reaped[0] == state.Attempt.Lease; got != tt.want {
+				t.Fatalf("reaped %v, want %v", store.reaped, tt.want)
+			}
+		})
+	}
+}
+
+func TestLateReturnKeepsTheNewerExecutionsRecord(t *testing.T) {
+	s := New(runner.Deps{}, nil)
+	s.launched["stream"] = "second"
+	s.recordReturn("stream", "second", nil)
+	s.recordReturn("stream", "first", nil)
+	if got := s.returned["stream"]; got != "second" {
+		t.Fatalf("returned %q, want the newer execution", got)
+	}
+}
+
+func TestUnprovenReturnIsNotRecorded(t *testing.T) {
+	s := New(runner.Deps{}, nil)
+	s.launched["stream"] = "exec"
+	s.recordReturn("stream", "exec", fmt.Errorf("%w: close uncertain", runner.ErrCleanupUnproven))
+	if got, ok := s.returned["stream"]; ok {
+		t.Fatalf("returned %q, want no record of an unproven return", got)
+	}
+}
+
+func TestReconcileSpacesProbesOfABlockedAttempt(t *testing.T) {
+	run, state := liveRun("a", version.Version)
+	state.Attempt.ExpiresAt = time.Now().Add(-time.Second)
+	store := &upgradeTestStore{runs: []filament.RunState{run}, states: map[filament.RunID]filament.StreamState{run.Run: state}}
+	dispatch := &probeDispatcher{workload: filament.WorkloadActive}
+	s := New(runner.Deps{StreamStore: store}, dispatch)
+	for range 3 {
+		if err := s.Reconcile(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dispatch.probes != 1 || len(store.reaped) != 0 {
+		t.Fatalf("probes %d reaped %v, want one probe and no reap", dispatch.probes, store.reaped)
+	}
+}
+
+func TestRetryPolicyCountsReapedAttemptAsFailure(t *testing.T) {
+	s := New(runner.Deps{}, nil)
+	ended := time.Now()
+	_, state := liveRun("a", version.Version)
+	state.Attempt.EndedAt = &ended
+	state.Attempt.Termination = filament.AttemptReaped
+	state.Attempt.Reason = filament.AttemptReasonWorkerLost
+	if delay, exhausted := s.retryPolicy(state); delay != 5*time.Second || exhausted {
+		t.Fatalf("reaped attempt: delay %s exhausted %v", delay, exhausted)
 	}
 }
