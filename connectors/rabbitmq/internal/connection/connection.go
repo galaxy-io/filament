@@ -4,6 +4,7 @@ package connection
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/url"
@@ -40,7 +41,7 @@ func Validate(cfg filament.Config) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("rabbitmq: invalid uri: %w", err)
+		return errors.New("rabbitmq: invalid uri")
 	}
 	if u.Scheme != "rabbitmq-stream" && u.Scheme != "rabbitmq-stream+tls" {
 		return fmt.Errorf("rabbitmq: unsupported uri scheme %q", u.Scheme)
@@ -67,7 +68,13 @@ func Dial(ctx context.Context, raw string) (*stream.Environment, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	env, err := stream.NewEnvironment(stream.NewEnvironmentOptions().SetUri(raw))
+	opts := stream.NewEnvironmentOptions().SetUri(raw)
+	if u, err := url.Parse(raw); err == nil && u.Scheme == "rabbitmq-stream+tls" && u.Hostname() != "" {
+		// The pinned client does not copy the URI host into the TLS config.
+		// A handshake without ServerName is rejected.
+		opts.SetTLSConfig(&tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12})
+	}
+	env, err := stream.NewEnvironment(opts)
 	if err != nil {
 		if env != nil {
 			_ = env.Close()

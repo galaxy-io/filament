@@ -27,6 +27,7 @@ type encoded struct {
 }
 
 type prepared struct {
+	dest     *destination
 	messages []*amqp.AMQP10
 	sizes    []int64
 	encoded  encoded
@@ -38,6 +39,7 @@ func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error
 	if err != nil {
 		return out, err
 	}
+	out.dest = d
 	if b.Operations().Len() != 0 && b.Operations().Len() != b.NumRows() {
 		return out, fmt.Errorf("rabbitmq sink: operation count differs from row count")
 	}
@@ -114,11 +116,25 @@ func sequenceColumn(rows arrow.RecordBatch) ([]int64, error) {
 		return nil, fmt.Errorf("rabbitmq sink: %s must be an int64 column", rowmodel.AuditSequenceField)
 	}
 	ids := make([]int64, int(rows.NumRows()))
+	anyValue := false
+	nullAt := -1
 	for i := range ids {
 		if col.IsNull(i) {
-			return nil, fmt.Errorf("rabbitmq sink: %s is null in row %d", rowmodel.AuditSequenceField, i)
+			if nullAt < 0 {
+				nullAt = i
+			}
+			continue
 		}
+		anyValue = true
 		ids[i] = col.Value(i)
+	}
+	// A CDC snapshot writes a null sequence for every row. That batch has no
+	// publishing ids of its own and continues from the watermark.
+	if !anyValue {
+		return nil, nil
+	}
+	if nullAt >= 0 {
+		return nil, fmt.Errorf("rabbitmq sink: %s is null in row %d", rowmodel.AuditSequenceField, nullAt)
 	}
 	return ids, nil
 }
