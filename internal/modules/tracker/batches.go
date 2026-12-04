@@ -214,11 +214,16 @@ func (m *Module) clock() time.Time {
 	return time.Now()
 }
 
-// raiseTotals lifts the stored run totals to a terminal fact's. Batch totals
-// still pending when a tracker restarted are lost, so the stored ones can
-// trail the engine's; a fact from another process carries zero and changes
-// nothing.
-func raiseTotals(r *filament.RunState, records, bytes int64) {
+// raiseTotals lifts the stored run and resource totals to a terminal fact's.
+// Batch totals still pending when a tracker restarted are lost, so the stored
+// ones can trail the engine's; a fact from another process carries zero and
+// changes nothing.
+func raiseTotals(r *filament.RunState, records, bytes int64, resources []events.ResourceTotal) {
 	r.Records = max(r.Records, records)
 	r.Bytes = max(r.Bytes, bytes)
+	for _, total := range resources {
+		rs := resourceRef(r, total.Resource)
+		rs.Records = max(rs.Records, total.Records)
+		rs.Bytes = max(rs.Bytes, total.Bytes)
+	}
 }

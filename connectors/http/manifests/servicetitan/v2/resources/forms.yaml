@@ -1,0 +1,54 @@
+resources:
+  - name: forms
+    path: /forms/v2/tenant/{{ config.tenant_id }}/forms
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      published: bool?
+      hasConditionalLogic: bool?
+      hasTriggers: bool?
+      active: bool?
+      createdById: int64?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+      status: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: form_submissions
+    path: /forms/v2/tenant/{{ config.tenant_id }}/submissions
+    primary_key: [id]
+    fields:
+      id: int64
+      formId: int64?
+      formName: string?
+      status: string?
+      submittedOn: string
+      createdById: int64?
+      owners: json?
+      units: json?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+      status: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+    incremental:
+      cursor_field: submittedOn
+      start_param: submittedOnOrAfter
+      inject_into: query
+      comparator: time
+      checkpoint_key: form_submissions_submitted_on

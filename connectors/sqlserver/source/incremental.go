@@ -6,22 +6,27 @@ package sqlserver
 // from a watermark taken before it starts; later runs read the rows after the
 // watermark, up to a high mark taken when the run starts.
 //
+// The cursor is a NOT NULL datetime, integer or rowversion column. A
+// configured start value replaces the first run's backfill: the run reads the
+// rows after it.
+//
 // A datetime cursor misses a row whose transaction commits with an older
 // value after the high mark was read; a lookback re-reads a recent window for
 // an upsert sink to fold. A rowversion cursor is exact: the high mark stays
 // below MIN_ACTIVE_ROWVERSION(), so no open transaction can still commit
-// beneath it.
+// beneath it. An integer cursor sees only rows whose value grows, such as an
+// identity on an append-only table.
 
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/connectors/internal/sqlcursor"
 )
 
 // PlanIncremental builds a resumable keyset backfill on the first run and a
@@ -47,32 +52,34 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, err
 		}
-		if isRowversion(cursor.decl()) && s.cursorLookbacks[name] > 0 {
-			return nil, fmt.Errorf("incremental %q: a rowversion cursor is exact and takes no lookback", name)
+		if s.cursorLookbacks[name] > 0 && !isTimeCursor(cursor.decl) {
+			return nil, fmt.Errorf("incremental %q: a lookback needs a datetime cursor, not %s", name, cursor.decl)
+		}
+		start := ""
+		if raw := strings.TrimSpace(cursors[name].Start); raw != "" {
+			if start, err = s.normalizeStart(ctx, cursor, raw); err != nil {
+				return nil, fmt.Errorf("incremental %q: %w", name, err)
+			}
 		}
 		cols, types := incrementalKey(cursor, t.pks)
-		if old, ok := checkpoint.ParseKeyset(prev[name]); ok {
-			if old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) &&
-				slices.Equal(old.Types, types) && len(old.Shards) == 1 {
-				plan[name] = old.ToCheckpoint(name)
-				continue
-			}
-			if old.Mode == checkpoint.ModeIncrementalBackfill {
-				if promoted, valid := checkpoint.PromoteIncrementalBackfill(prev[name]); valid {
-					target, _ := checkpoint.ParseKeyset(promoted)
-					if slices.Equal(target.Cols, cols) && slices.Equal(target.Types, types) && len(old.Shards) > 0 {
-						plan[name] = old.ToCheckpoint(name)
-						continue
-					}
-				}
-			}
+		if reused, ok := sqlcursor.ReusePlan(name, prev[name], cols, types, start); ok {
+			plan[name] = reused
+			continue
+		}
+		if start != "" {
+			plan[name] = checkpoint.KeysetCheckpoint{
+				Mode: checkpoint.ModeIncremental, Cols: cols, Types: types,
+				Shards: []checkpoint.KeysetShard{{}},
+				Meta:   map[string]string{sqlcursor.MetaStart: start},
+			}.ToCheckpoint(name)
+			continue
 		}
 		keys := keyColumns(cols, types)
 		fence, err := s.rowversionFence(ctx, keys)
 		if err != nil {
 			return nil, fmt.Errorf("incremental %q initial watermark: %w", name, err)
 		}
-		start, err := s.incrementalHigh(ctx, s.db, t, keys, fence)
+		high, err := s.incrementalHigh(ctx, s.db, t, keys, fence)
 		if err != nil {
 			return nil, fmt.Errorf("incremental %q initial watermark: %w", name, err)
 		}
@@ -80,7 +87,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		if err != nil {
 			return nil, fmt.Errorf("incremental %q backfill plan: %w", name, err)
 		}
-		backfill = checkpoint.AsIncrementalBackfill(backfill, cols, types, start, s.cursorLookbacks[name])
+		backfill = checkpoint.AsIncrementalBackfill(backfill, cols, types, high, s.cursorLookbacks[name])
 		plan[name] = backfill.ToCheckpoint(name)
 	}
 	return plan, nil
@@ -99,16 +106,15 @@ func (s *Source) configureCursors(resources []string, cursors map[string]filamen
 	// resource without a cursor field, or not in cursors at all, selects its
 	// cursor afresh rather than keep one an earlier call set.
 	for _, resource := range resources {
-		config := cursors[resource]
-		if config.LookbackSeconds < 0 {
-			return fmt.Errorf("incremental %q lookback must be non-negative", resource)
+		if err := sqlcursor.CheckSettings(resource, cursors[resource]); err != nil {
+			return err
 		}
-		if config.Field != "" {
-			s.cursorColumns[resource] = config.Field
+		if field := cursors[resource].Field; field != "" {
+			s.cursorColumns[resource] = field
 		} else {
 			delete(s.cursorColumns, resource)
 		}
-		s.cursorLookbacks[resource] = int(config.LookbackSeconds)
+		s.cursorLookbacks[resource] = int(cursors[resource].LookbackSeconds)
 	}
 	return nil
 }
@@ -116,8 +122,8 @@ func (s *Source) configureCursors(resources []string, cursors map[string]filamen
 // incrementalKey is the watermark's key: the cursor, then the primary key
 // columns other than the cursor, which order rows that share a cursor value.
 // A cursor that is the whole primary key is a key of one column.
-func incrementalKey(cursor column, pks []column) (cols, types []string) {
-	cols, types = []string{cursor.name}, []string{cursor.keyDecl()}
+func incrementalKey(cursor keyColumn, pks []column) (cols, types []string) {
+	cols, types = []string{cursor.name}, []string{cursor.decl}
 	for _, c := range pks {
 		if c.name != cursor.name {
 			cols, types = append(cols, c.name), append(types, c.keyDecl())
@@ -126,52 +132,29 @@ func incrementalKey(cursor column, pks []column) (cols, types []string) {
 	return cols, types
 }
 
-// incrementalCursor resolves the table's cursor column: the configured one,
-// or the first conventional name that is an eligible type.
-func (s *Source) incrementalCursor(t *table) (column, error) {
-	var name string
+// incrementalCursor resolves the table's cursor: the configured column, or
+// the recommended one.
+func (s *Source) incrementalCursor(t *table) (keyColumn, error) {
+	var c column
 	if configured := s.cursorColumns[t.name]; configured != "" {
-		c, err := t.column(configured)
-		if err != nil {
-			return column{}, fmt.Errorf("incremental %q cursor: %w", t.name, err)
+		var err error
+		if c, err = t.column(configured); err != nil {
+			return keyColumn{}, fmt.Errorf("incremental %q cursor: %w", t.name, err)
 		}
-		name = c.name
-	}
-	if name == "" {
-		for _, candidate := range cursorNamePriority {
-			for _, c := range t.cols {
-				if strings.EqualFold(c.name, candidate) && cursorEligible(c) {
-					name = c.name
-					break
-				}
-			}
-			if name != "" {
-				break
-			}
+	} else {
+		i := filament.RecommendCursorColumn(cursorColumns(t, ""))
+		if i < 0 {
+			return keyColumn{}, fmt.Errorf("incremental %q needs a cursor; configure the pipeline resource cursor", t.name)
 		}
-	}
-	if name == "" {
-		for _, c := range t.cols {
-			if isRowversion(c.decl()) {
-				name = c.name
-				break
-			}
-		}
-	}
-	if name == "" {
-		return column{}, fmt.Errorf("incremental %q has no supported cursor column; configure the pipeline resource cursor", t.name)
-	}
-	c, err := t.column(name)
-	if err != nil {
-		return column{}, fmt.Errorf("incremental %q cursor: %w", t.name, err)
+		c = t.cols[i]
 	}
 	if !isCursorType(c.decl()) {
-		return column{}, fmt.Errorf("incremental %q cursor column %q must be a datetime or rowversion column, got %q", t.name, c.name, c.decl())
+		return keyColumn{}, fmt.Errorf("incremental %q cursor column %q must be a datetime, integer or rowversion column, got %q", t.name, c.name, c.decl())
 	}
 	if c.nullable {
-		return column{}, fmt.Errorf("incremental %q cursor column %q must be NOT NULL", t.name, c.name)
+		return keyColumn{}, fmt.Errorf("incremental %q cursor column %q must be NOT NULL", t.name, c.name)
 	}
-	return c, nil
+	return keyColumn{name: c.name, decl: c.keyDecl()}, nil
 }
 
 // incrementalJob reads the rows after a table's watermark.
@@ -200,9 +183,16 @@ func (s *Source) incrementalJob(ctx context.Context, sink arrowbatch.Inlet, name
 			return nil
 		}
 		var args []any
-		clauses := []string{"t." + quoteIdent(keys[0].name) + " IS NOT NULL"}
-		if low := ks.Shards[0].Key; len(low) == len(keys) {
-			if lookback == 0 {
+		clauses := []string{keys[0].ref() + " IS NOT NULL"}
+		low := ks.Shards[0].Key
+		if start := ks.Meta[sqlcursor.MetaStart]; len(low) == 0 && start != "" {
+			clauses = append(clauses, tupleCmp(keys[:1], ">", []string{start}, &args))
+		}
+		if len(low) == len(keys) {
+			// Under a row limit, rows a lookback re-reads can fill the whole
+			// read and hold the watermark where it was for good, so a limited
+			// read starts after the watermark.
+			if lookback == 0 || limit > 0 {
 				clauses = append(clauses, tupleCmp(keys, ">", low, &args))
 			} else {
 				// A lookback re-reads from a cursor value, inclusive; one
@@ -236,7 +226,7 @@ func (s *Source) incrementalHigh(ctx context.Context, q querier, t *table, keys 
 	cols := make([]string, len(keys))
 	values := make([]string, len(keys))
 	for i, k := range keys {
-		cols[i] = "t." + quoteIdent(k.name)
+		cols[i] = k.ref()
 		values[i] = keyValue(k.decl, cols[i])
 	}
 	where := cols[0] + " IS NOT NULL"
@@ -311,10 +301,11 @@ func minTime(decl string) time.Time {
 	}
 }
 
+// keyColumns rebuilds a checkpoint's key columns.
 func keyColumns(names, types []string) []keyColumn {
 	keys := make([]keyColumn, len(names))
-	for i := range names {
-		keys[i] = keyColumn{name: names[i], decl: typeAt(types, i)}
+	for i, name := range names {
+		keys[i] = keyColumn{name: name, decl: typeAt(types, i)}
 	}
 	return keys
 }

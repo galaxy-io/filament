@@ -98,7 +98,7 @@ type SinkCapabilities struct {
 	PreferredBatchRows int
 	// PreferredBatchBytes is the sink's preferred approximate unencoded value
 	// bytes per Apply, used when the run does not set Options.BatchMaxBytes.
-	// 0 leaves batches unbounded by bytes.
+	// 0 defers to the engine default.
 	PreferredBatchBytes int64
 	// PreferredFlushInterval is used when the pipeline does not explicitly
 	// choose a flush interval. Zero uses the engine default.

@@ -6560,6 +6560,11 @@
             },
             "title": "partitions",
             "description": "The resource's partitions an edge may select; empty when it is not partitioned."
+          },
+          "cursorStart": {
+            "type": "boolean",
+            "title": "cursor_start",
+            "description": "The source takes a cursor start value in place of a first-run backfill."
           }
         },
         "title": "ResourceColumns",
@@ -6580,6 +6585,11 @@
             "type": "string",
             "title": "lookback_seconds",
             "format": "int64"
+          },
+          "start": {
+            "type": "string",
+            "title": "start",
+            "description": "start is a cursor value in the source's text form. When set, the first run\n reads only rows whose cursor is greater than it instead of backfilling."
           }
         },
         "title": "ResourceCursorConfig",

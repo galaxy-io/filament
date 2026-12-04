@@ -1,0 +1,233 @@
+version: 1
+name: claude
+display_name: Claude
+description: Developer platform for building with Claude models, where organizations manage workspaces, members and API keys and track token usage and spend.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-claude-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-claude-light.svg
+api_version: "2026-10-21"
+config:
+  admin_api_key:
+    type: secret
+    required: true
+    help: Admin API key from Claude Console > Settings > Admin keys. It starts with sk-ant-admin.
+defaults:
+  method: GET
+  response:
+    pagination:
+      cursor:
+        response: last_id
+        request: query.after_id
+        more: has_more
+        null_terminates: true
+field_sets:
+  report_bucket:
+    starting_at: timestamptz
+    ending_at: timestamptz
+    results: json
+connection:
+  base_url: https://api.anthropic.com
+  auth:
+    header: {name: x-api-key, value: config.admin_api_key}
+  headers:
+    Accept: application/json
+    anthropic-version: "2026-10-21"
+  timeout_seconds: 60
+  rate_limit:
+    requests_per_second: 2
+resources:
+  - name: organization
+    path: /v1/organizations/me
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      name: string
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $
+      cardinality: one
+      pagination: none
+
+  - name: workspaces
+    path: /v1/organizations/workspaces
+    query: {limit: "100", include_archived: "true", include_default: "true"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      name: string
+      display_color: string?
+      created_at: timestamptz
+      archived_at: timestamptz?
+      tags: json?
+      data_residency: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Member and rate limit reads skip archived workspaces and the default
+  # workspace, which have no member list of their own.
+  - name: active_workspaces
+    path: /v1/organizations/workspaces
+    query: {limit: "100"}
+    records: $.data
+    capture_only: true
+    primary_key: [id]
+    fields:
+      id: string
+    capture: {workspace_id: id}
+
+  - name: workspace_members
+    path: /v1/organizations/workspaces/{workspace_id}/members
+    params: {workspace_id: parent.workspace_id}
+    for_each: active_workspaces
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [workspace_id, user_id]
+    fields:
+      workspace_id: string
+      user_id: string
+      type: string
+      workspace_role: string
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: users
+    path: /v1/organizations/users
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      email: string
+      name: string?
+      role: string
+      added_at: timestamptz
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: invites
+    path: /v1/organizations/invites
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      email: string
+      role: string
+      status: string
+      invited_at: timestamptz
+      expires_at: timestamptz
+      accepted_at: timestamptz?
+      rbac_group_ids: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: api_keys
+    path: /v1/organizations/api_keys
+    query: {limit: "100"}
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      name: string
+      status: string
+      workspace_id: {path: scope.workspace_id, type: string, nullable: true}
+      partial_key_hint: string?
+      created_at: timestamptz
+      expires_at: timestamptz?
+      created_by: json?
+      principal: json?
+      scope: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: rate_limits
+    path: /v1/organizations/rate_limits
+    records: $.data
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      group_type: {path: group.type, type: string}
+      group_id: {path: group.id, type: string}
+      group: json
+      models: json?
+      limits: json
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        null_terminates: true
+
+  - name: workspace_rate_limits
+    path: /v1/organizations/workspaces/{workspace_id}/rate_limits
+    params: {workspace_id: parent.workspace_id}
+    for_each: active_workspaces
+    records: $.data
+    primary_key: [workspace_id, rate_limit_id]
+    fields:
+      workspace_id: string
+      rate_limit_id: string
+      type: string
+      group_type: {path: group.type, type: string}
+      group_id: {path: group.id, type: string}
+      group: json
+      models: json?
+      limits: json
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        null_terminates: true
+
+  # One row per UTC day. results holds one entry per combination of the
+  # grouped dimensions, so a re-read day replaces that day's rows whole.
+  - name: usage_report
+    path: /v1/organizations/usage_report/messages?group_by[]=model&group_by[]=workspace_id&group_by[]=api_key_id&group_by[]=account_id&group_by[]=service_account_id&group_by[]=service_tier&group_by[]=context_window&group_by[]=inference_geo&group_by[]=speed
+    # Full reads send the same fixed floor that incremental reads start from.
+    query: {starting_at: "2023-01-01T00:00:00Z", bucket_width: 1d, limit: "7"}
+    records: $.data
+    primary_key: [starting_at]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: starting_at
+      start_param: starting_at
+      inject_into: query
+      comparator: time
+      checkpoint_key: usage_report_starting_at
+      initial: "2023-01-01T00:00:00Z"
+      overlap_seconds: 259200
+
+  - name: cost_report
+    path: /v1/organizations/cost_report?group_by[]=workspace_id&group_by[]=description
+    query: {starting_at: "2023-01-01T00:00:00Z", bucket_width: 1d, limit: "31"}
+    records: $.data
+    primary_key: [starting_at]
+    use_fields: [report_bucket]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+    pagination:
+      cursor:
+        response: next_page
+        request: query.page
+        more: has_more
+        null_terminates: true
+    incremental:
+      cursor_field: starting_at
+      start_param: starting_at
+      inject_into: query
+      comparator: time
+      checkpoint_key: cost_report_starting_at
+      initial: "2023-01-01T00:00:00Z"
+      overlap_seconds: 259200
+discovery:
+  mode: static
