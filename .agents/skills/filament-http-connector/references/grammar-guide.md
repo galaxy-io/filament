@@ -212,6 +212,13 @@ In expanded fields, nullable is `nullable: true`, not a `?` in `type`.
 Fixed decimal fields may set `rounding: half_even` with `precision` and `scale`
 to round excess fractional digits. Without it, values that exceed the declared
 scale fail.
+Timestamp and timestamptz fields may set `unit: seconds`, `unit: milliseconds`
+or `unit: microseconds` for numeric epoch values, as in
+`created_at: { type: timestamptz, unit: milliseconds }`. A declared unit is
+used exactly, with no guessing. Without it, the epoch unit is guessed from the
+value's magnitude, which cannot be right for every API near the boundaries
+between units. When a field with a declared unit is the incremental cursor,
+the same unit applies to its epoch cursor values.
 `primary_key: []` is valid when rows have no stable identity. Do not manufacture
 a key from text or timestamps that can repeat.
 
