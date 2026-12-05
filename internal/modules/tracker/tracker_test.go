@@ -1524,7 +1524,11 @@ func (s runStampsStore) LoadRun(ctx context.Context, tenant filament.TenantID, r
 	if err != nil {
 		return state, err
 	}
-	if override, ok := s.stamps[run]; ok {
+	return s.applyStamps(state), nil
+}
+
+func (s runStampsStore) applyStamps(state filament.RunState) filament.RunState {
+	if override, ok := s.stamps[state.Run]; ok {
 		state.CreatedAt = override.CreatedAt
 		state.ScheduledAt = override.ScheduledAt
 		state.RequestedAt = override.RequestedAt
@@ -1532,7 +1536,33 @@ func (s runStampsStore) LoadRun(ctx context.Context, tenant filament.TenantID, r
 		state.EndedAt = override.EndedAt
 		state.UpdatedAt = override.UpdatedAt
 	}
-	return state, nil
+	return state
+}
+
+// PromoteResourceCheckpoint keeps the stamp overrides visible to
+// the promotion decision, which now reads run records through the
+// transaction reader instead of the store.
+func (s runStampsStore) PromoteResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	return s.Store.PromoteResourceCheckpoint(ctx, tenant, key, run, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		return decide(stored, stampRunReader{store: s, runs: runs})
+	})
+}
+
+type stampRunReader struct {
+	store runStampsStore
+	runs  filament.PromotionRunReader
+}
+
+func (r stampRunReader) LoadRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
+	state, err := r.runs.LoadRun(ctx, tenant, id)
+	if err != nil {
+		return state, err
+	}
+	return r.store.applyStamps(state), nil
+}
+
+func (r stampRunReader) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.RunState, int, error) {
+	return r.runs.ListRuns(ctx, f)
 }
 
 func runStaleTerminalScenario(t *testing.T, ds *runStampsStore, types []string, keys map[filament.RunID]string, order []filament.RunID) (filament.Checkpoint, filament.Checkpoint) {
@@ -1854,12 +1884,200 @@ func TestTrackerResyncResetWindowRejectsPreResetTerminal(t *testing.T) {
 	}
 }
 
-// TestPromotionTargetStreamResetWindow covers the stream side of
+// resetRaceStore attempts a competing checkpoint write while a
+// promotion transaction is mid-decision: the write starts after
+// the decision returns and before the promotion saves, the
+// concurrent interleaving of the reset window. On the sqlite
+// store the write blocks on the promotion transaction's
+// connection, which the wrapper records.
+type resetRaceStore struct {
+	*runStampsStore
+	key     filament.ResourceCheckpointKey
+	armed   bool
+	fired   bool
+	blocked bool
+	done    chan error
+	write   func(ctx context.Context) error
+}
+
+func (s *resetRaceStore) PromoteResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	return s.runStampsStore.PromoteResourceCheckpoint(ctx, tenant, key, run, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		save, ok, err := decide(stored, runs)
+		if err == nil && ok && s.armed && !s.fired {
+			s.fired = true
+			attempted := make(chan struct{})
+			s.done = make(chan error, 1)
+			go func() {
+				close(attempted)
+				s.done <- s.write(ctx)
+			}()
+			<-attempted
+			select {
+			case writeErr := <-s.done:
+				s.done <- writeErr
+			case <-time.After(100 * time.Millisecond):
+				s.blocked = true
+			}
+		}
+		return save, ok, err
+	})
+}
+
+// TestTrackerConcurrentResetMarkerSurvivesStalePromotion covers the
+// concurrent form of the reset window: run r1's redelivered
+// terminal reads the pre-reset checkpoint, the resync run r2 saves
+// its reset marker, and only then does r1 write. The marker must
+// survive: a promotion decided from a checkpoint that no longer
+// stands must not overwrite the reset.
+func TestTrackerConcurrentResetMarkerSurvivesStalePromotion(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	ended := base.Add(time.Minute)
+	r1Stamps := filament.RunState{StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended}
+	r2Stamps := filament.RunState{StartedAt: base.Add(time.Hour), RequestedAt: base.Add(time.Hour), CreatedAt: base.Add(time.Hour), UpdatedAt: base.Add(time.Hour)}
+	ds := &resetRaceStore{runStampsStore: &runStampsStore{Store: sqlite.NewMemory(), stamps: map[filament.RunID]filament.RunState{"r1": r1Stamps, "r2": r2Stamps}}}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:      []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
+	}
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok {
+		t.Fatal("resource checkpoint key unavailable")
+	}
+	ds.key = key
+	ds.write = func(ctx context.Context) error {
+		return ds.Store.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r2", Checkpoint: checkpoint.NewResetCheckpoint(key.Resource)})
+	}
+	plan := checkpoint.KeysetCheckpoint{
+		Mode: checkpoint.ModeIncremental, Cols: []string{"id"}, Types: []string{"bigint"},
+		Shards: []checkpoint.KeysetShard{{Key: []string{"50"}}},
+	}.ToCheckpoint("users")
+	if err := ds.SaveResourceCheckpoint(ctx, "t1", filament.ResourceCheckpointState{Key: key, Run: "r0", Checkpoint: plan}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: "r1", Resource: "users", At: time.Now()}
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewShardDelta("users", 0, []string{"200"}, 0),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	runEnv := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, m, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+
+	// The resync run exists but has not reset yet. Arm the race:
+	// the marker lands between the redelivered terminal's
+	// promotion check and its write.
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r2", Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	ds.armed = true
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+	if !ds.fired {
+		t.Fatal("reset race never fired: the promotion made no decision to race")
+	}
+	if !ds.blocked {
+		t.Fatal("reset marker write completed during the promotion: the decision and write are not atomic")
+	}
+	if err := <-ds.done; err != nil {
+		t.Fatalf("reset marker write: %v", err)
+	}
+
+	stored, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Run != "r2" || !checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+		t.Fatalf("route checkpoint after concurrent reset = run %s raw %v, want the r2 reset marker (a promotion decided before the reset must not overwrite it)", stored.Run, stored.Checkpoint.Raw())
+	}
+}
+
+// TestTrackerConcurrentStreamResetSurvivesStalePromotion covers
+// the stream form of the reset window: the bootstrap run's
+// terminal redelivers after a tracker restart while the resync
+// run resets the member. The reset write blocks on the
+// promotion transaction, then deletes the promoted checkpoint,
+// so the resync run plans from a pending member instead of the
+// pre-reset progress.
+func TestTrackerConcurrentStreamResetSurvivesStalePromotion(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	ds := &resetRaceStore{runStampsStore: &runStampsStore{Store: sqlite.NewMemory(), stamps: map[filament.RunID]filament.RunState{}}}
+	m := New()
+	ctx := context.Background()
+	if err := m.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		Resources:         []string{"users"},
+		IngestionTypes:    map[string]filament.IngestionType{"users": filament.IngestionCDCMerge},
+		ReplicationStream: &filament.StreamRef{ID: "stream-1"},
+	}
+	key, ok := request.ResourceCheckpointKey("users")
+	if !ok || key.ReplicationStreamID != "stream-1" {
+		t.Fatal("stream resource checkpoint key unavailable")
+	}
+	resyncRequest := request
+	resyncRequest.Resync = []string{"users"}
+	ds.write = func(ctx context.Context) error {
+		return ds.Store.DeleteResourceCheckpoint(ctx, "t1", key)
+	}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunRunning, Request: request, StartedAt: base, RequestedAt: base, CreatedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+	resource := events.Envelope{Tenant: "t1", Run: "r1", Resource: "users", At: time.Now()}
+	deliver(t, m, 1, events.BatchWritten, resource, events.BatchWrittenEvent{
+		Records: 1, Checkpoint: checkpoint.NewStreamDelta("users", "0/200", 7),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})
+	runEnv := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, m, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+	if _, err := ds.LoadResourceCheckpoint(ctx, "t1", key); err != nil {
+		t.Fatalf("stream checkpoint after bootstrap completion: %v", err)
+	}
+
+	// The resync run exists but has not reset yet. Arm the race:
+	// the reset lands between the redelivered terminal's
+	// promotion decision and its write.
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r2", Tenant: "t1", Status: filament.RunRunning, Request: resyncRequest, StartedAt: base.Add(time.Hour), RequestedAt: base.Add(time.Hour), CreatedAt: base.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	ds.armed = true
+	restarted := New()
+	if err := restarted.Mount(ctx, module.Deps{DataStore: ds}); err != nil {
+		t.Fatalf("remount: %v", err)
+	}
+	deliver(t, restarted, 2, events.RunCompleted, runEnv, events.RunCompletedEvent{Records: 1})
+	if !ds.fired {
+		t.Fatal("stream reset race never fired: the promotion made no decision to race")
+	}
+	if !ds.blocked {
+		t.Fatal("stream reset completed during the promotion: the decision and write are not atomic")
+	}
+	if err := <-ds.done; err != nil {
+		t.Fatalf("stream reset write: %v", err)
+	}
+	if _, err := ds.LoadResourceCheckpoint(ctx, "t1", key); !errors.Is(err, filament.ErrNotFound) {
+		t.Fatalf("stream checkpoint after concurrent reset err = %v, want absent (the reset must discard the pre-reset promotion)", err)
+	}
+}
+
+// TestPromotionDecisionStreamResetWindow covers the stream side of
 // the reset window: a stream reset hides the route checkpoint, so
 // an absent checkpoint with a newer resync run on record rejects a
 // pre-reset promotion, while the resync run's own promotion and a
 // first bootstrap with no resync on record still save.
-func TestPromotionTargetStreamResetWindow(t *testing.T) {
+func TestPromotionDecisionStreamResetWindow(t *testing.T) {
 	base := time.Unix(1700000000, 0)
 	ds := sqlite.NewMemory()
 	m := New()
@@ -1880,7 +2098,7 @@ func TestPromotionTargetStreamResetWindow(t *testing.T) {
 	stale := filament.RunState{Run: "r1", Tenant: "t1", Request: request, StartedAt: base, RequestedAt: base, CreatedAt: base}
 	cp := checkpoint.NewStreamDelta("users", "0/200", 7)
 
-	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, cp, stale); err != nil || !save {
+	if _, save, err := m.promotionDecision(ctx, "t1", "r1", key, cp, stale, nil, ds); err != nil || !save {
 		t.Fatalf("first bootstrap promotion = save %v, err %v, want save", save, err)
 	}
 
@@ -1889,20 +2107,20 @@ func TestPromotionTargetStreamResetWindow(t *testing.T) {
 	if err := ds.SaveRun(ctx, filament.RunState{Run: "r2", Tenant: "t1", Status: filament.RunRunning, Request: resyncRequest, StartedAt: base.Add(time.Hour), RequestedAt: base.Add(time.Hour), CreatedAt: base.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, cp, stale); err != nil || save {
+	if _, save, err := m.promotionDecision(ctx, "t1", "r1", key, cp, stale, nil, ds); err != nil || save {
 		t.Fatalf("pre-reset promotion in the reset window = save %v, err %v, want no save", save, err)
 	}
 
 	resync := filament.RunState{Run: "r2", Tenant: "t1", Request: resyncRequest, StartedAt: base.Add(time.Hour), RequestedAt: base.Add(time.Hour), CreatedAt: base.Add(time.Hour)}
-	if _, save, err := m.promotionTarget(ctx, "t1", "r2", key, cp, resync); err != nil || !save {
+	if _, save, err := m.promotionDecision(ctx, "t1", "r2", key, cp, resync, nil, ds); err != nil || !save {
 		t.Fatalf("resync run promotion = save %v, err %v, want save", save, err)
 	}
 }
 
-// TestPromotionTargetFullTieStreamProgress covers the stream side
+// TestPromotionDecisionFullTieStreamProgress covers the stream side
 // of the full tie: a higher sequence from an unordered run does
 // not save, while the identical position does.
-func TestPromotionTargetFullTieStreamProgress(t *testing.T) {
+func TestPromotionDecisionFullTieStreamProgress(t *testing.T) {
 	base := time.Unix(1700000000, 0)
 	ended := base.Add(time.Minute)
 	tied := filament.RunState{StartedAt: base, RequestedAt: base, CreatedAt: base, UpdatedAt: base, EndedAt: &ended}
@@ -1932,15 +2150,19 @@ func TestPromotionTargetFullTieStreamProgress(t *testing.T) {
 	state.Run = "r1"
 	state.Tenant = "t1"
 	state.Request = request
+	storedState, err := ds.LoadResourceCheckpoint(ctx, "t1", key)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/200", 7), state); err != nil || save {
-		t.Fatalf("promotionTarget with greater stream progress on a full tie = save %v, err %v, want no save", save, err)
+	if _, save, err := m.promotionDecision(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/200", 7), state, &storedState, ds); err != nil || save {
+		t.Fatalf("promotionDecision with greater stream progress on a full tie = save %v, err %v, want no save", save, err)
 	}
-	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/300", 5), state); err != nil || save {
-		t.Fatalf("promotionTarget with tied stream sequence at another position = save %v, err %v, want no save", save, err)
+	if _, save, err := m.promotionDecision(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/300", 5), state, &storedState, ds); err != nil || save {
+		t.Fatalf("promotionDecision with tied stream sequence at another position = save %v, err %v, want no save", save, err)
 	}
-	if _, save, err := m.promotionTarget(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/100", 5), state); err != nil || !save {
-		t.Fatalf("promotionTarget with equal stream progress on a full tie = save %v, err %v, want save", save, err)
+	if _, save, err := m.promotionDecision(ctx, "t1", "r1", key, checkpoint.NewStreamDelta("users", "0/100", 5), state, &storedState, ds); err != nil || !save {
+		t.Fatalf("promotionDecision with equal stream progress on a full tie = save %v, err %v, want save", save, err)
 	}
 }
 

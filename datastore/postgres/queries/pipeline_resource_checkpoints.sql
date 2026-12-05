@@ -146,3 +146,38 @@ SET membership_revision = membership_revision + 1
 FROM reset
 WHERE s.id = reset.replication_stream_id
   AND reset.previous_status <> 0;
+
+-- name: LoadResourceCheckpointForUpdate :one
+SELECT cursor, last_run_id, updated_at
+FROM pipeline_resource_checkpoints
+WHERE tenant_id = @tenant_id
+  AND pipeline_id = @pipeline_id
+  AND pipeline_version_id = @pipeline_version_id
+  AND route_key = @route_key
+  AND resource_name = @resource_name
+FOR UPDATE;
+
+-- name: InsertResourceCheckpointIfAbsent :execrows
+INSERT INTO pipeline_resource_checkpoints (
+  tenant_id, pipeline_id, pipeline_version_id, route_key, resource_name, cursor, last_run_id, updated_at
+)
+SELECT pipelines.tenant_id, @pipeline_id, @pipeline_version_id, @route_key, @resource_name, @cursor, @last_run_id, now()
+FROM pipelines
+WHERE pipelines.tenant_id = @tenant_id AND pipelines.id = @pipeline_id
+ON CONFLICT (pipeline_id, pipeline_version_id, route_key, resource_name) DO NOTHING;
+
+-- name: PipelineExistsForCheckpoint :one
+SELECT EXISTS (
+  SELECT 1 FROM pipelines
+  WHERE pipelines.tenant_id = @tenant_id AND pipelines.id = @pipeline_id
+);
+
+-- name: LoadStreamResourceCheckpointForUpdate :one
+SELECT r.status AS resource_status, c.cursor, c.last_run_id, c.updated_at
+FROM replication_streams AS s
+JOIN replication_stream_resources AS r ON r.replication_stream_id = s.id
+LEFT JOIN pipeline_resource_checkpoints AS c ON c.replication_stream_resource_id = r.id
+WHERE s.id = @replication_stream_id
+  AND s.tenant_id = @tenant_id
+  AND r.resource_name = @resource_name
+FOR UPDATE OF s, r;

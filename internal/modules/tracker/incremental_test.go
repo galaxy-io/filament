@@ -25,6 +25,14 @@ func (s *failOnceCheckpointStore) SaveResourceCheckpoint(ctx context.Context, te
 	return s.DataStore.SaveResourceCheckpoint(ctx, tenant, state)
 }
 
+func (s *failOnceCheckpointStore) PromoteResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	if !s.failed {
+		s.failed = true
+		return false, errors.New("checkpoint unavailable")
+	}
+	return s.DataStore.PromoteResourceCheckpoint(ctx, tenant, key, run, decide)
+}
+
 func TestWatermarkProgressIsNotPersistedBeforeBatchWrite(t *testing.T) {
 	m := New()
 	m.ds = sqlite.NewMemory()

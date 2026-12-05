@@ -1196,21 +1196,30 @@ func (m *Module) persistCheckpoint(
 // terminal fact is a late redelivery; saving would move the route
 // checkpoint backward, so it counts as persisted without writing.
 func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState, mode filament.ReadMode, reason checkpointReason) (bool, error) {
-	save, ok, err := m.promotionTarget(ctx, tenant, run, key, cp, state)
+	// The decision and its write run inside PromoteResourceCheckpoint's
+	// transaction, which locks the stored checkpoint (and, for stream
+	// checkpoints, the membership rows a reset writes) before
+	// deciding. A reset marker or a newer promotion therefore cannot
+	// land between the decision and the write: it commits first and
+	// the decision reads it, or it waits and overwrites after.
+	var promoted filament.Checkpoint
+	saved, err := m.ds.PromoteResourceCheckpoint(ctx, tenant, key, run, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		save, ok, err := m.promotionDecision(ctx, tenant, run, key, cp, state, stored, runs)
+		if ok {
+			promoted = save
+		}
+		return save, ok, err
+	})
 	if err != nil {
 		return false, err
 	}
-	if !ok {
-		return true, nil
+	if saved {
+		m.logCheckpointPersisted(run, promoted, mode, "pipeline", reason)
 	}
-	if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: save}); err != nil {
-		return false, err
-	}
-	m.logCheckpointPersisted(run, save, mode, "pipeline", reason)
 	return true, nil
 }
 
-// promotionTarget decides what a promotion may save. Run order
+// promotionDecision decides what a promotion may save. Run order
 // decides first: a promotion from a run that started before the
 // run that promoted the stored checkpoint is stale, and a
 // promotion from a later run saves even when its progress is
@@ -1231,9 +1240,13 @@ func (m *Module) promotePipelineCheckpoint(ctx context.Context, tenant filament.
 // either way. Keeping the stored checkpoint only costs a
 // re-read: the next run resumes from it and its stamps order it
 // newer.
-func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState) (filament.Checkpoint, bool, error) {
-	stored, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
-	if errors.Is(err, filament.ErrNotFound) {
+// promotionDecision returns the checkpoint a promotion may save
+// and whether saving is allowed at all, deciding from the stored
+// checkpoint the promotion transaction locked (nil when absent).
+// Run records are read through runs, inside the same transaction,
+// so the decision and its write stay atomic against reset writes.
+func (m *Module) promotionDecision(ctx context.Context, tenant filament.TenantID, run filament.RunID, key filament.ResourceCheckpointKey, cp filament.Checkpoint, state filament.RunState, stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+	if stored == nil {
 		// An absent route checkpoint is a first promotion, unless a
 		// resync reset the route first. A version-scoped reset saves
 		// a marker under the resync run, so it lands in the stored
@@ -1242,7 +1255,7 @@ func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, 
 		// its checkpoint: when a resync run started at or after this
 		// run, the promotion is pre-reset progress and must not save.
 		if key.ReplicationStreamID != "" {
-			if reset, err := m.streamResetPending(ctx, tenant, key, run, state); err != nil {
+			if reset, err := m.streamResetPending(ctx, tenant, key, run, state, runs); err != nil {
 				return nil, false, err
 			} else if reset {
 				return nil, false, nil
@@ -1250,13 +1263,10 @@ func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, 
 		}
 		return cp, true, nil
 	}
-	if err != nil {
-		return nil, false, err
-	}
 	if stored.Run == run {
 		return cp, true, nil
 	}
-	storedRun, err := m.ds.LoadRun(ctx, tenant, stored.Run)
+	storedRun, err := runs.LoadRun(ctx, tenant, stored.Run)
 	if errors.Is(err, filament.ErrNotFound) {
 		return cp, true, nil
 	}
@@ -1296,17 +1306,17 @@ func (m *Module) promotionTarget(ctx context.Context, tenant filament.TenantID, 
 // the resync run itself is the record. The promoting run is never
 // its own reset. A resync run older than the promoting run already
 // had its reset read past, so it does not block the promotion.
-func (m *Module) streamResetPending(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, state filament.RunState) (bool, error) {
+func (m *Module) streamResetPending(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, state filament.RunState, runs filament.PromotionRunReader) (bool, error) {
 	filter := filament.RunFilter{Tenant: tenant, PipelineID: key.PipelineID, Limit: 100}
 	if !state.StartedAt.IsZero() {
 		filter.Since = state.StartedAt
 	}
 	for {
-		runs, total, err := m.ds.ListRuns(ctx, filter)
+		page, total, err := runs.ListRuns(ctx, filter)
 		if err != nil {
 			return false, err
 		}
-		for _, candidate := range runs {
+		for _, candidate := range page {
 			if candidate.Run == run || !slices.Contains(candidate.Request.Resync, key.Resource) {
 				continue
 			}
@@ -1318,8 +1328,8 @@ func (m *Module) streamResetPending(ctx context.Context, tenant filament.TenantI
 				return true, nil
 			}
 		}
-		filter.Offset += len(runs)
-		if len(runs) == 0 || filter.Offset >= total {
+		filter.Offset += len(page)
+		if len(page) == 0 || filter.Offset >= total {
 			return false, nil
 		}
 	}

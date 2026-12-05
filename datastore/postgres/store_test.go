@@ -1115,6 +1115,206 @@ func TestStore_ReplicationStreamLifecycleAndCheckpoints(t *testing.T) {
 	}
 }
 
+// TestStore_PromoteResourceCheckpointAtomicAgainstReset covers the
+// concurrent form of the resync reset window on both checkpoint
+// kinds: a reset write attempted while a promotion transaction is
+// mid-decision must not be overwritten by that promotion. On a
+// stored row the reset waits on the promotion's lock and lands
+// after; on an absent row the first insert wins and the promotion
+// re-decides from the winner.
+func TestStore_PromoteResourceCheckpointAtomicAgainstReset(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	if _, err := store.CreatePipeline(ctx, &ingestionv1.Pipeline{Id: pipelineOne, TenantId: tenantA, Name: "promote"}); err != nil {
+		t.Fatalf("CreatePipeline: %v", err)
+	}
+	version, err := store.CreatePipelineVersion(ctx, tenantA, pipelineOne, &ingestionv1.PipelineVersion{Graph: &ingestionv1.PipelineGraph{}})
+	if err != nil {
+		t.Fatalf("CreatePipelineVersion: %v", err)
+	}
+	for _, run := range []filament.RunID{runOne, runHighWater} {
+		if err := store.SaveRun(ctx, filament.RunState{
+			Run: run, Tenant: tenantA, Status: filament.RunCompleted,
+			Request: filament.RunRequest{Tenant: tenantA, PipelineID: pipelineOne, PipelineVersionID: version.GetId()},
+		}); err != nil {
+			t.Fatalf("SaveRun %s: %v", run, err)
+		}
+	}
+	routeKey := filament.ResourceCheckpointKey{
+		PipelineID: pipelineOne, PipelineVersionID: version.GetId(), Route: "route/source/sink", Resource: "customers",
+	}
+	if err := store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+		Key: routeKey, Run: runOne, Checkpoint: checkpoint.NewStreamDelta("customers", "0/20", 4),
+	}); err != nil {
+		t.Fatalf("SaveResourceCheckpoint seed: %v", err)
+	}
+
+	markerDone := make(chan error, 1)
+	blocked := false
+	saved, err := store.PromoteResourceCheckpoint(ctx, tenantA, routeKey, runOne, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		if stored == nil || stored.Run != runOne {
+			t.Errorf("decide stored = %+v, want the seeded checkpoint", stored)
+			return nil, false, nil
+		}
+		if _, err := runs.LoadRun(ctx, tenantA, runOne); err != nil {
+			t.Errorf("decide LoadRun inside transaction: %v", err)
+			return nil, false, nil
+		}
+		attempted := make(chan struct{})
+		go func() {
+			close(attempted)
+			markerDone <- store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+				Key: routeKey, Run: runHighWater, Checkpoint: checkpoint.NewResetCheckpoint("customers"),
+			})
+		}()
+		<-attempted
+		select {
+		case err := <-markerDone:
+			markerDone <- err
+		case <-time.After(100 * time.Millisecond):
+			blocked = true
+		}
+		return checkpoint.NewStreamDelta("customers", "0/30", 5), true, nil
+	})
+	if err != nil || !saved {
+		t.Fatalf("PromoteResourceCheckpoint = saved %v, err %v, want saved", saved, err)
+	}
+	if !blocked {
+		t.Fatal("reset marker write completed during the promotion: the decision and write are not atomic")
+	}
+	if err := <-markerDone; err != nil {
+		t.Fatalf("reset marker write: %v", err)
+	}
+	loaded, err := store.LoadResourceCheckpoint(ctx, tenantA, routeKey)
+	if err != nil {
+		t.Fatalf("LoadResourceCheckpoint after reset: %v", err)
+	}
+	if loaded.Run != runHighWater || !checkpoint.IsResetCheckpoint(loaded.Checkpoint) {
+		t.Fatalf("checkpoint after concurrent reset = run %q raw %v, want the reset marker", loaded.Run, loaded.Checkpoint.Raw())
+	}
+
+	// A decision that refuses to save writes nothing.
+	saved, err = store.PromoteResourceCheckpoint(ctx, tenantA, routeKey, runOne, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		return nil, false, nil
+	})
+	if err != nil || saved {
+		t.Fatalf("refused promotion = saved %v, err %v, want not saved", saved, err)
+	}
+	loaded, err = store.LoadResourceCheckpoint(ctx, tenantA, routeKey)
+	if err != nil || loaded.Run != runHighWater {
+		t.Fatalf("checkpoint after refused promotion = %+v, err %v, want the marker untouched", loaded, err)
+	}
+
+	// Absent row: the marker insert and the promotion insert race;
+	// the marker stands either way, by overwriting after the
+	// promotion commits or by winning the insert and making the
+	// promotion re-decide against it.
+	absentKey := routeKey
+	absentKey.Route = "route/source/other"
+	absentMarkerDone := make(chan error, 1)
+	_, err = store.PromoteResourceCheckpoint(ctx, tenantA, absentKey, runOne, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		if stored != nil {
+			if checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+				return nil, false, nil
+			}
+			return checkpoint.NewStreamDelta("customers", "0/30", 5), true, nil
+		}
+		go func() {
+			absentMarkerDone <- store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+				Key: absentKey, Run: runHighWater, Checkpoint: checkpoint.NewResetCheckpoint("customers"),
+			})
+		}()
+		return checkpoint.NewStreamDelta("customers", "0/30", 5), true, nil
+	})
+	if err != nil {
+		t.Fatalf("PromoteResourceCheckpoint absent: %v", err)
+	}
+	if err := <-absentMarkerDone; err != nil {
+		t.Fatalf("absent reset marker write: %v", err)
+	}
+	loaded, err = store.LoadResourceCheckpoint(ctx, tenantA, absentKey)
+	if err != nil {
+		t.Fatalf("LoadResourceCheckpoint absent after reset: %v", err)
+	}
+	if loaded.Run != runHighWater || !checkpoint.IsResetCheckpoint(loaded.Checkpoint) {
+		t.Fatalf("absent checkpoint after concurrent reset = run %q raw %v, want the reset marker", loaded.Run, loaded.Checkpoint.Raw())
+	}
+
+	// Stream checkpoint: a stream reset attempted mid-promotion
+	// waits on the membership lock, then deletes the promoted
+	// checkpoint and returns the member to pending.
+	for _, connection := range []filament.Connection{
+		{ID: connectionOne, Tenant: tenantA, Kind: filament.ConnectorKindSource, Name: "source", Connector: "postgres"},
+		{ID: connectionTwo, Tenant: tenantA, Kind: filament.ConnectorKindSink, Name: "sink", Connector: "postgres"},
+	} {
+		if _, err := store.CreateConnection(ctx, connection); err != nil {
+			t.Fatalf("CreateConnection: %v", err)
+		}
+	}
+	stream, err := store.ResolveReplicationStream(ctx, filament.ReplicationStream{
+		ID: replicationOne, Tenant: tenantA, PipelineID: pipelineOne, Route: "route/source/sink",
+		SourceConnectionID: connectionOne, SinkConnectionID: connectionTwo,
+		ConsumerName:          "filament_60000000000040008000000000000001",
+		ConsumerConfig:        map[string]any{"kind": "postgres_lsn", "publication": "filament"},
+		ContinuityFingerprint: "compatible", CreatedFromPipelineVersionID: version.GetId(),
+	})
+	if err != nil {
+		t.Fatalf("ResolveReplicationStream: %v", err)
+	}
+	if _, err := store.ReconcileReplicationStreamResources(ctx, stream.ID, tenantA, []string{"customers"}, "snapshot"); err != nil {
+		t.Fatalf("ReconcileReplicationStreamResources: %v", err)
+	}
+	streamKey := routeKey
+	streamKey.ReplicationStreamID = stream.ID
+	if err := store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+		Key: streamKey, Run: runOne, Checkpoint: checkpoint.NewStreamDelta("customers", "0/20", 4),
+	}); err != nil {
+		t.Fatalf("SaveResourceCheckpoint stream seed: %v", err)
+	}
+	resetDone := make(chan error, 1)
+	streamBlocked := false
+	saved, err = store.PromoteResourceCheckpoint(ctx, tenantA, streamKey, runOne, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		if stored == nil || stored.Run != runOne {
+			t.Errorf("stream decide stored = %+v, want the seeded checkpoint", stored)
+			return nil, false, nil
+		}
+		attempted := make(chan struct{})
+		go func() {
+			close(attempted)
+			resetDone <- store.DeleteResourceCheckpoint(ctx, tenantA, streamKey)
+		}()
+		<-attempted
+		select {
+		case err := <-resetDone:
+			resetDone <- err
+		case <-time.After(100 * time.Millisecond):
+			streamBlocked = true
+		}
+		return checkpoint.NewStreamDelta("customers", "0/30", 5), true, nil
+	})
+	if err != nil || !saved {
+		t.Fatalf("stream PromoteResourceCheckpoint = saved %v, err %v, want saved", saved, err)
+	}
+	if !streamBlocked {
+		t.Fatal("stream reset completed during the promotion: the decision and write are not atomic")
+	}
+	if err := <-resetDone; err != nil {
+		t.Fatalf("stream reset write: %v", err)
+	}
+	if _, err := store.LoadResourceCheckpoint(ctx, tenantA, streamKey); !errors.Is(err, filament.ErrNotFound) {
+		t.Fatalf("stream checkpoint after concurrent reset err = %v, want ErrNotFound", err)
+	}
+
+	missingKey := streamKey
+	missingKey.Resource = "orders"
+	if _, err := store.PromoteResourceCheckpoint(ctx, tenantA, missingKey, runOne, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		return checkpoint.NewStreamDelta("orders", "0/30", 5), true, nil
+	}); !errors.Is(err, filament.ErrNotFound) {
+		t.Fatalf("promote missing stream resource err = %v, want ErrNotFound", err)
+	}
+}
+
 func TestStore_ReplicationStreamAdmissionRollsBackOnRouteOverlap(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
