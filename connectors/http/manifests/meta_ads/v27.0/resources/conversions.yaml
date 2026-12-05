@@ -1,0 +1,48 @@
+resources:
+  - name: custom_conversions
+    path: /{account}/customconversions
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,name,description,custom_event_type,event_source_type,rule,default_conversion_value,retention_days,is_archived,is_unavailable,pixel,data_sources,creation_time,first_fired_time,last_fired_time"
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      id: string
+      account_id: string?
+      name: string?
+      description: string?
+      custom_event_type: string?
+      event_source_type: string?
+      rule: string?
+      default_conversion_value: decimal?
+      retention_days: int64?
+      is_archived: bool?
+      is_unavailable: bool?
+      pixel: json?
+      data_sources: json?
+      creation_time: timestamptz?
+      first_fired_time: timestamptz?
+      last_fired_time: timestamptz?
+  - name: ads_pixels
+    path: /{account}/adspixels
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,name,is_unavailable,is_created_by_business,data_use_setting,first_party_cookie_status,enable_automatic_matching,automatic_matching_fields,owner_business,creation_time,last_fired_time"
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      id: string
+      name: string?
+      is_unavailable: bool?
+      is_created_by_business: bool?
+      data_use_setting: string?
+      first_party_cookie_status: string?
+      enable_automatic_matching: bool?
+      automatic_matching_fields: json?
+      owner_business: json?
+      creation_time: timestamptz?
+      last_fired_time: timestamptz?
