@@ -330,3 +330,37 @@ func TestSameOriginPreventsTokenLeakage(t *testing.T) {
 		t.Fatal("sameOrigin matched attacker subdomain prefix")
 	}
 }
+
+func TestPlanIncrementalLookbackGuard(t *testing.T) {
+	s := &Source{}
+	ctx := context.Background()
+
+	// LookbackSeconds: 0 (unset in UI/API) must preserve the 24h default overlap.
+	_, err := s.PlanIncremental(ctx, []string{"customer_reviews"}, nil, map[string]filament.ResourceCursorConfig{
+		"customer_reviews": {Field: "created_at", LookbackSeconds: 0},
+	})
+	if err != nil {
+		t.Fatalf("PlanIncremental(LookbackSeconds=0) unexpected error: %v", err)
+	}
+	if got := s.lookbacks["customer_reviews"]; got != defaultLookback {
+		t.Fatalf("LookbackSeconds=0 lookback = %v, want default %v", got, defaultLookback)
+	}
+
+	// An explicit positive LookbackSeconds must override the 24h default.
+	_, err = s.PlanIncremental(ctx, []string{"customer_reviews"}, nil, map[string]filament.ResourceCursorConfig{
+		"customer_reviews": {Field: "created_at", LookbackSeconds: 3600},
+	})
+	if err != nil {
+		t.Fatalf("PlanIncremental(LookbackSeconds=3600) unexpected error: %v", err)
+	}
+	if got, want := s.lookbacks["customer_reviews"], time.Hour; got != want {
+		t.Fatalf("LookbackSeconds=3600 lookback = %v, want %v", got, want)
+	}
+
+	// Negative LookbackSeconds must still be rejected.
+	if _, err := s.PlanIncremental(ctx, []string{"customer_reviews"}, nil, map[string]filament.ResourceCursorConfig{
+		"customer_reviews": {Field: "created_at", LookbackSeconds: -1},
+	}); err == nil {
+		t.Fatal("expected negative LookbackSeconds to return an error")
+	}
+}

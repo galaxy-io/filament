@@ -81,7 +81,9 @@ func (s *Source) PlanIncremental(_ context.Context, names []string, previous map
 			if config.LookbackSeconds < 0 || config.LookbackSeconds > math.MaxInt64/int64(time.Second) {
 				return nil, fmt.Errorf("appstoreconnect source: %s lookback is out of range", name)
 			}
-			lookback = time.Duration(config.LookbackSeconds) * time.Second
+			if config.LookbackSeconds > 0 {
+				lookback = time.Duration(config.LookbackSeconds) * time.Second
+			}
 		}
 		s.lookbacks[name] = lookback
 		mark := initialWatermark
