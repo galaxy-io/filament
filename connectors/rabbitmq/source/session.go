@@ -178,14 +178,20 @@ func (s *session) Read(ctx context.Context, out filament.StreamRecordSink, b fil
 	slices.Sort(names)
 	for _, name := range names {
 		st := s.streams[name]
-		if st.initial {
-			p := position(st.next)
-			if err := out.Control(ctx, filament.Control{Kind: filament.ProgressBoundary, Domain: st.domain, Position: p}); err != nil {
-				return coverage, err
-			}
-			coverage.Positions = filament.DomainPositions{st.domain: p}
-			return coverage, s.lifecycle.MarkRead(coverage)
+		if !st.initial {
+			continue
 		}
+		p := position(st.next)
+		if err := out.Control(ctx, filament.Control{Kind: filament.ProgressBoundary, Domain: st.domain, Position: p}); err != nil {
+			return coverage, err
+		}
+		if coverage.Positions == nil {
+			coverage.Positions = filament.DomainPositions{}
+		}
+		coverage.Positions[st.domain] = p
+	}
+	if len(coverage.Positions) > 0 {
+		return coverage, s.lifecycle.MarkRead(coverage)
 	}
 	timer := time.NewTimer(b.MaxWait)
 	defer timer.Stop()
