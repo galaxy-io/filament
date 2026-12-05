@@ -268,3 +268,43 @@ func TestTrackerNormalizesColonLessInitial(t *testing.T) {
 		t.Fatalf("checkpoint = %q, want normalized RFC3339", got)
 	}
 }
+
+// A timestamptz cursor field that declares an epoch unit has its bare
+// epoch cursor values read in that unit under the time comparator, so the
+// checkpoint advances on the API's epoch values instead of failing the
+// timestamp parse.
+func TestTrackerEpochUnitCursor(t *testing.T) {
+	spec := manifest.IncrementalSpec{
+		CursorField:     "updated",
+		StartParam:      "since",
+		InjectInto:      "query",
+		Comparator:      "time",
+		CursorEpochUnit: "milliseconds",
+	}
+	tr, err := New(spec, "items", "946684800000")
+	if err != nil {
+		t.Fatalf("new tracker: %v", err)
+	}
+	if got := tr.Current(); got != "2000-01-01T00:00:00Z" {
+		t.Fatalf("checkpoint = %q, want the epoch-millis initial as RFC3339", got)
+	}
+	if _, err := tr.ObserveChecked(map[string]any{"updated": "946684801000"}); err != nil {
+		t.Fatalf("observe epoch cursor: %v", err)
+	}
+	if got := tr.Current(); got != "2000-01-01T00:00:01Z" {
+		t.Fatalf("checkpoint = %q, want one second past the initial", got)
+	}
+	below, err := tr.Below("946684799000")
+	if err != nil {
+		t.Fatalf("below: %v", err)
+	}
+	if !below {
+		t.Errorf("Below = false, want true for an epoch cursor before the start")
+	}
+	// Without a declared unit a bare epoch number is still not a
+	// timestamp under the time comparator.
+	spec.CursorEpochUnit = ""
+	if _, err := New(spec, "items", "946684800000"); err == nil {
+		t.Fatalf("new tracker without a unit: expected an error for an epoch initial, got nil")
+	}
+}
