@@ -58,7 +58,7 @@ func routeKey(t *testing.T, ds *sqlite.Store, request filament.RunRequest, resou
 func written(t *testing.T, m *Module, seq uint64, resource, key string, policy filament.CheckpointPolicy) {
 	t.Helper()
 	deliver(t, m, seq, events.BatchWritten, events.Envelope{Tenant: "t1", Run: "r1", Resource: resource, At: time.Now()},
-		events.BatchWrittenEvent{Records: 10, Bytes: 100, Checkpoint: checkpoint.NewShardDelta(resource, 0, []string{key}), CheckpointPolicy: policy})
+		events.BatchWrittenEvent{Records: 10, Bytes: 100, Checkpoint: checkpoint.NewShardDelta(resource, 0, []string{key}, 0), CheckpointPolicy: policy})
 }
 
 func TestIsolatedCompletionPromotesOnlyHealthyCommitGatedCursors(t *testing.T) {

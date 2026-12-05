@@ -79,6 +79,10 @@ type (
 	// reports whether the sink reached a boundary that can promote checkpoints.
 	RunPausedEvent struct {
 		Committed bool `json:"committed"`
+		// FailedResources names resources isolated after a write failure
+		// before the pause, as RunCompletedEvent does: their writes were
+		// aborted, so a committed pause must not promote or drain them.
+		FailedResources []string `json:"failed_resources,omitempty"`
 	}
 	// RunPauseRequestedEvent asks the worker owning a running run to stop
 	// extraction, drain accepted records, and acknowledge with RunPaused.

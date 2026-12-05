@@ -143,7 +143,13 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 	}
 
 	m.rememberBoundary(env, d.CheckpointPolicy)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	cp, persist, err := m.foldCursor(ctx, env, seq, d.Checkpoint)
+	if err != nil {
+		// Nak: the totals dedup mark already covers this fact, so the
+		// redelivery retries only the cursor fold (retryCursor).
+		return err
+	}
+	if cp != nil && persist {
 		// Totals reach the store before the cursor that covers them.
 		if err := m.flushTotals(ctx, env.Tenant, env.Run); err != nil {
 			return err
@@ -155,7 +161,14 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 					filament.Field{Key: "event.name", Value: "tracker.checkpoint.persist_failed"},
 					filament.Field{Key: "run_id", Value: string(env.Run)})
 			}
+			// Nak instead of acking past an undurable fold: the totals
+			// dedup mark already covers this fact, so the redelivery
+			// retries only the cursor save (retryCursor). Acking here
+			// would strand a shard checkpoint behind a sequence gap
+			// after a restart.
+			return err
 		}
+		m.markPersisted(env, cp)
 	}
 	return dedupErr
 }
@@ -190,7 +203,10 @@ func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) erro
 			rs := resourceRef(r, name)
 			rs.Records += rt.records
 			rs.Bytes += rt.bytes
-			if rs.Status == filament.RunRequested {
+			// A batch folding after a failure is a retry writing
+			// again; redeliveries of pre-failure batches take the
+			// retry path and never reach this mutate.
+			if rs.Status == filament.RunRequested || rs.Status == filament.RunFailed {
 				rs.Status = filament.RunRunning
 			}
 		}

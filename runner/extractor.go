@@ -12,6 +12,31 @@ import (
 
 type extractorFunc func(context.Context, filament.RecordSink, filament.ExtractOpts) error
 
+// loadIncrementalPrev loads the durable pipeline checkpoint each
+// incremental resource plans from. A reset marker is no progress: a
+// resync discarded the resource's checkpoint, so it plans from the
+// beginning like a resource the route has never read.
+func loadIncrementalPrev(ctx context.Context, ds filament.DataStore, spec filament.RunSpec, incremental []string, log filament.Logger, loaded *int) (map[string]filament.Checkpoint, error) {
+	prev := make(map[string]filament.Checkpoint, len(incremental))
+	for _, resource := range incremental {
+		key, valid := spec.ResourceCheckpointKey(resource)
+		if !valid {
+			return nil, fmt.Errorf("incremental resource %q requires a versioned pipeline route", resource)
+		}
+		state, err := ds.LoadResourceCheckpoint(ctx, spec.Tenant, key)
+		if err == nil && checkpoint.IsResetCheckpoint(state.Checkpoint) {
+			err = filament.ErrNotFound
+		}
+		if err == nil {
+			prev[resource] = state.Checkpoint
+			noteLoadedCheckpoint(log, spec, resource, "pipeline", state.Checkpoint, loaded)
+		} else if !errors.Is(err, filament.ErrNotFound) {
+			return nil, fmt.Errorf("load checkpoint %q: %w", resource, err)
+		}
+	}
+	return prev, nil
+}
+
 // resolveExtractor picks how this run reads its source: a change stream for
 // CDC, a resumable read seeded from persisted cursors when any resource's
 // type checkpoints, or a plain full extract. Read behavior is per resource —
@@ -49,19 +74,9 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 				}
 			}
 		}
-		prev := make(map[string]filament.Checkpoint, len(incremental))
-		for _, resource := range incremental {
-			key, valid := spec.ResourceCheckpointKey(resource)
-			if !valid {
-				return nil, fmt.Errorf("incremental resource %q requires a versioned pipeline route", resource)
-			}
-			state, err := ds.LoadResourceCheckpoint(ctx, spec.Tenant, key)
-			if err == nil {
-				prev[resource] = state.Checkpoint
-				noteLoadedCheckpoint(log, spec, resource, "pipeline", state.Checkpoint, &loaded)
-			} else if !errors.Is(err, filament.ErrNotFound) {
-				return nil, fmt.Errorf("load checkpoint %q: %w", resource, err)
-			}
+		prev, err := loadIncrementalPrev(ctx, ds, spec, incremental, log, &loaded)
+		if err != nil {
+			return nil, err
 		}
 		planned, err := planner.PlanIncremental(ctx, incremental, prev, spec.CursorConfigs)
 		if err != nil {
@@ -203,6 +218,11 @@ func loadChangeCheckpoints(ctx context.Context, ds filament.DataStore, spec fila
 			cp = state.Checkpoint
 		} else {
 			cp, err = ds.LoadCheckpoint(ctx, spec.Tenant, spec.Run, resource)
+		}
+		if err == nil && checkpoint.IsResetCheckpoint(cp) {
+			// A resync discarded this resource's progress: the
+			// change extractor bootstraps it from the beginning.
+			continue
 		}
 		if err == nil {
 			out[resource] = cp

@@ -208,9 +208,9 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 			}
 			next := plan[table]
 			var ids []string
-			for _, record := range testutil.DataRecords(sink.Records) {
+			for seq, record := range testutil.DataRecords(sink.Records) {
 				ids = append(ids, record.ID)
-				next = checkpoint.MergeShardDelta(next, checkpoint.NewShardDelta(table, 0, record.Key))
+				next = checkpoint.MergeShardDelta(next, checkpoint.NewShardDelta(table, 0, record.Key, uint64(seq)))
 			}
 			return next, ids
 		}
