@@ -52,3 +52,13 @@ func TestReadEmitsBoundaryForEveryFreshStream(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecDeclaresSourcePolicy(t *testing.T) {
+	spec := New().Spec()
+	if err := filament.ValidateSourceIngestion(spec, filament.IngestionFullAppend); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Stream == nil || spec.Stream.Input != filament.InputMessages {
+		t.Fatal("rabbitmq must declare a message stream")
+	}
+}
