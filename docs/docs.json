@@ -181,6 +181,7 @@
               "pages/connectors/sources/mailchimp",
               "pages/connectors/sources/meta_ads",
               "pages/connectors/sources/metronome",
+              "pages/connectors/sources/microsoft_entra_id",
               "pages/connectors/sources/monday",
               "pages/connectors/sources/notion",
               "pages/connectors/sources/pipedrive",
