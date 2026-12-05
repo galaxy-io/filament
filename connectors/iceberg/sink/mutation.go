@@ -2,65 +2,64 @@ package iceberg
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/bitutil"
 	"github.com/apache/arrow-go/v18/arrow/compute"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	iceberg "github.com/apache/iceberg-go"
 	"github.com/google/uuid"
 
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
-// mutation is a buffer folded by key: the surviving rows (each key's last
-// non-delete version) in the table's Arrow schema, and every touched key either
-// as a copy-on-write filter or as merge-on-read equality-delete rows.
+// mutation is a buffer folded by key: which buffered rows are their key's last
+// and, for copy-on-write, the filter over every touched key. It holds no rows.
+// The fold and the equality deletes read only the buffer's key columns, from
+// its retained batches or its key spill file, and the surviving rows stream
+// from the buffer as their writer consumes them, so a spilled buffer stays on
+// disk through the commit.
 type mutation struct {
+	rb      *recordBuf
 	touched int
-	filter  iceberg.BooleanExpression // copy-on-write only
-	live    []arrow.RecordBatch       // owned; release after use
-	deletes []arrow.RecordBatch       // merge-on-read only; owned
+	// last is a bitmap per buffered batch of the rows that are their key's last.
+	last   [][]byte
+	filter iceberg.BooleanExpression // copy-on-write only
 }
 
-func (m *mutation) release() {
-	for _, b := range m.live {
-		b.Release()
-	}
-	for _, b := range m.deletes {
-		b.Release()
-	}
-	m.live, m.deletes = nil, nil
-}
+// writeChunkBytes caps the batches handed to iceberg-go's writers, which
+// queue up to 64 batches ahead of each Parquet file. Wide rows would otherwise
+// queue a gigabyte or more behind a slow writer. Append and replace streams
+// slice their batches the same way.
+var writeChunkBytes int64 = 1 << 20
 
-// foldMutations scans the buffer once to find each key's last row, then a
-// second time to keep exactly those rows that are not deletes. A non-nil
-// deleteTarget folds for merge-on-read, collecting one key row per touched key
-// in that schema instead of building a filter.
-func foldMutations(ctx context.Context, it *iceTable, rb *recordBuf, keys []string, target, deleteTarget *arrow.Schema) (*mutation, error) {
+// foldMutations finds each key's last row in the buffer's key columns. The
+// key index lives only for the fold: it is reduced to one bit per row before
+// any writer runs. Copy-on-write (forMergeOnRead false) also collects one
+// literal tuple per distinct key and builds the filter from them.
+func foldMutations(it *iceTable, rb *recordBuf, keys []string, forMergeOnRead bool) (*mutation, error) {
+	type rowPos struct{ batch, row int }
 	keyIdx := make([]int, len(keys))
-	for n, k := range keys {
-		idx := rb.schema.FieldIndices(k)
-		if len(idx) == 0 {
-			return nil, fmt.Errorf("primary key %q is not in the batch schema", k)
-		}
-		keyIdx[n] = idx[0]
+	for n := range keyIdx {
+		keyIdx[n] = n
 	}
-
-	// Pass 1: last (batch, row) per key, and one literal tuple per distinct key.
-	type pos struct{ batch, row int }
-	last := map[string]pos{}
+	last := map[string]rowPos{}
 	var tuples [][]any
-	bi := 0
-	err := rb.stream(func(rows arrow.RecordBatch, _ []rowmodel.Operation) error {
+	m := &mutation{rb: rb}
+	err := rb.streamKeys(func(bi int, rows arrow.RecordBatch) error {
+		m.last = append(m.last, make([]byte, bitutil.BytesForBits(rows.NumRows())))
 		for i := range int(rows.NumRows()) {
 			k := keyOf(rows, keyIdx, i)
-			if _, seen := last[k]; !seen && deleteTarget == nil {
-				lits := make([]any, len(keyIdx))
-				for n, c := range keyIdx {
-					lit, err := keyLiteral(rows.Column(c), i)
+			if _, seen := last[k]; !seen && !forMergeOnRead {
+				lits := make([]any, len(keys))
+				for n := range keys {
+					lit, err := keyLiteral(rows.Column(n), i)
 					if err != nil {
 						return fmt.Errorf("primary key %q: %w", keys[n], err)
 					}
@@ -68,64 +67,163 @@ func foldMutations(ctx context.Context, it *iceTable, rb *recordBuf, keys []stri
 				}
 				tuples = append(tuples, lits)
 			}
-			last[k] = pos{bi, i}
+			last[k] = rowPos{bi, i}
 		}
-		bi++
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(last) == 0 {
-		return &mutation{}, nil
+	m.touched = len(last)
+	for _, p := range last {
+		bitutil.SetBit(m.last[p.batch], p.row)
 	}
-	var expr iceberg.BooleanExpression
-	if deleteTarget == nil {
-		if expr, err = keysExpr(it, keys, tuples); err != nil {
+	if m.touched > 0 && !forMergeOnRead {
+		if m.filter, err = keysExpr(it, keys, tuples); err != nil {
 			return nil, err
 		}
 	}
+	return m, nil
+}
 
-	// Pass 2: keep each key's last row unless it is a delete, then conform the
-	// survivors (only they need the table's types).
-	m := &mutation{touched: len(last), filter: expr}
-	bi = 0
-	err = rb.stream(func(rows arrow.RecordBatch, ops []rowmodel.Operation) error {
-		n := int(rows.NumRows())
-		lastRow := make([]bool, n)
-		keep := make([]bool, n)
-		for i := range n {
-			p := last[keyOf(rows, keyIdx, i)]
-			lastRow[i] = p.batch == bi && p.row == i
-			keep[i] = lastRow[i] && (len(ops) == 0 || ops[i] != rowmodel.OpDelete)
+// mask is batch bi's rows to keep: each key's last row, without deletes when
+// ops is given.
+func (m *mutation) mask(bi, n int, ops []rowmodel.Operation) []bool {
+	keep := make([]bool, n)
+	for i := range keep {
+		keep[i] = bitutil.BitIsSet(m.last[bi], i) && (len(ops) == 0 || ops[i] != rowmodel.OpDelete)
+	}
+	return keep
+}
+
+// chunkRows is the row count of a slice of rec of about writeChunkBytes.
+func chunkRows(rec arrow.RecordBatch) int64 {
+	n := rec.NumRows()
+	if size := arrowbatch.Bytes(rec); size > writeChunkBytes {
+		return max(1, n*writeChunkBytes/size)
+	}
+	return max(1, n)
+}
+
+// errStopped ends a buffer stream whose consumer stopped iterating.
+var errStopped = errors.New("iceberg sink: consumer stopped")
+
+// deletes yields every touched key once, from its last row, conformed to
+// target. Inserts get a delete too, so a replayed epoch replaces its rows
+// instead of duplicating them. It reads only the buffer's key columns.
+// Batches are borrowed for the duration of the yield.
+func (m *mutation) deletes(ctx context.Context, target *arrow.Schema) iter.Seq2[arrow.RecordBatch, error] {
+	return func(yield func(arrow.RecordBatch, error) bool) {
+		err := m.rb.streamKeys(func(bi int, keys arrow.RecordBatch) error {
+			return yieldChunks(ctx, keys, m.mask(bi, int(keys.NumRows()), nil), target, yield)
+		})
+		if err != nil && !errors.Is(err, errStopped) {
+			yield(nil, err)
 		}
-		bi++
-		live, err := selectRows(ctx, rows, keep, target)
-		if err != nil {
-			return err
+	}
+}
+
+// deleteGroups hands write the touched keys of deletes in groups of about
+// groupBytes, one group at a time. iceberg-go holds every key batch of one
+// write until it reaches the table's target file size, 512 MiB by default, so
+// one write of the whole epoch would hold all of its keys before writing any.
+// A group's batches stay valid until write returns. The groups carry no
+// errors: iceberg-go v0.7.0 panics on an input error in a goroutine nothing
+// recovers, so a read error ends the groups here and is returned instead.
+func (m *mutation) deleteGroups(ctx context.Context, target *arrow.Schema, groupBytes int64, write func(iter.Seq2[arrow.RecordBatch, error]) error) error {
+	var (
+		group []arrow.RecordBatch
+		size  int64
+	)
+	release := func() {
+		for _, b := range group {
+			b.Release()
 		}
-		if live != nil {
-			m.live = append(m.live, live)
-		}
-		if deleteTarget == nil {
+		group, size = group[:0], 0
+	}
+	defer release()
+	flush := func() error {
+		if len(group) == 0 {
 			return nil
 		}
-		// Inserts get a delete too, so a replayed epoch replaces its rows
-		// instead of duplicating them.
-		del, err := selectRows(ctx, rows, lastRow, deleteTarget)
+		err := write(func(yield func(arrow.RecordBatch, error) bool) {
+			for _, b := range group {
+				if !yield(b, nil) {
+					return
+				}
+			}
+		})
+		release()
+		return err
+	}
+	for keys, err := range m.deletes(ctx, target) {
 		if err != nil {
 			return err
 		}
-		if del != nil {
-			m.deletes = append(m.deletes, del)
+		keys.Retain()
+		group = append(group, keys)
+		if size += arrowbatch.Bytes(keys); size >= groupBytes {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
-		return nil
-	})
-	if err != nil {
-		m.release()
-		return nil, err
 	}
-	return m, nil
+	return flush()
+}
+
+// live streams each key's last row unless it is a delete, conformed to
+// target, reading the buffer back as the writer consumes it. Batches are
+// borrowed for the duration of the yield. Both sequences can be ranged again,
+// as a retried commit does.
+func (m *mutation) live(ctx context.Context, target *arrow.Schema) iter.Seq2[arrow.RecordBatch, error] {
+	return func(yield func(arrow.RecordBatch, error) bool) {
+		bi := 0
+		err := m.rb.stream(func(rows arrow.RecordBatch, ops []rowmodel.Operation) error {
+			keep := m.mask(bi, int(rows.NumRows()), ops)
+			bi++
+			return yieldChunks(ctx, rows, keep, target, yield)
+		})
+		if err != nil && !errors.Is(err, errStopped) {
+			yield(nil, err)
+		}
+	}
+}
+
+// yieldChunks selects the masked rows, conforms them to target, and yields
+// them in slices of about writeChunkBytes. It returns errStopped when the
+// consumer stops.
+func yieldChunks(ctx context.Context, rows arrow.RecordBatch, mask []bool, target *arrow.Schema, yield func(arrow.RecordBatch, error) bool) error {
+	out, err := selectRows(ctx, rows, mask, target)
+	if err != nil || out == nil {
+		return err
+	}
+	defer out.Release()
+	n := out.NumRows()
+	step := chunkRows(out)
+	for lo := int64(0); lo < n; lo += step {
+		chunk := out.NewSlice(lo, min(lo+step, n))
+		ok := yield(chunk, nil)
+		chunk.Release()
+		if !ok {
+			return errStopped
+		}
+	}
+	return nil
+}
+
+// owned hands each borrowed batch to a consumer that releases what it is
+// given, such as WriteRecords or a RecordReader.
+func owned(batches iter.Seq2[arrow.RecordBatch, error]) iter.Seq2[arrow.RecordBatch, error] {
+	return func(yield func(arrow.RecordBatch, error) bool) {
+		for b, err := range batches {
+			if b != nil {
+				b.Retain()
+			}
+			if !yield(b, err) {
+				return
+			}
+		}
+	}
 }
 
 // selectRows returns the masked rows conformed to target, or nil when the mask

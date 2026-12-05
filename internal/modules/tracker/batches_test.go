@@ -212,12 +212,18 @@ func TestTrackerTerminalFactRestoresTotalsLostOnRestart(t *testing.T) {
 	if err := restarted.Mount(context.Background(), module.Deps{DataStore: ds}); err != nil {
 		t.Fatal(err)
 	}
-	deliver(t, restarted, 4, events.RunFailed, env, events.RunFailedEvent{Error: "boom", Records: 30, Bytes: 300})
+	deliver(t, restarted, 4, events.RunFailed, env, events.RunFailedEvent{
+		Error: "boom", Records: 30, Bytes: 300,
+		Resources: []events.ResourceTotal{{Resource: "users", Records: 30, Bytes: 300}},
+	})
 	state, err := ds.Store.LoadRun(context.Background(), "t1", "r1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.Records != 30 || state.Bytes != 300 {
 		t.Fatalf("run after failure = %d/%d, want the engine's 30/300", state.Records, state.Bytes)
+	}
+	if len(state.Resources) != 1 || state.Resources[0].Records != 30 || state.Resources[0].Bytes != 300 {
+		t.Fatalf("resources after failure = %+v, want users at the engine's 30/300", state.Resources)
 	}
 }

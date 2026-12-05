@@ -1,0 +1,100 @@
+# TikTok API for Business (Marketing API) v1.3. Daily, hourly, and audience
+# reports run as async report tasks. Lifetime and window reports use the
+# synchronous /report/integrated/get/ endpoint.
+# Docs https://business-api.tiktok.com/portal/docs
+version: 1
+name: tiktok_ads
+display_name: TikTok Ads
+description: Advertising platform for creating, managing, and measuring ad campaigns on TikTok and its partner placements, with reporting on spend, delivery, and conversions.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-tiktok-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-tiktok-light.svg
+api_version: v1.3
+config:
+  access_token:
+    order: 1
+    type: secret
+    required: true
+    help: Long-term advertiser access token from the TikTok API for Business OAuth flow.
+  app_id:
+    order: 2
+    type: string
+    required: true
+    help: App ID of the developer app that holds the token, from My Apps in the developer portal.
+  app_secret:
+    order: 3
+    type: secret
+    required: true
+    help: Secret of the same developer app. Used to list the ad accounts that authorized it.
+  start_date:
+    order: 4
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    requires:
+      - end_date
+    help: Inclusive first day for window reports in each ad account's time zone. Use YYYY-MM-DD. Spans over 30 days are rejected by TikTok.
+  end_date:
+    order: 5
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    requires:
+      - start_date
+    help: Inclusive last day for window reports in each ad account's time zone. Use YYYY-MM-DD.
+connection:
+  base_url: https://business-api.tiktok.com/open_api/v1.3
+  auth:
+    header:
+      name: Access-Token
+      value: config.access_token
+  headers:
+    Accept: application/json
+  timeout_seconds: 120
+  rate_limit:
+    requests_per_second: 1
+    burst: 1
+    responses:
+      - status: 200
+        body_path: '[@this]|#(code==40100)|code|@tostr'
+        body_contains: '40100'
+        backoff_seconds: 30
+      - status: 200
+        body_path: '[@this]|#(code==40016)|code|@tostr'
+        body_contains: '40016'
+        backoff_seconds: 30
+      - status: 200
+        body_path: '[@this]|#(code==40133)|code|@tostr'
+        body_contains: '40133'
+        backoff_seconds: 5
+defaults:
+  method: GET
+  response:
+    records: $.data.list
+    error:
+      path: '[@this]|#(code!=0)#|#(code!=20001)'
+      when_present: true
+      message_path: message
+      code_path: code
+# Resources are grouped by TikTok API for Business family.
+includes:
+  - fields/metrics.yaml
+  - resources/accounts.yaml
+  - resources/campaigns.yaml
+  - resources/creatives.yaml
+  - resources/audiences.yaml
+  - resources/pixels.yaml
+  - resources/reports.yaml
+  - resources/audience_reports.yaml
+discovery:
+  mode: static
+  default_resources:
+    - advertisers
+    - campaigns
+    - ad_groups
+    - ads
+    - advertiser_report_lifetime
+    - campaign_report_lifetime
+    - ad_group_report_lifetime
+    - ad_report_lifetime

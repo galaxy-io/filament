@@ -44,27 +44,36 @@ type (
 		// resource failures. The sink committed every other resource.
 		FailedResources []string `json:"failedResources,omitempty"`
 	}
-	// RunFailedEvent carries the error that ended the run. Records and Bytes
-	// are the engine's counters when the engine reports the failure, and zero
-	// when another process does.
+	// ResourceTotal is one resource's counters as the engine tallied them.
+	ResourceTotal struct {
+		Resource string `json:"resource"`
+		Records  int64  `json:"records"`
+		Bytes    int64  `json:"bytes"`
+	}
+	// RunFailedEvent carries the error that ended the run. Records, Bytes and
+	// Resources are the engine's counters when the engine reports the
+	// failure, and empty when another process does.
 	RunFailedEvent struct {
 		Error string `json:"error"`
 		// ErrorType classifies Error with a telemetry error.type value.
-		ErrorType string `json:"errorType,omitempty"`
-		Records   int64  `json:"records,omitempty"`
-		Bytes     int64  `json:"bytes,omitempty"`
+		ErrorType string          `json:"errorType,omitempty"`
+		Records   int64           `json:"records,omitempty"`
+		Bytes     int64           `json:"bytes,omitempty"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
 	}
 	// RunPartialEvent marks a run that landed some resources but not all.
 	RunPartialEvent struct {
-		Error   string `json:"error"`
-		Records int64  `json:"records,omitempty"`
-		Bytes   int64  `json:"bytes,omitempty"`
+		Error     string          `json:"error"`
+		Records   int64           `json:"records,omitempty"`
+		Bytes     int64           `json:"bytes,omitempty"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
 	}
-	// RunCanceledEvent marks a run stopped by a cancellation request. Records
-	// and Bytes are set as for RunFailedEvent.
+	// RunCanceledEvent marks a run stopped by a cancellation request.
+	// Records, Bytes and Resources are set as for RunFailedEvent.
 	RunCanceledEvent struct {
-		Records int64 `json:"records,omitempty"`
-		Bytes   int64 `json:"bytes,omitempty"`
+		Records   int64           `json:"records,omitempty"`
+		Bytes     int64           `json:"bytes,omitempty"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
 	}
 	// RunPausedEvent marks a run suspended for a later continuation. Committed
 	// reports whether the sink reached a boundary that can promote checkpoints.
