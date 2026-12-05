@@ -24,6 +24,7 @@ defaults: {}          # inherited by every resource
 field_sets: {}        # reusable field bundles
 connection: {}        # required
 resources: []         # required, at least one
+includes: []          # optional fragment files that add resources and field_sets
 discovery: {}         # static or dynamic
 webhook: {}           # optional; the provider pushes records to Filament
 ```
@@ -155,6 +156,12 @@ key, so a child can accidentally inherit a list endpoint's query parameters.
 Keep only genuinely shared settings here. `response.empty` is resource-local
 and is rejected in defaults.
 
+Only some response settings inherit. `records`, `records_path`, `root`,
+`pagination`, `error`, `poll_pending` and `cardinality` flow from defaults into
+each resource. `match`, `strict_records`, `unwrap`, `required_objects` and
+`empty_object` do not, so set them on every resource that needs them. Check `Normalize` in `validate.go` before relying on any other
+inherited key.
+
 ```yaml
 defaults:
   method: GET
@@ -174,6 +181,51 @@ resources:
     use_fields: [lifecycle]      # prepends the bundle's fields
     exclude_fields: [created_at] # drops by name after expansion
 ```
+
+## includes — split a large manifest
+
+Split a manifest into fragment files once its resources run to several hundred
+lines. Group resources by the provider's own API families, as its reference
+docs do, and keep `config`, `connection`, `defaults` and `discovery` in the
+root. `servicetitan/v2`, `metronome/v2`, `qbo/v3` and the ads connectors show
+the layout.
+
+```text
+connectors/http/manifests/example/v3/
+  manifest.yaml            # metadata, config, connection, defaults, includes, discovery
+  fields/shared.yaml       # field_sets used across families
+  resources/accounts.yaml  # resources:
+  resources/reports.yaml
+```
+
+```yaml
+# Resources are grouped by Example API family.
+includes:
+  - fields/shared.yaml
+  - resources/accounts.yaml
+  - resources/reports.yaml
+```
+
+`manifest.ReadFS` in `includes.go` composes the files before parsing.
+
+- A fragment may declare only `resources`, `field_sets` and nested `includes`.
+- Paths are relative YAML files inside the manifest directory. Symlinks,
+  repeated includes and cycles are rejected.
+- A duplicate resource or field set name across files fails the load.
+- Resources compose in order, root first, then each include as listed. The
+  connection probe is the first top-level resource that is not a stream, export
+  or webhook, so list the file that holds it first.
+- Static discovery returns resources in that composed order, and the pipeline
+  resource table shows them that way until a user sorts it. List core entities
+  first, then supporting and reference data, then reports, with a base report
+  ahead of its breakdowns.
+- Put a field set used by several families in `fields/`. Keep one used by a
+  single family beside its resources.
+- Do not use YAML anchors across files. Each file parses on its own.
+
+When splitting an existing manifest, change nothing else in the same commit.
+The composed manifest should be identical to the original, which
+[validation.md](validation.md#restructuring-a-manifest) explains how to check.
 
 ## resources
 
@@ -208,6 +260,8 @@ Types: `string bool int16 int32 int64 float32 float64 decimal date time timestam
 
 Use strings for opaque IDs, including long numeric identifiers. Use typed
 numeric columns for quantities and `timestamptz` for timestamps with offsets.
+`timestamptz` parses ISO 8601 strings only. Epoch seconds or milliseconds,
+quoted or not, belong in an `int64` column.
 In expanded fields, nullable is `nullable: true`, not a `?` in `type`.
 Fixed decimal fields may set `rounding: half_even` with `precision` and `scale`
 to round excess fractional digits. Without it, values that exceed the declared
