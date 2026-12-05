@@ -100,6 +100,16 @@ func (p *Pipeline) packer(ctx context.Context) {
 			}
 			b := item.batch
 			plan := p.planOf(b.Resource)
+			// A stream keeps one order across resources: a pack closes before
+			// another resource's batch passes it.
+			if p.stream != nil {
+				for resource := range packs {
+					if resource != b.Resource {
+						flushAll(time.Time{})
+						break
+					}
+				}
+			}
 			switch {
 			case b.Control != nil:
 				flushAll(time.Time{})

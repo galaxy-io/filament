@@ -331,6 +331,26 @@ payload limit is split by rows. A function's timeout must leave room for a
 call of `ALCHEMY_BATCH_MAX_BYTES` or of the largest source batch, whichever is
 bigger.
 
+## In continuous runs
+
+A continuous run applies the same transformation to every epoch. A change
+stream hands each step the same change rows a bounded CDC run does, so every
+column outside the primary key is nullable. A message stream compiles the plan
+when the first message of a resource fixes its columns, and again whenever a
+new message layout is accepted between epochs.
+
+The destination takes the transformed layout before the first write of an
+epoch. Batches keep the order the source delivered them in across resources,
+and an alchemy call never holds back a later batch of another resource. A
+batch the plan cannot transform fails the attempt. Its epoch is discarded and
+the next attempt reads it again from the last certified position.
+
+A new transformation applies going forward. After the pipeline runs again on
+a saved version, the next run takes over the stream and transforms each row it
+reads from then on. Rows already written keep the old shape. To rewrite a
+change stream's table under the new steps, name it in the run request's
+`resync_resources`.
+
 ## Limits
 
 - Steps never remove rows. A `where` condition picks rows to rewrite, not rows
