@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,9 @@ type fakeBigQuery struct {
 	statements                                      []string
 	appends, finalizes, commits                     int
 	deletes                                         int
+	cancels                                         []string
+	cancelLag                                       int
+	stopping                                        map[string]int
 	appendLogicalBytes, appendCompressedBytes       int64
 	loseAppend, badCount, rejectCommit, failPublish bool
 	holdAppend                                      <-chan struct{}
@@ -147,7 +151,36 @@ func (f *fakeBigQuery) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.Contains(r.URL.Path, "/jobs") {
+		if r.Method == "GET" && name == "jobs" {
+			listed := []map[string]any{}
+			for _, job := range f.jobs {
+				if strings.EqualFold(job["status"].(map[string]any)["state"].(string), r.URL.Query().Get("stateFilter")) {
+					listed = append(listed, job)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": listed})
+			return
+		}
+		if r.Method == "POST" && name == "cancel" {
+			id := parts[len(parts)-2]
+			f.cancels = append(f.cancels, id)
+			if f.cancelLag == 0 {
+				f.jobs[id]["status"] = map[string]any{"state": "DONE", "errorResult": map[string]any{"reason": "stopped", "message": "cancelled"}}
+			} else {
+				if f.stopping == nil {
+					f.stopping = map[string]int{}
+				}
+				f.stopping[id] = f.cancelLag
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"job": f.jobs[id]})
+			return
+		}
 		if r.Method == "GET" {
+			if f.stopping[name] > 0 {
+				if f.stopping[name]--; f.stopping[name] == 0 {
+					f.jobs[name]["status"] = map[string]any{"state": "DONE"}
+				}
+			}
 			job, ok := f.jobs[name]
 			if !ok {
 				http.Error(w, `{"error":{"code":404,"message":"missing"}}`, 404)
@@ -522,6 +555,55 @@ func TestPublicationSegmentRecovery(t *testing.T) {
 	}
 	if len(fake.statements) != 2 {
 		t.Fatal("continuation reused previous publication")
+	}
+}
+
+func TestOpenSettlesEarlierPublications(t *testing.T) {
+	sink, fake := newFixture(t, filament.IngestionCDCMerge, "one")
+	sink.execution = "current"
+	seed := func(id, state string, labels map[string]string) string {
+		fake.jobs[id] = map[string]any{
+			"jobReference":  map[string]any{"projectId": "project", "jobId": id, "location": "US"},
+			"configuration": map[string]any{"labels": labels, "query": map[string]any{"query": "MERGE"}},
+			"status":        map[string]any{"state": state},
+		}
+		return id
+	}
+	labels := func(run filament.RunID, execution string) map[string]string {
+		return (&Sink{run: run, execution: execution}).jobLabels()
+	}
+	pending := seed("earlier-pending", "PENDING", labels(sink.run, "earlier-pending"))
+	running := seed("earlier-running", "RUNNING", labels(sink.run, "earlier-running"))
+	seed("earlier-finished", "DONE", labels(sink.run, "earlier-finished"))
+	seed("same-execution", "RUNNING", labels(sink.run, sink.execution))
+	seed("another-run", "RUNNING", labels("another-run", "earlier"))
+	// A job submitted before jobs were labelled cannot be told apart.
+	seed("unlabelled", "RUNNING", nil)
+	// Each job outlives its cancel by one status check.
+	fake.cancelLag = 2
+	if err := sink.settlePredecessors(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A publication carries the labels a later worker looks for.
+	if err := sink.runQuery(context.Background(), "-- filament-segment:x\nMERGE", "labelled"); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	slices.Sort(fake.cancels)
+	if want := []string{pending, running}; !slices.Equal(fake.cancels, want) {
+		t.Fatalf("cancelled %v, want only this run's earlier jobs %v", fake.cancels, want)
+	}
+	for _, id := range fake.cancels {
+		if state := fake.jobs[id]["status"].(map[string]any)["state"]; state != "DONE" {
+			t.Fatalf("job %s left %v, want it finished before the write starts", id, state)
+		}
+	}
+	submitted := fake.jobs["labelled"]["configuration"].(map[string]any)["labels"].(map[string]any)
+	for key, value := range sink.jobLabels() {
+		if submitted[key] != value {
+			t.Fatalf("label %s = %v, want %s", key, submitted[key], value)
+		}
 	}
 }
 
