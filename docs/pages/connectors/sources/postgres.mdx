@@ -173,7 +173,11 @@ rows it has never seen; deletes of unseen rows are no-ops.
 Bounded runs are catch-up cycles. Each replays from the oldest resource LSN
 to `pg_current_wal_lsn()` at cycle start, then returns. Schedule these runs
 when periodic catch-up is sufficient.
-Zero-change runs still persist the final LSN per resource. A
+Zero-change runs still persist the final LSN per resource. A change's source
+position is its own LSN and its transaction's commit LSN, written
+`change@commit`. Changes arrive in commit order, so a run reads a transaction
+in full even when it began before the previous run ended, and a paused run
+resumes inside the transaction it stopped in. A
 primary-key-changing update is emitted as a delete of the old row plus an
 insert of the new one. Standby status is reported every 10 seconds, and only
 the previously durable cursor is acknowledged.

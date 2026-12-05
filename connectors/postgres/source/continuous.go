@@ -108,10 +108,10 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 // the point its baseline was exported at are already in that baseline, so the
 // decoder floors them there.
 func (s *Source) walDecoder(opts filament.StreamOpenOpts, tracked map[string]*cdcTable, bootstrap *continuousSnapshot) *pgCDCRun {
-	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}}
+	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{}}
 	if bootstrap != nil {
 		for _, member := range bootstrap.members {
-			decoder.floors[member] = bootstrap.target
+			decoder.floors[member] = cdcPosition{commit: bootstrap.target}
 		}
 	}
 	return decoder
