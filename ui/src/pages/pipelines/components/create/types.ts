@@ -6,11 +6,14 @@ import type {
 } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 import type { Resource, ResourceColumn, ResourceColumns } from "@/gen/ingestion/v1/connectors_pb";
-import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
+import type { Pipeline, ResourceCursorConfig } from "@/gen/ingestion/v1/pipelines_pb";
 
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
 import type { PipelineNotifier } from "@/pages/pipelines/components/notifier/types";
-import type { PipelineResourceStatus } from "@/pages/pipelines/components/resource/types";
+import type {
+  PipelineResourceSinkConfig,
+  PipelineResourceStatus,
+} from "@/pages/pipelines/components/resource/types";
 import type { PipelineScheduleState } from "@/pages/pipelines/components/schedule/types";
 
 import type { FilamentFlowSeed } from "@/module/schemas";
@@ -32,12 +35,20 @@ export interface CreatePipelineModalState {
   resourceSelection: Record<Connection["id"], Record<Resource["name"], boolean>>;
   resourceReadModes: Record<Connection["id"], Record<Resource["name"], ReadMode>>;
   resourceCursors: Record<Connection["id"], Record<Resource["name"], ResourceColumn["name"]>>;
+  resourceCursorStarts: Record<
+    Connection["id"],
+    Record<Resource["name"], ResourceCursorConfig["start"]>
+  >;
   resourceColumns: Record<Connection["id"], Record<Resource["name"], ResourceColumn["name"][]>>;
   resourcePartitions: Record<
     Connection["id"],
     Record<Resource["name"], ResourceColumns["partitions"]>
   >;
   resourceWriteModes: Record<Connection["id"], Record<Resource["name"], WriteMode>>;
+  resourceSinkConfigs: Record<
+    Connection["id"],
+    Record<Resource["name"], PipelineResourceSinkConfig>
+  >;
   sinkWriteModes: Record<Connection["id"], WriteMode>;
   nodeConfigs: Record<Connection["id"], PipelineNodeConfig>;
   name: Pipeline["name"];
@@ -68,13 +79,17 @@ export interface CreatePipelineModalResourceRow {
   writeModeOptions: WriteMode[];
   cursorField: ResourceColumn["name"];
   cursorOptions: ResourceColumn[];
+  cursorStart: ResourceCursorConfig["start"];
+  hasCursorStart: boolean;
   managedIncremental: boolean;
   columns: ResourceColumn[];
   selectedColumns: ResourceColumn["name"][];
   lockedColumns: ResourceColumn["name"][];
   isColumnSelectable: boolean;
+  hasDetails: boolean;
   partitions: ResourceColumns["partitions"];
   selectedPartitions: ResourceColumns["partitions"];
+  sinkConfig: PipelineResourceSinkConfig;
   status?: PipelineResourceStatus;
 }
 

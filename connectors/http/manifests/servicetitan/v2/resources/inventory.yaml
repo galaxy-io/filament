@@ -308,3 +308,119 @@ resources:
       start_param: from
       inject_into: query
       checkpoint_key: inventory_receipts_export_token
+  - name: trucks
+    path: /inventory/v2/tenant/{{ config.tenant_id }}/trucks
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      memo: string?
+      warehouseId: int64?
+      inventoryTemplateId: int64?
+      technicianIds: json?
+      externalData: json?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: warehouses
+    path: /inventory/v2/tenant/{{ config.tenant_id }}/warehouses
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      address: json?
+      inventoryTemplateId: int64?
+      externalData: json?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: purchase_order_types
+    path: /inventory/v2/tenant/{{ config.tenant_id }}/purchase-order-types
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      automaticallyReceive: bool?
+      displayToTechnician: bool?
+      allowTechniciansToSendPo: bool?
+      impactToTechnicianPayroll: bool?
+      excludeTaxFromJobCosting: bool?
+      includeTaxInFullyLandedCost: bool?
+      preventJobDetachment: bool?
+      skipWeekends: bool?
+      defaultRequiredDateDaysOffset: int32?
+      landedCostMethod: string?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: return_types
+    path: /inventory/v2/tenant/{{ config.tenant_id }}/return-types
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      isDefault: bool?
+      isDefaultForConsignment: bool?
+      automaticallyReceiveVendorCredit: bool?
+      includeInSalesTax: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      activeOnly: "false"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: purchase_order_markups
+    path: /inventory/v2/tenant/{{ config.tenant_id }}/purchase-order-markups
+    primary_key: [id]
+    fields:
+      id: int64
+      from: {type: decimal, nullable: true, precision: 38, scale: 9, rounding: half_even}
+      to: {type: decimal, nullable: true, precision: 38, scale: 9, rounding: half_even}
+      percent: {type: decimal, nullable: true, precision: 38, scale: 9, rounding: half_even}
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore

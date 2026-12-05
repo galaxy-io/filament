@@ -16,24 +16,51 @@ import (
 	"github.com/galaxy-io/filament/version"
 )
 
+// workloadProber is a dispatcher that can report whether an attempt's worker
+// is still up.
+type workloadProber interface {
+	AttemptWorkload(ctx context.Context, run filament.RunID, executionID string) (filament.Workload, error)
+}
+
+// probeInterval spaces the checks of one blocked attempt, so many blocked
+// streams do not crowd dispatch out of the Kubernetes client's rate limit.
+const probeInterval = 10 * time.Second
+
+// heldAttempt is a stream's blocked attempt, when it was last checked and
+// whether it has been logged.
+type heldAttempt struct {
+	execution string
+	probedAt  time.Time
+	logged    bool
+}
+
 // Supervisor reconciles durable intent and dispatches admitted worker attempts.
 type Supervisor struct {
 	deps     runner.Deps
 	store    filament.ContinuousRunStore
 	dispatch filament.Dispatcher
+	prober   workloadProber
 	cancel   context.CancelFunc
 	done     chan struct{}
 	workers  sync.WaitGroup
 	mu       sync.Mutex
 	running  map[string]bool
-	retries  map[string]*retryState
+	// launched holds, per stream, the last execution this process started.
+	launched map[string]string
+	// returned holds, per stream, the last execution this process claimed and
+	// ran to its return.
+	returned map[string]string
+	// held holds, per stream, the attempt takeover is waiting on.
+	held    map[string]heldAttempt
+	retries map[string]*retryState
 	// yielded records that this pass already yielded one stale attempt.
 	yielded bool
 }
 
 // New creates a supervisor; a nil dispatcher executes workers in process.
 func New(deps runner.Deps, dispatch filament.Dispatcher) *Supervisor {
-	return &Supervisor{deps: deps, store: deps.StreamStore, dispatch: dispatch, running: map[string]bool{}}
+	prober, _ := dispatch.(workloadProber)
+	return &Supervisor{deps: deps, store: deps.StreamStore, dispatch: dispatch, prober: prober, running: map[string]bool{}, launched: map[string]string{}, returned: map[string]string{}, held: map[string]heldAttempt{}}
 }
 
 // Start begins reconciliation until cancellation or Close. Call it once.
@@ -121,7 +148,7 @@ func (s *Supervisor) reconcileRun(ctx context.Context, r filament.RunState) erro
 			if !a.Claimed {
 				return s.store.RetireUnclaimedAttempt(ctx, a.Lease)
 			}
-			return filament.ErrTakeoverBlocked
+			return s.recoverLost(ctx, r.Run, a)
 		}
 		if a.Claimed && state.Desired == filament.StreamEnabled {
 			return s.yieldStale(ctx, r.Run, a)
@@ -130,6 +157,10 @@ func (s *Supervisor) reconcileRun(ctx context.Context, r filament.RunState) erro
 			return nil
 		}
 	} else {
+		// A stopped stream recovers too, so its run can finish.
+		if a != nil && !a.Termination.AllowsTakeover() {
+			return s.recoverLost(ctx, r.Run, a)
+		}
 		if state.Desired != filament.StreamEnabled {
 			return nil
 		}
@@ -138,9 +169,6 @@ func (s *Supervisor) reconcileRun(ctx context.Context, r filament.RunState) erro
 			// pause/resume changes the revision and permits a fresh assessment.
 			if schemaBlocked(state) {
 				return nil
-			}
-			if a.Termination != filament.AttemptClean {
-				return filament.ErrTakeoverBlocked
 			}
 			if exhausted {
 				err := s.store.SetDesiredState(ctx, filament.DesiredStateChange{StreamStateRequest: req, ExpectedRevision: state.Revision, Desired: filament.StreamPaused})
@@ -163,23 +191,128 @@ func (s *Supervisor) reconcileRun(ctx context.Context, r filament.RunState) erro
 		_, err := s.dispatch.Dispatch(ctx, a.Spec)
 		return err
 	}
-	id := a.Spec.ExecutionID
+	id, stream := a.Spec.ExecutionID, a.Lease.Attempt.StreamID
 	s.mu.Lock()
 	if s.running[id] {
 		s.mu.Unlock()
 		return nil
 	}
 	s.running[id] = true
+	s.launched[stream] = id
 	s.workers.Add(1)
 	s.mu.Unlock()
 	go func(spec filament.RunSpec) {
 		defer s.workers.Done()
-		defer func() { s.mu.Lock(); delete(s.running, id); s.mu.Unlock() }()
-		if err := runner.ExecuteContinuousAttempt(ctx, s.deps, spec); err != nil && s.deps.Log != nil {
+		err := runner.ExecuteContinuousAttempt(ctx, s.deps, spec)
+		s.recordReturn(stream, id, err)
+		if err != nil && s.deps.Log != nil {
 			s.deps.Log.Error("continuous attempt ended", err, filament.Field{Key: "execution_id", Value: id})
 		}
 	}(a.Spec)
 	return nil
+}
+
+// recordReturn notes that an execution this process ran has returned. A return
+// that arrives after the stream started a later execution is dropped, so it
+// cannot replace that execution's record.
+func (s *Supervisor) recordReturn(stream, id string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.running, id)
+	// An attempt this process never claimed may be running elsewhere, and one
+	// that could not confirm its sink closed may still have a write in flight.
+	if errors.Is(err, runner.ErrAttemptNotClaimed) || errors.Is(err, runner.ErrCleanupUnproven) || s.launched[stream] != id {
+		return
+	}
+	s.returned[stream] = id
+}
+
+// recoverLost reaps an attempt that did not end clean once its lease has
+// expired and its worker is proven gone. The next pass restarts the stream.
+// Until then takeover stays blocked.
+func (s *Supervisor) recoverLost(ctx context.Context, run filament.RunID, a *filament.Attempt) error {
+	if a.ExpiresAt.After(time.Now()) || !s.probeDue(a) {
+		return filament.ErrTakeoverBlocked
+	}
+	gone, evidence, err := s.workerGone(ctx, run, a)
+	if err != nil || !gone {
+		s.logHeld(run, a, evidence, err)
+		return filament.ErrTakeoverBlocked
+	}
+	if err := s.store.ReapAttempt(ctx, a.Lease); err != nil {
+		return err
+	}
+	if s.deps.Log != nil {
+		s.deps.Log.Info("continuous attempt reaped",
+			filament.Field{Key: "event.name", Value: "stream.attempt.reaped"},
+			filament.Field{Key: "run_id", Value: string(run)},
+			filament.Field{Key: "execution_id", Value: a.Lease.Attempt.ExecutionID},
+			filament.Field{Key: "evidence", Value: evidence})
+	}
+	return nil
+}
+
+// workerGone reports whether the attempt's worker has provably stopped. A
+// dispatcher answers for the workload it launched. In process, only an attempt
+// that this process ran to its return with its sink closed is known to have
+// stopped.
+func (s *Supervisor) workerGone(ctx context.Context, run filament.RunID, a *filament.Attempt) (bool, string, error) {
+	if s.dispatch == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		id := a.Lease.Attempt.ExecutionID
+		if s.returned[a.Lease.Attempt.StreamID] == id && !s.running[id] {
+			return true, "attempt returned in this process", nil
+		}
+		return false, "no record of the worker stopping", nil
+	}
+	if s.prober == nil {
+		return false, "dispatcher cannot report workloads", nil
+	}
+	workload, err := s.prober.AttemptWorkload(ctx, run, a.Lease.Attempt.ExecutionID)
+	if err != nil {
+		return false, "", err
+	}
+	return workload != filament.WorkloadActive, "workload " + workload.String(), nil
+}
+
+// probeDue reports whether the blocked attempt is due a check and records it.
+func (s *Supervisor) probeDue(a *filament.Attempt) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.held[a.Lease.Attempt.StreamID]
+	if h.execution != a.Lease.Attempt.ExecutionID {
+		h = heldAttempt{execution: a.Lease.Attempt.ExecutionID}
+	}
+	if time.Since(h.probedAt) < probeInterval {
+		return false
+	}
+	h.probedAt = time.Now()
+	s.held[a.Lease.Attempt.StreamID] = h
+	return true
+}
+
+// logHeld logs a blocked attempt once, not on every check.
+func (s *Supervisor) logHeld(run filament.RunID, a *filament.Attempt, evidence string, err error) {
+	s.mu.Lock()
+	h := s.held[a.Lease.Attempt.StreamID]
+	seen := h.logged
+	h.logged = true
+	s.held[a.Lease.Attempt.StreamID] = h
+	s.mu.Unlock()
+	if seen || s.deps.Log == nil {
+		return
+	}
+	fields := []filament.Field{
+		{Key: "event.name", Value: "stream.attempt.held"},
+		{Key: "run_id", Value: string(run)},
+		{Key: "execution_id", Value: a.Lease.Attempt.ExecutionID},
+		{Key: "evidence", Value: evidence},
+	}
+	if err != nil {
+		fields = append(fields, filament.Field{Key: "error", Value: err.Error()})
+	}
+	s.deps.Log.Warn("continuous restart held: the previous worker is not confirmed stopped", fields...)
 }
 
 // yieldStale yields a live attempt dispatched by an older release, at most one
