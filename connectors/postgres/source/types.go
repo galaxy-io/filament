@@ -706,18 +706,11 @@ func era(text []byte) (body []byte, bc bool) {
 	return text, false
 }
 
-// readDate reads "YYYY-MM-DD" and returns days since the Unix epoch and the
-// unread tail. bc flips the year: it parsed as year y AD, and year y BC is 1-y.
 func readDate(text []byte, bc bool) (int64, []byte, error) {
-	days, rest, err := arrowtext.ReadDate(text)
-	if err != nil {
-		return 0, nil, err
-	}
 	if bc {
-		y, m, d := arrowtext.DaysToDate(days)
-		days = arrowtext.DateToDays(1-y, m, d)
+		return arrowtext.ReadDateBC(text)
 	}
-	return days, rest, nil
+	return arrowtext.ReadDate(text)
 }
 
 // readOffset reads "HH[:MM[:SS]]" as microseconds.
