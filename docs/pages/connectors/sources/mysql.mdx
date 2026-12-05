@@ -50,11 +50,20 @@ not resumable, so a resume re-reads the whole table.
 
 ## Incremental reads
 
-Incremental resources require both a primary key and a non-null `DATETIME` or
-`TIMESTAMP` cursor column. Conventional names such as `updated_at`,
-`modified_at`, and `last_modified_at` are recommended automatically; a cursor
-can also be selected per pipeline resource. The column must advance on every
-insert and update that the pipeline needs to observe.
+Incremental resources require a primary key and a non-null cursor column of a
+`DATETIME`, `TIMESTAMP` or integer type. Filament suggests a timestamp with a
+conventional name such as `updated_at` or `modified_at`, or a table's only
+eligible column, and uses it when no cursor is set. Any eligible column can be
+chosen per pipeline resource instead.
+A timestamp cursor must advance on every insert and update the pipeline needs
+to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
+rows whose value grows, so use one on an append-only table or when every
+update also raises the value. Values must also become visible in order.
+`AUTO_INCREMENT` hands out values when rows are inserted, not when they
+commit, so with concurrent writers `id = 11` can commit while `id = 10` is
+still open. A run that reads `11` first moves the watermark past `10`, which
+is then never read. Use an integer cursor only when writers commit in value
+order, and use CDC when concurrent writers cannot promise that.
 
 The first incremental run captures the current `(cursor, primary key...)`
 high watermark, then performs a resumable primary-key backfill. After that
@@ -71,6 +80,37 @@ incremental filesort, for example:
 
 ```sql
 CREATE INDEX users_incremental_idx ON users (updated_at, id);
+```
+
+A lookback needs a timestamp cursor.
+
+### Start value
+
+A resource can set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01 00:00:00` or
+`1500000`. Changing the start value or the column restarts the resource from
+the new setting.
+
+A cursor must be a column. When `updated_at` is `NULL` until a row's first
+update, add a generated column that falls back to `created_at` and use it as
+the cursor. An index on it keeps reads fast. This works on MySQL.
+
+```sql
+ALTER TABLE users
+  ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
+  ADD INDEX users_changed_at_idx (changed_at, id);
+```
+
+MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
+`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
+`updated_at` on every insert and update instead.
+
+```sql
+UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
+ALTER TABLE users
+  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  ADD INDEX users_updated_at_idx (updated_at, id);
 ```
 
 ## CDC

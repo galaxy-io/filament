@@ -39,11 +39,15 @@ const getEdgeConfigKey = ({
   cursors,
   columns,
   partitions,
+  sinkConfigs,
   transform,
   destinationResource,
 }: PipelineCanvasEdgeData): string =>
   `${JSON.stringify(destinationResource ?? "")}|${readMode}|${writeMode}|${cursors
-    .map((cursor) => `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}`)
+    .map(
+      (cursor) =>
+        `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}:${JSON.stringify(cursor.start)}`,
+    )
     .sort()
     .join(";")}|${JSON.stringify(
     (columns ?? [])
@@ -57,6 +61,13 @@ const getEdgeConfigKey = ({
       .map((selection) => ({
         resource: selection.resource,
         partitions: [...selection.partitions].sort(),
+      }))
+      .sort((left, right) => left.resource.localeCompare(right.resource)),
+  )}|${JSON.stringify(
+    (sinkConfigs ?? [])
+      .map((sinkConfig) => ({
+        resource: sinkConfig.resource,
+        config: getCanonicalJson(sinkConfig.config ?? {}),
       }))
       .sort((left, right) => left.resource.localeCompare(right.resource)),
   )}|${transform ? JSON.stringify(getCanonicalJson(transform)) : ""}`;

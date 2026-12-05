@@ -8,6 +8,7 @@ import (
 	"github.com/galaxy-io/filament"
 	httpapi "github.com/galaxy-io/filament/connectors/http"
 	"github.com/galaxy-io/filament/registry"
+	"github.com/galaxy-io/filament/telemetry"
 )
 
 // SourcesFromEnv adds HTTP_MANIFESTS_DIR to the bundled catalog, then keeps
@@ -16,12 +17,12 @@ import (
 // registrations cannot be replaced. The process-wide registry is unchanged.
 // Sources that read the webhook inbox attach through NATS_URL and count
 // rejected deliveries in metrics, which may be nil.
-func SourcesFromEnv(metrics filament.Metrics) (filament.SourceRegistry, error) {
+func SourcesFromEnv(metrics *telemetry.Set) (filament.SourceRegistry, error) {
 	sources, err := catalogFromEnv()
 	if err != nil {
 		return nil, err
 	}
-	return withWebhookInbox(sources, metrics), nil
+	return withWebhookInbox(sourcesWithReverseTunnel(sources), metrics), nil
 }
 
 func catalogFromEnv() (*registry.Sources, error) {
@@ -57,13 +58,13 @@ func SinksFromEnv() (*registry.Sinks, error) {
 		return nil, err
 	}
 	if len(names) == 0 {
-		return registry.DefaultSinks, nil
+		return sinksWithReverseTunnel(registry.DefaultSinks), nil
 	}
 	only, err := registry.DefaultSinks.Only(names)
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTOR_SINKS: %w", err)
 	}
-	return only, nil
+	return sinksWithReverseTunnel(only), nil
 }
 
 // connectorNames splits a comma-separated list of connector names. A blank
