@@ -13,24 +13,20 @@ import Widget from "@galaxy-io/dls/widget/Widget";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 
 import ConnectionKindChip from "@/components/connections/ConnectionKindChip";
-import ConnectorPreviewChip from "@/components/connections/ConnectorPreviewChip";
 import ConnectorTile from "@/components/connections/ConnectorTile";
+import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
+import { getWebhookConnectorTileBadge } from "@/components/webhooks/utils";
 
 import { formatVersion } from "@/utils/format";
 
 interface ConnectionCardProps {
   connection: Connection;
-  isPreview: boolean;
   pipelineCount: number | undefined;
   onClick: () => void;
 }
 
-const ConnectionCard: FC<ConnectionCardProps> = ({
-  connection,
-  isPreview,
-  pipelineCount,
-  onClick,
-}) => {
+const ConnectionCard: FC<ConnectionCardProps> = ({ connection, pipelineCount, onClick }) => {
+  const { webhook } = useConnectionWebhookSpec(connection);
   const pipelineLabel =
     pipelineCount === undefined ? EMPTY_VALUE : pluralize("pipeline", pipelineCount, true);
 
@@ -48,16 +44,17 @@ const ConnectionCard: FC<ConnectionCardProps> = ({
       <Flex alignItems={AlignItems.START} fillWidth justifyContent={JustifyContent.SPACE_BETWEEN}>
         <Flex alignItems={AlignItems.CENTER} gap={8}>
           <FlexItem shrink={0}>
-            <ConnectorTile connector={connection.connector} kind={connection.kind} />
+            <ConnectorTile
+              connector={connection.connector}
+              kind={connection.kind}
+              badge={getWebhookConnectorTileBadge(webhook)}
+            />
           </FlexItem>
           <Text size={TextSize.BODY_LG} weight={TextWeight.MEDIUM}>
             {connection.name}
           </Text>
         </Flex>
-        <Flex alignItems={AlignItems.CENTER} gap={4}>
-          <ConnectorPreviewChip isPreview={isPreview} />
-          <ConnectionKindChip kind={connection.kind} size={ChipSize.SMALL} />
-        </Flex>
+        <ConnectionKindChip kind={connection.kind} size={ChipSize.SMALL} />
       </Flex>
       <Flex alignItems={AlignItems.START}>
         <Chip icon={FlowArrowIcon} label={pipelineLabel} variant={ChipVariant.SECONDARY} />

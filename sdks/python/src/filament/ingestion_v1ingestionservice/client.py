@@ -6,10 +6,17 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.connect_timeout_header import ConnectTimeoutHeader
 from ..types.google_protobuf_struct import GoogleProtobufStruct
+from ..types.ingestion_v1get_alchemy_function_response import IngestionV1GetAlchemyFunctionResponse
 from ..types.ingestion_v1get_version_request import IngestionV1GetVersionRequest
 from ..types.ingestion_v1get_version_response import IngestionV1GetVersionResponse
+from ..types.ingestion_v1get_webhook_delivery_url_response import IngestionV1GetWebhookDeliveryUrlResponse
+from ..types.ingestion_v1get_webhook_endpoint_response import IngestionV1GetWebhookEndpointResponse
+from ..types.ingestion_v1list_alchemy_functions_response import IngestionV1ListAlchemyFunctionsResponse
 from ..types.ingestion_v1list_transform_functions_response import IngestionV1ListTransformFunctionsResponse
+from ..types.ingestion_v1pagination_request import IngestionV1PaginationRequest
+from ..types.ingestion_v1put_webhook_endpoint_response import IngestionV1PutWebhookEndpointResponse
 from ..types.ingestion_v1validate_transform_response import IngestionV1ValidateTransformResponse
+from ..types.ingestion_v1webhook_endpoint_config import IngestionV1WebhookEndpointConfig
 from .raw_client import AsyncRawIngestionV1IngestionserviceClient, RawIngestionV1IngestionserviceClient
 
 # this is used as the default value for optional parameters
@@ -30,6 +37,49 @@ class IngestionV1IngestionserviceClient:
         RawIngestionV1IngestionserviceClient
         """
         return self._raw_client
+
+    def getalchemyfunction(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        id: typing.Optional[str] = OMIT,
+        version: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1GetAlchemyFunctionResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        id : typing.Optional[str]
+
+        version : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1GetAlchemyFunctionResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.getalchemyfunction(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.getalchemyfunction(
+            connect_timeout_ms=connect_timeout_ms, id=id, version=version, request_options=request_options
+        )
+        return _response.data
 
     def getversion(
         self,
@@ -71,6 +121,135 @@ class IngestionV1IngestionserviceClient:
         """
         _response = self._raw_client.getversion(
             request=request, connect_timeout_ms=connect_timeout_ms, request_options=request_options
+        )
+        return _response.data
+
+    def getwebhookdeliveryurl(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        source_connection_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1GetWebhookDeliveryUrlResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        source_connection_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1GetWebhookDeliveryUrlResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.getwebhookdeliveryurl(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.getwebhookdeliveryurl(
+            connect_timeout_ms=connect_timeout_ms,
+            source_connection_id=source_connection_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def getwebhookendpoint(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        source_connection_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1GetWebhookEndpointResponse:
+        """
+        Tenant-owned webhook endpoint configuration. Delivery uses a separate HTTP path.
+
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        source_connection_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1GetWebhookEndpointResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.getwebhookendpoint(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.getwebhookendpoint(
+            connect_timeout_ms=connect_timeout_ms,
+            source_connection_id=source_connection_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def listalchemyfunctions(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        search: typing.Optional[str] = OMIT,
+        pagination: typing.Optional[IngestionV1PaginationRequest] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1ListAlchemyFunctionsResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        search : typing.Optional[str]
+
+        pagination : typing.Optional[IngestionV1PaginationRequest]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1ListAlchemyFunctionsResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.listalchemyfunctions(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.listalchemyfunctions(
+            connect_timeout_ms=connect_timeout_ms, search=search, pagination=pagination, request_options=request_options
         )
         return _response.data
 
@@ -116,6 +295,70 @@ class IngestionV1IngestionserviceClient:
         )
         return _response.data
 
+    def putwebhookendpoint(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        endpoint: typing.Optional[IngestionV1WebhookEndpointConfig] = OMIT,
+        expected_revision: typing.Optional[str] = OMIT,
+        imported_secret: typing.Optional[str] = OMIT,
+        mint_secret: typing.Optional[bool] = OMIT,
+        expected_pipeline_version_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1PutWebhookEndpointResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        endpoint : typing.Optional[IngestionV1WebhookEndpointConfig]
+
+        expected_revision : typing.Optional[str]
+            Zero creates an endpoint. Updates must send the last observed revision.
+
+        imported_secret : typing.Optional[str]
+            Supply an imported provider key or ask Filament to mint one. Omit both on
+             update to keep the current key. A newly supplied key replaces the old one,
+             which keeps verifying for 72 hours so senders can switch over.
+
+        mint_secret : typing.Optional[bool]
+
+        expected_pipeline_version_id : typing.Optional[str]
+            When set, the endpoint write must use the pipeline's current version.
+             Pipeline graph synchronization sends this to reject stale saves.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1PutWebhookEndpointResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.putwebhookendpoint(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.putwebhookendpoint(
+            connect_timeout_ms=connect_timeout_ms,
+            endpoint=endpoint,
+            expected_revision=expected_revision,
+            imported_secret=imported_secret,
+            mint_secret=mint_secret,
+            expected_pipeline_version_id=expected_pipeline_version_id,
+            request_options=request_options,
+        )
+        return _response.data
+
     def validatetransform(
         self,
         *,
@@ -123,6 +366,7 @@ class IngestionV1IngestionserviceClient:
         source_connection_id: typing.Optional[str] = OMIT,
         resource: typing.Optional[str] = OMIT,
         transform: typing.Optional[GoogleProtobufStruct] = OMIT,
+        columns: typing.Optional[typing.Sequence[str]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1ValidateTransformResponse:
         """
@@ -136,6 +380,8 @@ class IngestionV1IngestionserviceClient:
         resource : typing.Optional[str]
 
         transform : typing.Optional[GoogleProtobufStruct]
+
+        columns : typing.Optional[typing.Sequence[str]]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -162,6 +408,7 @@ class IngestionV1IngestionserviceClient:
             source_connection_id=source_connection_id,
             resource=resource,
             transform=transform,
+            columns=columns,
             request_options=request_options,
         )
         return _response.data
@@ -181,6 +428,57 @@ class AsyncIngestionV1IngestionserviceClient:
         AsyncRawIngestionV1IngestionserviceClient
         """
         return self._raw_client
+
+    async def getalchemyfunction(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        id: typing.Optional[str] = OMIT,
+        version: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1GetAlchemyFunctionResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        id : typing.Optional[str]
+
+        version : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1GetAlchemyFunctionResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.getalchemyfunction(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.getalchemyfunction(
+            connect_timeout_ms=connect_timeout_ms, id=id, version=version, request_options=request_options
+        )
+        return _response.data
 
     async def getversion(
         self,
@@ -230,6 +528,159 @@ class AsyncIngestionV1IngestionserviceClient:
         """
         _response = await self._raw_client.getversion(
             request=request, connect_timeout_ms=connect_timeout_ms, request_options=request_options
+        )
+        return _response.data
+
+    async def getwebhookdeliveryurl(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        source_connection_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1GetWebhookDeliveryUrlResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        source_connection_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1GetWebhookDeliveryUrlResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.getwebhookdeliveryurl(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.getwebhookdeliveryurl(
+            connect_timeout_ms=connect_timeout_ms,
+            source_connection_id=source_connection_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def getwebhookendpoint(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        source_connection_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1GetWebhookEndpointResponse:
+        """
+        Tenant-owned webhook endpoint configuration. Delivery uses a separate HTTP path.
+
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        source_connection_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1GetWebhookEndpointResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.getwebhookendpoint(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.getwebhookendpoint(
+            connect_timeout_ms=connect_timeout_ms,
+            source_connection_id=source_connection_id,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def listalchemyfunctions(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        search: typing.Optional[str] = OMIT,
+        pagination: typing.Optional[IngestionV1PaginationRequest] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1ListAlchemyFunctionsResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        search : typing.Optional[str]
+
+        pagination : typing.Optional[IngestionV1PaginationRequest]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1ListAlchemyFunctionsResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.listalchemyfunctions(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.listalchemyfunctions(
+            connect_timeout_ms=connect_timeout_ms, search=search, pagination=pagination, request_options=request_options
         )
         return _response.data
 
@@ -283,6 +734,78 @@ class AsyncIngestionV1IngestionserviceClient:
         )
         return _response.data
 
+    async def putwebhookendpoint(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        endpoint: typing.Optional[IngestionV1WebhookEndpointConfig] = OMIT,
+        expected_revision: typing.Optional[str] = OMIT,
+        imported_secret: typing.Optional[str] = OMIT,
+        mint_secret: typing.Optional[bool] = OMIT,
+        expected_pipeline_version_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1PutWebhookEndpointResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        endpoint : typing.Optional[IngestionV1WebhookEndpointConfig]
+
+        expected_revision : typing.Optional[str]
+            Zero creates an endpoint. Updates must send the last observed revision.
+
+        imported_secret : typing.Optional[str]
+            Supply an imported provider key or ask Filament to mint one. Omit both on
+             update to keep the current key. A newly supplied key replaces the old one,
+             which keeps verifying for 72 hours so senders can switch over.
+
+        mint_secret : typing.Optional[bool]
+
+        expected_pipeline_version_id : typing.Optional[str]
+            When set, the endpoint write must use the pipeline's current version.
+             Pipeline graph synchronization sends this to reject stale saves.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1PutWebhookEndpointResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.putwebhookendpoint(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.putwebhookendpoint(
+            connect_timeout_ms=connect_timeout_ms,
+            endpoint=endpoint,
+            expected_revision=expected_revision,
+            imported_secret=imported_secret,
+            mint_secret=mint_secret,
+            expected_pipeline_version_id=expected_pipeline_version_id,
+            request_options=request_options,
+        )
+        return _response.data
+
     async def validatetransform(
         self,
         *,
@@ -290,6 +813,7 @@ class AsyncIngestionV1IngestionserviceClient:
         source_connection_id: typing.Optional[str] = OMIT,
         resource: typing.Optional[str] = OMIT,
         transform: typing.Optional[GoogleProtobufStruct] = OMIT,
+        columns: typing.Optional[typing.Sequence[str]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1ValidateTransformResponse:
         """
@@ -303,6 +827,8 @@ class AsyncIngestionV1IngestionserviceClient:
         resource : typing.Optional[str]
 
         transform : typing.Optional[GoogleProtobufStruct]
+
+        columns : typing.Optional[typing.Sequence[str]]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -337,6 +863,7 @@ class AsyncIngestionV1IngestionserviceClient:
             source_connection_id=source_connection_id,
             resource=resource,
             transform=transform,
+            columns=columns,
             request_options=request_options,
         )
         return _response.data

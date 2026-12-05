@@ -104,6 +104,7 @@ resources:
   - name: invoices
     path: /accounting/v2/tenant/{{ config.tenant_id }}/export/invoices
     primary_key: [id]
+    after: [invoice_items]
     fields:
       id: int64
       modifiedOn: string?
@@ -343,6 +344,7 @@ resources:
   - name: credit_memos
     path: /accounting/v2/tenant/{{ config.tenant_id }}/credit-memos
     primary_key: [id]
+    after: [credit_memo_items]
     fields:
       id: int64
       date: string
@@ -638,6 +640,42 @@ resources:
           size: query.pageSize
           page_size: 50
           more: hasMore
+  - name: inventory_bills_export
+    path: /accounting/v2/tenant/{{ config.tenant_id }}/export/inventory-bills
+    primary_key: [id]
+    fields:
+      id: int64
+      purchaseOrderId: int64?
+      syncStatus: string?
+      referenceNumber: string?
+      billDate: string?
+      billAmount: string?
+      taxAmount: string?
+      shippingAmount: string?
+      landedCostMethod: string
+      batch: json?
+      businessUnit: json?
+      vendor: json?
+      items: json?
+      customFields: json?
+      active: bool
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      includeRecentChanges: "false"
+    response:
+      pagination:
+        cursor:
+          strict: true
+          response: continueFrom
+          request: query.from
+          more: hasMore
+    incremental:
+      response_cursor: continueFrom
+      start_param: from
+      inject_into: query
+      checkpoint_key: inventory_bills_export_token
   - name: journal_entry_summaries
     path: /accounting/v2/tenant/{{ config.tenant_id }}/journal-entries/{journal_entry_id}/summary
     params: {journal_entry_id: parent.journal_entry_id}
@@ -750,4 +788,28 @@ resources:
           number: query.page
           size: query.pageSize
           page_size: 50
+          more: hasMore
+  - name: remittance_vendors
+    path: /accounting/v2/tenant/{{ config.tenant_id }}/remittance-vendors
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      customerId: string?
+      isApproved: bool?
+      isVerified: bool?
+      address: json?
+      contactInfo: json?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
           more: hasMore

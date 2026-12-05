@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // Source is the connector contract for reading data: describe itself,
@@ -92,6 +94,13 @@ type IncrementalPlanner interface {
 	PlanIncremental(ctx context.Context, resources []string, prev map[string]Checkpoint, cursors map[string]ResourceCursorConfig) (map[string]Checkpoint, error)
 }
 
+// CursorStartSource is an IncrementalPlanner that accepts a start value in
+// ResourceCursorConfig.
+type CursorStartSource interface {
+	IncrementalPlanner
+	CursorStart() bool
+}
+
 // IncrementalResumePlanner restores source job state from the current run without
 // promoting it to a cross-run watermark. Opt-in plans carry replay_on_resume
 // metadata; their rows must be replayed after interruption, even for completed
@@ -117,6 +126,31 @@ type CursorColumn struct {
 	Configurable     bool
 	SupportsLookback bool
 	Warning          string
+}
+
+// RecommendCursorColumn marks the column an incremental read follows when no
+// cursor is configured and returns its index, or -1 when there is none. It is
+// the eligible column with the lowest positive Rank, or else a table's only
+// eligible column. Connectors rank the configured cursor 1 and conventional
+// names after it, so a configured cursor always wins.
+func RecommendCursorColumn(cols []CursorColumn) int {
+	best, eligible, only := -1, 0, -1
+	for i, c := range cols {
+		if !c.Eligible {
+			continue
+		}
+		eligible, only = eligible+1, i
+		if c.Rank > 0 && (best < 0 || c.Rank < cols[best].Rank) {
+			best = i
+		}
+	}
+	if best < 0 && eligible == 1 {
+		best = only
+	}
+	if best >= 0 {
+		cols[best].Recommended = true
+	}
+	return best
 }
 
 // ManagedIncrementalSource uses source-owned state rather than a row column.
@@ -165,6 +199,11 @@ func ResolveCursorVersionPolicy(ctx context.Context, src Source, resource string
 	}
 	if !selected.Eligible {
 		return VersionPolicy{}, fmt.Errorf("incremental %q cursor column %q is not eligible for durable versioning", resource, selected.Name)
+	}
+	if selected.Logical != rowmodel.LogicalTimestamp && selected.Logical != rowmodel.LogicalTimestampTZ {
+		// A numeric or rowversion cursor orders the read but is no portable
+		// row version, so the sink keeps insertion order.
+		return VersionPolicy{}, nil
 	}
 	return VersionPolicy{
 		Strategy: VersionCursor,
@@ -319,6 +358,8 @@ type ConnectorSpec struct {
 	SourcePolicies []SourcePolicy
 	Config         ConfigSchema
 	Resources      ResourceCapabilities
+	// Webhook is set when the source receives provider webhooks.
+	Webhook *WebhookSpec
 }
 
 // ConfigSchema declares the fields a connector's Config accepts.
@@ -336,6 +377,13 @@ type ConfigField struct {
 	Secret   bool
 	// VisibleWhen conditionally includes this field based on a sibling field.
 	VisibleWhen *FieldCondition
+	// ReadOnly marks a value the server or the platform sets. A form shows it
+	// without an input.
+	ReadOnly bool
+	// PublicKeyField makes a secret field an SSH private key and names the
+	// sibling that receives its public half. The server generates the key when
+	// none is supplied.
+	PublicKeyField string
 	// Fields describes the members of an object field. It is empty for scalar
 	// fields and for intentionally free-form objects.
 	Fields []ConfigField
@@ -371,9 +419,10 @@ const (
 	FieldList
 )
 
-// FieldScope is the scope for a config field, aligning with either a connection config or a pipeline config.
+// FieldScope is the scope for a config field, aligning with a connection config, a pipeline config, or one resource.
 // Connection == Only used to establish a connection to connector, reusable for all runs
 // Pipeline == Varies based on pipeline
+// Resource == Varies based on resource within a pipeline
 // For example: postgres has a dsn to connect (connection scope) and a table the data should land in (pipeline scope)
 type FieldScope int
 
@@ -382,6 +431,7 @@ const (
 	ScopeUnspecified FieldScope = iota
 	ScopeConnection
 	ScopePipeline
+	ScopeResource
 )
 
 // IsPipeline reports whether the field is set per pipeline node

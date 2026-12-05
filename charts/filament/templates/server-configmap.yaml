@@ -20,6 +20,24 @@ data:
 
   # Ingestion
   SERVER_ADDR: ":{{ .Values.server.service.port }}"
+  WEBHOOKS_ENABLED: {{ .Values.server.webhooks.enabled | quote }}
+  {{- if .Values.server.webhooks.enabled }}
+  WEBHOOK_ADDR: ":{{ .Values.server.webhooks.port }}"
+  WEBHOOK_MAX_IN_FLIGHT: {{ .Values.server.webhooks.maxInFlight | int64 | quote }}
+  {{- with .Values.server.webhooks.publicBaseURL }}
+  WEBHOOK_PUBLIC_BASE_URL: {{ . | quote }}
+  {{- end }}
+  WEBHOOK_INBOX_MAX_BYTES: {{ .Values.server.webhooks.maxBytes | int64 | quote }}
+  WEBHOOK_INBOX_MAX_MESSAGE_BYTES: {{ .Values.server.webhooks.maxMessageBytes | int64 | quote }}
+  WEBHOOK_INBOX_REPLICAS: {{ .Values.server.webhooks.replicas | int64 | quote }}
+  {{- end }}
+
+  # Galaxy products
+  {{- range $product, $url := .Values.galaxy.productUrls }}
+  {{- with $url }}
+  GALAXY_{{ upper $product }}_URL: {{ . | quote }}
+  {{- end }}
+  {{- end }}
 
   # Worker
   WORKER_URL: "http://{{ include "filament.worker.fullname" . }}:{{ .Values.worker.service.port }}"
@@ -53,6 +71,11 @@ data:
   AUTH_UI_ORIGIN: {{ .Values.auth.uiOrigin | quote }}
   {{- end }}
 
+  # Alchemy
+  {{- with .Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy }}
+  GALAXY_ALCHEMY_SERVER_URL: {{ . | quote }}
+  {{- end }}
+
   # Observability
   LOG_LEVEL: {{ .Values.server.logLevel | quote }}
   {{- with .Values.observability.otel.endpoint }}
@@ -60,6 +83,12 @@ data:
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ . | quote }}
   {{- with $.Values.observability.otel.protocol }}
   OTEL_EXPORTER_OTLP_PROTOCOL: {{ . | quote }}
+  {{- end }}
+  {{- with $.Values.observability.otel.resourceAttributes }}
+  OTEL_RESOURCE_ATTRIBUTES: {{ include "filament.otelResourceAttributes" . | quote }}
+  {{- end }}
+  {{- if eq (toString $.Values.observability.otel.exportTraces) "false" }}
+  OTEL_TRACES_EXPORTER: "none"
   {{- end }}
   {{- end }}
 

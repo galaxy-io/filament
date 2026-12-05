@@ -7,11 +7,11 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	iceberg "github.com/apache/iceberg-go"
 	"github.com/apache/iceberg-go/table"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // Apply validates the batch against the run's write policy and buffers it
@@ -20,7 +20,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	return s.applyWrite(ctx, b, opts)
 }
 
-func (s *Sink) applyBatch(b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
 	s.mu.Lock()
 	it := s.tables[b.Resource]
 	if it == nil {
@@ -36,6 +36,8 @@ func (s *Sink) applyBatch(b *arrowbatch.Batch, opts filament.ApplyOptions) (fila
 		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: write policy %q requires primary key for resource %q", policy.Capability.Mode, b.Resource)
 	}
 	st := s.active
+	cat := s.cat
+	groupBytes := s.fileGroupBytes
 	s.mu.Unlock()
 
 	if err := policy.ValidateBatch(b.Resource, b); err != nil {
@@ -46,18 +48,27 @@ func (s *Sink) applyBatch(b *arrowbatch.Batch, opts filament.ApplyOptions) (fila
 	st.mu.Lock()
 	rb := st.buf[b.Resource]
 	if rb == nil {
-		rb = newRecordBuf(s.stageBufLimitBytes)
+		rb = newRecordBuf(st.budget)
 		st.buf[b.Resource] = rb
 	}
-	if err := rb.setPolicy(policy); err != nil {
-		st.mu.Unlock()
-		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
-	}
-	if err := rb.append(b, nbytes); err != nil {
-		st.mu.Unlock()
-		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
-	}
 	st.mu.Unlock()
+
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if err := rb.setPolicy(policy); err != nil {
+		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
+	}
+	var err error
+	if mode := policy.Capability.Mode; mode == filament.WriteAppend || mode == filament.WriteReplace {
+		// Append and replace write data files now; Commit only attaches them.
+		ident := it.tbl.Identifier()
+		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) })
+	} else {
+		err = rb.append(b, nbytes)
+	}
+	if err != nil {
+		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
+	}
 
 	return filament.WriteReceipt{
 		URI:      it.tbl.Location(),
@@ -82,39 +93,28 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 	it.tbl = tbl
 	it.schema = tbl.Schema()
 
-	arrowSchema, err := table.SchemaToArrowSchema(it.schema, nil, false, false)
-	if err != nil {
-		return fmt.Errorf("build arrow schema: %w", err)
-	}
-
+	var updated *table.Table
 	switch mode {
 	case writeModeUpsert, writeModeDelete, writeModeMerge:
-		return s.writeMutationBuffer(ctx, it, rb, mode, arrowSchema)
-	}
-
-	batches, errPtr := conformedBatches(rb, arrowSchema)
-	rdr := array.ReaderFromIter(arrowSchema, batches)
-	defer rdr.Release()
-
-	txn := it.tbl.NewTransaction()
-	switch mode {
-	case writeModeAppend:
-		if err := txn.Append(ctx, rdr, nil); err != nil {
-			return fmt.Errorf("append: %w", err)
+		arrowSchema, err := table.SchemaToArrowSchema(it.schema, nil, false, false)
+		if err != nil {
+			return fmt.Errorf("build arrow schema: %w", err)
 		}
+		return s.writeMutationBuffer(ctx, it, rb, mode, arrowSchema)
 	case writeModeReplace:
-		if err := txn.Overwrite(ctx, rdr, nil); err != nil {
+		// A replace that received no rows has no files and empties the table.
+		if updated, err = rb.files.commitReplace(ctx, it.tbl); err != nil {
 			return fmt.Errorf("replace: %w", err)
+		}
+	case writeModeAppend:
+		if rb.files == nil {
+			return nil
+		}
+		if updated, err = rb.files.commitAppend(ctx, it.tbl); err != nil {
+			return fmt.Errorf("append: %w", err)
 		}
 	default:
 		return fmt.Errorf("unsupported write mode %q", mode)
-	}
-	if *errPtr != nil {
-		return fmt.Errorf("read buffer: %w", *errPtr)
-	}
-	updated, err := txn.Commit(ctx)
-	if err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
 	}
 	it.tbl = updated
 	it.schema = updated.Schema()
@@ -122,31 +122,40 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 }
 
 func (s *Sink) writeMutationBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mode writeMode, arrowSchema *arrow.Schema) error {
-	m, err := foldMutations(ctx, it, rb, rb.policy.Keys, arrowSchema)
+	var (
+		deleteIDs    []int
+		deleteSchema *arrow.Schema
+	)
+	if mergeOnRead(it.tbl, mode, rb.policy.Keys) {
+		var err error
+		if deleteIDs, deleteSchema, err = equalityDeleteSchema(it, rb.policy.Keys); err != nil {
+			return err
+		}
+	} else if has, err := hasDeleteFiles(ctx, it.tbl); err != nil {
+		return fmt.Errorf("%s: read manifests: %w", mode, err)
+	} else if has {
+		return fmt.Errorf("%s: table has delete files that a copy-on-write rewrite would drop; compact them or set the table back to merge-on-read", mode)
+	}
+	m, err := foldMutations(it, rb, rb.policy.Keys, deleteSchema != nil)
 	if err != nil {
 		return err
 	}
-	defer m.release()
-	if m.filter == nil {
+	if m.touched == 0 {
 		return nil
 	}
-
-	txn := it.tbl.NewTransaction()
-	if len(m.live) == 0 {
-		if err := txn.Delete(ctx, m.filter, nil); err != nil {
-			return fmt.Errorf("delete: %w", err)
-		}
-	} else {
-		rdr, err := array.NewRecordReader(arrowSchema, m.live)
-		if err != nil {
-			return fmt.Errorf("mutation reader: %w", err)
-		}
-		defer rdr.Release()
-		if err := txn.Overwrite(ctx, rdr, nil, table.WithOverwriteFilter(m.filter)); err != nil {
-			return fmt.Errorf("%s: %w", mode, err)
-		}
+	if deleteSchema != nil {
+		return commitRowDelta(ctx, it, m, deleteIDs, deleteSchema, arrowSchema)
 	}
-	updated, err := txn.Commit(ctx)
+
+	// Overwrite always rewrites files, where Delete follows write.delete.mode and
+	// could leave position deletes a later rewrite would drop.
+	txn := it.tbl.NewTransaction()
+	rdr := array.ReaderFromIter(arrowSchema, owned(m.live(ctx, arrowSchema)))
+	defer rdr.Release()
+	if err := txn.Overwrite(ctx, rdr, nil, table.WithOverwriteFilter(m.filter)); err != nil {
+		return fmt.Errorf("%s: %w", mode, err)
+	}
+	updated, err := commitTransaction(ctx, txn)
 	if err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
@@ -155,33 +164,120 @@ func (s *Sink) writeMutationBuffer(ctx context.Context, it *iceTable, rb *record
 	return nil
 }
 
-// conformedBatches returns an iterator yielding each buffered batch in the
-// table's Arrow schema. Any streaming error is surfaced through the returned
-// pointer (the iter.Seq2 stops on the first error). Caller checks *err after
-// the reader drains.
-//
-//nolint:gocritic // *error is the iterator out-param, read after the seq drains
-func conformedBatches(rb *recordBuf, schema *arrow.Schema) (iter.Seq2[arrow.RecordBatch, error], *error) {
-	var streamErr error
-	seq := func(yield func(arrow.RecordBatch, error) bool) {
-		streamErr = rb.stream(func(rows arrow.RecordBatch, _ []rowmodel.Operation) error {
-			rec, err := conform(rows, schema)
-			if err != nil {
-				return err
+// mergeOnRead reports whether the table asks for merge-on-read: write.merge.mode
+// governs upsert and merge, write.delete.mode pure deletes. Iceberg defaults
+// both to copy-on-write. Format v1 tables cannot hold delete files, and a
+// partitioned delete must land in the partition of the row it shadows, which an
+// update may have moved, so both fall back to copy-on-write. Floating-point
+// columns cannot be equality-delete keys, so a float key falls back too.
+func mergeOnRead(tbl *table.Table, mode writeMode, keys []string) bool {
+	key := writeMergeModeKey
+	if mode == writeModeDelete {
+		key = table.WriteDeleteModeKey
+	}
+	if tbl.Properties().Get(key, table.WriteModeCopyOnWrite) != table.WriteModeMergeOnRead {
+		return false
+	}
+	if tbl.Metadata().Version() < 2 || !tbl.Spec().IsUnpartitioned() {
+		return false
+	}
+	for _, k := range keys {
+		if field, ok := tbl.Schema().FindFieldByName(k); ok {
+			switch field.Type.(type) {
+			case iceberg.Float32Type, iceberg.Float64Type:
+				return false
 			}
-			if !yield(rec, nil) {
-				rec.Release()
-				return errStopIteration
-			}
-			return nil
-		})
-		if streamErr == errStopIteration {
-			streamErr = nil
 		}
 	}
-	return seq, &streamErr
+	return true
 }
 
-// errStopIteration unwinds rb.stream when the consumer stops early; it is never
-// surfaced as a real error.
-var errStopIteration = fmt.Errorf("stop iteration")
+// hasDeleteFiles reports whether the current snapshot tracks any live delete
+// files. iceberg-go's copy-on-write rewrite reads data files without their
+// delete files, so rewriting such a table would resurrect deleted rows. The
+// manifest list is read because the snapshot summary totals are optional.
+func hasDeleteFiles(ctx context.Context, tbl *table.Table) (bool, error) {
+	snap := tbl.CurrentSnapshot()
+	if snap == nil {
+		return false, nil
+	}
+	fs, err := tbl.FS(ctx)
+	if err != nil {
+		return false, err
+	}
+	manifests, err := snap.Manifests(fs)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range manifests {
+		if m.ManifestContent() == iceberg.ManifestContentDeletes && m.AddedDataFiles()+m.ExistingDataFiles() > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// equalityDeleteSchema resolves the key columns to field IDs and the Arrow
+// schema the equality-delete writer expects for them.
+func equalityDeleteSchema(it *iceTable, keys []string) ([]int, *arrow.Schema, error) {
+	ids := make([]int, len(keys))
+	for i, key := range keys {
+		field, ok := it.schema.FindFieldByName(key)
+		if !ok {
+			return nil, nil, fmt.Errorf("primary key %q is not in iceberg schema", key)
+		}
+		ids[i] = field.ID
+	}
+	keySchema, err := it.schema.Select(true, keys...)
+	if err != nil {
+		return nil, nil, err
+	}
+	sc, err := table.SchemaToArrowSchemaWithOptions(keySchema, table.ArrowSchemaOptions{IncludeFieldIDs: true, TableProperties: it.tbl.Properties()})
+	if err != nil {
+		return nil, nil, err
+	}
+	return ids, sc, nil
+}
+
+// commitRowDelta writes every touched key as an equality delete and the
+// surviving rows as data files, committed as one snapshot. The deletes only
+// shadow rows from earlier snapshots, so the rows added beside them survive.
+// The deletes come from the buffer's in-memory key columns and the rows stream
+// from the buffer as the writer consumes them, so memory follows the writers'
+// open files rather than the epoch's size.
+func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []int, deleteSchema, arrowSchema *arrow.Schema) error {
+	txn := it.tbl.NewTransaction()
+	rd := txn.NewRowDelta(nil)
+	// WriteEqualityDeletes retains what it keeps and releases nothing it is
+	// handed, so it takes the batches borrowed. Each group of keys is written
+	// before the next is read, so the deletes hold one row group's worth.
+	err := m.deleteGroups(ctx, deleteSchema, rowGroupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		deletes, err := txn.WriteEqualityDeletes(ctx, deleteIDs, keys)
+		if err != nil {
+			return err
+		}
+		rd.AddDeletes(deletes...)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("write equality deletes: %w", err)
+	}
+	// WriteRecords releases every batch it is handed, including the one it
+	// stops on.
+	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema)), writeOptions(it.tbl, m.rb.rowBytes, rowGroupBytes)...) {
+		if err != nil {
+			return fmt.Errorf("write data files: %w", err)
+		}
+		rd.AddRows(df)
+	}
+	if err := rd.Commit(ctx); err != nil {
+		return fmt.Errorf("row delta: %w", err)
+	}
+	updated, err := commitTransaction(ctx, txn)
+	if err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	it.tbl = updated
+	it.schema = updated.Schema()
+	return nil
+}

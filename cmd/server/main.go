@@ -26,8 +26,10 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/identity"
 	"github.com/galaxy-io/filament/cmd/internal/metricsstore"
 	"github.com/galaxy-io/filament/cmd/internal/persistence"
+	"github.com/galaxy-io/filament/cmd/internal/uiconfig"
 	ctlpg "github.com/galaxy-io/filament/datastore/postgres"
 	"github.com/galaxy-io/filament/eventbus"
+	authn "github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/internal/modules/orchestrator"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/ui"
@@ -70,6 +72,11 @@ func run(ctx context.Context, migrateOnly bool) error {
 		return err
 	}
 
+	uiConfig, err := uiconfig.FromEnv()
+	if err != nil {
+		return err
+	}
+
 	tenantEnsured := ensureDefaultTenant(ctx, deps.Store, serverLog)
 
 	// Health endpoints listen before the NATS connect wait so liveness
@@ -77,33 +84,18 @@ func run(ctx context.Context, migrateOnly bool) error {
 	addr := serverAddress()
 	mux := http.NewServeMux()
 	var eventBus eventbus.Bus
-	healthState := health.New(2*time.Second,
-		func(ctx context.Context) error {
-			if err := deps.Store.Ping(ctx); err != nil {
-				return err
-			}
-			if !tenantEnsured.Load() {
-				if err := deps.Store.EnsureTenant(ctx, filament.TenantID(defaultTenantID()), "Default tenant"); err != nil {
-					return err
-				}
-				tenantEnsured.Store(true)
-			}
-			return nil
-		},
-		func(ctx context.Context) error {
-			if checker, ok := eventBus.(eventbus.ReadinessChecker); ok {
-				return checker.Ready(ctx)
-			}
-			return nil
-		},
-	)
+	healthState := newServerHealthState(deps.Store, tenantEnsured, func() eventbus.Bus { return eventBus })
 	healthState.Mount(mux)
 	mux.Handle("/version", version.Handler())
-	srv := &http.Server{Addr: addr, Handler: otelhttp.NewHandler(mux, "server"), ReadHeaderTimeout: 10 * time.Second}
-	errCh := make(chan error, 1)
+	srv := &http.Server{
+		Addr: addr, Handler: otelhttp.NewHandler(mux, "server"),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+	}
+	errCh := make(chan error, 2)
 	go func() { errCh <- srv.ListenAndServe() }()
 	started := false
-	shutdown := serverShutdown(srv, healthState, serverLog, &started)
+	servers := []*http.Server{srv}
+	shutdown := serverShutdown(&servers, healthState, serverLog, &started)
 	defer func() { _ = shutdown() }()
 
 	eventBus, closeBus, err := boot.Bus()
@@ -117,24 +109,24 @@ func run(ctx context.Context, migrateOnly bool) error {
 		return err
 	}
 	orch := orchestrator.New()
-	apiOpts := []server.Option{
-		server.WithSecrets(deps.Secrets),
-		server.WithMetricsStore(metricStore),
-		server.WithLogger(deps.Log),
-		server.WithDefaultTenant(filament.TenantID(defaultTenantID())),
+	webhooks, closeWebhooks, err := webhooksFromEnv(ctx, deps.Store, deps.Secrets, deps.Metrics)
+	if err != nil {
+		return err
 	}
-	if identityProvider != nil {
-		apiOpts = append(apiOpts, server.WithIdentity(identityProvider))
+	if webhooks != nil {
+		defer closeWebhooks()
 	}
-	api := server.New(deps.Worker, deps.Store, orch, eventBus, apiOpts...)
+	api := server.New(deps.Worker, deps.Store, orch, eventBus, serverOptions(deps, metricStore, identityProvider, webhooks)...)
 	h, err := boot.Mount(ctx, deps, eventBus, orch)
 	if err != nil {
 		return err
 	}
 	defer func() { logHostClose(h.Close(), serverLog) }()
 
-	api.Mount(mux)
-	mux.Handle("/", ui.Handler())
+	mountRoutes(mux, api, uiConfig)
+	if webhooks != nil {
+		servers = append(servers, webhooks.listen(ctx, api, healthState, errCh))
+	}
 	healthState.MarkStarted()
 	started = true
 	serverLog.Info("server started",
@@ -153,6 +145,57 @@ func run(ctx context.Context, migrateOnly bool) error {
 			filament.Field{Key: "event.name", Value: "server.stopping"})
 		return shutdown()
 	}
+}
+
+// serverOptions configures the API. A nil identity provider leaves it
+// unauthenticated and nil webhooks leave endpoint configuration off.
+func serverOptions(deps boot.Deps, metricStore filament.MetricsStore, identityProvider authn.Authenticator, webhooks *webhookReceiver) []server.Option {
+	opts := []server.Option{
+		server.WithSecrets(deps.Secrets),
+		server.WithMetricsStore(metricStore),
+		server.WithLogger(deps.Log),
+		server.WithDefaultTenant(filament.TenantID(defaultTenantID())),
+		server.WithAlchemy(deps.Alchemy.Client),
+	}
+	if identityProvider != nil {
+		opts = append(opts, server.WithIdentity(identityProvider))
+	}
+	if webhooks != nil {
+		opts = append(opts, webhooks.apiOption())
+	}
+	return opts
+}
+
+// mountRoutes serves the API and the UI rendered with uiConfig. Deliveries
+// sent to this listener get 404 so senders retry instead of the UI answering
+// 200. The receiver listens on WEBHOOK_ADDR.
+func mountRoutes(mux *http.ServeMux, api *server.Server, uiConfig ui.Config) {
+	api.Mount(mux)
+	mux.Handle("/hooks/", http.NotFoundHandler())
+	mux.Handle("/", ui.Handler(uiConfig))
+}
+
+func newServerHealthState(store filament.DataStore, tenantEnsured *atomic.Bool, bus func() eventbus.Bus) *health.State {
+	return health.New(2*time.Second,
+		func(ctx context.Context) error {
+			if err := store.Ping(ctx); err != nil {
+				return err
+			}
+			if !tenantEnsured.Load() {
+				if err := store.EnsureTenant(ctx, filament.TenantID(defaultTenantID()), "Default tenant"); err != nil {
+					return err
+				}
+				tenantEnsured.Store(true)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if checker, ok := bus().(eventbus.ReadinessChecker); ok {
+				return checker.Ready(ctx)
+			}
+			return nil
+		},
+	)
 }
 
 func logHostClose(err error, log filament.Logger) {
@@ -184,7 +227,7 @@ func serverAddress() string {
 	return ":8080"
 }
 
-func serverShutdown(srv *http.Server, healthState *health.State, log filament.Logger, started *bool) func() error {
+func serverShutdown(servers *[]*http.Server, healthState *health.State, log filament.Logger, started *bool) func() error {
 	var once sync.Once
 	var shutdownErr error
 	return func() error {
@@ -192,7 +235,9 @@ func serverShutdown(srv *http.Server, healthState *health.State, log filament.Lo
 			healthState.MarkStopping()
 			shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			shutdownErr = srv.Shutdown(shutCtx)
+			for _, srv := range *servers {
+				shutdownErr = errors.Join(shutdownErr, srv.Shutdown(shutCtx))
+			}
 			if shutdownErr != nil {
 				log.Error("server shutdown failed", shutdownErr,
 					filament.Field{Key: "event.name", Value: "server.shutdown_failed"})

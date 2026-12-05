@@ -17,11 +17,15 @@ import ConnectionKindChip from "@/components/connections/ConnectionKindChip";
 import ConnectorNameChips from "@/components/connections/ConnectorNameChips";
 import KeyValueList from "@/components/KeyValueList";
 import KeyValueListRow from "@/components/KeyValueListRow";
+import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
+import { getWebhookConnectorTileBadge } from "@/components/webhooks/utils";
 
 import ConnectionDrawerActions from "@/pages/connections/components/drawer/ConnectionDrawerActions";
 import ConnectionDrawerHeader from "@/pages/connections/components/drawer/ConnectionDrawerHeader";
 import ConnectionDrawerJsonSection from "@/pages/connections/components/drawer/ConnectionDrawerJsonSection";
 import ConnectionDrawerPipelines from "@/pages/connections/components/drawer/ConnectionDrawerPipelines";
+import ConnectionDrawerWebhook from "@/pages/connections/components/drawer/ConnectionDrawerWebhook";
+import ConnectionDrawerWebhookSecrets from "@/pages/connections/components/drawer/ConnectionDrawerWebhookSecrets";
 
 import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/connections";
 
@@ -46,6 +50,7 @@ const ConnectionDrawer: FC<ConnectionDrawerProps> = ({ connectionId, isOpen, onC
     options: { enabled: !!connectionId, retry: false },
   });
   const connection = data?.connection;
+  const { webhook, isLoading: isWebhookLoading } = useConnectionWebhookSpec(connection);
 
   const renderContent = () => {
     if (isError) {
@@ -66,7 +71,7 @@ const ConnectionDrawer: FC<ConnectionDrawerProps> = ({ connectionId, isOpen, onC
       );
     }
 
-    if (!connection) {
+    if (!connection || isWebhookLoading) {
       return <PendingLayout />;
     }
 
@@ -116,14 +121,19 @@ const ConnectionDrawer: FC<ConnectionDrawerProps> = ({ connectionId, isOpen, onC
           emptyHeader="No configuration"
           emptyMessage="This connection has no configuration values."
         />
-        <ConnectionDrawerJsonSection
-          header="Secrets"
-          icon={KeyIcon}
-          data={connection.secretRefs}
-          emptyHeader="No secrets"
-          emptyMessage="This connection has no secret references."
-        />
-        <ConnectionDrawerPipelines connectionId={connection.id} />
+        {webhook ? (
+          <ConnectionDrawerWebhookSecrets connection={connection} webhook={webhook} />
+        ) : (
+          <ConnectionDrawerJsonSection
+            header="Secrets"
+            icon={KeyIcon}
+            data={connection.secretRefs}
+            emptyHeader="No secrets"
+            emptyMessage="This connection has no secret references."
+          />
+        )}
+        {webhook && <ConnectionDrawerWebhook connection={connection} webhook={webhook} />}
+        <ConnectionDrawerPipelines connection={connection} />
       </Flex>
     );
   };
@@ -136,7 +146,16 @@ const ConnectionDrawer: FC<ConnectionDrawerProps> = ({ connectionId, isOpen, onC
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      header={connection ? <ConnectionDrawerHeader connection={connection} /> : "Connection"}
+      header={
+        connection ? (
+          <ConnectionDrawerHeader
+            connection={connection}
+            badge={getWebhookConnectorTileBadge(webhook)}
+          />
+        ) : (
+          "Connection"
+        )
+      }
       actions={
         connection && (
           <ConnectionDrawerActions

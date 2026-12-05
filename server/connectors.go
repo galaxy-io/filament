@@ -147,6 +147,12 @@ func (a *Server) ValidateConfig(ctx context.Context, req *connect.Request[ingest
 		return nil, connectorError(err)
 	}
 	canonicalizeConnectionConfig(schema, config, nil)
+	// A key generated here is on no bastion yet, so the config is checked
+	// without a live test. Saving generates the key the connection keeps.
+	untestable, err := prepareKeyPairs(schema.Fields, config, nil, nil, "")
+	if err != nil {
+		return connect.NewResponse(validationError(err.Error())), nil
+	}
 	cfg := filament.NewConfig(config)
 	if err := validateConfigSchema(schema, cfg); err != nil {
 		return connect.NewResponse(schemaValidationError(err)), nil
@@ -156,6 +162,9 @@ func (a *Server) ValidateConfig(ctx context.Context, req *connect.Request[ingest
 			return connect.NewResponse(validationError(err.Error())), nil
 		}
 		return nil, connectorError(err)
+	}
+	if untestable {
+		return connect.NewResponse(&ingestionv1.ValidateConfigResponse{Valid: true}), nil
 	}
 	// Connectors without a probe pass on structural validation alone.
 	if err := a.worker.TestConnection(ctx, ref, cfg); err != nil && !errors.Is(err, filament.ErrUnsupported) {
@@ -196,6 +205,30 @@ func (a *Server) DiscoverResources(ctx context.Context, req *connect.Request[ing
 		}
 		if _, connector, err = connectorForSavedConnection(conn, ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, connector); err != nil {
 			return nil, err
+		}
+		if a.webhooks != nil {
+			spec, err := a.worker.SourceSpec(ctx, connector)
+			if err != nil {
+				return nil, connectorError(err)
+			}
+			if spec.Webhook != nil && spec.Webhook.DynamicResources {
+				endpoint, err := a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, id)
+				if errors.Is(err, filament.ErrNotFound) {
+					return connect.NewResponse(&ingestionv1.DiscoverResourcesResponse{}), nil
+				}
+				if err != nil {
+					return nil, connect.NewError(connect.CodeInternal, err)
+				}
+				names := slices.Sorted(slices.Values(endpoint.Resources))
+				resources := make([]*ingestionv1.Resource, 0, len(names))
+				for _, name := range names {
+					resources = append(resources, &ingestionv1.Resource{
+						Name: name, IsSelectable: true,
+						Metadata: map[string]string{filament.ResourceMetaIngress: filament.ResourceIngressWebhook},
+					})
+				}
+				return connect.NewResponse(&ingestionv1.DiscoverResourcesResponse{Resources: resources}), nil
+			}
 		}
 		if config, err = a.savedConnectionConfig(ctx, conn, ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, config); err != nil {
 			return nil, err
@@ -264,6 +297,7 @@ func (a *Server) GetResourceColumns(ctx context.Context, req *connect.Request[in
 			Columns:            convert.CursorColumnsToProto(inspection.Columns),
 			ManagedIncremental: inspection.ManagedIncremental,
 			SelectableColumns:  spec.Resources.SelectableColumns,
+			CursorStart:        inspection.CursorStart,
 			Partitions:         inspection.Partitions,
 		})
 	}

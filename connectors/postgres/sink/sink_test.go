@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/binary"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/internal/dbconfig"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -57,18 +59,28 @@ func TestStatements(t *testing.T) {
 		types:     []string{"bigint", "uuid", "text"},
 		keyIdx:    []int{0, 1},
 		temp:      `"_filament_users"`,
-		keysTemp:  `"_filament_users_keys"`,
+		mergeTemp: `"_filament_users_merge"`,
 	}
 	got := upsertSQL(tbl)
 	want := `INSERT INTO "public"."users" ("tenant_id", "id", "name") SELECT DISTINCT ON ("tenant_id", "id") "tenant_id", "id", "name" FROM "_filament_users" ORDER BY "tenant_id", "id", _ord DESC ON CONFLICT ("tenant_id", "id") DO UPDATE SET "name" = excluded."name"`
 	if got != want {
 		t.Fatalf("upsert\n got %s\nwant %s", got, want)
 	}
-	del := deleteSQL(tbl.qualified, tbl.keysTemp, []string{`"tenant_id"`, `"id"`})
-	for _, part := range []string{`USING "_filament_users_keys" AS k`, `t."tenant_id" = k."tenant_id"`, `t."id" = k."id"`} {
-		if !strings.Contains(del, part) {
-			t.Fatalf("delete SQL %q does not contain %q", del, part)
-		}
+	merge := mergeSQL(tbl)
+	// The delete is its own statement ahead of the upsert, so the upsert sees it.
+	wantMerge := `DELETE FROM "public"."users" AS t USING (SELECT DISTINCT ON ("tenant_id", "id") "tenant_id", "id", _op FROM "_filament_users_merge" ORDER BY "tenant_id", "id", _ord DESC) AS s ` +
+		`WHERE t."tenant_id" = s."tenant_id" AND t."id" = s."id" AND s._op = 2; ` +
+		`INSERT INTO "public"."users" ("tenant_id", "id", "name") SELECT "tenant_id", "id", "name" FROM (SELECT DISTINCT ON ("tenant_id", "id") "tenant_id", "id", "name", _op FROM "_filament_users_merge" ORDER BY "tenant_id", "id", _ord DESC) AS s ` +
+		`WHERE s._op <> 2 ON CONFLICT ("tenant_id", "id") DO UPDATE SET "name" = excluded."name"`
+	if merge != wantMerge {
+		t.Fatalf("merge\n got %s\nwant %s", merge, wantMerge)
+	}
+	if mt := mergeTempSQL(tbl.mergeTemp, tbl.idents, tbl.types); !strings.HasSuffix(mt, `"name" text, _ord integer, _op smallint); TRUNCATE "_filament_users_merge"`) {
+		t.Fatalf("merge temp SQL = %s", mt)
+	}
+	keysOnly := &table{qualified: tbl.qualified, idents: tbl.idents[:2], types: tbl.types[:2], keyIdx: []int{0, 1}, mergeTemp: tbl.mergeTemp}
+	if got := mergeSQL(keysOnly); !strings.HasSuffix(got, "DO NOTHING") {
+		t.Fatalf("keys-only merge = %s", got)
 	}
 	tmp := tempTableSQL(tbl.temp, tbl.idents, tbl.types, true)
 	if !strings.HasSuffix(tmp, `"name" text, _ord integer); TRUNCATE "_filament_users"`) {
@@ -101,6 +113,15 @@ func TestNumericWire(t *testing.T) {
 		{decimal128.FromI64(100000000), 0, numericWire(numericPos, 2, 0, 1)},                     // 100000000
 		{decimal128.FromI64(12345678), 4, numericWire(numericPos, 0, 4, 1234, 5678)},             // 1234.5678
 		{decimal128.FromI64(1), 4, numericWire(numericPos, -1, 4, 1)},                            // 0.0001
+		{decimal128.FromI64(1234), -2, numericWire(numericPos, 1, 0, 12, 3400)},                  // 1234 at scale -2 is 123400 at scale 0
+		{decimal128.FromI64(-1234), -2, numericWire(numericNeg, 1, 0, 12, 3400)},                 // -1234 at scale -2
+		{decimal128.FromI64(0), -2, numericWire(numericPos, 0, 0)},                               // 0 at scale -2
+		{decimal128.FromI64(5), -3, numericWire(numericPos, 0, 0, 5000)},                         // 5 at scale -3 is one group
+		{decimal128.FromI64(1), -1, numericWire(numericPos, 0, 0, 10)},                           // 1 at scale -1
+		{decimal128.FromI64(1234), -4, numericWire(numericPos, 1, 0, 1234)},                      // 1234 at scale -4
+		{decimal128.FromI64(1), -1000, numericWire(numericPos, 250, 0, 1)},                       // 10^1000, the scale floor
+		{decimal128.FromI64(0), -1000, numericWire(numericPos, 0, 0)},                            // 0 at the scale floor
+		{decimal128.FromI64(123456789), -1, numericWire(numericPos, 2, 0, 12, 3456, 7890)},       // 123456789 at scale -1 spans three groups
 		{decimal128.New(0, 1<<63), 0, numericWire(numericPos, 4, 0, 922, 3372, 368, 5477, 5808)}, // 2^63
 	}
 	for _, c := range cases {
@@ -169,14 +190,14 @@ func TestCopierPicksFormat(t *testing.T) {
 	}
 	defer col.chunks[0].Release()
 	rows := col.chunks[0].Rows()
-	text, textCRC := newCopier(schema, []int{0, 1}, []string{"bigint", "text[]"}).encode(rows, 0, 2, false)
+	text, textCRC := newCopier(schema, []int{0, 1}, []string{"bigint", "text[]"}).encode(rows, 0, 2, false, nil)
 	if string(text) != "1\t{a,b}\n2\t\\N\n" {
 		t.Fatalf("text payload = %q", text)
 	}
 	if err := verifyCopyChecksum(text, textCRC); err != nil {
 		t.Fatalf("text checksum: %v", err)
 	}
-	bin, binCRC := newCopier(schema, []int{0}, []string{"bigint"}).encode(rows, 1, 2, false)
+	bin, binCRC := newCopier(schema, []int{0}, []string{"bigint"}).encode(rows, 1, 2, false, nil)
 	want := append(append([]byte{}, copyHeader...), 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 2, 0xff, 0xff)
 	if string(bin) != string(want) {
 		t.Fatalf("binary payload = %x want %x", bin, want)
@@ -197,8 +218,31 @@ func TestCopierRejectsUnpreparedBatchSchema(t *testing.T) {
 		{idents: []string{`"value"`}, types: []string{"text"}},
 		{idents: []string{`"payload_field"`, `"value"`}, types: []string{"text", "text"}},
 	} {
-		if _, err := tbl.copierFor(rows, false); err == nil {
+		if _, err := tbl.copierFor(rows); err == nil {
 			t.Fatal("unprepared COPY layout accepted")
 		}
+	}
+}
+
+func TestReverseTunnelHostAddsTheMethod(t *testing.T) {
+	methods := func(connector *Sink) []string {
+		var values []string
+		for _, field := range connector.Spec().Config.Fields {
+			if field.Name != dbconfig.TunnelField {
+				continue
+			}
+			for _, option := range field.Fields[0].Enum {
+				values = append(values, option.Value)
+			}
+		}
+		return values
+	}
+	connector := New()
+	if got := methods(connector); slices.Contains(got, dbconfig.TunnelReverse) || !slices.Contains(got, dbconfig.TunnelSSH) {
+		t.Fatalf("methods without a host = %v", got)
+	}
+	connector.UseReverseTunnelHost("tunnel.internal")
+	if got := methods(connector); !slices.Contains(got, dbconfig.TunnelReverse) {
+		t.Fatalf("methods with a host = %v", got)
 	}
 }

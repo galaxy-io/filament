@@ -12,6 +12,9 @@ import type { TableColumn } from "@galaxy-io/dls/table/types";
 import Text, { TextSize } from "@galaxy-io/dls/text/Text";
 import { FontFamily, Side } from "@galaxy-io/dls/theme/enums";
 
+import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
+import { isWebhookResource } from "@/components/webhooks/utils";
+
 import {
   useCreatePipelineModalActions,
   useCreatePipelineModalState,
@@ -25,8 +28,10 @@ import {
 } from "@/pages/pipelines/components/create/constants";
 import CreatePipelineModalResourcesCursorCell from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalResourcesCursorCell";
 import CreatePipelineModalResourcesReadModeCell from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalResourcesReadModeCell";
+import CreatePipelineModalResourcesUrlCell from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalResourcesUrlCell";
 import CreatePipelineModalResourcesWriteModeCell from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalResourcesWriteModeCell";
 import type { CreatePipelineModalResourceRow } from "@/pages/pipelines/components/create/types";
+import { usePipelineResourceSinkFields } from "@/pages/pipelines/components/resource/hooks/usePipelineResourceSinkFields";
 import PipelineResourceColumnsChip from "@/pages/pipelines/components/resource/PipelineResourceColumnsChip";
 
 const NAME_COLUMN: TableColumn<CreatePipelineModalResourceRow> = {
@@ -54,27 +59,31 @@ const NAME_COLUMN: TableColumn<CreatePipelineModalResourceRow> = {
   ),
 };
 
-const OPEN_COLUMN: TableColumn<CreatePipelineModalResourceRow> = {
+const createOpenColumn = (hasSinkFields: boolean): TableColumn<CreatePipelineModalResourceRow> => ({
   id: "open",
   header: "",
   width: CREATE_PIPELINE_MODAL_COLUMN_WIDTH_OPEN,
   align: "right",
   cell: ({ row }) =>
-    row.isColumnSelectable ? (
+    row.hasDetails || hasSinkFields ? (
       <Icon
         component={CaretRightIcon}
         size={CREATE_PIPELINE_MODAL_OPEN_CARET_SIZE}
         variant={IconVariant.TERTIARY}
       />
     ) : null,
-};
-
-const OPEN_COLUMN_PINNED: TableColumn<CreatePipelineModalResourceRow> = {
-  ...OPEN_COLUMN,
-  pin: Side.RIGHT,
-};
+});
 
 const RESOURCE_COLUMNS_BASE: TableColumn<CreatePipelineModalResourceRow>[] = [NAME_COLUMN];
+
+const RESOURCE_COLUMNS_WEBHOOK: TableColumn<CreatePipelineModalResourceRow>[] = [
+  NAME_COLUMN,
+  {
+    id: "receivesAt",
+    header: "Endpoint",
+    cell: ({ row }) => <CreatePipelineModalResourcesUrlCell row={row} />,
+  },
+];
 
 const RESOURCE_COLUMNS_WITH_LEVERS: TableColumn<CreatePipelineModalResourceRow>[] = [
   NAME_COLUMN,
@@ -112,7 +121,13 @@ const CreatePipelineModalResourcesTable: FC<CreatePipelineModalResourcesTablePro
   activeRow,
   onActiveResourceChange,
 }) => {
-  const { activeSinkId, hasReadLevers, isLoading } = useCreatePipelineModalState();
+  const { activeSinkId, hasReadLevers, isLoading, sourceConnection, sinkConnections, nodeConfigs } =
+    useCreatePipelineModalState();
+  const hasSinkFields =
+    usePipelineResourceSinkFields(
+      sinkConnections.find((connection) => connection.id === activeSinkId),
+      nodeConfigs[activeSinkId] ?? {},
+    ).fields.length > 0;
   const { setResourceSelection } = useCreatePipelineModalActions();
 
   const selectedNames = useMemo(
@@ -128,19 +143,27 @@ const CreatePipelineModalResourcesTable: FC<CreatePipelineModalResourcesTablePro
     });
 
   const handleRowClick = (row: CreatePipelineModalResourceRow) => {
-    if (!row.isColumnSelectable) return;
+    if (!row.hasDetails && !hasSinkFields) return;
     onActiveResourceChange(row.name === activeRow?.name ? undefined : row.name);
   };
 
-  const hasColumnSelection = rows.some((row) => row.isColumnSelectable);
+  const hasDetails = hasSinkFields || rows.some((row) => row.hasDetails);
+  const { webhook } = useConnectionWebhookSpec(sourceConnection);
+  const isWebhookOnly = !!webhook && rows.every((row) => isWebhookResource(webhook, row.name));
   const columns = useMemo(() => {
-    if (!hasColumnSelection) {
+    if (isWebhookOnly) return RESOURCE_COLUMNS_WEBHOOK;
+    if (!hasDetails) {
       return hasReadLevers ? RESOURCE_COLUMNS_WITH_LEVERS : RESOURCE_COLUMNS_BASE;
     }
+    const openColumn = createOpenColumn(hasSinkFields);
+    const pinnedOpenColumn: TableColumn<CreatePipelineModalResourceRow> = {
+      ...openColumn,
+      pin: Side.RIGHT,
+    };
     return hasReadLevers
-      ? [...RESOURCE_COLUMNS_WITH_LEVERS, OPEN_COLUMN_PINNED]
-      : [...RESOURCE_COLUMNS_BASE, OPEN_COLUMN];
-  }, [hasReadLevers, hasColumnSelection]);
+      ? [...RESOURCE_COLUMNS_WITH_LEVERS, pinnedOpenColumn]
+      : [...RESOURCE_COLUMNS_BASE, openColumn];
+  }, [hasReadLevers, hasDetails, hasSinkFields, isWebhookOnly]);
 
   return (
     <FlexItem grow={1} basis={0} minHeight={0} fillWidth>
@@ -153,7 +176,7 @@ const CreatePipelineModalResourcesTable: FC<CreatePipelineModalResourcesTablePro
           isLoading={isLoading}
           value={selectedNames}
           onChange={handleSelectionChange}
-          onRowClick={hasColumnSelection ? handleRowClick : undefined}
+          onRowClick={hasDetails ? handleRowClick : undefined}
           activeRowId={activeRow?.name ?? null}
           emptyState={
             <Flex

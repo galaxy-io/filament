@@ -11,12 +11,15 @@ import { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 
 import ConnectorTile from "@/components/connections/ConnectorTile";
+import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
+import { getWebhookConnectorTileBadge } from "@/components/webhooks/utils";
 
 import {
   useCreatePipelineModalActions,
   useCreatePipelineModalState,
 } from "@/pages/pipelines/components/create/CreatePipelineModalProvider";
 import CreatePipelineModalConnectionRowFrame from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalConnectionRowFrame";
+import { isCreatePipelineModalConnectionSelectable } from "@/pages/pipelines/components/create/utils";
 
 const RowControlWrapper = styled.div`
   display: flex;
@@ -36,11 +39,10 @@ const CreatePipelineModalConnectionRow: FC<CreatePipelineModalConnectionRowProps
 }) => {
   const { sourceConnection, sinkConnections, executionMode } = useCreatePipelineModalState();
   const { selectSource, toggleSink } = useCreatePipelineModalActions();
+  const { webhook } = useConnectionWebhookSpec(connection);
 
   const isSource = kind === ConnectorKind.SOURCE;
-  const isDisabled = isSource
-    ? connection.executionModes.length === 0
-    : !connection.executionModes.includes(executionMode);
+  const isDisabled = !isCreatePipelineModalConnectionSelectable(connection, executionMode);
 
   const handleClick = () => {
     if (isSource) {
@@ -73,7 +75,11 @@ const CreatePipelineModalConnectionRow: FC<CreatePipelineModalConnectionRowProps
           />
         )}
       </RowControlWrapper>
-      <ConnectorTile connector={connection.connector} kind={connection.kind} />
+      <ConnectorTile
+        connector={connection.connector}
+        kind={connection.kind}
+        badge={getWebhookConnectorTileBadge(webhook)}
+      />
       <FlexItem minWidth={0} overflow="hidden">
         <Text lineClamp={1} variant={isDisabled ? TextVariant.DISABLED : TextVariant.PRIMARY}>
           {connection.name}

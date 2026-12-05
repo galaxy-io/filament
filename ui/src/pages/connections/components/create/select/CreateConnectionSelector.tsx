@@ -1,4 +1,4 @@
-import { type FC, useCallback, useState } from "react";
+import { type FC, useCallback } from "react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Modal from "@galaxy-io/dls/modal/Modal";
@@ -6,11 +6,10 @@ import Modal from "@galaxy-io/dls/modal/Modal";
 import type { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
+import { CONNECTOR_KIND_TO_CREATE_TITLE_MAP } from "@/components/connections/constants";
+
 import CreateConnectionSelectorBody from "@/pages/connections/components/create/select/CreateConnectionSelectorBody";
-import CreateConnectionSelectorSidebar from "@/pages/connections/components/create/select/CreateConnectionSelectorSidebar";
 import { useCreateConnectionSelectorCatalog } from "@/pages/connections/components/create/select/hooks/useCreateConnectionSelectorCatalog";
-import { CreateConnectionSelectorShelf } from "@/pages/connections/components/create/types";
-import { CONNECTOR_KIND_TO_CREATE_TITLE_MAP } from "@/pages/connections/constants";
 
 import { useFilamentSearchUpdate } from "@/module/hooks";
 import type { FilamentLayoutSearch } from "@/module/schemas";
@@ -32,9 +31,10 @@ const CreateConnectionSelector: FC<CreateConnectionSelectorProps> = ({
 }) => {
   const updateSearch = useFilamentSearchUpdate<FilamentLayoutSearch>();
 
-  const [shelf, setShelf] = useState(CreateConnectionSelectorShelf.ALL);
-  const { familyCount, shelfItems, shelfFamilies, error, isLoading } =
-    useCreateConnectionSelectorCatalog(connectorKind, connectorSearch, shelf);
+  const { familyCount, searchedFamilies, error, isLoading } = useCreateConnectionSelectorCatalog(
+    connectorKind,
+    connectorSearch,
+  );
 
   const handleSearch = useCallback(
     (search: string) => {
@@ -50,14 +50,6 @@ const CreateConnectionSelector: FC<CreateConnectionSelectorProps> = ({
       isOpen={isOpen}
       isFullscreen
       header={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[connectorKind]}
-      sidebar={
-        <CreateConnectionSelectorSidebar
-          connectorKind={connectorKind}
-          shelfItems={shelfItems}
-          shelf={shelf}
-          onShelfChange={setShelf}
-        />
-      }
       footer={<Button label="Cancel" variant={ButtonVariant.SECONDARY} onClick={onClose} />}
       hasDividers
       isFlush
@@ -69,7 +61,7 @@ const CreateConnectionSelector: FC<CreateConnectionSelectorProps> = ({
         connectorKind={connectorKind}
         connectorSearch={connectorSearch}
         familyCount={familyCount}
-        shelfFamilies={shelfFamilies}
+        families={searchedFamilies}
         isLoading={isLoading}
         error={error}
         onSearch={handleSearch}

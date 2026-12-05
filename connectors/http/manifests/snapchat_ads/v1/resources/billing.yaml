@@ -1,0 +1,65 @@
+resources:
+  - name: funding_sources
+    path: /organizations/{organization_id}/fundingsources
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    response:
+      records: $.fundingsources
+      unwrap: {variants: [fundingsource], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: {path: parent.organization_id, type: string}
+      type: string?
+      name: string?
+      status: string?
+      currency: string?
+      available_credit_micro: int64?
+      total_budget_micro: int64?
+      budget_spent_micro: int64?
+      raw: {path: $, type: json, mode: remainder}
+  - name: billing_centers
+    path: /organizations/{organization_id}/billingcenters
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.billingcenters
+      unwrap: {variants: [billingcenter], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      name: string?
+      email_address: string?
+      country: string?
+      raw: {path: $, type: json, mode: remainder}
+  # Listing invoices needs the Organization Admin, Ad Account Admin or
+  # Campaign Manager role. The list omits invoice_content.
+  - name: invoices
+    path: /adaccounts/{ad_account_id}/invoices
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    response:
+      records: $.invoices
+      unwrap: {variants: [invoice], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [invoice_id]
+    fields:
+      invoice_id: string
+      ad_account_id: string?
+      org_id: string?
+      document_number: string?
+      invoice_status: string?
+      amount_cent: int64?
+      currency: string?
+      billing_period: string?
+      due_date: timestamptz?
+      created_at: timestamptz?
+      last_modified: timestamptz?
+      line_last_modified: timestamptz?
+      sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}

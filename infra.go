@@ -51,6 +51,9 @@ type DataStore interface {
 	DeleteResourceCheckpoint(ctx context.Context, tenant TenantID, key ResourceCheckpointKey) error
 
 	DedupSeen(ctx context.Context, tenant string, run RunID, seq uint64) (bool, error)
+	// DedupHighWater reads the highest seq applied for (tenant, run) without
+	// advancing it. ok is false when no fact for the run has been recorded yet.
+	DedupHighWater(ctx context.Context, tenant string, run RunID) (seq uint64, ok bool, err error)
 
 	CreateConnection(ctx context.Context, c Connection) (Connection, error)
 	UpdateConnection(ctx context.Context, c Connection) (Connection, error)
@@ -312,6 +315,11 @@ var ErrRunOverlap = errors.New("run overlaps an active replication route")
 // ScheduleLeaseTTL bounds how long a ClaimDue lease is honored before a
 // schedule is eligible to be reclaimed.
 const ScheduleLeaseTTL = 5 * time.Minute
+
+// TenantDirectory maps a tenant id back to its identity provider's id; "" means no provider minted it.
+type TenantDirectory interface {
+	TenantExternalID(ctx context.Context, id TenantID) (string, error)
+}
 
 // ScheduleStore persists schedules and hands out due ones under a claim, so
 // concurrent schedulers never double-fire.
@@ -624,13 +632,6 @@ type Logger interface {
 	With(kv ...Field) Logger
 }
 
-// Metrics vends the three instrument kinds by name and labels.
-type Metrics interface {
-	Counter(name string, labels ...Label) Counter
-	Gauge(name string, labels ...Label) Gauge
-	Histogram(name string, labels ...Label) Histogram
-}
-
 // Tracer starts spans; the returned context carries the span for nesting.
 type Tracer interface {
 	Start(ctx context.Context, name string) (context.Context, Span)
@@ -643,25 +644,6 @@ type Field struct {
 	Key   string
 	Value any
 }
-
-// Label is a metric label.
-type Label struct{ Key, Value string }
-
-// Counter is a monotonically increasing metric.
-type Counter interface {
-	Inc()
-	Add(float64)
-}
-
-// Gauge is a metric that can move in both directions.
-type Gauge interface {
-	Set(float64)
-	Inc()
-	Dec()
-}
-
-// Histogram records a distribution of observed values.
-type Histogram interface{ Observe(float64) }
 
 // Span is one traced operation; End it exactly once.
 type Span interface {

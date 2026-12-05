@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"github.com/galaxy-io/filament/arrowbatch"
 )
 
@@ -42,6 +44,9 @@ type RunSpec struct {
 	// Partitions narrows the partitions each resource backfills; an absent
 	// resource backfills every partition.
 	Partitions map[string][]string
+	// SinkConfigs holds each resource's resource-scoped sink config; an absent
+	// resource uses the sink's defaults.
+	SinkConfigs map[string]map[string]any
 	// Resync names resources read from the beginning again by this run.
 	Resync    []string
 	Source    Ref
@@ -87,6 +92,12 @@ func sameColumnSelection(a, b []string) bool {
 	return slices.Equal(a, b)
 }
 
+// SinkConfig returns a resource's resource-scoped sink config, empty when the
+// resource sets none.
+func (s RunSpec) SinkConfig(resource string) Config {
+	return NewConfig(s.SinkConfigs[resource])
+}
+
 // SinkWriteIdentity returns the artifact namespace for this destination write.
 // Bounded runs retain their existing run-based artifact names.
 func (s RunSpec) SinkWriteIdentity() RunID {
@@ -124,6 +135,8 @@ type RunRequest struct {
 	Columns map[string][]string `json:",omitempty"`
 	// Partitions narrows the partitions each resource backfills.
 	Partitions map[string][]string `json:",omitempty"`
+	// SinkConfigs holds each resource's resource-scoped sink config.
+	SinkConfigs map[string]map[string]any `json:",omitempty"`
 	// Resync names resources whose durable progress is discarded before this
 	// run reads them, so each one is read from the beginning again.
 	Resync     []string `json:",omitempty"`
@@ -153,9 +166,13 @@ type RunSubmission struct {
 
 // ResourceCursorConfig selects one resource's durable incremental field and
 // optional overlap window for late transactions.
+//
+// Start replaces the first run's backfill with a read of the rows whose
+// cursor is greater than it. Only a CursorStartSource accepts it.
 type ResourceCursorConfig struct {
 	Field           string
 	LookbackSeconds int64
+	Start           string
 }
 
 // ResourceCheckpointKey returns the stable cross-run key for resource. False
@@ -239,6 +256,14 @@ type RunOptions struct {
 	RateLimit           *RatePolicy
 	SnapshotParallelism int
 
+	// IsolateResourceFailures lets a bounded run continue when one resource
+	// fails, committing the healthy resources and reporting the failed ones.
+	// False keeps the stop-on-first-error behavior. CDC runs always stop.
+	IsolateResourceFailures bool `json:",omitempty"`
+	// MaxFailedResources fails the run once more resources than this have
+	// failed under isolation. 0 leaves the count unbounded.
+	MaxFailedResources int `json:",omitempty"`
+
 	// CheckpointEvery is how many written batches advance the cursor before it is
 	// persisted (0 → DefaultCheckpointEvery). Larger values cut DataStore writes at
 	// the cost of more redundant re-reads on resume (harmless: the sink is idempotent).
@@ -299,22 +324,25 @@ type WorkerConfiguration struct {
 	Resources    WorkerResources
 	NodeSelector map[string]string
 	Tolerations  []WorkerToleration
+	// Annotations are set on the worker pod.
+	Annotations map[string]string
 }
 
 // IsZero reports whether nothing is set.
 func (w WorkerConfiguration) IsZero() bool {
-	return w.Resources.IsZero() && len(w.NodeSelector) == 0 && len(w.Tolerations) == 0
+	return w.Resources.IsZero() && len(w.NodeSelector) == 0 && len(w.Tolerations) == 0 && len(w.Annotations) == 0
 }
 
-// Merge overlays w onto base and returns the result. Resources merge per key;
-// node selector and tolerations replace wholesale when set, since merging
-// selector keys from two sources would produce a node set neither author asked
-// for.
+// Merge overlays w onto base and returns the result. Resources and
+// annotations merge per key; node selector and tolerations replace wholesale
+// when set, since merging selector keys from two sources would produce a node
+// set neither author asked for.
 func (w WorkerConfiguration) Merge(base WorkerConfiguration) WorkerConfiguration {
 	out := WorkerConfiguration{
 		Resources:    w.Resources.Merge(base.Resources),
 		NodeSelector: base.NodeSelector,
 		Tolerations:  base.Tolerations,
+		Annotations:  mergeStringMaps(w.Annotations, base.Annotations),
 	}
 	if len(w.NodeSelector) > 0 || len(w.Tolerations) > 0 {
 		out.NodeSelector = w.NodeSelector
@@ -723,10 +751,8 @@ func (p WritePolicy) ValidateBatch(resource string, batch *arrowbatch.Batch) err
 			if col.NullN() > 0 {
 				return fmt.Errorf("write policy %q: resource %q contains null primary key %q; cannot safely reconcile these records", p.Capability.Mode, resource, key)
 			}
-			for i := range batch.NumRows() {
-				if strings.TrimSpace(col.ValueStr(i)) == "" {
-					return fmt.Errorf("write policy %q: resource %q contains empty primary key %q at row %d; cannot safely reconcile these records", p.Capability.Mode, resource, key, i)
-				}
+			if i := blankKey(col); i >= 0 {
+				return fmt.Errorf("write policy %q: resource %q contains empty primary key %q at row %d; cannot safely reconcile these records", p.Capability.Mode, resource, key, i)
 			}
 		}
 	}
@@ -740,6 +766,38 @@ func (p WritePolicy) ValidateBatch(resource string, batch *arrowbatch.Batch) err
 		}
 	}
 	return nil
+}
+
+// blankKey returns the first row whose non-null key value is empty or only
+// whitespace, or -1. Numeric, temporal and other fixed-width values always
+// render as text and are never blank, so only text and binary are inspected,
+// without rendering anything.
+func blankKey(col arrow.Array) int {
+	switch c := col.(type) {
+	case interface{ Value(int) string }: // string, large string, string view
+		for i := range col.Len() {
+			if strings.TrimSpace(c.Value(i)) == "" {
+				return i
+			}
+		}
+		return -1
+	case interface{ Value(int) []byte }: // binary forms, rendered as base64
+		for i := range col.Len() {
+			if len(c.Value(i)) == 0 {
+				return i
+			}
+		}
+		return -1
+	}
+	if _, fixed := col.DataType().(arrow.FixedWidthDataType); fixed {
+		return -1
+	}
+	for i := range col.Len() {
+		if strings.TrimSpace(col.ValueStr(i)) == "" {
+			return i
+		}
+	}
+	return -1
 }
 
 // OperationName renders an Operation for error messages and logs.
@@ -916,6 +974,7 @@ func (s RunState) ExecutionSpec() RunSpec {
 		CursorConfigs:     r.CursorConfigs,
 		Columns:           r.Columns,
 		Partitions:        r.Partitions,
+		SinkConfigs:       r.SinkConfigs,
 		Resync:            r.Resync,
 		Source:            r.Source, Sink: r.Sink, Resources: r.Resources, Selectors: r.Selectors,
 		IngestionTypes: r.IngestionTypes, Options: r.Options,

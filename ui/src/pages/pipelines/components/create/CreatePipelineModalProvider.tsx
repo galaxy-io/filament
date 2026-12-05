@@ -23,13 +23,16 @@ import {
   type SetActiveSinkAction,
   type SetDescriptionAction,
   type SetExecutionModeAction,
+  type SetFailOnErrorAction,
   type SetNameAction,
   type SetNodeConfigAction,
   type SetResourceColumnsAction,
   type SetResourceCursorAction,
+  type SetResourceCursorStartAction,
   type SetResourcePartitionsAction,
   type SetResourceReadModeAction,
   type SetResourceSelectionAction,
+  type SetResourceSinkConfigAction,
   type SetResourceWriteModeAction,
   type SetScheduleAction,
   type SetSinkWriteModeAction,
@@ -47,9 +50,10 @@ import createPipelineModalReducer from "@/pages/pipelines/components/create/redu
 import { getDefaultPipelineName } from "@/pages/pipelines/components/create/rows";
 import {
   type CreatePipelineModalContextValue,
+  type CreatePipelineModalSeed,
   CreatePipelineModalStep,
 } from "@/pages/pipelines/components/create/types";
-import { createInitialCreatePipelineModalState } from "@/pages/pipelines/components/create/utils";
+import { createSeededCreatePipelineModalState } from "@/pages/pipelines/components/create/utils";
 import { isPipelineNotifierValid } from "@/pages/pipelines/components/notifier/utils";
 import { formatPipelineScheduleSummary } from "@/pages/pipelines/components/schedule/utils";
 import { parseWorkerConfiguration } from "@/pages/pipelines/components/worker/utils";
@@ -103,12 +107,16 @@ export const useCreatePipelineModalActions = () => {
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_READ_MODE, payload }),
       setResourceCursor: (payload: SetResourceCursorAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_CURSOR, payload }),
+      setResourceCursorStart: (payload: SetResourceCursorStartAction["payload"]) =>
+        dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_CURSOR_START, payload }),
       setResourceColumns: (payload: SetResourceColumnsAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_COLUMNS, payload }),
       setResourcePartitions: (payload: SetResourcePartitionsAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_PARTITIONS, payload }),
       setResourceWriteMode: (payload: SetResourceWriteModeAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_WRITE_MODE, payload }),
+      setResourceSinkConfig: (payload: SetResourceSinkConfigAction["payload"]) =>
+        dispatch({ type: CreatePipelineModalActionType.SET_RESOURCE_SINK_CONFIG, payload }),
       setSinkWriteMode: (payload: SetSinkWriteModeAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_SINK_WRITE_MODE, payload }),
       setNodeConfig: (payload: SetNodeConfigAction["payload"]) =>
@@ -127,6 +135,8 @@ export const useCreatePipelineModalActions = () => {
         dispatch({ type: CreatePipelineModalActionType.REMOVE_NOTIFIER, payload }),
       setWorkerConfiguration: (payload: SetWorkerConfigurationAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_WORKER_CONFIGURATION, payload }),
+      setFailOnError: (payload: SetFailOnErrorAction["payload"]) =>
+        dispatch({ type: CreatePipelineModalActionType.SET_FAIL_ON_ERROR, payload }),
       goToStep: (payload: GoToStepAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.GO_TO_STEP, payload }),
       goBack: () => dispatch({ type: CreatePipelineModalActionType.GO_BACK }),
@@ -140,16 +150,18 @@ export const useCreatePipelineModalActions = () => {
 
 interface CreatePipelineModalProviderProps {
   isOpen: boolean;
+  seed: CreatePipelineModalSeed;
 }
 
 const CreatePipelineModalProvider: FC<PropsWithChildren<CreatePipelineModalProviderProps>> = ({
   isOpen,
+  seed,
   children,
 }) => {
   const [state, dispatch] = useReducer(
     createPipelineModalReducer,
-    undefined,
-    createInitialCreatePipelineModalState,
+    seed,
+    createSeededCreatePipelineModalState,
   );
 
   const {

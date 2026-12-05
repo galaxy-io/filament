@@ -1,30 +1,36 @@
-import { type FC, type MouseEvent, useState } from "react";
+import type { FC, MouseEvent } from "react";
 
 import { styled } from "@linaria/react";
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
-import { match } from "ts-pattern";
 
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextVariant } from "@galaxy-io/dls/text/Text";
-import { FontFamily, GalaxyTheme } from "@galaxy-io/dls/theme/enums";
+import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
-import { useGalaxyTheme } from "@galaxy-io/dls/theme/useGalaxyTheme";
 
 import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
+import ConnectorTileBadgeMark from "@/components/connections/ConnectorTileBadgeMark";
 import ConnectorTileFrame from "@/components/connections/ConnectorTileFrame";
 import {
   CONNECTOR_TILE_SIZE_TO_LOGO_HEIGHT_MAP,
   CONNECTOR_TILE_SIZE_TO_TEXT_SIZE_MAP,
 } from "@/components/connections/constants";
-import { ConnectorTileSize } from "@/components/connections/types";
+import { useConnectorLogoURL } from "@/components/connections/hooks/useConnectorLogoURL";
+import { type ConnectorTileBadge, ConnectorTileSize } from "@/components/connections/types";
 
 const ConnectorLogo = styled.img<{ $height: number }>`
   display: block;
   width: ${({ $height }) => $height}px;
   height: ${({ $height }) => $height}px;
   object-fit: contain;
+`;
+
+const ConnectorLogoTileBadged = styled.span`
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
 `;
 
 const ConnectorLogoTileButton = styled.button`
@@ -44,13 +50,8 @@ interface ConnectorLogoTileProps {
   onClick?: (e: MouseEvent) => void;
   isDeleted?: boolean;
   isLoading?: boolean;
+  badge?: ConnectorTileBadge;
 }
-
-interface ConnectorLogoTileState {
-  failedLogoURL?: string;
-}
-
-const DEFAULT_STATE: ConnectorLogoTileState = {};
 
 const ConnectorLogoTile: FC<ConnectorLogoTileProps> = ({
   name,
@@ -61,18 +62,9 @@ const ConnectorLogoTile: FC<ConnectorLogoTileProps> = ({
   onClick,
   isDeleted = false,
   isLoading = false,
+  badge,
 }) => {
-  const { activeTheme } = useGalaxyTheme();
-  const logoURL = match(activeTheme)
-    .with(GalaxyTheme.DARK, () => darkLogoUrl)
-    .with(GalaxyTheme.LIGHT, () => lightLogoUrl)
-    .exhaustive();
-  const [state, setState] = useState<ConnectorLogoTileState>(DEFAULT_STATE);
-  const showLogo = !!logoURL && state.failedLogoURL !== logoURL;
-
-  const handleLogoError = () => {
-    setState((prev) => ({ ...prev, failedLogoURL: logoURL }));
-  };
+  const { logoURL, handleLogoError } = useConnectorLogoURL(darkLogoUrl, lightLogoUrl);
 
   const renderFallback = () => {
     if (isLoading) {
@@ -98,9 +90,14 @@ const ConnectorLogoTile: FC<ConnectorLogoTileProps> = ({
     );
   };
 
-  const tile = (
-    <ConnectorTileFrame $size={size} $isClickable={!!onClick} $isDeleted={isDeleted}>
-      {showLogo ? (
+  const frame = (
+    <ConnectorTileFrame
+      $size={size}
+      $isClickable={!!onClick}
+      $isDeleted={isDeleted}
+      $hasBadge={!!badge}
+    >
+      {logoURL ? (
         <ConnectorLogo
           src={logoURL}
           alt={`${name} logo`}
@@ -111,6 +108,15 @@ const ConnectorLogoTile: FC<ConnectorLogoTileProps> = ({
         renderFallback()
       )}
     </ConnectorTileFrame>
+  );
+
+  const tile = badge ? (
+    <ConnectorLogoTileBadged>
+      {frame}
+      <ConnectorTileBadgeMark badge={badge} size={size} />
+    </ConnectorLogoTileBadged>
+  ) : (
+    frame
   );
 
   if (!onClick) {

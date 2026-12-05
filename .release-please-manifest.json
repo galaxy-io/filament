@@ -1,6 +1,6 @@
 {
-  ".": "0.40.2",
-  "sdks/python": "0.8.0",
-  "sdks/typescript": "0.8.0",
-  "ui": "0.12.0"
+  ".": "0.60.0",
+  "sdks/python": "0.17.0",
+  "sdks/typescript": "0.17.0",
+  "ui": "0.26.0"
 }

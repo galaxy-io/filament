@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package ingestion.v1;
 
+import "ingestion/v1/alchemy.proto";
 import "ingestion/v1/capabilities.proto";
 import "ingestion/v1/connections.proto";
 import "ingestion/v1/connectors.proto";
@@ -10,6 +11,7 @@ import "ingestion/v1/pipelines.proto";
 import "ingestion/v1/runs.proto";
 import "ingestion/v1/transformations.proto";
 import "ingestion/v1/version.proto";
+import "ingestion/v1/webhooks.proto";
 
 // IngestionService is the engine-as-a-service surface the pipeline UI drives.
 service IngestionService {
@@ -29,12 +31,19 @@ service IngestionService {
   rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse);
   rpc DeleteConnection(DeleteConnectionRequest) returns (DeleteConnectionResponse);
 
+  // Tenant-owned webhook endpoint configuration. Delivery uses a separate HTTP path.
+  rpc GetWebhookEndpoint(GetWebhookEndpointRequest) returns (GetWebhookEndpointResponse);
+  rpc PutWebhookEndpoint(PutWebhookEndpointRequest) returns (PutWebhookEndpointResponse);
+  rpc GetWebhookDeliveryURL(GetWebhookDeliveryURLRequest) returns (GetWebhookDeliveryURLResponse);
+
   // Pipeline options and validation are resolved for the complete graph.
   rpc ValidatePipeline(ValidatePipelineRequest) returns (ValidatePipelineResponse);
 
   // Transformations; the function catalog and per-resource compile check a builder needs.
   rpc ListTransformFunctions(ListTransformFunctionsRequest) returns (ListTransformFunctionsResponse);
   rpc ValidateTransform(ValidateTransformRequest) returns (ValidateTransformResponse);
+  rpc ListAlchemyFunctions(ListAlchemyFunctionsRequest) returns (ListAlchemyFunctionsResponse);
+  rpc GetAlchemyFunction(GetAlchemyFunctionRequest) returns (GetAlchemyFunctionResponse);
 
   // Pipelines; the persisted node graph.
   rpc CreatePipeline(CreatePipelineRequest) returns (CreatePipelineResponse);

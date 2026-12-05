@@ -13,6 +13,9 @@ import { WidgetVariant } from "@galaxy-io/dls/widget/Widget";
 
 import { ExecutionMode } from "@/gen/ingestion/v1/common_pb";
 
+import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
+import { hasFixedWebhookResources } from "@/components/webhooks/utils";
+
 import {
   useCreatePipelineModalActions,
   useCreatePipelineModalState,
@@ -44,7 +47,7 @@ const CreatePipelineModalResources: FC<CreatePipelineModalResourcesProps> = ({
   activeRow,
   onActiveResourceChange,
 }) => {
-  const { rowsBySink, sinks, activeSinkId, discoverError, executionMode } =
+  const { rowsBySink, sinks, activeSinkId, discoverError, executionMode, sourceConnection } =
     useCreatePipelineModalState();
   const { addResource } = useCreatePipelineModalActions();
 
@@ -52,6 +55,8 @@ const CreatePipelineModalResources: FC<CreatePipelineModalResourcesProps> = ({
     useState<CreatePipelineModalResourcesState>(DEFAULT_RESOURCES_STATE);
 
   const isContinuous = executionMode === ExecutionMode.CONTINUOUS;
+  const { webhook } = useConnectionWebhookSpec(sourceConnection);
+  const canCreateResources = isContinuous && !hasFixedWebhookResources(webhook);
   const rows = rowsBySink[activeSinkId] ?? [];
   const filteredRows = useMemo(
     () => rows.filter((row) => isSearchMatch(localState.search, row.displayName)),
@@ -97,9 +102,11 @@ const CreatePipelineModalResources: FC<CreatePipelineModalResourcesProps> = ({
           onChange={handleSearchChange}
           placeholder="Search resources..."
           ariaLabel="Search resources"
+          hotKeys={["/"]}
+          shouldBindHotKey
           fillWidth
         />
-        {isContinuous && (
+        {canCreateResources && (
           <FlexItem shrink={0}>
             <Button
               label="Add resource"
@@ -120,6 +127,7 @@ const CreatePipelineModalResources: FC<CreatePipelineModalResourcesProps> = ({
             onSave={handleCreate}
             onCancel={() => setCreating(false)}
             variant={WidgetVariant.PRIMARY}
+            isWebhook={!!webhook}
           />
           <Divider />
         </>

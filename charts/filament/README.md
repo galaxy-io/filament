@@ -85,6 +85,12 @@ encryption to protect resolved connection credentials in transit.
 | existingSecret | string | `""` | Existing runtime Secret with `PERSISTENCE_DSN`, `NATS_URL`, and `ENCRYPTION_KEY`. Shared by the server, control plane, and workers. Provider credentials live in a separate Secret so workers never receive them. |
 | podLabels | object | `{}` | Labels added to the server, control plane, persistent worker and migration pods. |
 
+## Galaxy product parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| galaxy.productUrls | object | `{"alchemy":"","filament":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
+
 ## Server parameters
 
 | Key | Type | Default | Description |
@@ -114,6 +120,20 @@ encryption to protect resolved connection credentials in transit.
 | server.service.type | string | `"ClusterIP"` | Service type. |
 | server.serviceAccount.annotations | object | `{}` | Annotations for the chart-created server ServiceAccount, e.g. an IRSA role ARN. |
 | server.serviceAccount.name | string | `""` | Existing ServiceAccount name for the server. When set, the chart does not create one. |
+| server.webhooks.enabled | bool | `false` | Enable signed webhook ingestion on the server. |
+| server.webhooks.ingress.annotations | object | `{}` | Annotations for the webhook Ingress. |
+| server.webhooks.ingress.className | string | `""` | IngressClass name, e.g. `nginx` or `alb`. Empty uses the cluster default. |
+| server.webhooks.ingress.enabled | bool | `false` | Enable a separate Ingress that exposes only `/hooks/`. |
+| server.webhooks.ingress.hosts | list | `["webhooks.example.com"]` | Hostnames served by the webhook Ingress. |
+| server.webhooks.ingress.tls | list | `[]` | Webhook Ingress TLS configuration, passed through verbatim. |
+| server.webhooks.maxBytes | int | `1073741824` | Durable JetStream inbox capacity in bytes. |
+| server.webhooks.maxInFlight | int | `64` | Maximum concurrent webhook requests per server replica. |
+| server.webhooks.maxMessageBytes | int | `2097152` | Largest stored webhook message in bytes, including its envelope. |
+| server.webhooks.port | int | `8088` | Port the server serves `/hooks/` on, separate from the API port. |
+| server.webhooks.publicBaseURL | string | `""` | Public origin webhook senders reach, normally the webhook ingress host, e.g. `https://webhooks.example.com`. The UI shows full delivery URLs when set. |
+| server.webhooks.replicas | int | `1` | JetStream replicas for the webhook inbox. |
+| server.webhooks.service.annotations | object | `{}` | Annotations for the webhook Service, e.g. cloud load balancer settings. |
+| server.webhooks.service.type | string | `"ClusterIP"` | Webhook Service type. |
 
 ## Control plane parameters
 
@@ -136,6 +156,8 @@ encryption to protect resolved connection credentials in transit.
 | controlPlane.resources | object | `{}` (See [values.yaml]) | Control plane resource requests and limits. |
 | controlPlane.serviceAccount.annotations | object | `{}` | Annotations for the chart-created control plane ServiceAccount, e.g. an IRSA role ARN. |
 | controlPlane.serviceAccount.name | string | `""` | Existing ServiceAccount name for the control plane. When set, the chart does not create one. |
+| controlPlane.webhookMaxHoldHours | int | `720` | Most hours a webhook delivery no pipeline has read stays in the inbox. Past it the delivery is dropped. Must be at least `webhookRetentionHours`. |
+| controlPlane.webhookRetentionHours | int | `168` | Hours a webhook delivery stays in the inbox before it may be purged. Also the window in which a sender's retry is recognized as a duplicate. Applies when `server.webhooks.enabled` is true. |
 
 ## Worker parameters
 
@@ -173,7 +195,7 @@ encryption to protect resolved connection credentials in transit.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| persistence.migrate | bool | `true` | Run database migrations as a post-install/post-upgrade hook Job. |
+| persistence.migrate | bool | `true` | Run database migrations as a hook Job: pre-install/pre-upgrade when `existingSecret` is set and the vendored PostgreSQL is off, otherwise post-install/post-upgrade. |
 | persistence.migrateResources | object | `{}` | Migration Job resource requests and limits. |
 | persistence.postgresql.dsn | string | required | PostgreSQL connection string stored in the chart-created Secret as `PERSISTENCE_DSN`. Required unless `existingSecret` is set. |
 | persistence.type | string | `"postgres"` | Persistence provider. |
@@ -189,6 +211,12 @@ encryption to protect resolved connection credentials in transit.
 | secrets.gcp.region | string | `""` | GCP region containing Secret Manager secrets, stored as `GCP_REGION`. Required when `secrets.type` is `gcp-secret-manager`. |
 | secrets.prefix | string | `""` | Root name external secret stores give every secret, stored in the ConfigMap as `SECRETS_PREFIX`. Defaults to `filament`: AWS names secrets `filament/<tenant>/...` and GCP `filament-<hash>`, and a prefix replaces that word. The separator is added for you. Unused by datastore. |
 | secrets.type | string | `"datastore"` | Secret storage provider. `datastore` keeps secrets in the persistence store and emits no `SECRET_PROVIDER`; external provider names are stored in the ConfigMap as `SECRET_PROVIDER`. |
+
+## SSH parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| ssh.reverse.host | string | `""` | Host where reverse SSH tunnels listen, stored in the worker ConfigMap as `SSH_REVERSE_TUNNEL_HOST`. Setting it adds the reverse SSH tunnel method to database connections, which dial this host on the port entered for the connection. Empty leaves the method out. |
 
 ## Event bus parameters
 
@@ -230,7 +258,17 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | observability.otel.endpoint | string | `""` | OTLP endpoint metrics and traces are exported to, stored in the ConfigMaps as `OTEL_EXPORTER_OTLP_ENDPOINT`. Use an `http://` scheme for plaintext in-cluster collectors. Empty disables export. |
+| observability.otel.exportTraces | bool | `true` | Export traces as well as metrics. Set false when the endpoint takes metrics only, such as Prometheus's OTLP receiver; stored in the ConfigMaps as `OTEL_TRACES_EXPORTER=none`. |
 | observability.otel.protocol | string | `""` | OTLP transport, stored in the ConfigMaps as `OTEL_EXPORTER_OTLP_PROTOCOL`. Valid values are `grpc` (collector port 4317) and `http/protobuf` (port 4318). Empty defaults to `grpc`. |
+| observability.otel.resourceAttributes | object | `{}` | Resource attributes added to every metric and span, stored in the ConfigMaps as `OTEL_RESOURCE_ATTRIBUTES` (for example `io.getgalaxy.tenant.id: acme`). Only used when `endpoint` is set. |
+
+## Alchemy parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| alchemy.batchMaxBytes | int | `0` | Arrow bytes batched into one alchemy call, stored as `ALCHEMY_BATCH_MAX_BYTES`. Zero takes the 16 MiB default; at most 64 MiB. |
+| alchemy.maxInFlight | int | `0` | Alchemy calls a run keeps in flight, stored as `ALCHEMY_MAX_IN_FLIGHT`. Zero takes the default of 4. |
+| alchemy.serverUrl | string | `""` | Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables alchemy steps. |
 
 ## Vendored PostgreSQL parameters
 
@@ -259,6 +297,7 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 |-----|------|---------|-------------|
 | nats.config.jetstream.enabled | bool | `true` | Enable JetStream in the vendored NATS chart. |
 | nats.config.jetstream.fileStore.pvc.size | string | `"10Gi"` | PVC size for the vendored NATS JetStream file store. |
+| nats.config.merge.max_payload | int | `2097152` | Largest NATS message in bytes. Must be at least `server.webhooks.maxMessageBytes`. |
 | nats.container.merge | object | `{"resources":{"limits":{"memory":"512Mi"},"requests":{"cpu":"100m","memory":"256Mi"}}}` | Merged into the vendored NATS container spec. Sets resources so the pod is not BestEffort QoS (first evicted under node pressure); the upstream chart sets none. |
 | nats.enabled | bool | `false` | Enable the vendored NATS chart for local or test clusters. See the [NATS chart](https://artifacthub.io/packages/helm/nats/nats) for additional configuration. |
 | nats.fullnameOverride | string | `"filament-nats"` | Full name override for the vendored NATS release. |
