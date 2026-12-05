@@ -12,9 +12,6 @@ var _ filament.ReplicationStreamPlanner = (*Source)(nil)
 
 // PlanReplicationStream fixes continuous membership to configured/selected RabbitMQ Streams.
 func (s *Source) PlanReplicationStream(req filament.ReplicationStreamPlanningRequest) (filament.ReplicationStreamPlan, error) {
-	if err := s.Validate(req.Config); err != nil {
-		return filament.ReplicationStreamPlan{}, err
-	}
 	streams, err := selectedStreams(req.Resources, configStrings(req.Config))
 	if err != nil {
 		return filament.ReplicationStreamPlan{}, err
