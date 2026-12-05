@@ -193,6 +193,7 @@
               "pages/connectors/sources/slack",
               "pages/connectors/sources/snapchat_ads",
               "pages/connectors/sources/stripe",
+              "pages/connectors/sources/tiktok_ads",
               "pages/connectors/sources/typeform",
               "pages/connectors/sources/zoho",
               "pages/connectors/sources/zendesk",
