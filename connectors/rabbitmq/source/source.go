@@ -78,6 +78,12 @@ func (*Source) TestConnection(ctx context.Context, cfg filament.Config) (err err
 		return err
 	}
 	defer func() { err = errors.Join(err, temp.Teardown(ctx)) }()
+	if len(temp.defaultStreams) == 0 {
+		// streams are pipeline-scoped, so a connection test cannot require them.
+		// This metadata round trip still proves the broker, credentials and vhost work.
+		_, err = temp.env.StreamExists("filament-connection-test")
+		return err
+	}
 	_, err = temp.Discover(ctx, filament.DiscoverOpts{})
 	return err
 }
@@ -95,12 +101,14 @@ func (s *Source) Teardown(context.Context) error {
 // Spec returns the RabbitMQ connector specification.
 func (*Source) Spec() filament.ConnectorSpec {
 	return filament.ConnectorSpec{
-		Name:         "rabbitmq",
-		DisplayName:  "RabbitMQ",
-		Description:  "Read RabbitMQ Streams continuously and replay from Filament-certified stream offsets after restart.",
-		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-dark.svg",
-		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-light.svg",
-		Version:      "1",
+		Name:           "rabbitmq",
+		DisplayName:    "RabbitMQ",
+		Description:    "Read RabbitMQ Streams continuously and replay from Filament-certified stream offsets after restart.",
+		DarkLogoURL:    "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-dark.svg",
+		LightLogoURL:   "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-light.svg",
+		Version:        "1",
+		Modes:          []filament.ReadMode{filament.ModeFull},
+		SourcePolicies: filament.SourcePolicies(filament.IngestionFullAppend),
 		Config: filament.ConfigSchema{Fields: []filament.ConfigField{
 			{Name: "uri", Type: filament.FieldSecret, Secret: true, Required: true, Scope: filament.ScopeConnection, Help: "RabbitMQ Stream URI, for example rabbitmq-stream://user:password@host:5552/%2f"},
 			{Name: "streams", Type: filament.FieldList, Scope: filament.ScopePipeline, Help: "RabbitMQ stream resources to consume"},

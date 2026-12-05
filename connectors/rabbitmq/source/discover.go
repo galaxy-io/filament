@@ -12,6 +12,11 @@ func (s *Source) Discover(ctx context.Context, _ filament.DiscoverOpts) (filamen
 	if s.env == nil {
 		return filament.DiscoverResult{}, fmt.Errorf("rabbitmq: discover before configure")
 	}
+	if len(s.defaultStreams) == 0 {
+		// RabbitMQ Streams cannot be listed over the stream protocol, so without
+		// configured stream names there is nothing to discover.
+		return filament.DiscoverResult{}, nil
+	}
 	streams, err := selectedStreams(nil, s.defaultStreams)
 	if err != nil {
 		return filament.DiscoverResult{}, err
