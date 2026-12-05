@@ -1,0 +1,35 @@
+resources:
+  - name: profiles
+    path: /businesses/{business_id}/profiles
+    params: {business_id: parent.business_id}
+    for_each: businesses
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      business_id: string?
+      name: string?
+      reddit_user_id: string?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {profile_id: id}
+  # Organic and promoted posts authored by each business profile.
+  - name: posts
+    path: /profiles/{profile_id}/posts
+    params: {profile_id: parent.profile_id}
+    for_each: profiles
+    query: {page.size: "100"}
+    primary_key: [id]
+    fields:
+      id: string
+      profile_id: {path: parent.profile_id, type: string}
+      type: string?
+      headline: string?
+      body: string?
+      is_richtext: bool?
+      allow_comments: bool?
+      post_url: string?
+      thumbnail_url: string?
+      content: json?
+      created_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
