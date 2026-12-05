@@ -1,0 +1,117 @@
+version: 1
+name: google-workspace
+display_name: Google Workspace
+description: Productivity and collaboration platform that brings together business email, shared documents, meetings, and centralized user and group administration.
+dark_logo_url: https://www.gstatic.com/images/branding/product/2x/admin_48dp.png
+light_logo_url: https://www.gstatic.com/images/branding/product/2x/admin_48dp.png
+api_version: "directory_v1"
+config:
+  client_id:
+    type: string
+    required: true
+    help: Google OAuth client ID used to authorize the Workspace administrator.
+  client_secret:
+    type: secret
+    required: true
+    help: Google OAuth client secret belonging to the client ID.
+  refresh_token:
+    type: secret
+    required: true
+    help: Refresh token authorized by a Workspace administrator with Directory API read scopes.
+defaults:
+  method: GET
+  query:
+    maxResults: "200"
+  response:
+    pagination:
+      cursor:
+        response: nextPageToken
+        request: query.pageToken
+        null_terminates: true
+connection:
+  base_url: https://admin.googleapis.com
+  auth:
+    oauth2:
+      token_url: https://oauth2.googleapis.com/token
+      grant_type: refresh_token
+      client_auth: client_secret_post
+      client_id: config.client_id
+      client_secret: config.client_secret
+      refresh_token: config.refresh_token
+  headers: {Accept: application/json}
+  timeout_seconds: 60
+  rate_limit:
+    requests_per_second: 1
+    burst: 1
+    responses:
+      - status: 403
+        body_path: 'error.errors.#(reason=="userRateLimitExceeded").reason'
+        body_contains: userRateLimitExceeded
+        backoff_seconds: 1
+      - status: 403
+        body_path: 'error.errors.#(reason=="quotaExceeded").reason'
+        body_contains: quotaExceeded
+        backoff_seconds: 1
+resources:
+  - name: users
+    path: /admin/directory/v1/users
+    query:
+      customer: my_customer
+      projection: full
+      viewType: admin_view
+    response:
+      records: $.users
+    primary_key: [id]
+    fields:
+      id: string
+      primary_email: {path: primaryEmail, type: string, nullable: true}
+      name: json?
+      customer_id: {path: customerId, type: string, nullable: true}
+      org_unit_path: {path: orgUnitPath, type: string, nullable: true}
+      suspended: bool?
+      archived: bool?
+      is_admin: {path: isAdmin, type: bool, nullable: true}
+      creation_time: {path: creationTime, type: timestamptz, nullable: true}
+      last_login_time: {path: lastLoginTime, type: timestamptz, nullable: true}
+      emails: json?
+      aliases: json?
+      raw: {path: $, type: json, mode: remainder}
+  - name: groups
+    path: /admin/directory/v1/groups
+    query:
+      customer: my_customer
+    response:
+      records: $.groups
+    primary_key: [id]
+    capture:
+      group_id: id
+    fields:
+      id: string
+      email: string?
+      name: string?
+      description: string?
+      direct_members_count: {path: directMembersCount, type: string, nullable: true}
+      admin_created: {path: adminCreated, type: bool, nullable: true}
+      aliases: json?
+      raw: {path: $, type: json, mode: remainder}
+  - name: group_members
+    path: /admin/directory/v1/groups/{group_id}/members
+    params:
+      group_id: parent.group_id
+    for_each: groups
+    query:
+      includeDerivedMembership: "false"
+    response:
+      records: $.members
+    primary_key: [group_id, id]
+    fields:
+      group_id: {path: parent.group_id, type: string}
+      id: string
+      email: string?
+      role: string?
+      type: string?
+      status: string?
+      raw: {path: $, type: json, mode: remainder}
+discovery:
+  mode: static
+  default_resources: [users, groups, group_members]
