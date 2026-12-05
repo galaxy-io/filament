@@ -174,7 +174,7 @@ func TestRuntimeExpiryCannotResurrectOrAuthorizeTakeover(t *testing.T) {
 }
 
 func TestRuntimeTerminationFencesStaleOwners(t *testing.T) {
-	for _, termination := range []filament.AttemptTermination{filament.AttemptClean, filament.AttemptReaped, filament.AttemptUnproven} {
+	for _, termination := range []filament.AttemptTermination{filament.AttemptClean, filament.AttemptUnproven} {
 		t.Run(string(termination), func(t *testing.T) {
 			f := newRuntimeFixture(t)
 			a := f.start(t)
@@ -235,23 +235,100 @@ func TestRuntimeIntentAndTenantIsolation(t *testing.T) {
 	}
 }
 
-func TestRuntimeExpiredAttemptCanBeReapedButNotMadeClean(t *testing.T) {
+func TestRuntimeReapAllowsTakeoverOnceTheLeaseExpires(t *testing.T) {
+	for _, tt := range []struct {
+		name, ended, reason string
+	}{
+		{name: "never ended", reason: filament.AttemptReasonWorkerLost},
+		{name: "ended unproven", ended: "sink close failed", reason: "sink close failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRuntimeFixture(t)
+			a := f.start(t)
+			ctx := context.Background()
+			if err := f.store.ClaimStreamAttempt(ctx, a.Lease); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: filament.AttemptReaped}); err == nil {
+				t.Fatal("a worker recorded reaped")
+			}
+			if tt.ended != "" {
+				if err := f.store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: filament.AttemptUnproven, Reason: tt.ended}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.store.ReapAttempt(ctx, a.Lease); !errors.Is(err, filament.ErrTakeoverBlocked) {
+				t.Fatalf("reap under a live lease: %v", err)
+			}
+			if _, err := f.store.Pool().Exec(ctx, "UPDATE stream_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE token=$1", a.Lease.Attempt.Token); err != nil {
+				t.Fatal(err)
+			}
+			req := f.request
+			req.ExecutionID = uuid.NewString()
+			if _, err := f.store.StartAttempt(ctx, req); !errors.Is(err, filament.ErrTakeoverBlocked) {
+				t.Fatalf("takeover before reap: %v", err)
+			}
+			if err := f.store.ReapAttempt(ctx, a.Lease); err != nil {
+				t.Fatal(err)
+			}
+			state, err := f.store.LoadStreamState(ctx, f.activation.StreamStateRequest)
+			if err != nil || state.Attempt.EndedAt == nil || state.Attempt.Termination != filament.AttemptReaped || state.Attempt.Reason != tt.reason {
+				t.Fatalf("reaped attempt: %+v %v", state.Attempt, err)
+			}
+			if err := f.store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: filament.AttemptClean}); !errors.Is(err, filament.ErrFenced) {
+				t.Fatalf("reaped became clean: %v", err)
+			}
+			b, err := f.store.StartAttempt(ctx, req)
+			if err != nil || b.Lease.Attempt.Token <= a.Lease.Attempt.Token {
+				t.Fatalf("successor: %+v %v", b, err)
+			}
+		})
+	}
+}
+
+func TestRuntimeReapRefusesUnclaimedAndCleanAttempts(t *testing.T) {
 	f := newRuntimeFixture(t)
 	a := f.start(t)
 	ctx := context.Background()
+	expire := func() {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(ctx, "UPDATE stream_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE token=$1", a.Lease.Attempt.Token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	if err := f.store.ReapAttempt(ctx, a.Lease); !errors.Is(err, filament.ErrTakeoverBlocked) {
+		t.Fatalf("reap of an unclaimed attempt: %v", err)
+	}
+	if _, err := f.store.Pool().Exec(ctx, "UPDATE stream_attempts SET ended_at=clock_timestamp(), termination='clean' WHERE token=$1", a.Lease.Attempt.Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ReapAttempt(ctx, a.Lease); !errors.Is(err, filament.ErrTakeoverBlocked) {
+		t.Fatalf("reap of a clean attempt: %v", err)
+	}
+}
+
+func TestRuntimeReapFinishesAStoppedRun(t *testing.T) {
+	f := newRuntimeFixture(t)
+	a := f.start(t)
+	ctx := context.Background()
+	if err := f.store.ClaimStreamAttempt(ctx, a.Lease); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetDesiredState(ctx, filament.DesiredStateChange{StreamStateRequest: f.activation.StreamStateRequest, ExpectedRevision: f.state.Revision, Desired: filament.StreamStopped}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.store.Pool().Exec(ctx, "UPDATE stream_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE token=$1", a.Lease.Attempt.Token); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: filament.AttemptReaped}); err != nil {
+	if r, err := f.store.LoadRun(ctx, f.request.Tenant, f.request.Run); err != nil || r.EndedAt != nil {
+		t.Fatalf("run ended with a lost worker: %+v %v", r, err)
+	}
+	if err := f.store.ReapAttempt(ctx, a.Lease); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: filament.AttemptClean}); !errors.Is(err, filament.ErrFenced) {
-		t.Fatalf("reaped became clean: %v", err)
-	}
-	req := f.request
-	req.ExecutionID = uuid.NewString()
-	if _, err := f.store.StartAttempt(ctx, req); !errors.Is(err, filament.ErrTakeoverBlocked) {
-		t.Fatalf("reaped takeover: %v", err)
+	if r, err := f.store.LoadRun(ctx, f.request.Tenant, f.request.Run); err != nil || r.Status != filament.RunCompleted || r.EndedAt == nil {
+		t.Fatalf("stopped run after reap: %+v %v", r, err)
 	}
 }
 
