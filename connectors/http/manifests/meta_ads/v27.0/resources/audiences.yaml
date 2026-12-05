@@ -1,0 +1,56 @@
+resources:
+  - name: custom_audiences
+    path: /{account}/customaudiences
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,name,description,subtype,approximate_count_lower_bound,approximate_count_upper_bound,customer_file_source,retention_days,rule_aggregation,pixel_id,is_value_based,lookalike_audience_ids,lookalike_spec,data_source,delivery_status,operation_status,permission_for_actions,sharing_status,opt_out_link,time_created,time_updated,time_content_updated"
+      limit: "25"
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      id: string
+      account_id: string?
+      name: string?
+      description: string?
+      subtype: string?
+      approximate_count_lower_bound: int64?
+      approximate_count_upper_bound: int64?
+      customer_file_source: string?
+      retention_days: int64?
+      rule_aggregation: string?
+      pixel_id: string?
+      is_value_based: bool?
+      lookalike_audience_ids: json?
+      lookalike_spec: json?
+      data_source: json?
+      delivery_status: json?
+      operation_status: json?
+      permission_for_actions: json?
+      sharing_status: json?
+      opt_out_link: string?
+      time_created: int64?
+      time_updated: int64?
+      time_content_updated: int64?
+  - name: saved_audiences
+    path: /{account}/saved_audiences
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,name,description,approximate_count_lower_bound,approximate_count_upper_bound,run_status,targeting,sentence_lines,permission_for_actions,time_created,time_updated"
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      id: string
+      name: string?
+      description: string?
+      approximate_count_lower_bound: int64?
+      approximate_count_upper_bound: int64?
+      run_status: string?
+      targeting: json?
+      sentence_lines: json?
+      permission_for_actions: json?
+      time_created: timestamptz?
+      time_updated: timestamptz?
