@@ -22,7 +22,7 @@ config:
   start_date:
     type: string
     scope: pipeline
-    default: ""
+    default: "2026-01-01"
     format: date
     help: "Inclusive start date (YYYY-MM-DD) for search analytics queries"
   end_date:
