@@ -44,16 +44,37 @@ type (
 		// resource failures. The sink committed every other resource.
 		FailedResources []string `json:"failedResources,omitempty"`
 	}
-	// RunFailedEvent carries the error that ended the run.
+	// ResourceTotal is one resource's counters as the engine tallied them.
+	ResourceTotal struct {
+		Resource string `json:"resource"`
+		Records  int64  `json:"records"`
+		Bytes    int64  `json:"bytes"`
+	}
+	// RunFailedEvent carries the error that ended the run. Records, Bytes and
+	// Resources are the engine's counters when the engine reports the
+	// failure, and empty when another process does.
 	RunFailedEvent struct {
 		Error string `json:"error"`
+		// ErrorType classifies Error with a telemetry error.type value.
+		ErrorType string          `json:"errorType,omitempty"`
+		Records   int64           `json:"records,omitempty"`
+		Bytes     int64           `json:"bytes,omitempty"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
 	}
 	// RunPartialEvent marks a run that landed some resources but not all.
 	RunPartialEvent struct {
-		Error string `json:"error"`
+		Error     string          `json:"error"`
+		Records   int64           `json:"records,omitempty"`
+		Bytes     int64           `json:"bytes,omitempty"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
 	}
 	// RunCanceledEvent marks a run stopped by a cancellation request.
-	RunCanceledEvent struct{}
+	// Records, Bytes and Resources are set as for RunFailedEvent.
+	RunCanceledEvent struct {
+		Records   int64           `json:"records,omitempty"`
+		Bytes     int64           `json:"bytes,omitempty"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
+	}
 	// RunPausedEvent marks a run suspended for a later continuation. Committed
 	// reports whether the sink reached a boundary that can promote checkpoints.
 	RunPausedEvent struct {
@@ -147,6 +168,13 @@ type (
 		Checkpoint       *filament.CheckpointData  `json:"checkpoint,omitempty"`
 		CheckpointPolicy filament.CheckpointPolicy `json:"checkpointPolicy,omitempty"`
 	}
+	// BatchRejectedEvent counts buffered records that will never be written.
+	// ErrorType is the telemetry error.type value of the failure that stopped
+	// them.
+	BatchRejectedEvent struct {
+		Records   int64  `json:"records"`
+		ErrorType string `json:"errorType,omitempty"`
+	}
 	// IntegrityVerifiedEvent marks a batch's CRC re-checked after write.
 	IntegrityVerifiedEvent struct {
 		CRC uint32 `json:"crc,omitempty"`
@@ -235,6 +263,7 @@ var (
 	FunctionInvoked          = define[FunctionInvokedEvent]("batch.function_invoked")
 	FunctionFailed           = define[FunctionFailedEvent]("batch.function_failed")
 	BatchWritten             = define[BatchWrittenEvent]("batch.written")
+	BatchRejected            = define[BatchRejectedEvent]("batch.rejected")
 	IntegrityVerified        = define[IntegrityVerifiedEvent]("batch.integrity_verified")
 	EncodedIntegrityVerified = define[EncodedIntegrityVerifiedEvent]("batch.encoded_integrity_verified")
 	ChunkDivergence          = define[ChunkDivergenceEvent]("batch.chunk_divergence")

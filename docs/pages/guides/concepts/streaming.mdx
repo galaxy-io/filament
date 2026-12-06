@@ -49,7 +49,9 @@ preparation. The source session stays open in both cases.
 | Reusable | 1,000 | 1 second |
 | Fresh instance per boundary | 100,000 | 30 seconds |
 
-An explicit `RunOptions.EpochBoundary` overrides these defaults. These are soft
+A sink can replace these defaults with its own targets. Iceberg uses 1,000,000
+records, 256 MiB, or one minute, because every epoch becomes a table snapshot.
+An explicit `RunOptions.EpochBoundary` overrides both. These are soft
 targets, not a guaranteed write frequency. Source transaction boundaries,
 consumer credit, and available input can change the size of an epoch. Larger
 boundaries amortize setup costs for sinks that reopen each time.
@@ -182,12 +184,32 @@ must stop, even if it still has buffered messages.
 
 Lease expiry alone cannot prove that an old worker has stopped affecting the
 destination. If shutdown cannot be confirmed, the execution becomes `blocked`
-and automatic replacement is refused. This prevents a new worker from writing
-alongside an old worker whose requests may still be in flight. Cleanly ended
-attempts can retry with backoff. Repeated failures without progress eventually
-pause the execution. A write error alone does not make cleanup unproven. Local
-validation failures and confirmed rollbacks can end cleanly. Schema blocks and
-other admission errors still require their own corrective action.
+and replacement waits. This prevents a new worker from writing alongside an
+old worker whose requests may still be in flight. Cleanly ended attempts can
+retry with backoff. Repeated failures without progress eventually pause the
+execution. A write error alone does not make cleanup unproven, and neither
+does a source that fails to close. Local validation failures and confirmed
+rollbacks can end cleanly. Schema blocks and other admission errors still
+require their own corrective action.
+
+A blocked execution recovers once the worker is proven gone. Under Kubernetes
+dispatch the control plane waits for the lease to expire, then checks the
+worker's Job and pods. When the Job has finished or been removed and no pod of
+the run is still running, the attempt is recorded as reaped and the stream
+restarts from the last committed position with the usual backoff. This covers a worker that was killed for memory, lost
+with its node, or unable to confirm that it closed its sink. An attempt whose
+worker never reported carries the reason `worker lost`. The restart can replay
+the epoch that was in progress, as any recovery can.
+
+Kubernetes confirms that a pod has stopped before it removes the pod. A force
+deletion skips that confirmation, and so does deleting a node whose machine is
+still running. Recovery treats a removed pod as stopped, so force delete a
+worker pod only when its worker is known to be dead.
+
+The long-lived worker of a deployment without Kubernetes has no Job to check.
+It recovers an attempt that returned inside the running process with its sink
+closed. If the sink could not confirm that it closed, or the process itself is
+killed, the execution stays `blocked`.
 
 An upgrade restarts running streams the same way. Each attempt records the
 release that dispatched it. When the control plane comes up on a newer
@@ -196,6 +218,12 @@ finishes its current epoch, ends with the reason `yielded for upgrade`, and
 exits. The stream stays enabled, so the next pass starts a fresh attempt on
 the current image from the last committed position, with no backoff. Streams
 move to the new release one at a time rather than all at once.
+
+A worker that is asked to shut down restarts the same way, for example when
+its node is drained. It stops reading, lets a commit already in progress
+finish, and discards the epoch it was still reading. It ends with the reason
+`worker shut down`, and the next pass starts a fresh attempt from the last
+committed position, with no backoff.
 
 When inspecting a continuous run, look at its desired and observed execution
 states, reason, and last committed time alongside the logical run status.

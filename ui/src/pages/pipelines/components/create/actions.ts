@@ -1,7 +1,7 @@
 import type { ExecutionMode, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 import type { Resource, ResourceColumn, ResourceColumns } from "@/gen/ingestion/v1/connectors_pb";
-import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
+import type { Pipeline, ResourceCursorConfig } from "@/gen/ingestion/v1/pipelines_pb";
 
 import type { CreatePipelineModalStep } from "@/pages/pipelines/components/create/types";
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
@@ -9,6 +9,7 @@ import type {
   PipelineNotifier,
   PipelineNotifierState,
 } from "@/pages/pipelines/components/notifier/types";
+import type { PipelineResourceSinkConfig } from "@/pages/pipelines/components/resource/types";
 import type { PipelineScheduleState } from "@/pages/pipelines/components/schedule/types";
 
 export enum CreatePipelineModalActionType {
@@ -20,9 +21,11 @@ export enum CreatePipelineModalActionType {
   SET_RESOURCE_SELECTION = "SET_RESOURCE_SELECTION",
   SET_RESOURCE_READ_MODE = "SET_RESOURCE_READ_MODE",
   SET_RESOURCE_CURSOR = "SET_RESOURCE_CURSOR",
+  SET_RESOURCE_CURSOR_START = "SET_RESOURCE_CURSOR_START",
   SET_RESOURCE_COLUMNS = "SET_RESOURCE_COLUMNS",
   SET_RESOURCE_PARTITIONS = "SET_RESOURCE_PARTITIONS",
   SET_RESOURCE_WRITE_MODE = "SET_RESOURCE_WRITE_MODE",
+  SET_RESOURCE_SINK_CONFIG = "SET_RESOURCE_SINK_CONFIG",
   SET_SINK_WRITE_MODE = "SET_SINK_WRITE_MODE",
   SET_NODE_CONFIG = "SET_NODE_CONFIG",
   SET_NAME = "SET_NAME",
@@ -87,6 +90,15 @@ export interface SetResourceCursorAction {
   };
 }
 
+export interface SetResourceCursorStartAction {
+  type: CreatePipelineModalActionType.SET_RESOURCE_CURSOR_START;
+  payload: {
+    sinkId: Connection["id"];
+    resource: Resource["name"];
+    start: ResourceCursorConfig["start"];
+  };
+}
+
 export interface SetResourceColumnsAction {
   type: CreatePipelineModalActionType.SET_RESOURCE_COLUMNS;
   payload: {
@@ -108,6 +120,15 @@ export interface SetResourcePartitionsAction {
 export interface SetResourceWriteModeAction {
   type: CreatePipelineModalActionType.SET_RESOURCE_WRITE_MODE;
   payload: { sinkId: Connection["id"]; resource: Resource["name"]; writeMode: WriteMode };
+}
+
+export interface SetResourceSinkConfigAction {
+  type: CreatePipelineModalActionType.SET_RESOURCE_SINK_CONFIG;
+  payload: {
+    sinkId: Connection["id"];
+    resource: Resource["name"];
+    config: PipelineResourceSinkConfig;
+  };
 }
 
 export interface SetSinkWriteModeAction {
@@ -187,9 +208,11 @@ export type CreatePipelineModalAction =
   | SetResourceSelectionAction
   | SetResourceReadModeAction
   | SetResourceCursorAction
+  | SetResourceCursorStartAction
   | SetResourceColumnsAction
   | SetResourcePartitionsAction
   | SetResourceWriteModeAction
+  | SetResourceSinkConfigAction
   | SetSinkWriteModeAction
   | SetNodeConfigAction
   | SetNameAction

@@ -149,6 +149,14 @@ func SinkToProto(spec filament.SinkSpec) *workerv1.Sink {
 	if caps.PreferredFlushInterval != 0 {
 		out.Capabilities.PreferredFlushInterval = durationpb.New(caps.PreferredFlushInterval)
 	}
+	if b := caps.PreferredEpochBoundary; b != nil {
+		out.Capabilities.PreferredEpochBoundary = &workerv1.Boundary{
+			MaxRecords: int64(b.MaxRecords),
+			MaxBytes:   b.MaxBytes,
+			MaxWait:    durationpb.New(b.MaxWait),
+			MaxAge:     durationpb.New(b.MaxAge),
+		}
+	}
 
 	return out
 }
@@ -169,6 +177,14 @@ func SinkFromProto(sink *workerv1.Sink) (filament.SinkSpec, error) {
 	}
 	if caps.GetPreferredFlushInterval() != nil {
 		spec.Capabilities.PreferredFlushInterval = caps.GetPreferredFlushInterval().AsDuration()
+	}
+	if b := caps.GetPreferredEpochBoundary(); b != nil {
+		spec.Capabilities.PreferredEpochBoundary = &filament.Boundary{
+			MaxRecords: int(b.GetMaxRecords()),
+			MaxBytes:   b.GetMaxBytes(),
+			MaxWait:    b.GetMaxWait().AsDuration(),
+			MaxAge:     b.GetMaxAge().AsDuration(),
+		}
 	}
 	if spec.Capabilities.WritePolicies, err = writePoliciesFromProto(caps.GetWritePolicies()); err != nil {
 		return filament.SinkSpec{}, fmt.Errorf("sink %q: %w", spec.Name, err)
@@ -234,6 +250,7 @@ func InspectionsToProto(inspections []filament.Inspection) []*workerv1.Inspectio
 			Columns:            CursorColumnsToProto(inspection.Columns),
 			Ranked:             inspection.Ranked,
 			ManagedIncremental: inspection.ManagedIncremental,
+			CursorStart:        inspection.CursorStart,
 			Schema:             schemaToProto(inspection.Schema),
 			Partitions:         inspection.Partitions,
 		})
@@ -257,6 +274,7 @@ func InspectionsFromProto(inspections []*workerv1.Inspection) ([]filament.Inspec
 			Columns:            CursorColumnsFromProto(inspection.GetColumns()),
 			Ranked:             inspection.GetRanked(),
 			ManagedIncremental: inspection.GetManagedIncremental(),
+			CursorStart:        inspection.GetCursorStart(),
 			Schema:             schemaFromProto(inspection.GetName(), inspection.GetSchema()),
 			Partitions:         inspection.GetPartitions(),
 		})

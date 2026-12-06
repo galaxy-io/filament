@@ -36,6 +36,7 @@ export interface PipelineCanvasEdgeResources {
   cursorOptions: ResourceColumn[];
   defaultCursor: ResourceColumn["name"];
   isManagedIncremental: boolean;
+  hasCursorStart: boolean;
   isColumnSelectable: boolean;
   partitions: ResourceColumns["partitions"];
   hasPrimaryKey: boolean;
@@ -87,6 +88,7 @@ export const usePipelineCanvasEdgeResources = (
     cursorOptions,
     defaultCursor: isManagedIncremental ? "" : getDefaultCursor(columns ?? []),
     isManagedIncremental,
+    hasCursorStart: entry?.cursorStart ?? false,
     isColumnSelectable: entry?.selectableColumns ?? false,
     partitions: entry?.partitions ?? NO_PARTITIONS,
     hasPrimaryKey:

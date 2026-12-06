@@ -212,6 +212,12 @@ encryption to protect resolved connection credentials in transit.
 | secrets.prefix | string | `""` | Root name external secret stores give every secret, stored in the ConfigMap as `SECRETS_PREFIX`. Defaults to `filament`: AWS names secrets `filament/<tenant>/...` and GCP `filament-<hash>`, and a prefix replaces that word. The separator is added for you. Unused by datastore. |
 | secrets.type | string | `"datastore"` | Secret storage provider. `datastore` keeps secrets in the persistence store and emits no `SECRET_PROVIDER`; external provider names are stored in the ConfigMap as `SECRET_PROVIDER`. |
 
+## SSH parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| ssh.reverse.host | string | `""` | Host where reverse SSH tunnels listen, stored in the worker ConfigMap as `SSH_REVERSE_TUNNEL_HOST`. Setting it adds the reverse SSH tunnel method to database connections, which dial this host on the port entered for the connection. Empty leaves the method out. |
+
 ## Event bus parameters
 
 | Key | Type | Default | Description |
@@ -252,7 +258,9 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | observability.otel.endpoint | string | `""` | OTLP endpoint metrics and traces are exported to, stored in the ConfigMaps as `OTEL_EXPORTER_OTLP_ENDPOINT`. Use an `http://` scheme for plaintext in-cluster collectors. Empty disables export. |
+| observability.otel.exportTraces | bool | `true` | Export traces as well as metrics. Set false when the endpoint takes metrics only, such as Prometheus's OTLP receiver; stored in the ConfigMaps as `OTEL_TRACES_EXPORTER=none`. |
 | observability.otel.protocol | string | `""` | OTLP transport, stored in the ConfigMaps as `OTEL_EXPORTER_OTLP_PROTOCOL`. Valid values are `grpc` (collector port 4317) and `http/protobuf` (port 4318). Empty defaults to `grpc`. |
+| observability.otel.resourceAttributes | object | `{}` | Resource attributes added to every metric and span, stored in the ConfigMaps as `OTEL_RESOURCE_ATTRIBUTES` (for example `io.getgalaxy.tenant.id: acme`). Only used when `endpoint` is set. |
 
 ## Alchemy parameters
 
