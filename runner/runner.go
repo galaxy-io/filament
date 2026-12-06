@@ -269,7 +269,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), nil, false)
+		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), spec.Resources, false)
 		return nil
 	}
 

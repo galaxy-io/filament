@@ -3,7 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -216,6 +219,68 @@ func TestRunOneResyncCheckpoint(t *testing.T) {
 				t.Fatalf("stored checkpoint position = %q, want %q", got, tc.wantSaved)
 			}
 		})
+	}
+}
+
+type resyncCheckpointErrorStore struct{ filament.DataStore }
+
+func (resyncCheckpointErrorStore) LoadResourceCheckpoint(context.Context, filament.TenantID, filament.ResourceCheckpointKey) (filament.ResourceCheckpointState, error) {
+	return filament.ResourceCheckpointState{}, errors.New("checkpoint store unavailable")
+}
+
+func TestRunOneResyncCheckpointErrorFailsStartedResources(t *testing.T) {
+	store := sqlite.NewMemory()
+	defer func() { _ = store.Close() }()
+	bus := inproc.New()
+	defer func() { _ = bus.Close() }()
+	facts, err := bus.Subscribe(events.AllPattern(), eventbus.SubOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = facts.Close() }()
+
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("test", func() filament.Source { return &incrementalTestSource{} })
+	sinks.Register("test-sink", func() filament.Sink { return &incrementalTestSink{} })
+	spec := filament.RunSpec{
+		Tenant: "tenant", Run: "run", PipelineID: "pipe", PipelineVersionID: "v1", CheckpointRoute: "route",
+		Source: filament.Ref{Connector: "test"}, Sink: filament.Ref{Connector: "test-sink"},
+		Resources: []string{"users", "orders"}, Resync: []string{"users"},
+		IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert, "orders": filament.IngestionFullUpsert},
+		CursorConfigs:  map[string]filament.ResourceCursorConfig{"users": {Field: "updated_at"}},
+	}
+	deps := Deps{Bus: bus, DataStore: resyncCheckpointErrorStore{DataStore: store}, Sources: sources, Sinks: sinks}
+	if err := RunOne(t.Context(), deps, spec); err != nil {
+		t.Fatal(err)
+	}
+
+	var started, failed []string
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case msg := <-facts.C():
+			fact, err := events.Decode(msg)
+			_ = msg.Ack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch data := fact.Data.(type) {
+			case events.ResourceStartedEvent:
+				started = append(started, fact.Resource)
+			case events.ResourceFailedEvent:
+				failed = append(failed, fact.Resource)
+			case events.RunFailedEvent:
+				if !strings.Contains(data.Error, "load resync checkpoint") {
+					t.Fatalf("run failed for an unexpected reason: %s", data.Error)
+				}
+				if !slices.Equal(started, spec.Resources) || !slices.Equal(failed, started) {
+					t.Fatalf("started resources = %v, failed resources = %v, want both %v", started, failed, spec.Resources)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no run failure fact published")
+		}
 	}
 }
 
