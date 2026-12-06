@@ -13,12 +13,22 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+const (
+	// producerLaneSequence deduplicates rows that carry _filament_sequence.
+	producerLaneSequence = "sequence"
+	// producerLaneSynthetic deduplicates rows with no usable sequence, including
+	// an all-null CDC snapshot. Its watermark must not occupy the sequence lane,
+	// or a later change row whose sequence starts at 1 is confirmed and dropped.
+	producerLaneSynthetic = "synthetic"
+)
+
 // producerName is stable across run, attempt, and epoch so a retry reuses the
 // broker deduplication sequence for one resource on one destination stream.
-// Resources that share a stream keep separate sequences, because each resource
-// numbers _filament_sequence from its own start.
-func producerName(tenant, pipeline, connection, streamName, resource string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{tenant, pipeline, connection, streamName, resource}, "\x00")))
+// Resources that share a stream keep separate sequences. Sequenced rows and
+// rows with no sequence keep separate producer names, so a snapshot cannot
+// advance the watermark that later change rows deduplicate against.
+func producerName(tenant, pipeline, connection, streamName, resource, lane string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{tenant, pipeline, connection, streamName, resource, lane}, "\x00")))
 	return "filament-" + hex.EncodeToString(sum[:8])
 }
 

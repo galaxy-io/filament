@@ -69,9 +69,10 @@ func TestRabbitMQSink(t *testing.T) {
 		env := declare(t, uri, name)
 		defer env.Close()
 		apply(t, uri, name, snapshotBatch(t, []row{{id: "a", event: "snap-a"}, {id: "b", event: "snap-b"}}), false)
-		got := consume(t, env, name, 2)
-		if got[0]["id"] != "a" || got[1]["id"] != "b" {
-			t.Fatalf("snapshot payloads: %#v", got)
+		apply(t, uri, name, batch(t, []row{{id: "c", seq: 1, event: "chg-c"}, {id: "d", seq: 2, event: "chg-d"}}), false)
+		got := consume(t, env, name, 4)
+		if got[0]["id"] != "a" || got[1]["id"] != "b" || got[2]["id"] != "c" || got[3]["id"] != "d" {
+			t.Fatalf("snapshot then change stored %#v, want a, b, c, d", got)
 		}
 	})
 	t.Run("fresh watermark", func(t *testing.T) {
