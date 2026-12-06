@@ -1,0 +1,72 @@
+resources:
+  # The first top-level resource is the connection probe.
+  - name: businesses
+    path: /me/businesses
+    query: {page.size: "100"}
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      industry: string?
+      country: string?
+      website_url: string?
+      phone: string?
+      agency_affiliated: bool?
+      creator_id: string?
+      primary_contact_id: string?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {business_id: id}
+  # Ad accounts shared with a business by a partner are not listed here.
+  - name: ad_accounts
+    path: /businesses/{business_id}/ad_accounts
+    params: {business_id: parent.business_id}
+    for_each: businesses
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      business_id: string?
+      name: string?
+      type: string?
+      admin_approval: string?
+      suspension_reason: string?
+      currency: string?
+      time_zone_id: string?
+      attribution_type: string?
+      click_attribution_window: string?
+      view_attribution_window: string?
+      app_attribution_type: string?
+      app_click_attribution_window: string?
+      app_view_attribution_window: string?
+      primary_contact_member_id: string?
+      spend_cap_type: string?
+      excluded_communities: json?
+      excluded_keywords: json?
+      pixel_partner_preferences: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+    capture: {ad_account_id: id}
+  # A funding instrument can serve several ad accounts, so rows are per account.
+  - name: funding_instruments
+    path: /ad_accounts/{ad_account_id}/funding_instruments
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {mode: ALL, page.size: "500"}
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      id: string
+      name: string?
+      currency: string?
+      credit_limit: int64?
+      billable_amount: int64?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      is_servable: bool?
+      reasons_not_servable: json?
+      invoice_group_status: string?
+      authorize_status: string?
+      raw: {path: $, type: json, mode: remainder}
