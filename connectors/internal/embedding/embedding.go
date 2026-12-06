@@ -11,6 +11,7 @@ package embedding
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -65,10 +66,18 @@ func (c Config) Validate() error {
 	if c.VectorField != "" && c.VectorField == c.PrimaryKey {
 		return errors.New("embedding: vector field cannot be the primary key")
 	}
+	seen := make(map[string]struct{}, len(c.TextFields))
 	for _, f := range c.TextFields {
 		if strings.TrimSpace(f) == "" {
 			return errors.New("embedding: text fields cannot be blank")
 		}
+		if c.VectorField != "" && f == c.VectorField {
+			return fmt.Errorf("embedding: text field %q cannot be the vector field", f)
+		}
+		if _, dup := seen[f]; dup {
+			return fmt.Errorf("embedding: text field %q is listed more than once", f)
+		}
+		seen[f] = struct{}{}
 	}
 	return nil
 }
