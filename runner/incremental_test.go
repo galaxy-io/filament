@@ -37,6 +37,43 @@ func TestScheduledCDCLoadsPipelineCheckpointAcrossRuns(t *testing.T) {
 	}
 }
 
+// TestResetResyncCheckpointSavesMarkerUnderResyncRun pins the
+// reset shape: the resync run's marker replaces the discarded
+// progress under its own run id, and planning loads read it as no
+// progress at all.
+func TestResetResyncCheckpointSavesMarkerUnderResyncRun(t *testing.T) {
+	ctx := context.Background()
+	store := sqlite.NewMemory()
+	spec := filament.RunSpec{
+		Tenant: "tenant", Run: "run-b", PipelineID: "pipe", PipelineVersionID: "version-2",
+		CheckpointRoute: "route/source/sink", Resources: []string{"users"}, Resync: []string{"users"},
+	}
+	key, _ := spec.ResourceCheckpointKey("users")
+	if err := store.SaveRun(ctx, filament.RunState{Run: "run-b", Tenant: "tenant", Status: filament.RunRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveResourceCheckpoint(ctx, spec.Tenant, filament.ResourceCheckpointState{Key: key, Run: "run-a", Checkpoint: checkpoint.NewStreamDelta("users", "0/16B6C50", 41)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := resetResyncCheckpoint(ctx, store, spec, key); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.LoadResourceCheckpoint(ctx, spec.Tenant, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Run != "run-b" || !checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+		t.Fatalf("route checkpoint after reset = run %s raw %v, want the run-b reset marker", stored.Run, stored.Checkpoint.Raw())
+	}
+	got, err := loadChangeCheckpoints(ctx, store, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("change checkpoints after reset = %v, want none (the marker carries no progress)", got)
+	}
+}
+
 func (*incrementalTestSource) Spec() filament.ConnectorSpec {
 	return filament.ConnectorSpec{
 		Name: "test",

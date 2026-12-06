@@ -70,6 +70,7 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 			// Refresh types from the live catalog. Older MySQL plans stored bare
 			// DATA_TYPE values and therefore lost the UNSIGNED qualifier.
 			prevKs.Types = pkTypes(pks)
+			prevKs.ResetShardSeq() // batch sequences restart each run
 			plan[table] = prevKs.ToCheckpoint(table)
 			continue
 		}
