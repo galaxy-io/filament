@@ -1,0 +1,196 @@
+version: 1
+name: dchub
+display_name: DC Hub
+description: Orchestration layer for data center and energy intelligence that unifies power, land, fiber, and capacity data, including the Data Center Power Index (DCPI).
+# Official square assets. Galaxy CDN URLs (source-icon-dchub-{dark,light}.svg) returned 403 on 2026-12-05; SVGs for upload are in the PR.
+dark_logo_url: https://dchub.cloud/icons/dchub-logo.svg
+light_logo_url: https://dchub.cloud/icons/bolt.svg
+config:
+  auth_method:
+    type: enum
+    enum: [none, api_key]
+    enum_labels:
+      none: No API key (preview data)
+      api_key: API Key
+    default: none
+    help: DC Hub's REST API works without a key but returns preview rows and withholds some fields. Add a key for fuller answers.
+  api_key:
+    type: secret
+    required: true
+    visible_when: {field: auth_method, values: [api_key]}
+    help: DC Hub API key (DCHUB_API_KEY), sent as the X-API-Key header. Claim one with a POST to https://dchub.cloud/api/v1/keys/claim or see https://dchub.cloud/developers.
+  isos:
+    type: list
+    enum: [PJM, ERCOT, MISO, CAISO, SPP, NYISO, ISO-NE]
+    default: [PJM, ERCOT, MISO, CAISO, SPP, NYISO, ISO-NE]
+    help: US grid operators (ISOs/RTOs) to read interconnection queue projects for.
+defaults:
+  method: GET
+connection:
+  base_url: https://dchub.cloud
+  auth:
+    select:
+      field: auth_method
+      cases:
+        none:
+          auth: {none: {}}
+        api_key:
+          required: [api_key]
+          auth:
+            header:
+              name: X-API-Key
+              value: config.api_key
+  headers: {Accept: application/json}
+  timeout_seconds: 60
+resources:
+  # First top-level resource doubles as the connection probe. Keyless GET returns 200.
+  - name: markets
+    path: /api/v1/markets
+    response:
+      records: $.data
+      pagination: none
+      strict_records: true
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      cities: json?
+      contained_in: json?
+      facility_count: int64?
+      total_power_mw: float64?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: facilities
+    path: /api/v1/facilities
+    query: {limit: "100"}
+    response:
+      records: $.data
+      pagination: none
+      strict_records: true
+    primary_key: [id]
+    fields:
+      id: int64
+      slug: string?
+      name: string?
+      provider: string?
+      city: string?
+      state: string?
+      state_name: string?
+      country: string?
+      country_name: string?
+      location_display: string?
+      profile_url: string?
+      verification: string?
+      as_of: string?
+      as_of_kind: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: ai_capacity_index
+    path: /api/v1/ai-capacity-index
+    query: {horizon: "90"}
+    response:
+      records: $.markets
+      pagination: none
+      strict_records: true
+    primary_key: [market]
+    fields:
+      market: string
+      canonical_market: string?
+      city: string?
+      state: string?
+      country: string?
+      rank: int64?
+      horizon_days: int64?
+      hyperscale_ready: bool?
+      facility_count: int64?
+      metered_facility_count: int64?
+      operator_count: int64?
+      tracked_count: int64?
+      score: float64?
+      total_installed_mw: float64?
+      total_installed_mw_band: string?
+      pipeline_mw: float64?
+      pipeline_mw_band: string?
+      ai_ready_mw: json?
+      deployable_mw: json?
+      market_total: json?
+      market_total_status: string?
+      scope: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Some ISOs withhold project identity (queue_id, project_name, candidate_id), so there is no reliable primary key. Use replace, not merge.
+  - name: interconnection_queue
+    path: /api/v1/interconnection-queue/refined
+    for_each_config: isos
+    query:
+      iso: "{{ parent.isos }}"
+      limit: "1000"
+    response:
+      records: $.results
+      pagination: none
+      strict_records: true
+    primary_key: []
+    fields:
+      iso: string
+      queue_id: string?
+      project_name: string?
+      identity_withheld: json?
+      identity_withheld_reason: string?
+      queue_status: string?
+      state: string?
+      county: string?
+      poi_name: string?
+      fuel_type: string?
+      fuel_class: string?
+      capacity_mw: float64?
+      queue_date: string?
+      queue_entry_date: string?
+      expected_cod: string?
+      estimated_ttp_months: float64?
+      fiber_km: float64?
+      lat: float64?
+      lng: float64?
+      coordinate_precision: string?
+      snapshot_id: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Rows carry no stable id in the keyless preview, so no primary key. Use overwrite/append, not merge.
+  - name: transactions
+    path: /api/v1/transactions
+    response:
+      records: $.data
+      pagination: none
+      strict_records: true
+    primary_key: []
+    fields:
+      date: string?
+      type: string?
+      buyer: string?
+      seller: string?
+      market: string?
+      region: string?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: news
+    path: /api/news
+    response:
+      records: $.data
+      pagination: none
+      strict_records: true
+    primary_key: [id]
+    fields:
+      id: string
+      title: string?
+      summary: string?
+      category: string?
+      source: string?
+      published_at: string?
+      url: string?
+      url_status: string?
+      publisher_url: string?
+      aggregator_url: string?
+      raw: {path: $, type: json, mode: remainder}
+
+discovery:
+  mode: static
+  default_resources: [markets, facilities, ai_capacity_index, interconnection_queue, transactions]

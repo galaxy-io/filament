@@ -167,6 +167,7 @@
               "pages/connectors/sources/attio",
               "pages/connectors/sources/claude",
               "pages/connectors/sources/clickup",
+              "pages/connectors/sources/dchub",
               "pages/connectors/sources/fhir",
               "pages/connectors/sources/github",
               "pages/connectors/sources/gitlab",

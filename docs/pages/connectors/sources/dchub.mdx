@@ -1,0 +1,64 @@
+---
+title: "DC Hub source connector"
+sidebarTitle: "DC Hub"
+description: "Read markets, facilities, interconnection queues, and related data from DC Hub"
+icon: "https://dchub.cloud/icons/dchub-logo.svg"
+---
+
+Connector ID `dchub`
+
+The DC Hub source reads markets, facilities, the AI capacity index, interconnection-queue projects, and transactions from DC Hub, the orchestration layer for data center and energy intelligence. News is optional. It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+This connector is in preview. It has been checked against DC Hub's OpenAPI document (info.version 2.12.69) and tested with a keyless live read on 5 December 2026. That run covered the connection probe (`GET /api/v1/markets`) and all six resources. A live run with a full-access API key has not been done yet. The API paths are unversioned (`/api/v1/*` and `/api/*`).
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `auth_method` | Connection | `none` | `none` sends no key and returns preview data. `api_key` sends the key as the `X-API-Key` header. |
+| `api_key` | Connection | | Secret. Required when `auth_method` is `api_key`. This is DCHUB_API_KEY. |
+| `isos` | Connection | `PJM`, `ERCOT`, `MISO`, `CAISO`, `SPP`, `NYISO`, `ISO-NE` | US grid operators whose interconnection queues are read. |
+
+A key is optional. You can claim one with a single `POST` to
+[`https://dchub.cloud/api/v1/keys/claim`](https://dchub.cloud/api/v1/keys/claim),
+or follow the setup on [DC Hub's developer docs](https://dchub.cloud/developers).
+The OpenAPI document is at [https://dchub.cloud/openapi.json](https://dchub.cloud/openapi.json).
+The MCP endpoint is [https://dchub.cloud/mcp](https://dchub.cloud/mcp).
+
+Connection testing calls `GET /api/v1/markets`. Every request goes to
+`https://dchub.cloud`.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `markets` | `GET /api/v1/markets` | |
+| `facilities` | `GET /api/v1/facilities` | |
+| `ai_capacity_index` | `GET /api/v1/ai-capacity-index` | |
+| `interconnection_queue` | `GET /api/v1/interconnection-queue/refined` | config `isos` |
+| `transactions` | `GET /api/v1/transactions` | |
+| `news` | `GET /api/news` | |
+
+Markets, facilities, the AI capacity index, interconnection-queue projects, and transactions are selected by default. You can also select news. Filament only writes the resources you select.
+
+`markets` includes market ids, names, related cities, and facility counts. `facilities` includes ids, slugs, names, providers, and location fields. `ai_capacity_index` is one row per ranked market for a 90-day horizon; some numeric fields may be withheld on preview responses. `interconnection_queue` is one row per project, fanned out once per selected ISO. Some ISOs withhold project identity (`queue_id`, `project_name`, and related fields) because of their own terms, so this table has no primary key. `transactions` includes the date, type, buyer, seller, market, and region seen in preview responses; those rows also have no stable id in the preview. `news` is third-party headlines with a stable `id`.
+
+Unmapped fields are stored in the `raw` column.
+
+This version does not include per-market Data Center Power Index (DCPI) scores, because the current OpenAPI document has only `GET /api/v1/dcpi/scores/{market_slug}` and no list endpoint that yields slugs. Construction-pipeline, grid fuel-mix, and energy-price endpoints, and Capacity Source listings, are also outside this version.
+
+## Modes
+
+All resources support full reads only. Incremental reads are not supported; the endpoints do not expose an update cursor.
+
+Use **full upsert** for resources that have a primary key (`markets`, `facilities`, `ai_capacity_index`, and `news`). Use **full replace** or **full append** for `interconnection_queue` and `transactions`, which have no primary key. Do not merge those two resources.
+
+## Behavior
+
+- **Auth**: `auth_method` defaults to `none`, so requests go out without an `X-API-Key` header. When `auth_method` is `api_key`, every request sends `X-API-Key` with DCHUB_API_KEY.
+- **Pagination**: none of the read endpoints document an offset or cursor, so each resource is a single request. `facilities` sets `limit` to the documented maximum of 100. `interconnection_queue` sets `limit` to the documented maximum of 1000 for each ISO. `transactions` and `news` send no `limit` and use the API default. Rows beyond those caps are not fetched. A keyless preview can also return fewer rows than the requested limit. On 5 December 2026, two ISOs (PJM and ERCOT) had more than 1000 matching queue rows, so even a full-access read would be truncated without a paging parameter.
+- **Rate limiting**: DC Hub does not document a rate limit in its OpenAPI document or developer docs, so this manifest does not set one.
+- **Preview data**: keyless reads, and some keyed reads, return preview rows. Some fields may be null or withheld. The docs and API responses explain when a fuller answer needs a key with broader access.
+- **Data Center Power Index (DCPI)**: review [DC Hub's terms for current DCPI data](https://dchub.cloud/terms#dcpi-current-data) before a warehouse sync or any bulk or recurring republication.
+
+The source repository for the DC Hub MCP server is [https://gitlab.com/azmartone671/dchub-mcp-server](https://gitlab.com/azmartone671/dchub-mcp-server).
