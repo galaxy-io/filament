@@ -13,6 +13,7 @@ import (
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/module"
 	"github.com/galaxy-io/filament/runner"
+	"github.com/galaxy-io/filament/telemetry"
 )
 
 // Module subscribes to run.requested and creates one worker Job per run.
@@ -21,7 +22,7 @@ type Module struct {
 	ds     filament.DataStore
 	client *client
 	log    filament.Logger
-	mx     filament.Metrics
+	mx     *telemetry.Set
 }
 
 // New returns an unmounted k8s dispatcher.
@@ -50,7 +51,7 @@ func (m *Module) Subscriptions() []host.Subscription {
 }
 
 // Mount validates the config and builds the Kubernetes client.
-func (m *Module) Mount(_ context.Context, d module.Deps) error {
+func (m *Module) Mount(ctx context.Context, d module.Deps) error {
 	if d.DataStore == nil {
 		return errors.New("k8sdispatch: datastore is required")
 	}
@@ -66,6 +67,7 @@ func (m *Module) Mount(_ context.Context, d module.Deps) error {
 		m.log = d.Log.With(filament.Field{Key: "component", Value: "dispatch"})
 	}
 	m.mx = d.Metrics
+	m.mx.Started(ctx, telemetry.Dispatcher)
 	m.client = c
 	return nil
 }
@@ -111,17 +113,14 @@ func (m *Module) Dispatch(ctx context.Context, spec filament.RunSpec) (filament.
 	}
 	job, err := m.jobForSpec(spec)
 	if err != nil {
+		m.mx.DispatchFailed(ctx, telemetry.ErrorTypeInvalidSpec)
 		return nil, err
 	}
 	if err := m.client.createJob(ctx, m.cfg.Namespace, job); err != nil {
-		if m.mx != nil {
-			m.mx.Counter("filament_dispatch_failures_total").Inc()
-		}
+		m.mx.DispatchFailed(ctx, dispatchErrorType(err))
 		return nil, err
 	}
-	if m.mx != nil {
-		m.mx.Counter("filament_runs_dispatched_total").Inc()
-	}
+	m.mx.RunDispatched(ctx)
 	if m.log != nil {
 		m.log.Info("run dispatched",
 			filament.Field{Key: "event.name", Value: "dispatch.run.dispatched"},
@@ -141,7 +140,41 @@ func (m *Module) Workload(ctx context.Context, run filament.RunID) (filament.Wor
 	if m.client == nil {
 		return filament.WorkloadAbsent, errors.New("k8sdispatch: module is not mounted")
 	}
-	jobs, err := m.client.listJobs(ctx, m.cfg.Namespace, "filament.getgalaxy.io/run-id="+string(run))
+	return m.jobWorkload(ctx, "filament.getgalaxy.io/run-id="+string(run))
+}
+
+// AttemptWorkload reports whether the worker of one stream attempt is still
+// up. It reads only that attempt's Job and pods, so a Job left behind by
+// another attempt of the run does not answer for it. A pod that has not
+// stopped makes the attempt Active whatever its Job says: a pod outlives a Job
+// deleted from under it, and clusters that do not count terminating pods
+// finish a Job while one is still shutting down.
+func (m *Module) AttemptWorkload(ctx context.Context, run filament.RunID, executionID string) (filament.Workload, error) {
+	if m.client == nil {
+		return filament.WorkloadAbsent, errors.New("k8sdispatch: module is not mounted")
+	}
+	if executionID == "" {
+		return filament.WorkloadAbsent, errors.New("k8sdispatch: execution id is required")
+	}
+	selector := "filament.getgalaxy.io/run-id=" + string(run) + ",filament.getgalaxy.io/execution-id=" + executionToken(executionID)
+	workload, err := m.jobWorkload(ctx, selector)
+	if err != nil || workload == filament.WorkloadActive {
+		return workload, err
+	}
+	pods, err := m.client.listPods(ctx, m.cfg.Namespace, selector)
+	if err != nil {
+		return filament.WorkloadAbsent, err
+	}
+	for _, p := range pods {
+		if !podStopped(&p) {
+			return filament.WorkloadActive, nil
+		}
+	}
+	return workload, nil
+}
+
+func (m *Module) jobWorkload(ctx context.Context, selector string) (filament.Workload, error) {
+	jobs, err := m.client.listJobs(ctx, m.cfg.Namespace, selector)
 	if err != nil {
 		return filament.WorkloadAbsent, err
 	}

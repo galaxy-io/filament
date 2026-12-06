@@ -11,7 +11,7 @@
     "optional_auth": true,
     "default_max_retries": 0
   },
-  "originGitCommit": "020d99f5175dc5b3c867edee5cfb8d6464304cef",
+  "originGitCommit": "1f451b8b47165908ed9b96b370fd5ed8fe184868",
   "originGitCommitIsDirty": false,
   "invokedBy": "ci",
   "ciProvider": "github"
