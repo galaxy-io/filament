@@ -59,7 +59,7 @@ resources:
     params:
       base_id: parent.base_id
     records: $.tables
-    primary_key: [id]
+    primary_key: [base_id, id]
     capture:
       table_id: id
     fields:
