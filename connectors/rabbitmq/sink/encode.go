@@ -35,11 +35,6 @@ type prepared struct {
 
 func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error) {
 	var out prepared
-	d, err := s.destination(ctx, b.Resource)
-	if err != nil {
-		return out, err
-	}
-	out.dest = d
 	if b.Operations().Len() != 0 && b.Operations().Len() != b.NumRows() {
 		return out, fmt.Errorf("rabbitmq sink: operation count differs from row count")
 	}
@@ -48,6 +43,11 @@ func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error
 	if err != nil {
 		return out, err
 	}
+	d, err := s.destination(ctx, b.Resource, sequences != nil)
+	if err != nil {
+		return out, err
+	}
+	out.dest = d
 	queried, err := d.producer.GetLastPublishingId()
 	watermark, err := watermarkFromQuery(queried, err)
 	if err != nil {

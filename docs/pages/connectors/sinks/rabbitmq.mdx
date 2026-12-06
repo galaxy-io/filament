@@ -62,7 +62,7 @@ The sink validates and serializes the complete batch before publishing. Messages
 
 RabbitMQ deduplicates only for a named producer, and only when the publishing id is strictly greater than the last id stored for that name. An id that is not greater is discarded with no error.
 
-The producer name is stable for a tenant, pipeline, sink connection, destination stream, and resource. It does not include the run, attempt, or epoch, so a retry uses the same sequence. Resources that publish to one stream keep separate sequences. On startup the sink calls `GetLastPublishingId` and keeps that watermark. This client returns `0` when the named producer has never published, and the protocol also uses `0` when the last stored id was `0`. The sink treats that `0` as a stored id, so the next new publishing id is `1`.
+The producer name is stable for a tenant, pipeline, sink connection, destination stream, resource, and whether the batch carries `_filament_sequence`. It does not include the run, attempt, or epoch, so a retry uses the same sequence. Resources that publish to one stream keep separate sequences. A snapshot, or any batch with no usable sequence, uses a different producer name from change rows, so its publishing ids cannot hide a later `_filament_sequence`. On startup the sink calls `GetLastPublishingId` and keeps that watermark. This client returns `0` when the named producer has never published, and the protocol also uses `0` when the last stored id was `0`. The sink treats that `0` as a stored id, so the next new publishing id is `1`.
 
 Publishing ids come from Filament order.
 

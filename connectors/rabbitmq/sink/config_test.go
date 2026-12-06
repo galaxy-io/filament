@@ -33,15 +33,18 @@ func TestResolveStreamAndLimits(t *testing.T) {
 }
 
 func TestProducerNameIgnoresRunIdentity(t *testing.T) {
-	a := producerName("tenant", "pipeline", "connection", "orders", "orders")
-	b := producerName("tenant", "pipeline", "connection", "orders", "orders")
+	a := producerName("tenant", "pipeline", "connection", "orders", "orders", producerLaneSequence)
+	b := producerName("tenant", "pipeline", "connection", "orders", "orders", producerLaneSequence)
 	if a != b || !strings.HasPrefix(a, "filament-") || len(a) != len("filament-")+16 {
 		t.Fatalf("name %q", a)
 	}
-	if producerName("tenant", "pipeline", "connection", "other", "orders") == a {
+	if producerName("tenant", "pipeline", "connection", "other", "orders", producerLaneSequence) == a {
 		t.Fatal("stream did not change the producer name")
 	}
-	if producerName("tenant", "pipeline", "connection", "orders", "customers") == a {
+	if producerName("tenant", "pipeline", "connection", "orders", "customers", producerLaneSequence) == a {
 		t.Fatal("resource did not change the producer name")
+	}
+	if producerName("tenant", "pipeline", "connection", "orders", "orders", producerLaneSynthetic) == a {
+		t.Fatal("snapshot lane did not change the producer name")
 	}
 }

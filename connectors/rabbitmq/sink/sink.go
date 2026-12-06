@@ -116,12 +116,16 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	return nil
 }
 
-func (s *Sink) destination(ctx context.Context, resource string) (*destination, error) {
+func (s *Sink) destination(ctx context.Context, resource string, sequenced bool) (*destination, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	name := s.cfg.stream.expand(resource)
-	key := name + "\x00" + resource
+	lane := producerLaneSynthetic
+	if sequenced {
+		lane = producerLaneSequence
+	}
+	key := name + "\x00" + resource + "\x00" + lane
 	if d, ok := s.destinations[key]; ok {
 		return d, nil
 	}
@@ -140,7 +144,7 @@ func (s *Sink) destination(ctx context.Context, resource string) (*destination, 
 		queue = minProducerQueue
 	}
 	opts := stream.NewProducerOptions().
-		SetProducerName(producerName(s.tenant, s.pipeline, s.connection, name, resource)).
+		SetProducerName(producerName(s.tenant, s.pipeline, s.connection, name, resource, lane)).
 		SetQueueSize(queue).
 		SetBatchSize(1).
 		SetSubEntrySize(1).
