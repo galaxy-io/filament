@@ -38,6 +38,7 @@ resources:
     path: /meta/bases
     records: $.bases
     primary_key: [id]
+    restart_on_resume: true
     capture:
       base_id: id
     fields:
@@ -60,7 +61,6 @@ resources:
     records: $.tables
     primary_key: [id]
     capture:
-      base_id: parent.base_id
       table_id: id
     fields:
       base_id:
