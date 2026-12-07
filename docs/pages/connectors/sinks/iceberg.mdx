@@ -142,7 +142,10 @@ holds a filter naming every touched key.
 
 A continuous merge table skips the buffer for the baseline rows a source
 marks as new keys, such as PostgreSQL's unchanged baseline rows. They are
-written to data files as they arrive and commit as an append.
+written to data files as they arrive and commit as an append. Each such commit
+records its window in the snapshot summary as `filament.baseline.landing`, so a
+window read again after a restart is not appended twice. Expiring those
+snapshots while a baseline runs removes that guard.
 
 `EnsureSchema` is outside the stage. It may create the namespace or table, or
 commit add-only schema evolution, before extraction begins. Those catalog

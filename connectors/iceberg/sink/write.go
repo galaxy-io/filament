@@ -105,7 +105,7 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 			return fmt.Errorf("replace: %w", err)
 		}
 	case writeModeAppend:
-		if rb.files == nil {
+		if rb.files == nil || landed(it.tbl, rb.landing) {
 			return nil
 		}
 		if updated, err = rb.files.commitAppend(ctx, it.tbl); err != nil {

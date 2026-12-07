@@ -2,9 +2,14 @@ package iceberg
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	iceberg "github.com/apache/iceberg-go"
+	icecatalog "github.com/apache/iceberg-go/catalog"
+	icetable "github.com/apache/iceberg-go/table"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -149,4 +154,119 @@ func TestBaselineRejectsMixedEpochs(t *testing.T) {
 			assertIDs(t, env, idRange(100, 110))
 		})
 	}
+}
+
+// An epoch that landed but was never certified is read again after a restart.
+// Its rows land once, and the files written for the replay are removed.
+func TestBaselineReplayedLandingCommitsNothing(t *testing.T) {
+	for _, mode := range updateModes {
+		t.Run(mode, func(t *testing.T) {
+			env := newTestEnv(t)
+			env.updateMode(mode)
+			first := openBaselineSession(t, env)
+			first.mustEpoch(first.apply(0, 100, "w0"))
+			first.mustEpoch(first.apply(3, 1, "", rowmodel.OpDelete))
+			first.mustEpoch(first.apply(100, 100, "w1"))
+			want := append(idRange(0, 3), idRange(4, 200)...)
+			files := len(parquetFiles(t, env))
+
+			replay := openBaselineSession(t, env)
+			replay.mustEpoch(replay.apply(100, 100, "w1"))
+			assertIDs(t, env, want)
+			if got := len(parquetFiles(t, env)); got != files {
+				t.Fatalf("replay left %d files, want %d", got, files)
+			}
+			replay.mustEpoch(replay.apply(200, 10, "w2"))
+			assertIDs(t, env, append(want, idRange(200, 210)...))
+		})
+	}
+}
+
+// A commit that arrives between the landing check and the append makes the
+// append look again: the same landing lands once, and another writer's rows
+// do not stop it. The table asks iceberg-go to replay lost commits, which would
+// append the same landing twice if the branch head were not pinned.
+func TestBaselineLandingRacesAnotherCommit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		other   string
+		start   int
+		wantEnd int
+	}{
+		"same landing": {"w0", 0, 100},
+		"other rows":   {"w1", 100, 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			mustRun(t, env, filament.IngestionCDCMerge, 1000, 1001)
+			env.alter(t, func(txn *icetable.Transaction) error {
+				return txn.SetProperties(iceberg.Properties{icetable.CommitNumRetriesKey: "2"})
+			})
+			s := openBaselineSession(t, env)
+			s.sink.cat = &racingCatalog{Catalog: conflictCatalog{s.sink.cat}, race: func() {
+				old := openBaselineSession(t, env)
+				old.mustEpoch(old.apply(tc.start, 100, tc.other))
+			}}
+			s.mustEpoch(s.apply(0, 100, "w0"))
+			assertIDs(t, env, append(idRange(0, tc.wantEnd), 1000))
+		})
+	}
+}
+
+// A catalog that does not report a lost race as a conflict fails the epoch.
+// The session that reads it again finds the landing.
+func TestBaselineLandingAfterUnclassifiedConflict(t *testing.T) {
+	env := newTestEnv(t)
+	mustRun(t, env, filament.IngestionCDCMerge, 1000, 1001)
+	s := openBaselineSession(t, env)
+	s.sink.cat = &racingCatalog{Catalog: s.sink.cat, race: func() {
+		old := openBaselineSession(t, env)
+		old.mustEpoch(old.apply(0, 100, "w0"))
+	}}
+	if err := s.epoch(s.apply(0, 100, "w0")); err == nil {
+		t.Fatal("the SQL catalog accepted a stale branch head")
+	}
+	replay := openBaselineSession(t, env)
+	replay.mustEpoch(replay.apply(0, 100, "w0"))
+	assertIDs(t, env, append(idRange(0, 100), 1000))
+}
+
+// conflictCatalog reports a failed requirement as a commit conflict, as a REST
+// catalog does. The SQL catalog returns it unclassified.
+type conflictCatalog struct{ icecatalog.Catalog }
+
+func (c conflictCatalog) CommitTable(ctx context.Context, ident icetable.Identifier, reqs []icetable.Requirement, updates []icetable.Update) (icetable.Metadata, string, error) {
+	meta, location, err := c.Catalog.CommitTable(ctx, ident, reqs, updates)
+	if err != nil && strings.Contains(err.Error(), "requirement failed") {
+		err = fmt.Errorf("%w: %w", icetable.ErrCommitFailed, err)
+	}
+	return meta, location, err
+}
+
+// alter creates the events table if needed and commits change to it.
+func (e *testEnv) alter(t *testing.T, change func(*icetable.Transaction) error) {
+	t.Helper()
+	ctx := context.Background()
+	sink := openBaselineSession(t, e).sink
+	tbl, err := sink.cat.LoadTable(ctx, sink.tableIdent("events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	txn := tbl.NewTransaction()
+	if err := change(txn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := txn.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Format v3 adds files as a row delta, which must record the landing too.
+func TestBaselineLandingOnFormatV3(t *testing.T) {
+	env := newTestEnv(t)
+	env.alter(t, func(txn *icetable.Transaction) error { return txn.UpgradeFormatVersion(3) })
+	for range 2 {
+		s := openBaselineSession(t, env)
+		s.mustEpoch(s.apply(0, 100, "w0"))
+	}
+	assertIDs(t, env, idRange(0, 100))
 }

@@ -165,7 +165,11 @@ func (rb *recordBuf) add(ctx context.Context, b *arrowbatch.Batch, nbytes int64,
 		return fmt.Errorf("baseline landings %s and %s share an epoch", rb.landing, landing)
 	case baseline:
 		rb.landing = landing
-		return rb.appendFile(ctx, b, nbytes, files)
+		return rb.appendFile(ctx, b, nbytes, func() *streamedFiles {
+			f := files()
+			f.landing = landing
+			return f
+		})
 	case rb.landing != "":
 		return errors.New("merge rows share an epoch with baseline rows")
 	}

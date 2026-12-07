@@ -280,8 +280,9 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 		}
 		return err
 	}
-	// Every resource committed, so close deletes no data files; it only frees
-	// buffers and temp files, and a failure there does not undo the commit.
+	// Every resource committed, so close deletes no data files but those of a
+	// baseline landing the table already held. Otherwise it only frees buffers
+	// and temp files. A failure there does not undo the commit.
 	for _, rb := range st.buf {
 		_ = rb.close(ctx)
 	}

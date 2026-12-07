@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -105,6 +106,24 @@ type streamedFiles struct {
 	// groupBytes is this resource's share of the writer budget, the Arrow
 	// size its data files cut row groups at.
 	groupBytes int64
+	// landing names the baseline rows the files hold, if they hold any. The
+	// snapshot that adds them records it.
+	landing string
+}
+
+// landingProperty is the snapshot summary key that records a landing.
+const landingProperty = "filament.baseline.landing"
+
+// landed reports whether a snapshot of tbl records landing. An epoch that
+// committed and was never certified is read again, and its rows must not be
+// appended twice.
+func landed(tbl *icetable.Table, landing string) bool {
+	if landing == "" {
+		return false
+	}
+	return slices.ContainsFunc(tbl.Metadata().Snapshots(), func(s icetable.Snapshot) bool {
+		return s.Summary != nil && s.Summary.Properties[landingProperty] == landing
+	})
 }
 
 func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier, groupBytes int64) *streamedFiles {
@@ -176,11 +195,11 @@ func (a *streamedFiles) finishCurrent(ctx context.Context) error {
 // addFiles stages written data files as an append. AddDataFiles demands a
 // first_row_id on format v3 that written files do not carry, so a v3 table
 // takes them as a row delta and its snapshot assigns row lineage.
-func addFiles(ctx context.Context, txn *icetable.Transaction, tbl *icetable.Table, files []iceberg.DataFile) error {
+func addFiles(ctx context.Context, txn *icetable.Transaction, tbl *icetable.Table, files []iceberg.DataFile, props iceberg.Properties) error {
 	if tbl.Metadata().Version() < 3 {
-		return txn.AddDataFiles(ctx, files, nil)
+		return txn.AddDataFiles(ctx, files, props)
 	}
-	return txn.NewRowDelta(nil).AddRows(files...).Commit(ctx)
+	return txn.NewRowDelta(props).AddRows(files...).Commit(ctx)
 }
 
 // commitAppend finishes writing and adds every file to the table in one
@@ -193,11 +212,26 @@ func (a *streamedFiles) commitAppend(ctx context.Context, tbl *icetable.Table) (
 		return tbl, nil
 	}
 	txn := tbl.NewTransaction()
-	if err := addFiles(ctx, txn, tbl, a.files); err != nil {
+	props, err := a.pinLanding(txn)
+	if err != nil {
+		return nil, err
+	}
+	if err := addFiles(ctx, txn, tbl, a.files, props); err != nil {
 		return nil, fmt.Errorf("add data files: %w", err)
 	}
 	a.attempted = true
 	return commitTransaction(ctx, txn)
+}
+
+// pinLanding returns the summary properties that record the files' landing. It
+// pins the branch head, because a commit that arrives first may be the same
+// landing from a worker this one replaced. The append then fails, and its
+// retry looks for the landing again.
+func (a *streamedFiles) pinLanding(txn *icetable.Transaction) (iceberg.Properties, error) {
+	if a.landing == "" {
+		return nil, nil
+	}
+	return iceberg.Properties{landingProperty: a.landing}, txn.AssertRefSnapshotID("")
 }
 
 // commitReplace finishes writing and, in one overwrite snapshot, removes every
@@ -251,7 +285,7 @@ func replacePinned(ctx context.Context, txn *icetable.Transaction, tbl *icetable
 	if len(written) == 0 {
 		return nil
 	}
-	return addFiles(ctx, txn, tbl, written)
+	return addFiles(ctx, txn, tbl, written, nil)
 }
 
 // currentDataFiles lists the live data files of the table's current snapshot
