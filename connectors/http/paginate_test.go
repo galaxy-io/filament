@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -455,6 +456,98 @@ func TestLastRecordPaginationWalksBeforeCursor(t *testing.T) {
 		if got != wantAuth {
 			t.Fatalf("request %d Authorization=%q, want %q", i, got, wantAuth)
 		}
+	}
+	var ids []string
+	for _, rec := range sink.records {
+		ids = append(ids, rec.ID)
+	}
+	if strings.Join(ids, ",") != "a1,a2,a3" {
+		t.Fatalf("ids=%v, want [a1 a2 a3]", ids)
+	}
+}
+
+const lastRecordBodyTestManifest = `
+version: 1
+name: test
+display_name: Test
+description: Generic HTTP runtime fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+  headers: {Accept: application/json}
+resources:
+  - name: items
+    path: /items/search
+    method: POST
+    body:
+      encoding: json
+      template:
+        filter: {status: open}
+        page: {size: 2}
+    pagination:
+      last_record:
+        field: id
+        request: body.page.after
+        page_size: 2
+    primary_key: [id]
+    fields:
+      id: string
+    response:
+      records: $.results
+`
+
+// TestLastRecordPaginationInjectsDottedBodyPath checks that a last_record
+// cursor written to a dotted body path lands nested in the request body, next
+// to the template's own fields, the same way the cursor paginator's body
+// injection does. The first request carries no cursor at all.
+func TestLastRecordPaginationInjectsDottedBodyPath(t *testing.T) {
+	var bodies []map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		bodies = append(bodies, body)
+		page, _ := body["page"].(map[string]any)
+		switch page["after"] {
+		case nil:
+			fmt.Fprint(w, `{"results":[{"id":"a1"},{"id":"a2"}]}`)
+		case "a2":
+			fmt.Fprint(w, `{"results":[{"id":"a3"}]}`)
+		default:
+			fmt.Fprint(w, `{"results":[]}`)
+		}
+	}))
+	t.Cleanup(api.Close)
+
+	src := NewManifest([]byte(strings.Replace(lastRecordBodyTestManifest,
+		"base_url: https://example.com", "base_url: "+api.URL, 1)))
+	if err := src.Configure(t.Context(), filament.NewConfig(nil)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
+
+	var sink collectSink
+	if err := src.Extract(context.Background(), &sink, filament.ExtractOpts{
+		Resources: []string{"items"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(bodies) != 2 {
+		t.Fatalf("requests=%d, want 2 (one full page plus one short page)", len(bodies))
+	}
+	first, _ := json.Marshal(bodies[0])
+	if string(first) != `{"filter":{"status":"open"},"page":{"size":2}}` {
+		t.Fatalf("first body=%s, want the template without a cursor", first)
+	}
+	second, _ := json.Marshal(bodies[1])
+	if string(second) != `{"filter":{"status":"open"},"page":{"after":"a2","size":2}}` {
+		t.Fatalf("second body=%s, want page.after nested next to page.size", second)
+	}
+	if _, flat := bodies[1]["page.after"]; flat {
+		t.Fatalf("second body kept a flat %q key: %v", "page.after", bodies[1])
 	}
 	var ids []string
 	for _, rec := range sink.records {
