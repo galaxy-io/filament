@@ -205,3 +205,42 @@ func TestBoundaryWaitsForAllOpenDomains(t *testing.T) {
 		t.Fatalf("last transaction: %v %v", ok, err)
 	}
 }
+
+func TestBoundaryBaselineControls(t *testing.T) {
+	baseline := func(kind rowmodel.ControlKind, resource, landing string) rowmodel.Control {
+		c := testControl(kind)
+		c.Resource, c.Landing = resource, landing
+		return c
+	}
+	truncate := baseline(rowmodel.Truncate, "users", "")
+	mark := baseline(rowmodel.KnownNewKeys, "users", "users/1")
+	b := tracker(t, filament.Boundary{MaxRecords: 1})
+	for _, c := range []rowmodel.Control{truncate, mark} {
+		if _, err := b.Control(t.Context(), &controlSink{}, c); err == nil {
+			t.Fatalf("control %d accepted outside a transaction", c.Kind)
+		}
+	}
+
+	b = tracker(t, filament.Boundary{MaxRecords: 1})
+	sink := &controlSink{}
+	for _, c := range []rowmodel.Control{testControl(rowmodel.TxnBegin), truncate, mark, testControl(rowmodel.TxnEnd)} {
+		if _, err := b.Control(t.Context(), sink, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sink.controls) != 4 || sink.controls[2].Landing != "users/1" {
+		t.Fatalf("controls = %+v", sink.controls)
+	}
+
+	for name, c := range map[string]rowmodel.Control{
+		"truncate without a resource": baseline(rowmodel.Truncate, "", ""),
+		"truncate with a landing":     baseline(rowmodel.Truncate, "users", "users/1"),
+		"mark without a resource":     baseline(rowmodel.KnownNewKeys, "", "users/1"),
+		"mark without a landing":      baseline(rowmodel.KnownNewKeys, "users", ""),
+		"landing on progress":         baseline(rowmodel.ProgressBoundary, "", "users/1"),
+	} {
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

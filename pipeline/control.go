@@ -123,6 +123,10 @@ func (in *streamInlet) validateControl(c rowmodel.Control) error {
 		if txn != "" {
 			return errors.New("pipeline: progress control inside transaction")
 		}
+	case rowmodel.KnownNewKeys, rowmodel.Truncate:
+		if txn == "" {
+			return errors.New("pipeline: baseline control outside transaction")
+		}
 	}
 	return nil
 }

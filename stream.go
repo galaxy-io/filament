@@ -117,6 +117,8 @@ const (
 	TxnEnd               = rowmodel.TxnEnd
 	ProgressBoundary     = rowmodel.ProgressBoundary
 	MemberActivated      = rowmodel.MemberActivated
+	KnownNewKeys         = rowmodel.KnownNewKeys
+	Truncate             = rowmodel.Truncate
 )
 
 // StreamSource is an optional native factory for reusable source sessions.
