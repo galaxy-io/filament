@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,6 +15,10 @@ import (
 	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/oauth"
+	"github.com/galaxy-io/filament/schema"
+	"github.com/galaxy-io/filament/telemetry"
+	"github.com/galaxy-io/filament/transform"
 )
 
 // emitter is the per-run fact publisher. It owns the run's monotonic sequence
@@ -27,6 +32,9 @@ type emitter struct {
 	span   filament.Span
 	tenant filament.TenantID
 	run    filament.RunID
+
+	mx       *telemetry.Set
+	pipeline string
 
 	seq atomic.Uint64
 
@@ -75,6 +83,13 @@ func (e *emitter) seedProgress(state filament.RunState) {
 			filament.Field{Key: "progressed_resources", Value: progressedResources},
 		)
 	}
+}
+
+// measure counts the run's records on mx, under pipeline. It is for a
+// continuous run alone: the control plane counts a bounded run's records from
+// the facts it publishes, and would count them twice.
+func (e *emitter) measure(mx *telemetry.Set, pipeline string) {
+	e.mx, e.pipeline = mx, pipeline
 }
 
 // next returns the run's next fact sequence. Shared with the pipeline so run
@@ -151,7 +166,21 @@ func (e *emitter) publish(f events.Fact) error {
 		}
 		e.logPublishedFact(f, fields)
 	}
+	e.observe(f)
 	return nil
+}
+
+// observe counts what a published fact says about a measured run's records:
+// those read, those written and those rejected.
+func (e *emitter) observe(f events.Fact) {
+	switch d := f.Data.(type) {
+	case events.BatchBufferedEvent:
+		e.mx.RecordsRead(e.ctx, e.pipeline, f.Resource, d.Records)
+	case events.BatchWrittenEvent:
+		e.mx.BatchWritten(e.ctx, e.pipeline, f.Resource, d.Records, d.Bytes)
+	case events.BatchRejectedEvent:
+		e.mx.RecordsRejected(e.ctx, e.pipeline, f.Resource, d.ErrorType, d.Records)
+	}
 }
 
 func (e *emitter) logPublishedFact(f events.Fact, fields []filament.Field) {
@@ -386,7 +415,7 @@ func (e *emitter) paused(committed bool) {
 func (e *emitter) canceled() {
 	defer e.finish()()
 	records, bytes := e.runTotals()
-	emit(e, events.RunCanceled, "", events.RunCanceledEvent{Records: records, Bytes: bytes})
+	emit(e, events.RunCanceled, "", events.RunCanceledEvent{Records: records, Bytes: bytes, Resources: e.resourceTotals()})
 }
 
 func (e *emitter) fail(err error) {
@@ -398,7 +427,22 @@ func (e *emitter) fail(err error) {
 			filament.Field{Key: "event.name", Value: "run.failed"})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunFailed, "", events.RunFailedEvent{Error: err.Error(), Records: records, Bytes: bytes})
+	emit(e, events.RunFailed, "", events.RunFailedEvent{Error: err.Error(), ErrorType: errorType(err), Records: records, Bytes: bytes, Resources: e.resourceTotals()})
+}
+
+// errorType classifies a run's failure for the error.type attribute: by the
+// sentinel it wraps, otherwise by the stage that marked it.
+func errorType(err error) string {
+	switch {
+	case errors.Is(err, oauth.ErrReauthorizationRequired):
+		return telemetry.ErrorTypeSourceAuth
+	case errors.Is(err, schema.ErrBlocked):
+		return telemetry.ErrorTypeSchemaMismatch
+	case errors.Is(err, transform.ErrInvalid):
+		return telemetry.ErrorTypeTransform
+	default:
+		return telemetry.ErrorType(err)
+	}
 }
 
 func (e *emitter) partial(err error) {
@@ -411,7 +455,7 @@ func (e *emitter) partial(err error) {
 			filament.Field{Key: "error", Value: err.Error()})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunPartial, "", events.RunPartialEvent{Error: err.Error(), Records: records, Bytes: bytes})
+	emit(e, events.RunPartial, "", events.RunPartialEvent{Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals()})
 }
 
 // resourceTally returns the accumulated counts for one resource.
@@ -422,6 +466,19 @@ func (e *emitter) resourceTally(name string) (records, bytes int64) {
 		return t.records, t.bytes
 	}
 	return 0, 0
+}
+
+// resourceTotals returns every tallied resource's counts, sorted by name, for
+// a terminal fact to restore totals a restarted tracker lost.
+func (e *emitter) resourceTotals() []events.ResourceTotal {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]events.ResourceTotal, 0, len(e.res))
+	for name, t := range e.res {
+		out = append(out, events.ResourceTotal{Resource: name, Records: t.records, Bytes: t.bytes})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Resource < out[j].Resource })
+	return out
 }
 
 // runTotals returns the run's accumulated counts.
