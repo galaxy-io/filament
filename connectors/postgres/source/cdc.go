@@ -106,6 +106,9 @@ type pgCDCRun struct {
 	inTxn     bool
 	lastLSN   pglogrepl.LSN
 	floors    map[string]pglogrepl.LSN
+	// commitLSN is the open transaction's commit record position, from its
+	// BEGIN. Floors compare it, not a row's own position.
+	commitLSN pglogrepl.LSN
 }
 
 // writer returns the resource's row writer, opening it on first use.
@@ -925,8 +928,10 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 	switch msg := msg.(type) {
 	case *pglogrepl.BeginMessage:
 		r.inTxn = true
+		r.commitLSN = msg.FinalLSN
 	case *pglogrepl.CommitMessage:
 		r.inTxn = false
+		r.commitLSN = 0
 		return msg.TransactionEndLSN, nil
 	case *pglogrepl.RelationMessage:
 		r.rememberRelation(msg)
@@ -1021,7 +1026,7 @@ func (r *pgCDCRun) relation(id uint32) (*cdcRelation, bool) {
 // carries only its key columns, the rest null), stamped with its operation and
 // stream position.
 func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
-	if !r.pastFloor(rel.message.RelationName, lsn) {
+	if !r.pastFloor(rel.message.RelationName, r.floorPosition(lsn)) {
 		return nil
 	}
 	w, err := r.writer(rel.message.RelationName)
@@ -1040,6 +1045,19 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 		r.limited = true
 	}
 	return nil
+}
+
+// floorPosition is the position a row is compared against a floor at: its
+// transaction's commit. A floor marks a prefix of commits, as a snapshot's
+// consistent point or a resumed checkpoint does. A transaction that wrote
+// before the floor but committed after it is outside that prefix, so all of
+// its rows replay. This is PostgreSQL's own rule for skipping transactions
+// below a slot's start. A row outside a transaction keeps its own position.
+func (r *pgCDCRun) floorPosition(lsn pglogrepl.LSN) pglogrepl.LSN {
+	if r.inTxn && r.commitLSN != 0 {
+		return r.commitLSN
+	}
+	return lsn
 }
 
 func (r *pgCDCRun) pastFloor(resource string, lsn pglogrepl.LSN) bool {
