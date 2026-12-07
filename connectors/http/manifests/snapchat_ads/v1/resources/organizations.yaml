@@ -1,0 +1,97 @@
+resources:
+  # /me/organizations is unpaginated and also serves as the connection probe.
+  - name: organizations
+    path: /me/organizations
+    response:
+      records: $.organizations
+      unwrap: {variants: [organization], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      name: string?
+      type: string?
+      country: string?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      organization_id: id
+  - name: ad_accounts
+    path: /organizations/{organization_id}/adaccounts
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.adaccounts
+      unwrap: {variants: [adaccount], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      name: string?
+      type: string?
+      status: string?
+      currency: string?
+      timezone: string?
+      advertiser: string?
+      billing_type: string?
+      funding_source_ids: json?
+      lifetime_spend_cap_micro: int64?
+      delivery_status: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      ad_account_id: id
+  - name: members
+    path: /organizations/{organization_id}/members
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    response:
+      records: $.members
+      unwrap: {variants: [member], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      email: string?
+      display_name: string?
+      member_status: string?
+      raw: {path: $, type: json, mode: remainder}
+  - name: organization_roles
+    path: /organizations/{organization_id}/roles
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.roles
+      unwrap: {variants: [role], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      member_id: string?
+      container_kind: string?
+      container_id: string?
+      type: string?
+      raw: {path: $, type: json, mode: remainder}
+  - name: ad_account_roles
+    path: /adaccounts/{ad_account_id}/roles
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.roles
+      unwrap: {variants: [role], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      member_id: string?
+      container_kind: string?
+      container_id: string?
+      type: string?
+      raw: {path: $, type: json, mode: remainder}
