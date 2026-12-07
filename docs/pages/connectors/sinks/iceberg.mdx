@@ -140,6 +140,10 @@ writers, commit memory holds each distinct key once with its text, plus about
 one byte and one bit for every buffered row. A `copy-on-write` commit also
 holds a filter naming every touched key.
 
+A continuous merge table skips the buffer for the baseline rows a source
+marks as new keys, such as PostgreSQL's unchanged baseline rows. They are
+written to data files as they arrive and commit as an append.
+
 `EnsureSchema` is outside the stage. It may create the namespace or table, or
 commit add-only schema evolution, before extraction begins. Those catalog
 changes can therefore be visible even if the later run fails.

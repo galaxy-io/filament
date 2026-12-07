@@ -254,7 +254,7 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 			rb = newRecordBuf(st.budget)
 			st.buf[resource] = rb
 		}
-		mode = rb.writeMode(mode)
+		mode = rb.commitMode(mode)
 		if mode == writeModeAppend && rb.count == 0 {
 			continue
 		}

@@ -58,15 +58,13 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	if err := rb.setPolicy(policy); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
 	}
-	var err error
-	if mode := policy.Capability.Mode; mode == filament.WriteAppend || mode == filament.WriteReplace {
-		// Append and replace write data files now; Commit only attaches them.
-		ident := it.tbl.Identifier()
-		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) })
-	} else {
-		err = rb.append(b, nbytes)
+	landing := ""
+	if opts.KnownNewKeys {
+		landing = opts.Landing
 	}
-	if err != nil {
+	ident := it.tbl.Identifier()
+	files := func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) }
+	if err := rb.add(ctx, b, nbytes, landing, files); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
 	}
 
