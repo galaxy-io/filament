@@ -87,6 +87,7 @@ func TestEndParamValidation(t *testing.T) {
 		{"same as start", "end_param: to_date", "end_param: from_date", "must differ from start_param"},
 		{"lex comparator", "      comparator: time\n", "      comparator: lex\n", "requires comparator time"},
 		{"lag without end", "      end_param: to_date\n", "      end_lag_seconds: 86400\n", "requires end_param"},
+		{"max range without end", "      end_param: to_date\n", "      max_range_seconds: 31536000\n", "requires end_param"},
 		{"negative lag", "      end_param: to_date\n", "      end_param: to_date\n      end_lag_seconds: -1\n", "end_lag_seconds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

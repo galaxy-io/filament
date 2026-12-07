@@ -442,6 +442,9 @@ func (m *Manifest) validateSemantics() error {
 			if r.Incremental.EndLagSeconds != 0 && r.Incremental.EndParam == "" {
 				_ = agg.Addf(path+".incremental.end_lag_seconds", "requires end_param")
 			}
+			if r.Incremental.MaxRangeSeconds != 0 && r.Incremental.EndParam == "" {
+				_ = agg.Addf(path+".incremental.max_range_seconds", "requires end_param")
+			}
 			if end := r.Incremental.EndParam; end != "" {
 				if r.Incremental.Comparator != "time" {
 					_ = agg.Addf(path+".incremental.end_param", "requires comparator time")

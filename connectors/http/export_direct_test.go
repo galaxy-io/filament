@@ -106,13 +106,19 @@ func TestDirectExportValidation(t *testing.T) {
 		{"url: /download", "url: '{{ job.url }}'"},
 		{"url: /download", "url: '{{ parent.url }}'"},
 		{"type: download", "type: job"},
-		{"primary_key: [id]", "incremental: {cursor_field: id, start_param: since, inject_into: query}\n    primary_key: [id]"},
 	} {
 		t.Run(tc.new, func(t *testing.T) {
 			if _, err := manifest.Parse([]byte(strings.Replace(base, tc.old, tc.new, 1))); err == nil {
 				t.Fatal("accepted invalid direct export")
 			}
 		})
+	}
+	// A top-level direct export with download waiting may be incremental: the
+	// window bounds render into the download URL instead of a start request.
+	incremental := strings.Replace(base, "primary_key: [id]",
+		"incremental: {cursor_field: id, comparator: time, start_param: since, end_param: until, end_lag_seconds: 10800, value_date_format: '20060102T15', inject_into: query}\n    primary_key: [id]", 1)
+	if _, err := manifest.Parse([]byte(incremental)); err != nil {
+		t.Fatalf("direct incremental export: %v", err)
 	}
 }
 

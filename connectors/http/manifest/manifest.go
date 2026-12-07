@@ -693,10 +693,17 @@ type IncrementalSpec struct {
 	// that reject an end date after "today" in an account time zone, such as
 	// Mixpanel, take 86400 so a run just after midnight UTC never asks for
 	// tomorrow in a zone behind UTC.
-	EndLagSeconds int    `yaml:"end_lag_seconds,omitempty"`
-	InjectInto    string `yaml:"inject_into"` // query | body | header
-	Initial       string `yaml:"initial,omitempty"`
-	CheckpointKey string `yaml:"checkpoint_key,omitempty"`
+	EndLagSeconds int `yaml:"end_lag_seconds,omitempty"`
+	// MaxRangeSeconds rejects a run whose frozen window from the effective
+	// start to the end bound is wider than this, before any request is sent.
+	// APIs that cap the range they will export (Amplitude allows 365 days)
+	// answer such a request with an opaque error; failing at setup names the
+	// window instead. Requires end_param, since without one there is no upper
+	// bound to measure.
+	MaxRangeSeconds int    `yaml:"max_range_seconds,omitempty"`
+	InjectInto      string `yaml:"inject_into"` // query | body | header
+	Initial         string `yaml:"initial,omitempty"`
+	CheckpointKey   string `yaml:"checkpoint_key,omitempty"`
 	// Comparator selects watermark-advance ordering. lex (default) compares as
 	// strings; numeric parses both sides as float64; time parses timestamps
 	// with the layouts APIs commonly emit, and cursor values are normalized

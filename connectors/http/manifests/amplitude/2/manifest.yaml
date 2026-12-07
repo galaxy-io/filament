@@ -1,0 +1,162 @@
+version: 1
+name: amplitude
+display_name: Amplitude
+description: Digital analytics platform that tracks how users interact with web and mobile products, so teams can analyze funnels, retention, and conversion.
+api_version: "2"
+# Official Amplitude product mark. The catalog CDN has no amplitude assets yet,
+# so both variants use the verified vendor favicon and the CDN upload is a
+# remaining dependency.
+dark_logo_url: https://amplitude.com/nextjs-public/favicon/android-chrome-512x512.png
+light_logo_url: https://amplitude.com/nextjs-public/favicon/android-chrome-512x512.png
+config:
+  api_key:
+    type: secret
+    required: true
+    help: Project API key from Settings > Projects. It is sent as the Basic auth username.
+  secret_key:
+    type: secret
+    required: true
+    help: Project secret key shown next to the API key. It is sent as the Basic auth password.
+  region:
+    type: enum
+    enum: [us, eu]
+    default: us
+    help: Data residency of the project. EU projects are served from analytics.eu.amplitude.com.
+defaults:
+  method: GET
+connection:
+  base_url: https://amplitude.com
+  base_url_field: region
+  base_urls:
+    us: https://amplitude.com
+    eu: https://analytics.eu.amplitude.com
+  auth:
+    basic:
+      username: config.api_key
+      password: config.secret_key
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  # The Export API allows 4 concurrent requests and 360 per hour per project
+  # key and answers 429 when a limit is exceeded. A burst of 4 plus 324 per
+  # hour never exceeds 360 in any hour.
+  rate_limit:
+    requests_per_second: 0.09
+    burst: 4
+resources:
+  # First top-level, non-streaming resource, so it doubles as the connection
+  # probe. The Taxonomy API shares the project credentials and returns the
+  # tracked event catalog.
+  - name: event_types
+    path: /api/2/taxonomy/event
+    response:
+      records: $.data
+      pagination: none
+    primary_key: [event_type]
+    fields:
+      event_type: string
+      category: {path: category.name, type: string, nullable: true}
+      description: string?
+      display_name: string?
+      is_active: bool?
+      tags: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  # Raw event export. The API answers with a ZIP archive of gzip-compressed
+  # files under a project ID directory, several files per hour when volume
+  # is high, and each file holds one JSON event per line. The window selects
+  # events by server_upload_time in UTC with both bounds inclusive of their
+  # hour, and data becomes exportable 2 hours after upload, which the 3 hour
+  # end lag covers. The start bound re-reads the checkpoint hour, so uploads
+  # that arrive during the last read are not lost, and the destination can
+  # deduplicate on uuid.
+  - name: events
+    mode: export
+    primary_key: [uuid]
+    fields:
+      # Amplitude guarantees uuid and server_upload_time on every exported
+      # event. The cursor is the incremental bound and the primary key keeps
+      # the overlap reread idempotent in upsert destinations.
+      uuid: string
+      server_upload_time: timestamptz
+      event_type: string
+      user_id: string?
+      device_id: string?
+      amplitude_id: int64?
+      app: int64?
+      session_id: int64?
+      event_id: int64?
+      insert_id: {path: $insert_id, type: string, nullable: true}
+      event_time: timestamptz?
+      client_event_time: timestamptz?
+      server_received_time: timestamptz?
+      client_upload_time: timestamptz?
+      processed_time: timestamptz?
+      # Spelled YYYY-MM-DD HH:mm:ss with no zone, and null or empty for
+      # legacy users, so it stays a string rather than a timestamp.
+      user_creation_time: string?
+      library: string?
+      platform: string?
+      os_name: string?
+      os_version: string?
+      device_family: string?
+      device_type: string?
+      device_carrier: string?
+      language: string?
+      country: string?
+      region: string?
+      city: string?
+      dma: string?
+      ip_address: string?
+      version_name: string?
+      start_version: string?
+      paying: bool?
+      location_lat: float64?
+      location_lng: float64?
+      amplitude_attribution_ids: string?
+      groups: json?
+      user_properties: json?
+      event_properties: json?
+      group_properties: json?
+      data: json?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: server_upload_time
+      comparator: time
+      start_param: start
+      end_param: end
+      inject_into: state
+      value_date_format: "20060102T15"
+      # Export data is available 2 hours after upload, and an hour closes at
+      # its end, so the end bound trails the run start by 3 hours. The frozen
+      # end grows every run while the start only follows observed cursors.
+      end_lag_seconds: 10800
+      # The API rejects a range wider than 365 days with an error that names
+      # neither bound, so the window fails here instead once the checkpoint
+      # has been stuck that long.
+      max_range_seconds: 31536000
+      # The first read starts 3 months back. The checkpoint advances only on
+      # observed cursors, and a range older than 365 days fails loudly.
+      initial: "2026-09-01T00:00:00Z"
+    export:
+      # The export URL is the artifact itself, so the download request is
+      # both the start and the completion of the read.
+      direct: true
+      wait:
+        type: download
+        interval_seconds: 60
+        timeout_seconds: 3600
+      result:
+        url: '/api/2/export?start={{ state.start }}&end={{ state.end }}'
+        auth: connection
+        archive: zip
+        files: '*/*.gz'
+        compression: gzip
+        format: ndjson
+        # The API caps an export at 6 GB compressed. Uncompressed NDJSON can
+        # be far larger, so the decompression budget is 10 times that.
+        max_download_bytes: 6442450944
+        max_uncompressed_bytes: 64424509440
+discovery:
+  mode: static
+  default_resources: [events]

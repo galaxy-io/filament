@@ -445,6 +445,7 @@
             "start_param": { "type": "string", "minLength": 1 },
             "end_param": { "type": "string", "minLength": 1 },
             "end_lag_seconds": { "type": "integer", "minimum": 0 },
+            "max_range_seconds": { "type": "integer", "minimum": 1 },
             "inject_into": { "type": "string", "enum": ["query", "body", "header", "state"] },
             "initial": { "type": "string" },
             "checkpoint_key": { "type": "string" },

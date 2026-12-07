@@ -92,13 +92,15 @@ func (c *Runtime) decodeExportRun(res manifest.Resource, token string, inc bool)
 	if err := decoder.Decode(&saved); err != nil || saved.Version != scopedCheckpointVersion || saved.Identity != state.Identity || saved.Incremental != inc || saved.Parents == nil {
 		return state, fmt.Errorf("export %s: incompatible scoped checkpoint", res.Name)
 	}
-	if err := saved.validate(); err != nil {
+	if err := saved.validate(res.Export != nil && res.Export.Direct); err != nil {
 		return state, fmt.Errorf("export %s checkpoint: %w", res.Name, err)
 	}
 	return saved, nil
 }
 
-func (s RunState) validate() error {
+// validate checks the job state machine. A direct export never captures an
+// upstream job identity, so its waiting and done phases carry no captures.
+func (s RunState) validate(direct bool) error {
 	if len(s.Parents) > maxExportParents || len(s.Selected) > maxExportParents {
 		return fmt.Errorf("too many export parents")
 	}
@@ -122,7 +124,7 @@ func (s RunState) validate() error {
 		default:
 			return fmt.Errorf("invalid job phase")
 		}
-		if (job.Phase == "waiting" || job.Phase == "done") && len(job.Captures) == 0 {
+		if (job.Phase == "waiting" || job.Phase == "done") && len(job.Captures) == 0 && !direct {
 			return fmt.Errorf("missing job captures")
 		}
 	}

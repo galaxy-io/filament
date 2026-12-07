@@ -248,9 +248,52 @@ func (c *Runtime) runScopedExport(ctx context.Context, res manifest.Resource, si
 		return err
 	}
 	scope := c.scopeFor(entry.Parent, tracker)
-	if job.Phase == "planned" {
-		job.Phase = "creating"
+	// A mature window with nothing left to read completes without a request:
+	// the start bound already sorts after the frozen end bound, so no event
+	// with server_upload_time at or before the end bound can be missing.
+	// The candidate stays at the committed seed, so the watermark does not move.
+	if tracker != nil && tracker.WindowEmpty() {
+		job.Phase = "done"
 		job.Deadline = time.Now().Add(time.Duration(res.Export.Wait.TimeoutSeconds) * time.Second)
+		job.Candidate = tracker.Current()
+		if err := group.update(key, job); err != nil {
+			return err
+		}
+		sink.Completed(0, 0)
+		return nil
+	}
+	// A frozen window wider than the API accepts fails before any request.
+	// The server would answer with an error that names neither the bounds
+	// nor the cap, and a checkpoint stuck behind a growing window must not
+	// keep silently re-requesting a range upstream rejects.
+	if tracker != nil && res.Incremental.MaxRangeSeconds > 0 {
+		span, err := tracker.WindowSpan()
+		if err != nil {
+			return fmt.Errorf("export %s: %w", res.Name, err)
+		}
+		if max := time.Duration(res.Incremental.MaxRangeSeconds) * time.Second; span > max {
+			return fmt.Errorf("export %s: window %s to %s spans %s, over max_range_seconds %d; let the end bound catch up or widen the cap",
+				res.Name, scope.State[res.Incremental.StartParam], scope.State[res.Incremental.EndParam],
+				span.Round(time.Hour), res.Incremental.MaxRangeSeconds)
+		}
+	}
+	if job.Phase == "planned" {
+		if res.Export.Direct {
+			// A direct artifact has no upstream job to create: the download
+			// request is both the start and the completion of the export.
+			// Publish the phase before any network work so a crash resumes at
+			// the same boundary with the same time budget.
+			job.Phase = "waiting"
+			job.Deadline = time.Now().Add(time.Duration(res.Export.Wait.TimeoutSeconds) * time.Second)
+			if err := group.update(key, job); err != nil {
+				return err
+			}
+		} else {
+			// The creating intent is published only after the start request
+			// renders, so a render failure never blocks a later resume.
+			job.Phase = "creating"
+			job.Deadline = time.Now().Add(time.Duration(res.Export.Wait.TimeoutSeconds) * time.Second)
+		}
 	}
 	// Renew an expired waiting budget only at a new execution boundary. A
 	// completed job converted to waiting for replay needs the same treatment.

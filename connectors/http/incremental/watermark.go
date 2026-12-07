@@ -332,6 +332,54 @@ func (t *Tracker) Scope() map[string]string {
 	return out
 }
 
+// WindowEmpty reports whether the fixed extraction window has no mature data
+// left to request: the effective start sorts after the frozen end bound. Both
+// bounds are RFC3339 instants here, so the comparison is independent of the
+// wire format. A tracker without an end bound, or one whose start cannot be
+// parsed, reports false so the request is still made and the server decides.
+func (t *Tracker) WindowEmpty() bool {
+	if t.end == "" {
+		return false
+	}
+	start := t.effective()
+	if start == "" {
+		return false
+	}
+	startAt, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return false
+	}
+	endAt, err := time.Parse(time.RFC3339, t.end)
+	if err != nil {
+		return false
+	}
+	return startAt.After(endAt)
+}
+
+// WindowSpan reports the distance from the effective start to the frozen end
+// bound, the window max_range_seconds caps. Both bounds are RFC3339 instants.
+// A tracker without an end bound, or without a start, has no span to check and
+// reports zero. A bound that cannot be parsed is an error rather than a zero
+// span: a configured cap must not pass silently over unknown bounds.
+func (t *Tracker) WindowSpan() (time.Duration, error) {
+	if t.end == "" {
+		return 0, nil
+	}
+	start := t.effective()
+	if start == "" {
+		return 0, nil
+	}
+	startAt, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return 0, fmt.Errorf("incremental: start bound %q is not a timestamp: %w", start, err)
+	}
+	endAt, err := time.Parse(time.RFC3339, t.end)
+	if err != nil {
+		return 0, fmt.Errorf("incremental: end bound %q is not a timestamp: %w", t.end, err)
+	}
+	return endAt.Sub(startAt), nil
+}
+
 // effective returns the extraction's fixed starting watermark minus overlap
 // for time/numeric comparators.
 func (t *Tracker) effective() string {
