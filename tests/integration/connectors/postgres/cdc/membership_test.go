@@ -5,6 +5,7 @@ package cdc_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -15,10 +16,10 @@ import (
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
 
-// A live stream admits a pending table by reading its baseline pinned at one
-// exported point, flooring that table's older changes, and reporting it as
-// activated. A removed table leaves the publication. A resynced table is read
-// in full again. Tables already streaming keep their bookmark throughout.
+// A live stream admits a pending table by reading its baseline from its own
+// anchor, dropping the changes that anchor sees, and reporting it as activated.
+// A removed table leaves the publication. A resynced table is read in full
+// again. Tables already streaming keep their bookmark throughout.
 func TestPostgresContinuousMembership(t *testing.T) {
 	pg := testcontainers.SharedPostgresCDC(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -49,6 +50,8 @@ func TestPostgresContinuousMembership(t *testing.T) {
 		CheckAuthority: func(context.Context) error { return nil },
 	}
 	var out *continuousCollector
+	// committed merges certified positions by domain, as the store does.
+	committed := filament.DomainPositions{}
 	open := func() filament.StreamSession {
 		t.Helper()
 		out = &continuousCollector{}
@@ -67,10 +70,26 @@ func TestPostgresContinuousMembership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(coverage.Positions) == 0 {
+			return coverage
+		}
 		if err := session.Acknowledge(ctx, coverage); err != nil {
 			t.Fatal(err)
 		}
+		maps.Copy(committed, coverage.Positions)
 		return coverage
+	}
+	// join reads until a table is activated. Reads before that may find WAL
+	// idle.
+	join := func(session filament.StreamSession) filament.Coverage {
+		t.Helper()
+		for range 5 {
+			if c := read(session); len(c.Activated) > 0 {
+				return c
+			}
+		}
+		t.Fatal("no table was activated")
+		return filament.Coverage{}
 	}
 	ops := map[filament.Operation]string{filament.OpInsert: "insert", filament.OpUpdate: "update", filament.OpDelete: "delete"}
 	rows := func(resource string) []string {
@@ -114,15 +133,18 @@ func TestPostgresContinuousMembership(t *testing.T) {
 	exec(`INSERT INTO member_a VALUES (2, 'a'); INSERT INTO member_b VALUES (2, 'b');`)
 	opts.Resources = []string{"member_a", "member_b"}
 	opts.Membership["member_b"] = filament.ReplicationStreamResourcePending
-	opts.CommittedPositions, opts.MembershipRevision = first.Positions, 2
+	opts.CommittedPositions, opts.MembershipRevision = maps.Clone(committed), 2
 	opts.Attempt.Token++
 	session = open()
-	joined := read(session)
+	// The stream's own changes are read first, up to where WAL stood at open,
+	// and then the joining table's baseline, which is one window.
+	streamed := read(session)
+	if got := rows("member_a"); !slices.Equal(got, []string{"insert:2:true"}) || len(streamed.Activated) != 0 {
+		t.Fatalf("streaming member kept its bookmark: %v activated=%v", got, streamed.Activated)
+	}
+	joined := join(session)
 	if !slices.Equal(joined.Activated, []string{"member_b"}) {
 		t.Fatalf("activated = %v, want member_b", joined.Activated)
-	}
-	if got := rows("member_a"); !slices.Equal(got, []string{"insert:2:true"}) {
-		t.Fatalf("streaming member kept its bookmark: %v", got)
 	}
 	if got := rows("member_b"); !slices.Equal(got, []string{"insert:1:false", "insert:2:false"}) {
 		t.Fatalf("joining member baseline = %v, want both rows from the snapshot only", got)
@@ -135,7 +157,7 @@ func TestPostgresContinuousMembership(t *testing.T) {
 		t.Fatalf("publication = %v", got)
 	}
 	exec(`INSERT INTO member_b VALUES (3, 'b');`)
-	streamed := read(session)
+	streamed = read(session)
 	if got := rows("member_b"); !slices.Equal(got, []string{"insert:1:false", "insert:2:false", "insert:3:true"}) || len(streamed.Activated) != 0 {
 		t.Fatalf("joined member must stream past its baseline: %v activated=%v", got, streamed.Activated)
 	}
@@ -147,10 +169,10 @@ func TestPostgresContinuousMembership(t *testing.T) {
 	// second reads it in full again while the slot keeps its position.
 	opts.Resources = []string{"member_b"}
 	opts.Membership = map[string]filament.ReplicationStreamResourceStatus{"member_b": filament.ReplicationStreamResourcePending}
-	opts.CommittedPositions, opts.MembershipRevision = streamed.Positions, 3
+	opts.CommittedPositions, opts.MembershipRevision = maps.Clone(committed), 3
 	opts.Attempt.Token++
 	session = open()
-	resynced := read(session)
+	resynced := join(session)
 	if got := published(); !slices.Equal(got, []string{"member_b"}) {
 		t.Fatalf("publication after removal = %v", got)
 	}

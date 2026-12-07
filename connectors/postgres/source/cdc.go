@@ -106,6 +106,15 @@ type pgCDCRun struct {
 	inTxn     bool
 	lastLSN   pglogrepl.LSN
 	floors    map[string]pglogrepl.LSN
+	// retains names the tables whose destination keeps its rows when a
+	// baseline starts over. Before such a table's anchor its deletes still
+	// apply, and nothing else does.
+	retains map[string]bool
+	// anchors are the snapshots continuous baselines start from. Below a
+	// table's floor, what its snapshot does not see still applies.
+	anchors map[string]pgSnapshot
+	// xid is the open transaction's id.
+	xid uint32
 	// commitLSN is the open transaction's commit record position, from its
 	// BEGIN. Floors compare it, not a row's own position.
 	commitLSN pglogrepl.LSN
@@ -167,7 +176,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	}
 	defer func() { _ = repl.Close(context.WithoutCancel(ctx)) }()
 
-	slot, err := s.ensureReplicationSlot(ctx, repl)
+	slot, err := s.ensureReplicationSlot(ctx, repl, "EXPORT_SNAPSHOT")
 	if err != nil {
 		return err
 	}
@@ -723,7 +732,9 @@ func (s *Source) replicationConn(ctx context.Context) (*pgconn.PgConn, error) {
 	return conn, nil
 }
 
-func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn) (replicationSlotState, error) {
+// ensureReplicationSlot returns the pipeline's slot, created if it is missing.
+// snapshot says what a new slot does with its snapshot.
+func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn, snapshot string) (replicationSlotState, error) {
 	var plugin, database string
 	var confirmed, restart *string
 	err := untilSlotReleased(ctx, func() error {
@@ -745,7 +756,7 @@ func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn)
 		return replicationSlotState{}, fmt.Errorf("postgres cdc: inspect slot %q: %w", s.slotName, err)
 	}
 	if err == pgx.ErrNoRows {
-		created, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput", pglogrepl.CreateReplicationSlotOptions{SnapshotAction: "EXPORT_SNAPSHOT"})
+		created, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput", pglogrepl.CreateReplicationSlotOptions{SnapshotAction: snapshot})
 		if err != nil {
 			return replicationSlotState{}, fmt.Errorf("postgres cdc: create slot %q: %w", s.slotName, err)
 		}
@@ -929,6 +940,7 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 	case *pglogrepl.BeginMessage:
 		r.inTxn = true
 		r.commitLSN = msg.FinalLSN
+		r.xid = msg.Xid
 	case *pglogrepl.CommitMessage:
 		r.inTxn = false
 		r.commitLSN = 0
@@ -979,7 +991,7 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 		}
 	case *pglogrepl.TruncateMessage:
 		for _, id := range msg.RelationIDs {
-			if rel, ok := r.relations[id]; ok && rel.tracked {
+			if rel, ok := r.relations[id]; ok && rel.tracked && r.pastFloor(rel.message.RelationName, r.floorPosition(0)) {
 				return 0, fmt.Errorf("postgres cdc: TRUNCATE of %s.%s cannot be represented as row deletes", rel.message.Namespace, rel.message.RelationName)
 			}
 		}
@@ -1026,7 +1038,7 @@ func (r *pgCDCRun) relation(id uint32) (*cdcRelation, bool) {
 // carries only its key columns, the rest null), stamped with its operation and
 // stream position.
 func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
-	if !r.pastFloor(rel.message.RelationName, r.floorPosition(lsn)) {
+	if !r.applies(rel.message.RelationName, op, lsn) {
 		return nil
 	}
 	w, err := r.writer(rel.message.RelationName)
@@ -1060,9 +1072,27 @@ func (r *pgCDCRun) floorPosition(lsn pglogrepl.LSN) pglogrepl.LSN {
 	return lsn
 }
 
+// unanchored reports a table whose baseline has yet to start, or start over.
+func (r *pgCDCRun) unanchored(resource string) bool { return r.floors[resource] == unanchoredFloor }
+
+// applies reports whether a row written at lsn belongs in the destination. The
+// baseline that follows an unanchored table's changes lands every row that
+// still exists, so all a destination that keeps its rows needs of them is the
+// deletes.
+func (r *pgCDCRun) applies(resource string, op rowmodel.Operation, lsn pglogrepl.LSN) bool {
+	if r.pastFloor(resource, r.floorPosition(lsn)) {
+		return true
+	}
+	return op == rowmodel.OpDelete && r.unanchored(resource) && r.retains[resource]
+}
+
 func (r *pgCDCRun) pastFloor(resource string, lsn pglogrepl.LSN) bool {
 	floor, ok := r.floors[resource]
-	return !ok || lsn >= floor
+	if !ok || lsn >= floor {
+		return true
+	}
+	anchor, ok := r.anchors[resource]
+	return ok && !anchor.sees(r.xid)
 }
 
 // pushStreamMarks drains every resource's writer at the cycle's final position,

@@ -27,7 +27,7 @@ read starts that table again.
 | `replication` | Connection | `standard` | `standard` for snapshot/incremental reads, `cdc` for logical replication. |
 | `schema` | Connection | `public` | Schema to read tables from. |
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
-| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks). `0` disables sharding. |
+| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks), and per window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
 | `max_conns` | Pipeline | pgx default | Maximum source connections. Set to at least the run's parallelism + 1. |
 | `scan_strategy` | Pipeline | `keyset` | One of `auto`, `keyset`, `bitmap`, `ctid`. See below. |
 | `encoding` | Pipeline | `native` | `native` (typed binary columns, JSON assembled client-side) or `jsonb` (server-side `to_jsonb`). |
@@ -192,11 +192,24 @@ provides that capability. Each selected table needs a primary key, and the
 source database needs logical replication enabled. No streaming-specific sink
 implementation is required.
 
-The default `snapshot_mode=initial` copies existing rows from a consistent
-snapshot, then streams changes retained from that snapshot's WAL position.
-The entire snapshot completes as one write boundary, even if it exceeds the
-configured boundary limits. A restart before its first checkpoint repeats the
-snapshot and catches up from retained WAL before certifying progress.
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it. Tables are read one at a time, in windows of `shard_pages` heap
+blocks. Each window is its own write boundary, between boundaries of streamed
+changes. The slot is acknowledged as windows land, so retained WAL and the
+vacuum horizon do not grow with the size of the copy.
+
+A restart resumes the copy at its last certified window. A table starts its
+copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
+example, or when the copy runs past about a billion transactions. The
+destination shows a table partly loaded until its last window lands. A table
+added to a running stream is read the same way and joins the stream once its
+copy completes.
+
+Rows that no transaction changed since the table's copy began land as plain
+inserts, without a merge, on sinks that support it. The rest of a window goes
+through the sink's merge in the next boundary. Creating the pipeline's slot
+waits for transactions already open on the source to finish. Copying a table
+does not.
 
 Set `snapshot_mode=none` to start with changes only. After a checkpoint is
 certified, restarts resume from that position without repeating the snapshot.
