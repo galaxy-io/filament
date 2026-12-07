@@ -1,0 +1,56 @@
+resources:
+  - name: pixels
+    path: /pixel/list/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, pixel_id]
+    capture:
+      pixel_id: pixel_id
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      pixel_id: string
+      pixel_code: string?
+      pixel_name: string?
+      pixel_category: string?
+      pixel_setup_mode: string?
+      partner_name: string?
+      create_time: timestamp?
+      events: json?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      records: $.data.pixels
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 20
+          total_pages: data.page_info.total_page
+  - name: pixel_event_statistics_window
+    path: /pixel/event/stats/
+    for_each: pixels
+    required_config:
+      - start_date
+      - end_date
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      pixel_ids: '["{{ parent.pixel_id }}"]'
+      date_range: '{"start_date":"{{ config.start_date }}","end_date":"{{ config.end_date }}"}'
+    primary_key: [advertiser_id, pixel_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      pixel_id: string
+      statistics: json?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination: none
