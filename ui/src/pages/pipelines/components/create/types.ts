@@ -6,7 +6,7 @@ import type {
 } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 import type { Resource, ResourceColumn, ResourceColumns } from "@/gen/ingestion/v1/connectors_pb";
-import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
+import type { Pipeline, ResourceCursorConfig } from "@/gen/ingestion/v1/pipelines_pb";
 
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
 import type { PipelineNotifier } from "@/pages/pipelines/components/notifier/types";
@@ -35,6 +35,10 @@ export interface CreatePipelineModalState {
   resourceSelection: Record<Connection["id"], Record<Resource["name"], boolean>>;
   resourceReadModes: Record<Connection["id"], Record<Resource["name"], ReadMode>>;
   resourceCursors: Record<Connection["id"], Record<Resource["name"], ResourceColumn["name"]>>;
+  resourceCursorStarts: Record<
+    Connection["id"],
+    Record<Resource["name"], ResourceCursorConfig["start"]>
+  >;
   resourceColumns: Record<Connection["id"], Record<Resource["name"], ResourceColumn["name"][]>>;
   resourcePartitions: Record<
     Connection["id"],
@@ -75,11 +79,14 @@ export interface CreatePipelineModalResourceRow {
   writeModeOptions: WriteMode[];
   cursorField: ResourceColumn["name"];
   cursorOptions: ResourceColumn[];
+  cursorStart: ResourceCursorConfig["start"];
+  hasCursorStart: boolean;
   managedIncremental: boolean;
   columns: ResourceColumn[];
   selectedColumns: ResourceColumn["name"][];
   lockedColumns: ResourceColumn["name"][];
   isColumnSelectable: boolean;
+  hasDetails: boolean;
   partitions: ResourceColumns["partitions"];
   selectedPartitions: ResourceColumns["partitions"];
   sinkConfig: PipelineResourceSinkConfig;

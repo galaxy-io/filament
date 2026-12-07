@@ -37,6 +37,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	}
 	st := s.active
 	cat := s.cat
+	groupBytes := s.fileGroupBytes
 	s.mu.Unlock()
 
 	if err := policy.ValidateBatch(b.Resource, b); err != nil {
@@ -47,7 +48,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	st.mu.Lock()
 	rb := st.buf[b.Resource]
 	if rb == nil {
-		rb = newRecordBuf(s.stageBufLimitBytes)
+		rb = newRecordBuf(st.budget)
 		st.buf[b.Resource] = rb
 	}
 	st.mu.Unlock()
@@ -61,7 +62,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	if mode := policy.Capability.Mode; mode == filament.WriteAppend || mode == filament.WriteReplace {
 		// Append and replace write data files now; Commit only attaches them.
 		ident := it.tbl.Identifier()
-		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident) })
+		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) })
 	} else {
 		err = rb.append(b, nbytes)
 	}
@@ -135,25 +136,21 @@ func (s *Sink) writeMutationBuffer(ctx context.Context, it *iceTable, rb *record
 	} else if has {
 		return fmt.Errorf("%s: table has delete files that a copy-on-write rewrite would drop; compact them or set the table back to merge-on-read", mode)
 	}
-	m, err := foldMutations(ctx, it, rb, rb.policy.Keys, arrowSchema, deleteSchema)
+	m, err := foldMutations(it, rb, rb.policy.Keys, deleteSchema != nil)
 	if err != nil {
 		return err
 	}
-	defer m.release()
 	if m.touched == 0 {
 		return nil
 	}
 	if deleteSchema != nil {
-		return commitRowDelta(ctx, it, m, deleteIDs, arrowSchema)
+		return commitRowDelta(ctx, it, m, deleteIDs, deleteSchema, arrowSchema)
 	}
 
 	// Overwrite always rewrites files, where Delete follows write.delete.mode and
 	// could leave position deletes a later rewrite would drop.
 	txn := it.tbl.NewTransaction()
-	rdr, err := array.NewRecordReader(arrowSchema, m.live)
-	if err != nil {
-		return fmt.Errorf("mutation reader: %w", err)
-	}
+	rdr := array.ReaderFromIter(arrowSchema, owned(m.live(ctx, arrowSchema)))
 	defer rdr.Release()
 	if err := txn.Overwrite(ctx, rdr, nil, table.WithOverwriteFilter(m.filter)); err != nil {
 		return fmt.Errorf("%s: %w", mode, err)
@@ -242,29 +239,36 @@ func equalityDeleteSchema(it *iceTable, keys []string) ([]int, *arrow.Schema, er
 	return ids, sc, nil
 }
 
-// commitRowDelta writes the surviving rows as data files and the remaining
-// touched keys as equality deletes, committed as one snapshot. The deletes only
+// commitRowDelta writes every touched key as an equality delete and the
+// surviving rows as data files, committed as one snapshot. The deletes only
 // shadow rows from earlier snapshots, so the rows added beside them survive.
-func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []int, arrowSchema *arrow.Schema) error {
-	if len(m.live) == 0 && len(m.deletes) == 0 {
-		return nil
-	}
+// The deletes come from the buffer's in-memory key columns and the rows stream
+// from the buffer as the writer consumes them, so memory follows the writers'
+// open files rather than the epoch's size.
+func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []int, deleteSchema, arrowSchema *arrow.Schema) error {
 	txn := it.tbl.NewTransaction()
 	rd := txn.NewRowDelta(nil)
-	if len(m.deletes) > 0 {
-		deletes, err := txn.WriteEqualityDeletes(ctx, deleteIDs, borrowed(m.deletes))
+	// WriteEqualityDeletes retains what it keeps and releases nothing it is
+	// handed, so it takes the batches borrowed. Each group of keys is written
+	// before the next is read, so the deletes hold one row group's worth.
+	err := m.deleteGroups(ctx, deleteSchema, rowGroupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		deletes, err := txn.WriteEqualityDeletes(ctx, deleteIDs, keys)
 		if err != nil {
-			return fmt.Errorf("write equality deletes: %w", err)
+			return err
 		}
 		rd.AddDeletes(deletes...)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("write equality deletes: %w", err)
 	}
-	if len(m.live) > 0 {
-		for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, retained(m.live)) {
-			if err != nil {
-				return fmt.Errorf("write data files: %w", err)
-			}
-			rd.AddRows(df)
+	// WriteRecords releases every batch it is handed, including the one it
+	// stops on.
+	for df, err := range table.WriteRecords(ctx, it.tbl, arrowSchema, owned(m.live(ctx, arrowSchema)), writeOptions(it.tbl, m.rb.rowBytes, rowGroupBytes)...) {
+		if err != nil {
+			return fmt.Errorf("write data files: %w", err)
 		}
+		rd.AddRows(df)
 	}
 	if err := rd.Commit(ctx); err != nil {
 		return fmt.Errorf("row delta: %w", err)
@@ -276,30 +280,4 @@ func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []
 	it.tbl = updated
 	it.schema = updated.Schema()
 	return nil
-}
-
-// retained yields each batch with an extra reference for WriteRecords, which
-// releases every batch it is handed, including the one it stops on. The
-// mutation still releases its own.
-func retained(batches []arrow.RecordBatch) iter.Seq2[arrow.RecordBatch, error] {
-	return func(yield func(arrow.RecordBatch, error) bool) {
-		for _, b := range batches {
-			b.Retain()
-			if !yield(b, nil) {
-				return
-			}
-		}
-	}
-}
-
-// borrowed yields batches without a reference for WriteEqualityDeletes, whose
-// writers retain what they keep and release nothing they are handed.
-func borrowed(batches []arrow.RecordBatch) iter.Seq2[arrow.RecordBatch, error] {
-	return func(yield func(arrow.RecordBatch, error) bool) {
-		for _, b := range batches {
-			if !yield(b, nil) {
-				return
-			}
-		}
-	}
 }

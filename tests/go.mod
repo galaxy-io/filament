@@ -287,4 +287,4 @@ replace github.com/galaxy-io/filament/connectors/object => ../connectors/object
 
 replace github.com/galaxy-io/filament/connectors/sqlserver => ../connectors/sqlserver
 
-replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.1.0
+replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.2.0

@@ -82,6 +82,9 @@ message ResourceCursorConfig {
   string resource = 1;
   string field = 2;
   int64 lookback_seconds = 3;
+  // start is a cursor value in the source's text form. When set, the first run
+  // reads only rows whose cursor is greater than it instead of backfilling.
+  string start = 4;
 }
 
 message PipelineGraph {

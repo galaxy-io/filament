@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
@@ -200,7 +201,10 @@ func (g *routeGroup) routeWriteMode() (filament.WriteMode, error) {
 // edges may not give one resource different settings.
 func mergeSettings(group *routeGroup, edge *ingestionv1.PipelineEdge) error {
 	for _, cursor := range edge.GetCursors() {
-		config := filament.ResourceCursorConfig{Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds()}
+		config := filament.ResourceCursorConfig{
+			Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds(),
+			Start: strings.TrimSpace(cursor.GetStart()),
+		}
 		table := group.table(cursor.GetResource())
 		if table.cursor.set && table.cursor.value != config {
 			return fmt.Errorf("%w: conflicting cursor configuration for resource %q", ErrInvalid, cursor.GetResource())
