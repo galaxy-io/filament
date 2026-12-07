@@ -26,7 +26,8 @@ import (
 //   - Acknowledge confirms a certified position to the log after checking
 //     live authority and that the position never regresses.
 //   - An optional turn takes reads for other work, such as baseline windows,
-//     between log reads.
+//     between log reads. While it has more, a log read between two turns ends
+//     once the log is drained instead of waiting out the boundary.
 
 // LogTransport is a source's connection to its change log. Only the session's
 // pump calls it.
@@ -89,7 +90,8 @@ type LogSessionOptions[E any] struct {
 	Transport        LogTransport[E]
 	Decoder          LogDecoder[E]
 	// Turn is optional. A turn with a Pending method holds a draining run
-	// open while it reports work left.
+	// open while it reports work left, and shortens the log reads between its
+	// turns.
 	Turn LogTurn
 	// Head is optional: where the log stood when the session opened. A
 	// draining run is caught up once the session reports it or reads the log
@@ -128,10 +130,19 @@ type LogSession[E any] struct {
 	// Read uses the last.
 	received, quiet atomic.Int64
 	consumed        int64
+	// hushed wakes a read when the transport has no event to give.
+	hushed chan struct{}
 	// idle records that the last log read found nothing to report in a quiet
 	// log, and headed that a log read reached Head.
 	idle, headed bool
+	// turned is when the first turn since the last log read began, zero when
+	// none did.
+	turned time.Time
 }
+
+// minLogShare is the least time a log that stays busy is read for between
+// turns.
+const minLogShare = time.Second
 
 type logAck struct {
 	ctx     context.Context
@@ -162,6 +173,7 @@ func NewLogSession[E any](ctx context.Context, opts LogSessionOptions[E]) (*LogS
 	s := &LogSession[E]{
 		opts: opts, lifecycle: opts.Lifecycle, position: opts.Start, activated: opts.Activated, confirmed: opts.Confirmed,
 		cancel: cancel, events: make(chan E, 64), acks: make(chan logAck), done: make(chan struct{}),
+		hushed: make(chan struct{}, 1),
 	}
 	s.quiet.Store(-1)
 	if err := s.reach(opts.Start); err != nil {
@@ -181,10 +193,12 @@ func (s *LogSession[E]) Position() filament.Position { return s.position }
 // CaughtUp reports that the last log read was idle or the log reached Head,
 // and the turn has nothing pending.
 func (s *LogSession[E]) CaughtUp() bool {
-	if p, ok := s.opts.Turn.(interface{ Pending() bool }); ok && p.Pending() {
-		return false
-	}
-	return s.logCaughtUp()
+	return !s.turnPending() && s.logCaughtUp()
+}
+
+func (s *LogSession[E]) turnPending() bool {
+	p, ok := s.opts.Turn.(interface{ Pending() bool })
+	return ok && p.Pending()
 }
 
 // logCaughtUp reports that the last log read was idle or the log reached Head.
@@ -232,22 +246,46 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 			s.lifecycle.Fail(result)
 		}
 	}()
+	began := time.Now()
 	c, handled, err := s.turn(ctx, out)
 	if err != nil {
 		return coverage, err
 	}
 	if handled {
+		if s.turned.IsZero() {
+			s.turned = began
+		}
 		// The log may have moved while the turn read, so neither the last read
 		// nor the last quiet receive says anything about it now.
 		s.idle = false
 		s.quiet.Store(-1)
 		return s.report(ctx, out, c)
 	}
-	end, err := s.readLog(ctx, out, b)
+	b, yields := s.share(b)
+	end, err := s.readLog(ctx, out, b, yields)
 	if err != nil {
 		return coverage, err
 	}
+	// A read that yields stops at the first quiet moment, which is too short to
+	// tell an idle log from a source that has not answered yet.
+	s.idle = !yields && end.Codec == "" && s.drained()
 	return s.cut(ctx, out, end)
+}
+
+// share bounds a log read that follows a turn while more turns wait. Such a
+// read yields once the log is drained. A log that stays busy gets as long as
+// the turns before it took, their commits included, within the boundary.
+func (s *LogSession[E]) share(b filament.Boundary) (filament.Boundary, bool) {
+	turned := s.turned
+	s.turned = time.Time{}
+	if turned.IsZero() || !s.turnPending() {
+		return b, false
+	}
+	share := max(time.Since(turned), minLogShare)
+	if b.MaxAge == 0 || share < b.MaxAge {
+		b.MaxAge = share
+	}
+	return b, true
 }
 
 // turn offers the read to the session's turn, if it has one.
@@ -261,18 +299,20 @@ func (s *LogSession[E]) turn(ctx context.Context, out filament.StreamRecordSink)
 // readLog decodes events until the boundary asks for a cut between source
 // transactions. It returns the last completed position, or none when no
 // transaction completed.
-func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSink, b filament.Boundary) (filament.Position, error) {
+func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSink, b filament.Boundary, yields bool) (filament.Position, error) {
 	var end filament.Position
 	tracker, err := NewBoundaryTracker(b)
 	if err != nil {
 		return end, err
 	}
 	defer tracker.Close()
-	for s.opts.Decoder.InTransaction() || !tracker.Requested() {
+	ended := func() bool { return tracker.Requested() || (yields && s.drained()) }
+	for s.opts.Decoder.InTransaction() || !ended() {
 		select {
 		case <-ctx.Done():
 			return end, ctx.Err()
 		case <-tracker.Wake():
+		case <-s.hushed:
 		case <-s.done:
 			return end, s.pumpFailure()
 		case event := <-s.events:
@@ -302,7 +342,6 @@ func (s *LogSession[E]) decode(ctx context.Context, out filament.StreamRecordSin
 // except that a fresh stream reports where it starts.
 func (s *LogSession[E]) cut(ctx context.Context, out filament.StreamRecordSink, end filament.Position) (filament.Coverage, error) {
 	empty := end.Codec == ""
-	s.idle = empty && s.drained()
 	if empty && !s.opts.Fresh {
 		return filament.Coverage{}, nil
 	}
@@ -429,12 +468,21 @@ func (s *LogSession[E]) receive(ctx context.Context, tick <-chan time.Time) erro
 		}
 		if !ok {
 			s.quiet.Store(s.received.Load())
+			s.hush()
 			continue
 		}
 		s.received.Add(1)
 		if err := s.deliver(ctx, tick, event); err != nil {
 			return err
 		}
+	}
+}
+
+// hush wakes a waiting read. A wake it has not taken yet serves for this one.
+func (s *LogSession[E]) hush() {
+	select {
+	case s.hushed <- struct{}{}:
+	default:
 	}
 }
 
