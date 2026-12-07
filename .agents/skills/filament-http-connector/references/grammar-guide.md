@@ -401,6 +401,7 @@ pagination:
     page_size: 1000
     start: 0                              # optional first page, default 1
     session: { response: session_id, request: body.session_id }  # optional token carried to later pages
+  last_record: { field: id, request: query.before, page_size: 1000 }  # page_size must match the requested limit
 pagination: none
 ```
 
@@ -420,7 +421,10 @@ page request, for APIs whose later pages must repeat a token from the first.
 The first page sends none, and a page that continues the walk without one
 fails. By default, both stop on a short page. Offset and page pagination
 can instead use `more: info.more_records` when the endpoint documents that signal.
-Page pagination also supports `total_pages`.
+Page pagination also supports `total_pages`. Last-record pagination is for
+root-array endpoints with no next-page token: it takes the cursor from a field
+of the last record on each page and stops on a short page, so `page_size` must
+match the limit the manifest requests.
 A configured `more` path takes precedence; missing or false stops the walk.
 Do not copy a has-more path from another endpoint that happens to look similar.
 
