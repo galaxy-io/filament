@@ -172,6 +172,11 @@ type StreamOpenOpts struct {
 	Membership         map[string]ReplicationStreamResourceStatus
 	MembershipRevision int64
 	Attempt            AttemptRef
+	// Retains names the resources whose destination merges changes and keeps
+	// the rows it holds when a baseline starts over, because its sink ignores
+	// Truncate. A new baseline cannot show which of those rows the source
+	// deleted, so the session must deliver the deletes that precede it.
+	Retains map[string]bool
 }
 
 // StreamSession owns its connection and protocol liveness under backpressure.
@@ -184,6 +189,15 @@ type StreamSession interface {
 	Read(context.Context, StreamRecordSink, Boundary) (Coverage, error)
 	Acknowledge(context.Context, Coverage) error
 	Close(context.Context) error
+}
+
+// StreamMembershipObserver is an optional StreamSession capability for
+// sessions that activate members one baseline at a time. Certifying an
+// activation moves the stream's membership revision. The runner reports the
+// reloaded revision before the session's next Read, so later MemberActivated
+// controls carry it. It is serialized with Read and Acknowledge.
+type StreamMembershipObserver interface {
+	MembershipChanged(revision int64)
 }
 
 // StreamRecordSink extends row writing with owner-ordered source boundary controls.
