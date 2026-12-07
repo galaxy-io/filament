@@ -95,6 +95,21 @@ type recordBuf struct {
 	// landing, when set, names the baseline rows files holds. Their keys are
 	// not in the table, so a merge buffer commits them as an append.
 	landing string
+
+	// truncate empties the table at commit, before the buffer's rows land.
+	truncate bool
+}
+
+// buffer returns resource's buffer, creating it on first use.
+func (st *stage) buffer(resource string) *recordBuf {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if rb := st.buf[resource]; rb != nil {
+		return rb
+	}
+	rb := newRecordBuf(st.budget)
+	st.buf[resource] = rb
+	return rb
 }
 
 func newRecordBuf(budget *stageBudget) *recordBuf {
@@ -143,8 +158,13 @@ func (rb *recordBuf) writeMode(fallback writeMode) writeMode {
 }
 
 // commitMode is how the buffer commits when mode is the session's fallback.
+// A truncated table takes rows that need no folding as a replace, which empties
+// it in the same snapshot.
 func (rb *recordBuf) commitMode(mode writeMode) writeMode {
-	if rb.landing != "" {
+	switch {
+	case rb.truncate && len(rb.ops) == 0:
+		return writeModeReplace
+	case rb.landing != "":
 		return writeModeAppend
 	}
 	return rb.writeMode(mode)

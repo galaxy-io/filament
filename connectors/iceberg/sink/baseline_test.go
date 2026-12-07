@@ -86,6 +86,8 @@ func (s *baselineSession) apply(start, count int, landing string, ops ...rowmode
 	}
 }
 
+func truncateEvents(ctx context.Context, s *Sink) error { return s.Truncate(ctx, "events") }
+
 // addedDeletes reports whether the table's latest commit added delete files.
 func addedDeletes(t *testing.T, env *testEnv) bool {
 	t.Helper()
@@ -139,6 +141,9 @@ func TestBaselineRejectsMixedEpochs(t *testing.T) {
 	for name, steps := range map[string]func(*baselineSession) []baselineStep{
 		"merge rows after baseline rows": func(s *baselineSession) []baselineStep {
 			return []baselineStep{s.apply(0, 5, "w0"), s.apply(10, 5, "")}
+		},
+		"truncate after rows": func(s *baselineSession) []baselineStep {
+			return []baselineStep{s.apply(0, 5, ""), truncateEvents}
 		},
 		"two landings": func(s *baselineSession) []baselineStep {
 			return []baselineStep{s.apply(0, 5, "w0"), s.apply(10, 5, "w1")}
@@ -269,4 +274,69 @@ func TestBaselineLandingOnFormatV3(t *testing.T) {
 		s.mustEpoch(s.apply(0, 100, "w0"))
 	}
 	assertIDs(t, env, idRange(0, 100))
+}
+
+// A baseline's first window replaces what the table held, whether its rows are
+// known to be new or still need folding.
+func TestBaselineTruncateReplacesTable(t *testing.T) {
+	for _, mode := range updateModes {
+		for name, landing := range map[string]string{"marked": "w0", "unmarked": ""} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				env := newTestEnv(t)
+				env.updateMode(mode)
+				mustRun(t, env, filament.IngestionCDCMerge, 0, 10)
+				s := openBaselineSession(t, env)
+				s.mustEpoch(s.apply(3, 2, "", rowmodel.OpUpdate, rowmodel.OpDelete)) // leaves delete files
+
+				// The batches repeat keys 24 and 25 when they need folding.
+				second := s.apply(25, 5, landing)
+				if landing == "" {
+					second = s.apply(23, 7, landing)
+				}
+				s.mustEpoch(truncateEvents, s.apply(3, 2, landing), s.apply(20, 5, landing), second)
+				want := append(idRange(3, 5), idRange(20, 30)...)
+				assertIDs(t, env, want)
+				s.mustEpoch(s.apply(20, 1, "", rowmodel.OpDelete))
+				assertIDs(t, env, append(idRange(3, 5), idRange(21, 30)...))
+			})
+		}
+	}
+}
+
+func TestBaselineTruncateWithoutRowsEmptiesTable(t *testing.T) {
+	env := newTestEnv(t)
+	mustRun(t, env, filament.IngestionCDCMerge, 0, 10)
+	s := openBaselineSession(t, env)
+	s.mustEpoch(truncateEvents)
+	assertIDs(t, env, nil)
+}
+
+// A truncating epoch read again replaces the table again. It is never skipped
+// as landed, so whatever it finds there goes.
+func TestBaselineTruncateIsNeverSkipped(t *testing.T) {
+	env := newTestEnv(t)
+	first := openBaselineSession(t, env)
+	first.mustEpoch(truncateEvents, first.apply(0, 10, "w0"))
+	first.mustEpoch(first.apply(50, 5, ""))
+	replay := openBaselineSession(t, env)
+	replay.mustEpoch(truncateEvents, replay.apply(0, 10, "w0"))
+	assertIDs(t, env, idRange(0, 10))
+}
+
+// A truncate that loses a race fails and keeps the other writer's rows.
+func TestBaselineTruncateConflictsWithConcurrentAppend(t *testing.T) {
+	for name, landing := range map[string]string{"marked": "w0", "unmarked": ""} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			mustRun(t, env, filament.IngestionCDCMerge, 0, 10)
+			s := openBaselineSession(t, env)
+			s.sink.cat = &racingCatalog{Catalog: conflictCatalog{s.sink.cat}, race: func() {
+				mustRun(t, env, filament.IngestionFullAppend, 10, 20)
+			}}
+			if err := s.epoch(truncateEvents, s.apply(100, 5, landing)); err == nil {
+				t.Fatal("truncate committed over a concurrent append")
+			}
+			assertIDs(t, env, idRange(0, 20))
+		})
+	}
 }

@@ -54,10 +54,11 @@ type ApplyOptions struct {
 // reads in windows across several epochs. Its first window empties the
 // destination with Truncate, and later windows mark rows whose keys the
 // destination cannot hold, which ApplyOptions.KnownNewKeys reports. A source
-// keeps a resource's other rows out of an epoch that truncates or marks it,
-// so a sink may land such an epoch as an append or a replace. A sink that
-// appends marked rows must skip a Landing it already committed, or a replay
-// would land them twice.
+// keeps a resource's other rows out of an epoch that marks it, so a sink may
+// land the marked rows as an append, or as a replace after a truncate. Rows
+// that follow a truncate unmarked may repeat a key, so a sink still folds
+// them. A sink that appends marked rows must skip a Landing it already
+// committed, or a replay would land them twice.
 type BaselineSink interface {
 	Sink
 	// Truncate empties resource's destination in the current epoch. The

@@ -45,14 +45,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	}
 	nbytes := arrowbatch.Bytes(b.Rows())
 
-	st.mu.Lock()
-	rb := st.buf[b.Resource]
-	if rb == nil {
-		rb = newRecordBuf(st.budget)
-		st.buf[b.Resource] = rb
-	}
-	st.mu.Unlock()
-
+	rb := st.buffer(b.Resource)
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 	if err := rb.setPolicy(policy); err != nil {
@@ -98,6 +91,9 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 		if err != nil {
 			return fmt.Errorf("build arrow schema: %w", err)
 		}
+		if err := rb.emptyFirst(ctx, it); err != nil {
+			return err
+		}
 		return s.writeMutationBuffer(ctx, it, rb, mode, arrowSchema)
 	case writeModeReplace:
 		// A replace that received no rows has no files and empties the table.
@@ -116,6 +112,22 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 	}
 	it.tbl = updated
 	it.schema = updated.Schema()
+	return nil
+}
+
+// emptyFirst empties the table of a truncated buffer whose rows still need
+// folding by key, in a snapshot of its own. If the rows then fail to land, the
+// epoch is read again and truncates again.
+func (rb *recordBuf) emptyFirst(ctx context.Context, it *iceTable) error {
+	if !rb.truncate {
+		return nil
+	}
+	var none *streamedFiles
+	emptied, err := none.commitReplace(ctx, it.tbl)
+	if err != nil {
+		return fmt.Errorf("truncate: %w", err)
+	}
+	it.tbl = emptied
 	return nil
 }
 

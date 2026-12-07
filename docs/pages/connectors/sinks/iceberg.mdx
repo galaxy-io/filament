@@ -147,6 +147,12 @@ records its window in the snapshot summary as `filament.baseline.landing`, so a
 window read again after a restart is not appended twice. Expiring those
 snapshots while a baseline runs removes that guard.
 
+The first window of a merge table's baseline empties the table. Rows marked as
+new keys replace its contents in one snapshot. Other rows, such as those of
+MySQL, SQL Server and transformed tables, merge after a snapshot that empties
+it, so a reader can briefly find the table empty. Append tables are never
+emptied.
+
 `EnsureSchema` is outside the stage. It may create the namespace or table, or
 commit add-only schema evolution, before extraction begins. Those catalog
 changes can therefore be visible even if the later run fails.
