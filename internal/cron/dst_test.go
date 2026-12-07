@@ -7,6 +7,7 @@ import (
 
 // 2026 changes: New York skips 02:00-02:59 on Mar 8 and repeats 01:00-01:59 on
 // Nov 1. London skips 01:00-01:59 on Mar 29 and repeats 01:00-01:59 on Oct 25.
+// Nuuk skips 23:00-23:59 on Saturday Mar 28, so the gap ends at 00:00 Sunday.
 func TestNextDaylightSaving(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -30,6 +31,9 @@ func TestNextDaylightSaving(t *testing.T) {
 		{"new york full hour range skips repeated 01:30", "America/New_York", "30 0-23 * * *", "2026-11-01T05:30:05Z", "2026-11-01T07:30:00Z"},
 		{"london hour list fires at end of gap", "Europe/London", "0 1,2 * * *", "2026-03-29T00:00:05Z", "2026-03-29T01:00:00Z"},
 		{"london hour list fires once on gap day", "Europe/London", "0 1,2 * * *", "2026-03-29T01:00:00Z", "2026-03-30T00:00:00Z"},
+		{"nuuk gap before midnight matches skipped day of month", "America/Nuuk", "30 23 28 * *", "2026-03-28T00:00:00Z", "2026-03-29T01:00:00Z"},
+		{"nuuk gap before midnight matches skipped day of week", "America/Nuuk", "30 23 * * 6", "2026-03-28T00:00:00Z", "2026-03-29T01:00:00Z"},
+		{"nuuk gap before midnight ignores fire day of week", "America/Nuuk", "30 23 * * 0", "2026-03-28T00:00:00Z", "2026-03-30T00:30:00Z"},
 
 		// Minute or hour starts with '*': follows real time.
 		{"new york step minute fires in repeated hour", "America/New_York", "*/15 1 * * *", "2026-11-01T05:45:05Z", "2026-11-01T06:00:00Z"},
