@@ -36,6 +36,34 @@ type Sink interface {
 // ApplyOptions carries the per-resource write policy governing one Apply.
 type ApplyOptions struct {
 	Policy WritePolicy
+	// KnownNewKeys reports that no row in the batch has a key the destination
+	// holds or that this epoch wrote before it. A sink whose merge is costly
+	// can then land the rows as plain inserts, skipping key lookups, deletes
+	// and file rewrites, which is what lets a large baseline fit a worker. It
+	// is set only for a BaselineSink, and only for insert rows a source marked
+	// with a KnownNewKeys control. A sink that merges them anyway is still
+	// correct, only slower.
+	KnownNewKeys bool
+	// Landing names the rows KnownNewKeys marks. A replay of an epoch whose
+	// commit landed but was never certified carries the same name, and its
+	// rows are among those already landed.
+	Landing string
+}
+
+// BaselineSink is the optional sink contract for baselines that a source
+// reads in windows across several epochs. Its first window empties the
+// destination with Truncate, and later windows mark rows whose keys the
+// destination cannot hold, which ApplyOptions.KnownNewKeys reports. A source
+// keeps a resource's other rows out of an epoch that truncates or marks it,
+// so a sink may land such an epoch as an append or a replace. A sink that
+// appends marked rows must skip a Landing it already committed, or a replay
+// would land them twice.
+type BaselineSink interface {
+	Sink
+	// Truncate empties resource's destination in the current epoch. The
+	// pipeline calls it in order with Apply, before any of the resource's
+	// rows in the epoch.
+	Truncate(ctx context.Context, resource string) error
 }
 
 // Schematized is the optional sink contract for typed DDL: materialize a

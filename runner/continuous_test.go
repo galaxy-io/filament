@@ -909,3 +909,34 @@ func TestContinuousBoundaryAmortizesFreshSessions(t *testing.T) {
 		t.Fatal("expected configured boundary error")
 	}
 }
+
+type truncatingSink struct {
+	continuousTestSink
+	truncated []string
+}
+
+func (s *truncatingSink) Truncate(_ context.Context, resource string) error {
+	s.truncated = append(s.truncated, resource)
+	return nil
+}
+
+// The runner's boundary wrapper must keep a sink's baseline contract visible
+// to the pipeline, and pass truncates through.
+func TestBoundarySinkForwardsBaselineTruncate(t *testing.T) {
+	inner := &truncatingSink{}
+	wrapped, ok := newBoundarySink(inner, nil).(filament.BaselineSink)
+	if !ok {
+		t.Fatal("boundary sink hides the baseline contract")
+	}
+	if err := wrapped.Truncate(context.Background(), "events"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(inner.truncated, []string{"events"}) {
+		t.Fatalf("truncated = %v", inner.truncated)
+	}
+	// A sink without the contract keeps its rows.
+	plain := newBoundarySink(&continuousTestSink{}, nil).(filament.BaselineSink)
+	if err := plain.Truncate(context.Background(), "events"); err != nil {
+		t.Fatal(err)
+	}
+}

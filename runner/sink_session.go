@@ -124,6 +124,17 @@ func (s *boundarySink) Commit(ctx context.Context) error {
 	return nil
 }
 
+// Truncate passes a baseline's truncate to the current sink. A sink without
+// the contract keeps what it holds, as the pipeline does for an unwrapped one,
+// and merges the KnownNewKeys rows that Apply passes it.
+func (s *boundarySink) Truncate(ctx context.Context, resource string) error {
+	sink, ok := s.current.(filament.BaselineSink)
+	if !ok {
+		return nil
+	}
+	return sink.Truncate(ctx, resource)
+}
+
 // CommitBytes reports what the last committed boundary's sink wrote outside
 // its receipts.
 func (s *boundarySink) CommitBytes() map[string]int64 { return s.commitBytes }
@@ -145,6 +156,8 @@ func (s *boundarySink) Close(ctx context.Context) error {
 	}
 	return s.closeErr
 }
+
+var _ filament.BaselineSink = (*boundarySink)(nil)
 
 type boundarySchemaSink struct{ *boundarySink }
 

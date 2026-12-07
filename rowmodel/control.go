@@ -15,7 +15,8 @@ const (
 	// KnownNewKeys marks the rest of the open transaction's rows for Resource
 	// as keys the destination does not hold and the transaction has not
 	// written before. A sink may land them as plain inserts. Landing names
-	// them, and a replay of the same rows carries the same name.
+	// them, and a replay of the same rows carries the same name. The
+	// transaction must be the stream's only open one, here and for Truncate.
 	KnownNewKeys
 	// Truncate empties Resource's destination within the open transaction,
 	// before any of its rows that follow.

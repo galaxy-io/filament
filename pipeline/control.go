@@ -30,11 +30,15 @@ func NewStream(cfg Config, ordering filament.Ordering) (*Pipeline, error) {
 }
 
 type streamInlet struct {
-	p                     *Pipeline
-	strict                bool
-	writers               []*streamWriter
-	active                *streamWriter
-	transactions          map[rowmodel.DomainKey]string
+	p            *Pipeline
+	strict       bool
+	writers      []*streamWriter
+	active       *streamWriter
+	transactions map[rowmodel.DomainKey]string
+	// baseline says the open transaction carries baseline controls. Rows name
+	// no domain, so no other transaction may be open beside it: its controls
+	// would cover that one's rows too.
+	baseline              bool
 	sequence              uint64
 	closed                bool
 	epoch                 *filament.EpochRef
@@ -115,6 +119,9 @@ func (in *streamInlet) validateControl(c rowmodel.Control) error {
 		if txn != "" {
 			return errors.New("pipeline: transaction already open")
 		}
+		if in.baseline {
+			return errors.New("pipeline: transaction opened beside a baseline")
+		}
 	case rowmodel.TxnEnd:
 		if txn != c.TxnID {
 			return errors.New("pipeline: transaction end does not match begin")
@@ -127,6 +134,9 @@ func (in *streamInlet) validateControl(c rowmodel.Control) error {
 		if txn == "" {
 			return errors.New("pipeline: baseline control outside transaction")
 		}
+		if len(in.transactions) > 1 {
+			return errors.New("pipeline: baseline control beside another transaction")
+		}
 	}
 	return nil
 }
@@ -137,5 +147,8 @@ func (in *streamInlet) acceptControl(c rowmodel.Control) {
 		in.transactions[c.Domain] = c.TxnID
 	case rowmodel.TxnEnd:
 		delete(in.transactions, c.Domain)
+		in.baseline = false
+	case rowmodel.KnownNewKeys, rowmodel.Truncate:
+		in.baseline = true
 	}
 }
