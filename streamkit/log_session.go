@@ -59,6 +59,10 @@ type LogStep struct {
 	// Completed is set when the event ended a transaction the session
 	// reports, at the position the log resumes after it.
 	Completed filament.Position
+	// Through is set when the event says the log was read through a position,
+	// as a server's keepalive can, whether or not a transaction ended there.
+	// It proves the session reached Head, and is never reported as progress.
+	Through filament.Position
 	// Rows and Bytes count toward the boundary's targets.
 	Rows  int
 	Bytes int64
@@ -97,8 +101,9 @@ type LogSessionOptions[E any] struct {
 	// draining run is caught up once the session reports it or reads the log
 	// idle.
 	Head filament.Position
-	// Polled says the transport polls the log, so an idle read proves
-	// nothing: only reaching Head catches a draining run up.
+	// Polled says an idle read proves nothing, because the transport polls the
+	// log or its server can fall silent while it works. Only reaching Head
+	// catches the session up.
 	Polled bool
 	// Fresh says no position of the log was certified before. If its first
 	// log read completes nothing, the session then certifies Start, so a run
@@ -332,6 +337,9 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 func (s *LogSession[E]) decode(ctx context.Context, out filament.StreamRecordSink, tracker *BoundaryTracker, event E) (filament.Position, error) {
 	s.consumed++
 	step, err := s.opts.Decoder.Decode(ctx, out, event)
+	if err == nil && step.Through.Codec != "" && !s.opts.Decoder.InTransaction() {
+		err = s.reach(step.Through)
+	}
 	if err != nil || (step.Rows == 0 && step.Bytes == 0) {
 		return step.Completed, err
 	}

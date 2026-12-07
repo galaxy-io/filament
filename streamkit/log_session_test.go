@@ -16,7 +16,8 @@ import (
 )
 
 // fakeEvent is one log message: Begin, Row or Commit at a position, or a
-// Skipped transaction, which has bytes and no rows.
+// Skipped transaction, which has bytes and no rows, or a Keepalive, which says
+// the log was read through a position.
 type fakeEvent struct {
 	kind byte
 	pos  uint64
@@ -85,6 +86,8 @@ func (d *fakeDecoder) Decode(ctx context.Context, out filament.StreamRecordSink,
 		return LogStep{Rows: 1, Bytes: 10}, nil
 	case 'S':
 		return LogStep{Completed: logPos(e.pos), Bytes: 4096}, nil
+	case 'K':
+		return LogStep{Through: logPos(e.pos)}, nil
 	case 'C':
 		d.inTxn = false
 		return LogStep{Completed: logPos(e.pos)}, out.Control(ctx, filament.Control{Kind: filament.TxnEnd, Domain: logDomain, Position: logPos(e.pos), TxnID: "t"})
@@ -409,6 +412,32 @@ func TestLogSessionPolledCatchesUpAtHead(t *testing.T) {
 	transport.events <- fakeEvent{kind: 'C', pos: 9}
 	if _, err := s.Read(t.Context(), out, quick); err != nil || !s.CaughtUp() {
 		t.Fatalf("at the head: %v", err)
+	}
+}
+
+// A keepalive at the head proves the log was read that far without a
+// transaction ending there. It is not progress to report, and one inside a
+// transaction proves nothing about the transaction.
+func TestLogSessionKeepaliveReachesHead(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent, 16)}
+	s := newPolledLogSession(t, transport, nil, nil, logPos(9), true)
+	transport.events <- fakeEvent{kind: 'K', pos: 8}
+	if c, err := s.Read(t.Context(), &controlLog{}, quick); err != nil || len(c.Positions) != 0 || s.CaughtUp() {
+		t.Fatalf("short of the head = %v %v caughtUp=%t", c.Positions, err, s.CaughtUp())
+	}
+	for _, e := range []fakeEvent{{kind: 'B', pos: 6}, {kind: 'K', pos: 9}, {kind: 'C', pos: 7}} {
+		transport.events <- e
+	}
+	c, err := s.Read(t.Context(), &controlLog{}, quick)
+	if err != nil || string(c.Positions[logDomain].Value) != "7" || s.CaughtUp() {
+		t.Fatalf("inside a transaction = %v %v caughtUp=%t", c.Positions, err, s.CaughtUp())
+	}
+	if err := s.Acknowledge(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	transport.events <- fakeEvent{kind: 'K', pos: 9}
+	if c, err := s.Read(t.Context(), &controlLog{}, quick); err != nil || len(c.Positions) != 0 || !s.CaughtUp() {
+		t.Fatalf("at the head = %v %v caughtUp=%t", c.Positions, err, s.CaughtUp())
 	}
 }
 
