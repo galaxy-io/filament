@@ -249,6 +249,8 @@ func (m *Manifest) validateSemantics() error {
 		validateTemplate(&agg, path+".emit_as", r.EmitAs)
 		validateTemplate(&agg, path+".path", r.Path)
 		validateExport(&agg, path, *r)
+		validateResourceWrites(&agg, m, path, r)
+
 		if r.Response.Unwrap != nil && r.Response.Unwrap.Tag == r.Response.Unwrap.Remainder {
 			_ = agg.Addf(path+".response.unwrap", "tag and remainder must name distinct fields")
 		}
@@ -973,6 +975,117 @@ func (m *Manifest) normalizeResourceFields(r *Resource) {
 		r.Fields = fields
 	}
 }
+
+// validateResourceWrites checks a resource's writes block: operation keys are
+// from the known set, methods aren't GET, primary_key columns and every
+// {{row.x}} reference in a body template resolve against the writes block's
+// own field set (use_fields + exclude_fields), separately from the
+// resource's read-side fields
+func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, r *Resource) {
+	if r.Writes == nil {
+		return
+	}
+	writesPath := path + ".writes"
+
+	var fields FieldList
+	for j, fieldSet := range r.Writes.UseFields {
+		set, ok := m.FieldSets[fieldSet]
+		if !ok {
+			_ = agg.Addf(fmt.Sprintf("%s.use_fields[%d]", writesPath, j), "unknown field set %q", fieldSet)
+			continue
+		}
+		fields = append(fields, set...)
+	}
+	if len(r.Writes.ExcludeFields) > 0 {
+		excluded := make(map[string]struct{}, len(r.Writes.ExcludeFields))
+		for _, name := range r.Writes.ExcludeFields {
+			excluded[name] = struct{}{}
+		}
+		kept := fields[:0]
+		for _, field := range fields {
+			if _, skip := excluded[field.Name]; !skip {
+				kept = append(kept, field)
+			}
+		}
+		fields = kept
+	}
+	known := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		known[field.Name] = struct{}{}
+	}
+
+	for j, key := range r.Writes.PrimaryKey {
+		if _, ok := known[key]; !ok {
+			_ = agg.Addf(fmt.Sprintf("%s.primary_key[%d]", writesPath, j), "unknown field %q", key)
+		}
+	}
+	if len(r.Writes.PrimaryKey) == 0 {
+		_ = agg.Addf(writesPath+".primary_key", "is required")
+	}
+
+	if len(r.Writes.Ops) == 0 {
+		_ = agg.Addf(writesPath, "must declare at least one write operation")
+	}
+	for op, write := range r.Writes.Ops {
+		opPath := fmt.Sprintf("%s.%s", writesPath, op)
+		if !knownWriteOps[op] {
+			_ = agg.Addf(opPath, "unknown write operation %q", op)
+		}
+		if write.Method == "" {
+			_ = agg.Addf(opPath+".method", "is required")
+		} else if write.Method == "GET" || write.Method == "HEAD" || write.Method == "OPTIONS" {
+			_ = agg.Addf(opPath+".method", "write operations cannot use %s", write.Method)
+		}
+		if write.Path == "" {
+			_ = agg.Addf(opPath+".path", "is required")
+		}
+		validateTemplate(agg, opPath+".path", write.Path)
+		for key, value := range write.Query {
+			validateTemplateScopes(agg, opPath+".query."+key, value, writeTemplateScopes)
+		}
+		for key, value := range write.Headers {
+			validateTemplateScopes(agg, opPath+".headers."+key, value, writeTemplateScopes)
+		}
+		validateWriteBodyFields(agg, opPath+".body", write.Body.Template, known)
+	}
+}
+
+// writeTemplateScopes lists the scopes a write operation's templates may
+// reference: config/env as usual, plus row for the incoming record
+var writeTemplateScopes = []string{"config", "env", "row"}
+
+// validateWriteBodyFields walks a write op's body template and ensures every
+// {{row.x}} reference names a field the writes block actually declares.
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, template any, known map[string]struct{}) {
+	switch v := template.(type) {
+	case string:
+		for _, ref := range extractRowReferences(v) {
+			if _, ok := known[ref]; !ok {
+				_ = agg.Addf(path, "references unknown field %q", ref)
+			}
+		}
+	case map[string]any:
+		for key, value := range v {
+			validateWriteBodyFields(agg, path+"."+key, value, known)
+		}
+	case []any:
+		for i, value := range v {
+			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, known)
+		}
+	}
+}
+
+// extractRowReferences returns every "row.<field>" name referenced by a
+// "{{row.field}}" template placeholder in s
+func extractRowReferences(s string) []string {
+	var refs []string
+	for _, match := range rowReferencePattern.FindAllStringSubmatch(s, -1) {
+		refs = append(refs, match[1])
+	}
+	return refs
+}
+
+var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_]+)\s*\}\}`)
 
 func validateManagedAuth(agg *errs.ManifestErrors, m *Manifest, spec AuthSpec) {
 	if spec.Type == "select" {

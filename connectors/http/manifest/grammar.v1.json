@@ -215,6 +215,41 @@
     }
   },
   "$defs": {
+    "write_op": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path"],
+      "properties": {
+        "method": { "type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"] },
+        "path": { "type": "string", "minLength": 1 },
+        "query": { "type": "object", "additionalProperties": { "type": "string" } },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "encoding": { "type": "string", "enum": ["json", "form", "multipart", "raw", "none", ""] },
+            "template": {}
+          }
+        },
+        "response": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "resource_writes": {
+      "type": "object",
+      "properties": {
+        "use_fields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "exclude_fields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "primary_key": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": { "$ref": "#/$defs/write_op" }
+    },
     "export": {
       "type": "object",
       "additionalProperties": false,
@@ -471,6 +506,15 @@
             "event_filter": { "type": "string" },
             "array_path": { "type": "string" },
             "max_element_bytes": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "writes": { "$ref": "#/$defs/resource_writes" },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_rows": { "type": "integer", "minimum": 1 },
+            "concurrency": { "type": "integer", "minimum": 1 }
           }
         }
       }
