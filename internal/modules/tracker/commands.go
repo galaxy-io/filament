@@ -140,8 +140,12 @@ func (m *Module) staleOutcome(ctx context.Context, f events.Fact) (bool, error) 
 // applyStarted folds run.started. A worker admitted before a pause or cancel
 // command folded still runs, so the tracker asks it to stop the way SignalRun
 // asks a running worker, and the worker acknowledges with its own fact. The
-// request is published before the fold, so a failed save redelivers both. On
-// the first start it records how long the run waited since it was requested.
+// request is published before the fold, so a failed save redelivers both. The
+// repeat reuses this fact's envelope, so it keeps the first request's message
+// ID and JetStream drops it within its duplicate window. A worker that still
+// receives it changes nothing, because runControl keeps the signal it already
+// has. On the first start it records how long the run waited since it was
+// requested.
 func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
 	state, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
 	if err != nil && !errors.Is(err, filament.ErrNotFound) {
