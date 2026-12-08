@@ -79,6 +79,9 @@ func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, sel [
 	if sel != nil {
 		n = len(sel)
 	}
+	if err := tbl.rows.checkNotNull(rows, sel); err != nil {
+		return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %w", b.Resource, b.Seq, err)
+	}
 	payload, expectedCRC := tbl.rows.encode(rows, sel, ops)
 	integrity.arrow = b.IntegrityCRC()
 	integrity.encoded = crc32.Update(integrity.encoded, loadCRCTable, payload)

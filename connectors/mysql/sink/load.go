@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/galaxy-io/filament/rowmodel"
@@ -23,6 +24,9 @@ import (
 // the destination table's columns.
 type loader struct {
 	cols []loadCol
+	// notNull are the Arrow columns of NOT NULL unbounded decimals, which
+	// checkNotNull scans before a load.
+	notNull []int
 }
 
 type loadCol struct {
@@ -36,9 +40,38 @@ var loadCRCTable = crc32.MakeTable(crc32.Castagnoli)
 func newLoader(schema *arrow.Schema, idx []int) *loader {
 	l := &loader{cols: make([]loadCol, len(idx))}
 	for n, i := range idx {
-		l.cols[n] = loadCol{idx: i, text: textFor(schema.Field(i))}
+		f := schema.Field(i)
+		l.cols[n] = loadCol{idx: i, text: textFor(f)}
+		if !f.Nullable && decimalText(f) {
+			l.notNull = append(l.notNull, i)
+		}
 	}
 	return l
+}
+
+// checkNotNull fails when a row sel picks, or any row when sel is nil, holds
+// NaN or an infinity in a NOT NULL unbounded decimal column. MySQL has no
+// decimal form for these and the column cannot take the null they land as, so
+// the batch fails here, naming the column, rather than on the server's warning.
+func (l *loader) checkNotNull(rows arrow.RecordBatch, sel []int) error {
+	n := int(rows.NumRows())
+	if sel != nil {
+		n = len(sel)
+	}
+	for _, c := range l.notNull {
+		col := rows.Column(c).(*array.String)
+		for k := range n {
+			i := k
+			if sel != nil {
+				i = sel[k] //nolint:gosec // k < n, which is len(sel) here
+			}
+			if col.IsNull(i) || !nonFinite(col.Value(i)) {
+				continue
+			}
+			return fmt.Errorf("column %q is NOT NULL and cannot hold %s, which has no MySQL decimal form", rows.Schema().Field(c).Name, col.Value(i))
+		}
+	}
+	return nil
 }
 
 // encode renders the rows sel picks, in its order, or every row when sel is

@@ -1,6 +1,8 @@
 package mysql
 
 import (
+	"context"
+	"database/sql"
 	"slices"
 	"strconv"
 	"strings"
@@ -213,8 +215,8 @@ func TestLoadPayloadUnboundedDecimalSpecials(t *testing.T) {
 	}}
 	schema := arrowbatch.Schema(rs)
 	c := &collect{}
-	b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 4}, c)
-	for i, v := range []string{"1.5", "NaN", "Infinity", "-Infinity"} {
+	b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 8}, c)
+	for i, v := range []string{"1.5", "NaN", "Infinity", "-Infinity", "nan", "+inf", "-INFINITY"} {
 		b.Int64(int64(i + 1))
 		b.String(v)
 		b.String(v)
@@ -231,9 +233,59 @@ func TestLoadPayloadUnboundedDecimalSpecials(t *testing.T) {
 	want := "1\t1.5\t1.5\n" +
 		"2\t\\N\tNaN\n" +
 		"3\t\\N\tInfinity\n" +
-		"4\t\\N\t-Infinity\n"
+		"4\t\\N\t-Infinity\n" +
+		"5\t\\N\tnan\n" +
+		"6\t\\N\t+inf\n" +
+		"7\t\\N\t-INFINITY\n"
 	if got != want {
 		t.Fatalf("payload\n got %q\nwant %q", got, want)
+	}
+}
+
+// failExec fails the test when a load reaches the server.
+type failExec struct{ t *testing.T }
+
+func (e failExec) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	e.t.Fatal("load reached the server")
+	return nil, nil
+}
+
+func (e failExec) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	e.t.Fatal("load reached the server")
+	return nil, nil
+}
+
+func TestLoadNotNullUnboundedDecimalSpecials(t *testing.T) {
+	rs := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "amt", Logical: rowmodel.LogicalDecimal},
+	}}
+	schema := arrowbatch.Schema(rs)
+	for _, v := range []string{"NaN", "Infinity", "-Infinity", "nan", "-inf"} {
+		c := &collect{}
+		b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 4}, c)
+		for i, s := range []string{"1.5", v} {
+			b.Int64(int64(i + 1))
+			b.String(s)
+			if err := b.EndRow(rowmodel.Meta{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		batch := c.chunks[0]
+		tbl := &table{idents: []string{"`id`", "`amt`"}, rows: newLoader(schema, []int{0, 1})}
+		_, _, err := tbl.load(context.Background(), failExec{t}, batch, nil, false, false, &writeIntegrity{})
+		want := `column "amt" is NOT NULL and cannot hold ` + v
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: load error = %v, want it to contain %q", v, err, want)
+		}
+		// Only the rows a load picks are checked.
+		if err := tbl.rows.checkNotNull(batch.Rows(), []int{0}); err != nil {
+			t.Fatalf("%s: finite row rejected: %v", v, err)
+		}
+		batch.Release()
 	}
 }
 

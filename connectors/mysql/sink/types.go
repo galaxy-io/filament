@@ -108,7 +108,7 @@ func textFor(f arrow.Field) valueFn {
 			return arrowtext.AppendDecimal(dst, col.(*array.Decimal128).Value(i), scale)
 		}
 	case arrow.STRING:
-		if arrowbatch.LogicalOf(f) == rowmodel.LogicalDecimal { // unbounded numeric travels as text
+		if decimalText(f) {
 			return func(dst []byte, col arrow.Array, i int) []byte {
 				return appendDecimalText(dst, col.(*array.String).Value(i))
 			}
@@ -157,13 +157,28 @@ func appendFloat(dst []byte, v float64, bits int) []byte {
 }
 
 // appendDecimalText appends a decimal carried as text; NaN and the infinities
-// have no MySQL decimal form and land as null, as in appendFloat.
+// have no MySQL decimal form and land as null, as in appendFloat. A NOT NULL
+// column cannot take that null, and loader.checkNotNull fails the batch first.
 func appendDecimalText(dst []byte, s string) []byte {
-	switch s {
-	case "NaN", "Infinity", "-Infinity":
+	if nonFinite(s) {
 		return append(dst, '\\', 'N')
 	}
 	return appendEscaped(dst, s)
+}
+
+// nonFinite reports whether s spells NaN or an infinity, in any case and with
+// an optional sign: nan, inf, infinity.
+func nonFinite(s string) bool {
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+	return strings.EqualFold(s, "nan") || strings.EqualFold(s, "inf") || strings.EqualFold(s, "infinity")
+}
+
+// decimalText reports whether f is a decimal carried as text, an unbounded
+// numeric.
+func decimalText(f arrow.Field) bool {
+	return f.Type.ID() == arrow.STRING && arrowbatch.LogicalOf(f) == rowmodel.LogicalDecimal
 }
 
 // appendEscaped appends s for a LOAD DATA field: backslash, tab, newline,
