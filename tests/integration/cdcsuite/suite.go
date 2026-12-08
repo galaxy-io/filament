@@ -91,6 +91,12 @@ type Rewriter interface {
 	Rewrite(ctx context.Context, table string) error
 }
 
+// Evolver is an Adapter that can add a column to a captured table, so that
+// changes logged before it no longer fit the table.
+type Evolver interface {
+	AddColumn(ctx context.Context, table string) error
+}
+
 // Staller is an Adapter whose database can log a commit that readers do not
 // see yet. From Stall until release, no commit becomes visible.
 type Staller interface {
@@ -123,6 +129,9 @@ func Run(t *testing.T, a Adapter, opts Options) {
 				t.Run("stalled", func(t *testing.T) { testStalled(t, a, s, opts, d.open(t), name("stalled")) })
 			}
 			t.Run("resync", func(t *testing.T) { testResync(t, a, opts, d.open(t), name("resync")) })
+			if e, ok := a.(Evolver); ok {
+				t.Run("evolved", func(t *testing.T) { testEvolved(t, a, e, opts, d.open(t), name("evolved")) })
+			}
 			t.Run("empty", func(t *testing.T) { testEmpty(t, a, opts, d.open(t), name("empty")) })
 			t.Run("tables", func(t *testing.T) { testTables(t, a, opts, d.open(t), name("tables")) })
 		})
@@ -431,6 +440,22 @@ func testResync(t *testing.T, a Adapter, opts Options, dst store, table string) 
 	if h.opts.Membership[second] != filament.ReplicationStreamResourceActive {
 		t.Fatal("the second table was not activated")
 	}
+}
+
+// A table whose columns changed while its changes were pending can be read
+// again: the changes that no longer fit it do not stop the stream.
+func testEvolved(t *testing.T, a Adapter, e Evolver, opts Options, dst store, table string) {
+	h := scenario(t, a, opts, dst, table)
+	h.open()
+	h.settle()
+	churn(h, table, 5)
+	h.must(e.AddColumn(h.ctx, table))
+	churn(h, table, 6)
+	h.resync(table)
+	h.settle()
+	churn(h, table, 7)
+	h.settle()
+	h.assertTables(table)
 }
 
 // An empty table lands as one epoch, and a session closed before its first

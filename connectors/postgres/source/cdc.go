@@ -83,6 +83,14 @@ type cdcRelation struct {
 	cols    []int
 	parsers []func(arrowbatch.RowWriter, []byte) error
 	keys    []int
+	// drift says why the table's schema cannot be read from this layout. It
+	// fails the first change that needs it, not one a baseline replaces.
+	drift error
+	// keyDrift says a key column changed, so not even a delete decodes.
+	keyDrift bool
+	// provisional marks a layout that no applied change was read from, so the
+	// one that follows may differ.
+	provisional bool
 }
 
 // cdcTable is one tracked resource: its primary key, catalog schema, and the row
@@ -1005,6 +1013,11 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 	rel.tracked = tracked && msg.Namespace == r.schema
 	if rel.tracked {
 		rel.schema = t.schema
+		// A bounded run reads a column its WAL lacks as null.
+		if r.anchors != nil {
+			rel.keyDrift, rel.drift = layoutDrift(msg, t)
+			rel.provisional = rel.drift != nil || r.unanchored(msg.RelationName)
+		}
 		rel.cols = make([]int, len(t.schema.Fields))
 		rel.parsers = make([]func(arrowbatch.RowWriter, []byte) error, len(t.schema.Fields))
 		for i, f := range t.schema.Fields {
@@ -1038,9 +1051,27 @@ func (r *pgCDCRun) relation(id uint32) (*cdcRelation, bool) {
 // carries only its key columns, the rest null), stamped with its operation and
 // stream position.
 func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
-	if !r.applies(rel.message.RelationName, op, lsn) {
+	if !r.pastFloor(rel.message.RelationName, r.floorPosition(lsn)) {
+		return r.pushUnanchored(rel, tuple, op, lsn)
+	}
+	if rel.drift != nil {
+		return rel.drift
+	}
+	return r.append(rel, tuple, fallback, op, lsn)
+}
+
+// pushUnanchored takes what a table needs of a change below its floor. The
+// baseline that follows an unanchored table's changes lands every row that
+// still exists, so all a destination that keeps its rows needs is the deletes.
+func (r *pgCDCRun) pushUnanchored(rel *cdcRelation, tuple *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
+	table := rel.message.RelationName
+	if op != rowmodel.OpDelete || !r.unanchored(table) || !r.retains[table] || rel.keyDrift {
 		return nil
 	}
+	return r.append(rel, tuple, nil, op, lsn)
+}
+
+func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
 	w, err := r.writer(rel.message.RelationName)
 	if err != nil {
 		return err
@@ -1074,17 +1105,6 @@ func (r *pgCDCRun) floorPosition(lsn pglogrepl.LSN) pglogrepl.LSN {
 
 // unanchored reports a table whose baseline has yet to start, or start over.
 func (r *pgCDCRun) unanchored(resource string) bool { return r.floors[resource] == unanchoredFloor }
-
-// applies reports whether a row written at lsn belongs in the destination. The
-// baseline that follows an unanchored table's changes lands every row that
-// still exists, so all a destination that keeps its rows needs of them is the
-// deletes.
-func (r *pgCDCRun) applies(resource string, op rowmodel.Operation, lsn pglogrepl.LSN) bool {
-	if r.pastFloor(resource, r.floorPosition(lsn)) {
-		return true
-	}
-	return op == rowmodel.OpDelete && r.unanchored(resource) && r.retains[resource]
-}
 
 func (r *pgCDCRun) pastFloor(resource string, lsn pglogrepl.LSN) bool {
 	floor, ok := r.floors[resource]

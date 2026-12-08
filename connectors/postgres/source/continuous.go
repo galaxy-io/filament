@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/internal/stream"
+	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/streamkit"
 )
 
@@ -195,31 +198,41 @@ func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, 
 	return step, nil
 }
 
-// checkRelation rejects layout drift rather than silently parsing WAL into an
-// obsolete Arrow schema. Restart with a reviewed schema after such a failure.
+// checkRelation rejects a layout that changes under the session rather than
+// silently parsing WAL into an obsolete Arrow schema. Restart with a reviewed
+// schema after such a failure.
 func (s *walSession) checkRelation(m *pglogrepl.RelationMessage) error {
-	table, ok := s.decoder.tracked[m.RelationName]
-	if !ok || m.Namespace != s.decoder.schema {
+	if _, ok := s.decoder.tracked[m.RelationName]; !ok || m.Namespace != s.decoder.schema {
 		return nil
 	}
-	if previous := s.decoder.relations[m.RelationID]; previous != nil && !reflect.DeepEqual(previous.message, m) {
-		return errors.New("postgres continuous: relation changed during session")
+	previous := s.decoder.relations[m.RelationID]
+	if previous == nil || previous.provisional || reflect.DeepEqual(previous.message, m) {
+		return nil
 	}
+	return errors.New("postgres continuous: relation changed during session")
+}
+
+// layoutDrift compares a WAL layout with the schema its table is read into,
+// and reports separately whether a key column is affected.
+func layoutDrift(m *pglogrepl.RelationMessage, table *cdcTable) (key bool, drift error) {
 	for _, f := range table.schema.Fields {
-		found := false
-		for _, c := range m.Columns {
-			if c.Name == f.Name {
-				typ, _ := typeFor(c.DataType, f)
-				if typ.logical != f.Logical {
-					return fmt.Errorf("postgres continuous: type changed for %s.%s", m.RelationName, f.Name)
-				}
-				found = true
-				break
-			}
+		err := columnDrift(m, f)
+		if err == nil {
+			continue
 		}
-		if !found {
-			return fmt.Errorf("postgres continuous: column %s missing", f.Name)
-		}
+		drift = cmp.Or(drift, err)
+		key = key || slices.Contains(table.pks, f.Name)
+	}
+	return key, drift
+}
+
+func columnDrift(m *pglogrepl.RelationMessage, f rowmodel.Field) error {
+	i := slices.IndexFunc(m.Columns, func(c *pglogrepl.RelationMessageColumn) bool { return c.Name == f.Name })
+	if i < 0 {
+		return fmt.Errorf("postgres continuous: a change to %s lacks column %s, which was added or selected after it; resync the table", m.RelationName, f.Name)
+	}
+	if typ, _ := typeFor(m.Columns[i].DataType, f); typ.logical != f.Logical {
+		return fmt.Errorf("postgres continuous: the type of %s.%s changed after a change was logged; resync the table", m.RelationName, f.Name)
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ package cdcsuite
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -98,6 +99,8 @@ func newHarness(ctx context.Context, t *testing.T, a Adapter, dst store, table s
 	t.Cleanup(func() {
 		if h.session != nil {
 			_ = h.session.Close(context.Background())
+		}
+		if h.p != nil {
 			h.p.CloseIngest(nil)
 			_ = h.p.Wait()
 			_ = h.dst.close(context.Background())
@@ -188,11 +191,11 @@ func (h *harness) open() {
 
 func (h *harness) close() {
 	h.t.Helper()
-	session := h.session
-	h.session = nil
-	h.must(session.Close(h.ctx))
-	h.p.CloseIngest(nil)
-	h.must(h.p.Wait())
+	session, p := h.session, h.p
+	h.session, h.p = nil, nil
+	closed := session.Close(h.ctx)
+	p.CloseIngest(nil)
+	h.must(errors.Join(closed, p.Wait()))
 	h.must(h.dst.close(h.ctx))
 }
 

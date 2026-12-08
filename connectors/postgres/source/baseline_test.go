@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pglogrepl"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/streamkit"
 )
 
@@ -119,6 +120,30 @@ func TestAnchorAppliesWhatItsSnapshotMisses(t *testing.T) {
 		run.xid, run.commitLSN = c.xid, c.commit
 		if got := run.pastFloor("t", run.floorPosition(0)); got != c.want {
 			t.Errorf("xid %d committed at %s applies = %v, want %v", c.xid, c.commit, got, c.want)
+		}
+	}
+}
+
+func TestLayoutDrift(t *testing.T) {
+	const int8OID, textOID = 20, 25
+	table := &cdcTable{pks: []string{"id"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64, Native: "int8"}, {Name: "value", Logical: rowmodel.LogicalString, Native: "text"},
+	}}}
+	column := func(name string, oid uint32) *pglogrepl.RelationMessageColumn {
+		return &pglogrepl.RelationMessageColumn{Name: name, DataType: oid}
+	}
+	for name, c := range map[string]struct {
+		columns    []*pglogrepl.RelationMessageColumn
+		key, drift bool
+	}{
+		"same":          {[]*pglogrepl.RelationMessageColumn{column("id", int8OID), column("value", textOID)}, false, false},
+		"extra column":  {[]*pglogrepl.RelationMessageColumn{column("id", int8OID), column("value", textOID), column("gone", textOID)}, false, false},
+		"column absent": {[]*pglogrepl.RelationMessageColumn{column("id", int8OID)}, false, true},
+		"key retyped":   {[]*pglogrepl.RelationMessageColumn{column("id", textOID), column("value", textOID)}, true, true},
+	} {
+		key, drift := layoutDrift(&pglogrepl.RelationMessage{Columns: c.columns}, table)
+		if key != c.key || (drift != nil) != c.drift {
+			t.Errorf("%s: key=%v drift=%v, want %v %v", name, key, drift, c.key, c.drift)
 		}
 	}
 }

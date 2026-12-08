@@ -82,6 +82,7 @@ var layouts = []layout{
 var (
 	_ cdcsuite.Adapter  = postgresAdapter{}
 	_ cdcsuite.Rewriter = postgresAdapter{}
+	_ cdcsuite.Evolver  = postgresAdapter{}
 	_ cdcsuite.Staller  = postgresAdapter{}
 )
 
@@ -227,6 +228,12 @@ func (a postgresAdapter) Rewrite(ctx context.Context, table string) error {
 	return err
 }
 
+// AddColumn leaves WAL written before it without the column.
+func (a postgresAdapter) AddColumn(ctx context.Context, table string) error {
+	_, err := a.pool.Exec(ctx, "ALTER TABLE "+pgx.Identifier{table}.Sanitize()+" ADD COLUMN extra int DEFAULT 7")
+	return err
+}
+
 // Stall makes commits wait for a synchronous standby that does not exist. They
 // are in WAL by then, and in no snapshot until the wait ends.
 func (a postgresAdapter) Stall(ctx context.Context) (func() error, error) {
@@ -250,7 +257,15 @@ func (postgresAdapter) BaselineCodec() string { return pgsource.BaselineCodec }
 // Cleanup drops the stream's tables and slot, which the shared server must not
 // run out of.
 func (a postgresAdapter) Cleanup(ctx context.Context, table string) {
-	_, _ = a.pool.Exec(ctx, "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = $1 AND NOT active", "filament_"+table)
+	// The server holds the slot for a moment after the stream disconnects.
+	for range 100 {
+		_, _ = a.pool.Exec(ctx, "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = $1 AND NOT active", "filament_"+table)
+		var held bool
+		if err := a.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)", "filament_"+table).Scan(&held); err != nil || !held {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	_, _ = a.pool.Exec(ctx, "DROP PUBLICATION IF EXISTS "+pgx.Identifier{"filament_" + table}.Sanitize())
 	for _, suffix := range []string{"", "_b", "_c"} {
 		_, _ = a.pool.Exec(ctx, "DROP TABLE IF EXISTS "+pgx.Identifier{table + suffix}.Sanitize())
