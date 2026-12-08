@@ -3,6 +3,8 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -242,49 +244,86 @@ func TestLoadPayloadUnboundedDecimalSpecials(t *testing.T) {
 	}
 }
 
-// failExec fails the test when a load reaches the server.
-type failExec struct{ t *testing.T }
+// unreachable is a database whose every connection fails with errUnreachable,
+// so a write that gets past its checks returns that error.
+type unreachable struct{}
 
-func (e failExec) ExecContext(context.Context, string, ...any) (sql.Result, error) {
-	e.t.Fatal("load reached the server")
-	return nil, nil
-}
+var errUnreachable = errors.New("write reached the database")
 
-func (e failExec) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
-	e.t.Fatal("load reached the server")
-	return nil, nil
-}
+func (unreachable) Connect(context.Context) (driver.Conn, error) { return nil, errUnreachable }
+func (unreachable) Driver() driver.Driver                        { return nil }
 
-func TestLoadNotNullUnboundedDecimalSpecials(t *testing.T) {
+func TestWriteNotNullUnboundedDecimalSpecials(t *testing.T) {
 	rs := rowmodel.Schema{Fields: []rowmodel.Field{
 		{Name: "id", Logical: rowmodel.LogicalInt64},
 		{Name: "amt", Logical: rowmodel.LogicalDecimal},
 	}}
 	schema := arrowbatch.Schema(rs)
-	for _, v := range []string{"NaN", "Infinity", "-Infinity", "nan", "-inf"} {
+	ins, del := rowmodel.OpInsert, rowmodel.OpDelete
+	type row struct {
+		id  int64
+		amt string
+		op  rowmodel.Operation
+	}
+	for _, tc := range []struct {
+		name string
+		rows []row
+		bad  string // the value the batch fails on, or "" when it reaches the database
+	}{
+		{"NaN", []row{{1, "1.5", ins}, {2, "NaN", ins}}, "NaN"},
+		{"Infinity", []row{{1, "1.5", ins}, {2, "Infinity", ins}}, "Infinity"},
+		{"-Infinity", []row{{1, "1.5", ins}, {2, "-Infinity", ins}}, "-Infinity"},
+		{"lower case", []row{{1, "nan", ins}}, "nan"},
+		{"short infinity", []row{{1, "-inf", ins}}, "-inf"},
+		// A later change to the key replaces the NaN. The batch still fails, on
+		// both merge paths, as applying its rows in order would.
+		{"superseded", []row{{1, "NaN", ins}, {1, "1.5", ins}}, "NaN"},
+		// A delete writes no values.
+		{"deleted", []row{{1, "1.5", ins}, {1, "NaN", del}}, ""},
+		{"finite", []row{{1, "1.5", ins}}, ""},
+	} {
 		c := &collect{}
-		b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 4}, c)
-		for i, s := range []string{"1.5", v} {
-			b.Int64(int64(i + 1))
-			b.String(s)
-			if err := b.EndRow(rowmodel.Meta{}); err != nil {
+		bld := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 8}, c)
+		hasDelete := false
+		for _, r := range tc.rows {
+			bld.Int64(r.id)
+			bld.String(r.amt)
+			if err := bld.EndRow(rowmodel.Meta{Op: r.op}); err != nil {
 				t.Fatal(err)
 			}
+			hasDelete = hasDelete || r.op == del
 		}
-		if err := b.Flush(); err != nil {
+		if err := bld.Flush(); err != nil {
 			t.Fatal(err)
 		}
 		batch := c.chunks[0]
-		tbl := &table{idents: []string{"`id`", "`amt`"}, rows: newLoader(schema, []int{0, 1})}
-		_, _, err := tbl.load(context.Background(), failExec{t}, batch, nil, false, false, &writeIntegrity{})
-		want := `column "amt" is NOT NULL and cannot hold ` + v
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%s: load error = %v, want it to contain %q", v, err, want)
+		db := sql.OpenDB(unreachable{})
+		s := New()
+		s.db = db
+		table := func(exact bool) *table {
+			return &table{idents: []string{"`id`", "`amt`"}, rows: newLoader(schema, []int{0, 1}), mergeDeleteSQL: "DELETE", exactKeys: exact}
 		}
-		// Only the rows a load picks are checked.
-		if err := tbl.rows.checkNotNull(batch.Rows(), []int{0}); err != nil {
-			t.Fatalf("%s: finite row rejected: %v", v, err)
+		paths := map[string]func() error{
+			"merge on exact keys": func() error { _, err := s.writeMerge(context.Background(), table(true), batch); return err },
+			"merge on text keys":  func() error { _, err := s.writeMerge(context.Background(), table(false), batch); return err },
 		}
+		if !hasDelete { // plain writes carry no deletes
+			paths["upsert"] = func() error { _, err := s.write(context.Background(), table(false), batch, true); return err }
+		}
+		for path, write := range paths {
+			err := write()
+			if tc.bad == "" {
+				if !errors.Is(err, errUnreachable) {
+					t.Errorf("%s, %s: error = %v, want the write to reach the database", tc.name, path, err)
+				}
+				continue
+			}
+			want := `column "amt" is NOT NULL and cannot hold ` + tc.bad
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s, %s: error = %v, want it to contain %q", tc.name, path, err, want)
+			}
+		}
+		_ = db.Close()
 		batch.Release()
 	}
 }

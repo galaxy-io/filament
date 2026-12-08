@@ -25,7 +25,7 @@ import (
 type loader struct {
 	cols []loadCol
 	// notNull are the Arrow columns of NOT NULL unbounded decimals, which
-	// checkNotNull scans before a load.
+	// checkBatch scans before a write.
 	notNull []int
 }
 
@@ -49,23 +49,21 @@ func newLoader(schema *arrow.Schema, idx []int) *loader {
 	return l
 }
 
-// checkNotNull fails when a row sel picks, or any row when sel is nil, holds
-// NaN or an infinity in a NOT NULL unbounded decimal column. MySQL has no
-// decimal form for these and the column cannot take the null they land as, so
-// the batch fails here, naming the column, rather than on the server's warning.
-func (l *loader) checkNotNull(rows arrow.RecordBatch, sel []int) error {
-	n := int(rows.NumRows())
-	if sel != nil {
-		n = len(sel)
-	}
+// checkNotNull fails when a row other than a delete holds NaN or an infinity
+// in a NOT NULL unbounded decimal column. MySQL has no decimal form for these
+// and the column cannot take the null they land as, so the batch fails here,
+// naming the column, rather than on the server's warning. Every such row
+// counts, also one a later change to its key supersedes: applying the rows in
+// order would fail on it, and the merge folds text keys on the server, where
+// Go cannot tell which rows are superseded. A delete writes no values.
+func (l *loader) checkNotNull(rows arrow.RecordBatch, op func(int) rowmodel.Operation) error {
 	for _, c := range l.notNull {
-		col := rows.Column(c).(*array.String)
-		for k := range n {
-			i := k
-			if sel != nil {
-				i = sel[k] //nolint:gosec // k < n, which is len(sel) here
-			}
-			if col.IsNull(i) || !nonFinite(col.Value(i)) {
+		col, ok := rows.Column(c).(*array.String)
+		if !ok {
+			continue
+		}
+		for i := range col.Len() {
+			if col.IsNull(i) || !nonFinite(col.Value(i)) || op(i) == rowmodel.OpDelete {
 				continue
 			}
 			return fmt.Errorf("column %q is NOT NULL and cannot hold %s, which has no MySQL decimal form", rows.Schema().Field(c).Name, col.Value(i))
