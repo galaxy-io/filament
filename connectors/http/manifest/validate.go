@@ -1031,9 +1031,10 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 		if !knownWriteOps[op] {
 			_ = agg.Addf(opPath, "unknown write operation %q", op)
 		}
-		if write.Method == "" {
+		switch write.Method {
+		case "":
 			_ = agg.Addf(opPath+".method", "is required")
-		} else if write.Method == "GET" || write.Method == "HEAD" || write.Method == "OPTIONS" {
+		case "GET", "HEAD", "OPTIONS":
 			_ = agg.Addf(opPath+".method", "write operations cannot use %s", write.Method)
 		}
 		if write.Path == "" {
@@ -1056,8 +1057,8 @@ var writeTemplateScopes = []string{"config", "env", "row"}
 
 // validateWriteBodyFields walks a write op's body template and ensures every
 // {{row.x}} reference names a field the writes block actually declares.
-func validateWriteBodyFields(agg *errs.ManifestErrors, path string, template any, known map[string]struct{}) {
-	switch v := template.(type) {
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, known map[string]struct{}) {
+	switch v := node.(type) {
 	case string:
 		for _, ref := range extractRowReferences(v) {
 			if _, ok := known[ref]; !ok {
@@ -1078,8 +1079,9 @@ func validateWriteBodyFields(agg *errs.ManifestErrors, path string, template any
 // extractRowReferences returns every "row.<field>" name referenced by a
 // "{{row.field}}" template placeholder in s
 func extractRowReferences(s string) []string {
-	var refs []string
-	for _, match := range rowReferencePattern.FindAllStringSubmatch(s, -1) {
+	matches := rowReferencePattern.FindAllStringSubmatch(s, -1)
+	refs := make([]string, 0, len(matches))
+	for _, match := range matches {
 		refs = append(refs, match[1])
 	}
 	return refs

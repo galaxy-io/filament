@@ -28,7 +28,7 @@ resources:
 }
 
 func TestResourceWritesValid(t *testing.T) {
-    const writes = `      use_fields: [person]
+	const writes = `      use_fields: [person]
       primary_key: [email]
       upsert:
         method: PUT
