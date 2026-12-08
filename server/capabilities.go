@@ -205,7 +205,7 @@ func (a *Server) validateEdge(ctx context.Context, edge *ingestionv1.PipelineEdg
 	mode = resourceExecutionMode(srcSpec, edge.GetResource(), mode)
 	runtimeSupported := a.edgeExecutionModes(srcSpec, snkSpec, mode, ev)
 	if mode == ingestionv1.ExecutionMode_EXECUTION_MODE_CONTINUOUS {
-		a.validateContinuousEdge(ctx, edge, from, srcConn, srcSpec, snkSpec, runtimeSupported, probes, ev)
+		a.validateContinuousEdge(ctx, filament.TenantID(tenant), edge, from, srcConn, srcSpec, snkSpec, runtimeSupported, probes, ev)
 		return nil
 	}
 	replication := filament.ReplicationFor(srcSpec, filament.NewConfig(srcConn.Config))
@@ -873,7 +873,7 @@ func (p *nodeInspections) inspect(ctx context.Context, node *ingestionv1.Pipelin
 	return p.server.worker.Inspect(ctx, conn.Connector, filament.NewConfig(config), resources)
 }
 
-func (a *Server) validateContinuousEdge(ctx context.Context, edge *ingestionv1.PipelineEdge, from *ingestionv1.PipelineNode, srcConn *filament.Connection, srcSpec filament.ConnectorSpec, snkSpec filament.SinkSpec, runtimeSupported bool, probes *nodeInspections, ev *ingestionv1.EdgeValidation) {
+func (a *Server) validateContinuousEdge(ctx context.Context, tenant filament.TenantID, edge *ingestionv1.PipelineEdge, from *ingestionv1.PipelineNode, srcConn *filament.Connection, srcSpec filament.ConnectorSpec, snkSpec filament.SinkSpec, runtimeSupported bool, probes *nodeInspections, ev *ingestionv1.EdgeValidation) {
 	selected := edge.GetWriteMode()
 	if selected == ingestionv1.WriteMode_WRITE_MODE_UNSPECIFIED {
 		selected = ingestionv1.WriteMode_WRITE_MODE_APPEND
@@ -906,16 +906,17 @@ func (a *Server) validateContinuousEdge(ctx context.Context, edge *ingestionv1.P
 	if edge.GetSelector() != "" && edge.GetSelector() != edge.GetResource() {
 		edgeError(ev, "resource", "continuous execution requires fixed resources, not selectors")
 	}
-	if compile.HasTransform(edge) {
-		edgeError(ev, "transform", "continuous execution does not apply transforms")
-	}
 	validateEdgeColumns(ctx, edge, from, *srcConn, srcSpec, false, probes, ev)
 	validateEdgePartitions(ctx, edge, from, *srcConn, false, probes, ev)
+	// A change stream hands the transform the same nullable change rows a
+	// bounded CDC run does.
+	ref := filament.Ref{Connector: srcConn.Connector, Config: compile.MergeConfig(srcConn.Config, convert.StructMap(from.Config))}
+	cdc := filament.ReplicationFor(srcSpec, filament.NewConfig(ref.Config)) == filament.ReplicationCDC
+	a.validateEdgeTransform(ctx, tenant, edge, from, *srcConn, cdc, probes, ev)
 	var resources []string
 	if edge.Resource != "" {
 		resources = []string{edge.Resource}
 	}
-	ref := filament.Ref{Connector: srcConn.Connector, Config: compile.MergeConfig(srcConn.Config, convert.StructMap(from.Config))}
 	sourcePlan, planErr := compile.PlanContinuousSource(ctx, a.worker, ref, resources, srcConn.ID)
 	if planErr != nil {
 		edgeError(ev, "from_node", planErr.Error())

@@ -158,3 +158,56 @@ func TestConnectionExecutionModesFollowIngestion(t *testing.T) {
 		}
 	}
 }
+
+// A continuous edge validates its transform against the source schema the
+// way a bounded edge does, rather than refusing transforms outright.
+func TestValidatePipelineChecksContinuousTransform(t *testing.T) {
+	sources := registry.NewSources()
+	sources.Register("splitsource", func() filament.Source { return splitSource{} })
+	sinks := registry.NewSinks()
+	sinks.Register("leversink", func() filament.Sink { return leverSink{} })
+	api := New(worker.Local(sources, sinks), continuousMemory{Store: sqlite.NewMemory()}, nil, nil)
+	create := func(kind ingestionv1.ConnectorKind, connector string) string {
+		resp, err := api.CreateConnection(testCtx(), connect.NewRequest(&ingestionv1.CreateConnectionRequest{Kind: kind, Name: connector, Connector: connector}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg.GetConnection().GetId()
+	}
+	src, snk := create(ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, "splitsource"), create(ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK, "leversink")
+	validate := func(expr any) *ingestionv1.EdgeValidation {
+		t.Helper()
+		def, err := structpb.NewStruct(map[string]any{
+			"version":   1,
+			"resources": map[string]any{"live": map[string]any{"steps": []any{map[string]any{"compute": map[string]any{"tag": expr}}}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := api.ValidatePipeline(testCtx(), connect.NewRequest(&ingestionv1.ValidatePipelineRequest{
+			ExecutionMode: ingestionv1.ExecutionMode_EXECUTION_MODE_CONTINUOUS,
+			Graph: &ingestionv1.PipelineGraph{
+				Nodes: []*ingestionv1.PipelineNode{
+					{Id: "src", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, ConnectionId: src},
+					{Id: "snk", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK, ConnectionId: snk},
+				},
+				Edges: []*ingestionv1.PipelineEdge{{FromNode: "src", ToNode: "snk", Resource: "live", Transform: def}},
+			},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		edge := resp.Msg.GetEdges()[0]
+		if got := edge.GetEffectiveExecutionMode(); got != ingestionv1.ExecutionMode_EXECUTION_MODE_CONTINUOUS {
+			t.Fatalf("live runs %v", got)
+		}
+		return edge
+	}
+	if edge := validate("vip"); len(edge.GetErrors()) > 0 {
+		t.Fatalf("valid transform refused: %v", edge.GetErrors())
+	}
+	edge := validate(map[string]any{"upper": map[string]any{"col": "missing"}})
+	if !slices.ContainsFunc(edge.GetErrors(), func(e *ingestionv1.ValidationError) bool { return e.GetField() != "execution_mode" }) {
+		t.Fatalf("unknown column not reported: %v", edge.GetErrors())
+	}
+}
