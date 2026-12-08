@@ -16,12 +16,12 @@ func (s *Source) PlanReplicationStream(req filament.ReplicationStreamPlanningReq
 	if err != nil {
 		return filament.ReplicationStreamPlan{}, err
 	}
-	if req.SourceConnectionID == "" {
-		return filament.ReplicationStreamPlan{}, fmt.Errorf("rabbitmq: source connection ID is required")
-	}
+	if req.SourceConnectionID == "" || req.ReplicationStreamID == "" {
+	    return filament.ReplicationStreamPlan{}, fmt.Errorf("rabbitmq: source connection ID and replication stream ID are required")
+    }
 	return filament.ReplicationStreamPlan{
 		Resources:        streams,
-		ConsumerName:     "rabbitmq-streams",
+		ConsumerName:     "filament-" + req.ReplicationStreamID,
 		ConsumerConfig:   map[string]any{"streams": slices.Clone(streams)},
 		ContinuityConfig: map[string]any{"source_connection_id": req.SourceConnectionID, "streams": slices.Clone(streams)},
 	}, nil
