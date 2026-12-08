@@ -105,7 +105,12 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 	return s.current.Begin(ctx)
 }
 
+// Apply passes KnownNewKeys only to a sink with the baseline contract. The
+// pipeline sees that contract on every boundarySink.
 func (s *boundarySink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	if _, ok := s.current.(filament.BaselineSink); !ok {
+		opts.KnownNewKeys, opts.Landing = false, ""
+	}
 	return s.current.Apply(ctx, b, opts)
 }
 
@@ -125,8 +130,7 @@ func (s *boundarySink) Commit(ctx context.Context) error {
 }
 
 // Truncate passes a baseline's truncate to the current sink. A sink without
-// the contract keeps what it holds, as the pipeline does for an unwrapped one,
-// and merges the KnownNewKeys rows that Apply passes it.
+// the contract keeps what it holds, as the pipeline does for an unwrapped one.
 func (s *boundarySink) Truncate(ctx context.Context, resource string) error {
 	sink, ok := s.current.(filament.BaselineSink)
 	if !ok {

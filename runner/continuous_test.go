@@ -977,6 +977,38 @@ func TestBoundarySinkForwardsBaselineTruncate(t *testing.T) {
 	}
 }
 
+type optionsSink struct {
+	continuousTestSink
+	opts filament.ApplyOptions
+}
+
+func (s *optionsSink) Apply(_ context.Context, _ *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	s.opts = opts
+	return filament.WriteReceipt{}, nil
+}
+
+type optionsBaselineSink struct{ optionsSink }
+
+func (*optionsBaselineSink) Truncate(context.Context, string) error { return nil }
+
+// Every boundary sink shows the pipeline the baseline contract, so it keeps
+// known new keys from a sink that never signed up for them.
+func TestBoundarySinkPassesKnownNewKeysToBaselineSinksOnly(t *testing.T) {
+	plain, baseline := &optionsSink{}, &optionsBaselineSink{}
+	marked := filament.ApplyOptions{Policy: filament.WritePolicy{Resource: "events"}, KnownNewKeys: true, Landing: "events/1"}
+	for _, sink := range []filament.Sink{plain, baseline} {
+		if _, err := newBoundarySink(sink, nil).Apply(t.Context(), nil, marked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plain.opts.KnownNewKeys || plain.opts.Landing != "" || plain.opts.Policy.Resource != "events" {
+		t.Fatalf("plain sink got %+v", plain.opts)
+	}
+	if !baseline.opts.KnownNewKeys || baseline.opts.Landing != "events/1" {
+		t.Fatalf("baseline sink got %+v", baseline.opts)
+	}
+}
+
 // A source is told which destinations keep their rows: the merged ones behind
 // a sink that cannot empty a table.
 func TestRetainedResources(t *testing.T) {
