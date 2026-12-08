@@ -194,9 +194,10 @@ implementation is required.
 
 The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it. Tables are read one at a time, in windows of `shard_pages` heap
-blocks. Each window is its own write boundary, between boundaries of streamed
-changes. The slot is acknowledged as windows land, so retained WAL and the
-vacuum horizon do not grow with the size of the copy.
+blocks. Each window is its own write boundary. Streamed changes are read between
+windows, about once per commit interval of the sink. The slot is acknowledged as
+those changes land, so retained WAL and the vacuum horizon do not grow with the
+size of the copy.
 
 A restart resumes the copy at its last certified window. A table starts its
 copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
@@ -206,10 +207,12 @@ added to a running stream is read the same way and joins the stream once its
 copy completes.
 
 Rows that no transaction changed since the table's copy began land as plain
-inserts, without a merge, on sinks that support it. The rest of a window goes
-through the sink's merge in the next boundary. Creating the pipeline's slot
-waits for transactions already open on the source to finish. Copying a table
-does not.
+inserts, without a merge, on sinks that support it. The other rows are collected
+across windows and go through the sink's merge together, before the next
+streamed changes. Creating the pipeline's slot waits for transactions already
+open on the source to finish. A table added to a running stream waits only for
+transactions already writing to that table, and the rest of the stream continues
+meanwhile.
 
 Set `snapshot_mode=none` to start with changes only. After a checkpoint is
 certified, restarts resume from that position without repeating the snapshot.
