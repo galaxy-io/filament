@@ -792,6 +792,49 @@ func TestLogSessionReadsTheLogAtTheSinksRate(t *testing.T) {
 	}
 }
 
+// A share that runs out while an epoch commits leaves the next read to the
+// windows. One with time left goes on.
+func TestLogSessionShareRunsOutBetweenReads(t *testing.T) {
+	for name, tc := range map[string]struct {
+		passed  time.Duration
+		domains int
+	}{"time left": {0, 1}, "ran out": {time.Hour, 2}} {
+		t.Run(name, func(t *testing.T) {
+			transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
+			go transport.keepBusy(t.Context())
+			s := newTestLogSession(t, transport, newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"}), nil)
+			each := filament.Boundary{MaxRecords: 1, MaxWait: time.Minute}
+			readEpoch(t, s, each)
+			if c := readEpoch(t, s, each); len(c.Positions) != 1 {
+				t.Fatalf("the log's read covered %v", c.Positions)
+			}
+			s.pace.share = time.Minute
+			s.pace.from = time.Now().Add(-tc.passed)
+			if c := readEpoch(t, s, each); len(c.Positions) != tc.domains {
+				t.Fatalf("the next read covered %v, want %d domains", c.Positions, tc.domains)
+			}
+		})
+	}
+}
+
+// A log already read to where it stands gives its read back at once, and
+// leaves later transactions for its next share.
+func TestLogSessionAlreadyAtTheCurrentHead(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
+	go transport.keepBusy(t.Context())
+	b := newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"})
+	s := newPolledLogSession(t, transport, b, nil, filament.Position{}, true, func(o *LogSessionOptions[fakeEvent]) {
+		o.CurrentHead = func(context.Context) (filament.Position, error) { return logPos(5), nil }
+	})
+	var domains []int
+	for range 3 {
+		domains = append(domains, len(readEpoch(t, s, alternating).Positions))
+	}
+	if !slices.Equal(domains, []int{2, 0, 2}) || s.consumed != 0 {
+		t.Fatalf("epochs covered %v domains and %d events, want a window, nothing, a window", domains, s.consumed)
+	}
+}
+
 // Between windows a log that never goes quiet is read to where it stood, over
 // as many epochs as that takes, and no further.
 func TestLogSessionReadsToTheCurrentHead(t *testing.T) {

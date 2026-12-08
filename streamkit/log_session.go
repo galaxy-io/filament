@@ -175,6 +175,11 @@ func (p *logPace) due() bool {
 	return !p.from.IsZero() || time.Since(p.turned) >= p.interval
 }
 
+// spent reports that the log's share ran out, as it can while an epoch commits.
+func (p *logPace) spent() bool {
+	return !p.from.IsZero() && time.Since(p.from) >= p.share
+}
+
 type logAck struct {
 	ctx     context.Context
 	through filament.Position
@@ -284,6 +289,9 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 		}
 	}()
 	began := time.Now()
+	if s.pace.spent() {
+		s.pace = logPace{}
+	}
 	s.pace.interval = b.MaxAge
 	c, handled, err := s.turn(ctx, out)
 	if err != nil {
@@ -348,7 +356,9 @@ func (s *LogSession[E]) takeOver(ctx context.Context) error {
 		return fmt.Errorf("%s: current log position: %w", s.opts.Name, err)
 	}
 	s.pace.head = head
-	return nil
+	// The last epoch may already have ended there.
+	s.pace.reached, err = s.past(s.position, head)
+	return err
 }
 
 // turn offers the read to the session's turn, if it has one.
