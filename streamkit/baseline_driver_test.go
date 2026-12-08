@@ -154,6 +154,19 @@ func TestSplitBaselineCursors(t *testing.T) {
 	}
 }
 
+func TestDropBaselineCursors(t *testing.T) {
+	committed := filament.DomainPositions{logDomain: logPos(5), BaselineDomain(logDomain, "a"): {}, BaselineDomain(logDomain, "ab"): {}}
+	if !DropBaselineCursors(committed, []string{"a", "c"}) || len(committed) != 2 {
+		t.Fatalf("committed = %v", committed)
+	}
+	if _, ok := committed[BaselineDomain(logDomain, "a")]; ok {
+		t.Fatal("the reset table kept its cursor")
+	}
+	if DropBaselineCursors(committed, []string{"a"}) {
+		t.Fatal("dropped a cursor that was not there")
+	}
+}
+
 func TestPlanBaselines(t *testing.T) {
 	done := BaselineCursor{Generation: 2, Seq: 5, Done: true}
 	open := BaselineCursor{Generation: 1, Seq: 2}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -284,6 +285,19 @@ func SplitBaselineCursors(log filament.DomainKey, codec string, committed filame
 		cursors[table] = c
 	}
 	return positions, cursors, nil
+}
+
+// DropBaselineCursors removes the cursors of tables that must be read again in
+// full, and reports whether there were any. A pending member with a cursor
+// resumes it, so a member that is reset must lose its own.
+func DropBaselineCursors(committed filament.DomainPositions, tables []string) bool {
+	before := len(committed)
+	for log := range maps.Clone(committed) {
+		for _, table := range tables {
+			delete(committed, BaselineDomain(log, table))
+		}
+	}
+	return len(committed) < before
 }
 
 // PlanBaselines chooses the tables a session reads baselines for. A stream
