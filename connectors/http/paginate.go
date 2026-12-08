@@ -209,10 +209,11 @@ func responseCursor(res manifest.Resource, raw []byte, seen map[string]bool) (st
 
 // stopsOnEmptyStrictPage is stopsOnEmptyPage for strict cursor pages. Only an
 // empty records array counts: missing or null records are a malformed envelope
-// and must still fail the strict cursor check.
+// and must still fail the strict cursor check, and a non-empty array whose
+// items decode to no records (such as [null]) is not the end of the walk.
 func stopsOnEmptyStrictPage(res manifest.Resource, raw []byte, records []map[string]any) bool {
-	return stopsOnEmptyPage(res, records) &&
-		gjson.GetBytes(raw, strings.TrimPrefix(res.Response.RecordsPath, "$.")).IsArray()
+	arr := gjson.GetBytes(raw, strings.TrimPrefix(res.Response.RecordsPath, "$."))
+	return stopsOnEmptyPage(res, records) && arr.IsArray() && len(arr.Array()) == 0
 }
 
 // finishStrictEmptyPage ends a strict cursor walk on an empty page. In token

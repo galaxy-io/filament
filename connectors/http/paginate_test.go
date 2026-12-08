@@ -738,6 +738,32 @@ func TestStrictCursorStopOnEmptyIgnoresCursorOnEmptyPage(t *testing.T) {
 	}
 }
 
+// With strict and stop_on_empty, a records array whose items all decode to no
+// records, such as [null], is not an empty page: the walk must follow the
+// cursor instead of ending early and dropping the pages after it.
+func TestStrictCursorStopOnEmptyContinuesPastNullOnlyPage(t *testing.T) {
+	manifest := strings.Replace(scrollTestManifest, "        stop_on_empty: true\n",
+		"        more: has_more\n        strict: true\n        stop_on_empty: true\n", 1)
+	if manifest == scrollTestManifest {
+		t.Fatal("fixture did not add strict")
+	}
+	api, params := scrollAPI(t, map[string]string{
+		"":   `{"data":[{"id":"c1"}],"scroll_param":"s1","has_more":true}`,
+		"s1": `{"data":[null],"scroll_param":"s2","has_more":true}`,
+		"s2": `{"data":[{"id":"c2"}],"scroll_param":"s3","has_more":false}`,
+	})
+	ids, err := extractScroll(t, manifest, api.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ids, ",") != "c1,c2" {
+		t.Fatalf("ids=%v, want [c1 c2]", ids)
+	}
+	if strings.Join(*params, ",") != ",s1,s2" {
+		t.Fatalf("scroll params=%v, want [\"\" s1 s2]", *params)
+	}
+}
+
 // With strict and stop_on_empty, only an empty records array ends the walk. A
 // page with missing or null records is a malformed envelope and still fails
 // the strict cursor check instead of ending the walk quietly.
