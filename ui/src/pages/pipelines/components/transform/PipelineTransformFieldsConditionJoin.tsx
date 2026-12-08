@@ -5,7 +5,6 @@ import { styled } from "@linaria/react";
 import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
-import Tooltip from "@galaxy-io/dls/tooltip/Tooltip";
 
 import { TRANSFORM_CONDITION_JOIN_TO_OPPOSITE_MAP } from "@/pages/pipelines/components/transform/constants";
 import { usePipelineTransformFieldsEditor } from "@/pages/pipelines/components/transform/PipelineTransformFieldsProvider";
@@ -38,13 +37,16 @@ const PipelineTransformFieldsConditionJoin: FC<PipelineTransformFieldsConditionJ
   const { isDisabled } = usePipelineTransformFieldsEditor();
   const opposite = TRANSFORM_CONDITION_JOIN_TO_OPPOSITE_MAP[join];
   return (
-    <Tooltip body={`Switch to ${opposite}`}>
-      <JoinButton type="button" disabled={isDisabled} onClick={() => onChange(opposite)}>
-        <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY} lineClamp={1}>
-          {join}
-        </Text>
-      </JoinButton>
-    </Tooltip>
+    <JoinButton
+      type="button"
+      aria-label={`Switch to ${opposite}`}
+      disabled={isDisabled}
+      onClick={() => onChange(opposite)}
+    >
+      <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY} lineClamp={1}>
+        {join}
+      </Text>
+    </JoinButton>
   );
 };
 

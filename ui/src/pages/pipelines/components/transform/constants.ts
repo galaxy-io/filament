@@ -64,6 +64,7 @@ export const TRANSFORM_BOX_PAD: Space = 8;
 export const TRANSFORM_HEADER_PADDING_X: Space = 12;
 export const TRANSFORM_HEADER_PADDING_Y: Space = 8;
 export const TRANSFORM_SELECT_SEARCH_THRESHOLD = 8;
+export const TRANSFORM_YAML_ASIDE_WIDTH = 360;
 export const TRANSFORM_DRAG_DISTANCE = 4;
 export const TRANSFORM_NEW_COLUMN_SUFFIX = "_v2";
 export const TRANSFORM_RAW_STEP_LABEL = "Defined outside the builder";

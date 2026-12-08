@@ -168,5 +168,7 @@ export const usePipelineTransformFieldsValidation = (
     pending !== null ||
     (requiresValidation && !isFresh);
 
-  return { editor, issues, warnings, pending, typeSummary, isComplete, isSaveDisabled };
+  const yaml = validation.data?.yaml ?? "";
+
+  return { editor, issues, warnings, pending, typeSummary, yaml, isComplete, isSaveDisabled };
 };

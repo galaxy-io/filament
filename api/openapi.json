@@ -3944,7 +3944,7 @@
         "enum": [
           "NULL_VALUE"
         ],
-        "description": "Represents a JSON `null`.\n\n `NullValue` is a sentinel, using an enum with only one value to represent\n the null value for the `Value` type union.\n\n A field of type `NullValue` with any value other than `0` is considered\n invalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`\n set as a JSON `null` regardless of the integer value, and so will round trip\n to a `0` value."
+        "description": "`NullValue` is a singleton enumeration to represent the null value for the\n `Value` type union.\n\n The JSON representation for `NullValue` is JSON `null`."
       },
       "google.protobuf.Struct": {
         "type": "object",
@@ -7651,6 +7651,11 @@
             "title": "output_arrow_schema",
             "format": "byte",
             "description": "output_arrow_schema is output_columns as an Arrow IPC schema, to seed an alchemy contract."
+          },
+          "yaml": {
+            "type": "string",
+            "title": "yaml",
+            "description": "yaml is the transform as the yaml document a definition is written in,\n empty when it did not parse."
           }
         },
         "title": "ValidateTransformResponse",

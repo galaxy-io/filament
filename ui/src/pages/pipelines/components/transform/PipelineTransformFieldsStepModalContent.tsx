@@ -1,6 +1,6 @@
-import type { FC } from "react";
+import { type FC, useState } from "react";
 
-import { FunctionIcon, TrashIcon } from "@phosphor-icons/react";
+import { CodeIcon, FunctionIcon, TrashIcon } from "@phosphor-icons/react";
 import { match } from "ts-pattern";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
@@ -20,6 +20,7 @@ import PipelineTransformFieldsStepDrop from "@/pages/pipelines/components/transf
 import PipelineTransformFieldsStepRename from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepRename";
 import PipelineTransformFieldsStepResult from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepResult";
 import PipelineTransformFieldsStepSentence from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepSentence";
+import PipelineTransformFieldsStepYaml from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepYaml";
 import PipelineTransformFieldsSubject from "@/pages/pipelines/components/transform/PipelineTransformFieldsSubject";
 import {
   type PipelineTransformFieldsDraft,
@@ -37,8 +38,9 @@ const PipelineTransformFieldsStepModalContent: FC<PipelineTransformFieldsStepMod
 }) => {
   const { isReadOnly } = usePipelineTransformFieldsEnvironment();
   const { setDraft, cancel, save, removeStep } = usePipelineTransformFieldsActions();
-  const { editor, issues, warnings, pending, typeSummary, isComplete, isSaveDisabled } =
+  const { editor, issues, warnings, pending, typeSummary, yaml, isComplete, isSaveDisabled } =
     usePipelineTransformFieldsValidation(draft, isOpen);
+  const [isYamlOpen, setIsYamlOpen] = useState(false);
   const { id, step } = draft;
   const isNew = id === null;
 
@@ -50,7 +52,12 @@ const PipelineTransformFieldsStepModalContent: FC<PipelineTransformFieldsStepMod
       }}
       icon={FunctionIcon}
       hasDividers
-      size={ModalSize.LARGE}
+      size={ModalSize.MEDIUM}
+      aside={
+        isYamlOpen ? (
+          <PipelineTransformFieldsStepYaml yaml={yaml} onClose={() => setIsYamlOpen(false)} />
+        ) : null
+      }
       header={isNew ? "Add step" : "Edit step"}
       footer={
         <Flex
@@ -71,6 +78,13 @@ const PipelineTransformFieldsStepModalContent: FC<PipelineTransformFieldsStepMod
             />
           </FlexItem>
           <Flex alignItems={AlignItems.CENTER} gap={8} shrink={0}>
+            <Button
+              icon={CodeIcon}
+              variant={ButtonVariant.TERTIARY}
+              onClick={() => setIsYamlOpen((prev) => !prev)}
+              isActive={isYamlOpen}
+              ariaLabel="YAML"
+            />
             {id !== null && (
               <Button
                 icon={TrashIcon}
@@ -78,7 +92,6 @@ const PipelineTransformFieldsStepModalContent: FC<PipelineTransformFieldsStepMod
                 onClick={() => removeStep(id)}
                 isDisabled={isReadOnly}
                 ariaLabel="Delete step"
-                tooltip="Delete step"
               />
             )}
             <Button label="Cancel" variant={ButtonVariant.SECONDARY} onClick={cancel} />

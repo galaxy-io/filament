@@ -91,7 +91,6 @@ const PipelineTransformFieldsStepHeader: FC<
               onOpen();
             }}
             ariaLabel="Edit step"
-            tooltip="Edit step"
           />
         ) : undefined
       }
