@@ -25,11 +25,12 @@ const PipelineTransformFieldsStepSentence: FC<PipelineTransformFieldsStepSentenc
   const parts = formatTransformStep(step, functionsByName);
   const noun = getTransformStepPlaceholderNoun(step);
 
-  if (noun !== null) {
-    const verb = parts.find((part) => part.kind === TransformSummaryPartKind.VERB);
+  const verb = parts.find((part) => part.kind === TransformSummaryPartKind.VERB);
+
+  if (noun !== null && verb !== undefined) {
     return (
       <>
-        {verb?.text} <Span variant={SpanVariant.TERTIARY}>{noun}</Span>
+        {verb.text} <Span variant={SpanVariant.TERTIARY}>{noun}</Span>
       </>
     );
   }

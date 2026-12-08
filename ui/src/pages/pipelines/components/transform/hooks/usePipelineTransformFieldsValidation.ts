@@ -59,7 +59,7 @@ export const usePipelineTransformFieldsValidation = (
     isReadOnly,
   } = usePipelineTransformFieldsEnvironment();
   const savedIssues = usePipelineTransformFieldsIssues();
-  const pending = usePipelineTransformFieldsAlchemyBuild(draft.step);
+  const pending = usePipelineTransformFieldsAlchemyBuild(draft.step, isEnabled);
   const requiresValidation = sourceConnectionId !== "";
 
   const prefixDefinition = useMemo(() => {
@@ -168,7 +168,17 @@ export const usePipelineTransformFieldsValidation = (
     pending !== null ||
     (requiresValidation && !isFresh);
 
-  const yaml = validation.data?.yaml ?? "";
+  const yaml = isValidatable ? (validation.data?.yaml ?? "") : "";
 
-  return { editor, issues, warnings, pending, typeSummary, yaml, isComplete, isSaveDisabled };
+  return {
+    editor,
+    issues,
+    warnings,
+    pending,
+    typeSummary,
+    yaml,
+    isComplete,
+    isLoading: isPrefixPending,
+    isSaveDisabled,
+  };
 };

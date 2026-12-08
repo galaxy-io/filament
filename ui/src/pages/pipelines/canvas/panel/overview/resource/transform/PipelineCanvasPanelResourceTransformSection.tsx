@@ -50,7 +50,7 @@ const PipelineCanvasPanelResourceTransformSection: FC = () => {
         isOpen={isOpen}
         onToggle={() => setIsOpen((prev) => !prev)}
         trailing={
-          isReadOnly ? undefined : (
+          isReadOnly || !hasContent ? undefined : (
             <Button
               label="Add step"
               icon={PlusIcon}

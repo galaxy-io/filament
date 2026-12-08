@@ -38,8 +38,17 @@ const PipelineTransformFieldsStepModalContent: FC<PipelineTransformFieldsStepMod
 }) => {
   const { isReadOnly } = usePipelineTransformFieldsEnvironment();
   const { setDraft, cancel, save, removeStep } = usePipelineTransformFieldsActions();
-  const { editor, issues, warnings, pending, typeSummary, yaml, isComplete, isSaveDisabled } =
-    usePipelineTransformFieldsValidation(draft, isOpen);
+  const {
+    editor,
+    issues,
+    warnings,
+    pending,
+    typeSummary,
+    yaml,
+    isComplete,
+    isLoading,
+    isSaveDisabled,
+  } = usePipelineTransformFieldsValidation(draft, isOpen);
   const [isYamlOpen, setIsYamlOpen] = useState(false);
   const { id, step } = draft;
   const isNew = id === null;
@@ -75,6 +84,7 @@ const PipelineTransformFieldsStepModalContent: FC<PipelineTransformFieldsStepMod
               pending={pending}
               typeSummary={typeSummary}
               isComplete={isComplete}
+              isLoading={isLoading}
             />
           </FlexItem>
           <Flex alignItems={AlignItems.CENTER} gap={8} shrink={0}>

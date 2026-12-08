@@ -29,6 +29,7 @@ interface PipelineTransformFieldsStepResultProps {
   pending: string | null;
   typeSummary: string;
   isComplete: boolean;
+  isLoading: boolean;
 }
 
 const PipelineTransformFieldsStepResult: FC<PipelineTransformFieldsStepResultProps> = ({
@@ -39,11 +40,12 @@ const PipelineTransformFieldsStepResult: FC<PipelineTransformFieldsStepResultPro
   pending,
   typeSummary,
   isComplete,
+  isLoading,
 }) => {
   if (issues.length > 0 || pending !== null) {
     return <PipelineTransformFieldsIssuesChip issues={issues} pending={pending} />;
   }
-  if (!isComplete) return null;
+  if (!isComplete || isLoading) return null;
 
   const sign = (kind: TransformResultKind) => (
     <Text

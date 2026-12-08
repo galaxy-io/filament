@@ -12,7 +12,7 @@ func TestFormatRoundTrips(t *testing.T) {
 		{"drop":["internal_notes","legacy_id"]},
 		{"compute":{"name_clean":{"trim":{"upper":{"col":"name"}}}}},
 		{"compute":{"resource":{"replace":[{"col":"resource"},"a","b"]}}},
-		{"compute":{"status":"archived","count":14,"ratio":0.5,"active":true},"where":{"and":[{"not":{"is_null":{"col":"deleted_at"}}},{"eq":[{"col":"plan"},"free"]}]}},
+		{"compute":{"status":"archived","count":14,"ratio":0.5,"whole":2.0,"large":1e21,"active":true},"where":{"and":[{"not":{"is_null":{"col":"deleted_at"}}},{"eq":[{"col":"plan"},"free"]}]}},
 		{"alchemy":{"function":"fn_1","version":3}}
 	]}}}`
 	want, err := Parse([]byte(doc))

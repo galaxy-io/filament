@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -98,7 +100,8 @@ func (e *Expr) UnmarshalYAML(n *yaml.Node) error {
 
 // MarshalYAML writes the forms UnmarshalYAML reads: a scalar literal, a
 // {col: name} reference, or a call whose single argument is inlined and whose
-// several arguments are a list.
+// several arguments are a list. A whole-number float keeps its decimal point,
+// or it would read back as an integer.
 func (e Expr) MarshalYAML() (any, error) {
 	switch {
 	case e.Fn != "" && len(e.Args) == 1:
@@ -106,6 +109,9 @@ func (e Expr) MarshalYAML() (any, error) {
 	case e.Fn != "":
 		return map[string][]Expr{e.Fn: e.Args}, nil
 	case e.Lit != nil:
+		if f, ok := e.Lit.(float64); ok && f == math.Trunc(f) && !math.IsInf(f, 0) {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: strconv.FormatFloat(f, 'f', 1, 64)}, nil
+		}
 		return e.Lit, nil
 	default:
 		return map[string]string{"col": e.Col}, nil
