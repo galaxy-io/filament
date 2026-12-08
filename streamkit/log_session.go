@@ -25,9 +25,9 @@ import (
 //     coverage through the source lifecycle.
 //   - Acknowledge confirms a certified position to the log after checking
 //     live authority and that the position never regresses.
-//   - An optional turn takes reads for other work, such as baseline windows,
-//     between log reads. While it has more, a log read between two turns ends
-//     once the log is drained instead of waiting out the boundary.
+//   - An optional turn takes reads for other work, such as baseline windows.
+//     While it has more, the log is read once per boundary MaxAge, the rate
+//     the sink wants commits at, and only as far as it stood by then.
 
 // LogTransport is a source's connection to its change log. Only the session's
 // pump calls it.
@@ -94,13 +94,16 @@ type LogSessionOptions[E any] struct {
 	Transport        LogTransport[E]
 	Decoder          LogDecoder[E]
 	// Turn is optional. A turn with a Pending method holds a draining run
-	// open while it reports work left, and shortens the log reads between its
-	// turns.
+	// open while it reports work left, and shares reads with the log.
 	Turn LogTurn
 	// Head is optional: where the log stood when the session opened. A
 	// draining run is caught up once the session reports it or reads the log
 	// idle.
 	Head filament.Position
+	// CurrentHead is optional: where the log stands now. Between turns the log
+	// is read that far. Without it, such a read ends when the log goes quiet or
+	// has had its share of time.
+	CurrentHead func(context.Context) (filament.Position, error)
 	// Polled says an idle read proves nothing, because the transport polls the
 	// log or its server can fall silent while it works. Only reaching Head
 	// catches the session up.
@@ -140,14 +143,37 @@ type LogSession[E any] struct {
 	// idle records that the last log read found nothing to report in a quiet
 	// log, and headed that a log read reached Head.
 	idle, headed bool
-	// turned is when the first turn since the last log read began, zero when
-	// none did.
+	pace         logPace
+}
+
+// logPace shares reads between turns and the log while turns are pending.
+// Turns run for an interval. The log then reads to where it stands, over as
+// many epochs as that takes, for no longer than the turns did.
+type logPace struct {
+	// interval is the MaxAge of the boundary being read.
+	interval time.Duration
+	// turned is when the turns began, zero when the log has read since.
 	turned time.Time
+	// from is when the log took over, zero while turns run. It reads for at
+	// most share, or until it reaches head.
+	from  time.Time
+	share time.Duration
+	head  filament.Position
+	// reached records that it did.
+	reached bool
 }
 
 // minLogShare is the least time a log that stays busy is read for between
 // turns.
 const minLogShare = time.Second
+
+// due reports that the log reads next.
+func (p *logPace) due() bool {
+	if p.turned.IsZero() {
+		return false
+	}
+	return !p.from.IsZero() || time.Since(p.turned) >= p.interval
+}
 
 type logAck struct {
 	ctx     context.Context
@@ -185,8 +211,10 @@ func NewLogSession[E any](ctx context.Context, opts LogSessionOptions[E]) (*LogS
 		cancel()
 		return nil, err
 	}
-	if t, ok := opts.Turn.(interface{ follow(caughtUp func() bool) }); ok {
-		t.follow(s.logCaughtUp)
+	if t, ok := opts.Turn.(interface {
+		follow(caughtUp, due func() bool)
+	}); ok {
+		t.follow(s.logCaughtUp, s.pace.due)
 	}
 	go s.pump(pumpCtx)
 	return s, nil
@@ -224,16 +252,20 @@ func (s *LogSession[E]) drained() bool {
 }
 
 // reach records whether the log, read through p, has reached Head.
-func (s *LogSession[E]) reach(p filament.Position) error {
-	if s.headed || s.opts.Head.Codec == "" {
-		return nil
+func (s *LogSession[E]) reach(p filament.Position) (err error) {
+	if !s.headed {
+		s.headed, err = s.past(p, s.opts.Head)
 	}
-	order, err := s.opts.Codec.Compare(p, s.opts.Head)
-	if err != nil {
-		return err
+	return err
+}
+
+// past reports whether p is at or after head. None is past no head.
+func (s *LogSession[E]) past(p, head filament.Position) (bool, error) {
+	if p.Codec == "" || head.Codec == "" {
+		return false, nil
 	}
-	s.headed = order == filament.PositionAfter || order == filament.PositionEqual
-	return nil
+	order, err := s.opts.Codec.Compare(p, head)
+	return order == filament.PositionAfter || order == filament.PositionEqual, err
 }
 
 // Read lands one epoch: a turn's, or the log's through complete transactions.
@@ -252,13 +284,14 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 		}
 	}()
 	began := time.Now()
+	s.pace.interval = b.MaxAge
 	c, handled, err := s.turn(ctx, out)
 	if err != nil {
 		return coverage, err
 	}
 	if handled {
-		if s.turned.IsZero() {
-			s.turned = began
+		if s.pace.turned.IsZero() {
+			s.pace.turned = began
 		}
 		// The log may have moved while the turn read, so neither the last read
 		// nor the last quiet receive says anything about it now.
@@ -266,10 +299,16 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 		s.quiet.Store(-1)
 		return s.report(ctx, out, c)
 	}
-	b, yields := s.share(b)
+	b, yields, err := s.share(ctx, b)
+	if err != nil {
+		return coverage, err
+	}
 	end, err := s.readLog(ctx, out, b, yields)
 	if err != nil {
 		return coverage, err
+	}
+	if s.pace.reached || s.drained() || time.Since(s.pace.from) >= s.pace.share {
+		s.pace = logPace{}
 	}
 	// A read that yields stops at the first quiet moment, which is too short to
 	// tell an idle log from a source that has not answered yet.
@@ -277,20 +316,39 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 	return s.cut(ctx, out, end)
 }
 
-// share bounds a log read that follows a turn while more turns wait. Such a
-// read yields once the log is drained. A log that stays busy gets as long as
-// the turns before it took, their commits included, within the boundary.
-func (s *LogSession[E]) share(b filament.Boundary) (filament.Boundary, bool) {
-	turned := s.turned
-	s.turned = time.Time{}
-	if turned.IsZero() || !s.turnPending() {
-		return b, false
+// share bounds a log read that follows turns while more wait. Such a read
+// yields once it reaches where the log stood when the turns stopped, or the log
+// goes quiet. A log it cannot catch up with gets as long as the turns took,
+// their commits included, within the boundary.
+func (s *LogSession[E]) share(ctx context.Context, b filament.Boundary) (filament.Boundary, bool, error) {
+	if s.pace.turned.IsZero() || !s.turnPending() {
+		return b, false, nil
 	}
-	share := max(time.Since(turned), minLogShare)
-	if b.MaxAge == 0 || share < b.MaxAge {
-		b.MaxAge = share
+	if s.pace.from.IsZero() {
+		if err := s.takeOver(ctx); err != nil {
+			return b, false, err
+		}
 	}
-	return b, true
+	left := max(s.pace.share-time.Since(s.pace.from), time.Millisecond)
+	if b.MaxAge == 0 || left < b.MaxAge {
+		b.MaxAge = left
+	}
+	return b, true, nil
+}
+
+// takeOver starts the log's share after turns.
+func (s *LogSession[E]) takeOver(ctx context.Context) error {
+	s.pace.from = time.Now()
+	s.pace.share = max(time.Since(s.pace.turned), minLogShare)
+	if s.opts.CurrentHead == nil {
+		return nil
+	}
+	head, err := s.opts.CurrentHead(ctx)
+	if err != nil {
+		return fmt.Errorf("%s: current log position: %w", s.opts.Name, err)
+	}
+	s.pace.head = head
+	return nil
 }
 
 // turn offers the read to the session's turn, if it has one.
@@ -311,7 +369,7 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 		return end, err
 	}
 	defer tracker.Close()
-	ended := func() bool { return tracker.Requested() || (yields && s.drained()) }
+	ended := func() bool { return tracker.Requested() || (yields && (s.pace.reached || s.drained())) }
 	for s.opts.Decoder.InTransaction() || !ended() {
 		select {
 		case <-ctx.Done():
@@ -337,13 +395,30 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 func (s *LogSession[E]) decode(ctx context.Context, out filament.StreamRecordSink, tracker *BoundaryTracker, event E) (filament.Position, error) {
 	s.consumed++
 	step, err := s.opts.Decoder.Decode(ctx, out, event)
-	if err == nil && step.Through.Codec != "" && !s.opts.Decoder.InTransaction() {
-		err = s.reach(step.Through)
+	if err == nil && !s.opts.Decoder.InTransaction() {
+		err = s.readThrough(step)
 	}
 	if err != nil || (step.Rows == 0 && step.Bytes == 0) {
 		return step.Completed, err
 	}
 	return step.Completed, tracker.Add(step.Rows, step.Bytes)
+}
+
+// readThrough records how far an event proves the log was read.
+func (s *LogSession[E]) readThrough(step LogStep) error {
+	if step.Through.Codec != "" {
+		if err := s.reach(step.Through); err != nil {
+			return err
+		}
+	}
+	for _, p := range []filament.Position{step.Through, step.Completed} {
+		passed, err := s.past(p, s.pace.head)
+		if err != nil {
+			return err
+		}
+		s.pace.reached = s.pace.reached || passed
+	}
+	return nil
 }
 
 // cut ends a log read at end. A read that completed nothing reports nothing,

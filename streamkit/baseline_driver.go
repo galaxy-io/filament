@@ -49,11 +49,17 @@ type BaselineReader interface {
 	// any row or control and returns the cursor after the window, with Done
 	// set once the table is read through. Baselines advances its sequence.
 	ReadWindow(ctx context.Context, w *BaselineWindow) (BaselineCursor, error)
-	// Holding reports a window whose next epoch must follow before the log
-	// reads on, such as one that owes a merge.
+	// Holding reports an epoch that must follow before the log reads on, such
+	// as the merge that earlier windows owe.
 	Holding() bool
 	// Close releases what a held window keeps open.
 	Close(ctx context.Context)
+}
+
+// BaselineGate is a BaselineReader that may hold back the baseline of a table
+// that rejoins the stream. The log reads on meanwhile.
+type BaselineGate interface {
+	Ready(ctx context.Context, table string) (bool, error)
 }
 
 // BaselineWindow is one window's epoch.
@@ -65,6 +71,9 @@ type BaselineWindow struct {
 	Table string
 	// Cursor is the table's cursor before the window, nil before its anchor.
 	Cursor *BaselineCursor
+	// LogNext says the log reads as soon as the reader holds nothing, so it
+	// reads what it holds and not another window.
+	LogNext bool
 
 	b     *Baselines
 	begun bool
@@ -132,8 +141,10 @@ type Baselines struct {
 	at      filament.Position
 	// planned records that an epoch carried the planned cursors.
 	planned bool
-	// logCaughtUp reports that the log reached where it stood at open.
-	logCaughtUp func() bool
+	// logCaughtUp reports that the log reached where it stood at open, and
+	// logDue that it is the log's time to read. Without a session to follow,
+	// windows and log reads alternate.
+	logCaughtUp, logDue func() bool
 }
 
 type baselineState struct {
@@ -164,7 +175,7 @@ func (b *Baselines) MembershipChanged(revision int64) {
 }
 
 // follow gives the baselines their session's view of the log.
-func (b *Baselines) follow(caughtUp func() bool) { b.logCaughtUp = caughtUp }
+func (b *Baselines) follow(caughtUp, due func() bool) { b.logCaughtUp, b.logDue = caughtUp, due }
 
 // Pending reports a table whose baseline is not read to its end.
 func (b *Baselines) Pending() bool { return b.current() != nil }
@@ -178,24 +189,28 @@ func (b *Baselines) current() *baselineState {
 	return nil
 }
 
-// Turn reads the current table's next window, alternating with log reads,
-// unless a held window's next epoch must come first. A table that rejoins the
+// Turn reads the current table's next window, unless the log is due and no held
+// epoch must come first. A table that rejoins the
 // stream leaves every turn to the log until it has caught up.
 func (b *Baselines) Turn(ctx context.Context, out filament.StreamRecordSink, at filament.Position) (filament.Coverage, bool, error) {
 	t := b.current()
 	if t == nil {
 		return filament.Coverage{}, false, nil
 	}
-	if t.Rejoins && t.Cursor == nil && b.logCaughtUp != nil && !b.logCaughtUp() {
-		return filament.Coverage{}, false, nil
+	if ready, err := b.ready(ctx, t); err != nil || !ready {
+		return filament.Coverage{}, false, err
 	}
-	if b.logTurn && !b.opts.Reader.Holding() {
+	due := b.logTurn
+	if b.logDue != nil {
+		due = b.logDue()
+	}
+	if due && !b.opts.Reader.Holding() {
 		b.logTurn = false
 		return filament.Coverage{}, false, nil
 	}
 	b.logTurn = true
 	b.at = at
-	w := &BaselineWindow{Out: out, At: at, Table: t.Name, Cursor: t.Cursor, b: b}
+	w := &BaselineWindow{Out: out, At: at, Table: t.Name, Cursor: t.Cursor, LogNext: due, b: b}
 	c, err := b.opts.Reader.ReadWindow(ctx, w)
 	if err != nil {
 		return filament.Coverage{}, true, err
@@ -227,6 +242,22 @@ func (b *Baselines) Turn(ctx context.Context, out filament.StreamRecordSink, at 
 	}
 	coverage.Activated = []string{t.Name}
 	return coverage, true, nil
+}
+
+// ready reports whether t's next window may be read. A table that rejoins the
+// stream waits for the log to catch up, and for its reader.
+func (b *Baselines) ready(ctx context.Context, t *baselineState) (bool, error) {
+	if !t.Rejoins || t.Cursor != nil {
+		return true, nil
+	}
+	if b.logCaughtUp != nil && !b.logCaughtUp() {
+		return false, nil
+	}
+	gate, ok := b.opts.Reader.(BaselineGate)
+	if !ok {
+		return true, nil
+	}
+	return gate.Ready(ctx, t.Name)
 }
 
 // plan adds a planned cursor for every table the session owes a first
