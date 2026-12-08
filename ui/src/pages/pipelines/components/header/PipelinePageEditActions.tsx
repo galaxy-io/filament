@@ -119,7 +119,7 @@ const PipelinePageEditActions: FC = () => {
 
   return (
     <>
-      <Chip label="Unsaved changes" variant={ChipVariant.WARNING} hasDot />
+      <Chip label="Unsaved changes" variant={ChipVariant.WARNING} hasDot isPill />
       <Button
         label="Undo"
         icon={ArrowUUpLeftIcon}

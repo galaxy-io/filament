@@ -82,9 +82,11 @@ Seven flows carry the product, four to set it up and three to operate it. A new 
 
 **The path.** The pipeline's **Canvas** tab → select a node or an edge, which opens the right sidebar → edit in the sidebar → the header shows unsaved changes and any save issues → **Save** writes a new version ("Pipeline saved"). Any earlier version can be previewed from history behind a preview banner.
 
-**How it should feel.** Safe to explore. Nothing reaches production until Save, Undo always works, and a preview is read-only. Problems are listed as you go, not at save time.
+**Transformations.** The Transformations section of a resource starts open and lists its steps as rows that reorder by drag. **Add step** and a click on a row open the step modal. Its primary button reads **Add step** or **Update step** (`⌘↵`), never Save, and puts the step in the canvas draft. Cancel and Escape change nothing. Delete sits in the edit modal's footer. The modal reads as a sentence. A blue alert on top states the step in plain words. The action row sits flush left, and each later clause has its word (as, to, and, then, where) in a label column to the left of its field, never inside the field. Each function argument has its own row with its name in the label column. Every clause word and argument name is lowercase and shares one sans style and one left edge, and the and/or that switches a group is the same word with an underline on hover. The All rows and Matching rows toggle carries no label, and each condition is one line (column, operator, value). Pickers that have their own remove button carry no clear button. The footer's left side shows what the step does to the schema (`+` adds, `~` replaces, `−` removes) or the red Invalid pill, never an error line under a field.
 
-**What breaks it.** Autosave. A change that applies without Save. Validation that waits for the click. A preview you can accidentally edit.
+**How it should feel.** Safe to explore. Nothing reaches production until Save, Undo always works, and a preview is read-only. Problems are listed as you go, not at save time. The header Save is the only button on the canvas that says Save.
+
+**What breaks it.** Autosave. A change that applies without Save. A second Save inside the sidebar or a modal. Validation that waits for the click. A preview you can accidentally edit.
 
 ### 4. Schedule and notify
 

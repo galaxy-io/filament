@@ -1,17 +1,15 @@
 import type { FC, MouseEvent, PropsWithChildren } from "react";
 
 import { styled } from "@linaria/react";
-import { CaretDownIcon, DotsSixVerticalIcon } from "@phosphor-icons/react";
+import { DotsSixVerticalIcon, PencilSimpleIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
-import Rotate from "@galaxy-io/dls/transform/Rotate";
 
 import {
   TRANSFORM_ACTION,
-  TRANSFORM_GAP,
   TRANSFORM_HANDLE,
   TRANSFORM_HEADER_PADDING_X,
   TRANSFORM_HEADER_PADDING_Y,
@@ -21,12 +19,10 @@ import PipelineTransformFieldsRow, {
 } from "@/pages/pipelines/components/transform/PipelineTransformFieldsRow";
 import type { PipelineTransformFieldsStepHandle } from "@/pages/pipelines/components/transform/types";
 
-const CARET_ROTATION_DEG = -180;
-const Header = styled.div<{ $isClickable: boolean; $isOpen: boolean }>`
+const Header = styled.div<{ $isClickable: boolean }>`
   width: 100%;
   min-width: 0;
-  padding: ${TRANSFORM_HEADER_PADDING_Y}px ${TRANSFORM_HEADER_PADDING_X}px
-    ${({ $isOpen }) => ($isOpen ? TRANSFORM_GAP : TRANSFORM_HEADER_PADDING_Y)}px;
+  padding: ${TRANSFORM_HEADER_PADDING_Y}px ${TRANSFORM_HEADER_PADDING_X}px;
 
   cursor: ${({ $isClickable }) => ($isClickable ? "pointer" : "default")};
 `;
@@ -61,19 +57,14 @@ const Handle = styled.button`
 const stopPropagation = (event: MouseEvent) => event.stopPropagation();
 
 interface PipelineTransformFieldsStepHeaderProps {
-  isOpen: boolean;
-  onToggle?: () => void;
+  onOpen?: () => void;
   handle?: PipelineTransformFieldsStepHandle;
 }
 
 const PipelineTransformFieldsStepHeader: FC<
   PropsWithChildren<PipelineTransformFieldsStepHeaderProps>
-> = ({ isOpen, onToggle, handle, children }) => (
-  <Header
-    $isClickable={!isOpen && onToggle !== undefined}
-    $isOpen={isOpen}
-    onClick={isOpen ? undefined : onToggle}
-  >
+> = ({ onOpen, handle, children }) => (
+  <Header $isClickable={onOpen !== undefined} onClick={onOpen}>
     <PipelineTransformFieldsRow
       variant={PipelineTransformFieldsRowVariant.HEADER}
       gutter={
@@ -90,20 +81,18 @@ const PipelineTransformFieldsStepHeader: FC<
         </Handle>
       }
       action={
-        onToggle ? (
-          <Rotate isRotated={isOpen} deg={CARET_ROTATION_DEG}>
-            <Button
-              icon={CaretDownIcon}
-              variant={ButtonVariant.TERTIARY}
-              size={ButtonSize.SMALL}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggle();
-              }}
-              ariaLabel={isOpen ? "Collapse" : "Expand"}
-              tooltip={isOpen ? "Collapse" : "Expand"}
-            />
-          </Rotate>
+        onOpen ? (
+          <Button
+            icon={PencilSimpleIcon}
+            variant={ButtonVariant.TERTIARY}
+            size={ButtonSize.SMALL}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen();
+            }}
+            ariaLabel="Edit step"
+            tooltip="Edit step"
+          />
         ) : undefined
       }
     >

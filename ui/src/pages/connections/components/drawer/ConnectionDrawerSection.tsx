@@ -13,6 +13,7 @@ interface ConnectionDrawerSectionProps {
   emptyHeader: string;
   emptyMessage: string;
   actions?: ReactNode;
+  emptyActions?: ReactNode;
   isOpenInitial?: boolean;
   isFlush?: boolean;
 }
@@ -24,6 +25,7 @@ const ConnectionDrawerSection: FC<PropsWithChildren<ConnectionDrawerSectionProps
   emptyHeader,
   emptyMessage,
   actions,
+  emptyActions,
   isOpenInitial = false,
   isFlush = false,
   children,
@@ -56,6 +58,7 @@ const ConnectionDrawerSection: FC<PropsWithChildren<ConnectionDrawerSectionProps
             size={EmptyLayoutSize.SMALL}
             header={emptyHeader}
             description={emptyMessage}
+            actions={emptyActions}
           />
         </Box>
       ) : (
