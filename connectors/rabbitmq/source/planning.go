@@ -17,8 +17,8 @@ func (s *Source) PlanReplicationStream(req filament.ReplicationStreamPlanningReq
 		return filament.ReplicationStreamPlan{}, err
 	}
 	if req.SourceConnectionID == "" || req.ReplicationStreamID == "" {
-	    return filament.ReplicationStreamPlan{}, fmt.Errorf("rabbitmq: source connection ID and replication stream ID are required")
-    }
+		return filament.ReplicationStreamPlan{}, fmt.Errorf("rabbitmq: source connection ID and replication stream ID are required")
+	}
 	return filament.ReplicationStreamPlan{
 		Resources:        streams,
 		ConsumerName:     "filament-" + req.ReplicationStreamID,
