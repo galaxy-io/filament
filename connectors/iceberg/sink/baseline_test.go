@@ -187,29 +187,65 @@ func TestBaselineReplayedLandingCommitsNothing(t *testing.T) {
 	}
 }
 
-// Maintenance can expire a landing's snapshot and keep its rows before the
-// epoch is read again.
-func TestBaselineReplayedLandingAfterExpiration(t *testing.T) {
-	env := newTestEnv(t)
-	first := openBaselineSession(t, env)
-	first.mustEpoch(first.apply(0, 100, "w0"))
-	first.mustEpoch(first.apply(100, 100, "w1"))
-	first.mustEpoch(first.apply(1000, 1, ""))
-	env.alter(t, func(txn *icetable.Transaction) error {
+// Between a landing and the epoch's next read, maintenance can expire its
+// snapshot and keep its rows, or an operator can roll the table back and lose
+// them. The replay lands the rows exactly when the table does not hold them.
+func TestBaselineReplayedLandingAfterMaintenance(t *testing.T) {
+	expire := func(txn *icetable.Transaction) error {
 		return txn.ExpireSnapshots(icetable.WithRetainLast(1), icetable.WithOlderThan(0))
-	})
-	sink := env.table(t)
+	}
+	for name, steps := range map[string][]string{
+		"expired":                            {"commit", "expire"},
+		"expired with later commits":         {"commit", "commit", "expire"},
+		"rolled back":                        {"rollback"},
+		"rolled back and expired":            {"rollback", "expire"},
+		"rolled back under a commit":         {"rollback", "commit"},
+		"rolled back, committed to, expired": {"rollback", "commit", "expire"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			first := openBaselineSession(t, env)
+			first.mustEpoch(first.apply(0, 100, "w0"))
+			certified := env.snapshots(t)[0]
+			first.mustEpoch(first.apply(100, 100, "w1"))
+			want := idRange(0, 200)
+			for i, step := range steps {
+				switch step {
+				case "commit":
+					other := openBaselineSession(t, env)
+					other.mustEpoch(other.apply(1000+i, 1, ""))
+					want = append(want, int64(1000+i))
+				case "expire":
+					env.alter(t, expire)
+					if got := len(env.snapshots(t)); got != 1 {
+						t.Fatalf("expiration kept %d snapshots, want 1", got)
+					}
+				case "rollback":
+					env.alter(t, func(txn *icetable.Transaction) error { return txn.RollbackToSnapshot(certified) })
+				}
+			}
+			for range 2 {
+				replay := openBaselineSession(t, env)
+				replay.mustEpoch(replay.apply(100, 100, "w1"))
+				assertIDs(t, env, want)
+			}
+		})
+	}
+}
+
+// snapshots lists the events table's snapshots, oldest first.
+func (e *testEnv) snapshots(t *testing.T) []int64 {
+	t.Helper()
+	sink := e.table(t)
 	tbl, err := sink.cat.LoadTable(context.Background(), sink.tableIdent("events"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(tbl.Metadata().Snapshots()); got != 1 {
-		t.Fatalf("expiration kept %d snapshots, want 1", got)
+	var ids []int64
+	for _, s := range tbl.Metadata().Snapshots() {
+		ids = append(ids, s.SnapshotID)
 	}
-
-	replay := openBaselineSession(t, env)
-	replay.mustEpoch(replay.apply(100, 100, "w1"))
-	assertIDs(t, env, append(idRange(0, 200), 1000))
+	return ids
 }
 
 // A commit that arrives between the landing check and the append makes the

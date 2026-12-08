@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -112,23 +112,39 @@ type streamedFiles struct {
 }
 
 // landingProperty records a landing, in the summary of the snapshot that added
-// it and, for the latest one, in the table's properties.
-const landingProperty = "filament.baseline.landing"
+// it and, for the latest one, in the table's properties. There
+// landingBaseProperty names the snapshot it was added to.
+const (
+	landingProperty     = "filament.baseline.landing"
+	landingBaseProperty = "filament.baseline.landing-base"
+)
 
-// landed reports whether tbl records landing. An epoch that committed and was
-// never certified is read again, and its rows must not be appended twice. It
-// is the latest landing, which the table's properties keep when its snapshot
-// expires. The snapshots also stop a replaced worker that commits late.
+// landed reports whether the table's current snapshot or one it descends from
+// added landing. An epoch that committed and was never certified is read again,
+// and its rows must not be appended twice. A snapshot that was rolled back does
+// not count, since its rows are gone.
+//
+// Once the landing's snapshot has expired, the table's properties stand in for
+// it, unless what is left of the history passes by the landing: it goes back to
+// the snapshot the landing was added to.
 func landed(tbl *icetable.Table, landing string) bool {
 	if landing == "" {
 		return false
 	}
-	if tbl.Properties()[landingProperty] == landing {
-		return true
+	props := tbl.Properties()
+	for s := tbl.CurrentSnapshot(); s != nil; {
+		if s.Summary != nil && s.Summary.Properties[landingProperty] == landing {
+			return true
+		}
+		if s.ParentSnapshotID == nil {
+			return false
+		}
+		parent := *s.ParentSnapshotID
+		if s = tbl.SnapshotByID(parent); s == nil {
+			return props[landingProperty] == landing && props[landingBaseProperty] != strconv.FormatInt(parent, 10)
+		}
 	}
-	return slices.ContainsFunc(tbl.Metadata().Snapshots(), func(s icetable.Snapshot) bool {
-		return s.Summary != nil && s.Summary.Properties[landingProperty] == landing
-	})
+	return false
 }
 
 func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier, groupBytes int64) *streamedFiles {
@@ -217,7 +233,7 @@ func (a *streamedFiles) commitAppend(ctx context.Context, tbl *icetable.Table) (
 		return tbl, nil
 	}
 	txn := tbl.NewTransaction()
-	props, err := a.pinLanding(txn)
+	props, err := a.pinLanding(txn, tbl)
 	if err != nil {
 		return nil, err
 	}
@@ -232,15 +248,18 @@ func (a *streamedFiles) commitAppend(ctx context.Context, tbl *icetable.Table) (
 // the summary properties that record it in the snapshot. It pins the branch head, because a commit that arrives first may be the same
 // landing from a worker this one replaced. The append then fails, and its
 // retry looks for the landing again.
-func (a *streamedFiles) pinLanding(txn *icetable.Transaction) (iceberg.Properties, error) {
+func (a *streamedFiles) pinLanding(txn *icetable.Transaction, tbl *icetable.Table) (iceberg.Properties, error) {
 	if a.landing == "" {
 		return nil, nil
 	}
 	if err := txn.AssertRefSnapshotID(""); err != nil {
 		return nil, err
 	}
-	props := iceberg.Properties{landingProperty: a.landing}
-	return props, txn.SetProperties(props)
+	base := ""
+	if s := tbl.CurrentSnapshot(); s != nil {
+		base = strconv.FormatInt(s.SnapshotID, 10)
+	}
+	return iceberg.Properties{landingProperty: a.landing}, txn.SetProperties(iceberg.Properties{landingProperty: a.landing, landingBaseProperty: base})
 }
 
 // commitReplace finishes writing and, in one overwrite snapshot, removes every
