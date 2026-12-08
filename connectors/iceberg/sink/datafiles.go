@@ -107,19 +107,24 @@ type streamedFiles struct {
 	// size its data files cut row groups at.
 	groupBytes int64
 	// landing names the baseline rows the files hold, if they hold any. The
-	// snapshot that adds them records it.
+	// commit that adds them records it.
 	landing string
 }
 
-// landingProperty is the snapshot summary key that records a landing.
+// landingProperty records a landing, in the summary of the snapshot that added
+// it and, for the latest one, in the table's properties.
 const landingProperty = "filament.baseline.landing"
 
-// landed reports whether a snapshot of tbl records landing. An epoch that
-// committed and was never certified is read again, and its rows must not be
-// appended twice.
+// landed reports whether tbl records landing. An epoch that committed and was
+// never certified is read again, and its rows must not be appended twice. It
+// is the latest landing, which the table's properties keep when its snapshot
+// expires. The snapshots also stop a replaced worker that commits late.
 func landed(tbl *icetable.Table, landing string) bool {
 	if landing == "" {
 		return false
+	}
+	if tbl.Properties()[landingProperty] == landing {
+		return true
 	}
 	return slices.ContainsFunc(tbl.Metadata().Snapshots(), func(s icetable.Snapshot) bool {
 		return s.Summary != nil && s.Summary.Properties[landingProperty] == landing
@@ -223,15 +228,19 @@ func (a *streamedFiles) commitAppend(ctx context.Context, tbl *icetable.Table) (
 	return commitTransaction(ctx, txn)
 }
 
-// pinLanding returns the summary properties that record the files' landing. It
-// pins the branch head, because a commit that arrives first may be the same
+// pinLanding records the files' landing in the table's properties and returns
+// the summary properties that record it in the snapshot. It pins the branch head, because a commit that arrives first may be the same
 // landing from a worker this one replaced. The append then fails, and its
 // retry looks for the landing again.
 func (a *streamedFiles) pinLanding(txn *icetable.Transaction) (iceberg.Properties, error) {
 	if a.landing == "" {
 		return nil, nil
 	}
-	return iceberg.Properties{landingProperty: a.landing}, txn.AssertRefSnapshotID("")
+	if err := txn.AssertRefSnapshotID(""); err != nil {
+		return nil, err
+	}
+	props := iceberg.Properties{landingProperty: a.landing}
+	return props, txn.SetProperties(props)
 }
 
 // commitReplace finishes writing and, in one overwrite snapshot, removes every

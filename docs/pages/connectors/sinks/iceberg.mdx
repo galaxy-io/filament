@@ -143,9 +143,10 @@ holds a filter naming every touched key.
 A continuous merge table skips the buffer for the baseline rows a source
 marks as new keys, such as PostgreSQL's unchanged baseline rows. They are
 written to data files as they arrive and commit as an append. Each such commit
-records its window in the snapshot summary as `filament.baseline.landing`, so a
-window read again after a restart is not appended twice. Expiring those
-snapshots while a baseline runs removes that guard.
+records its window as `filament.baseline.landing`, in the snapshot summary and
+in the table properties, so a window read again after a restart is not appended
+twice. Expiring snapshots does not remove that guard. Leave the table property
+in place while a baseline runs.
 
 The first window of a merge table's baseline empties the table. Rows marked as
 new keys replace its contents in one catalog commit. Other rows, such as those of

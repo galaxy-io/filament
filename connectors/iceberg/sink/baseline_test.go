@@ -187,6 +187,31 @@ func TestBaselineReplayedLandingCommitsNothing(t *testing.T) {
 	}
 }
 
+// Maintenance can expire a landing's snapshot and keep its rows before the
+// epoch is read again.
+func TestBaselineReplayedLandingAfterExpiration(t *testing.T) {
+	env := newTestEnv(t)
+	first := openBaselineSession(t, env)
+	first.mustEpoch(first.apply(0, 100, "w0"))
+	first.mustEpoch(first.apply(100, 100, "w1"))
+	first.mustEpoch(first.apply(1000, 1, ""))
+	env.alter(t, func(txn *icetable.Transaction) error {
+		return txn.ExpireSnapshots(icetable.WithRetainLast(1), icetable.WithOlderThan(0))
+	})
+	sink := env.table(t)
+	tbl, err := sink.cat.LoadTable(context.Background(), sink.tableIdent("events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(tbl.Metadata().Snapshots()); got != 1 {
+		t.Fatalf("expiration kept %d snapshots, want 1", got)
+	}
+
+	replay := openBaselineSession(t, env)
+	replay.mustEpoch(replay.apply(100, 100, "w1"))
+	assertIDs(t, env, append(idRange(0, 200), 1000))
+}
+
 // A commit that arrives between the landing check and the append makes the
 // append look again: the same landing lands once, and another writer's rows
 // do not stop it. The table asks iceberg-go to replay lost commits, which would
