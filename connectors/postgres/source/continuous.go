@@ -305,6 +305,9 @@ func (s *walSession) decodeEvent(ctx context.Context, out filament.StreamRecordS
 		s.skip = m.FinalLSN < s.start
 		if !s.skip {
 			s.baseline.applied(m.Xid)
+			if err := s.boundRecent(ctx); err != nil {
+				return 0, err
+			}
 		}
 		if !s.skip {
 			if err := out.Control(ctx, filament.Control{Kind: filament.TxnBegin, Domain: s.domain, Position: walPosition(m.FinalLSN), TxnID: s.txn}); err != nil {

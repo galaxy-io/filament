@@ -70,6 +70,10 @@ const maxOwedRows = 1 << 20
 // mergeCtidBatch bounds the tuple ids one merge query names.
 const mergeCtidBatch = 10000
 
+// maxRecent is how many decoded transactions are held before those the server
+// already shows as committed are dropped.
+const maxRecent = 1 << 16
+
 // unanchoredFloor drops every change to a table whose baseline has no anchor:
 // its first window empties the destination and reads what those changes did.
 const unanchoredFloor = pglogrepl.LSN(math.MaxUint64)
@@ -258,7 +262,8 @@ type baselineWork struct {
 	// writers are the transactions that had written to a table when the stream
 	// opened, for each table that rejoins it.
 	writers map[string][]string
-	// recent are the transactions decoded since the last window snapshot.
+	// recent are the transactions decoded since the last window snapshot that
+	// a new one might not see.
 	recent []uint32
 }
 
@@ -269,6 +274,30 @@ func (b *baselineWork) applied(xid uint32) {
 		return
 	}
 	b.recent = append(b.recent, xid)
+}
+
+// settled drops the transactions snap sees, which every later snapshot does.
+func (b *baselineWork) settled(snap pgSnapshot) {
+	b.recent = slices.DeleteFunc(b.recent, snap.sees)
+}
+
+// boundRecent keeps the decoded transactions from piling up while a table
+// waits for its first window, which can be as long as another transaction
+// stays open.
+func (s *walSession) boundRecent(ctx context.Context) error {
+	if s.baseline == nil || len(s.baseline.recent) < maxRecent {
+		return nil
+	}
+	var text string
+	if err := s.source.pool.QueryRow(ctx, "SELECT pg_current_snapshot()::text").Scan(&text); err != nil {
+		return fmt.Errorf("postgres continuous: read snapshot: %w", err)
+	}
+	snap, err := parsePgSnapshot(text)
+	if err != nil {
+		return err
+	}
+	s.baseline.settled(snap)
+	return nil
 }
 
 // finished drops a table whose baseline is read.

@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pglogrepl"
@@ -145,5 +146,18 @@ func TestLayoutDrift(t *testing.T) {
 		if key != c.key || (drift != nil) != c.drift {
 			t.Errorf("%s: key=%v drift=%v, want %v %v", name, key, drift, c.key, c.drift)
 		}
+	}
+}
+
+// A transaction the server shows as committed is dropped. One still hidden,
+// as behind a synchronous standby, stays for the next window to wait for.
+func TestBaselineSettledTransactions(t *testing.T) {
+	work := &baselineWork{tables: map[string]*baselineTable{"t": {}}}
+	for _, xid := range []uint32{99, 102, 103, 105} {
+		work.applied(xid)
+	}
+	work.settled(pgSnapshot{xmin: 102, xmax: 105, xip: []uint64{102}})
+	if !slices.Equal(work.recent, []uint32{102, 105}) {
+		t.Fatalf("recent = %v, want the hidden 102 and the later 105", work.recent)
 	}
 }
