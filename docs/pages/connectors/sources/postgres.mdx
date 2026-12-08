@@ -196,12 +196,13 @@ The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it. Tables are read one at a time, in windows of `shard_pages` heap
 blocks. Each window is its own write boundary. Streamed changes are read between
 windows, about once per commit interval of the sink. The slot is acknowledged as
-those changes land, so retained WAL and the vacuum horizon do not grow with the
-size of the copy.
+those changes land, without waiting for the whole copy. A transaction left open
+on the source can still hold back WAL removal and vacuum.
 
 A restart resumes the copy at its last certified window. A table starts its
 copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
-example, or when the copy runs past about a billion transactions. The
+example, when a partition it copies is dropped, or when the copy runs past about
+a billion transactions. A partition added meanwhile does not restart it. The
 destination shows a table partly loaded until its last window lands. A table
 added to a running stream is read the same way and joins the stream once its
 copy completes.
@@ -241,9 +242,10 @@ repeat after a failure between destination success and checkpoint persistence.
     The WAL was consumed by another client, and the stream cannot be replayed.
   - `TRUNCATE` of a tracked table is not replicated. A managed publication does
     not publish it, so the run continues and the destination keeps the old
-    rows. Resync the table afterwards. A continuous resync into Iceberg with
-    merge writes empties the destination table first. For other merge
-    destinations, empty the table yourself before the resync.
+    rows. With merge writes, resync the table afterwards. A continuous resync
+    into Iceberg empties the destination table first. For other destinations,
+    empty the table yourself before the resync. An append destination keeps its
+    history and does not record the truncate, so do not empty it.
   - A publication you manage yourself publishes `TRUNCATE` unless its `publish`
     option leaves it out. The run then fails when a tracked table is truncated.
   - An update carrying an unchanged TOAST column with no old value is an
@@ -277,7 +279,8 @@ publication whole.
   Partition maintenance bypasses the change stream in these cases.
 
   - `ATTACH PARTITION` of a table that already holds rows adds them without
-    WAL inserts. Resync the resource to read them.
+    WAL inserts, even while the table is being copied. Resync the resource to
+    read them.
   - `DETACH PARTITION` removes rows without WAL deletes.
   - A foreign table partition has no WAL and cannot be read by ctid, so a full
     read or snapshot that includes one fails.

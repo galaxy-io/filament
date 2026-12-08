@@ -112,14 +112,18 @@ run.
     **Cause.** The publication Filament manages does not publish `TRUNCATE`, so
     the destination never learns that the table was emptied.
 
-    **Fix.** Empty the destination table, then resync the table. A continuous
-    resync into Iceberg with merge writes empties it for you.
+    **Fix.** With merge writes, empty the destination table, then resync the
+    table. A continuous resync into Iceberg empties it for you. Do not empty an
+    append destination. It holds the change history, which a resync cannot
+    restore.
   </Accordion>
   <Accordion title="Run fails after TRUNCATE">
     **Cause.** You manage the publication yourself and it publishes `TRUNCATE`,
     which Filament cannot apply.
 
-    **Fix.** Empty the destination table, then resync the table.
+    **Fix.** With merge writes, empty the destination table, then resync the
+    table. With append writes, resync without emptying it, so the change history
+    is kept.
   </Accordion>
   <Accordion title="Update fails on a large unchanged column">
     **Cause.** The update arrived without the large column's old value.

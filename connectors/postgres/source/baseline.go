@@ -45,10 +45,12 @@ import (
 // shadow a change WAL delivered first. The session checks that.
 //
 // A destination that cannot be emptied keeps its rows when a baseline starts,
-// including those of an earlier start that was never certified. There every row goes through merge, and WAL applies without a floor,
-// so the deletes before the new anchor arrive. A table that rejoins a running
-// stream is anchored only once WAL is read as far as it stood at open, and
-// until then only its deletes apply. See streamkit.BaselineTable.Rejoins.
+// including those of an earlier start that was never certified. Its sink never
+// learns of KnownNewKeys, so every row goes through merge, and WAL applies
+// without a floor, so the deletes before the new anchor arrive. A table that
+// rejoins a running stream is anchored only once WAL is read as far as it stood
+// at open, and until then only its deletes apply. See
+// streamkit.BaselineTable.Rejoins.
 
 // BaselineCodec identifies a baseline cursor: how far a table's windows have
 // landed since its anchor.
@@ -434,8 +436,11 @@ func (s *walSession) readBaseline(ctx context.Context, w *streamkit.BaselineWind
 
 // openWindow returns the snapshot t's next window reads, with the cursor moved
 // to the relation it reads, pinned. It anchors t first when it has no anchor,
-// its relations were rewritten or repartitioned, or age() is about to misread
-// its xmin.
+// a relation it reads was rewritten or dropped, or age() is about to misread
+// its xmin. A partition added since the anchor does not restart the baseline:
+// WAL carries what is written to it, and a table partitioned by the hour would
+// never finish. Rows a partition held when it was attached are not read, as
+// they are not once the baseline is done.
 func (s *walSession) openWindow(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable, c *baselineCursor) (*snapshot, *baselineCursor, error) {
 	if c == nil {
 		return s.anchor(ctx, w, t)
@@ -463,7 +468,7 @@ func (s *walSession) openWindow(ctx context.Context, w *streamkit.BaselineWindow
 	if pinned {
 		return snap, c, nil
 	}
-	// A rewrite or a partition change: block numbers name other rows now.
+	// A rewrite or a drop: block numbers name other rows now, or none.
 	snap.close(ctx)
 	return s.anchor(ctx, w, t)
 }

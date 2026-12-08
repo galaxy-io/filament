@@ -998,6 +998,9 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 			return 0, err
 		}
 	case *pglogrepl.TruncateMessage:
+		// A truncate below a table's floor is skipped, even when the destination
+		// keeps its rows. The resync that recovers from a truncate has to read
+		// past it, after the operator emptied the destination.
 		for _, id := range msg.RelationIDs {
 			if rel, ok := r.relations[id]; ok && rel.tracked && r.pastFloor(rel.message.RelationName, r.floorPosition(0)) {
 				return 0, fmt.Errorf("postgres cdc: TRUNCATE of %s.%s cannot be represented as row deletes", rel.message.Namespace, rel.message.RelationName)
