@@ -206,11 +206,11 @@ func (s *icebergStore) open(ctx context.Context, schemas map[string]filament.Rec
 		Run: "cdcsuite", StartedAt: time.Now(), Resources: resources, WritePolicies: policies,
 		Sink: filament.Ref{Connector: "iceberg", Config: s.config},
 	}); err != nil {
-		return nil, err
+		return nil, errors.Join(err, s.sink.Close(ctx))
 	}
 	for resource, schema := range schemas {
 		if err := s.sink.EnsureSchema(ctx, resource, schema); err != nil {
-			return nil, err
+			return nil, errors.Join(err, s.sink.Close(ctx))
 		}
 	}
 	return s.sink, nil

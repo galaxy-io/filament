@@ -191,11 +191,10 @@ func testWindows(t *testing.T, a Adapter, opts Options, dst store, table string)
 			t.Fatal("baseline never finished")
 		}
 	}
-	windows := h.epoch
 	h.settle()
 	h.assertTables(table)
-	if windows < 4 {
-		t.Fatalf("baseline took %d epochs, want several windows", windows)
+	if h.windows < 4 {
+		t.Fatalf("baseline took %d windows, want several", h.windows)
 	}
 	if m, ok := dst.(*memory); ok && !m.keep && m.truncates != 1 {
 		t.Fatalf("truncates = %d, want 1", m.truncates)
@@ -215,12 +214,12 @@ func testRestarts(t *testing.T, a Adapter, opts Options, open func(*testing.T) s
 				h := scenario(t, a, opts, open(t), table)
 				h.open()
 				for epoch := 1; epoch < at; epoch++ {
-					h.step()
+					h.cover(noCrash)
 					if epoch%2 == 0 {
 						churn(h, table, epoch)
 					}
 				}
-				h.read(c)
+				h.cover(c)
 				h.close()
 				churn(h, table, 50)
 				h.reopen()
@@ -372,11 +371,8 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 	h := scenario(t, a, opts, dst, table)
 	h.open()
 	h.step()
-	row := int64(0)
-	for h.seen[row] {
-		row++
-	}
-	row += 5
+	// The last row leaves the log several windows to deliver the change in.
+	row := int64(h.rows) - 1
 	release, err := s.Stall(h.ctx)
 	h.must(err)
 	release = sync.OnceValue(release)
@@ -386,21 +382,24 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 		committed <- transact(h.ctx, a, table, Txn{Ops: []Op{{Kind: Update, ID: row, Value: "stalled"}}})
 	}()
 	time.Sleep(500 * time.Millisecond)
-	if h.step(); !h.seen[row] {
-		t.Fatal("the log did not deliver the stalled change")
+	for !h.seen[row] {
+		h.step()
+		select {
+		case err := <-committed:
+			t.Fatalf("the change did not stall: %v", err)
+		default:
+		}
 	}
-	select {
-	case err := <-committed:
-		t.Fatalf("the change did not stall: %v", err)
-	default:
+	if h.last != afterLog {
+		t.Fatal("a window read the row before the log delivered its change")
 	}
 	released := make(chan error, 1)
 	go func() {
 		time.Sleep(500 * time.Millisecond)
 		released <- release()
 	}()
-	// The next window holds the row.
-	h.step()
+	// One of the windows left holds the row.
+	h.until("the baseline never finished", func() bool { return h.baseline.Done })
 	h.must(<-released)
 	h.must(<-committed)
 	h.settle()

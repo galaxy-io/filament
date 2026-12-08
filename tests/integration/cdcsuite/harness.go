@@ -60,17 +60,19 @@ const sentinels = 900000000
 // committed positions the way the runner's store does: merged by domain,
 // never removed.
 type harness struct {
-	t         *testing.T
-	ctx       context.Context
-	adapter   Adapter
-	table     string
-	rows      int
-	boundary  filament.Boundary
-	src       filament.StreamSource
-	opts      filament.StreamOpenOpts
-	dst       store
-	session   filament.StreamSession
-	p         *pipeline.Pipeline
+	t        *testing.T
+	ctx      context.Context
+	adapter  Adapter
+	table    string
+	rows     int
+	boundary filament.Boundary
+	src      filament.StreamSource
+	opts     filament.StreamOpenOpts
+	dst      store
+	session  filament.StreamSession
+	p        *pipeline.Pipeline
+	// opened says dst has a sink session to close.
+	opened    bool
 	epoch     int64
 	bound     bool
 	committed filament.DomainPositions
@@ -78,6 +80,9 @@ type harness struct {
 	// window owed a merge.
 	baseline streamkit.BaselineCursor
 	owed     bool
+	// windows counts the certified epochs that read a window, not those that
+	// only merged what windows owed.
+	windows int
 	// last is the kind of the last epoch.
 	last moment
 	// seen are the ids the destination was sent since it was last emptied.
@@ -97,14 +102,7 @@ func newHarness(ctx context.Context, t *testing.T, a Adapter, dst store, table s
 		last:     atStart, seen: map[int64]bool{}, sent: map[int64]bool{},
 	}
 	t.Cleanup(func() {
-		if h.session != nil {
-			_ = h.session.Close(context.Background())
-		}
-		if h.p != nil {
-			h.p.CloseIngest(nil)
-			_ = h.p.Wait()
-			_ = h.dst.close(context.Background())
-		}
+		_ = h.shut(context.Background())
 		h.teardown()
 		a.Cleanup(context.Background(), table)
 	})
@@ -183,6 +181,7 @@ func (h *harness) open() {
 	h.must(err)
 	sink, err := h.dst.open(h.ctx, schemas)
 	h.must(err)
+	h.opened = true
 	h.p, err = pipeline.NewStream(pipeline.Config{Sink: h.observe(sink), WritePolicies: policies}, filament.OrderingGlobalStrict)
 	h.must(err)
 	h.p.Start(h.ctx)
@@ -191,12 +190,26 @@ func (h *harness) open() {
 
 func (h *harness) close() {
 	h.t.Helper()
-	session, p := h.session, h.p
-	h.session, h.p = nil, nil
-	closed := session.Close(h.ctx)
-	p.CloseIngest(nil)
-	h.must(errors.Join(closed, p.Wait()))
-	h.must(h.dst.close(h.ctx))
+	h.must(h.shut(h.ctx))
+}
+
+// shut closes what is open of the source session, the pipeline and the
+// destination, each whether or not the others fail.
+func (h *harness) shut(ctx context.Context) error {
+	session, p, opened := h.session, h.p, h.opened
+	h.session, h.p, h.opened = nil, nil, false
+	var errs []error
+	if session != nil {
+		errs = append(errs, session.Close(ctx))
+	}
+	if p != nil {
+		p.CloseIngest(nil)
+		errs = append(errs, p.Wait())
+	}
+	if opened {
+		errs = append(errs, h.dst.close(ctx))
+	}
+	return errors.Join(errs...)
 }
 
 // reopen opens a closed stream from the committed positions, as a new attempt
@@ -278,6 +291,9 @@ func (h *harness) certify(c filament.Coverage) {
 		if cursor.Planned() {
 			continue
 		}
+		if cursor.Owed || !h.baseline.Owed {
+			h.windows++
+		}
 		h.baseline = cursor
 		h.owed = h.owed || cursor.Owed
 		h.last = afterWindow
@@ -299,6 +315,18 @@ func (h *harness) certify(c filament.Coverage) {
 func (h *harness) step() filament.Coverage {
 	h.t.Helper()
 	return h.read(noCrash)
+}
+
+// cover reads until an epoch covers something, and takes that one as far as c
+// lets it get.
+func (h *harness) cover(c crash) {
+	h.t.Helper()
+	for range 100 {
+		if len(h.read(c).Positions) > 0 {
+			return
+		}
+	}
+	h.t.Fatalf("no epoch to read: %s", cursorJSON(h.baseline))
 }
 
 // pending reports a baseline the stream still owes.
