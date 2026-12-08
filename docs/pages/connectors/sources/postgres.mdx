@@ -239,7 +239,13 @@ repeat after a failure between destination success and checkpoint persistence.
   - A "slot is active" error means another client still holds the route's slot.
   - A checkpoint older than the slot's confirmed position is a hard error.
     The WAL was consumed by another client, and the stream cannot be replayed.
-  - `TRUNCATE` of a tracked table fails the run.
+  - `TRUNCATE` of a tracked table is not replicated. A managed publication does
+    not publish it, so the run continues and the destination keeps the old
+    rows. Resync the table afterwards. A continuous resync into Iceberg with
+    merge writes empties the destination table first. For other merge
+    destinations, empty the table yourself before the resync.
+  - A publication you manage yourself publishes `TRUNCATE` unless its `publish`
+    option leaves it out. The run then fails when a tracked table is truncated.
   - An update carrying an unchanged TOAST column with no old value is an
     error. Set `REPLICA IDENTITY FULL` on that table.
 </Warning>

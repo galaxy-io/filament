@@ -21,6 +21,7 @@ run.
 | Permission denied creating the publication | [PostgreSQL CDC](#postgresql-cdc) |
 | Replication slot is already in use | [PostgreSQL CDC](#postgresql-cdc) |
 | Checkpoint is older than the slot | [PostgreSQL CDC](#postgresql-cdc) |
+| Old rows remain after TRUNCATE | [PostgreSQL CDC](#postgresql-cdc) |
 | Run fails after TRUNCATE | [PostgreSQL CDC](#postgresql-cdc) |
 | Update fails on a large unchanged column | [PostgreSQL CDC](#postgresql-cdc) |
 | WAL keeps growing on the source | [PostgreSQL CDC](#postgresql-cdc) |
@@ -107,10 +108,18 @@ run.
 
     **Fix.** Re-snapshot the affected tables.
   </Accordion>
-  <Accordion title="Run fails after TRUNCATE">
-    **Cause.** `TRUNCATE` on a tracked table fails the run.
+  <Accordion title="Old rows remain after TRUNCATE">
+    **Cause.** The publication Filament manages does not publish `TRUNCATE`, so
+    the destination never learns that the table was emptied.
 
-    **Fix.** Re-snapshot the table.
+    **Fix.** Empty the destination table, then resync the table. A continuous
+    resync into Iceberg with merge writes empties it for you.
+  </Accordion>
+  <Accordion title="Run fails after TRUNCATE">
+    **Cause.** You manage the publication yourself and it publishes `TRUNCATE`,
+    which Filament cannot apply.
+
+    **Fix.** Empty the destination table, then resync the table.
   </Accordion>
   <Accordion title="Update fails on a large unchanged column">
     **Cause.** The update arrived without the large column's old value.
