@@ -572,3 +572,64 @@ func TestRedeliveredResumeAfterRestartReportsSkip(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+// failSaveOnce fails the first SaveRun, as a store outage during a fold would.
+type failSaveOnce struct {
+	filament.DataStore
+	failed bool
+}
+
+func (s *failSaveOnce) SaveRun(ctx context.Context, r filament.RunState) error {
+	if !s.failed {
+		s.failed = true
+		return errors.New("store unavailable")
+	}
+	return s.DataStore.SaveRun(ctx, r)
+}
+
+// applyStarted asks the worker to stop before it saves, so a failed save
+// redelivers run.started and publishes the request again. The repeat must
+// carry the first request's message ID, so JetStream drops it.
+func TestRedeliveredRunStartedRepublishesStopRequestWithSameID(t *testing.T) {
+	for _, tt := range []struct {
+		status  filament.RunStatus
+		request string
+	}{
+		{filament.RunCanceled, events.RunCancelRequested.Name()},
+		{filament.RunPaused, events.RunPauseRequested.Name()},
+	} {
+		t.Run(tt.request, func(t *testing.T) {
+			ctx := t.Context()
+			inner := sqlite.NewMemory()
+			if err := inner.SaveRun(ctx, filament.RunState{Tenant: "t1", Run: "r1", Status: tt.status, RequestedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			m, bus := mountedWithBus(t, &failSaveOnce{DataStore: inner})
+			sub, err := bus.Subscribe(events.RunPattern("t1", "r1"), eventbus.SubOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sub.Close() }()
+			started := fakeMsg{fact: events.NewFact(events.RunStarted,
+				events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}, events.RunStartedEvent{}), seq: 1}
+			if err := m.onFact(ctx, started); err == nil {
+				t.Fatal("fold succeeded though the save failed")
+			}
+			first := awaitFact(t, sub, tt.request)
+			if err := m.onFact(ctx, started); err != nil {
+				t.Fatalf("redelivered fold: %v", err)
+			}
+			second := awaitFact(t, sub, tt.request)
+			if first.MessageID() == "" || first.MessageID() != second.MessageID() {
+				t.Fatalf("message IDs %q and %q, want one stable non-empty ID", first.MessageID(), second.MessageID())
+			}
+			got, err := inner.LoadRun(ctx, "t1", "r1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != filament.RunRunning {
+				t.Fatalf("status %d after redelivery, want running", got.Status)
+			}
+		})
+	}
+}
