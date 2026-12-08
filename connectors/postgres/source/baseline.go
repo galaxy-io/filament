@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,10 +34,10 @@ import (
 //
 // A row whose version predates the snapshot's xmin is in no WAL the stream
 // applies. It lands as a plain insert under a KnownNewKeys control. Every other
-// row a window sees goes through merge in a following epoch, which is correct
-// whether or not WAL also carries it. A raw xmin that age() misreads, such as a
-// frozen tuple's from billions of transactions ago, can only send a row to
-// merge, never drop it or land it twice.
+// row a window sees goes through merge, in one epoch before the log next reads.
+// That is correct whether or not WAL also carries it. A raw xmin that age()
+// misreads, such as a frozen tuple's from billions of transactions ago, can
+// only send a row to merge, never drop it or land it twice.
 //
 // WAL is not decoded while a window reads, so a window's rows land before any
 // change committed after its snapshot. A window's snapshot must also see every
@@ -59,6 +60,9 @@ const maxAnchorAge = 1 << 30
 // anchorAttempts bounds how often an anchor is retaken because a relation was
 // rewritten under it.
 const anchorAttempts = 10
+
+// maxOwedRows bounds the tuple ids held for a merge.
+const maxOwedRows = 1 << 20
 
 // mergeCtidBatch bounds the tuple ids one merge query names.
 const mergeCtidBatch = 10000
@@ -91,13 +95,17 @@ type pgAnchor struct {
 	Replay bool `json:"replay,omitempty"`
 }
 
-// pgProgress is where the next window starts, the cursor's opaque token.
-// MergeTo, past Next, says window [Next, MergeTo) landed its unchanged rows
-// and still owes its other rows to merge.
+// pgProgress is where the next window starts, the cursor's opaque token. Owed,
+// when set, is the first block whose changed rows are not merged yet.
 type pgProgress struct {
-	Rel     int `json:"rel"`
-	Next    int `json:"next"`
-	MergeTo int `json:"merge_to,omitempty"`
+	Rel  int      `json:"rel"`
+	Next int      `json:"next"`
+	Owed *pgBlock `json:"owed,omitempty"`
+}
+
+type pgBlock struct {
+	Rel   int `json:"rel"`
+	Block int `json:"block"`
 }
 
 // baselineCursor is the decoded streamkit.BaselineCursor of one table.
@@ -132,7 +140,7 @@ func (c baselineCursor) xmin32() (string, error) {
 
 // generic is the cursor the driver stores.
 func (c baselineCursor) generic() (streamkit.BaselineCursor, error) {
-	g := streamkit.BaselineCursor{Generation: c.Generation, Seq: c.Seq, Owed: c.MergeTo > 0, Done: c.Done}
+	g := streamkit.BaselineCursor{Generation: c.Generation, Seq: c.Seq, Owed: c.Owed != nil, Done: c.Done}
 	err := g.Encode(c.pgAnchor, c.pgProgress)
 	return g, err
 }
@@ -162,10 +170,21 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 	if _, _, err := c.floor(); err != nil {
 		return c, fmt.Errorf("postgres: baseline cursor anchor: %w", err)
 	}
-	if c.Pages <= 0 || c.Rel < 0 || c.Next < 0 || (c.MergeTo != 0 && c.MergeTo <= c.Next) || c.Rel > len(c.Relations) || (c.MergeTo != 0 && c.Rel >= len(c.Relations)) || g.Owed != (c.MergeTo > 0) {
+	if c.Pages <= 0 || c.Rel < 0 || c.Next < 0 || c.Rel > len(c.Relations) || g.Owed != (c.Owed != nil) || !c.owedInRange() {
 		return c, errors.New("postgres: baseline cursor out of range")
 	}
 	return c, nil
+}
+
+// owedInRange reports that the owed blocks were read.
+func (c baselineCursor) owedInRange() bool {
+	if c.Owed == nil {
+		return true
+	}
+	if c.Owed.Rel < 0 || c.Owed.Block < 0 {
+		return false
+	}
+	return c.Owed.Rel < c.Rel || (c.Owed.Rel == c.Rel && c.Owed.Block < c.Next)
 }
 
 // pgSnapshot is a parsed pg_snapshot: xmin:xmax:xip,...
@@ -217,21 +236,22 @@ type baselineTable struct {
 	dec  *rowDecoder
 }
 
-// openWindow holds a window's snapshot between the epoch that lands its
-// unchanged rows and the epoch that merges its others.
-type openWindow struct {
-	table *baselineTable
-	snap  *snapshot
+// owedRows are the tuple ids of one relation's rows that windows left to merge.
+type owedRows struct {
+	rel   int
 	ctids []string
-	// last says the window reaches the end of its relation.
-	last bool
 }
 
 // baselineWork is what the session's windows share. tables loses each table
 // once its baseline is read.
 type baselineWork struct {
 	tables map[string]*baselineTable
-	window *openWindow
+	// owed are the current table's rows left to merge, and owing how many.
+	owed  []owedRows
+	owing int
+	// writers are the transactions that had written to a table when the stream
+	// opened, for each table that rejoins it.
+	writers map[string][]string
 	// recent are the transactions decoded since the last window snapshot.
 	recent []uint32
 }
@@ -273,7 +293,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 	if len(planned) == 0 {
 		return nil, nil, nil
 	}
-	work := &baselineWork{tables: map[string]*baselineTable{}}
+	work := &baselineWork{tables: map[string]*baselineTable{}, writers: map[string][]string{}}
 	for _, p := range planned {
 		pks, err := s.lookupPrimaryKey(ctx, s.schema, p.Name)
 		if err != nil {
@@ -285,6 +305,11 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		}
 		work.tables[p.Name] = &baselineTable{name: p.Name, dec: dec}
 		decoder.unanchor(p.Name)
+		if p.Rejoins {
+			if work.writers[p.Name], err = s.tableWriters(ctx, p.Name); err != nil {
+				return nil, nil, err
+			}
+		}
 		if p.Cursor == nil {
 			continue
 		}
@@ -341,39 +366,68 @@ func (s *walSession) ReadWindow(ctx context.Context, w *streamkit.BaselineWindow
 	if err != nil {
 		return streamkit.BaselineCursor{}, err
 	}
-	if next.MergeTo == 0 && next.Rel >= len(next.Relations) {
+	if next.Owed == nil && next.Rel >= len(next.Relations) {
 		next.Done = true
 		s.baseline.finished(w.Table)
 	}
 	return next.generic()
 }
 
-// Holding reports a landed window that still owes its merge.
-func (s *walSession) Holding() bool { return s.baseline.window != nil }
+// Holding reports rows that windows left to merge, which must land before the
+// log delivers later changes to them.
+func (s *walSession) Holding() bool { return s.baseline.owing > 0 }
 
-// Close releases a window snapshot held between its two epochs.
-func (s *walSession) Close(ctx context.Context) {
-	if w := s.baseline.window; w != nil {
-		w.snap.close(ctx)
-		s.baseline.window = nil
+// Close has nothing to release: no snapshot outlives its epoch.
+func (s *walSession) Close(context.Context) {}
+
+// Ready reports whether a table that rejoins the stream may be anchored. A
+// change made before the table joined the publication is never sent, so the
+// anchor must see every transaction that had made one.
+func (s *walSession) Ready(ctx context.Context, table string) (bool, error) {
+	if len(s.baseline.writers[table]) == 0 {
+		return true, nil
 	}
+	now, err := s.source.tableWriters(ctx, table)
+	if err != nil {
+		return false, err
+	}
+	s.baseline.writers[table] = slices.DeleteFunc(s.baseline.writers[table], func(w string) bool { return !slices.Contains(now, w) })
+	return len(s.baseline.writers[table]) == 0, nil
 }
 
-// readBaseline dispatches the table's next epoch.
-func (s *walSession) readBaseline(ctx context.Context, w *streamkit.BaselineWindow, c *baselineCursor) (baselineCursor, error) {
-	if held := s.baseline.window; held != nil {
-		s.baseline.window = nil
-		return s.mergeWindow(ctx, w, held, *c)
+// tableWriters names the open transactions, prepared ones included, that may
+// have changed the table. A writer holds its lock until it ends.
+func (s *Source) tableWriters(ctx context.Context, table string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT l.virtualtransaction FROM pg_locks l
+		JOIN pg_class c ON c.oid = l.relation
+		WHERE l.locktype = 'relation' AND l.granted
+			AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND l.mode IN ('RowExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+			AND (c.oid = $1::regclass OR c.oid IN (SELECT relid FROM pg_partition_tree($1::regclass)))`, pgx.Identifier{s.schema, table}.Sanitize())
+	if err != nil {
+		return nil, fmt.Errorf("postgres continuous: writers of %s: %w", table, err)
 	}
+	writers, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("postgres continuous: writers of %s: %w", table, err)
+	}
+	return writers, nil
+}
+
+// readBaseline reads the table's next window, or merges what earlier windows
+// left once the log is due, the table is read through, or it is too much to
+// hold. Merging seldom matters: a sink may rewrite much of the table each time.
+func (s *walSession) readBaseline(ctx context.Context, w *streamkit.BaselineWindow, c *baselineCursor) (baselineCursor, error) {
 	t := s.baseline.tables[w.Table]
 	snap, c, err := s.openWindow(ctx, w, t, c)
 	if err != nil {
 		return baselineCursor{}, err
 	}
-	if c.MergeTo > 0 {
-		// A restart between a window's two epochs: rescan it for the rows it
-		// owes merge.
-		return s.mergeWindow(ctx, w, &openWindow{table: t, snap: snap}, *c)
+	defer snap.close(context.WithoutCancel(ctx))
+	// Rows owed and not held are those of a session that ended. It may have
+	// been about to read the log.
+	if c.Owed != nil && (w.LogNext || !s.Holding() || c.Rel >= len(c.Relations) || s.baseline.owing >= maxOwedRows) {
+		return s.mergeOwed(ctx, w, t, snap, *c)
 	}
 	return s.landWindow(ctx, w, t, snap, *c)
 }
@@ -418,6 +472,7 @@ func (s *walSession) openWindow(ctx context.Context, w *streamkit.BaselineWindow
 // transaction the stream has decoded, which its first window reads.
 func (s *walSession) anchor(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable) (*snapshot, *baselineCursor, error) {
 	s.decoder.unanchor(t.name)
+	s.baseline.owed, s.baseline.owing = nil, 0
 	for range anchorAttempts {
 		snap, c, err := s.tryAnchor(ctx, t)
 		if err != nil {
@@ -472,32 +527,45 @@ func (s *walSession) tryAnchor(ctx context.Context, t *baselineTable) (*snapshot
 }
 
 // locate moves c past the relations that hold nothing more for it and locks
-// the one it stops at until tx ends, so a rewrite cannot move the window's
-// rows. It reports false when a relation is no longer the one c names.
+// those it reads, from the first that is owed a merge, until tx ends, so a
+// rewrite cannot move their rows. It reports false when a relation is no longer
+// the one c names.
 func locate(ctx context.Context, tx pgx.Tx, c *baselineCursor) (bool, error) {
 	same, err := unchanged(ctx, tx, c.Relations)
 	if err != nil || !same {
 		return false, err
 	}
+	if c.Owed != nil {
+		for _, relation := range c.Relations[c.Owed.Rel:c.Rel] {
+			if same, err := pin(ctx, tx, relation); err != nil || !same {
+				return false, err
+			}
+		}
+	}
 	for ; c.Rel < len(c.Relations); c.Rel, c.Next = c.Rel+1, 0 {
 		relation := c.Relations[c.Rel]
-		// Reading nothing takes the lock a read takes, and needs no more
-		// than the privileges one does.
-		if _, err := tx.Exec(ctx, "SELECT FROM "+relation.Name+" LIMIT 0"); err != nil {
-			return false, fmt.Errorf("postgres continuous: lock %s: %w", relation.Name, err)
-		}
-		if same, err = unchanged(ctx, tx, []baselineRelation{relation}); err != nil || !same {
+		if same, err := pin(ctx, tx, relation); err != nil || !same {
 			return false, err
 		}
 		blocks, err := relationBlocks(ctx, tx, relation.Name)
 		if err != nil {
 			return false, err
 		}
-		if c.MergeTo > 0 || c.Next < blocks {
+		if c.Next < blocks {
 			return true, nil
 		}
 	}
 	return true, nil
+}
+
+// pin locks a relation against rewrites until tx ends, and reports whether one
+// came first. Reading nothing takes the lock a read takes, and needs no more
+// than the privileges one does.
+func pin(ctx context.Context, tx pgx.Tx, relation baselineRelation) (bool, error) {
+	if _, err := tx.Exec(ctx, "SELECT FROM "+relation.Name+" LIMIT 0"); err != nil {
+		return false, fmt.Errorf("postgres continuous: lock %s: %w", relation.Name, err)
+	}
+	return unchanged(ctx, tx, []baselineRelation{relation})
 }
 
 // windowSnapshot opens a snapshot for a window that sees every transaction
@@ -535,14 +603,8 @@ func (s *walSession) windowSnapshot(ctx context.Context) (*snapshot, string, err
 }
 
 // landWindow reads the next block range of t and lands the rows that predate
-// its anchor. The window's other rows wait for mergeWindow.
+// its anchor. The window's other rows wait for mergeOwed.
 func (s *walSession) landWindow(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable, snap *snapshot, c baselineCursor) (baselineCursor, error) {
-	keep := false
-	defer func() {
-		if !keep {
-			snap.close(context.WithoutCancel(ctx))
-		}
-	}()
 	g, err := c.generic()
 	if err != nil {
 		return c, err
@@ -584,15 +646,15 @@ func (s *walSession) landWindow(ctx context.Context, w *streamkit.BaselineWindow
 	if err != nil {
 		return c, fmt.Errorf("postgres continuous: baseline %s: %w", t.name, err)
 	}
-	last := hi >= blocks
 	if len(ctids) > 0 {
-		c.MergeTo = hi
-		s.baseline.window = &openWindow{table: t, snap: snap, ctids: ctids, last: last}
-		keep = true
-		return c, nil
+		s.baseline.owed = append(s.baseline.owed, owedRows{rel: c.Rel, ctids: ctids})
+		s.baseline.owing += len(ctids)
+	}
+	if len(ctids) > 0 && c.Owed == nil {
+		c.Owed = &pgBlock{Rel: c.Rel, Block: c.Next}
 	}
 	c.Next = hi
-	if last {
+	if hi >= blocks {
 		c.Rel, c.Next = c.Rel+1, 0
 	}
 	return c, nil
@@ -608,13 +670,10 @@ func (s *Source) windowPages() int {
 	return s.shardPages
 }
 
-// mergeWindow lands a window's other rows through merge: those its land
-// epoch named, or after a restart every row a rescan of the window does not
-// date before the anchor.
-func (s *walSession) mergeWindow(ctx context.Context, w *streamkit.BaselineWindow, held *openWindow, c baselineCursor) (baselineCursor, error) {
-	defer held.snap.close(context.WithoutCancel(ctx))
-	t := held.table
-	relation := c.Relations[c.Rel].Name
+// mergeOwed lands the rows earlier windows left through merge, as snap sees
+// them now. A row that is gone, or whose place another took, changed after the
+// anchor, so WAL carries what became of it.
+func (s *walSession) mergeOwed(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable, snap *snapshot, c baselineCursor) (baselineCursor, error) {
 	g, err := c.generic()
 	if err != nil {
 		return c, err
@@ -626,29 +685,47 @@ func (s *walSession) mergeWindow(ctx context.Context, w *streamkit.BaselineWindo
 	if err != nil {
 		return c, err
 	}
-	if err := s.mergeRows(ctx, held, wr, relation, c); err != nil {
-		return c, err
+	if !s.Holding() {
+		err = s.rescanOwed(ctx, t, snap, wr, c)
 	}
-	c.Next, c.MergeTo = c.MergeTo, 0
-	if held.last {
-		c.Rel, c.Next = c.Rel+1, 0
+	for _, owed := range s.baseline.owed {
+		err = cmp.Or(err, s.source.mergeCtids(ctx, snap.tx, wr, t.dec, c.Relations[owed.rel].Name, owed.ctids))
 	}
+	if err != nil {
+		return c, fmt.Errorf("postgres continuous: merge baseline %s: %w", t.name, err)
+	}
+	s.baseline.owed, s.baseline.owing = nil, 0
+	c.Owed = nil
 	return c, nil
 }
 
-func (s *walSession) mergeRows(ctx context.Context, held *openWindow, wr arrowbatch.RowWriter, relation string, c baselineCursor) error {
-	if held.ctids != nil {
-		return s.source.mergeCtids(ctx, held.snap.tx, wr, held.table.dec, relation, held.ctids)
-	}
+// rescanOwed finds the rows an ended session's windows left, by reading their
+// blocks again for every row that does not predate the anchor.
+func (s *walSession) rescanOwed(ctx context.Context, t *baselineTable, snap *snapshot, wr arrowbatch.RowWriter, c baselineCursor) error {
 	xmin, err := c.xmin32()
 	if err != nil {
 		return err
 	}
-	step, err := s.source.windowBlocksFrom(ctx, held.snap.tx, relation)
-	if err != nil {
-		return err
+	for rel := c.Owed.Rel; rel < len(c.Relations) && rel <= c.Rel; rel++ {
+		relation := c.Relations[rel].Name
+		lo, hi := 0, c.Next
+		if rel == c.Owed.Rel {
+			lo = c.Owed.Block
+		}
+		if rel < c.Rel {
+			if hi, err = relationBlocks(ctx, snap.tx, relation); err != nil {
+				return err
+			}
+		}
+		step, err := s.source.windowBlocksFrom(ctx, snap.tx, relation)
+		if err != nil {
+			return err
+		}
+		if err := s.source.mergeBlocks(ctx, snap.tx, wr, t.dec, relation, lo, hi, step, xmin); err != nil {
+			return err
+		}
 	}
-	return s.source.mergeBlocks(ctx, held.snap.tx, wr, held.table.dec, relation, c.Next, c.MergeTo, step, xmin)
+	return nil
 }
 
 // filenodes names each relation's current storage.

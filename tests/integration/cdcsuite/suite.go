@@ -129,6 +129,7 @@ func Run(t *testing.T, a Adapter, opts Options) {
 				t.Run("stalled", func(t *testing.T) { testStalled(t, a, s, opts, d.open(t), name("stalled")) })
 			}
 			t.Run("resync", func(t *testing.T) { testResync(t, a, opts, d.open(t), name("resync")) })
+			t.Run("joined", func(t *testing.T) { testJoined(t, a, opts, d.open(t), name("joined")) })
 			if e, ok := a.(Evolver); ok {
 				t.Run("evolved", func(t *testing.T) { testEvolved(t, a, e, opts, d.open(t), name("evolved")) })
 			}
@@ -440,6 +441,33 @@ func testResync(t *testing.T, a Adapter, opts Options, dst store, table string) 
 	if h.opts.Membership[second] != filament.ReplicationStreamResourceActive {
 		t.Fatal("the second table was not activated")
 	}
+}
+
+// A transaction that wrote to a table before it joined a running stream, and
+// commits after, is not lost. The log may never carry what it wrote first. The
+// rest of the stream does not wait for it.
+func testJoined(t *testing.T, a Adapter, opts Options, dst store, table string) {
+	h := scenario(t, a, opts, dst, table)
+	second := table + "_b"
+	h.must(a.CreateTable(h.ctx, second, opts.Rows))
+	h.open()
+	h.settle()
+	tx, err := a.Begin(h.ctx)
+	h.must(err)
+	defer func() { _ = tx.End(h.ctx, false) }()
+	h.must(applyOps(h.ctx, tx, second, []Op{{Kind: Insert, ID: 700000, Value: "early"}, {Kind: Update, ID: 5, Value: "early"}, {Kind: Delete, ID: 6}}))
+	h.opts.Resources = []string{table, second}
+	h.resync(second)
+	for id := int64(600000); id < 600005; id++ {
+		h.transact(table, Txn{Ops: []Op{{Kind: Insert, ID: id, Value: "meanwhile"}}})
+		h.until("the stream waited for the joining table", func() bool { return h.seen[id] })
+	}
+	for range 30 {
+		h.step()
+	}
+	h.must(tx.End(h.ctx, true))
+	h.settle()
+	h.assertTables(table, second)
 }
 
 // A table whose columns changed while its changes were pending can be read

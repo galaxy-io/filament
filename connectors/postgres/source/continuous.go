@@ -112,6 +112,10 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		// PostgreSQL sends nothing while it decodes a large transaction, so
 		// silence proves nothing. Its keepalives say how far it has read.
 		Head: walPosition(head), Polled: true,
+		CurrentHead: func(ctx context.Context) (filament.Position, error) {
+			now, err := currentLSNFrom(ctx, s.pool)
+			return walPosition(now), err
+		},
 		OnMembership: baselines.MembershipChanged,
 	}
 	if baselines != nil {

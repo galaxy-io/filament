@@ -25,7 +25,7 @@ func cursorPosition(t *testing.T, c baselineCursor) filament.Position {
 // intact, and the shared codec orders them by epoch.
 func TestBaselineCursorRoundTrip(t *testing.T) {
 	relations := []baselineRelation{{Name: `"public"."a"`, Filenode: 1}, {Name: `"public"."b"`, Filenode: 2}}
-	owed := baselineCursor{Generation: 1, Seq: 1, pgAnchor: pgAnchor{LSN: "0/10", Snapshot: "700:705:702", Pages: 64, Relations: relations}, pgProgress: pgProgress{Next: 0, MergeTo: 64}}
+	owed := baselineCursor{Generation: 1, Seq: 1, pgAnchor: pgAnchor{LSN: "0/10", Snapshot: "700:705:702", Pages: 64, Relations: relations}, pgProgress: pgProgress{Rel: 1, Next: 64, Owed: &pgBlock{Block: 64}}}
 	back, err := parseBaselineCursor(cursorPosition(t, owed))
 	if err != nil || !reflect.DeepEqual(back, owed) {
 		t.Fatalf("round trip = %+v %v, want %+v", back, err, owed)
@@ -37,7 +37,7 @@ func TestBaselineCursorRoundTrip(t *testing.T) {
 		t.Fatalf("a window owing merge must set owed: %+v %v", generic, err)
 	}
 	merged := owed
-	merged.Seq, merged.Next, merged.MergeTo = 2, 64, 0
+	merged.Seq, merged.Owed = 2, nil
 	codec := streamkit.BaselineCursorCodec{Name: BaselineCodec}
 	if order, err := codec.Compare(cursorPosition(t, owed), cursorPosition(t, merged)); err != nil || order != filament.PositionBefore {
 		t.Fatalf("merge epoch = %v %v, want after its land epoch", order, err)
@@ -48,12 +48,12 @@ func TestBaselineCursorValidation(t *testing.T) {
 	relations := []baselineRelation{{Name: "a", Filenode: 1}}
 	anchor := pgAnchor{LSN: "0/10", Snapshot: "7:7:", Pages: 64, Relations: relations}
 	for name, c := range map[string]baselineCursor{
-		"no window size":      {Generation: 1, pgAnchor: pgAnchor{LSN: "0/10", Snapshot: "7:7:", Relations: relations}},
-		"bad anchor":          {Generation: 1, pgAnchor: pgAnchor{LSN: "nope", Snapshot: "7:7:", Pages: 4}},
-		"bad snapshot":        {Generation: 1, pgAnchor: pgAnchor{LSN: "0/10", Snapshot: "7", Pages: 4}},
-		"merge behind next":   {Generation: 1, pgAnchor: anchor, pgProgress: pgProgress{Next: 8, MergeTo: 8}},
-		"merge past relation": {Generation: 1, pgAnchor: anchor, pgProgress: pgProgress{Rel: 1, MergeTo: 8}},
-		"relation past end":   {Generation: 1, pgAnchor: anchor, pgProgress: pgProgress{Rel: 2}},
+		"no window size":     {Generation: 1, pgAnchor: pgAnchor{LSN: "0/10", Snapshot: "7:7:", Relations: relations}},
+		"bad anchor":         {Generation: 1, pgAnchor: pgAnchor{LSN: "nope", Snapshot: "7:7:", Pages: 4}},
+		"bad snapshot":       {Generation: 1, pgAnchor: pgAnchor{LSN: "0/10", Snapshot: "7", Pages: 4}},
+		"owed past next":     {Generation: 1, pgAnchor: anchor, pgProgress: pgProgress{Next: 8, Owed: &pgBlock{Block: 8}}},
+		"owed past relation": {Generation: 1, pgAnchor: anchor, pgProgress: pgProgress{Next: 8, Owed: &pgBlock{Rel: 1}}},
+		"relation past end":  {Generation: 1, pgAnchor: anchor, pgProgress: pgProgress{Rel: 2}},
 	} {
 		if _, err := parseBaselineCursor(cursorPosition(t, c)); err == nil {
 			t.Errorf("%s: accepted %+v", name, c)
