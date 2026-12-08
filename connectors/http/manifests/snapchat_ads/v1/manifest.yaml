@@ -1,0 +1,92 @@
+# Snap Marketing API (Ads API) v1.
+# Reference https://developers.snap.com/api/marketing-api/Ads-API/introduction
+# Entity lists wrap each item as {sub_request_status, <entity>: {...}} and page
+# through paging.next_link. Stats come from GET /{entity}/{id}/stats.
+version: 1
+name: snapchat_ads
+display_name: Snapchat Ads
+description: Advertising platform for running campaigns on Snapchat, managing ad accounts, ad squads, ads, creatives and audiences, and reporting on delivery, spend and conversions.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-snapchat-light.svg
+api_version: "v1"
+config:
+  client_id:
+    type: string
+    required: true
+    order: 1
+    help: OAuth client ID of the Snap Marketing API app from the Business Details section of Snap Business Manager.
+  client_secret:
+    type: secret
+    required: true
+    order: 2
+    help: OAuth client secret shown once when the OAuth app is created.
+  refresh_token:
+    type: secret
+    required: true
+    order: 3
+    help: Refresh token from authorizing the app with the snapchat-marketing-api scope as a member who can read every ad account in the organization.
+  start_date:
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    order: 4
+    help: First day of the stats window, in each ad account's time zone. Use YYYY-MM-DD. Only daily stats, hourly stats and stats report resources use it.
+    requires: [end_date]
+    before: end_date
+  end_date:
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    order: 5
+    help: Day after the last day of the stats window. Hourly stats accept at most 7 days, daily stats at most 31 days and stats reports have no span limit. Use YYYY-MM-DD.
+    requires: [start_date]
+connection:
+  base_url: https://adsapi.snapchat.com/v1
+  auth:
+    oauth2:
+      token_url: https://accounts.snapchat.com/login/oauth2/access_token
+      grant_type: refresh_token
+      client_id: config.client_id
+      client_secret: config.client_secret
+      refresh_token: config.refresh_token
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  # Documented limits are 20 requests per second per app and 10 per token.
+  rate_limit:
+    requests_per_second: 5
+defaults:
+  method: GET
+  response:
+    pagination:
+      next_url: paging.next_link
+    error:
+      path: error_code
+      when_present: true
+      message_path: display_message
+      code_path: error_code
+# Resources are grouped by Snap Marketing API family.
+includes:
+  - fields/shared.yaml
+  - resources/organizations.yaml
+  - resources/campaigns.yaml
+  - resources/creatives.yaml
+  - resources/audiences.yaml
+  - resources/conversions.yaml
+  - resources/billing.yaml
+  - resources/stats.yaml
+discovery:
+  mode: static
+  default_resources:
+    - organizations
+    - ad_accounts
+    - campaigns
+    - ad_squads
+    - ads
+    - creatives
+    - media
+    - segments
+    - ad_account_stats_lifetime
+    - campaign_stats_lifetime
