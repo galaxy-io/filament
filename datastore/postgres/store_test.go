@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -1312,6 +1313,177 @@ func TestStore_PromoteResourceCheckpointAtomicAgainstReset(t *testing.T) {
 		return checkpoint.NewStreamDelta("orders", "0/30", 5), true, nil
 	}); !errors.Is(err, filament.ErrNotFound) {
 		t.Fatalf("promote missing stream resource err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestStore_PromoteResourceCheckpointAfterResetCommits covers the
+// reverse order of the reset window: the reset transaction has
+// already deleted (stream) or overwritten (route) the checkpoint
+// and still holds its locks when a promotion starts. The promotion
+// waits, the reset commits, and the decision must run against the
+// post-reset state. A promotion that decided from the checkpoint
+// the reset discarded would restore pre-reset progress.
+func TestStore_PromoteResourceCheckpointAfterResetCommits(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	pool := store.Pool()
+
+	if _, err := store.CreatePipeline(ctx, &ingestionv1.Pipeline{Id: pipelineOne, TenantId: tenantA, Name: "promote-after-reset"}); err != nil {
+		t.Fatalf("CreatePipeline: %v", err)
+	}
+	version, err := store.CreatePipelineVersion(ctx, tenantA, pipelineOne, &ingestionv1.PipelineVersion{Graph: &ingestionv1.PipelineGraph{}})
+	if err != nil {
+		t.Fatalf("CreatePipelineVersion: %v", err)
+	}
+	for _, run := range []filament.RunID{runOne, runHighWater} {
+		if err := store.SaveRun(ctx, filament.RunState{
+			Run: run, Tenant: tenantA, Status: filament.RunCompleted,
+			Request: filament.RunRequest{Tenant: tenantA, PipelineID: pipelineOne, PipelineVersionID: version.GetId()},
+		}); err != nil {
+			t.Fatalf("SaveRun %s: %v", run, err)
+		}
+	}
+	routeKey := filament.ResourceCheckpointKey{
+		PipelineID: pipelineOne, PipelineVersionID: version.GetId(), Route: "route/source/sink", Resource: "customers",
+	}
+
+	type promoteResult struct {
+		saved bool
+		err   error
+	}
+	promoteWhileResetHeld := func(key filament.ResourceCheckpointKey, decide filament.CheckpointPromotionDecider) (chan promoteResult, chan *filament.ResourceCheckpointState) {
+		done := make(chan promoteResult, 1)
+		decided := make(chan *filament.ResourceCheckpointState, 1)
+		go func() {
+			saved, err := store.PromoteResourceCheckpoint(ctx, tenantA, key, runOne, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+				decided <- stored
+				return decide(stored, runs)
+			})
+			done <- promoteResult{saved: saved, err: err}
+		}()
+		select {
+		case res := <-done:
+			t.Fatalf("promotion finished while the reset held its locks: saved %v, err %v", res.saved, res.err)
+		case <-time.After(150 * time.Millisecond):
+		}
+		return done, decided
+	}
+
+	// Stream checkpoint: the reset deletes the checkpoint and
+	// returns the member to pending, holding the stream and
+	// resource locks the promotion needs.
+	for _, connection := range []filament.Connection{
+		{ID: connectionOne, Tenant: tenantA, Kind: filament.ConnectorKindSource, Name: "source", Connector: "postgres"},
+		{ID: connectionTwo, Tenant: tenantA, Kind: filament.ConnectorKindSink, Name: "sink", Connector: "postgres"},
+	} {
+		if _, err := store.CreateConnection(ctx, connection); err != nil {
+			t.Fatalf("CreateConnection: %v", err)
+		}
+	}
+	stream, err := store.ResolveReplicationStream(ctx, filament.ReplicationStream{
+		ID: replicationOne, Tenant: tenantA, PipelineID: pipelineOne, Route: "route/source/sink",
+		SourceConnectionID: connectionOne, SinkConnectionID: connectionTwo,
+		ConsumerName:          "filament_60000000000040008000000000000001",
+		ConsumerConfig:        map[string]any{"kind": "postgres_lsn", "publication": "filament"},
+		ContinuityFingerprint: "compatible", CreatedFromPipelineVersionID: version.GetId(),
+	})
+	if err != nil {
+		t.Fatalf("ResolveReplicationStream: %v", err)
+	}
+	if _, err := store.ReconcileReplicationStreamResources(ctx, stream.ID, tenantA, []string{"customers"}, "snapshot"); err != nil {
+		t.Fatalf("ReconcileReplicationStreamResources: %v", err)
+	}
+	streamKey := routeKey
+	streamKey.ReplicationStreamID = stream.ID
+	if err := store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+		Key: streamKey, Run: runOne, Checkpoint: checkpoint.NewStreamDelta("customers", "0/20", 4),
+	}); err != nil {
+		t.Fatalf("SaveResourceCheckpoint stream seed: %v", err)
+	}
+
+	resetTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin reset transaction: %v", err)
+	}
+	defer resetTx.Rollback(ctx)
+	var resourceID string
+	if err := resetTx.QueryRow(ctx, "SELECT id FROM replication_streams WHERE id = $1 AND tenant_id = $2 FOR UPDATE", stream.ID, tenantA).Scan(&resourceID); err != nil {
+		t.Fatalf("lock stream row: %v", err)
+	}
+	if err := resetTx.QueryRow(ctx, "SELECT id FROM replication_stream_resources WHERE replication_stream_id = $1 AND resource_name = $2 FOR UPDATE", stream.ID, "customers").Scan(&resourceID); err != nil {
+		t.Fatalf("lock resource row: %v", err)
+	}
+	if _, err := resetTx.Exec(ctx, "DELETE FROM pipeline_resource_checkpoints WHERE replication_stream_resource_id = $1", resourceID); err != nil {
+		t.Fatalf("reset delete checkpoint: %v", err)
+	}
+	if _, err := resetTx.Exec(ctx, "UPDATE replication_stream_resources SET status = 0, activated_at = NULL, error = NULL, updated_at = now() WHERE id = $1", resourceID); err != nil {
+		t.Fatalf("reset resource status: %v", err)
+	}
+	if _, err := resetTx.Exec(ctx, "UPDATE replication_streams SET membership_revision = membership_revision + 1 WHERE id = $1", stream.ID); err != nil {
+		t.Fatalf("reset stream revision: %v", err)
+	}
+
+	streamDone, streamDecided := promoteWhileResetHeld(streamKey, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		if stored == nil {
+			return nil, false, nil
+		}
+		return checkpoint.NewStreamDelta("customers", "0/30", 5), true, nil
+	})
+	if err := resetTx.Commit(ctx); err != nil {
+		t.Fatalf("commit reset transaction: %v", err)
+	}
+	res := <-streamDone
+	if res.err != nil || res.saved {
+		t.Fatalf("stream promotion after reset commit = saved %v, err %v, want not saved", res.saved, res.err)
+	}
+	if stored := <-streamDecided; stored != nil {
+		t.Fatalf("stream decision stored = run %q raw %v, want no checkpoint after the reset", stored.Run, stored.Checkpoint.Raw())
+	}
+	if _, err := store.LoadResourceCheckpoint(ctx, tenantA, streamKey); !errors.Is(err, filament.ErrNotFound) {
+		t.Fatalf("stream checkpoint after reset and promotion err = %v, want ErrNotFound", err)
+	}
+
+	// Route checkpoint: the reset marker write holds the
+	// checkpoint row lock while the promotion waits on it.
+	if err := store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+		Key: routeKey, Run: runOne, Checkpoint: checkpoint.NewStreamDelta("customers", "0/20", 4),
+	}); err != nil {
+		t.Fatalf("SaveResourceCheckpoint route seed: %v", err)
+	}
+	markerCursor, err := json.Marshal(checkpoint.NewResetCheckpoint("customers").Raw())
+	if err != nil {
+		t.Fatalf("marshal reset marker: %v", err)
+	}
+	markerTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin marker transaction: %v", err)
+	}
+	defer markerTx.Rollback(ctx)
+	if _, err := markerTx.Exec(ctx, "UPDATE pipeline_resource_checkpoints SET cursor = $1, last_run_id = $2, updated_at = now() WHERE tenant_id = $3 AND pipeline_id = $4 AND pipeline_version_id = $5 AND route_key = $6 AND resource_name = $7",
+		markerCursor, runHighWater, tenantA, routeKey.PipelineID, routeKey.PipelineVersionID, routeKey.Route, routeKey.Resource); err != nil {
+		t.Fatalf("marker write: %v", err)
+	}
+
+	routeDone, routeDecided := promoteWhileResetHeld(routeKey, func(stored *filament.ResourceCheckpointState, runs filament.PromotionRunReader) (filament.Checkpoint, bool, error) {
+		if stored != nil && checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+			return nil, false, nil
+		}
+		return checkpoint.NewStreamDelta("customers", "0/30", 5), true, nil
+	})
+	if err := markerTx.Commit(ctx); err != nil {
+		t.Fatalf("commit marker transaction: %v", err)
+	}
+	res = <-routeDone
+	if res.err != nil || res.saved {
+		t.Fatalf("route promotion after marker commit = saved %v, err %v, want not saved", res.saved, res.err)
+	}
+	stored := <-routeDecided
+	if stored == nil || stored.Run != runHighWater || !checkpoint.IsResetCheckpoint(stored.Checkpoint) {
+		t.Fatalf("route decision stored = %+v, want the reset marker", stored)
+	}
+	loaded, err := store.LoadResourceCheckpoint(ctx, tenantA, routeKey)
+	if err != nil || loaded.Run != runHighWater || !checkpoint.IsResetCheckpoint(loaded.Checkpoint) {
+		t.Fatalf("route checkpoint after marker and promotion = %+v, err %v, want the marker untouched", loaded, err)
 	}
 }
 
