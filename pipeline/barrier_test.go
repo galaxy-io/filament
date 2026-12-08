@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -525,6 +526,57 @@ func TestStreamTruncateKeepsAppendHistory(t *testing.T) {
 	}
 	if len(sink.log) != 0 {
 		t.Fatalf("append destination saw %q", sink.log)
+	}
+}
+
+// A truncate must come before the resource's rows in the epoch, in whichever
+// transaction they arrived. Another resource's rows do not matter.
+func TestStreamTruncateFollowsNoRows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rows             string
+		newTxn, newEpoch bool
+		accepted         bool
+	}{
+		"same transaction":    {rows: "users"},
+		"earlier transaction": {rows: "users", newTxn: true},
+		"earlier epoch":       {rows: "users", newTxn: true, newEpoch: true, accepted: true},
+		"another resource":    {rows: "orders", accepted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &baselineSink{}
+			p := streamForTest(t, sink, filament.OrderingNone)
+			ref := filament.EpochRef{Attempt: filament.AttemptRef{RunID: "run", ExecutionID: "exec", StreamID: "s", Generation: 1, Token: 1}, Epoch: 1, MembershipRevision: 1}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			barrier := func(c rowmodel.Control) error {
+				_, err := p.Barrier(t.Context(), c)
+				return err
+			}
+			must(p.BindEpoch(ref))
+			w := streamBuilder(t, p, tc.rows)
+			must(barrier(boundary(rowmodel.TxnBegin)))
+			streamRow(t, w, 1)
+			if tc.newTxn {
+				must(barrier(boundary(rowmodel.TxnEnd)))
+			}
+			if tc.newEpoch {
+				_, err := p.SealEpoch()
+				must(err)
+				ref.Epoch++
+				must(p.BindEpoch(ref))
+			}
+			if tc.newTxn {
+				must(barrier(boundary(rowmodel.TxnBegin)))
+			}
+			err := barrier(baselineControl(rowmodel.Truncate, "users"))
+			if (err == nil) != tc.accepted || slices.Contains(sink.log, "truncate users") != tc.accepted {
+				t.Fatalf("truncate = %v, sink log %q, want accepted %t", err, sink.log, tc.accepted)
+			}
+		})
 	}
 }
 

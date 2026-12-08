@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -137,8 +138,17 @@ func (in *streamInlet) validateControl(c rowmodel.Control) error {
 		if len(in.transactions) > 1 {
 			return errors.New("pipeline: baseline control beside another transaction")
 		}
+		if c.Kind == rowmodel.Truncate && in.wrote(c.Resource) {
+			return fmt.Errorf("pipeline: truncate of %s after its rows in the same epoch", c.Resource)
+		}
 	}
 	return nil
+}
+
+// wrote reports whether the epoch holds rows of resource, which a truncate
+// would remove from the destination or race with.
+func (in *streamInlet) wrote(resource string) bool {
+	return slices.ContainsFunc(in.writers, func(w *streamWriter) bool { return w.resource == resource && w.wrote })
 }
 
 func (in *streamInlet) acceptControl(c rowmodel.Control) {
