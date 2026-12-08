@@ -214,14 +214,14 @@ func TestBoundaryBaselineControls(t *testing.T) {
 	}
 	truncate := baseline(rowmodel.Truncate, "users", "")
 	mark := baseline(rowmodel.KnownNewKeys, "users", "users/1")
-	b := tracker(t, filament.Boundary{MaxRecords: 1})
 	for _, c := range []rowmodel.Control{truncate, mark} {
+		b := tracker(t, filament.Boundary{MaxRecords: 1})
 		if _, err := b.Control(t.Context(), &controlSink{}, c); err == nil {
 			t.Fatalf("control %d accepted outside a transaction", c.Kind)
 		}
 	}
 
-	b = tracker(t, filament.Boundary{MaxRecords: 1})
+	b := tracker(t, filament.Boundary{MaxRecords: 1})
 	sink := &controlSink{}
 	for _, c := range []rowmodel.Control{testControl(rowmodel.TxnBegin), truncate, mark, testControl(rowmodel.TxnEnd)} {
 		if _, err := b.Control(t.Context(), sink, c); err != nil {

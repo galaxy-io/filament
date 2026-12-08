@@ -672,8 +672,8 @@ func TestLogSessionYieldsBetweenTransactions(t *testing.T) {
 	readEpoch(t, s, sinkInterval)
 	transport.events <- fakeEvent{kind: 'B', pos: 10}
 	transport.events <- fakeEvent{kind: 'R', pos: 10}
-	time.AfterFunc(100*time.Millisecond, func() { transport.events <- fakeEvent{kind: 'C', pos: 11} })
 	waitFor(t, func() bool { return s.received.Load() == 2 })
+	time.AfterFunc(100*time.Millisecond, func() { transport.events <- fakeEvent{kind: 'C', pos: 11} })
 	began := time.Now()
 	if c := readEpoch(t, s, sinkInterval); string(c.Positions[logDomain].Value) != "11" {
 		t.Fatalf("read covered %v, want the transaction's end", c.Positions)
