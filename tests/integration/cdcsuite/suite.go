@@ -129,6 +129,7 @@ func Run(t *testing.T, a Adapter, opts Options) {
 				t.Run("stalled", func(t *testing.T) { testStalled(t, a, s, opts, d.open(t), name("stalled")) })
 			}
 			t.Run("resync", func(t *testing.T) { testResync(t, a, opts, d.open(t), name("resync")) })
+			t.Run("quiet", func(t *testing.T) { testQuiet(t, a, opts, d.open(t), name("quiet")) })
 			t.Run("joined", func(t *testing.T) { testJoined(t, a, opts, d.open(t), name("joined")) })
 			if e, ok := a.(Evolver); ok {
 				t.Run("evolved", func(t *testing.T) { testEvolved(t, a, e, opts, d.open(t), name("evolved")) })
@@ -440,6 +441,30 @@ func testResync(t *testing.T, a Adapter, opts Options, dst store, table string) 
 	if h.opts.Membership[second] != filament.ReplicationStreamResourceActive {
 		t.Fatal("the second table was not activated")
 	}
+}
+
+// A table nothing writes to can be read again at the same log position as
+// before, also when the last read of it did not finish. Its windows must not
+// be taken for those that landed then.
+func testQuiet(t *testing.T, a Adapter, opts Options, dst store, table string) {
+	h := scenario(t, a, opts, dst, table)
+	read := func() { h.until("the baseline never finished", func() bool { return !h.pending() }) }
+	h.open()
+	read()
+	for range 2 {
+		h.resync(table)
+		read()
+		h.assertTables(table)
+	}
+	h.resync(table)
+	windows := h.windows
+	h.until("no window was read", func() bool { return h.windows >= windows+2 })
+	if !h.pending() {
+		t.Fatal("the baseline finished before it was interrupted")
+	}
+	h.resync(table)
+	read()
+	h.assertTables(table)
 }
 
 // A transaction that wrote to a table before it joined a running stream, and

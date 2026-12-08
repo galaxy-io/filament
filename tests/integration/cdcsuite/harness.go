@@ -229,8 +229,8 @@ func (h *harness) restart() {
 	h.reopen()
 }
 
-// resync reopens the stream with tables reset to pending, as a run that asks
-// to read them again does.
+// resync reopens the stream with tables reset to pending and without their
+// cursors, as a run that asks to read them again does.
 func (h *harness) resync(tables ...string) {
 	h.t.Helper()
 	h.opts.MembershipRevision = 1
@@ -241,7 +241,12 @@ func (h *harness) resync(tables ...string) {
 	for _, table := range tables {
 		h.opts.Membership[table] = filament.ReplicationStreamResourcePending
 	}
-	h.restart()
+	h.close()
+	streamkit.DropBaselineCursors(h.committed, tables)
+	if slices.Contains(tables, h.table) {
+		h.baseline = streamkit.BaselineCursor{}
+	}
+	h.reopen()
 }
 
 // read reads one epoch as far as c lets it get. An idle log read covers

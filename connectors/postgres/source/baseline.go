@@ -3,6 +3,7 @@ package postgres
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
@@ -82,6 +83,9 @@ type baselineRelation struct {
 // prints it, the WAL insert position after it, and the relations read, with
 // their filenodes. It is the cursor's opaque anchor.
 type pgAnchor struct {
+	// ID tells this anchor from every other. Nothing else does: a table read
+	// again while the server is idle has the same position and snapshot.
+	ID        string             `json:"id"`
 	LSN       string             `json:"lsn"`
 	Snapshot  string             `json:"snapshot"`
 	Relations []baselineRelation `json:"relations"`
@@ -516,7 +520,7 @@ func (s *walSession) tryAnchor(ctx context.Context, t *baselineTable) (*snapshot
 	if err != nil {
 		return nil, nil, err
 	}
-	c := &baselineCursor{pgAnchor: pgAnchor{Snapshot: text, Relations: relations, Pages: s.source.windowPages()}}
+	c := &baselineCursor{pgAnchor: pgAnchor{ID: rand.Text(), Snapshot: text, Relations: relations, Pages: s.source.windowPages()}}
 	// A commit is visible before its record is written out when the client does
 	// not wait for that, but never before the record is inserted.
 	if err := snap.tx.QueryRow(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&c.LSN); err != nil {
@@ -642,9 +646,9 @@ func (s *walSession) landWindow(ctx context.Context, w *streamkit.BaselineWindow
 		return c, err
 	}
 	// The name pins the rows: a replay of this epoch reads the same window of
-	// the same anchor. The anchor's position and xmin name it, since an
-	// uncertified anchor's generation is reused by the next one.
-	if err := w.KnownNewKeys(ctx, fmt.Sprintf("%s@%s-%s/%d/%d-%d", t.name, c.LSN, xmin, c.Rel, c.Next, hi)); err != nil {
+	// the same anchor. A replay of the first window may take a new anchor, and
+	// empties the destination again.
+	if err := w.KnownNewKeys(ctx, fmt.Sprintf("%s@%s/%d/%d-%d", t.name, c.ID, c.Rel, c.Next, hi)); err != nil {
 		return c, err
 	}
 	ctids, err := landBlocks(ctx, snap.tx, wr, t.dec, relation, c.Next, min(hi, blocks), step, xmin)
