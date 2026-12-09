@@ -105,7 +105,12 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 	return s.current.Begin(ctx)
 }
 
+// Apply passes KnownNewKeys only to a sink with the baseline contract. The
+// pipeline sees that contract on every boundarySink.
 func (s *boundarySink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	if _, ok := s.current.(filament.BaselineSink); !ok {
+		opts.KnownNewKeys, opts.Landing = false, ""
+	}
 	return s.current.Apply(ctx, b, opts)
 }
 
@@ -122,6 +127,16 @@ func (s *boundarySink) Commit(ctx context.Context) error {
 		return s.Close(ctx)
 	}
 	return nil
+}
+
+// Truncate passes a baseline's truncate to the current sink. A sink without
+// the contract keeps what it holds, as the pipeline does for an unwrapped one.
+func (s *boundarySink) Truncate(ctx context.Context, resource string) error {
+	sink, ok := s.current.(filament.BaselineSink)
+	if !ok {
+		return nil
+	}
+	return sink.Truncate(ctx, resource)
 }
 
 // CommitBytes reports what the last committed boundary's sink wrote outside
@@ -145,6 +160,8 @@ func (s *boundarySink) Close(ctx context.Context) error {
 	}
 	return s.closeErr
 }
+
+var _ filament.BaselineSink = (*boundarySink)(nil)
 
 type boundarySchemaSink struct{ *boundarySink }
 

@@ -16,4 +16,9 @@ export interface IngestionV1ValidateTransformResponse {
     expressionTypes?: Filament.IngestionV1TransformExpressionType[] | undefined;
     /** output_arrow_schema is output_columns as an Arrow IPC schema, to seed an alchemy contract. */
     outputArrowSchema?: string | undefined;
+    /**
+     * yaml is the transform as the yaml document a definition is written in,
+     *  empty when it did not parse.
+     */
+    yaml?: string | undefined;
 }

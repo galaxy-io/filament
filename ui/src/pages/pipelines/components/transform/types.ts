@@ -115,6 +115,12 @@ export type TransformAction =
   | { kind: TransformActionKind.LITERAL; literalKind: TransformLiteralKind }
   | { kind: TransformActionKind.FUNCTION; fn: TransformFunction["name"] };
 
+export enum TransformResultKind {
+  ADD = "ADD",
+  REPLACE = "REPLACE",
+  REMOVE = "REMOVE",
+}
+
 export interface PipelineTransformFieldsDraft {
   id: TransformStep["id"] | null;
   step: TransformEditableStep;
