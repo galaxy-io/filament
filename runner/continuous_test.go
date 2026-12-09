@@ -24,6 +24,9 @@ type continuousTestStore struct {
 	cert       *filament.CommittedEpoch
 	fail, lost bool
 	renewals   int
+	// revisions records each certified epoch's membership revision. An epoch
+	// that activates members moves the stream's revision, as the store does.
+	revisions []int64
 }
 
 func (s *continuousTestStore) LoadStreamState(context.Context, filament.StreamStateRequest) (filament.StreamState, error) {
@@ -58,6 +61,10 @@ func (s *continuousTestStore) CommitEpoch(_ context.Context, r filament.EpochCom
 	}
 	c := filament.CommittedEpoch{Certificate: r.Certificate.Clone(), CommittedAt: time.Now()}
 	s.cert = &c
+	s.revisions = append(s.revisions, r.Certificate.Ref.MembershipRevision)
+	if len(r.Certificate.Coverage.Activated) > 0 {
+		s.state.MembershipRevision++
+	}
 	if s.lost {
 		return filament.CommittedEpoch{}, context.DeadlineExceeded
 	}
@@ -88,6 +95,10 @@ type continuousTestSource struct {
 	readErr error
 	// closeErr fails the session close and the teardown.
 	closeErr error
+	// activate reports the resource activated by every read's coverage.
+	activate bool
+	// observed records the revisions MembershipChanged reported.
+	observed []int64
 	filament.Source
 	store  *continuousTestStore
 	writer arrowbatch.RowWriter
@@ -155,7 +166,15 @@ func (s *continuousTestSource) Read(ctx context.Context, out filament.StreamReco
 	if err := out.Control(ctx, filament.Control{Kind: filament.ProgressBoundary, Domain: d, Position: p}); err != nil {
 		return filament.Coverage{}, err
 	}
-	return filament.Coverage{Positions: filament.DomainPositions{d: p}}, nil
+	c := filament.Coverage{Positions: filament.DomainPositions{d: p}}
+	if s.activate {
+		c.Activated = []string{"events"}
+	}
+	return c, nil
+}
+
+func (s *continuousTestSource) MembershipChanged(revision int64) {
+	s.observed = append(s.observed, revision)
 }
 
 func (s *continuousTestSource) Acknowledge(context.Context, filament.Coverage) error {
@@ -238,6 +257,23 @@ func TestContinuousCommitWindows(t *testing.T) {
 				t.Fatalf("failure acked: %v %d", err, src.ack)
 			}
 		})
+	}
+}
+
+// A session that activates members one baseline at a time learns each moved
+// revision before its next read, and the next epoch binds it.
+func TestContinuousReportsMovedMembershipRevision(t *testing.T) {
+	cfg, store, src, _ := continuousFixture(t)
+	cfg.MaxEpochs = 3
+	src.activate = true
+	if err := RunContinuous(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{2, 3, 4}; !slices.Equal(src.observed, want) {
+		t.Fatalf("observed revisions = %v, want %v", src.observed, want)
+	}
+	if want := []int64{1, 2, 3}; !slices.Equal(store.revisions, want) {
+		t.Fatalf("epoch revisions = %v, want %v", store.revisions, want)
 	}
 }
 
@@ -907,5 +943,104 @@ func TestContinuousBoundaryAmortizesFreshSessions(t *testing.T) {
 	}
 	if _, err := continuousBoundary(filament.RunOptions{}, configured, filament.NewConfig(nil)); err == nil {
 		t.Fatal("expected configured boundary error")
+	}
+}
+
+type truncatingSink struct {
+	continuousTestSink
+	truncated []string
+}
+
+func (s *truncatingSink) Truncate(_ context.Context, resource string) error {
+	s.truncated = append(s.truncated, resource)
+	return nil
+}
+
+// The runner's boundary wrapper must keep a sink's baseline contract visible
+// to the pipeline, and pass truncates through.
+func TestBoundarySinkForwardsBaselineTruncate(t *testing.T) {
+	inner := &truncatingSink{}
+	wrapped, ok := newBoundarySink(inner, nil).(filament.BaselineSink)
+	if !ok {
+		t.Fatal("boundary sink hides the baseline contract")
+	}
+	if err := wrapped.Truncate(context.Background(), "events"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(inner.truncated, []string{"events"}) {
+		t.Fatalf("truncated = %v", inner.truncated)
+	}
+	// A sink without the contract keeps its rows.
+	plain := newBoundarySink(&continuousTestSink{}, nil).(filament.BaselineSink)
+	if err := plain.Truncate(context.Background(), "events"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type optionsSink struct {
+	continuousTestSink
+	opts filament.ApplyOptions
+}
+
+func (s *optionsSink) Apply(_ context.Context, _ *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	s.opts = opts
+	return filament.WriteReceipt{}, nil
+}
+
+type optionsBaselineSink struct{ optionsSink }
+
+func (*optionsBaselineSink) Truncate(context.Context, string) error { return nil }
+
+// Every boundary sink shows the pipeline the baseline contract, so it keeps
+// known new keys from a sink that never signed up for them.
+func TestBoundarySinkPassesKnownNewKeysToBaselineSinksOnly(t *testing.T) {
+	plain, baseline := &optionsSink{}, &optionsBaselineSink{}
+	marked := filament.ApplyOptions{Policy: filament.WritePolicy{Resource: "events"}, KnownNewKeys: true, Landing: "events/1"}
+	for _, sink := range []filament.Sink{plain, baseline} {
+		if _, err := newBoundarySink(sink, nil).Apply(t.Context(), nil, marked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plain.opts.KnownNewKeys || plain.opts.Landing != "" || plain.opts.Policy.Resource != "events" {
+		t.Fatalf("plain sink got %+v", plain.opts)
+	}
+	if !baseline.opts.KnownNewKeys || baseline.opts.Landing != "events/1" {
+		t.Fatalf("baseline sink got %+v", baseline.opts)
+	}
+}
+
+// A source is told which destinations keep their rows: the merged ones behind
+// a sink that cannot empty a table.
+func TestRetainedResources(t *testing.T) {
+	merge := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	history := filament.WritePolicyForIngestion(filament.IngestionCDCAppend)
+	cfg := ContinuousConfig{Spec: filament.RunSpec{Resources: []string{"a", "b", "c"}, WritePolicies: map[string]filament.WritePolicy{"": merge, "b": history}}}
+	if got := retainedResources(cfg); len(got) != 2 || !got["a"] || !got["c"] {
+		t.Fatalf("retained = %v", got)
+	}
+	cfg.truncates = true
+	if got := retainedResources(cfg); len(got) != 0 {
+		t.Fatalf("retained behind a sink that truncates = %v", got)
+	}
+}
+
+// failedOpenSource returns its session's nil pointer beside the error, as a
+// source that returns a constructor's results does.
+type failedOpenSource struct {
+	*continuousTestSource
+	err error
+}
+
+func (s *failedOpenSource) OpenStream(context.Context, filament.StreamOpenOpts) (filament.StreamSession, error) {
+	var none *continuousTestSource
+	return none, s.err
+}
+
+func TestContinuousFailedOpenKeepsItsError(t *testing.T) {
+	cfg, _, src, _ := continuousFixture(t)
+	refused := errors.New("position is incomparable")
+	cfg.Source = &failedOpenSource{continuousTestSource: src, err: refused}
+	if err := RunContinuous(t.Context(), cfg); !errors.Is(err, refused) {
+		t.Fatalf("run = %v, want %v", err, refused)
 	}
 }
