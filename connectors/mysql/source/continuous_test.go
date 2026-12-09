@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -62,5 +63,89 @@ func TestPlanReplicationStream(t *testing.T) {
 	bound, err := New().BindReplicationStream(map[string]any{"replication": "cdc"}, filament.ReplicationStream{ConsumerConfig: map[string]any{"server_id": float64(77)}})
 	if err != nil || bound["server_id"] != float64(77) {
 		t.Fatalf("bound = %v %v", bound, err)
+	}
+}
+
+func TestOrderKeyMatchesMySQLOrder(t *testing.T) {
+	for _, c := range []struct {
+		kinds []keyKind
+		lo    [][]byte
+		hi    [][]byte
+	}{
+		{[]keyKind{keySigned}, [][]byte{[]byte("-5")}, [][]byte{[]byte("3")}},
+		{[]keyKind{keySigned}, [][]byte{[]byte("-9223372036854775808")}, [][]byte{[]byte("9223372036854775807")}},
+		{[]keyKind{keyUnsigned}, [][]byte{[]byte("9223372036854775807")}, [][]byte{[]byte("18446744073709551615")}},
+		// A binlog without signedness carries a large unsigned value as negative.
+		{[]keyKind{keyUnsigned}, [][]byte{[]byte("5")}, [][]byte{[]byte("-1")}},
+		{[]keyKind{keyBytes}, [][]byte{[]byte("a")}, [][]byte{[]byte("a\x00")}},
+		{[]keyKind{keyBytes}, [][]byte{[]byte("a\x00")}, [][]byte{[]byte("a\x01")}},
+		{[]keyKind{keyBytes}, [][]byte{[]byte("ab")}, [][]byte{[]byte("b")}},
+		{[]keyKind{keyBytes, keySigned}, [][]byte{[]byte("a"), []byte("9")}, [][]byte{[]byte("a\x00"), []byte("1")}},
+		{[]keyKind{keySigned, keySigned}, [][]byte{[]byte("1"), []byte("9")}, [][]byte{[]byte("2"), []byte("-9")}},
+	} {
+		lo, err := orderKey(c.kinds, c.lo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hi, err := orderKey(c.kinds, c.hi)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Compare(lo, hi) >= 0 {
+			t.Errorf("%q does not order before %q", c.lo, c.hi)
+		}
+	}
+	if _, err := orderKey([]keyKind{keySigned}, [][]byte{nil}); err == nil {
+		t.Error("accepted a null key")
+	}
+}
+
+func TestKeyKindOf(t *testing.T) {
+	for _, c := range []struct {
+		dataType, columnType, collation string
+		want                            keyKind
+	}{
+		{"bigint", "bigint", "", keySigned},
+		{"int", "int unsigned", "", keyUnsigned},
+		{"varbinary", "varbinary(16)", "", keyBytes},
+		{"varchar", "varchar(20)", "utf8mb4_0900_bin", keyBytes},
+		{"varchar", "varchar(20)", "utf8mb4_0900_ai_ci", 0},
+		{"varchar", "varchar(20)", "utf8mb4_bin", 0},
+		{"char", "char(8)", "utf8mb4_0900_bin", 0},
+		{"binary", "binary(16)", "", 0},
+		{"datetime", "datetime(6)", "", 0},
+	} {
+		if got := keyKindOf(c.dataType, c.columnType, c.collation); got != c.want {
+			t.Errorf("keyKindOf(%s, %s) = %d, want %d", c.columnType, c.collation, got, c.want)
+		}
+	}
+}
+
+func TestBaselineCursorRoundTrip(t *testing.T) {
+	c := baselineCursor{Generation: 2, Seq: 3,
+		baselineAnchor:   baselineAnchor{ID: "x", Keys: []string{"id"}, Types: []string{"bigint"}},
+		baselineProgress: baselineProgress{Next: []string{"99"}, Hi: []string{"199"}, Since: "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"},
+	}
+	g, err := c.generic()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := cursorFrom(g)
+	if err != nil || back.Since != c.Since || back.Hi[0] != "199" {
+		t.Fatalf("round trip = %+v %v", back, err)
+	}
+	c.Merge = true
+	if g, err = c.generic(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cursorFrom(g); err == nil {
+		t.Error("accepted a merged cursor with a planned position")
+	}
+	c.Merge, c.Next = false, []string{"1", "2"}
+	if g, err = c.generic(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cursorFrom(g); err == nil {
+		t.Error("accepted a key of the wrong width")
 	}
 }
