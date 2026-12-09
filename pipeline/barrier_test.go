@@ -3,7 +3,10 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/telemetry"
 )
 
 func boundary(kind rowmodel.ControlKind) rowmodel.Control {
@@ -24,8 +28,13 @@ func boundary(kind rowmodel.ControlKind) rowmodel.Control {
 
 func streamForTest(t *testing.T, sink filament.Sink, order filament.Ordering) *Pipeline {
 	t.Helper()
+	return streamWithPolicy(t, sink, order, filament.WritePolicyForIngestion(filament.IngestionFullReplace))
+}
+
+func streamWithPolicy(t *testing.T, sink filament.Sink, order filament.Ordering, policy filament.WritePolicy) *Pipeline {
+	t.Helper()
 	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
-	p, err := NewStream(Config{Sink: sink, Allocator: alloc, Options: filament.RunOptions{BatchMaxRows: 100, SnapshotParallelism: 8}, FlushInterval: time.Hour, WritePolicies: map[string]filament.WritePolicy{"": filament.WritePolicyForIngestion(filament.IngestionFullReplace)}}, order)
+	p, err := NewStream(Config{Sink: sink, Allocator: alloc, Options: filament.RunOptions{BatchMaxRows: 100, SnapshotParallelism: 8}, FlushInterval: time.Hour, WritePolicies: map[string]filament.WritePolicy{"": policy}}, order)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,5 +344,286 @@ func TestStreamCloseRejectsOpenTransaction(t *testing.T) {
 	alloc.AssertSize(t, 0)
 	if _, err := p.Barrier(context.Background(), boundary(rowmodel.TxnEnd)); err == nil {
 		t.Fatal("barrier accepted after closure")
+	}
+}
+
+// baselineSink records truncates and each Apply's KnownNewKeys, in order.
+type baselineSink struct {
+	fakeSink
+	truncateErr error
+	log         []string
+}
+
+func (s *baselineSink) Truncate(_ context.Context, resource string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.log = append(s.log, "truncate "+resource)
+	return s.truncateErr
+}
+
+func (s *baselineSink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	s.mu.Lock()
+	s.log = append(s.log, fmt.Sprintf("apply %s known=%t landing=%s", b.Resource, opts.KnownNewKeys, opts.Landing))
+	s.mu.Unlock()
+	return s.fakeSink.Apply(ctx, b, opts)
+}
+
+func baselineControl(kind rowmodel.ControlKind, resource string) rowmodel.Control {
+	c := boundary(kind)
+	c.Resource = resource
+	if kind == rowmodel.KnownNewKeys {
+		c.Landing = resource + "/window"
+	}
+	return c
+}
+
+func TestStreamBaselineControlsReachSinkInOrder(t *testing.T) {
+	sink := &baselineSink{}
+	p := streamForTest(t, sink, filament.OrderingNone)
+	users := streamBuilder(t, p, "users")
+	orders := streamBuilder(t, p, "orders")
+	barrier := func(c rowmodel.Control) {
+		t.Helper()
+		if _, err := p.Barrier(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	barrier(boundary(rowmodel.TxnBegin))
+	barrier(baselineControl(rowmodel.Truncate, "users"))
+	barrier(baselineControl(rowmodel.KnownNewKeys, "users"))
+	streamRow(t, users, 1)
+	streamRow(t, orders, 2) // not marked
+	barrier(boundary(rowmodel.TxnEnd))
+	// The mark ends with its transaction.
+	barrier(boundary(rowmodel.TxnBegin))
+	streamRow(t, users, 3)
+	barrier(boundary(rowmodel.TxnEnd))
+
+	want := []string{"truncate users", "apply users known=true landing=users/window", "apply orders known=false landing=", "apply users known=false landing="}
+	if !reflect.DeepEqual(sink.log, want) {
+		t.Fatalf("sink log = %q, want %q", sink.log, want)
+	}
+}
+
+func TestStreamKnownNewKeysCoversOnlyInserts(t *testing.T) {
+	sink := &baselineSink{}
+	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	policy.Keys = []string{"id"}
+	p := streamWithPolicy(t, sink, filament.OrderingNone, policy)
+	users := streamBuilder(t, p, "users")
+	for _, c := range []rowmodel.Control{boundary(rowmodel.TxnBegin), baselineControl(rowmodel.KnownNewKeys, "users")} {
+		if _, err := p.Barrier(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	users.Int64(1)
+	users.String("x")
+	if err := users.EndRow(rowmodel.Meta{Op: rowmodel.OpUpdate}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Barrier(context.Background(), boundary(rowmodel.TxnEnd)); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"apply users known=false landing="}; !reflect.DeepEqual(sink.log, want) {
+		t.Fatalf("sink log = %q, want %q", sink.log, want)
+	}
+}
+
+// A transform may rewrite the keys of the resource it names, so that one's
+// rows merge. It changes nothing for another resource, or for a truncate.
+func TestStreamBaselineControlsUnderTransform(t *testing.T) {
+	sink := &baselineSink{}
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullReplace)
+	p, err := NewStream(Config{Sink: sink, Options: filament.RunOptions{BatchMaxRows: 100}, FlushInterval: time.Hour, WritePolicies: map[string]filament.WritePolicy{"": policy}, Transform: renameAndSet}, filament.OrderingNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Start(t.Context())
+	control := func(kind rowmodel.ControlKind, resource string) {
+		t.Helper()
+		c := boundary(kind)
+		if resource != "" {
+			c = baselineControl(kind, resource)
+		}
+		if _, err := p.Barrier(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, resource := range []string{"users", "orders"} {
+		w := streamBuilder(t, p, resource)
+		control(rowmodel.TxnBegin, "")
+		control(rowmodel.Truncate, resource)
+		control(rowmodel.KnownNewKeys, resource)
+		streamRow(t, w, int64(i))
+		control(rowmodel.TxnEnd, "")
+	}
+	p.CloseIngest(nil)
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"truncate users", "apply users known=false landing=", "truncate orders", "apply orders known=true landing=orders/window"}
+	if !reflect.DeepEqual(sink.log, want) {
+		t.Fatalf("sink log = %q, want %q", sink.log, want)
+	}
+}
+
+// A sink without the contract merges the rows and keeps what it holds.
+func TestStreamBaselineControlsIgnoredByPlainSink(t *testing.T) {
+	sink := &fakeSink{}
+	p := streamForTest(t, sink, filament.OrderingNone)
+	users := streamBuilder(t, p, "users")
+	for _, c := range []rowmodel.Control{boundary(rowmodel.TxnBegin), baselineControl(rowmodel.Truncate, "users"), baselineControl(rowmodel.KnownNewKeys, "users")} {
+		if _, err := p.Barrier(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	streamRow(t, users, 1)
+	if _, err := p.Barrier(context.Background(), boundary(rowmodel.TxnEnd)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.batches()) != 1 {
+		t.Fatalf("batches = %+v", sink.batches())
+	}
+}
+
+func TestStreamBaselineControlFailures(t *testing.T) {
+	t.Run("outside transaction", func(t *testing.T) {
+		p := streamForTest(t, &baselineSink{}, filament.OrderingNone)
+		if _, err := p.Barrier(context.Background(), baselineControl(rowmodel.Truncate, "users")); err == nil {
+			t.Fatal("truncate outside a transaction was accepted")
+		}
+	})
+	t.Run("missing resource", func(t *testing.T) {
+		p := streamForTest(t, &baselineSink{}, filament.OrderingNone)
+		if _, err := p.Barrier(context.Background(), boundary(rowmodel.TxnBegin)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Barrier(context.Background(), boundary(rowmodel.KnownNewKeys)); err == nil {
+			t.Fatal("mark without a resource was accepted")
+		}
+	})
+	t.Run("truncate fails", func(t *testing.T) {
+		boom := errors.New("catalog down")
+		p := streamForTest(t, &baselineSink{truncateErr: boom}, filament.OrderingNone)
+		if _, err := p.Barrier(context.Background(), boundary(rowmodel.TxnBegin)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Barrier(context.Background(), baselineControl(rowmodel.Truncate, "users")); !errors.Is(err, boom) {
+			t.Fatalf("truncate failure = %v, want %v", err, boom)
+		}
+	})
+}
+
+// An append destination is a history. A baseline read again adds to it and
+// never empties it.
+func TestStreamTruncateKeepsAppendHistory(t *testing.T) {
+	sink := &baselineSink{}
+	p := streamWithPolicy(t, sink, filament.OrderingNone, filament.WritePolicyForIngestion(filament.IngestionCDCAppend))
+	for _, c := range []rowmodel.Control{boundary(rowmodel.TxnBegin), baselineControl(rowmodel.Truncate, "users"), boundary(rowmodel.TxnEnd)} {
+		if _, err := p.Barrier(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sink.log) != 0 {
+		t.Fatalf("append destination saw %q", sink.log)
+	}
+}
+
+// A truncate must come before the resource's rows in the epoch, in whichever
+// transaction they arrived. Another resource's rows do not matter.
+func TestStreamTruncateFollowsNoRows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rows             string
+		newTxn, newEpoch bool
+		accepted         bool
+	}{
+		"same transaction":    {rows: "users"},
+		"earlier transaction": {rows: "users", newTxn: true},
+		"earlier epoch":       {rows: "users", newTxn: true, newEpoch: true, accepted: true},
+		"another resource":    {rows: "orders", accepted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &baselineSink{}
+			p := streamForTest(t, sink, filament.OrderingNone)
+			ref := filament.EpochRef{Attempt: filament.AttemptRef{RunID: "run", ExecutionID: "exec", StreamID: "s", Generation: 1, Token: 1}, Epoch: 1, MembershipRevision: 1}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			barrier := func(c rowmodel.Control) error {
+				_, err := p.Barrier(t.Context(), c)
+				return err
+			}
+			must(p.BindEpoch(ref))
+			w := streamBuilder(t, p, tc.rows)
+			must(barrier(boundary(rowmodel.TxnBegin)))
+			streamRow(t, w, 1)
+			if tc.newTxn {
+				must(barrier(boundary(rowmodel.TxnEnd)))
+			}
+			if tc.newEpoch {
+				_, err := p.SealEpoch()
+				must(err)
+				ref.Epoch++
+				must(p.BindEpoch(ref))
+			}
+			if tc.newTxn {
+				must(barrier(boundary(rowmodel.TxnBegin)))
+			}
+			err := barrier(baselineControl(rowmodel.Truncate, "users"))
+			if (err == nil) != tc.accepted || slices.Contains(sink.log, "truncate users") != tc.accepted {
+				t.Fatalf("truncate = %v, sink log %q, want accepted %t", err, sink.log, tc.accepted)
+			}
+		})
+	}
+}
+
+type panickingSink struct{ baselineSink }
+
+func (*panickingSink) Truncate(context.Context, string) error { panic("nil catalog") }
+
+// A sink that panics on a control fails the barrier, not the process.
+func TestStreamTruncatePanicFailsTheBarrier(t *testing.T) {
+	p := streamForTest(t, &panickingSink{}, filament.OrderingNone)
+	if _, err := p.Barrier(t.Context(), boundary(rowmodel.TxnBegin)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := p.Barrier(t.Context(), baselineControl(rowmodel.Truncate, "users"))
+	if err == nil || !strings.Contains(err.Error(), "nil catalog") || telemetry.ErrorType(err) != telemetry.ErrorTypeSinkWrite {
+		t.Fatalf("barrier = %v, want the panic as a sink write error", err)
+	}
+}
+
+// Rows name no domain, so a baseline's controls would cover the rows of any
+// transaction open beside it.
+func TestStreamBaselineTransactionIsExclusive(t *testing.T) {
+	other := func(kind rowmodel.ControlKind) rowmodel.Control {
+		c := boundary(kind)
+		c.Domain.Domain = "other"
+		return c
+	}
+	mark := baselineControl(rowmodel.KnownNewKeys, "users")
+	for name, tc := range map[string]struct {
+		controls []rowmodel.Control
+		accepted bool
+	}{
+		"mark beside another transaction": {[]rowmodel.Control{boundary(rowmodel.TxnBegin), other(rowmodel.TxnBegin), mark}, false},
+		"transaction beside a mark":       {[]rowmodel.Control{boundary(rowmodel.TxnBegin), mark, other(rowmodel.TxnBegin)}, false},
+		"transaction after the mark ends": {[]rowmodel.Control{boundary(rowmodel.TxnBegin), mark, boundary(rowmodel.TxnEnd), other(rowmodel.TxnBegin), other(rowmodel.TxnEnd)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := streamForTest(t, &baselineSink{}, filament.OrderingNone)
+			var err error
+			for i, c := range tc.controls {
+				if _, err = p.Barrier(t.Context(), c); err != nil && i < len(tc.controls)-1 {
+					t.Fatalf("control %d: %v", i, err)
+				}
+			}
+			if (err == nil) != tc.accepted {
+				t.Fatalf("last control = %v, want accepted %t", err, tc.accepted)
+			}
+		})
 	}
 }

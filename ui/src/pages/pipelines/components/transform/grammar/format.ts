@@ -151,7 +151,7 @@ const formatTransformExpr = (
       }
       const callArgs = args.length > 0 ? [text(" ("), ...withSeparator(args, ", "), text(")")] : [];
       if (input?.kind === TransformExprKind.CALL) {
-        return [...formatTransformExpr(input, functionsByName), text(", then "), name, ...callArgs];
+        return [...formatTransformExpr(input, functionsByName), text(" then "), name, ...callArgs];
       }
       return [name, text(" "), ...head, ...callArgs];
     })
