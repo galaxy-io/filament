@@ -5,10 +5,13 @@ package cdc_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"github.com/galaxy-io/filament"
 	mysqlsource "github.com/galaxy-io/filament/connectors/mysql/source"
@@ -109,18 +112,65 @@ func (a mysqlAdapter) CreateTable(ctx context.Context, table string, rows int) e
 	return nil
 }
 
+// Begin reads committed rows, which takes no gap locks. The suite holds
+// transactions open beside others that insert next to their rows.
 func (a mysqlAdapter) Begin(ctx context.Context) (cdcsuite.Tx, error) {
-	tx, err := a.db.DB.BeginTx(ctx, nil)
-	return mysqlTx{a, tx}, err
+	tx, err := a.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	return &mysqlTx{a: a, tx: tx}, err
 }
 
+// mysqlTx keeps its statements. A duplicate-key check still locks the next
+// key, so transactions that insert beside each other can deadlock. MySQL then
+// rolls the whole transaction back, and it runs again, as a client would.
 type mysqlTx struct {
-	a  mysqlAdapter
-	tx *sql.Tx
+	a     mysqlAdapter
+	tx    *sql.Tx
+	table string
+	ops   []cdcsuite.Op
 }
 
-func (t mysqlTx) Apply(ctx context.Context, table string, op cdcsuite.Op) error {
+func (t *mysqlTx) Apply(ctx context.Context, table string, op cdcsuite.Op) error {
+	err := t.apply(ctx, table, op)
+	for attempt := 0; isDeadlock(err) && attempt < 10; attempt++ {
+		err = t.again(ctx)
+		if err == nil {
+			err = t.apply(ctx, table, op)
+		}
+	}
+	if err == nil {
+		t.table, t.ops = table, append(t.ops, op)
+	}
+	return err
+}
+
+// again replays the statements a deadlock rolled back.
+func (t *mysqlTx) again(ctx context.Context) error {
+	_ = t.tx.Rollback()
+	tx, err := t.a.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	t.tx = tx
+	for _, op := range t.ops {
+		if err := t.apply(ctx, t.table, op); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isDeadlock(err error) bool {
+	var my *mysqldriver.MySQLError
+	return errors.As(err, &my) && my.Number == 1213
+}
+
+func (t *mysqlTx) apply(ctx context.Context, table string, op cdcsuite.Op) error {
 	name, id := "`"+table+"`", t.a.id("?")
+	where := " WHERE id = " + id
+	if t.a.composite {
+		// The whole key, or the statement scans past rows others lock.
+		where = " WHERE region = 3 AND id = " + id
+	}
 	var statement string
 	var args []any
 	switch op.Kind {
@@ -133,13 +183,13 @@ func (t mysqlTx) Apply(ctx context.Context, table string, op cdcsuite.Op) error 
 	case cdcsuite.Insert:
 		statement, args = "INSERT INTO "+name+" (id, value) VALUES ("+id+", ?)", []any{op.ID, op.Value}
 	case cdcsuite.Update:
-		statement, args = "UPDATE "+name+" SET value = ? WHERE id = "+id, []any{op.Value, op.ID}
+		statement, args = "UPDATE "+name+" SET value = ?"+where, []any{op.Value, op.ID}
 	case cdcsuite.Touch:
-		statement, args = "UPDATE "+name+" SET note = ? WHERE id = "+id, []any{op.Value, op.ID}
+		statement, args = "UPDATE "+name+" SET note = ?"+where, []any{op.Value, op.ID}
 	case cdcsuite.Delete:
-		statement, args = "DELETE FROM "+name+" WHERE id = "+id, []any{op.ID}
+		statement, args = "DELETE FROM "+name+where, []any{op.ID}
 	case cdcsuite.Rekey:
-		statement, args = "UPDATE "+name+" SET id = "+id+" WHERE id = "+id, []any{op.To, op.ID}
+		statement, args = "UPDATE "+name+" SET id = "+id+where, []any{op.To, op.ID}
 	default:
 		return fmt.Errorf("unknown statement %q", op.Kind)
 	}
@@ -155,7 +205,7 @@ func (t mysqlTx) Apply(ctx context.Context, table string, op cdcsuite.Op) error 
 	return nil
 }
 
-func (t mysqlTx) End(_ context.Context, commit bool) error {
+func (t *mysqlTx) End(_ context.Context, commit bool) error {
 	if commit {
 		return t.tx.Commit()
 	}
