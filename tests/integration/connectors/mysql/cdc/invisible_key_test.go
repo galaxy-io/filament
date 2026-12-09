@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,8 @@ import (
 )
 
 // A table created without a primary key while sql_generate_invisible_primary_key
-// is on gets an invisible my_row_id key, which a run reads and keys on.
+// is on gets an invisible my_row_id key, which a run reads and keys on. A
+// stream refuses a table with no primary key, visible or not.
 func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 	db := testcontainers.MySQLContainer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -107,6 +109,20 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 		// The log sends the row it changed, and the copy the others.
 		if !slices.Equal(got, []string{"insert:1", "insert:3", "update:2"}) {
 			t.Fatalf("records = %v", got)
+		}
+	})
+
+	// A unique key is not a primary key, though InnoDB clusters on it.
+	t.Run("unique key", func(t *testing.T) {
+		exec("SET SESSION sql_generate_invisible_primary_key = OFF",
+			"CREATE TABLE unique_only (code varchar(20) NOT NULL, v int, UNIQUE KEY (code))")
+		_, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+			Resources:      []string{"unique_only"},
+			Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: "unique-only", Generation: 1, Token: 1},
+			CheckAuthority: func(context.Context) error { return nil },
+		})
+		if err == nil || !strings.Contains(err.Error(), "requires a primary key") {
+			t.Fatalf("open: err = %v, want a refusal", err)
 		}
 	})
 }
