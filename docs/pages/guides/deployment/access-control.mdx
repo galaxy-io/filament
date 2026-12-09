@@ -13,7 +13,7 @@ groups and bindings are managed in Latchkey's admin UI and CLI, not in Filament.
 
 | Mode | What Filament does |
 | --- | --- |
-| `off` | Checks nothing. The identity provider's Admin, Creator and Viewer roles apply as before. The default with no identity provider. |
+| `off` | Checks nothing. The identity provider's Admin, Creator and Viewer roles apply as before. The default. |
 | `shadow` | Asks Latchkey about every request and logs the decision, but allows everything. The identity provider's roles still apply. Run it before `remote` and review the denies. |
 | `remote` | Asks the Latchkey service at `LATCHKEY_ADDR` and enforces its decisions. Roles come from Latchkey only. |
 
@@ -54,9 +54,8 @@ needed none.
 
 ## Upgrading
 
-With an identity provider, the server now refuses to start until
-`LATCHKEY_MODE` is set. Set it to `off` to keep today's behavior. The Helm
-chart sets `off` by default.
+`LATCHKEY_MODE` defaults to `off`, so an upgrade without Latchkey keeps
+today's behavior and needs no new settings.
 
 Filament creates a tenant in Latchkey only when someone signs up, and for the
 bootstrap tenant on every boot. An organization that already exists in Zitadel

@@ -33,7 +33,7 @@ func TestFromEnv(t *testing.T) {
 		"no identity provider": {env: map[string]string{}, mode: latchkey.ModeOff},
 		"off":                  {env: map[string]string{"AUTH_PROVIDER": "zitadel", "LATCHKEY_MODE": "off"}, mode: latchkey.ModeOff},
 		"unset with an identity provider": {
-			env: map[string]string{"AUTH_PROVIDER": "zitadel"}, err: "LATCHKEY_MODE",
+			env: map[string]string{"AUTH_PROVIDER": "zitadel"}, mode: latchkey.ModeOff,
 		},
 		"embedded": {
 			env: map[string]string{"AUTH_PROVIDER": "zitadel", "LATCHKEY_MODE": "embedded"}, err: "does not embed",

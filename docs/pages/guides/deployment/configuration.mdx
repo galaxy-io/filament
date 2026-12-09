@@ -293,7 +293,7 @@ does.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LATCHKEY_MODE` | unset | `off`, `shadow` or `remote`. Required while `AUTH_PROVIDER` is set, and must be unset or `off` without it. Chart value `latchkey.mode` |
+| `LATCHKEY_MODE` | `off` | `off`, `shadow` or `remote`. `shadow` and `remote` need `AUTH_PROVIDER`. Chart value `latchkey.mode` |
 | `LATCHKEY_ADDR` | — | Latchkey service address, such as `http://latchkey:8080`. Required in `shadow` and `remote`. Chart value `latchkey.addr` |
 | `LATCHKEY_TOKEN_FILE` | — | File holding the token the server calls Latchkey with, read on every call so a rotated token is picked up. Required in `shadow` and `remote`. The chart mounts a projected service account token with audience `latchkey.tokenAudience` |
 

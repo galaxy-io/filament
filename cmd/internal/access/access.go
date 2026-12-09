@@ -3,6 +3,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,11 +35,20 @@ type Access struct {
 	domains latchkeyv1connect.DomainServiceClient
 }
 
+// getenv reads the environment with LATCHKEY_MODE defaulting to off, so an
+// upgrade with an identity provider and no Latchkey keeps today's behavior.
+func getenv(key string) string {
+	if key == "LATCHKEY_MODE" {
+		return cmp.Or(os.Getenv(key), "off")
+	}
+	return os.Getenv(key)
+}
+
 // FromEnv reads LATCHKEY_MODE and, in shadow and remote mode, LATCHKEY_ADDR
 // and LATCHKEY_TOKEN_FILE, the token filament calls Latchkey with as its own
 // service. Filament does not embed Latchkey, so embedded mode is refused.
 func FromEnv() (*Access, error) {
-	cfg, err := latchkey.ConfigFromEnv(os.Getenv, os.Getenv("AUTH_PROVIDER") != "")
+	cfg, err := latchkey.ConfigFromEnv(getenv, os.Getenv("AUTH_PROVIDER") != "")
 	if err != nil {
 		return nil, err
 	}
