@@ -1040,7 +1040,7 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 		if write.Path == "" {
 			_ = agg.Addf(opPath+".path", "is required")
 		}
-		validateTemplate(agg, opPath+".path", write.Path)
+		validateTemplateScopes(agg, opPath+".path", write.Path, writeTemplateScopes)
 		for key, value := range write.Query {
 			validateTemplateScopes(agg, opPath+".query."+key, value, writeTemplateScopes)
 		}
@@ -1060,6 +1060,7 @@ var writeTemplateScopes = []string{"config", "env", "row"}
 func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, known map[string]struct{}) {
 	switch v := node.(type) {
 	case string:
+		validateTemplateScopes(agg, path, v, writeTemplateScopes)
 		for _, ref := range extractRowReferences(v) {
 			if _, ok := known[ref]; !ok {
 				_ = agg.Addf(path, "references unknown field %q", ref)
@@ -1087,7 +1088,8 @@ func extractRowReferences(s string) []string {
 	return refs
 }
 
-var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_]+)\s*\}\}`)
+// rowReferencePattern matches {{row.field}} and {{row.field | default "..."}}.
+var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_]+)\s*(?:\|[^}]*)?\}\}`)
 
 func validateManagedAuth(agg *errs.ManifestErrors, m *Manifest, spec AuthSpec) {
 	if spec.Type == "select" {
