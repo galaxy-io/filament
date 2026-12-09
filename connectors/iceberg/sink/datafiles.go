@@ -129,9 +129,9 @@ const (
 // Once the landing's snapshot has expired, the table's properties stand in for
 // it. What is left of the history may pass by the landing: it reaches the
 // snapshot the landing was added to, or that snapshot's child. Otherwise the
-// landing counts while the current snapshot holds a data file it added. A
-// compaction that rewrote the file reads as no landing, and lands the rows
-// again.
+// landing counts while the current snapshot holds a data file it added. Without
+// that file a rollback cannot be told from a compaction, which keeps the rows
+// in other files, so landed fails with errLandingUnknown rather than guess.
 func landed(ctx context.Context, tbl *icetable.Table, landing string) (bool, error) {
 	if landing == "" {
 		return false, nil
@@ -156,11 +156,19 @@ func landed(ctx context.Context, tbl *icetable.Table, landing string) (bool, err
 			if props[landingProperty] != landing || props[landingBaseProperty] == strconv.FormatInt(parent, 10) {
 				return false, nil
 			}
-			return holds(ctx, tbl, props[landingFileProperty])
+			held, err := holds(ctx, tbl, props[landingFileProperty])
+			if err != nil || held {
+				return held, err
+			}
+			return false, fmt.Errorf("%w: %s", errLandingUnknown, landing)
 		}
 	}
 	return false, nil
 }
+
+// errLandingUnknown is a landing whose rows the table may or may not hold. The
+// stream stops until the table is resynced.
+var errLandingUnknown = errors.New("cannot tell whether the table holds a baseline window whose snapshots have expired; resync the table")
 
 // holds reports whether the table's current snapshot has the data file.
 func holds(ctx context.Context, tbl *icetable.Table, file string) (bool, error) {

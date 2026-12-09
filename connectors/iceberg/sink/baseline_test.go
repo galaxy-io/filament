@@ -2,6 +2,7 @@ package iceberg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -202,7 +203,8 @@ func TestBaselineReplayedLandingAfterMaintenance(t *testing.T) {
 		"rolled back under a commit":         {"rollback", "commit"},
 		"rolled back, committed to, expired": {"rollback", "commit", "expire"},
 		"rolled back, older history expired": {"early", "rollback", "expire"},
-		"rolled back, two commits, expired":  {"rollback", "commit", "commit", "expire"},
+		"rolled back, two commits, expired":  {"rollback", "commit", "commit", "expire", "unknown"},
+		"compacted and expired":              {"commit", "compact", "commit", "expire", "unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newTestEnv(t)
@@ -218,8 +220,25 @@ func TestBaselineReplayedLandingAfterMaintenance(t *testing.T) {
 			first.mustEpoch(first.apply(0, 100, "w0"))
 			certified := env.snapshots(t)[len(env.snapshots(t))-1]
 			first.mustEpoch(first.apply(100, 100, "w1"))
+			unknown := steps[len(steps)-1] == "unknown"
+			if unknown {
+				steps = steps[:len(steps)-1]
+			}
 			for i, step := range steps {
 				switch step {
+				case "compact":
+					env.alter(t, func(txn *icetable.Transaction) error {
+						scan, err := txn.Scan()
+						if err != nil {
+							return err
+						}
+						rows, err := scan.ToArrowTable(context.Background())
+						if err != nil {
+							return err
+						}
+						defer rows.Release()
+						return txn.OverwriteTable(context.Background(), rows, rows.NumRows(), nil)
+					})
 				case "commit":
 					other := openBaselineSession(t, env)
 					other.mustEpoch(other.apply(1000+i, 1, ""))
@@ -232,6 +251,15 @@ func TestBaselineReplayedLandingAfterMaintenance(t *testing.T) {
 				case "rollback":
 					env.alter(t, func(txn *icetable.Transaction) error { return txn.RollbackToSnapshot(certified) })
 				}
+			}
+			// Neither a rollback nor a compaction can be told from the other
+			// once the landing's history is gone, so the replay stops.
+			if unknown {
+				replay := openBaselineSession(t, env)
+				if err := replay.epoch(replay.apply(100, 100, "w1")); !errors.Is(err, errLandingUnknown) {
+					t.Fatalf("replay = %v, want %v", err, errLandingUnknown)
+				}
+				return
 			}
 			for range 2 {
 				replay := openBaselineSession(t, env)
