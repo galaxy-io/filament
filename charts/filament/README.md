@@ -239,9 +239,6 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.bootstrap.adminEmail | string | `""` | Person who administers the tenant, stored as `AUTH_BOOTSTRAP_ADMIN_EMAIL`. Created on boot with `adminPassword` and left alone once it exists. Closes sign-up: people join by invitation. Required with `tenant` unless a Keycloak service account is set. |
 | auth.bootstrap.adminPassword | string | `""` | That person's initial password, stored as `AUTH_BOOTSTRAP_ADMIN_PASSWORD` in the provider Secret. With an existing provider Secret, supply that key there instead. |
 | auth.bootstrap.tenant | string | `""` | Tenant converged on every boot, stored as `AUTH_BOOTSTRAP_TENANT`. |
-| latchkey.mode | string | `"off"` | Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`. Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles. |
-| latchkey.addr | string | `""` | Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`. |
-| latchkey.tokenAudience | string | `"latchkey"` | Audience of the projected service account token the server calls Latchkey with. |
 | auth.enabled | bool | `false` | Enable authentication. Disabled leaves the API unauthenticated and every request scoped to the default tenant. |
 | auth.keycloak.adminPassword | string | `""` | Master-realm admin password, stored as `AUTH_ADMIN_PASSWORD` in the dedicated Keycloak Secret. Required when vendored unless `keycloak.existingSecret` is set. Changing it does not rotate the password stored in Keycloak; rotate there first. |
 | auth.keycloak.adminUser | string | `""` | Master-realm admin, stored as `AUTH_ADMIN_USERNAME`. With `adminPassword` the server creates the realm and client on boot. For vendored Keycloak use `keycloak.adminUser`; this value is ignored. |
@@ -255,6 +252,14 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.zitadel.existingSecret | string | `""` | Server-only Secret containing `AUTH_PAT` for external Zitadel, plus `AUTH_BOOTSTRAP_ADMIN_PASSWORD` when bootstrapping an admin. Kept apart from `existingSecret`, which every worker receives. Unset, the chart creates a dedicated Secret from `auth.zitadel.pat` and `auth.bootstrap.adminPassword`. Vendored Zitadel mints its own PAT. |
 | auth.zitadel.issuer | string | required when `auth.enabled=true` | Issuer URL Filament reaches the provider at, stored in the ConfigMap as `AUTH_ISSUER`. Only the server talks to Zitadel, so an in-cluster name is fine, but it must equal the issuer Zitadel advertises or discovery fails. |
 | auth.zitadel.pat | string | required for external Zitadel unless `auth.zitadel.existingSecret` is set | Machine-user personal access token, stored in the chart-created Secret as `AUTH_PAT`. Zitadel generates the token itself and will not accept one you choose, so create the machine user out of band and paste the result here. Ignored when `zitadel.enabled=true`: the vendored setup job mints a token into its own Secret and the server reads it from there. |
+
+## Access control parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| latchkey.addr | string | `""` | Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`. |
+| latchkey.mode | string | `"off"` | Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`. Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles. |
+| latchkey.tokenAudience | string | `"latchkey"` | Audience of the projected service account token the server calls Latchkey with. |
 
 ## Observability parameters
 
