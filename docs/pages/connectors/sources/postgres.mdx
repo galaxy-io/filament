@@ -244,14 +244,17 @@ repeat after a failure between destination success and checkpoint persistence.
   - A "slot is active" error means another client still holds the route's slot.
   - A checkpoint older than the slot's confirmed position is a hard error.
     The WAL was consumed by another client, and the stream cannot be replayed.
-  - `TRUNCATE` of a tracked table is not replicated. A managed publication does
-    not publish it, so the run continues and the destination keeps the old
-    rows. With merge writes, resync the table afterwards. A continuous resync
+  - `TRUNCATE` of a tracked table is not replicated. A publication Filament
+    creates does not publish it, so the run continues and the destination keeps
+    the old rows. With merge writes, resync the table afterwards. A continuous resync
     into Iceberg empties the destination table first. For other destinations,
     empty the table yourself before the resync. An append destination keeps its
     history and does not record the truncate, so do not empty it.
-  - A publication you manage yourself publishes `TRUNCATE` unless its `publish`
-    option leaves it out. The run then fails when a tracked table is truncated.
+  - A publication whose `publish` option includes `truncate` stops the run when
+    a tracked table is truncated after its copy began. Filament keeps that
+    option on a publication that already exists, even one it manages. A
+    truncate before a table's copy starts, or one the copy already read past, is
+    ignored, because the copy reads the emptied table.
   - An update carrying an unchanged TOAST column with no old value is an
     error. Set `REPLICA IDENTITY FULL` on that table.
 </Warning>

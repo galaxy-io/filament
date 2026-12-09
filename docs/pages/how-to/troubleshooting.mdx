@@ -109,8 +109,9 @@ run.
     **Fix.** Re-snapshot the affected tables.
   </Accordion>
   <Accordion title="Old rows remain after TRUNCATE">
-    **Cause.** The publication Filament manages does not publish `TRUNCATE`, so
-    the destination never learns that the table was emptied.
+    **Cause.** The publication does not publish `TRUNCATE`, as one Filament
+    creates does not, so the destination never learns that the table was
+    emptied.
 
     **Fix.** With merge writes, empty the destination table, then resync the
     table. A continuous resync into Iceberg empties it for you. Do not empty an
@@ -118,12 +119,14 @@ run.
     restore.
   </Accordion>
   <Accordion title="Run fails after TRUNCATE">
-    **Cause.** You manage the publication yourself and it publishes `TRUNCATE`,
-    which Filament cannot apply.
+    **Cause.** The publication's `publish` option includes `truncate`, which
+    Filament cannot apply. A publication Filament creates leaves it out, but
+    Filament keeps the option on a publication that already exists.
 
-    **Fix.** With merge writes, empty the destination table, then resync the
-    table. With append writes, resync without emptying it, so the change history
-    is kept.
+    **Fix.** Remove `truncate` from the publication's `publish` option. With merge
+    writes, empty the destination table, then resync the table. A continuous
+    resync into Iceberg empties it for you. With append writes, resync without
+    emptying it, so the change history is kept.
   </Accordion>
   <Accordion title="Update fails on a large unchanged column">
     **Cause.** The update arrived without the large column's old value.
