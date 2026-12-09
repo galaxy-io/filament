@@ -13,6 +13,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/datastore/postgres/sqlcgen"
+	"github.com/galaxy-io/filament/streamkit"
 )
 
 // ResolveReplicationStream reuses the active route generation when its
@@ -188,7 +189,8 @@ func (s *Store) ReconcileReplicationStreamResources(ctx context.Context, streamI
 // reconcileStreamMembership applies the desired membership under the caller's
 // stream lock: unknown and retired names become pending, names left out are
 // retired, and active names in reset go back to pending so they are read from
-// the beginning again. Any change moves the membership revision.
+// the beginning again. Names that were retired or are in reset lose the
+// progress of an earlier baseline. Any change moves the membership revision.
 func reconcileStreamMembership(ctx context.Context, q *sqlcgen.Queries, streamID string, tenant filament.TenantID, names []string, bootstrapMode string, reset []string) ([]*sqlcgen.ReplicationStreamResource, error) {
 	before, err := q.ListReplicationStreamResources(ctx, streamID)
 	if err != nil {
@@ -212,6 +214,15 @@ func reconcileStreamMembership(ctx context.Context, q *sqlcgen.Queries, streamID
 			return nil, fmt.Errorf("datastore/postgres: reset replication resources: %w", err)
 		}
 	}
+	restarted := slices.Clone(reset)
+	for _, r := range before {
+		if r.Status == int16(filament.ReplicationStreamResourceRetired) && slices.Contains(names, r.ResourceName) {
+			restarted = append(restarted, r.ResourceName)
+		}
+	}
+	if err := dropBaselineCursors(ctx, q, streamID, tenant, restarted); err != nil {
+		return nil, fmt.Errorf("datastore/postgres: drop baseline progress: %w", err)
+	}
 	rows, err := q.ListReplicationStreamResources(ctx, streamID)
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: list reconciled replication resources: %w", err)
@@ -224,6 +235,26 @@ func reconcileStreamMembership(ctx context.Context, q *sqlcgen.Queries, streamID
 		}
 	}
 	return rows, nil
+}
+
+// dropBaselineCursors removes the baseline progress of names from the stream's
+// committed positions, so their next baseline starts over.
+func dropBaselineCursors(ctx context.Context, q *sqlcgen.Queries, streamID string, tenant filament.TenantID, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	positions, err := latestPositions(ctx, q, &sqlcgen.ReplicationStream{ID: streamID, TenantID: string(tenant)})
+	if err != nil {
+		return err
+	}
+	if !streamkit.DropBaselineCursors(positions, names) {
+		return nil
+	}
+	data, err := json.Marshal(positions)
+	if err != nil {
+		return err
+	}
+	return q.ReplaceLatestStreamPositions(ctx, sqlcgen.ReplaceLatestStreamPositionsParams{StreamID: streamID, TenantID: string(tenant), Positions: data})
 }
 
 func sameReplicationStreamMembership(a, b []*sqlcgen.ReplicationStreamResource) bool {

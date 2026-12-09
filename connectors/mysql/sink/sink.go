@@ -20,8 +20,8 @@ import (
 // Sink loads each resource into its own typed table with native columns. The engine
 // calls EnsureSchema(resource, schema) up front, Sink builds one typed table per
 // resource, then each batch is streamed straight into it with LOAD DATA LOCAL
-// INFILE (REPLACE for upsert; a per-connection temp table of keys for merge
-// deletes). The server must allow local_infile. It implements
+// INFILE (REPLACE for upsert; merge stages through a per-connection temp
+// table). The server must allow local_infile. It implements
 // filament.Schematized; the engine only runs schema discovery for sinks that do.
 type Sink struct {
 	sinkstate.SingleWrite
@@ -40,7 +40,7 @@ type Sink struct {
 }
 
 // table is one resource's ensured destination: its identifiers, the LOAD DATA
-// renderers, and the merge path's key temp table and delete. resumable marks a
+// renderer, and the merge path's temp table and fold. resumable marks a
 // table whose writes are idempotent by key, so a resume must preserve its rows.
 type table struct {
 	model     rowmodel.Schema
@@ -52,11 +52,15 @@ type table struct {
 	rows      *loader // LOAD DATA renderer over every column
 	json      []bool  // columns of type json, loaded through a utf8mb4 conversion
 
-	// The merge path's key temp table: its renderer, identifiers, DDL and the
-	// join delete. Empty for a keyless table.
-	keys                             *loader
-	keyIdents                        []string
-	keysTemp, keysTempSQL, deleteSQL string
+	// The merge path's temp table (its name, DDL, load columns and their JSON
+	// marks), the two statements that fold it, and the join delete of the
+	// direct path. Empty for a keyless table. exactKeys picks the direct path.
+	mergeTemp, mergeTempSQL        string
+	mergeIdents                    []string
+	mergeJSON                      []bool
+	mergeDeleteSQL, mergeUpsertSQL string
+	directDeleteSQL                string
+	exactKeys                      bool
 }
 
 // resumableFor reports whether one resource's writes are idempotent by key —

@@ -14,6 +14,11 @@ class IngestionV1ResourceCursorConfig(UniversalBaseModel):
     lookback_seconds: typing_extensions.Annotated[
         typing.Optional[str], FieldMetadata(alias="lookbackSeconds"), pydantic.Field(alias="lookbackSeconds")
     ] = None
+    start: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    start is a cursor value in the source's text form. When set, the first run
+     reads only rows whose cursor is greater than it instead of backfilling.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

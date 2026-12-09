@@ -1,0 +1,63 @@
+resources:
+  # Reference data used to read targeting and account settings.
+  - name: time_zones
+    path: /time_zones
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      code: string?
+      name: string?
+      offset: int64?
+      dst_offset: int64?
+      is_dst_active: bool?
+      raw: {path: $, type: json, mode: remainder}
+  - name: industries
+    path: /industries
+    primary_key: [id]
+    fields:
+      id: string
+      display: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.data
+      pagination: none
+  - name: interests
+    path: /targeting/interests
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      category: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.data
+      pagination: none
+  - name: carriers
+    path: /targeting/carriers
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      country_code: string?
+      raw: {path: $, type: json, mode: remainder}
+  - name: languages
+    path: /targeting/languages
+    query: {page.size: "500"}
+    primary_key: [code]
+    fields:
+      code: string
+      name: string?
+      raw: {path: $, type: json, mode: remainder}
+  - name: third_party_audiences
+    path: /targeting/third_party_audiences
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      full_name: string?
+      size: int64?
+      cost: json?
+      raw: {path: $, type: json, mode: remainder}

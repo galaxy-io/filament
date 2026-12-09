@@ -4,4 +4,9 @@ export interface IngestionV1ResourceCursorConfig {
     resource?: string | undefined;
     field?: string | undefined;
     lookbackSeconds?: string | undefined;
+    /**
+     * start is a cursor value in the source's text form. When set, the first run
+     *  reads only rows whose cursor is greater than it instead of backfilling.
+     */
+    start?: string | undefined;
 }
