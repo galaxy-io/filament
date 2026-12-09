@@ -100,7 +100,7 @@ const PipelineTransformFieldsStepCompute: FC<PipelineTransformFieldsStepComputeP
                     : "Output column"
                 }
                 isError={errors.has(outputPath)}
-                variant={InputVariant.TERTIARY}
+                variant={InputVariant.SECONDARY}
                 size={InputSize.MEDIUM}
                 isDisabled={isDisabled}
                 fillWidth
@@ -109,7 +109,7 @@ const PipelineTransformFieldsStepCompute: FC<PipelineTransformFieldsStepComputeP
           </Fragment>
         );
       })}
-      <PipelineTransformFieldsRow variant={PipelineTransformFieldsRowVariant.STEP} gutter="on">
+      <PipelineTransformFieldsRow variant={PipelineTransformFieldsRowVariant.STEP}>
         <PipelineTransformFieldsConditionScope
           isMatching={isMatchingRows}
           onChange={(isMatching) =>

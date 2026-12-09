@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "tiktok_ads",
+  "default_version": "v1.3",
+  "versions": {
+    "v1.3": {
+      "is_preview": true
+    }
+  }
+}
