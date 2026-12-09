@@ -112,6 +112,10 @@ type Options struct {
 	ExpectOwed bool
 	// Streams is how many streams run at once, 1 when zero.
 	Streams int
+	// StallUnordered says windows may read on past a stalled commit before
+	// the log reads it, as when the log's head is what readers see. The
+	// stalled scenarios then check that the tables end equal.
+	StallUnordered bool
 }
 
 // minRows is the most rows a scenario names by id: resync deletes from up to
@@ -391,6 +395,11 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 		committed <- transact(h.ctx, a, table, Txn{Ops: []Op{{Kind: Delete, ID: row - 1}, {Kind: Update, ID: row, Value: "stalled"}}})
 	}()
 	time.Sleep(500 * time.Millisecond)
+	if opts.StallUnordered {
+		testStalledUnordered(h, release, committed, restart)
+		h.assertTables(table)
+		return
+	}
 	for !h.seen[row] {
 		h.step()
 		select {
@@ -418,6 +427,29 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 	h.must(<-committed)
 	h.settle()
 	h.assertTables(table)
+}
+
+// testStalledUnordered reads on during the stall. A window that reads the
+// stalled rows must not land them as they were before the change. One that
+// waits for the change waits for the release, so the release is set before
+// any read.
+func testStalledUnordered(h *harness, release func() error, committed <-chan error, restart bool) {
+	h.t.Helper()
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(2 * time.Second)
+		released <- release()
+	}()
+	for range 3 {
+		h.step()
+	}
+	if restart {
+		h.restart()
+	}
+	h.until("the baseline never finished", func() bool { return h.baseline.Done })
+	h.must(<-released)
+	h.must(<-committed)
+	h.settle()
 }
 
 // Tables read again on a running stream end equal to their sources, without

@@ -46,13 +46,22 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		return nil, err
 	}
 	domain := filament.DomainKey{Domain: "mysql:" + opts.Attempt.StreamID, Incarnation: s.database}
-	positions, _, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
 	if err != nil {
 		return nil, err
 	}
-	start, err := s.resumeSet(ctx, domain, positions)
+	fresh := len(positions) == 0
+	work, planned, err := s.planBaselines(ctx, opts, cursors, fresh, tracked)
 	if err != nil {
 		return nil, err
+	}
+	certified, start, err := s.resumeSet(ctx, domain, positions, work.since())
+	if err != nil {
+		return nil, err
+	}
+	activated := streamkit.PendingMembers(opts)
+	if work != nil {
+		activated = nil
 	}
 	head, err := s.gtidExecuted(ctx)
 	if err != nil {
@@ -72,14 +81,15 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err != nil {
 		return nil, fmt.Errorf("mysql continuous: start binlog at %q: %w", start.String(), err)
 	}
-	session := &binlogSession{domain: domain, source: s, committed: start, tables: tracked}
-	return streamkit.NewLogSession(ctx, streamkit.LogSessionOptions[*replication.BinlogEvent]{
-		Fresh: len(positions) == 0,
+	session := &binlogSession{domain: domain, source: s, committed: start, delivered: certified, tables: tracked, baseline: work}
+	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: session, MembershipRevision: opts.MembershipRevision})
+	sessionOpts := streamkit.LogSessionOptions[*replication.BinlogEvent]{
+		Fresh: fresh,
 		Name:  "mysql continuous", Domain: domain, Codec: GTIDCodec{},
-		Start: gtidPosition(start), Confirmed: gtidPosition(start),
+		Start: gtidPosition(certified), Confirmed: gtidPosition(certified),
 		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,
 		Transport: &binlogTransport{syncer: syncer, streamer: streamer}, Decoder: session,
-		Activated: streamkit.PendingMembers(opts),
+		Activated: activated,
 		// A server sends nothing while it writes a large transaction.
 		Head: gtidPosition(head), Polled: true,
 		CurrentHead: func(ctx context.Context) (filament.Position, error) {
@@ -89,7 +99,12 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 			}
 			return gtidPosition(now), nil
 		},
-	})
+		OnMembership: baselines.MembershipChanged,
+	}
+	if baselines != nil {
+		sessionOpts.Turn = baselines
+	}
+	return streamkit.NewLogSession(ctx, sessionOpts)
 }
 
 // checkContinuousServer rejects a server whose binlog cannot carry a stream.
@@ -128,41 +143,49 @@ func (s *Source) streamTables(ctx context.Context, resources []string) (map[stri
 	return tables, nil
 }
 
-// resumeSet is where the binlog is read from: the certified set, or what the
-// server has executed for a stream with nothing certified. The binlog must
-// still hold every transaction the certified set lacks.
-func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, positions filament.DomainPositions) (*gomysql.MysqlGTIDSet, error) {
+// resumeSet returns the certified set, or what the server has executed for a
+// stream with nothing certified, and where the binlog is read from. That is
+// the oldest of it and the sets a pending window's changes are tracked from,
+// which the certified set contains. The binlog must still hold every
+// transaction the start lacks.
+func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, positions filament.DomainPositions, since []*gomysql.MysqlGTIDSet) (certified, start *gomysql.MysqlGTIDSet, err error) {
 	executed, err := s.gtidExecuted(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(positions) == 0 {
-		return executed.(*gomysql.MysqlGTIDSet), nil
-	}
-	var start *gomysql.MysqlGTIDSet
+	certified = executed.(*gomysql.MysqlGTIDSet)
 	for d, p := range positions {
 		if d != domain {
-			return nil, filament.ErrPositionIncomparable
+			return nil, nil, filament.ErrPositionIncomparable
 		}
-		if start, err = parsePosition(p); err != nil {
-			return nil, err
+		if certified, err = parsePosition(p); err != nil {
+			return nil, nil, err
 		}
 	}
-	if !executed.Contain(start) {
-		return nil, fmt.Errorf("mysql continuous: certified position %q holds transactions the server has not executed", start.String())
+	if !executed.Contain(certified) {
+		return nil, nil, fmt.Errorf("mysql continuous: certified position %q holds transactions the server has not executed", certified.String())
+	}
+	start = certified
+	for _, set := range since {
+		if !certified.Contain(set) {
+			return nil, nil, fmt.Errorf("mysql continuous: a baseline window tracks changes from %q, past the certified position", set.String())
+		}
+		if start.Contain(set) {
+			start = set
+		}
 	}
 	var raw string
 	if err := s.db.QueryRowContext(ctx, "SELECT @@global.gtid_purged").Scan(&raw); err != nil {
-		return nil, fmt.Errorf("mysql continuous: read gtid_purged: %w", err)
+		return nil, nil, fmt.Errorf("mysql continuous: read gtid_purged: %w", err)
 	}
 	purged, err := gomysql.ParseMysqlGTIDSet(strings.ReplaceAll(raw, "\n", ""))
 	if err != nil {
-		return nil, fmt.Errorf("mysql continuous: parse gtid_purged %q: %w", raw, err)
+		return nil, nil, fmt.Errorf("mysql continuous: parse gtid_purged %q: %w", raw, err)
 	}
 	if !start.Contain(purged) {
-		return nil, fmt.Errorf("mysql continuous: the binlog no longer holds transactions after %q; resync the stream", start.String())
+		return nil, nil, fmt.Errorf("mysql continuous: the binlog no longer holds transactions after %q; resync the stream", start.String())
 	}
-	return start, nil
+	return certified, start.Clone().(*gomysql.MysqlGTIDSet), nil
 }
 
 // streamTable is one streamed table's decoder and the writer its rows go to.
@@ -178,14 +201,26 @@ type binlogSession struct {
 	source *Source
 	tables map[string]*streamTable
 	// committed is every transaction read through. inflight is the GTID of the
-	// transaction being read, empty between transactions.
+	// transaction being read, empty between transactions, and txn the same as
+	// a set.
 	committed *gomysql.MysqlGTIDSet
 	inflight  string
+	txn       *gomysql.MysqlGTIDSet
+	// delivered is the certified set. A transaction in it is read again only
+	// for the keys a pending window must not land, and replaying says the
+	// one being read is.
+	delivered *gomysql.MysqlGTIDSet
+	replaying bool
 	out       filament.StreamRecordSink
 	seq       uint64
+	baseline  *baselineWork
 }
 
-var _ streamkit.LogDecoder[*replication.BinlogEvent] = (*binlogSession)(nil)
+var (
+	_ streamkit.LogDecoder[*replication.BinlogEvent] = (*binlogSession)(nil)
+	_ streamkit.BaselineReader                       = (*binlogSession)(nil)
+	_ streamkit.BaselineGate                         = (*binlogSession)(nil)
+)
 
 // InTransaction reports a transaction whose GTID was read and whose commit was
 // not.
@@ -221,6 +256,14 @@ func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) err
 		return fmt.Errorf("mysql continuous: gtid source id: %w", err)
 	}
 	s.inflight = fmt.Sprintf("%s:%d", sid, e.GNO)
+	txn, err := gomysql.ParseMysqlGTIDSet(s.inflight)
+	if err != nil {
+		return fmt.Errorf("mysql continuous: parse gtid %s: %w", s.inflight, err)
+	}
+	s.txn = txn.(*gomysql.MysqlGTIDSet)
+	if s.replaying = s.delivered.Contain(s.txn); s.replaying {
+		return nil
+	}
 	at, err := s.after()
 	if err != nil {
 		return err
@@ -236,7 +279,7 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 	switch {
 	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "):
 		return step, nil
-	case q == "COMMIT":
+	case q == "COMMIT", s.replaying:
 	default:
 		if err := s.checkLayouts(ctx, string(e.Schema)); err != nil {
 			return step, err
@@ -265,7 +308,8 @@ func (s *binlogSession) checkLayouts(ctx context.Context, schema string) error {
 	return nil
 }
 
-// commit ends the transaction being read and reports the position after it.
+// commit ends the transaction being read and reports the position after it,
+// or none for one read again.
 func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 	if s.inflight == "" {
 		return filament.Position{}, errors.New("mysql continuous: commit without a transaction")
@@ -274,13 +318,19 @@ func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 	if err != nil {
 		return filament.Position{}, err
 	}
-	if err := s.out.Control(ctx, filament.Control{Kind: filament.TxnEnd, Domain: s.domain, Position: at, TxnID: s.inflight}); err != nil {
-		return filament.Position{}, err
+	if !s.replaying {
+		if err := s.out.Control(ctx, filament.Control{Kind: filament.TxnEnd, Domain: s.domain, Position: at, TxnID: s.inflight}); err != nil {
+			return filament.Position{}, err
+		}
 	}
 	if err := s.committed.Update(s.inflight); err != nil {
 		return filament.Position{}, fmt.Errorf("mysql continuous: fold %s: %w", s.inflight, err)
 	}
-	s.inflight = ""
+	s.inflight, s.txn = "", nil
+	if s.replaying {
+		s.replaying = false
+		return filament.Position{}, nil
+	}
 	return at, nil
 }
 
@@ -306,6 +356,10 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if s.inflight == "" {
 		return 0, fmt.Errorf("mysql continuous: rows of %s outside a transaction", name)
 	}
+	owner := s.baseline.table(name)
+	if s.replaying {
+		return 0, s.replay(owner, typ, e)
+	}
 	if got := len(e.Table.ColumnType); got != len(t.dec.types) {
 		return 0, fmt.Errorf("mysql continuous: a change to %s has %d columns, want %d; resync the table", name, got, len(t.dec.types))
 	}
@@ -318,6 +372,11 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 		return 0, err
 	}
 	return appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any) error {
+		if owner != nil {
+			if owns, err := owner.owns(op, row, s.txn); err != nil || !owns {
+				return err
+			}
+		}
 		if err := t.dec.appendBinlogRow(w, row); err != nil {
 			return fmt.Errorf("mysql continuous: %s row: %w", name, err)
 		}

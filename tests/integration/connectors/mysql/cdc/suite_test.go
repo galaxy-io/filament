@@ -1,0 +1,193 @@
+//go:build integration
+
+package cdc_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/galaxy-io/filament"
+	mysqlsource "github.com/galaxy-io/filament/connectors/mysql/source"
+	"github.com/galaxy-io/filament/tests/integration/cdcsuite"
+	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
+)
+
+// mysqlAdapter runs the shared CDC suite against the MySQL source.
+type mysqlAdapter struct {
+	db *testcontainers.MySQL
+	// key is the id column's type, and idOf the expression that makes one
+	// from an integer.
+	key, idOf string
+}
+
+var (
+	_ cdcsuite.Adapter = mysqlAdapter{}
+	_ cdcsuite.Staller = mysqlAdapter{}
+)
+
+// serverIDs gives every source its own replica identity: the server drops a
+// replica's connection when another connects with the same one.
+var serverIDs atomic.Uint32
+
+func init() { serverIDs.Store(1000) }
+
+// No MySQL window owes a merge. gtid_executed, the binlog's head, admits a
+// semi-synchronous commit once readers see it, so windows read on during a
+// stall.
+
+func TestMySQLContinuousCDCSuite(t *testing.T) {
+	cdcsuite.Run(t, mysqlAdapter{db: testcontainers.MySQLContainer(t), key: "bigint"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
+}
+
+// A collated text key merges every window.
+func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
+	cdcsuite.Run(t, mysqlAdapter{db: testcontainers.MySQLContainer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
+}
+
+func (a mysqlAdapter) NewSource(t *testing.T, ctx context.Context) filament.StreamSource {
+	t.Helper()
+	src := mysqlsource.New()
+	// A window reads a hundred pages of a row each.
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{
+		"dsn": a.db.DSN, "replication": "cdc", "page_size": 1, "server_id": int(serverIDs.Add(1)),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+func (a mysqlAdapter) id(expression string) string {
+	if a.idOf == "" {
+		return expression
+	}
+	return fmt.Sprintf(a.idOf, expression)
+}
+
+func (a mysqlAdapter) CreateTable(ctx context.Context, table string, rows int) error {
+	conn, err := a.db.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	statements := []string{
+		fmt.Sprintf("CREATE TABLE `%s` (id %s PRIMARY KEY, value varchar(255) NOT NULL, note varchar(255) NOT NULL DEFAULT '')", table, a.key),
+	}
+	if rows > 0 {
+		statements = append(statements,
+			"SET SESSION cte_max_recursion_depth = 1000000",
+			fmt.Sprintf("INSERT INTO `%s` (id, value) WITH RECURSIVE g(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM g WHERE n < %d) SELECT %s, RPAD('old', 200, 'x') FROM g ORDER BY n", table, rows-1, a.id("n")))
+	}
+	for _, statement := range statements {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("%s: %w", statement, err)
+		}
+	}
+	return nil
+}
+
+func (a mysqlAdapter) Begin(ctx context.Context) (cdcsuite.Tx, error) {
+	tx, err := a.db.DB.BeginTx(ctx, nil)
+	return mysqlTx{a, tx}, err
+}
+
+type mysqlTx struct {
+	a  mysqlAdapter
+	tx *sql.Tx
+}
+
+func (t mysqlTx) Apply(ctx context.Context, table string, op cdcsuite.Op) error {
+	name, id := "`"+table+"`", t.a.id("?")
+	var statement string
+	var args []any
+	switch op.Kind {
+	case cdcsuite.Savepoint:
+		_, err := t.tx.ExecContext(ctx, "SAVEPOINT s")
+		return err
+	case cdcsuite.Undo:
+		_, err := t.tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT s")
+		return err
+	case cdcsuite.Insert:
+		statement, args = "INSERT INTO "+name+" (id, value) VALUES ("+id+", ?)", []any{op.ID, op.Value}
+	case cdcsuite.Update:
+		statement, args = "UPDATE "+name+" SET value = ? WHERE id = "+id, []any{op.Value, op.ID}
+	case cdcsuite.Touch:
+		statement, args = "UPDATE "+name+" SET note = ? WHERE id = "+id, []any{op.Value, op.ID}
+	case cdcsuite.Delete:
+		statement, args = "DELETE FROM "+name+" WHERE id = "+id, []any{op.ID}
+	case cdcsuite.Rekey:
+		statement, args = "UPDATE "+name+" SET id = "+id+" WHERE id = "+id, []any{op.To, op.ID}
+	default:
+		return fmt.Errorf("unknown statement %q", op.Kind)
+	}
+	result, err := t.tx.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return err
+	}
+	// A touch that sets the note it has changes nothing, and MySQL counts
+	// only changed rows.
+	if n, err := result.RowsAffected(); err != nil || (n != 1 && op.Kind != cdcsuite.Touch) {
+		return fmt.Errorf("%d rows affected: %w", n, err)
+	}
+	return nil
+}
+
+func (t mysqlTx) End(_ context.Context, commit bool) error {
+	if commit {
+		return t.tx.Commit()
+	}
+	return t.tx.Rollback()
+}
+
+func (a mysqlAdapter) Rows(ctx context.Context, table string) (map[string]string, error) {
+	rows, err := a.db.DB.QueryContext(ctx, "SELECT CAST(id AS CHAR), value FROM `"+table+"`")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	got := map[string]string{}
+	for rows.Next() {
+		var id, value string
+		if err := rows.Scan(&id, &value); err != nil {
+			return nil, err
+		}
+		got[id] = value
+	}
+	return got, rows.Err()
+}
+
+// Stall makes commits wait for a semi-synchronous replica that does not
+// exist. The binlog carries them by then, and no snapshot sees them until the
+// wait ends.
+func (a mysqlAdapter) Stall(ctx context.Context) (func() error, error) {
+	set := func(ctx context.Context, statements ...string) error {
+		for _, statement := range statements {
+			if _, err := a.db.RootDB.ExecContext(ctx, statement); err != nil && !strings.Contains(err.Error(), "already exists") {
+				return fmt.Errorf("%s: %w", statement, err)
+			}
+		}
+		return nil
+	}
+	err := set(ctx,
+		"INSTALL PLUGIN rpl_semi_sync_source SONAME 'semisync_source.so'",
+		"SET GLOBAL rpl_semi_sync_source_wait_point = AFTER_SYNC",
+		"SET GLOBAL rpl_semi_sync_source_wait_no_replica = ON",
+		"SET GLOBAL rpl_semi_sync_source_timeout = 600000",
+		"SET GLOBAL rpl_semi_sync_source_enabled = ON",
+	)
+	return func() error {
+		return set(context.WithoutCancel(ctx), "SET GLOBAL rpl_semi_sync_source_enabled = OFF")
+	}, err
+}
+
+func (mysqlAdapter) BaselineCodec() string { return mysqlsource.BaselineCodec }
+
+// Cleanup drops the stream's tables. A binlog reader leaves nothing behind.
+func (a mysqlAdapter) Cleanup(ctx context.Context, table string) {
+	for _, suffix := range []string{"", "_b", "_c"} {
+		_, _ = a.db.DB.ExecContext(ctx, "DROP TABLE IF EXISTS `"+table+suffix+"`")
+	}
+}
