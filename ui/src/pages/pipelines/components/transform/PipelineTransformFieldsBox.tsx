@@ -33,7 +33,7 @@ const Rows = styled.div`
 
 const PipelineTransformFieldsBox: FC<PropsWithChildren> = ({ children }) => (
   <Container>
-    <Widget variant={WidgetVariant.TERTIARY} size={WidgetSize.SMALL}>
+    <Widget variant={WidgetVariant.PRIMARY} size={WidgetSize.SMALL}>
       <Rows>{children}</Rows>
     </Widget>
   </Container>

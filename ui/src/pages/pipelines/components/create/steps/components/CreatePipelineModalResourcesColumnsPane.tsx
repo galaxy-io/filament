@@ -1,6 +1,6 @@
 import { type FC, useState } from "react";
 
-import { ColumnsIcon, FlowArrowIcon, SquaresFourIcon } from "@phosphor-icons/react";
+import { ColumnsIcon, CursorTextIcon, FlowArrowIcon, SquaresFourIcon } from "@phosphor-icons/react";
 
 import SearchInput from "@galaxy-io/dls/inputs/SearchInput";
 import Box from "@galaxy-io/dls/layout/Box";
@@ -25,6 +25,7 @@ import CreatePipelineModalResourcesPaneSection from "@/pages/pipelines/component
 import type { CreatePipelineModalResourceRow } from "@/pages/pipelines/components/create/types";
 import PipelineResourceColumnsChip from "@/pages/pipelines/components/resource/PipelineResourceColumnsChip";
 import PipelineResourceColumnsTable from "@/pages/pipelines/components/resource/PipelineResourceColumnsTable";
+import PipelineResourceCursorStartField from "@/pages/pipelines/components/resource/PipelineResourceCursorStartField";
 import PipelineResourcePartitionsChip from "@/pages/pipelines/components/resource/PipelineResourcePartitionsChip";
 import PipelineResourcePartitionsTable from "@/pages/pipelines/components/resource/PipelineResourcePartitionsTable";
 import { removeStalePartitionEntries } from "@/pages/pipelines/components/resource/utils";
@@ -38,13 +39,22 @@ const CreatePipelineModalResourcesColumnsPane: FC<CreatePipelineModalResourcesCo
   row,
   onClose,
 }) => {
-  const { activeSinkId } = useCreatePipelineModalState();
-  const { setResourceColumns, setResourcePartitions, setResourceSinkConfig } =
-    useCreatePipelineModalActions();
+  const { activeSinkId, hasReadLevers } = useCreatePipelineModalState();
+  const {
+    setResourceColumns,
+    setResourcePartitions,
+    setResourceSinkConfig,
+    setResourceCursorStart,
+  } = useCreatePipelineModalActions();
 
   const [search, setSearch] = useState("");
   const [partitionSearch, setPartitionSearch] = useState("");
   const hasPartitions = row.partitions.length > 0 && row.readMode !== ReadMode.INCREMENTAL;
+  const hasCursorStart =
+    hasReadLevers &&
+    row.hasCursorStart &&
+    !row.managedIncremental &&
+    row.readMode === ReadMode.INCREMENTAL;
 
   const handleColumnsChange = (columns: ResourceColumn["name"][]) => {
     setResourceColumns({ sinkId: activeSinkId, resource: row.name, columns });
@@ -55,7 +65,7 @@ const CreatePipelineModalResourcesColumnsPane: FC<CreatePipelineModalResourcesCo
   };
 
   return (
-    <Box width={CREATE_PIPELINE_MODAL_RESOURCES_COLUMNS_PANE_WIDTH} height="100%">
+    <Box width={CREATE_PIPELINE_MODAL_RESOURCES_COLUMNS_PANE_WIDTH} minWidth="100%" height="100%">
       <Flex direction={FlexDirection.COLUMN} height="100%">
         <Flex alignItems={AlignItems.CENTER} padding={[12, 12, 12, 16]} shrink={0}>
           <BaseHeader
@@ -70,6 +80,23 @@ const CreatePipelineModalResourcesColumnsPane: FC<CreatePipelineModalResourcesCo
         <FlexItem grow={1} basis={0} minHeight={0}>
           <ScrollArea>
             <Flex direction={FlexDirection.COLUMN} gap={8} padding={12}>
+              {hasCursorStart && (
+                <CreatePipelineModalResourcesPaneSection
+                  icon={CursorTextIcon}
+                  header="Cursor start"
+                  trailing={null}
+                >
+                  <Flex direction={FlexDirection.COLUMN} gap={12} padding={12}>
+                    <PipelineResourceCursorStartField
+                      value={row.cursorStart}
+                      isDisabled={!row.isSelected}
+                      onChange={(start) =>
+                        setResourceCursorStart({ sinkId: activeSinkId, resource: row.name, start })
+                      }
+                    />
+                  </Flex>
+                </CreatePipelineModalResourcesPaneSection>
+              )}
               <CreatePipelineModalResourcesPaneSection
                 icon={ColumnsIcon}
                 header="Columns"

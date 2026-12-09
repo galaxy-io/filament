@@ -415,7 +415,7 @@ func (e *emitter) paused(committed bool) {
 func (e *emitter) canceled() {
 	defer e.finish()()
 	records, bytes := e.runTotals()
-	emit(e, events.RunCanceled, "", events.RunCanceledEvent{Records: records, Bytes: bytes})
+	emit(e, events.RunCanceled, "", events.RunCanceledEvent{Records: records, Bytes: bytes, Resources: e.resourceTotals()})
 }
 
 func (e *emitter) fail(err error) {
@@ -427,7 +427,7 @@ func (e *emitter) fail(err error) {
 			filament.Field{Key: "event.name", Value: "run.failed"})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunFailed, "", events.RunFailedEvent{Error: err.Error(), ErrorType: errorType(err), Records: records, Bytes: bytes})
+	emit(e, events.RunFailed, "", events.RunFailedEvent{Error: err.Error(), ErrorType: errorType(err), Records: records, Bytes: bytes, Resources: e.resourceTotals()})
 }
 
 // errorType classifies a run's failure for the error.type attribute: by the
@@ -455,7 +455,7 @@ func (e *emitter) partial(err error) {
 			filament.Field{Key: "error", Value: err.Error()})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunPartial, "", events.RunPartialEvent{Error: err.Error(), Records: records, Bytes: bytes})
+	emit(e, events.RunPartial, "", events.RunPartialEvent{Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals()})
 }
 
 // resourceTally returns the accumulated counts for one resource.
@@ -466,6 +466,19 @@ func (e *emitter) resourceTally(name string) (records, bytes int64) {
 		return t.records, t.bytes
 	}
 	return 0, 0
+}
+
+// resourceTotals returns every tallied resource's counts, sorted by name, for
+// a terminal fact to restore totals a restarted tracker lost.
+func (e *emitter) resourceTotals() []events.ResourceTotal {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]events.ResourceTotal, 0, len(e.res))
+	for name, t := range e.res {
+		out = append(out, events.ResourceTotal{Resource: name, Records: t.records, Bytes: t.bytes})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Resource < out[j].Resource })
+	return out
 }
 
 // runTotals returns the run's accumulated counts.

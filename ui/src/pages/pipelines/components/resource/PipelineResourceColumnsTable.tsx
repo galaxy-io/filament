@@ -1,14 +1,15 @@
 import { type FC, useMemo } from "react";
 
-import { MagnifyingGlassIcon } from "@phosphor-icons/react";
+import { KeyIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 
-import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
+import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import EmptyLayout, { EmptyLayoutSize } from "@galaxy-io/dls/layout/EmptyLayout";
 import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import InfiniteTable, { InfiniteTableSize } from "@galaxy-io/dls/table/InfiniteTable";
 import type { TableColumn } from "@galaxy-io/dls/table/types";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
+import Tooltip from "@galaxy-io/dls/tooltip/Tooltip";
 import { isSearchMatch } from "@galaxy-io/dls/utils/search";
 
 import type { ResourceColumn } from "@/gen/ingestion/v1/connectors_pb";
@@ -24,19 +25,9 @@ const RESOURCE_COLUMN_TABLE_COLUMNS: TableColumn<ResourceColumn>[] = [
     header: "Column",
     isRowHeader: true,
     cell: ({ row }) => (
-      <Flex alignItems={AlignItems.CENTER} gap={8} minWidth={0}>
-        <Text size={TextSize.BODY_SM} family={FontFamily.MONO} lineClamp={1}>
-          {row.name}
-        </Text>
-        {row.isPrimaryKey && (
-          <Chip
-            label="primary key"
-            tooltip="Part of the primary key"
-            size={ChipSize.SMALL}
-            variant={ChipVariant.TERTIARY}
-          />
-        )}
-      </Flex>
+      <Text size={TextSize.BODY_SM} family={FontFamily.MONO} lineClamp={1}>
+        {row.name}
+      </Text>
     ),
   },
   {
@@ -45,7 +36,14 @@ const RESOURCE_COLUMN_TABLE_COLUMNS: TableColumn<ResourceColumn>[] = [
     width: PIPELINE_RESOURCE_COLUMNS_TABLE_WIDTH_TYPE,
     align: "right",
     cell: ({ row }) => (
-      <Flex justifyContent={JustifyContent.END} fillWidth>
+      <Flex alignItems={AlignItems.CENTER} justifyContent={JustifyContent.END} gap={4} fillWidth>
+        {row.isPrimaryKey && (
+          <Tooltip body="Part of the primary key">
+            <Flex shrink={0}>
+              <Icon component={KeyIcon} size={12} variant={IconVariant.TERTIARY} />
+            </Flex>
+          </Tooltip>
+        )}
         <Text
           size={TextSize.BODY_SM}
           family={FontFamily.MONO}

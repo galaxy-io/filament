@@ -68,8 +68,7 @@ const CreatePipelineModalContent: FC<CreatePipelineModalContentProps> = ({ isOpe
   const activeRow =
     step === CreatePipelineModalStep.RESOURCES
       ? rowsBySink[activeSinkId]?.find(
-          (row) =>
-            row.name === localState.activeResource && (row.isColumnSelectable || hasSinkFields),
+          (row) => row.name === localState.activeResource && (row.hasDetails || hasSinkFields),
         )
       : undefined;
 

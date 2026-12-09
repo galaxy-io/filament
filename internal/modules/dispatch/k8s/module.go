@@ -140,7 +140,41 @@ func (m *Module) Workload(ctx context.Context, run filament.RunID) (filament.Wor
 	if m.client == nil {
 		return filament.WorkloadAbsent, errors.New("k8sdispatch: module is not mounted")
 	}
-	jobs, err := m.client.listJobs(ctx, m.cfg.Namespace, "filament.getgalaxy.io/run-id="+string(run))
+	return m.jobWorkload(ctx, "filament.getgalaxy.io/run-id="+string(run))
+}
+
+// AttemptWorkload reports whether the worker of one stream attempt is still
+// up. It reads only that attempt's Job and pods, so a Job left behind by
+// another attempt of the run does not answer for it. A pod that has not
+// stopped makes the attempt Active whatever its Job says: a pod outlives a Job
+// deleted from under it, and clusters that do not count terminating pods
+// finish a Job while one is still shutting down.
+func (m *Module) AttemptWorkload(ctx context.Context, run filament.RunID, executionID string) (filament.Workload, error) {
+	if m.client == nil {
+		return filament.WorkloadAbsent, errors.New("k8sdispatch: module is not mounted")
+	}
+	if executionID == "" {
+		return filament.WorkloadAbsent, errors.New("k8sdispatch: execution id is required")
+	}
+	selector := "filament.getgalaxy.io/run-id=" + string(run) + ",filament.getgalaxy.io/execution-id=" + executionToken(executionID)
+	workload, err := m.jobWorkload(ctx, selector)
+	if err != nil || workload == filament.WorkloadActive {
+		return workload, err
+	}
+	pods, err := m.client.listPods(ctx, m.cfg.Namespace, selector)
+	if err != nil {
+		return filament.WorkloadAbsent, err
+	}
+	for _, p := range pods {
+		if !podStopped(&p) {
+			return filament.WorkloadActive, nil
+		}
+	}
+	return workload, nil
+}
+
+func (m *Module) jobWorkload(ctx context.Context, selector string) (filament.Workload, error) {
+	jobs, err := m.client.listJobs(ctx, m.cfg.Namespace, selector)
 	if err != nil {
 		return filament.WorkloadAbsent, err
 	}
