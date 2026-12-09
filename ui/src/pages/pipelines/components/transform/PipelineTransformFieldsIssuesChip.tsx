@@ -2,10 +2,10 @@ import type { FC } from "react";
 
 import { WarningIcon } from "@phosphor-icons/react";
 
+import Beacon, { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import Text, { TextSize } from "@galaxy-io/dls/text/Text";
-import Flasher from "@galaxy-io/dls/transform/Flasher";
 
 const NO_WARNINGS: string[] = [];
 
@@ -22,9 +22,12 @@ const PipelineTransformFieldsIssuesChip: FC<PipelineTransformFieldsIssuesChipPro
 }) => {
   if (issues.length === 0 && pending !== null) {
     return (
-      <Flasher isFlashing>
-        <Chip label={pending} color="blue" size={ChipSize.SMALL} hasDot />
-      </Flasher>
+      <Chip
+        label={pending}
+        color="blue"
+        size={ChipSize.SMALL}
+        leading={<Beacon color="blue" size={BeaconSize.X_SMALL} isPulse />}
+      />
     );
   }
   const messages = issues.length > 0 ? issues : warnings;
@@ -34,7 +37,7 @@ const PipelineTransformFieldsIssuesChip: FC<PipelineTransformFieldsIssuesChipPro
       label={issues.length > 0 ? "Invalid" : "Warning"}
       icon={WarningIcon}
       variant={issues.length > 0 ? ChipVariant.ERROR : ChipVariant.WARNING}
-      size={ChipSize.SMALL}
+      isPill
       tooltip={
         <Flex alignItems={AlignItems.START} direction={FlexDirection.COLUMN} gap={4}>
           {messages.map((message, index) => (

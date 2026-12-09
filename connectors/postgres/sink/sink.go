@@ -60,13 +60,13 @@ type table struct {
 	resumable bool
 
 	mu     sync.Mutex
-	copier map[*arrow.Schema]*copier // per Arrow schema seen; keys copier alongside
-	keys   map[*arrow.Schema]*copier
+	copier map[*arrow.Schema]*copier // per Arrow schema seen
 
-	// Key-based paths land in a per-connection temp table (rows for the upsert,
-	// keys for the delete) and fold from there; the statements are built once.
-	tempSQL, upsertSQL, keysTempSQL, deleteSQL string
-	temp, keysTemp                             string
+	// Key-based paths land in a per-connection temp table (rows with their
+	// position for the upsert, and with their operation too for the merge) and
+	// fold from there; the statements are built once.
+	tempSQL, upsertSQL, mergeTempSQL, mergeSQL string
+	temp, mergeTemp                            string
 }
 
 // resumableFor reports whether one resource's writes are idempotent by key —

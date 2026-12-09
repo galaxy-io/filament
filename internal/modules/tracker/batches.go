@@ -149,7 +149,7 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 			return err
 		}
 		if err := m.saveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
-			m.observeCheckpointFailure()
+			m.observeCheckpointFailure(ctx)
 			if m.log != nil {
 				m.log.Error("checkpoint persistence failed", err,
 					filament.Field{Key: "event.name", Value: "tracker.checkpoint.persist_failed"},
@@ -202,7 +202,7 @@ func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) erro
 	f.flushedAt = m.clock()
 	for _, name := range t.order {
 		rt := t.resources[name]
-		m.observeBatch(events.Envelope{Resource: name}, pipeline, rt.records, rt.bytes)
+		m.observeBatch(ctx, events.Envelope{Resource: name}, pipeline, rt.records, rt.bytes)
 	}
 	return nil
 }
@@ -214,11 +214,16 @@ func (m *Module) clock() time.Time {
 	return time.Now()
 }
 
-// raiseTotals lifts the stored run totals to a terminal fact's. Batch totals
-// still pending when a tracker restarted are lost, so the stored ones can
-// trail the engine's; a fact from another process carries zero and changes
-// nothing.
-func raiseTotals(r *filament.RunState, records, bytes int64) {
+// raiseTotals lifts the stored run and resource totals to a terminal fact's.
+// Batch totals still pending when a tracker restarted are lost, so the stored
+// ones can trail the engine's; a fact from another process carries zero and
+// changes nothing.
+func raiseTotals(r *filament.RunState, records, bytes int64, resources []events.ResourceTotal) {
 	r.Records = max(r.Records, records)
 	r.Bytes = max(r.Bytes, bytes)
+	for _, total := range resources {
+		rs := resourceRef(r, total.Resource)
+		rs.Records = max(rs.Records, total.Records)
+		rs.Bytes = max(rs.Bytes, total.Bytes)
+	}
 }

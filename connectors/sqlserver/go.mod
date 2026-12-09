@@ -35,6 +35,4 @@ require (
 
 replace github.com/galaxy-io/filament => ../..
 
-// The RawRows result API is not in a microsoft/go-mssqldb release yet. Until it
-// is, the module builds against the fork that carries it.
-replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.1.0
+replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.2.0

@@ -100,6 +100,7 @@ var (
 	_ filament.SchemaProvider       = (*Source)(nil)
 	_ filament.CursorColumnProvider = (*Source)(nil)
 	_ filament.IncrementalPlanner   = (*Source)(nil)
+	_ filament.CursorStartSource    = (*Source)(nil)
 	_ filament.Resumable            = (*Source)(nil)
 	_ filament.ResumePlanner        = (*Source)(nil)
 )

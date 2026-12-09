@@ -38,6 +38,17 @@ class IngestionV1ResourceColumns(UniversalBaseModel):
     The resource's partitions an edge may select; empty when it is not partitioned.
     """
 
+    cursor_start: typing_extensions.Annotated[
+        typing.Optional[bool],
+        FieldMetadata(alias="cursorStart"),
+        pydantic.Field(
+            alias="cursorStart", description="The source takes a cursor start value in place of a first-run backfill."
+        ),
+    ] = None
+    """
+    The source takes a cursor start value in place of a first-run backfill.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

@@ -7,7 +7,7 @@ description: "Read ServiceTitan exports and supporting operational resources wit
 
 Connector ID `servicetitan`
 
-The ServiceTitan source uses the v2 REST APIs. It provides 82 selectable
+The ServiceTitan source uses the v2 REST APIs. It provides 112 selectable
 resources across accounting, jobs, inventory, customers, and other ServiceTitan
 API families. Shared pagination, projection, and checkpoint behavior have
 regression coverage. Live tenant reads have not been validated.
@@ -49,12 +49,21 @@ credentials and tenant. Related resources can share a scope.
 | Jobs and projects | [`job_canceled_logs`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/Export_JobCancelReasons) | `tn.jpm.jobcanceledlogs:r` |
 | Jobs and projects | [`project_notes`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/Export_ProjectNotes) | `tn.jpm.projectnotes:r` |
 | Jobs and projects | [`job_types`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/JobTypes_GetList) | `tn.jpm.jobtypes:r` |
+| Jobs and projects | [`job_cancel_reasons`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/JobCancelReasons_GetList) | `tn.jpm.jobcancelreasons:r` |
+| Jobs and projects | [`job_hold_reasons`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/JobHoldReasons_Get) | `tn.jpm.jobholdreasons:r` |
+| Jobs and projects | [`project_types`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/ProjectTypes_GetList) | `tn.jpm.projecttypes:r` |
+| Jobs and projects | [`project_statuses`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/ProjectStatuses_GetList) | `tn.jpm.projectstatuses:r` |
+| Jobs and projects | [`project_substatuses`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/ProjectSubStatuses_GetList) | `tn.jpm.projectsubstatuses:r` |
+| Jobs and projects | [`budget_codes`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/BudgetCodes_ListCompanyBudgetCodes) | `tn.jpm.budgetcodes:r` |
+| Jobs and projects | [`budget_code_segments`](https://developer.servicetitan.io/docs/apis/tenant-jpm-v2/endpoints/BudgetCodes_ListCompanySegments) | `tn.jpm.segments:r` |
 | Customers | [`customers`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/ExportCustomers_GetCustomers) | `tn.crm.customers:r` |
 | Customers | [`locations`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/ExportLocations_Locations) | `tn.crm.locations:r` |
 | Customers | [`leads`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/ExportLeads_Leads) | `tn.crm.leads:r` |
 | Customers | [`bookings`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/ExportBookings_Get) | `tn.crm.bookings:r` |
 | Customers | [`customer_contacts`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/ExportContacts_CustomersContacts) | `tn.crm.customers:r` |
 | Customers | [`location_contacts`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/ExportContacts_LocationsContacts) | `tn.crm.locations:r` |
+| Customers | [`booking_provider_tags`](https://developer.servicetitan.io/docs/apis/tenant-crm-v2/endpoints/BookingProviderTags_GetList) | `tn.crm.bookingprovidertags:r` |
+| Job Booking | [`call_reasons`](https://developer.servicetitan.io/docs/apis/tenant-jbce-v2/endpoints/CallReasons_Get) | `tn.jbce.callreasons:r` |
 | Customer Interactions | [`technician_ratings`](https://developer.servicetitan.io/docs/apis/tenant-customer-interactions-v2/endpoints/Export_TechnicianRatings) | `tn.csi.technicianrating:r` |
 | Accounting | [`gl_accounts`](https://developer.servicetitan.io/docs/apis/tenant-accounting-v2/endpoints/GlAccounts_GetList) | `tn.acc.glaccounts:r` |
 | Accounting | [`journal_entries`](https://developer.servicetitan.io/docs/apis/tenant-accounting-v2/endpoints/JournalEntries_GetList) | `tn.acc.journalentries:r` |
@@ -77,6 +86,7 @@ credentials and tenant. Related resources can share a scope.
 | Accounting | [`payment_terms`](https://developer.servicetitan.io/docs/apis/tenant-accounting-v2/endpoints/PaymentTerms_GetList) | `tn.acc.paymentterms:r` |
 | Accounting | [`tax_zones`](https://developer.servicetitan.io/docs/apis/tenant-accounting-v2/endpoints/TaxZones_GetList) | `tn.acc.taxzones:r` |
 | Accounting | [`gl_account_types`](https://developer.servicetitan.io/docs/apis/tenant-accounting-v2/endpoints/GlAccounts_GetTypeList) | `tn.acc.glaccounts:r` |
+| Accounting | [`remittance_vendors`](https://developer.servicetitan.io/docs/apis/tenant-accounting-v2/endpoints/RemittanceVendors_GetList) | `tn.acc.remittancevendors:r` |
 | Inventory | [`vendors`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Vendors_GetList) | `tn.inv.vendors:r` |
 | Inventory | [`inventory_templates`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/InventoryTemplates_GetList) | `tn.inv.inventorytemplates:r` |
 | Inventory | [`inventory_adjustments`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Export_Adjustments) | `tn.inv.adjustments:r` |
@@ -85,8 +95,14 @@ credentials and tenant. Related resources can share a scope.
 | Inventory | [`inventory_transfers`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Export_Transfers) | `tn.inv.transfers:r` |
 | Inventory | [`inventory_receipts`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Receipts_GetList) | `tn.inv.receipts:r` |
 | Inventory | [`inventory_receipts_export`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Export_Receipts) | `tn.inv.receipts:r` |
+| Inventory | [`trucks`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Trucks_GetList) | `tn.inv.trucks:r` |
+| Inventory | [`warehouses`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/Warehouses_GetList) | `tn.inv.warehouses:r` |
+| Inventory | [`purchase_order_types`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/PurchaseOrderTypes_GetList) | `tn.inv.purchaseordertypes:r` |
+| Inventory | [`purchase_order_markups`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/PurchaseOrdersMarkup_Get) | `tn.inv.purchaseordermarkups:r` |
+| Inventory | [`return_types`](https://developer.servicetitan.io/docs/apis/tenant-inventory-v2/endpoints/ReturnTypes_GetList) | `tn.inv.returntypes:r` |
 | Equipment Systems | [`installed_equipment`](https://developer.servicetitan.io/docs/apis/tenant-equipment-systems-v2/endpoints/Export_ExportInstalledEquipment) | `tn.eqs.installedequipment:r` |
 | Equipment Systems | [`equipment_systems`](https://developer.servicetitan.io/docs/apis/tenant-equipment-systems-v2/endpoints/Export_ExportEquipmentSystems) | `tn.eqs.equipmentsystems:r` |
+| Equipment Systems | [`equipment_types`](https://developer.servicetitan.io/docs/apis/tenant-equipment-systems-v2/endpoints/EquipmentTypes_GetList) | `tn.eqs.equipmenttypes:r` |
 | Pricebook | [`pricebook_categories`](https://developer.servicetitan.io/docs/apis/tenant-pricebook-v2/endpoints/Export_Categories) | `tn.pb.categories:r` |
 | Pricebook | [`pricebook_services`](https://developer.servicetitan.io/docs/apis/tenant-pricebook-v2/endpoints/Export_Services) | `tn.pb.services:r` |
 | Pricebook | [`pricebook_equipment`](https://developer.servicetitan.io/docs/apis/tenant-pricebook-v2/endpoints/Export_Equipment) | `tn.pb.equipment:r` |
@@ -95,6 +111,8 @@ credentials and tenant. Related resources can share a scope.
 | Settings | [`technicians`](https://developer.servicetitan.io/docs/apis/tenant-settings-v2/endpoints/Export_Technicians) | `tn.stt.technicians:r` |
 | Settings | [`business_units`](https://developer.servicetitan.io/docs/apis/tenant-settings-v2/endpoints/Export_BusinessUnits) | `tn.stt.businessunits:r` |
 | Settings | [`tag_types`](https://developer.servicetitan.io/docs/apis/tenant-settings-v2/endpoints/Export_TagTypes) | `tn.stt.tagtypes:r` |
+| Settings | [`intacct_business_units`](https://developer.servicetitan.io/docs/apis/tenant-settings-v2/endpoints/IntacctBusinessUnitMappings_Get) | `tn.stt.businessunits:r` |
+| Settings | [`user_roles`](https://developer.servicetitan.io/docs/apis/tenant-settings-v2/endpoints/UserRoles_GetList) | `tn.stt.userroles:r` |
 | Marketing | [`campaigns`](https://developer.servicetitan.io/docs/apis/tenant-marketing-v2/endpoints/Campaigns_GetList) | `tn.mrk.campaigns:r` |
 | Marketing | [`campaign_costs`](https://developer.servicetitan.io/docs/apis/tenant-marketing-v2/endpoints/CampaignCosts_GetList) | `tn.mrk.costs:r` |
 | Marketing | [`campaign_categories`](https://developer.servicetitan.io/docs/apis/tenant-marketing-v2/endpoints/CampaignCategories_GetList) | `tn.mrk.categories:r` |
@@ -111,9 +129,16 @@ credentials and tenant. Related resources can share a scope.
 | Payroll | [`payroll_settings`](https://developer.servicetitan.io/docs/apis/tenant-payroll-v2/endpoints/Export_PayrollSettings) | `tn.prl.payrollsettings:r` |
 | Payroll | [`non_job_timesheets`](https://developer.servicetitan.io/docs/apis/tenant-payroll-v2/endpoints/Timesheets_GetNonJobTimesheets) | `tn.prl.nonjobtimesheets:r` |
 | Payroll | [`payrolls`](https://developer.servicetitan.io/docs/apis/tenant-payroll-v2/endpoints/Payrolls_GetList) | `tn.prl.payrolls:r` |
+| Payroll | [`labor_types`](https://developer.servicetitan.io/docs/apis/tenant-payroll-v2/endpoints/LaborTypes_GetList) | `tn.prl.labortypes:r` |
+| Payroll | [`location_labor_rates`](https://developer.servicetitan.io/docs/apis/tenant-payroll-v2/endpoints/LocationLaborType_GetListByLocations) | `tn.prl.locations:r` |
 | Dispatch | [`appointment_assignments`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/Export_AppointmentAssignments) | `tn.dis.appointmentassignments:r` |
 | Dispatch | [`non_job_appointments`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/NonJobAppointments_GetList) | `tn.dis.nonjobappointments:r` |
 | Dispatch | [`technician_shifts`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/TechnicianShifts_GetList) | `tn.dis.technicianshifts:r` |
+| Dispatch | [`technician_skills`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/TechnicianSkills_GetList) | `tn.dis.technicianskills:r` |
+| Dispatch | [`teams`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/Team_GetList) | `tn.dis.teams:r` |
+| Dispatch | [`zones`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/Zone_GetList) | `tn.dis.zones:r` |
+| Dispatch | [`arrival_windows`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/ArrivalWindows_GetList) | `tn.dis.arrivalwindows:r` |
+| Dispatch | [`business_hours`](https://developer.servicetitan.io/docs/apis/tenant-dispatch-v2/endpoints/BusinessHour_GetList) | `tn.dis.businesshours:r` |
 | Memberships | [`membership_types`](https://developer.servicetitan.io/docs/apis/tenant-memberships-v2/endpoints/Export_MembershipTypes) | `tn.mem.membershiptypes:r` |
 | Memberships | [`recurring_service_types`](https://developer.servicetitan.io/docs/apis/tenant-memberships-v2/endpoints/Export_RecurringServiceTypes) | `tn.mem.recurringservicetypes:r` |
 | Memberships | [`memberships`](https://developer.servicetitan.io/docs/apis/tenant-memberships-v2/endpoints/Export_Memberships) | `tn.mem.memberships:r` |
@@ -122,16 +147,37 @@ credentials and tenant. Related resources can share a scope.
 | Memberships | [`recurring_service_events`](https://developer.servicetitan.io/docs/apis/tenant-memberships-v2/endpoints/Export_LocationRecurringServiceEvents) | `tn.mem.recurringserviceevents:r` |
 | Memberships | [`membership_status_changes`](https://developer.servicetitan.io/docs/apis/tenant-memberships-v2/endpoints/Export_MembershipStatusChanges) | `tn.mem.memberships:r` |
 | Estimates | [`estimates`](https://developer.servicetitan.io/docs/apis/tenant-salestech-v2/endpoints/EstimatesExport_Estimates) | `tn.sal.estimates:r` |
+| Estimates | [`proposal_types`](https://developer.servicetitan.io/docs/apis/tenant-salestech-v2/endpoints/ProposalTypes_Get) | `tn.sal.proposaltypes:r` |
+| Estimates | [`estimate_templates`](https://developer.servicetitan.io/docs/apis/tenant-salestech-v2/endpoints/EstimateTemplates_Get) | `tn.sal.estimatetemplates:r` |
+| Estimates | [`proposal_templates`](https://developer.servicetitan.io/docs/apis/tenant-salestech-v2/endpoints/ProposalTemplates_Get) | `tn.sal.proposaltemplates:r` |
 | Service Agreements | [`service_agreements`](https://developer.servicetitan.io/docs/apis/tenant-service-agreements-v2/endpoints/Export_ServiceAgreements) | `tn.sa.serviceagreements:r` |
+| Forms | [`forms`](https://developer.servicetitan.io/docs/apis/tenant-forms-v2/endpoints/Form_GetForms) | `tn.frm.forms:r` |
+| Forms | [`form_submissions`](https://developer.servicetitan.io/docs/apis/tenant-forms-v2/endpoints/FormSubmission_GetFormSubmissions) | `tn.frm.submissions:r` |
 
 The default selection includes jobs, customers, common exports, and reference
 streams. The added export feeds, bank deposits, credit memos, AP transactions,
 expense transactions, inventory bills and receipts, journal summaries, and
-payment and tax reference tables are available to select individually. Grant
-each selected resource's read scope on the ServiceTitan application.
+payment and tax reference tables are available to select individually. So are
+forms, job cost parts, and the configuration lookups that name IDs in other
+resources. Grant each selected resource's read scope on the ServiceTitan
+application.
 
-Other ServiceTitan resources, including reporting and forms, are outside this
-resource set.
+Saved reports from the Reporting API and the Marketing Ads module are outside
+this resource set. Transactional lists that duplicate an export feed are left
+out in favor of the export.
+
+### Forms and job cost
+
+`form_submissions` holds one row per submission with `formId`, `formName`,
+`owners`, and the answered `units` kept as JSON, so readings and
+recommendations stay with their sections. `forms` names each `formId`.
+
+`budget_codes` carries its segment values as JSON and `budget_code_segments`
+describes each segment. `labor_types` and `location_labor_rates` give labor
+codes and location hourly rates. `location_labor_rates` rows carry
+`locationId` and `laborTypeCode` but no API-provided row ID.
+`intacct_business_units` maps business units to Intacct class, department and
+location.
 
 ### Accounting and inventory relationships
 
@@ -161,10 +207,12 @@ not expose.
 
 ## Modes
 
-All 82 resources support full reads. Incremental reads are available for 53
+All 112 resources support full reads. Incremental reads are available for 54
 export and timestamp based resources. ServiceTitan export feeds use the opaque
 `continueFrom` token. `non_job_timesheets` and `payrolls` use
-`modifiedOnOrAfter` and sort by modification time. Use incremental upsert for
+`modifiedOnOrAfter` and sort by modification time. `form_submissions` uses
+`submittedOnOrAfter`, which ServiceTitan documents as a filter on the
+submission's modification date. Use incremental upsert for
 mutable export records. The first incremental run reads the complete export
 before saving a checkpoint.
 
@@ -176,8 +224,13 @@ Full reads are the only supported mode for these resources:
 - `job_types`, `campaigns`, `campaign_costs`, `campaign_categories`,
   `technician_shifts`, `non_job_appointments`, and
   `membership_status_changes`.
-- `technician_ratings` and `payroll_settings`, which have no documented stable
-  row ID. Use full replace when writing these resources.
+- `forms` and the configuration lookups added for jobs, projects, inventory,
+  dispatch, payroll, settings, sales, CRM, job booking, and equipment types.
+  These are small tables. Full replace keeps retired rows only while
+  ServiceTitan still returns them as inactive.
+- `technician_ratings`, `payroll_settings`, `location_labor_rates`, and
+  `business_hours`, which have no documented stable row ID. Use full replace
+  when writing these resources.
 
 Use full replace for `journal_entries`, `journal_entry_details`,
 `journal_entry_summaries`, and `payment_terms`. ServiceTitan allows null IDs for
@@ -197,8 +250,12 @@ only after a successful run. Failed runs replay from the previous checkpoint.
 Append writes can retain duplicates after a replay, so use upsert for mutable
 export records.
 
-Where supported, list requests include inactive records with `active=Any` or
-`activeOnly=false`. Paginated lists use `hasMore`. Export feeds use
+Where supported, list requests include inactive records with `active=Any`,
+`activeOnly=false`, or, for `teams`, `includeInactive=true`. `forms` and
+`form_submissions` also send `status=Any`. Paginated lists use `hasMore`.
+`budget_code_segments` returns no `hasMore` and stops on a short page.
+`proposal_types` and `business_hours` are single unpaginated responses, and
+`business_hours` lands as one row. Export feeds use
 `continueFrom`. Requests share a 45-per-second limiter within each run and
 retry throttling and server errors.
 

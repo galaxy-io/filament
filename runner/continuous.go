@@ -15,6 +15,7 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/streamkit"
+	"github.com/galaxy-io/filament/telemetry"
 )
 
 // DefaultLeaseTTL bounds worker ownership between renewals.
@@ -30,6 +31,7 @@ type ContinuousConfig struct {
 	messageSchemas map[string]schema.MessageLayout
 	Bus            eventbus.Bus
 	Log            filament.Logger
+	Metrics        *telemetry.Set
 	events         *emitter
 	pipelineEvents *continuousPipelineEvents
 	Enabled        bool
@@ -126,17 +128,24 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 		defer done()
 		stop.closing.Store(true)
 		result = closeContinuousPipeline(p, result)
-		var closeErr error
+		// Only the sink says whether the destination is quiet. A source that
+		// fails to close cannot leave a write in flight.
+		var closeErr, sourceErr error
 		if activeEpoch != nil {
 			closeErr = cfg.Sink.Abort(c)
 		}
 		if session != nil {
-			closeErr = errors.Join(closeErr, session.Close(c))
+			sourceErr = session.Close(c)
 		}
 		if opened {
 			closeErr = errors.Join(closeErr, cfg.Sink.Close(c))
 		}
-		closeErr = errors.Join(closeErr, cfg.Source.Teardown(c))
+		if sourceErr = errors.Join(sourceErr, cfg.Source.Teardown(c)); sourceErr != nil && cfg.Log != nil {
+			cfg.Log.Warn("continuous source close failed",
+				filament.Field{Key: "event.name", Value: "stream.source.close_failed"},
+				filament.Field{Key: "run_id", Value: string(spec.Run)},
+				filament.Field{Key: "error", Value: sourceErr.Error()})
+		}
 		result = finishContinuousAttempt(c, cfg, lease, result, closeErr, hb.Stop(c), &stop)
 	}()
 	cleanupInstalled = true
@@ -507,6 +516,7 @@ func startContinuousEvents(ctx context.Context, cfg *ContinuousConfig) func(erro
 		return func(error) {}
 	}
 	cfg.events = newEmitter(ctx, cfg.Bus, cfg.Log, cfg.Spec.Tenant, cfg.Spec.Run)
+	cfg.events.measure(cfg.Metrics, cfg.Spec.PipelineID)
 	return func(result error) {
 		defer cfg.events.finish()()
 		cfg.events.schemaBlocked(result)
@@ -529,12 +539,17 @@ func finishContinuousAttempt(ctx context.Context, cfg ContinuousConfig, lease fi
 	reason := continuousReason(result)
 	switch {
 	case reason != "":
+	case cleanupErr != nil:
+		reason = cleanupErr.Error()
 	case stop.yielded.Load():
 		reason = filament.AttemptReasonUpgrade
 	case stop.shutdown.Load():
 		reason = filament.AttemptReasonShutdown
 	}
 	endErr := cfg.Store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: lease, Termination: termination, Reason: reason})
+	if cleanupErr != nil {
+		cleanupErr = fmt.Errorf("%w: %w", ErrCleanupUnproven, cleanupErr)
+	}
 	err := errors.Join(result, cleanupErr, endErr)
 	if err == nil {
 		return nil
