@@ -170,6 +170,7 @@
               "pages/connectors/sources/claude",
               "pages/connectors/sources/clickup",
               "pages/connectors/sources/fhir",
+              "pages/connectors/sources/fred",
               "pages/connectors/sources/github",
               "pages/connectors/sources/gitlab",
               "pages/connectors/sources/gong",

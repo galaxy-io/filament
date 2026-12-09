@@ -319,7 +319,7 @@ func (c *Connector) doRequest(
 
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, nil, fmt.Errorf("http: %w", err)
+			return nil, nil, fmt.Errorf("http: %w", c.redactTransportError(err))
 		}
 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
@@ -379,7 +379,7 @@ func (c *Connector) doRequest(
 			}
 		case resp.StatusCode >= 500:
 			err := &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
-				resourceName, req.URL.Redacted(),
+				resourceName, c.redactURL(req.URL),
 				resp.StatusCode, formatHTTPErrorBody(body))}
 			c.reportRetryExhausted(resourceName, err)
 			return resp, body, err
@@ -387,7 +387,7 @@ func (c *Connector) doRequest(
 			return resp, body, nil
 		case resp.StatusCode >= 400:
 			return resp, body, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
-				resourceName, req.URL.Redacted(),
+				resourceName, c.redactURL(req.URL),
 				resp.StatusCode, formatHTTPErrorBody(body))}
 		default:
 			return resp, body, nil
