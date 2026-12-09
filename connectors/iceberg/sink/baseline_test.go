@@ -202,6 +202,7 @@ func TestBaselineReplayedLandingAfterMaintenance(t *testing.T) {
 		"rolled back under a commit":         {"rollback", "commit"},
 		"rolled back, committed to, expired": {"rollback", "commit", "expire"},
 		"rolled back, older history expired": {"early", "rollback", "expire"},
+		"rolled back, two commits, expired":  {"rollback", "commit", "commit", "expire"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newTestEnv(t)

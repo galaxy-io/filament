@@ -113,10 +113,12 @@ type streamedFiles struct {
 
 // landingProperty records a landing, in the summary of the snapshot that added
 // it and, for the latest one, in the table's properties. There
-// landingBaseProperty names the snapshot it was added to.
+// landingBaseProperty names the snapshot it was added to, and
+// landingFileProperty one of the data files it added.
 const (
 	landingProperty     = "filament.baseline.landing"
 	landingBaseProperty = "filament.baseline.landing-base"
+	landingFileProperty = "filament.baseline.landing-file"
 )
 
 // landed reports whether the table's current snapshot or one it descends from
@@ -125,11 +127,14 @@ const (
 // not count, since its rows are gone.
 //
 // Once the landing's snapshot has expired, the table's properties stand in for
-// it, unless what is left of the history passes by the landing: it reaches the
-// snapshot the landing was added to, or that snapshot's child.
-func landed(tbl *icetable.Table, landing string) bool {
+// it. What is left of the history may pass by the landing: it reaches the
+// snapshot the landing was added to, or that snapshot's child. Otherwise the
+// landing counts while the current snapshot holds a data file it added. A
+// compaction that rewrote the file reads as no landing, and lands the rows
+// again.
+func landed(ctx context.Context, tbl *icetable.Table, landing string) (bool, error) {
 	if landing == "" {
-		return false
+		return false, nil
 	}
 	props := tbl.Properties()
 	base := ""
@@ -138,20 +143,49 @@ func landed(tbl *icetable.Table, landing string) bool {
 	}
 	for s := tbl.CurrentSnapshot(); s != nil; {
 		if s.Summary != nil && s.Summary.Properties[landingProperty] == landing {
-			return true
+			return true, nil
 		}
 		if base != "" && strconv.FormatInt(s.SnapshotID, 10) == base {
-			return false
+			return false, nil
 		}
 		if s.ParentSnapshotID == nil {
-			return false
+			return false, nil
 		}
 		parent := *s.ParentSnapshotID
 		if s = tbl.SnapshotByID(parent); s == nil {
-			return props[landingProperty] == landing && props[landingBaseProperty] != strconv.FormatInt(parent, 10)
+			if props[landingProperty] != landing || props[landingBaseProperty] == strconv.FormatInt(parent, 10) {
+				return false, nil
+			}
+			return holds(ctx, tbl, props[landingFileProperty])
 		}
 	}
-	return false
+	return false, nil
+}
+
+// holds reports whether the table's current snapshot has the data file.
+func holds(ctx context.Context, tbl *icetable.Table, file string) (bool, error) {
+	fs, err := tbl.FS(ctx)
+	if err != nil {
+		return false, err
+	}
+	manifests, err := tbl.CurrentSnapshot().Manifests(fs)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range manifests {
+		if m.ManifestContent() != iceberg.ManifestContentData {
+			continue
+		}
+		for e, err := range m.Entries(fs, true) {
+			if err != nil {
+				return false, err
+			}
+			if e.DataFile().FilePath() == file {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier, groupBytes int64) *streamedFiles {
@@ -266,7 +300,7 @@ func (a *streamedFiles) pinLanding(txn *icetable.Transaction, tbl *icetable.Tabl
 	if s := tbl.CurrentSnapshot(); s != nil {
 		base = strconv.FormatInt(s.SnapshotID, 10)
 	}
-	return iceberg.Properties{landingProperty: a.landing}, txn.SetProperties(iceberg.Properties{landingProperty: a.landing, landingBaseProperty: base})
+	return iceberg.Properties{landingProperty: a.landing}, txn.SetProperties(iceberg.Properties{landingProperty: a.landing, landingBaseProperty: base, landingFileProperty: a.files[0].FilePath()})
 }
 
 // commitReplace finishes writing and, in one overwrite snapshot, removes every
