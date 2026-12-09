@@ -252,7 +252,7 @@ func TestPlannedBaselineCursor(t *testing.T) {
 func TestBaselinesRejoinWaitsForTheLog(t *testing.T) {
 	caughtUp := false
 	b := newTestBaselines(&fakeReader{windows: 1}, BaselineTable{Name: "t", Activate: true, Rejoins: true})
-	b.follow(func() bool { return caughtUp })
+	b.follow(func() bool { return caughtUp }, func() bool { return false })
 	for range 3 {
 		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); handled || err != nil {
 			t.Fatalf("baseline started before the log caught up: %v %v", handled, err)
@@ -264,6 +264,27 @@ func TestBaselinesRejoinWaitsForTheLog(t *testing.T) {
 	caughtUp = true
 	if c, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(6)); !handled || err != nil || len(c.Activated) != 1 {
 		t.Fatalf("turn after the log caught up = %+v %v %v", c, handled, err)
+	}
+}
+
+type gatedReader struct {
+	fakeReader
+	ready bool
+}
+
+func (r *gatedReader) Ready(context.Context, string) (bool, error) { return r.ready, nil }
+
+func TestBaselinesRejoinWaitsForItsReader(t *testing.T) {
+	for _, rejoins := range []bool{true, false} {
+		r := &gatedReader{fakeReader: fakeReader{windows: 1}}
+		b := NewBaselines(BaselinesOptions{Domain: logDomain, Codec: testBaselineCodec, Tables: []BaselineTable{{Name: "t", Rejoins: rejoins}}, Reader: r})
+		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); handled == rejoins || err != nil {
+			t.Fatalf("rejoins=%v: turn at a closed gate = %v %v", rejoins, handled, err)
+		}
+		r.ready = true
+		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); handled != rejoins || err != nil {
+			t.Fatalf("rejoins=%v: turn at an open gate = %v %v", rejoins, handled, err)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
@@ -16,7 +17,8 @@ import (
 )
 
 // fakeEvent is one log message: Begin, Row or Commit at a position, or a
-// Skipped transaction, which has bytes and no rows.
+// Skipped transaction, which has bytes and no rows, or a Keepalive, which says
+// the log was read through a position.
 type fakeEvent struct {
 	kind byte
 	pos  uint64
@@ -85,6 +87,8 @@ func (d *fakeDecoder) Decode(ctx context.Context, out filament.StreamRecordSink,
 		return LogStep{Rows: 1, Bytes: 10}, nil
 	case 'S':
 		return LogStep{Completed: logPos(e.pos), Bytes: 4096}, nil
+	case 'K':
+		return LogStep{Through: logPos(e.pos)}, nil
 	case 'C':
 		d.inTxn = false
 		return LogStep{Completed: logPos(e.pos)}, out.Control(ctx, filament.Control{Kind: filament.TxnEnd, Domain: logDomain, Position: logPos(e.pos), TxnID: "t"})
@@ -412,6 +416,32 @@ func TestLogSessionPolledCatchesUpAtHead(t *testing.T) {
 	}
 }
 
+// A keepalive at the head proves the log was read that far without a
+// transaction ending there. It is not progress to report, and one inside a
+// transaction proves nothing about the transaction.
+func TestLogSessionKeepaliveReachesHead(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent, 16)}
+	s := newPolledLogSession(t, transport, nil, nil, logPos(9), true)
+	transport.events <- fakeEvent{kind: 'K', pos: 8}
+	if c, err := s.Read(t.Context(), &controlLog{}, quick); err != nil || len(c.Positions) != 0 || s.CaughtUp() {
+		t.Fatalf("short of the head = %v %v caughtUp=%t", c.Positions, err, s.CaughtUp())
+	}
+	for _, e := range []fakeEvent{{kind: 'B', pos: 6}, {kind: 'K', pos: 9}, {kind: 'C', pos: 7}} {
+		transport.events <- e
+	}
+	c, err := s.Read(t.Context(), &controlLog{}, quick)
+	if err != nil || string(c.Positions[logDomain].Value) != "7" || s.CaughtUp() {
+		t.Fatalf("inside a transaction = %v %v caughtUp=%t", c.Positions, err, s.CaughtUp())
+	}
+	if err := s.Acknowledge(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	transport.events <- fakeEvent{kind: 'K', pos: 9}
+	if c, err := s.Read(t.Context(), &controlLog{}, quick); err != nil || len(c.Positions) != 0 || !s.CaughtUp() {
+		t.Fatalf("at the head = %v %v caughtUp=%t", c.Positions, err, s.CaughtUp())
+	}
+}
+
 // A fresh stream's first idle read certifies where it started, once, so the
 // next run resumes there instead of at the log's end by then.
 func TestLogSessionFreshIdleReadCertifiesStart(t *testing.T) {
@@ -632,6 +662,9 @@ func TestNewLogSessionFailureLeavesTheTransport(t *testing.T) {
 // sinkInterval is a boundary like a sink that commits every minute asks for.
 var sinkInterval = filament.Boundary{MaxRecords: 1_000_000, MaxWait: time.Minute, MaxAge: time.Minute}
 
+// alternating has no MaxAge, so the log is due after every window.
+var alternating = filament.Boundary{MaxRecords: 1_000_000, MaxWait: time.Minute}
+
 // readEpoch reads one epoch and acknowledges what it covers.
 func readEpoch(t *testing.T, s *LogSession[fakeEvent], b filament.Boundary) filament.Coverage {
 	t.Helper()
@@ -657,7 +690,7 @@ func TestLogSessionQuietLogYieldsToWindows(t *testing.T) {
 	s := newTestLogSession(t, &fakeTransport{events: make(chan fakeEvent)}, b, nil)
 	began := time.Now()
 	for b.Pending() {
-		readEpoch(t, s, sinkInterval)
+		readEpoch(t, s, alternating)
 	}
 	if took := time.Since(began); took >= minLogShare {
 		t.Fatalf("5 windows beside a quiet log took %v", took)
@@ -669,13 +702,13 @@ func TestLogSessionQuietLogYieldsToWindows(t *testing.T) {
 func TestLogSessionYieldsBetweenTransactions(t *testing.T) {
 	transport := &fakeTransport{events: make(chan fakeEvent, 16)}
 	s := newTestLogSession(t, transport, newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"}), nil)
-	readEpoch(t, s, sinkInterval)
+	readEpoch(t, s, alternating)
 	transport.events <- fakeEvent{kind: 'B', pos: 10}
 	transport.events <- fakeEvent{kind: 'R', pos: 10}
 	waitFor(t, func() bool { return s.received.Load() == 2 })
 	time.AfterFunc(100*time.Millisecond, func() { transport.events <- fakeEvent{kind: 'C', pos: 11} })
 	began := time.Now()
-	if c := readEpoch(t, s, sinkInterval); string(c.Positions[logDomain].Value) != "11" {
+	if c := readEpoch(t, s, alternating); string(c.Positions[logDomain].Value) != "11" {
 		t.Fatalf("read covered %v, want the transaction's end", c.Positions)
 	}
 	if took := time.Since(began); took >= minLogShare {
@@ -687,48 +720,142 @@ func TestLogSessionYieldsBetweenTransactions(t *testing.T) {
 func TestLogSessionBusyLogYieldsToWindows(t *testing.T) {
 	transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
 	s := newTestLogSession(t, transport, newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"}), nil)
-	go func() {
-		for pos := uint64(10); ; pos += 2 {
-			for _, e := range []fakeEvent{{kind: 'B', pos: pos}, {kind: 'C', pos: pos + 1}} {
-				select {
-				case transport.events <- e:
-				case <-t.Context().Done():
-					return
-				}
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	readEpoch(t, s, sinkInterval)
-	if c := readEpoch(t, s, sinkInterval); len(c.Positions) != 1 {
+	go transport.keepBusy(t.Context())
+	readEpoch(t, s, alternating)
+	if c := readEpoch(t, s, alternating); len(c.Positions) != 1 {
 		t.Fatalf("log read covered %v", c.Positions)
+	}
+}
+
+// keepBusy sends a transaction of one row every millisecond.
+func (f *fakeTransport) keepBusy(ctx context.Context) {
+	for pos := uint64(10); ; pos += 2 {
+		for _, e := range []fakeEvent{{kind: 'B', pos: pos}, {kind: 'R'}, {kind: 'C', pos: pos + 1}} {
+			select {
+			case f.events <- e:
+			case <-ctx.Done():
+				return
+			}
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
 func TestLogSessionShare(t *testing.T) {
 	turn := &pendingTurn{pending: true}
 	s := newTestLogSession(t, &fakeTransport{events: make(chan fakeEvent)}, turn, nil)
-	if b, yields := s.share(sinkInterval); yields || b != sinkInterval {
-		t.Fatalf("a read after no turn = %+v %t, want the boundary", b, yields)
+	if b, yields, err := s.share(t.Context(), sinkInterval); err != nil || yields || b != sinkInterval {
+		t.Fatalf("a read after no turn = %+v %t %v, want the boundary", b, yields, err)
 	}
 	for name, tc := range map[string]struct {
 		took, maxAge, least, most time.Duration
 	}{
-		"short turn":          {0, time.Minute, minLogShare, minLogShare},
-		"long turn":           {20 * time.Second, time.Minute, 20 * time.Second, 30 * time.Second},
+		"short turn":          {0, time.Minute, minLogShare / 2, minLogShare},
+		"long turn":           {20 * time.Second, time.Minute, 19 * time.Second, 30 * time.Second},
 		"within the limit":    {time.Hour, time.Minute, time.Minute, time.Minute},
-		"no limit of its own": {20 * time.Second, 0, 20 * time.Second, 30 * time.Second},
+		"no limit of its own": {20 * time.Second, 0, 19 * time.Second, 30 * time.Second},
 	} {
-		s.turned = time.Now().Add(-tc.took)
-		b, yields := s.share(filament.Boundary{MaxRecords: 1, MaxWait: time.Minute, MaxAge: tc.maxAge})
-		if !yields || b.MaxAge < tc.least || b.MaxAge > tc.most {
-			t.Fatalf("%s: share = %v %t, want %v to %v", name, b.MaxAge, yields, tc.least, tc.most)
+		s.pace = logPace{turned: time.Now().Add(-tc.took)}
+		b, yields, err := s.share(t.Context(), filament.Boundary{MaxRecords: 1, MaxWait: time.Minute, MaxAge: tc.maxAge})
+		if err != nil || !yields || b.MaxAge < tc.least || b.MaxAge > tc.most {
+			t.Fatalf("%s: share = %v %t %v, want %v to %v", name, b.MaxAge, yields, err, tc.least, tc.most)
 		}
 	}
 	turn.pending = false
-	s.turned = time.Now()
-	if b, yields := s.share(sinkInterval); yields || b != sinkInterval {
-		t.Fatalf("a read after the last turn = %+v %t, want the boundary", b, yields)
+	s.pace = logPace{turned: time.Now()}
+	if b, yields, err := s.share(t.Context(), sinkInterval); err != nil || yields || b != sinkInterval {
+		t.Fatalf("a read after the last turn = %+v %t %v, want the boundary", b, yields, err)
+	}
+}
+
+// Windows run on until the boundary's MaxAge has passed, so the log commits no
+// more often than the sink asks for.
+func TestLogSessionReadsTheLogAtTheSinksRate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		maxAge time.Duration
+		logs   bool
+	}{"sink interval": {time.Minute, false}, "no interval": {0, true}} {
+		transport := &fakeTransport{events: make(chan fakeEvent, 16)}
+		b := newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"})
+		s := newTestLogSession(t, transport, b, nil)
+		transport.events <- fakeEvent{kind: 'B', pos: 10}
+		transport.events <- fakeEvent{kind: 'C', pos: 11}
+		logs := 0
+		for b.Pending() {
+			if c := readEpoch(t, s, filament.Boundary{MaxRecords: 100, MaxWait: time.Minute, MaxAge: tc.maxAge}); len(c.Positions) == 1 {
+				logs++
+			}
+		}
+		if (logs > 0) != tc.logs {
+			t.Fatalf("%s: %d log epochs between 5 windows", name, logs)
+		}
+	}
+}
+
+// A share that runs out while an epoch commits leaves the next read to the
+// windows. One with time left goes on.
+func TestLogSessionShareRunsOutBetweenReads(t *testing.T) {
+	for name, tc := range map[string]struct {
+		passed  time.Duration
+		domains int
+	}{"time left": {0, 1}, "ran out": {time.Hour, 2}} {
+		t.Run(name, func(t *testing.T) {
+			transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
+			go transport.keepBusy(t.Context())
+			s := newTestLogSession(t, transport, newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"}), nil)
+			each := filament.Boundary{MaxRecords: 1, MaxWait: time.Minute}
+			readEpoch(t, s, each)
+			if c := readEpoch(t, s, each); len(c.Positions) != 1 {
+				t.Fatalf("the log's read covered %v", c.Positions)
+			}
+			s.pace.share = time.Minute
+			s.pace.from = time.Now().Add(-tc.passed)
+			if c := readEpoch(t, s, each); len(c.Positions) != tc.domains {
+				t.Fatalf("the next read covered %v, want %d domains", c.Positions, tc.domains)
+			}
+		})
+	}
+}
+
+// A log already read to where it stands gives its read back at once, and
+// leaves later transactions for its next share.
+func TestLogSessionAlreadyAtTheCurrentHead(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
+	go transport.keepBusy(t.Context())
+	b := newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"})
+	s := newPolledLogSession(t, transport, b, nil, filament.Position{}, true, func(o *LogSessionOptions[fakeEvent]) {
+		o.CurrentHead = func(context.Context) (filament.Position, error) { return logPos(5), nil }
+	})
+	var domains []int
+	for range 3 {
+		domains = append(domains, len(readEpoch(t, s, alternating).Positions))
+	}
+	if !slices.Equal(domains, []int{2, 0, 2}) || s.consumed != 0 {
+		t.Fatalf("epochs covered %v domains and %d events, want a window, nothing, a window", domains, s.consumed)
+	}
+}
+
+// Between windows a log that never goes quiet is read to where it stood, over
+// as many epochs as that takes, and no further.
+func TestLogSessionReadsToTheCurrentHead(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent), wait: time.Hour}
+	go transport.keepBusy(t.Context())
+	b := newTestBaselines(&fakeReader{windows: 5}, BaselineTable{Name: "t"})
+	s := newPolledLogSession(t, transport, b, nil, filament.Position{}, true, func(o *LogSessionOptions[fakeEvent]) {
+		o.CurrentHead = func(context.Context) (filament.Position, error) { return logPos(15), nil }
+	})
+	each := filament.Boundary{MaxRecords: 1, MaxWait: time.Minute}
+	began := time.Now()
+	var got []string
+	for range 5 {
+		c := readEpoch(t, s, each)
+		got = append(got, fmt.Sprintf("%d %s", len(c.Positions), c.Positions[logDomain].Value))
+	}
+	if want := []string{"2 5", "1 11", "1 13", "1 15", "2 15"}; !slices.Equal(got, want) {
+		t.Fatalf("epochs = %v, want %v", got, want)
+	}
+	if took := time.Since(began); took >= minLogShare {
+		t.Fatalf("reading to the head took %v", took)
 	}
 }
 
@@ -744,8 +871,6 @@ func TestLogSessionYieldIsNotCaughtUp(t *testing.T) {
 	if c := readEpoch(t, s, quick); len(c.Positions) != 0 || !s.logCaughtUp() {
 		t.Fatalf("a full idle read = %v, caughtUp=%t", c.Positions, s.logCaughtUp())
 	}
-	// The log's turn after the first table's window is still due.
-	readEpoch(t, s, quick)
 	if c := readEpoch(t, s, quick); len(c.Positions) != 2 {
 		t.Fatalf("the rejoining table's window covered %v", c.Positions)
 	}
