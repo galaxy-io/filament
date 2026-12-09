@@ -281,8 +281,20 @@ func (p *Provider) Register(ctx context.Context, req *connect.Request[authv1.Reg
 		return nil, rpcError(p.discardUser(ctx, userID, err))
 	}
 	// The founder administers the tenant they just created.
-	if err := p.grantRole(ctx, userID, identity.RoleKey(authv1.Role_ROLE_ADMIN)); err != nil {
+	adminKey, err := p.access.Grant(authv1.Role_ROLE_ADMIN)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.grantRole(ctx, userID, adminKey); err != nil {
 		return nil, rpcError(p.discardUser(ctx, userID, err))
 	}
-	return connect.NewResponse(&authv1.RegisterResponse{TenantId: alias(m.GetOrgName())}), nil
+	tenant := alias(m.GetOrgName())
+	if err := p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: tenant, UserID: userID}); err != nil {
+		// Without its first Admin the tenant is unusable, so the founder and
+		// the organization go, and the name is free for a retry.
+		err = p.discardUser(ctx, userID, fmt.Errorf("provision the tenant's first admin: %w", err))
+		_ = p.admin.deleteOrganization(ctx, orgID)
+		return nil, connect.NewError(connect.CodeUnavailable, err)
+	}
+	return connect.NewResponse(&authv1.RegisterResponse{TenantId: tenant}), nil
 }

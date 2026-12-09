@@ -47,6 +47,9 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 	}
 	var schedule *filament.ScheduleState
 	if config := req.Msg.GetSchedule(); config != nil {
+		if err := a.requireScheduleInvoke(ctx, id); err != nil {
+			return nil, err
+		}
 		if a.schedules == nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("schedule store is not configured"))
 		}

@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/cmd/internal/access"
 	"github.com/galaxy-io/filament/cmd/internal/boot"
 	"github.com/galaxy-io/filament/cmd/internal/health"
 	"github.com/galaxy-io/filament/cmd/internal/identity"
@@ -65,9 +66,15 @@ func run(ctx context.Context, migrateOnly bool) error {
 	}
 	serverLog := deps.Log.With(filament.Field{Key: "component", Value: "server"})
 
+	// Latchkey's mode decides where roles live, which the identity provider
+	// needs before it converges its bootstrap tenant.
+	latchkey, err := access.FromEnv()
+	if err != nil {
+		return err
+	}
 	// A nil provider means auth is disabled: the API stays unauthenticated
 	// and the UI renders without a session.
-	identityProvider, err := identity.FromEnv(ctx)
+	identityProvider, err := identity.FromEnv(ctx, latchkey.Roles)
 	if err != nil {
 		return err
 	}
@@ -84,7 +91,7 @@ func run(ctx context.Context, migrateOnly bool) error {
 	addr := serverAddress()
 	mux := http.NewServeMux()
 	var eventBus eventbus.Bus
-	healthState := newServerHealthState(deps.Store, tenantEnsured, func() eventbus.Bus { return eventBus })
+	healthState := newServerHealthState(deps.Store, tenantEnsured, func() eventbus.Bus { return eventBus }, latchkey.Ready)
 	healthState.Mount(mux)
 	mux.Handle("/version", version.Handler())
 	srv := &http.Server{
@@ -116,14 +123,21 @@ func run(ctx context.Context, migrateOnly bool) error {
 	if webhooks != nil {
 		defer closeWebhooks()
 	}
-	api := server.New(deps.Worker, deps.Store, orch, eventBus, serverOptions(deps, metricStore, identityProvider, webhooks)...)
+	checks, err := latchkey.Start(ctx, deps.Store)
+	if err != nil {
+		return err
+	}
+	opts := append(serverOptions(deps, metricStore, identityProvider, webhooks), checks)
+	api := server.New(deps.Worker, deps.Store, orch, eventBus, opts...)
 	h, err := boot.Mount(ctx, deps, eventBus, orch)
 	if err != nil {
 		return err
 	}
 	defer func() { logHostClose(h.Close(), serverLog) }()
 
-	mountRoutes(mux, api, uiConfig)
+	if err := mountRoutes(mux, api, uiConfig); err != nil {
+		return err
+	}
 	if webhooks != nil {
 		servers = append(servers, webhooks.listen(ctx, api, healthState, errCh))
 	}
@@ -169,13 +183,16 @@ func serverOptions(deps boot.Deps, metricStore filament.MetricsStore, identityPr
 // mountRoutes serves the API and the UI rendered with uiConfig. Deliveries
 // sent to this listener get 404 so senders retry instead of the UI answering
 // 200. The receiver listens on WEBHOOK_ADDR.
-func mountRoutes(mux *http.ServeMux, api *server.Server, uiConfig ui.Config) {
-	api.Mount(mux)
+func mountRoutes(mux *http.ServeMux, api *server.Server, uiConfig ui.Config) error {
+	if err := api.Mount(mux); err != nil {
+		return err
+	}
 	mux.Handle("/hooks/", http.NotFoundHandler())
 	mux.Handle("/", ui.Handler(uiConfig))
+	return nil
 }
 
-func newServerHealthState(store filament.DataStore, tenantEnsured *atomic.Bool, bus func() eventbus.Bus) *health.State {
+func newServerHealthState(store filament.DataStore, tenantEnsured *atomic.Bool, bus func() eventbus.Bus, latchkeyReady health.Check) *health.State {
 	return health.New(2*time.Second,
 		func(ctx context.Context) error {
 			if err := store.Ping(ctx); err != nil {
@@ -195,6 +212,7 @@ func newServerHealthState(store filament.DataStore, tenantEnsured *atomic.Bool, 
 			}
 			return nil
 		},
+		latchkeyReady,
 	)
 }
 

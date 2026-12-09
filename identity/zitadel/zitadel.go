@@ -13,11 +13,14 @@
 package zitadel
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -51,6 +54,8 @@ type Options struct {
 	// Bootstrap, when set, is a tenant converged on every boot with the
 	// person who administers it.
 	Bootstrap Bootstrap
+	// Roles says where roles live. Nil is identity.ProviderRoles.
+	Roles identity.Roles
 }
 
 // Bootstrap names a tenant and the person who administers it, with the
@@ -83,6 +88,7 @@ type Provider struct {
 	// inviteOnly refuses registration: an admin was bootstrapped and people
 	// join by invitation.
 	inviteOnly bool
+	access     identity.Roles
 	// callers caches sessionRef -> cachedCaller so a browser's requests do
 	// not each round-trip to Zitadel.
 	callers sync.Map
@@ -124,6 +130,7 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 		api:           api,
 		secureCookies: strings.HasPrefix(opts.UIOrigin, "https://"),
 		inviteOnly:    opts.Bootstrap.AdminEmail != "",
+		access:        cmp.Or[identity.Roles](opts.Roles, identity.ProviderRoles{}),
 	}
 	if err := p.bootstrap(ctx); err != nil {
 		_ = api.Close()
@@ -193,21 +200,19 @@ func (p *Provider) authenticateToken(ctx context.Context, bearer string) (identi
 	orgName, _ := claims[claimOrgName].(string)
 	userID, _ := claims["sub"].(string)
 
+	// Filament mints bearer tokens only for service accounts, through
+	// GetToken. People sign in with a session.
 	caller := identity.Caller{
 		UserID:           userID,
 		TenantExternalID: orgID,
 		TenantName:       orgName,
+		Machine:          true,
 	}
-	if granted, ok := claims[p.rolesClaim].(map[string]any); ok {
-		caller.Roles = make([]authv1.Role, 0, len(granted))
-		for key := range granted {
-			if role := identity.RoleFromKey(key); role != authv1.Role_ROLE_UNSPECIFIED {
-				caller.Roles = append(caller.Roles, role)
-			}
-		}
-	}
-	if len(caller.Roles) == 0 {
-		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("token carries no Filament role"))
+	granted, _ := claims[p.rolesClaim].(map[string]any)
+	var signIn bool
+	caller.Roles, signIn = identity.Granted(slices.Collect(maps.Keys(granted)))
+	if !signIn {
+		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("token carries no Filament grant"))
 	}
 	return caller, nil
 }
@@ -235,13 +240,13 @@ func (p *Provider) serviceAccountScopes() []string {
 
 // adminCaller resolves the caller the interceptor stashed and requires
 // tenant administration.
-func adminCaller(ctx context.Context) (identity.Caller, error) {
+func (p *Provider) adminCaller(ctx context.Context) (identity.Caller, error) {
 	c, ok := identity.CallerFrom(ctx)
 	if !ok {
 		return identity.Caller{}, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
 	}
-	if !c.IsAdmin() {
-		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("only admins can manage the team"))
+	if err := p.access.RequireAdmin(c); err != nil {
+		return identity.Caller{}, err
 	}
 	return c, nil
 }

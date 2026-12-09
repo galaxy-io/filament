@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package ingestion.v1;
+
+import "latchkey/v1/common.proto";
+
+// AccessCheck asks whether the caller may take one action.
+message AccessCheck {
+  // A Filament kind, such as filament.pipeline.
+  string kind = 1;
+  latchkey.v1.Action action = 2;
+  // The resource, for update, delete, invoke and use. Empty for read and create.
+  string resource_id = 3;
+}
+
+// CheckAccessRequest asks about the caller's own access. At most 1,000 checks.
+message CheckAccessRequest {
+  repeated AccessCheck checks = 1;
+}
+
+message CheckAccessResponse {
+  // One per check, in request order.
+  repeated bool allowed = 1;
+  // Latchkey decides access and holds the roles. False in off and shadow mode,
+  // where every check is allowed and the identity provider's roles apply.
+  bool enforced = 2;
+}

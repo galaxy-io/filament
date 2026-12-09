@@ -3,6 +3,7 @@ package zitadel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -101,12 +102,16 @@ func (p *Provider) authenticateSession(ctx context.Context, ref sessionRef) (ide
 	if user.GetId() == "" || user.GetOrganizationId() == "" {
 		return identity.Caller{}, connect.NewError(connect.CodeUnauthenticated, errors.New("session carries no user"))
 	}
-	roles, err := p.userRoles(ctx, user.GetId())
+	keys, err := p.userGrants(ctx, user.GetId())
 	if err != nil {
 		if isUnavailable(err) {
 			return identity.Caller{}, connect.NewError(connect.CodeUnavailable, err)
 		}
 		return identity.Caller{}, connect.NewError(connect.CodeInternal, err)
+	}
+	roles, signIn := identity.Granted(keys)
+	if !signIn {
+		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("the user holds no Filament grant"))
 	}
 	caller := identity.Caller{
 		UserID:           user.GetId(),
@@ -129,8 +134,8 @@ func (p *Provider) rememberCaller(ref sessionRef, caller identity.Caller, now ti
 	p.callers.Store(ref, cachedCaller{caller: caller, expires: now.Add(callerCacheTTL)})
 }
 
-// userRoles returns the filament roles granted to one user in the project.
-func (p *Provider) userRoles(ctx context.Context, userID string) ([]authv1.Role, error) {
+// userGrants returns the keys granted to one user in the project.
+func (p *Provider) userGrants(ctx context.Context, userID string) ([]string, error) {
 	granted, err := p.api.AuthorizationServiceV2().ListAuthorizations(ctx, &authorizationv2.ListAuthorizationsRequest{
 		Filters: []*authorizationv2.AuthorizationsSearchFilter{
 			{Filter: &authorizationv2.AuthorizationsSearchFilter_ProjectId{ProjectId: &filterv2.IDFilter{Id: p.project.id}}},
@@ -140,13 +145,13 @@ func (p *Provider) userRoles(ctx context.Context, userID string) ([]authv1.Role,
 	if err != nil {
 		return nil, err
 	}
-	var roles []authv1.Role
+	var keys []string
 	for _, authorization := range granted.GetAuthorizations() {
-		if role := grantedRole(authorization); role != authv1.Role_ROLE_UNSPECIFIED {
-			roles = append(roles, role)
+		for _, role := range authorization.GetRoles() {
+			keys = append(keys, role.GetKey())
 		}
 	}
-	return roles, nil
+	return keys, nil
 }
 
 // Login checks the credentials as a Zitadel session and answers with the
@@ -260,10 +265,19 @@ func (p *Provider) Register(ctx context.Context, req *connect.Request[authv1.Reg
 
 	// The founder administers the tenant they just created.
 	orgID := created.GetOrganizationId()
-	adminRole := identity.RoleKey(authv1.Role_ROLE_ADMIN)
+	adminKey, err := p.access.Grant(authv1.Role_ROLE_ADMIN)
+	if err != nil {
+		return nil, err
+	}
 	for _, admin := range created.GetCreatedAdmins() {
-		if err := p.grantRole(ctx, orgID, admin.GetUserId(), adminRole); err != nil {
+		if err := p.grantRole(ctx, orgID, admin.GetUserId(), adminKey); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if err := p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: orgID, UserID: admin.GetUserId()}); err != nil {
+			// Without its first Admin the tenant is unusable, so it goes,
+			// founder included, and the name is free for a retry.
+			_, _ = p.api.OrganizationServiceV2().DeleteOrganization(context.WithoutCancel(ctx), &orgv2.DeleteOrganizationRequest{OrganizationId: orgID})
+			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("provision the tenant's first admin: %w", err))
 		}
 	}
 	return connect.NewResponse(&authv1.RegisterResponse{TenantId: orgID}), nil

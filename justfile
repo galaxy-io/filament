@@ -48,6 +48,7 @@ server mode="": migrate
       WEBHOOK_ADDR="${WEBHOOK_ADDR:-:8088}" \
       WEBHOOK_PUBLIC_BASE_URL="${WEBHOOK_PUBLIC_BASE_URL:-http://localhost:8088}" \
       AUTH_PROVIDER="${AUTH_PROVIDER:-{{ mode }}}" \
+      LATCHKEY_MODE="${LATCHKEY_MODE:-off}" \
       AUTH_ISSUER="${AUTH_ISSUER:-{{ if mode == "keycloak" { "http://localhost:8400/realms/filament" } else { "http://localhost:8300" } }}}" \
       AUTH_PAT="${AUTH_PAT:-$(cat {{ justfile_directory() }}/.zitadel/pat 2>/dev/null)}" \
       AUTH_CLIENT_ID="${AUTH_CLIENT_ID:-filament}" \

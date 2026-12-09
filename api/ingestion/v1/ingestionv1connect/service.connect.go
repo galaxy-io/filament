@@ -146,6 +146,9 @@ const (
 	// IngestionServiceGetVersionProcedure is the fully-qualified name of the IngestionService's
 	// GetVersion RPC.
 	IngestionServiceGetVersionProcedure = "/ingestion.v1.IngestionService/GetVersion"
+	// IngestionServiceCheckAccessProcedure is the fully-qualified name of the IngestionService's
+	// CheckAccess RPC.
+	IngestionServiceCheckAccessProcedure = "/ingestion.v1.IngestionService/CheckAccess"
 )
 
 // IngestionServiceClient is a client for the ingestion.v1.IngestionService service.
@@ -202,6 +205,8 @@ type IngestionServiceClient interface {
 	TailRun(context.Context, *connect.Request[v1.TailRunRequest]) (*connect.ServerStreamForClient[v1.TailRunResponse], error)
 	// The build version stamped into the server binary.
 	GetVersion(context.Context, *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error)
+	// The caller's own access, so the UI can disable what the caller may not do.
+	CheckAccess(context.Context, *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error)
 }
 
 // NewIngestionServiceClient constructs a client for the ingestion.v1.IngestionService service. By
@@ -443,6 +448,12 @@ func NewIngestionServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(ingestionServiceMethods.ByName("GetVersion")),
 			connect.WithClientOptions(opts...),
 		),
+		checkAccess: connect.NewClient[v1.CheckAccessRequest, v1.CheckAccessResponse](
+			httpClient,
+			baseURL+IngestionServiceCheckAccessProcedure,
+			connect.WithSchema(ingestionServiceMethods.ByName("CheckAccess")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -486,6 +497,7 @@ type ingestionServiceClient struct {
 	signalRun              *connect.Client[v1.SignalRunRequest, v1.SignalRunResponse]
 	tailRun                *connect.Client[v1.TailRunRequest, v1.TailRunResponse]
 	getVersion             *connect.Client[v1.GetVersionRequest, v1.GetVersionResponse]
+	checkAccess            *connect.Client[v1.CheckAccessRequest, v1.CheckAccessResponse]
 }
 
 // ListConnectors calls ingestion.v1.IngestionService.ListConnectors.
@@ -678,6 +690,11 @@ func (c *ingestionServiceClient) GetVersion(ctx context.Context, req *connect.Re
 	return c.getVersion.CallUnary(ctx, req)
 }
 
+// CheckAccess calls ingestion.v1.IngestionService.CheckAccess.
+func (c *ingestionServiceClient) CheckAccess(ctx context.Context, req *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error) {
+	return c.checkAccess.CallUnary(ctx, req)
+}
+
 // IngestionServiceHandler is an implementation of the ingestion.v1.IngestionService service.
 type IngestionServiceHandler interface {
 	// Catalog of registered source/sink connectors and their config schemas.
@@ -732,6 +749,8 @@ type IngestionServiceHandler interface {
 	TailRun(context.Context, *connect.Request[v1.TailRunRequest], *connect.ServerStream[v1.TailRunResponse]) error
 	// The build version stamped into the server binary.
 	GetVersion(context.Context, *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error)
+	// The caller's own access, so the UI can disable what the caller may not do.
+	CheckAccess(context.Context, *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error)
 }
 
 // NewIngestionServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -969,6 +988,12 @@ func NewIngestionServiceHandler(svc IngestionServiceHandler, opts ...connect.Han
 		connect.WithSchema(ingestionServiceMethods.ByName("GetVersion")),
 		connect.WithHandlerOptions(opts...),
 	)
+	ingestionServiceCheckAccessHandler := connect.NewUnaryHandler(
+		IngestionServiceCheckAccessProcedure,
+		svc.CheckAccess,
+		connect.WithSchema(ingestionServiceMethods.ByName("CheckAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/ingestion.v1.IngestionService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case IngestionServiceListConnectorsProcedure:
@@ -1047,6 +1072,8 @@ func NewIngestionServiceHandler(svc IngestionServiceHandler, opts ...connect.Han
 			ingestionServiceTailRunHandler.ServeHTTP(w, r)
 		case IngestionServiceGetVersionProcedure:
 			ingestionServiceGetVersionHandler.ServeHTTP(w, r)
+		case IngestionServiceCheckAccessProcedure:
+			ingestionServiceCheckAccessHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1206,4 +1233,8 @@ func (UnimplementedIngestionServiceHandler) TailRun(context.Context, *connect.Re
 
 func (UnimplementedIngestionServiceHandler) GetVersion(context.Context, *connect.Request[v1.GetVersionRequest]) (*connect.Response[v1.GetVersionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ingestion.v1.IngestionService.GetVersion is not implemented"))
+}
+
+func (UnimplementedIngestionServiceHandler) CheckAccess(context.Context, *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ingestion.v1.IngestionService.CheckAccess is not implemented"))
 }

@@ -253,7 +253,10 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		api.StartWebhookReconciler(ctx)
 	}
 	mux = http.NewServeMux()
-	api.Mount(mux)
+	if err := api.Mount(mux); err != nil {
+		cleanup()
+		return nil, nil, nil, fmt.Errorf("mount api: %w", err)
+	}
 	if receiver != nil {
 		receiver.Mount(mux)
 	}

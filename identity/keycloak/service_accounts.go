@@ -100,7 +100,7 @@ func (p *Provider) ListServiceAccounts(ctx context.Context, _ *connect.Request[a
 	}
 	return connect.NewResponse(&authv1.ListServiceAccountsResponse{
 		ServiceAccounts: accounts,
-		CanManage:       caller.IsAdmin(),
+		CanManage:       p.access.CanManage(caller),
 	}), nil
 }
 
@@ -108,7 +108,7 @@ func (p *Provider) ListServiceAccounts(ctx context.Context, _ *connect.Request[a
 // the tenant with the filament role, and returns the client secret exactly
 // once.
 func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Request[authv1.CreateServiceAccountRequest]) (*connect.Response[authv1.CreateServiceAccountResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -116,9 +116,9 @@ func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Reques
 	if name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
 	}
-	roleKey := identity.RoleKey(req.Msg.GetRole())
-	if roleKey == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role is required"))
+	roleKey, err := p.access.Grant(req.Msg.GetRole())
+	if err != nil {
+		return nil, err
 	}
 	org, err := p.tenant(ctx, caller)
 	if err != nil {
@@ -203,7 +203,7 @@ func (p *Provider) requireServiceAccount(ctx context.Context, tenant, userID str
 // RotateServiceAccountSecret invalidates the current client secret and returns
 // its replacement exactly once.
 func (p *Provider) RotateServiceAccountSecret(ctx context.Context, req *connect.Request[authv1.RotateServiceAccountSecretRequest]) (*connect.Response[authv1.RotateServiceAccountSecretResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func (p *Provider) RotateServiceAccountSecret(ctx context.Context, req *connect.
 // RemoveServiceAccount deletes a service account's client, and its user with
 // it.
 func (p *Provider) RemoveServiceAccount(ctx context.Context, req *connect.Request[authv1.RemoveServiceAccountRequest]) (*connect.Response[authv1.RemoveServiceAccountResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}

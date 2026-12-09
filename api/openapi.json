@@ -940,6 +940,69 @@
         }
       }
     },
+    "/ingestion.v1.IngestionService/CheckAccess": {
+      "post": {
+        "tags": [
+          "ingestion.v1.IngestionService"
+        ],
+        "summary": "CheckAccess",
+        "description": "The caller's own access, so the UI can disable what the caller may not do.",
+        "operationId": "ingestion.v1.IngestionService.CheckAccess",
+        "parameters": [
+          {
+            "name": "Connect-Protocol-Version",
+            "in": "header",
+            "description": "Define the version of the Connect protocol",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/connect-protocol-version"
+            },
+            "example": 1
+          },
+          {
+            "name": "Connect-Timeout-Ms",
+            "in": "header",
+            "description": "Define the timeout, in ms",
+            "schema": {
+              "$ref": "#/components/schemas/connect-timeout-header"
+            },
+            "example": 1000
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ingestion.v1.CheckAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/connect.error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ingestion.v1.CheckAccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ingestion.v1.IngestionService/CreateConnection": {
       "post": {
         "tags": [
@@ -3977,6 +4040,32 @@
         ],
         "description": "Any JSON value: `null`, number, string, boolean, array, or object."
       },
+      "ingestion.v1.AccessCheck": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "kind",
+            "description": "A Filament kind, such as filament.pipeline."
+          },
+          "action": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/latchkey.v1.Action"
+              }
+            ],
+            "title": "action"
+          },
+          "resourceId": {
+            "type": "string",
+            "title": "resource_id",
+            "description": "The resource, for update, delete, invoke and use. Empty for read and create."
+          }
+        },
+        "title": "AccessCheck",
+        "additionalProperties": false,
+        "description": "AccessCheck asks whether the caller may take one action."
+      },
       "ingestion.v1.AlchemyContractKind": {
         "type": "string",
         "title": "AlchemyContractKind",
@@ -4083,6 +4172,41 @@
         "title": "CandidateValue",
         "additionalProperties": false,
         "description": "CandidateValue is one value the user may pick to satisfy a requirement."
+      },
+      "ingestion.v1.CheckAccessRequest": {
+        "type": "object",
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.AccessCheck"
+            },
+            "title": "checks"
+          }
+        },
+        "title": "CheckAccessRequest",
+        "additionalProperties": false,
+        "description": "CheckAccessRequest asks about the caller's own access. At most 1,000 checks."
+      },
+      "ingestion.v1.CheckAccessResponse": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            },
+            "title": "allowed",
+            "description": "One per check, in request order."
+          },
+          "enforced": {
+            "type": "boolean",
+            "title": "enforced",
+            "description": "Latchkey decides access and holds the roles. False in off and shadow mode,\n where every check is allowed and the identity provider's roles apply."
+          }
+        },
+        "title": "CheckAccessResponse",
+        "additionalProperties": false
       },
       "ingestion.v1.ConfigField": {
         "type": "object",
@@ -7930,6 +8054,20 @@
           "WRITE_MODE_DELETE"
         ],
         "description": "WriteMode is the destination-route write lever. Delete remains an internal\n engine policy; merge is selectable for CDC routes."
+      },
+      "latchkey.v1.Action": {
+        "type": "string",
+        "title": "Action",
+        "enum": [
+          "ACTION_UNSPECIFIED",
+          "ACTION_READ",
+          "ACTION_CREATE",
+          "ACTION_UPDATE",
+          "ACTION_DELETE",
+          "ACTION_INVOKE",
+          "ACTION_USE"
+        ],
+        "description": "Action is the one fixed vocabulary every product shares."
       },
       "metrics.v1.AggregateRow": {
         "type": "object",

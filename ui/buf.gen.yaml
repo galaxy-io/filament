@@ -1,13 +1,15 @@
 version: v2
 clean: true
 inputs:
-  - directory: ../protos
+  - directory: ..
     # worker.v1 is the in-cluster worker contract, not public API.
     exclude_paths:
       - ../protos/worker
 plugins:
   - local: protoc-gen-es
     out: src/gen
+    # The API uses Latchkey's Action, so its TypeScript is generated too.
+    include_imports: true
     opt:
       - target=ts
       - import_extension=none

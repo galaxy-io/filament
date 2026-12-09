@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 
+	latchkeyv1 "github.com/galaxy-io/latchkey/api/latchkey/v1"
+
 	"github.com/galaxy-io/filament"
 	authv1 "github.com/galaxy-io/filament/api/auth/v1"
 	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
@@ -55,6 +57,22 @@ type Caller struct {
 	// Service names a trusted service calling on its own behalf rather than
 	// a person. A service caller has a tenant but no user row.
 	Service string
+	// Machine marks a service account, which signs in with a bearer token
+	// from GetToken. People sign in with a session.
+	Machine bool
+}
+
+// LatchkeySubject is who Latchkey checks for c: service:<name> for a trusted
+// service, service:<user id> for a service account and user:<user id> for a
+// person.
+func (c Caller) LatchkeySubject() *latchkeyv1.Subject {
+	switch {
+	case c.Service != "":
+		return &latchkeyv1.Subject{Type: latchkeyv1.SubjectType_SUBJECT_TYPE_SERVICE, Id: c.Service}
+	case c.Machine:
+		return &latchkeyv1.Subject{Type: latchkeyv1.SubjectType_SUBJECT_TYPE_SERVICE, Id: c.UserID}
+	}
+	return &latchkeyv1.Subject{Type: latchkeyv1.SubjectType_SUBJECT_TYPE_USER, Id: c.UserID}
 }
 
 // HasRole reports whether the caller holds role.
@@ -69,6 +87,29 @@ var roleKeys = map[authv1.Role]string{
 	authv1.Role_ROLE_ADMIN:   "admin",
 	authv1.Role_ROLE_CREATOR: "creator",
 	authv1.Role_ROLE_VIEWER:  "viewer",
+}
+
+// MemberKey is the grant that lets someone sign in while Latchkey holds the
+// roles. It carries no role of its own.
+const MemberKey = "member"
+
+// GrantKeys returns every key a provider stores grants under: the role keys
+// and MemberKey.
+func GrantKeys() []string { return append(RoleKeys(), MemberKey) }
+
+// Granted maps a provider's grant keys onto filament's roles, and reports
+// whether the keys let their holder sign in: any role does, and so does
+// MemberKey alone.
+func Granted(keys []string) (roles []authv1.Role, signIn bool) {
+	for _, key := range keys {
+		if role := RoleFromKey(key); role != authv1.Role_ROLE_UNSPECIFIED {
+			roles = append(roles, role)
+			signIn = true
+		} else if key == MemberKey {
+			signIn = true
+		}
+	}
+	return roles, signIn
 }
 
 // RoleKey returns the provider-facing key for role, empty when unspecified.

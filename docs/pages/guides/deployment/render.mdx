@@ -95,7 +95,7 @@ isolated containers or independent resource configuration.
 - Keep the NATS disk attached. JetStream stores its event state at `/data`.
 
 To enable authentication, configure an external Zitadel instance and set
-`AUTH_PROVIDER`, `AUTH_ISSUER`, `AUTH_PAT`, and `AUTH_UI_ORIGIN` on
+`AUTH_PROVIDER`, `AUTH_ISSUER`, `AUTH_PAT`, `AUTH_UI_ORIGIN`, and `LATCHKEY_MODE` on
 `server`. Set `AUTH_UI_ORIGIN` to the exact HTTPS origin Render assigned to the
 server. See
 [Configuration](/pages/guides/deployment/configuration) for details.

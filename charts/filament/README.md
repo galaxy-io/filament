@@ -89,7 +89,7 @@ encryption to protect resolved connection credentials in transit.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| galaxy.productUrls | object | `{"alchemy":"","filament":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
+| galaxy.productUrls | object | `{"alchemy":"","filament":"","latchkey":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
 
 ## Server parameters
 
@@ -239,6 +239,9 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.bootstrap.adminEmail | string | `""` | Person who administers the tenant, stored as `AUTH_BOOTSTRAP_ADMIN_EMAIL`. Created on boot with `adminPassword` and left alone once it exists. Closes sign-up: people join by invitation. Required with `tenant` unless a Keycloak service account is set. |
 | auth.bootstrap.adminPassword | string | `""` | That person's initial password, stored as `AUTH_BOOTSTRAP_ADMIN_PASSWORD` in the provider Secret. With an existing provider Secret, supply that key there instead. |
 | auth.bootstrap.tenant | string | `""` | Tenant converged on every boot, stored as `AUTH_BOOTSTRAP_TENANT`. |
+| latchkey.mode | string | `"off"` | Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`. Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles. |
+| latchkey.addr | string | `""` | Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`. |
+| latchkey.tokenAudience | string | `"latchkey"` | Audience of the projected service account token the server calls Latchkey with. |
 | auth.enabled | bool | `false` | Enable authentication. Disabled leaves the API unauthenticated and every request scoped to the default tenant. |
 | auth.keycloak.adminPassword | string | `""` | Master-realm admin password, stored as `AUTH_ADMIN_PASSWORD` in the dedicated Keycloak Secret. Required when vendored unless `keycloak.existingSecret` is set. Changing it does not rotate the password stored in Keycloak; rotate there first. |
 | auth.keycloak.adminUser | string | `""` | Master-realm admin, stored as `AUTH_ADMIN_USERNAME`. With `adminPassword` the server creates the realm and client on boot. For vendored Keycloak use `keycloak.adminUser`; this value is ignored. |
