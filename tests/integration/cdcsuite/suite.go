@@ -105,7 +105,7 @@ type Staller interface {
 
 // Options tunes the suite to a source.
 type Options struct {
-	// Rows per table. They should span 5 or more windows.
+	// Rows per table, at least minRows. They should span 5 or more windows.
 	Rows int
 	// ExpectOwed requires some window to owe a merge to its next epoch,
 	// which a source that splits windows by row age does under churn.
@@ -114,8 +114,15 @@ type Options struct {
 	Streams int
 }
 
+// minRows is the most rows a scenario names by id: resync deletes from up to
+// 479.
+const minRows = 480
+
 // Run runs every scenario against the adapter and every destination.
 func Run(t *testing.T, a Adapter, opts Options) {
+	if opts.Rows < minRows {
+		t.Fatalf("%d rows, want at least %d", opts.Rows, minRows)
+	}
 	for _, d := range destinations {
 		t.Run(d.name, func(t *testing.T) {
 			name := func(s string) string { return "cdcsuite_" + s }
