@@ -12,15 +12,21 @@ import (
 	"github.com/galaxy-io/filament/transform"
 )
 
+// transforms reports whether the run's transform names resource.
+func (p *Pipeline) transforms(resource string) bool {
+	if p.transform == nil {
+		return false
+	}
+	_, ok := p.transform.Resources[resource]
+	return ok
+}
+
 // planFor compiles the run's transform for one resource against the layout the
 // builder emits, before audit fields are appended. A resource the definition
 // does not name gets no plan and bypasses the transformer pool. Called with
 // registryMu held.
 func (p *Pipeline) planFor(resource string, supplied rowmodel.Schema) (*transform.Plan, error) {
-	if p.transform == nil {
-		return nil, nil
-	}
-	if _, ok := p.transform.Resources[resource]; !ok {
+	if !p.transforms(resource) {
 		return nil, nil
 	}
 	// The source has already narrowed supplied to the selection.

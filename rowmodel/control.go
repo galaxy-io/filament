@@ -12,6 +12,15 @@ const (
 	TxnEnd
 	ProgressBoundary
 	MemberActivated
+	// KnownNewKeys marks the rest of the open transaction's rows for Resource
+	// as keys the destination does not hold and the transaction has not
+	// written before. A sink may land them as plain inserts. Landing names
+	// them, and a replay of the same rows carries the same name. The
+	// transaction must be the stream's only open one, here and for Truncate.
+	KnownNewKeys
+	// Truncate empties Resource's destination within the open transaction,
+	// before any of its rows that follow.
+	Truncate
 )
 
 // Control is a standalone source boundary, including boundaries with no rows.
@@ -23,6 +32,8 @@ type Control struct {
 	TxnID              string
 	Resource           string
 	MembershipRevision int64
+	// Landing identifies the rows a KnownNewKeys control marks.
+	Landing string
 }
 
 // Clone returns a control with independently owned position bytes.
@@ -49,8 +60,15 @@ func (c Control) Validate() error {
 		if c.TxnID != "" || c.Resource == "" || c.MembershipRevision <= 0 {
 			return errors.New("control: invalid membership payload")
 		}
+	case KnownNewKeys, Truncate:
+		if c.TxnID != "" || c.Resource == "" || c.MembershipRevision != 0 || (c.Landing == "") == (c.Kind == KnownNewKeys) {
+			return errors.New("control: invalid baseline payload")
+		}
 	default:
 		return errors.New("control: unknown kind")
+	}
+	if c.Landing != "" && c.Kind != KnownNewKeys {
+		return errors.New("control: landing outside a baseline mark")
 	}
 	return nil
 }
