@@ -1022,6 +1022,9 @@ func TestRetainedResources(t *testing.T) {
 	if got := retainedResources(cfg); len(got) != 0 {
 		t.Fatalf("retained behind a sink that truncates = %v", got)
 	}
+	if got := appendedResources(cfg); len(got) != 1 || !got["b"] {
+		t.Fatalf("appended = %v", got)
+	}
 }
 
 // failedOpenSource returns its session's nil pointer beside the error, as a

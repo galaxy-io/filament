@@ -725,11 +725,12 @@ func (s *walSession) mergeOwed(ctx context.Context, w *streamkit.BaselineWindow,
 	if err != nil {
 		return c, err
 	}
-	if !s.Holding() {
-		err = s.rescanOwed(ctx, t, snap, wr, c)
+	only, err := s.unchangedOnly(t.name, c)
+	if err == nil && !s.Holding() {
+		err = s.rescanOwed(ctx, t, snap, wr, c, only)
 	}
 	for _, owed := range s.baseline.owed {
-		err = cmp.Or(err, s.source.mergeCtids(ctx, snap.tx, wr, t.dec, c.Relations[owed.rel].Name, owed.ctids))
+		err = cmp.Or(err, s.source.mergeCtids(ctx, snap.tx, wr, t.dec, c.Relations[owed.rel].Name, owed.ctids, only))
 	}
 	if err != nil {
 		return c, fmt.Errorf("postgres continuous: merge baseline %s: %w", t.name, err)
@@ -741,7 +742,7 @@ func (s *walSession) mergeOwed(ctx context.Context, w *streamkit.BaselineWindow,
 
 // rescanOwed finds the rows an ended session's windows left, by reading their
 // blocks again for every row that does not predate the anchor.
-func (s *walSession) rescanOwed(ctx context.Context, t *baselineTable, snap *snapshot, wr arrowbatch.RowWriter, c baselineCursor) error {
+func (s *walSession) rescanOwed(ctx context.Context, t *baselineTable, snap *snapshot, wr arrowbatch.RowWriter, c baselineCursor, only *anchorRows) error {
 	xmin, err := c.xmin32()
 	if err != nil {
 		return err
@@ -761,11 +762,54 @@ func (s *walSession) rescanOwed(ctx context.Context, t *baselineTable, snap *sna
 		if err != nil {
 			return err
 		}
-		if err := s.source.mergeBlocks(ctx, snap.tx, wr, t.dec, relation, lo, hi, step, xmin); err != nil {
+		if err := s.source.mergeBlocks(ctx, snap.tx, wr, t.dec, relation, lo, hi, step, xmin, only); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// anchorRows limits a merge to the rows whose current version the anchor sees,
+// as their transaction ids show. A destination that appends every change gets
+// a row from either its baseline or the stream, never both: every later version
+// is a change the stream delivers. A row written in a subtransaction of one
+// running at the anchor still counts as seen, since a snapshot lists only
+// top-level transactions. Such a row is sent twice, and none is lost.
+type anchorRows struct {
+	xmax string
+	xip  []string
+}
+
+// unchangedOnly returns the limit for a table whose destination appends, or
+// nil.
+func (s *walSession) unchangedOnly(table string, c baselineCursor) (*anchorRows, error) {
+	if !s.decoder.appends[table] {
+		return nil, nil
+	}
+	snap, err := parsePgSnapshot(c.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	only := &anchorRows{xmax: strconv.FormatUint(snap.xmax&math.MaxUint32, 10), xip: []string{}}
+	for _, x := range snap.xip {
+		only.xip = append(only.xip, strconv.FormatUint(x&math.MaxUint32, 10))
+	}
+	return only, nil
+}
+
+// where is the condition, with its parameters numbered from n.
+func (a *anchorRows) where(n int) string {
+	if a == nil {
+		return ""
+	}
+	return fmt.Sprintf(" AND age(t.xmin) > age($%d::text::xid) AND NOT t.xmin = ANY($%d::text[]::xid[])", n, n+1)
+}
+
+func (a *anchorRows) args(args ...any) []any {
+	if a == nil {
+		return args
+	}
+	return append(args, a.xmax, a.xip)
 }
 
 // filenodes names each relation's current storage.
@@ -847,10 +891,10 @@ func landPage(ctx context.Context, q querier, sql string, w arrowbatch.RowWriter
 
 // mergeBlocks rescans [lo, hi) of relation and writes the rows landBlocks
 // leaves for merge.
-func (s *Source) mergeBlocks(ctx context.Context, q querier, w arrowbatch.RowWriter, dec *rowDecoder, relation string, lo, hi, step int, xmin string) error {
-	sql := fmt.Sprintf("SELECT %s FROM %s t WHERE t.ctid >= $1::tid AND t.ctid < $2::tid AND NOT age(t.xmin) > age($3::xid)", dec.selectList, relation)
+func (s *Source) mergeBlocks(ctx context.Context, q querier, w arrowbatch.RowWriter, dec *rowDecoder, relation string, lo, hi, step int, xmin string, only *anchorRows) error {
+	sql := fmt.Sprintf("SELECT %s FROM %s t WHERE t.ctid >= $1::tid AND t.ctid < $2::tid AND NOT age(t.xmin) > age($3::xid)%s", dec.selectList, relation, only.where(4))
 	for b := lo; b < hi; b += step {
-		if _, _, err := s.appendPage(ctx, q, sql, w, dec, rowmodel.Meta{}, nil, 0, fmt.Sprintf("(%d,0)", b), fmt.Sprintf("(%d,0)", min(b+step, hi)), xmin); err != nil {
+		if _, _, err := s.appendPage(ctx, q, sql, w, dec, rowmodel.Meta{}, nil, 0, only.args(fmt.Sprintf("(%d,0)", b), fmt.Sprintf("(%d,0)", min(b+step, hi)), xmin)...); err != nil {
 			return err
 		}
 	}
@@ -859,10 +903,10 @@ func (s *Source) mergeBlocks(ctx context.Context, q querier, w arrowbatch.RowWri
 
 // mergeCtids writes the rows at the given tuple ids, as the window's
 // snapshot sees them.
-func (s *Source) mergeCtids(ctx context.Context, q querier, w arrowbatch.RowWriter, dec *rowDecoder, relation string, ctids []string) error {
-	sql := fmt.Sprintf("SELECT %s FROM %s t WHERE t.ctid = ANY($1::tid[])", dec.selectList, relation)
+func (s *Source) mergeCtids(ctx context.Context, q querier, w arrowbatch.RowWriter, dec *rowDecoder, relation string, ctids []string, only *anchorRows) error {
+	sql := fmt.Sprintf("SELECT %s FROM %s t WHERE t.ctid = ANY($1::tid[])%s", dec.selectList, relation, only.where(2))
 	for lo := 0; lo < len(ctids); lo += mergeCtidBatch {
-		if _, _, err := s.appendPage(ctx, q, sql, w, dec, rowmodel.Meta{}, nil, 0, ctids[lo:min(lo+mergeCtidBatch, len(ctids))]); err != nil {
+		if _, _, err := s.appendPage(ctx, q, sql, w, dec, rowmodel.Meta{}, nil, 0, only.args(ctids[lo:min(lo+mergeCtidBatch, len(ctids))])...); err != nil {
 			return err
 		}
 	}

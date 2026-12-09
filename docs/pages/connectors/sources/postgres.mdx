@@ -212,7 +212,9 @@ copy completes.
 Rows that no transaction changed since the table's copy began land as plain
 inserts, without a merge, on sinks that support it. The other rows are collected
 across windows and go through the sink's merge together, before the next
-streamed changes. Creating the pipeline's slot waits for transactions already
+streamed changes. An append destination gets each row once. A row changed
+during its table's copy arrives only as that change, without the version the
+copy began with. Creating the pipeline's slot waits for transactions already
 open on the source to finish. A table added to a running stream waits only for
 transactions already writing to that table, and the rest of the stream continues
 meanwhile.

@@ -161,7 +161,7 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	if err := prepareContinuousSchemas(readCtx, &cfg, state); err != nil {
 		return stop.interrupted(runCtx, err)
 	}
-	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg)})
+	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg)})
 	if err != nil {
 		return stop.interrupted(runCtx, err)
 	}
@@ -440,6 +440,21 @@ func retainedResources(cfg ContinuousConfig) map[string]bool {
 		retained[resource] = true
 	}
 	return retained
+}
+
+// appendedResources names the resources written to an append destination.
+func appendedResources(cfg ContinuousConfig) map[string]bool {
+	appended := map[string]bool{}
+	for _, resource := range cfg.Spec.Resources {
+		policy, ok := cfg.Spec.WritePolicies[resource]
+		if !ok {
+			policy = cfg.Spec.WritePolicies[""]
+		}
+		if policy.Capability.Mode == filament.WriteAppend {
+			appended[resource] = true
+		}
+	}
+	return appended
 }
 
 func continuousReason(err error) string {

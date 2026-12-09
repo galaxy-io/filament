@@ -118,6 +118,8 @@ type pgCDCRun struct {
 	// baseline starts over. Before such a table's anchor its deletes still
 	// apply, and nothing else does.
 	retains map[string]bool
+	// appends names the tables whose destination appends every change.
+	appends map[string]bool
 	// anchors are the snapshots continuous baselines start from. Below a
 	// table's floor, what its snapshot does not see still applies.
 	anchors map[string]pgSnapshot

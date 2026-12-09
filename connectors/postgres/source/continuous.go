@@ -80,7 +80,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	}
 	// The changes a baseline table's anchor sees are in its windows, and it has
 	// no use for any before its anchor, so the decoder drops both.
-	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains}
+	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains, appends: opts.Appends}
 	work, planned, err := s.planBaselines(ctx, opts, cursors, len(positions) == 0, decoder)
 	if err != nil {
 		return nil, err
