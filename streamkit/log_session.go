@@ -144,6 +144,10 @@ type LogSession[E any] struct {
 	// log, and headed that a log read reached Head.
 	idle, headed bool
 	pace         logPace
+	// await is the position a declined turn waits for the log to reach, and
+	// awaited records that a read reached it.
+	await   filament.Position
+	awaited bool
 }
 
 // logPace shares reads between turns and the log while turns are pending.
@@ -311,6 +315,9 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 	if err != nil {
 		return coverage, err
 	}
+	if err := s.awaitTurn(); err != nil {
+		return coverage, err
+	}
 	end, err := s.readLog(ctx, out, b, yields)
 	if err != nil {
 		return coverage, err
@@ -361,6 +368,24 @@ func (s *LogSession[E]) takeOver(ctx context.Context) error {
 	return err
 }
 
+// awaitTurn ends the coming log read where a declined turn waits for the log
+// to be, if the turn names a position.
+func (s *LogSession[E]) awaitTurn() (err error) {
+	s.await, s.awaited = filament.Position{}, false
+	a, ok := s.opts.Turn.(interface {
+		Awaiting() (filament.Position, bool)
+	})
+	if !ok {
+		return nil
+	}
+	if s.await, ok = a.Awaiting(); !ok {
+		s.await = filament.Position{}
+		return nil
+	}
+	s.awaited, err = s.past(s.position, s.await)
+	return err
+}
+
 // turn offers the read to the session's turn, if it has one.
 func (s *LogSession[E]) turn(ctx context.Context, out filament.StreamRecordSink) (filament.Coverage, bool, error) {
 	if s.opts.Turn == nil {
@@ -379,7 +404,7 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 		return end, err
 	}
 	defer tracker.Close()
-	ended := func() bool { return tracker.Requested() || (yields && (s.pace.reached || s.drained())) }
+	ended := func() bool { return tracker.Requested() || s.awaited || (yields && (s.pace.reached || s.drained())) }
 	for s.opts.Decoder.InTransaction() || !ended() {
 		select {
 		case <-ctx.Done():
@@ -427,6 +452,10 @@ func (s *LogSession[E]) readThrough(step LogStep) error {
 			return err
 		}
 		s.pace.reached = s.pace.reached || passed
+		if passed, err = s.past(p, s.await); err != nil {
+			return err
+		}
+		s.awaited = s.awaited || passed
 	}
 	return nil
 }
