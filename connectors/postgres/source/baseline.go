@@ -197,7 +197,9 @@ func (c baselineCursor) owedInRange() bool {
 	return c.Owed.Rel < c.Rel || (c.Owed.Rel == c.Rel && c.Owed.Block < c.Next)
 }
 
-// pgSnapshot is a parsed pg_snapshot: xmin:xmax:xip,...
+// pgSnapshot is a parsed snapshot as txid_current_snapshot prints it:
+// xmin:xmax:xip,... PostgreSQL 13 renamed it pg_current_snapshot, and kept the
+// old name.
 type pgSnapshot struct {
 	xmin, xmax uint64
 	xip        []uint64
@@ -289,7 +291,7 @@ func (s *walSession) boundRecent(ctx context.Context) error {
 		return nil
 	}
 	var text string
-	if err := s.source.pool.QueryRow(ctx, "SELECT pg_current_snapshot()::text").Scan(&text); err != nil {
+	if err := s.source.pool.QueryRow(ctx, "SELECT txid_current_snapshot()::text").Scan(&text); err != nil {
 		return fmt.Errorf("postgres continuous: read snapshot: %w", err)
 	}
 	snap, err := parsePgSnapshot(text)
@@ -620,7 +622,7 @@ func (s *walSession) windowSnapshot(ctx context.Context) (*snapshot, string, err
 			return nil, "", err
 		}
 		var text string
-		if err := snap.tx.QueryRow(ctx, "SELECT pg_current_snapshot()::text").Scan(&text); err != nil {
+		if err := snap.tx.QueryRow(ctx, "SELECT txid_current_snapshot()::text").Scan(&text); err != nil {
 			snap.close(ctx)
 			return nil, "", err
 		}
