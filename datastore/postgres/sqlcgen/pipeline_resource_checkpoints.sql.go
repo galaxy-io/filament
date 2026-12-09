@@ -289,6 +289,26 @@ func (q *Queries) LoadResourceCheckpointForUpdate(ctx context.Context, arg LoadR
 	return &i, err
 }
 
+const loadStreamCheckpointForUpdate = `-- name: LoadStreamCheckpointForUpdate :one
+SELECT cursor, last_run_id, updated_at
+FROM pipeline_resource_checkpoints
+WHERE replication_stream_resource_id = $1
+FOR UPDATE
+`
+
+type LoadStreamCheckpointForUpdateRow struct {
+	Cursor    []byte
+	LastRunID string
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) LoadStreamCheckpointForUpdate(ctx context.Context, resourceID pgtype.Text) (*LoadStreamCheckpointForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, loadStreamCheckpointForUpdate, resourceID)
+	var i LoadStreamCheckpointForUpdateRow
+	err := row.Scan(&i.Cursor, &i.LastRunID, &i.UpdatedAt)
+	return &i, err
+}
+
 const loadStreamResourceCheckpoint = `-- name: LoadStreamResourceCheckpoint :one
 SELECT c.cursor, c.last_run_id, c.updated_at
 FROM pipeline_resource_checkpoints c
@@ -317,39 +337,31 @@ func (q *Queries) LoadStreamResourceCheckpoint(ctx context.Context, arg LoadStre
 	return &i, err
 }
 
-const loadStreamResourceCheckpointForUpdate = `-- name: LoadStreamResourceCheckpointForUpdate :one
-SELECT r.status AS resource_status, c.cursor, c.last_run_id, c.updated_at
+const lockStreamResourceForPromotion = `-- name: LockStreamResourceForPromotion :one
+SELECT r.id AS resource_id, r.status AS resource_status
 FROM replication_streams AS s
 JOIN replication_stream_resources AS r ON r.replication_stream_id = s.id
-LEFT JOIN pipeline_resource_checkpoints AS c ON c.replication_stream_resource_id = r.id
 WHERE s.id = $1
   AND s.tenant_id = $2
   AND r.resource_name = $3
 FOR UPDATE OF s, r
 `
 
-type LoadStreamResourceCheckpointForUpdateParams struct {
+type LockStreamResourceForPromotionParams struct {
 	ReplicationStreamID string
 	TenantID            string
 	ResourceName        string
 }
 
-type LoadStreamResourceCheckpointForUpdateRow struct {
+type LockStreamResourceForPromotionRow struct {
+	ResourceID     string
 	ResourceStatus int16
-	Cursor         []byte
-	LastRunID      pgtype.Text
-	UpdatedAt      pgtype.Timestamptz
 }
 
-func (q *Queries) LoadStreamResourceCheckpointForUpdate(ctx context.Context, arg LoadStreamResourceCheckpointForUpdateParams) (*LoadStreamResourceCheckpointForUpdateRow, error) {
-	row := q.db.QueryRow(ctx, loadStreamResourceCheckpointForUpdate, arg.ReplicationStreamID, arg.TenantID, arg.ResourceName)
-	var i LoadStreamResourceCheckpointForUpdateRow
-	err := row.Scan(
-		&i.ResourceStatus,
-		&i.Cursor,
-		&i.LastRunID,
-		&i.UpdatedAt,
-	)
+func (q *Queries) LockStreamResourceForPromotion(ctx context.Context, arg LockStreamResourceForPromotionParams) (*LockStreamResourceForPromotionRow, error) {
+	row := q.db.QueryRow(ctx, lockStreamResourceForPromotion, arg.ReplicationStreamID, arg.TenantID, arg.ResourceName)
+	var i LockStreamResourceForPromotionRow
+	err := row.Scan(&i.ResourceID, &i.ResourceStatus)
 	return &i, err
 }
 
