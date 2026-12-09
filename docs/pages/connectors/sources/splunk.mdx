@@ -44,6 +44,7 @@ Splunk web UI does.
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `events` | `POST /services/search/jobs` | |
+| `current_user` | `GET /services/authentication/current-context` | |
 
 `events` has one row per result of the search. `_time`, `_raw`, `host`,
 `source`, `sourcetype`, and `index` have their own columns. `_cd` is Splunk's
@@ -54,9 +55,13 @@ The search should return raw events. Transforming commands such as `stats` or
 `timechart` drop `_cd` and `_time`, which the primary key and the incremental
 cursor need. To read a second search, create a second connection.
 
+`current_user` is optional and not selected by default. It has one row for the
+token's own user with its roles and capabilities, which shows what the search
+can reach. Splunk needs no capability to read it.
+
 ## Modes
 
-`events` supports full and incremental reads. The cursor is `_time` and the
+`current_user` supports full reads. `events` supports full and incremental reads. The cursor is `_time` and the
 checkpoint key is `_time`. Each incremental run sends the saved watermark as
 `earliest_time` in the job request. The first run sends none, so it searches
 all time unless the query sets its own range. Time modifiers written into the
@@ -70,6 +75,8 @@ need a full read. Incremental reads do not propagate deletions.
 ## Behavior
 
 - **Auth.** Every request sends `Authorization: Splunk <token>` to `host`.
+  The connection test reads `/services/authentication/current-context` and
+  starts no search job.
 - **Search jobs.** A run creates one search job, polls
   `GET /services/search/jobs/{sid}` every five seconds until its dispatch state
   is `DONE`, then downloads every result from
