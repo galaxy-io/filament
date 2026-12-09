@@ -42,7 +42,7 @@ const createFunctionOption = (fn: AlchemyFunction): SelectOption => {
     label: fn.name || fn.id,
     description: [fn.runtime, fn.currentVersion > 0n ? `v${fn.currentVersion}` : ""]
       .filter(Boolean)
-      .join(" · "),
+      .join(" "),
     isDisabled: disabledReason !== undefined,
     disabledReason,
     ...(hasAlchemyRuntimeIcon(fn)
@@ -139,7 +139,7 @@ const PipelineTransformFieldsStepAlchemy: FC<PipelineTransformFieldsStepAlchemyP
       isLoading={isLoading || isFetchingNextPage}
       placeholder={isError ? "Alchemy is unavailable" : "Choose a function..."}
       emptyMessage={search ? "No matching functions" : "No functions yet"}
-      variant={SelectInputVariant.TERTIARY}
+      variant={SelectInputVariant.SECONDARY}
       size={SelectInputSize.MEDIUM}
       isError={isError}
       isDisabled={isDisabled}
