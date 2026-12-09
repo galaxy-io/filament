@@ -1,0 +1,188 @@
+# Meta Marketing API v27.0 on the Graph API.
+# Docs https://developers.facebook.com/documentation/ads-commerce/marketing-api
+version: 1
+name: meta_ads
+display_name: Meta Ads
+description: Advertising platform for creating, managing, and measuring ad campaigns across Facebook, Instagram, Messenger, Threads, and the Meta Audience Network.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-meta-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-meta-light.svg
+api_version: "v27.0"
+config:
+  access_token:
+    order: 1
+    type: secret
+    required: true
+    help: System user or long-lived user access token with the ads_read permission. Every ad account the token can access is read.
+  insights_date_preset:
+    order: 2
+    type: enum
+    scope: pipeline
+    enum: [today, yesterday, last_3d, last_7d, last_14d, last_28d, last_30d, last_90d, this_week_mon_today, this_week_sun_today, last_week_mon_sun, last_week_sun_sat, this_month, last_month, this_quarter, last_quarter, this_year, last_year, maximum, data_maximum]
+    enum_labels:
+      today: Today
+      yesterday: Yesterday
+      last_3d: Last 3 days
+      last_7d: Last 7 days
+      last_14d: Last 14 days
+      last_28d: Last 28 days
+      last_30d: Last 30 days
+      last_90d: Last 90 days
+      this_week_mon_today: This week from Monday
+      this_week_sun_today: This week from Sunday
+      last_week_mon_sun: Last week from Monday
+      last_week_sun_sat: Last week from Sunday
+      this_month: This month
+      last_month: Last month
+      this_quarter: This quarter
+      last_quarter: Last quarter
+      this_year: This year
+      last_year: Last year
+      maximum: Maximum (37 months)
+      data_maximum: Data maximum
+    default: last_28d
+    help: Relative date range that every daily insights resource reads, one row per day. Meta keeps revising a day for 28 days, so a range shorter than 28 days leaves older days stale. Long ranges can time out on large accounts.
+  hourly_insights_date_preset:
+    order: 3
+    type: enum
+    scope: pipeline
+    enum: [today, yesterday, last_3d, last_7d, last_14d, last_28d, last_30d, last_90d, this_week_mon_today, this_week_sun_today, last_week_mon_sun, last_week_sun_sat, this_month, last_month, this_quarter, last_quarter, this_year]
+    enum_labels:
+      today: Today
+      yesterday: Yesterday
+      last_3d: Last 3 days
+      last_7d: Last 7 days
+      last_14d: Last 14 days
+      last_28d: Last 28 days
+      last_30d: Last 30 days
+      last_90d: Last 90 days
+      this_week_mon_today: This week from Monday
+      this_week_sun_today: This week from Sunday
+      last_week_mon_sun: Last week from Monday
+      last_week_sun_sat: Last week from Sunday
+      this_month: This month
+      last_month: Last month
+      this_quarter: This quarter
+      last_quarter: Last quarter
+      this_year: This year
+    default: last_28d
+    help: Relative date range that campaign_insights_hourly reads. Meta returns no hourly data for a range that starts more than 13 months ago, so longer presets are not offered.
+  activities_start_date:
+    order: 4
+    type: string
+    scope: pipeline
+    default: ''
+    format: date
+    help: YYYY-MM-DD date the activities resource reads from on full reads and on its first incremental run. Required for activities.
+connection:
+  base_url: https://graph.facebook.com/v27.0
+  auth:
+    bearer: config.access_token
+  headers:
+    Accept: application/json
+  timeout_seconds: 300
+  rate_limit:
+    requests_per_second: 2
+    responses:
+      - status: 400
+        body_path: "[@this]|#(error.code==4)|error.code|@tostr"
+        body_contains: "4"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==17)|error.code|@tostr"
+        body_contains: "17"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==341)|error.code|@tostr"
+        body_contains: "341"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==613)|error.code|@tostr"
+        body_contains: "613"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==80000)|error.code|@tostr"
+        body_contains: "80000"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==80003)|error.code|@tostr"
+        body_contains: "80003"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==80004)|error.code|@tostr"
+        body_contains: "80004"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.code==80014)|error.code|@tostr"
+        body_contains: "80014"
+        backoff_seconds: 30
+      - status: 400
+        body_path: "[@this]|#(error.error_subcode==1504043)|error.error_subcode|@tostr"
+        body_contains: "1504043"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==4)|error.code|@tostr"
+        body_contains: "4"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==17)|error.code|@tostr"
+        body_contains: "17"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==341)|error.code|@tostr"
+        body_contains: "341"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==613)|error.code|@tostr"
+        body_contains: "613"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==80000)|error.code|@tostr"
+        body_contains: "80000"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==80003)|error.code|@tostr"
+        body_contains: "80003"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==80004)|error.code|@tostr"
+        body_contains: "80004"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.code==80014)|error.code|@tostr"
+        body_contains: "80014"
+        backoff_seconds: 30
+      - status: 403
+        body_path: "[@this]|#(error.error_subcode==1504043)|error.error_subcode|@tostr"
+        body_contains: "1504043"
+        backoff_seconds: 30
+defaults:
+  method: GET
+  query:
+    limit: "100"
+  response:
+    records: $.data
+    pagination:
+      next_url: paging.next
+# Resources are grouped by Marketing API family.
+includes:
+  - resources/accounts.yaml
+  - resources/campaigns.yaml
+  - resources/creatives.yaml
+  - resources/audiences.yaml
+  - resources/conversions.yaml
+  - resources/labels.yaml
+  - resources/rules.yaml
+  - resources/insights.yaml
+  - resources/insights_breakdowns.yaml
+discovery:
+  mode: static
+  default_resources:
+    - ad_accounts
+    - campaigns
+    - ad_sets
+    - ads
+    - ad_creatives
+    - account_insights
+    - campaign_insights
+    - ad_set_insights
+    - ad_insights

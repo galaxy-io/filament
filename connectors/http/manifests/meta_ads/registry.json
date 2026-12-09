@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "meta_ads",
+  "default_version": "v27.0",
+  "versions": {
+    "v27.0": {
+      "is_preview": true
+    }
+  }
+}

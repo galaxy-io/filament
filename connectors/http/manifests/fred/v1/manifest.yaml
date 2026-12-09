@@ -1,0 +1,131 @@
+version: 1
+name: fred
+display_name: FRED
+description: Economic database from the Federal Reserve Bank of St. Louis that publishes hundreds of thousands of time series from national, international, public, and private sources.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-fred-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-fred-light.svg
+api_version: "v1"
+config:
+  api_key:
+    type: secret
+    required: true
+    help: FRED API key, a 32-character string from fredaccount.stlouisfed.org under API Keys.
+  series_ids:
+    type: string
+    required: true
+    help: Comma-separated FRED series IDs to read, such as GDP,UNRATE,CPIAUCSL.
+defaults:
+  method: GET
+  # FRED answers XML unless file_type is set. FRED API v1 accepts the key only
+  # as the api_key query parameter, and the grammar has no query auth.
+  query:
+    api_key: "{{ config.api_key }}"
+    file_type: json
+connection:
+  base_url: https://api.stlouisfed.org/fred
+  auth: {none: {}}
+  headers: {Accept: application/json}
+  timeout_seconds: 60
+  rate_limit:
+    # FRED allows 120 requests per minute per API key before answering 429.
+    requests_per_second: 1.5
+    burst: 1
+resources:
+  # The connection probe uses the first resource, which must not need a series ID.
+  - name: releases
+    path: /releases
+    query:
+      order_by: release_id
+      sort_order: asc
+    response:
+      records: $.releases
+      pagination:
+        offset:
+          offset: query.offset
+          limit: query.limit
+          page_size: 1000
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      press_release: bool?
+      link: string?
+      notes: string?
+      realtime_start: date?
+      realtime_end: date?
+      raw: {path: $, type: json, mode: remainder}
+  - name: sources
+    path: /sources
+    query:
+      order_by: source_id
+      sort_order: asc
+    response:
+      records: $.sources
+      pagination:
+        offset:
+          offset: query.offset
+          limit: query.limit
+          page_size: 1000
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      link: string?
+      notes: string?
+      realtime_start: date?
+      realtime_end: date?
+      raw: {path: $, type: json, mode: remainder}
+  - name: series
+    path: /series
+    query:
+      series_id: "{{ parent.series_ids }}"
+    for_each_config: series_ids
+    response:
+      records: $.seriess
+      pagination: none
+    primary_key: [id]
+    fields:
+      id: string
+      title: string?
+      frequency: string?
+      frequency_short: string?
+      units: string?
+      units_short: string?
+      seasonal_adjustment: string?
+      seasonal_adjustment_short: string?
+      observation_start: date?
+      observation_end: date?
+      # FRED renders this as "2013-08-14 08:36:05-05", which is not RFC 3339.
+      last_updated: string?
+      popularity: int64?
+      notes: string?
+      realtime_start: date?
+      realtime_end: date?
+      raw: {path: $, type: json, mode: remainder}
+  - name: series_observations
+    path: /series/observations
+    query:
+      series_id: "{{ parent.series_ids }}"
+      sort_order: asc
+    for_each_config: series_ids
+    response:
+      records: $.observations
+      pagination:
+        offset:
+          offset: query.offset
+          limit: query.limit
+          page_size: 100000
+    # FRED revises past observations, so every read is a full read of the
+    # current values rather than an incremental read on date.
+    primary_key: [series_id, date]
+    fields:
+      series_id: {path: parent.series_ids, type: string}
+      date: date
+      # Missing observations are returned as ".", so the value stays a string.
+      value: string?
+      realtime_start: date?
+      realtime_end: date?
+      raw: {path: $, type: json, mode: remainder}
+discovery:
+  mode: static
+  default_resources: [releases, sources, series, series_observations]
