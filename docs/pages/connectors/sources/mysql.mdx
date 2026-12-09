@@ -210,6 +210,15 @@ replication delays the window until the commit completes. A row changed during
 its table's copy arrives only as that change, without the version the copy
 began with.
 
+A window lands only once the stream has read past every transaction its read
+could see. MySQL cannot say which transactions a read saw, so the stream reads
+to the server's position after the read, and then to the position after that,
+to catch commits the server had not yet counted. A window usually lands a few
+boundaries after it is read. A stream that falls behind a busy server slows
+the copy until it catches up. A restart reads the pending window again, so the
+copy keeps going when a worker restarts once per window, but a worker that
+fails at every boundary makes no progress on the copy.
+
 That holds for keys whose order Filament can compare itself. Those are keys
 whose columns are integers, `varbinary`, or `varchar` with the
 `utf8mb4_0900_bin` collation. Any other key, such as a `varchar` with a
