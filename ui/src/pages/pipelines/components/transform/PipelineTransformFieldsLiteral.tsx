@@ -36,6 +36,7 @@ interface PipelineTransformFieldsLiteralProps {
   isError: boolean;
   onChange: (expr: TransformLiteralExpr) => void;
   onClear?: () => void;
+  ariaLabel?: string;
 }
 
 const PipelineTransformFieldsLiteral: FC<PipelineTransformFieldsLiteralProps> = ({
@@ -45,6 +46,7 @@ const PipelineTransformFieldsLiteral: FC<PipelineTransformFieldsLiteralProps> = 
   isError,
   onChange,
   onClear,
+  ariaLabel = "Value",
 }) => {
   const { isDisabled } = usePipelineTransformFieldsEditor();
   const trailing = onClear ? (
@@ -68,13 +70,13 @@ const PipelineTransformFieldsLiteral: FC<PipelineTransformFieldsLiteralProps> = 
   if (expr.literalKind === TransformLiteralKind.BOOLEAN) {
     return (
       <SelectInput
-        ariaLabel="Value"
+        ariaLabel={ariaLabel}
         options={BOOLEAN_OPTIONS}
         value={expr.value}
         onChange={handleBooleanChange}
         isClearable
         placeholder={placeholder}
-        variant={SelectInputVariant.TERTIARY}
+        variant={SelectInputVariant.SECONDARY}
         size={SelectInputSize.MEDIUM}
         isError={isError}
         isDisabled={isDisabled}
@@ -90,7 +92,7 @@ const PipelineTransformFieldsLiteral: FC<PipelineTransformFieldsLiteralProps> = 
         : getTransformNumberError(expr.value, isTransformIntegerOnly(logicalTypes));
     return (
       <TextInput
-        ariaLabel="Value"
+        ariaLabel={ariaLabel}
         inputMode="decimal"
         value={expr.value ?? ""}
         onChange={(value) => onChange({ ...expr, value: value === "" ? null : value })}
@@ -98,7 +100,7 @@ const PipelineTransformFieldsLiteral: FC<PipelineTransformFieldsLiteralProps> = 
         icon={TRANSFORM_LITERAL_KIND_TO_ICON_MAP[TransformLiteralKind.NUMBER]}
         trailing={trailing}
         isError={isError || numberError !== null}
-        variant={InputVariant.TERTIARY}
+        variant={InputVariant.SECONDARY}
         size={InputSize.MEDIUM}
         isDisabled={isDisabled}
         family={FontFamily.MONO}
@@ -109,14 +111,14 @@ const PipelineTransformFieldsLiteral: FC<PipelineTransformFieldsLiteralProps> = 
 
   return (
     <TextInput
-      ariaLabel="Value"
+      ariaLabel={ariaLabel}
       value={expr.value ?? ""}
       onChange={(value) => onChange({ ...expr, value })}
       placeholder={placeholder}
       icon={TRANSFORM_LITERAL_KIND_TO_ICON_MAP[TransformLiteralKind.STRING]}
       trailing={trailing}
       isError={isError}
-      variant={InputVariant.TERTIARY}
+      variant={InputVariant.SECONDARY}
       size={InputSize.MEDIUM}
       isDisabled={isDisabled}
       fillWidth

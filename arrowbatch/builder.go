@@ -40,7 +40,7 @@ type Builder struct {
 
 	cols     []array.Builder
 	widths   []int64 // fixed-width bytes one value of each column takes
-	reserved int     // rows reserved ahead of each chunk
+	reserved int     // most rows reserved ahead of a chunk
 	cur      int     // columns appended to the open row
 	rows     int     // rows in the open chunk
 	bytes    int64   // value bytes in the open chunk
@@ -72,7 +72,7 @@ func NewBuilder(schema *arrow.Schema, alloc memory.Allocator, opts Options, recv
 	if row > 0 {
 		b.reserved = min(opts.MaxRows, max(1, int(reserveBytes/row)))
 	}
-	b.reserve()
+	b.reserve(b.reserved)
 	return b
 }
 
@@ -88,9 +88,9 @@ func valueWidth(typ arrow.DataType) int64 {
 // Schema returns the Arrow schema rows are built in.
 func (b *Builder) Schema() *arrow.Schema { return b.schema }
 
-func (b *Builder) reserve() {
+func (b *Builder) reserve(rows int) {
 	for _, c := range b.cols {
-		c.Reserve(b.reserved)
+		c.Reserve(rows)
 	}
 }
 
@@ -436,10 +436,13 @@ func (b *Builder) flush() error {
 	out := NewBatch(rec, takeOperations(b.ops))
 	out.Last = b.last
 	out.Last.Key = slices.Clone(b.last.Key)
+	// The next chunk is likely the size of this one. A stream flushes at every
+	// source transaction, and a sink may hold thousands of those few-row chunks
+	// until it commits.
+	b.reserve(min(b.rows, b.reserved))
 	b.ops = nil
 	b.rows = 0
 	b.bytes = 0
-	b.reserve()
 	if err := b.recv.Chunk(out); err != nil {
 		out.Release()
 		b.err = err

@@ -58,6 +58,8 @@ interface PipelineTransformFieldsLeafProps {
   isOptional?: boolean;
   onApplyFunction?: () => void;
   isError?: boolean;
+  isClearable?: boolean;
+  ariaLabel?: string;
 }
 
 const PipelineTransformFieldsLeaf: FC<PipelineTransformFieldsLeafProps> = ({
@@ -70,6 +72,8 @@ const PipelineTransformFieldsLeaf: FC<PipelineTransformFieldsLeafProps> = ({
   isOptional = false,
   onApplyFunction,
   isError = false,
+  isClearable = true,
+  ariaLabel = "Value",
 }) => {
   const { columns, isDisabled } = usePipelineTransformFieldsEditor();
   const literalKind = getTransformLiteralKind(logicalTypes);
@@ -97,6 +101,7 @@ const PipelineTransformFieldsLeaf: FC<PipelineTransformFieldsLeafProps> = ({
         isError={isError}
         onChange={onChange}
         onClear={canClear ? () => onChange(TRANSFORM_EMPTY_EXPR) : undefined}
+        ariaLabel={ariaLabel}
       />
     );
   }
@@ -174,7 +179,7 @@ const PipelineTransformFieldsLeaf: FC<PipelineTransformFieldsLeafProps> = ({
 
   return (
     <SelectInput
-      ariaLabel="Value"
+      ariaLabel={ariaLabel}
       options={options}
       value={selectedId || null}
       onChange={(id) => {
@@ -185,13 +190,13 @@ const PipelineTransformFieldsLeaf: FC<PipelineTransformFieldsLeafProps> = ({
           if (next) onChange(next);
         }
       }}
-      isClearable
+      isClearable={isClearable}
       isSearchable={
         !isDisabled &&
         literalEntries.length + columnEntries.length > TRANSFORM_SELECT_SEARCH_THRESHOLD
       }
       placeholder={placeholder ?? (isOptional ? "Optional..." : "Choose a column or value...")}
-      variant={SelectInputVariant.TERTIARY}
+      variant={SelectInputVariant.SECONDARY}
       size={SelectInputSize.MEDIUM}
       isError={isError}
       isDisabled={isDisabled}
