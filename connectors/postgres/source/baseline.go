@@ -511,7 +511,10 @@ func (s *walSession) openWindow(ctx context.Context, w *streamkit.BaselineWindow
 }
 
 // anchor starts or restarts t's baseline at a snapshot that sees every
-// transaction the stream has decoded, which its first window reads.
+// transaction the stream has decoded, which its first window reads. An append
+// destination keeps the rows a restarted baseline sends again. After a rewrite
+// block numbers name other rows, so those certified windows sent cannot be
+// told apart.
 func (s *walSession) anchor(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable) (*snapshot, *baselineCursor, error) {
 	s.decoder.unanchor(t.name)
 	s.baseline.owed, s.baseline.owing = nil, 0
