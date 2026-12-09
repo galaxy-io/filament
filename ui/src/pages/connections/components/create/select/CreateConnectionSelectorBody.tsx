@@ -31,7 +31,7 @@ interface CreateConnectionSelectorBodyProps {
   connectorKind: ConnectorKind;
   connectorSearch: string;
   familyCount: number;
-  shelfFamilies: ConnectorSpec[];
+  families: ConnectorSpec[];
   isLoading: boolean;
   error: ConnectError | null;
   onSearch: (search: string) => void;
@@ -42,7 +42,7 @@ const CreateConnectionSelectorBody: FC<CreateConnectionSelectorBodyProps> = ({
   connectorKind,
   connectorSearch,
   familyCount,
-  shelfFamilies,
+  families,
   isLoading,
   error,
   onSearch,
@@ -95,7 +95,7 @@ const CreateConnectionSelectorBody: FC<CreateConnectionSelectorBodyProps> = ({
                         </Flex>
                       </Widget>
                     ))
-                  : shelfFamilies.map((connector) => (
+                  : families.map((connector) => (
                       <CreateConnectionSelectorCard
                         key={`${connector.name}-${connector.kind}`}
                         connector={connector}

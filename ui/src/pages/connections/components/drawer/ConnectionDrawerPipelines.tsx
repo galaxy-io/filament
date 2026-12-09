@@ -37,6 +37,12 @@ const ConnectionDrawerPipelines: FC<ConnectionDrawerPipelinesProps> = ({ connect
     [pipelines, connectionIdsByPipelineId, connection.id],
   );
 
+  const handleCreatePipeline = () =>
+    openFlow(
+      Flow.CREATE_PIPELINE,
+      CONNECTOR_KIND_TO_PIPELINE_SEED_MAP[connection.kind](connection.id),
+    );
+
   const renderContent = () => {
     if (isLoading) {
       return (
@@ -83,12 +89,19 @@ const ConnectionDrawerPipelines: FC<ConnectionDrawerPipelinesProps> = ({ connect
             variant={ButtonVariant.TERTIARY}
             size={ButtonSize.SMALL}
             isDisabled={!!connection.deletedAt}
-            onClick={() =>
-              openFlow(
-                Flow.CREATE_PIPELINE,
-                CONNECTOR_KIND_TO_PIPELINE_SEED_MAP[connection.kind](connection.id),
-              )
-            }
+            onClick={handleCreatePipeline}
+          />
+        )
+      }
+      emptyActions={
+        canCreatePipeline && (
+          <Button
+            label="Create pipeline"
+            icon={PlusIcon}
+            variant={ButtonVariant.SECONDARY}
+            size={ButtonSize.SMALL}
+            isDisabled={!!connection.deletedAt}
+            onClick={handleCreatePipeline}
           />
         )
       }

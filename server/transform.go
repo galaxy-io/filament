@@ -103,7 +103,7 @@ func (a *Server) ValidateTransform(ctx context.Context, req *connect.Request[ing
 	cdc := filament.ReplicationFor(srcSpec, filament.NewConfig(config)) == filament.ReplicationCDC
 	schema := rowmodel.InputFor(*inspections[0].Schema, req.Msg.GetColumns(), cdc)
 	if req.Msg.GetTransform() == nil {
-		return transformResult(nil, nil, schema)
+		return transformResult(nil, nil, nil, schema)
 	}
 
 	// A Struct is JSON, and JSON is yaml, so the transform takes the same
@@ -115,11 +115,11 @@ func (a *Server) ValidateTransform(ctx context.Context, req *connect.Request[ing
 	def, err := transform.Parse(raw)
 	if err != nil {
 		// Nothing compiled, but the builder still needs the source columns.
-		return transformResult(err, nil, schema)
+		return transformResult(err, nil, nil, schema)
 	}
 	_, analysis, err := transform.Analyze(def, schema, transform.WithContracts(a.contracts(ctx, tenant, def)))
 	// The steps that did compile still leave a schema; a builder needs it for the steps after a broken one.
-	return transformResult(err, analysis.Types, analysis.Layout)
+	return transformResult(err, def, analysis.Types, analysis.Layout)
 }
 
 func outputColumns(out rowmodel.Schema) []*ingestionv1.ResourceColumn {
@@ -133,7 +133,8 @@ func outputColumns(out rowmodel.Schema) []*ingestionv1.ResourceColumn {
 }
 
 // transformResult renders a validation; anything but a path-addressed transform issue is an argument error.
-func transformResult(err error, types []transform.ExpressionType, layout rowmodel.Schema) (*connect.Response[ingestionv1.ValidateTransformResponse], error) {
+// def is nil when the transform did not parse, and then the response carries no yaml.
+func transformResult(err error, def *transform.Definition, types []transform.ExpressionType, layout rowmodel.Schema) (*connect.Response[ingestionv1.ValidateTransformResponse], error) {
 	var errs *transform.Errors
 	if err != nil && !errors.As(err, &errs) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -148,6 +149,13 @@ func transformResult(err error, types []transform.ExpressionType, layout rowmode
 		OutputColumns:     outputColumns(layout),
 		ExpressionTypes:   expressionTypes(types),
 		OutputArrowSchema: arrowSchema,
+	}
+	if def != nil {
+		formatted, ferr := transform.Format(def)
+		if ferr != nil {
+			return nil, connect.NewError(connect.CodeInternal, ferr)
+		}
+		resp.Yaml = string(formatted)
 	}
 	if errs == nil {
 		return connect.NewResponse(resp), nil

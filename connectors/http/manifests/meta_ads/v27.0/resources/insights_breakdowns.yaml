@@ -1,0 +1,934 @@
+resources:
+  - name: ad_insights_age
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "age"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, age]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      age: string
+  - name: ad_insights_gender
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "gender"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, gender]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      gender: string
+  - name: ad_insights_age_gender
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "age,gender"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, age, gender]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      age: string
+      gender: string
+  - name: ad_insights_country
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "country"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, country]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      country: string
+  - name: ad_insights_region
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "region"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, region]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      region: string
+  - name: ad_insights_comscore_market
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "comscore_market"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, comscore_market]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      comscore_market: string
+  - name: ad_insights_publisher_platform
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "publisher_platform"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, publisher_platform]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      publisher_platform: string
+  - name: ad_insights_placement
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "publisher_platform,platform_position"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, publisher_platform, platform_position]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      publisher_platform: string
+      platform_position: string
+  - name: ad_insights_placement_device
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "publisher_platform,platform_position,impression_device"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, publisher_platform, platform_position, impression_device]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      publisher_platform: string
+      platform_position: string
+      impression_device: string
+  - name: ad_insights_device_platform
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "device_platform"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, device_platform]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      device_platform: string
+  - name: ad_insights_publisher_device_platform
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "publisher_platform,device_platform"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, publisher_platform, device_platform]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      publisher_platform: string
+      device_platform: string
+  - name: ad_insights_product
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      breakdowns: "product_id"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start, product_id]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      product_id: string
+  - name: ad_insights_action_carousel_card
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,objective,buying_type,optimization_goal,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      action_breakdowns: "action_carousel_card_id,action_carousel_card_name"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      objective: string?
+      buying_type: string?
+      optimization_goal: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      video_play_actions: json?
+      video_p25_watched_actions: json?
+      video_p50_watched_actions: json?
+      video_p75_watched_actions: json?
+      video_p95_watched_actions: json?
+      video_p100_watched_actions: json?
+      video_30_sec_watched_actions: json?
+      video_continuous_2_sec_watched_actions: json?
+      video_avg_time_watched_actions: json?
+      cost_per_thruplay: json?
+  - name: ad_insights_action_reaction
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,objective,buying_type,optimization_goal,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      action_breakdowns: "action_reaction"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      objective: string?
+      buying_type: string?
+      optimization_goal: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      video_play_actions: json?
+      video_p25_watched_actions: json?
+      video_p50_watched_actions: json?
+      video_p75_watched_actions: json?
+      video_p95_watched_actions: json?
+      video_p100_watched_actions: json?
+      video_30_sec_watched_actions: json?
+      video_continuous_2_sec_watched_actions: json?
+      video_avg_time_watched_actions: json?
+      cost_per_thruplay: json?
+  - name: ad_insights_action_video_sound
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,objective,buying_type,optimization_goal,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      action_breakdowns: "action_video_sound"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      objective: string?
+      buying_type: string?
+      optimization_goal: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      video_play_actions: json?
+      video_p25_watched_actions: json?
+      video_p50_watched_actions: json?
+      video_p75_watched_actions: json?
+      video_p95_watched_actions: json?
+      video_p100_watched_actions: json?
+      video_30_sec_watched_actions: json?
+      video_continuous_2_sec_watched_actions: json?
+      video_avg_time_watched_actions: json?
+      cost_per_thruplay: json?
+  - name: ad_insights_action_video_type
+    path: /{account}/insights
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,objective,buying_type,optimization_goal,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
+      level: "ad"
+      time_increment: "1"
+      date_preset: "{{ config.insights_date_preset }}"
+      action_breakdowns: "action_video_type"
+      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
+    primary_key: [ad_id, date_start]
+    fields:
+      account_id: string
+      account_name: string?
+      account_currency: string?
+      campaign_id: string?
+      campaign_name: string?
+      adset_id: string?
+      adset_name: string?
+      ad_id: string
+      ad_name: string?
+      objective: string?
+      buying_type: string?
+      optimization_goal: string?
+      date_start: date
+      date_stop: date?
+      impressions: int64?
+      clicks: int64?
+      spend: decimal?
+      cpc: decimal?
+      cpm: decimal?
+      ctr: decimal?
+      inline_link_clicks: int64?
+      inline_link_click_ctr: decimal?
+      inline_post_engagement: int64?
+      cost_per_inline_link_click: decimal?
+      cost_per_inline_post_engagement: decimal?
+      outbound_clicks: json?
+      outbound_clicks_ctr: json?
+      cost_per_outbound_click: json?
+      actions: json?
+      action_values: json?
+      cost_per_action_type: json?
+      reach: int64?
+      frequency: decimal?
+      cpp: decimal?
+      conversions: json?
+      conversion_values: json?
+      cost_per_conversion: json?
+      purchase_roas: json?
+      website_purchase_roas: json?
+      mobile_app_purchase_roas: json?
+      website_ctr: json?
+      social_spend: decimal?
+      attribution_setting: string?
+      video_play_actions: json?
+      video_p25_watched_actions: json?
+      video_p50_watched_actions: json?
+      video_p75_watched_actions: json?
+      video_p95_watched_actions: json?
+      video_p100_watched_actions: json?
+      video_30_sec_watched_actions: json?
+      video_continuous_2_sec_watched_actions: json?
+      video_avg_time_watched_actions: json?
+      cost_per_thruplay: json?
