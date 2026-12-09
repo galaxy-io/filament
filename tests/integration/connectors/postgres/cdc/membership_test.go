@@ -101,6 +101,20 @@ func TestPostgresContinuousMembership(t *testing.T) {
 		}
 		return got
 	}
+	// streams reads until a resource's rows are want, none of the reads
+	// activating a table. A read may find WAL idle.
+	streams := func(session filament.StreamSession, resource string, want []string) {
+		t.Helper()
+		for range 10 {
+			if c := read(session); len(c.Activated) != 0 {
+				t.Fatalf("%s activated %v while streaming", resource, c.Activated)
+			}
+			if slices.Equal(rows(resource), want) {
+				return
+			}
+		}
+		t.Fatalf("%s rows = %v, want %v", resource, rows(resource), want)
+	}
 	published := func() []string {
 		rows, err := pg.Pool().Query(ctx, `SELECT tablename FROM pg_publication_tables WHERE pubname = $1 ORDER BY tablename`, plan.ConsumerName)
 		if err != nil {
@@ -138,10 +152,7 @@ func TestPostgresContinuousMembership(t *testing.T) {
 	session = open()
 	// The stream's own changes are read first, up to where WAL stood at open,
 	// and then the joining table's baseline, which is one window.
-	streamed := read(session)
-	if got := rows("member_a"); !slices.Equal(got, []string{"insert:2:true"}) || len(streamed.Activated) != 0 {
-		t.Fatalf("streaming member kept its bookmark: %v activated=%v", got, streamed.Activated)
-	}
+	streams(session, "member_a", []string{"insert:2:true"})
 	joined := join(session)
 	if !slices.Equal(joined.Activated, []string{"member_b"}) {
 		t.Fatalf("activated = %v, want member_b", joined.Activated)
@@ -157,10 +168,7 @@ func TestPostgresContinuousMembership(t *testing.T) {
 		t.Fatalf("publication = %v", got)
 	}
 	exec(`INSERT INTO member_b VALUES (3, 'b');`)
-	streamed = read(session)
-	if got := rows("member_b"); !slices.Equal(got, []string{"insert:1:false", "insert:2:false", "insert:3:true"}) || len(streamed.Activated) != 0 {
-		t.Fatalf("joined member must stream past its baseline: %v activated=%v", got, streamed.Activated)
-	}
+	streams(session, "member_b", []string{"insert:1:false", "insert:2:false", "insert:3:true"})
 	if err := session.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
