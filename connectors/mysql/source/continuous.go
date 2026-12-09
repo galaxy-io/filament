@@ -114,6 +114,9 @@ func (s *Source) checkContinuousServer(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "SELECT @@gtid_mode, @@binlog_format, @@binlog_row_image").Scan(&gtid, &format, &image); err != nil {
 		return fmt.Errorf("mysql continuous: read binlog settings: %w", err)
 	}
+	if err := s.checkRowValueOptions(ctx); err != nil {
+		return err
+	}
 	switch {
 	case !strings.EqualFold(gtid, "ON"):
 		return fmt.Errorf("mysql continuous: gtid_mode is %s, want ON", gtid)
@@ -231,6 +234,20 @@ func (s *binlogSession) InTransaction() bool { return s.inflight != "" }
 func (s *binlogSession) Decode(ctx context.Context, out filament.StreamRecordSink, ev *replication.BinlogEvent) (streamkit.LogStep, error) {
 	s.out = out
 	step := streamkit.LogStep{Bytes: int64(ev.Header.EventSize)}
+	if payload, ok := ev.Event.(*replication.TransactionPayloadEvent); ok {
+		// A compressed transaction: its events, read in order.
+		for _, inner := range payload.Events {
+			got, err := s.Decode(ctx, out, inner)
+			if err != nil {
+				return step, err
+			}
+			step.Rows += got.Rows
+			if len(got.Completed.Value) > 0 {
+				step.Completed = got.Completed
+			}
+		}
+		return step, nil
+	}
 	switch e := ev.Event.(type) {
 	case *replication.GTIDEvent:
 		return step, s.begin(ctx, e)
@@ -373,6 +390,9 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if got := len(e.Table.ColumnType); got != len(t.dec.types) {
 		return 0, fmt.Errorf("mysql continuous: a change to %s has %d columns, want %d; resync the table", name, got, len(t.dec.types))
 	}
+	if isPartialUpdate(typ) {
+		return 0, s.refusePartial(owner, name, e)
+	}
 	w, err := s.writer(name, t)
 	if err != nil {
 		return 0, err
@@ -424,7 +444,8 @@ func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, pus
 			}
 			n++
 		}
-	case isUpdateRows(typ):
+	case isUpdateRows(typ), isPartialUpdate(typ):
+		// A partial update's key columns are whole: only JSON is a diff.
 		for i := 0; i+1 < len(rows); i += 2 {
 			before, after := rows[i], rows[i+1]
 			if dec.keyOf(before) != dec.keyOf(after) {
@@ -493,4 +514,21 @@ func (s *binlogSession) namedDeletes(t *streamTable, e *replication.RowsEvent) (
 		n++
 	}
 	return n, nil
+}
+
+// refusePartial fails on a partial JSON update the stream would send. One a
+// window will read instead, or one to a table read again from its anchor, is
+// dropped like any other change it does not own.
+func (s *binlogSession) refusePartial(owner *baselineTable, name string, e *replication.RowsEvent) error {
+	if owner == nil {
+		return errPartialJSON(name)
+	}
+	_, err := appendChanges(owner.dec, replication.PARTIAL_UPDATE_ROWS_EVENT, e.Rows, func(op rowmodel.Operation, row []any) error {
+		owns, err := owner.owns(op, row, s.txn)
+		if err != nil || !owns {
+			return err
+		}
+		return errPartialJSON(name)
+	})
+	return err
 }

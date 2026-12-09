@@ -93,83 +93,91 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 		return fmt.Errorf("mysql cdc: start gtid sync at %q: %w", start.String(), err)
 	}
 
-	committed := start.Clone()      // transactions fully delivered — the record cursor
-	var inflight string             // GTID of the transaction whose rows are streaming
-	var inflightSet gomysql.GTIDSet // the same GTID as a set, for floor checks
-
+	g := &gtidStream{committed: start.Clone()}
 	// A row event belongs to the in-flight transaction; it was delivered already
 	// when the resource's floor contains that transaction.
 	run.skip = func(resource string) bool {
 		floor := floors[resource]
-		return inflightSet != nil && floor != nil && floor.Contain(inflightSet)
-	}
-
-	fold := func() error {
-		if inflight == "" {
-			return nil
-		}
-		if err := committed.Update(inflight); err != nil {
-			return fmt.Errorf("mysql cdc: fold gtid %q: %w", inflight, err)
-		}
-		inflight, inflightSet = "", nil
-		return nil
+		return g.inflightSet != nil && floor != nil && floor.Contain(g.inflightSet)
 	}
 
 	for {
 		ev, err := streamer.GetEvent(ctx)
 		if err != nil {
-			return fmt.Errorf("mysql cdc: read event at %q: %w", committed.String(), err)
+			return fmt.Errorf("mysql cdc: read event at %q: %w", g.committed.String(), err)
 		}
-
-		switch e := ev.Event.(type) {
-		case *replication.GTIDEvent:
-			// Header of the next transaction: the previous one (if any) is fully
-			// delivered — fold it before tracking the new in-flight GTID.
-			if err := fold(); err != nil {
-				return err
-			}
-			sid, err := uuid.FromBytes(e.SID)
-			if err != nil {
-				return fmt.Errorf("mysql cdc: gtid sid: %w", err)
-			}
-			inflight = fmt.Sprintf("%s:%d", sid, e.GNO)
-			if inflightSet, err = gomysql.ParseMysqlGTIDSet(inflight); err != nil {
-				return fmt.Errorf("mysql cdc: parse gtid %q: %w", inflight, err)
-			}
-		case *replication.XIDEvent:
-			if err := fold(); err != nil { // transaction commit
-				return err
-			}
-		case *replication.QueryEvent:
-			// reject events for transactions
-			switch q := strings.ToUpper(strings.TrimSpace(string(e.Query))); {
-			case q == "BEGIN", q == "COMMIT", q == "ROLLBACK", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "):
-				// not a commit boundary
-			default:
-				if err := fold(); err != nil {
-					return err
-				}
-				run.clearSchema()
-			}
-		case *replication.RowsEvent:
-			// Records carry the committed-set cursor: resuming from it replays the
-			// current (uncommitted-at-cursor-time) transaction in full.
-			limited, err := run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(committed))
+		// A compressed transaction is read whole.
+		limited := false
+		for _, ev := range binlogEvents(ev) {
+			full, err := g.apply(ctx, s, run, ev)
 			if err != nil {
 				return err
 			}
-			if limited {
-				// Truncated: mark every resource at the committed cursor so a
-				// resource that saw no rows this cycle (a just-bootstrapped one in
-				// particular) resumes from here rather than bootstrapping again.
-				return run.pushStreamMarks(ctx, s, mark(committed))
-			}
+			limited = limited || full
 		}
-
-		if committed.Contain(watermark) {
-			return run.pushStreamMarks(ctx, s, mark(committed))
+		// Truncated: mark every resource at the committed cursor so a resource
+		// that saw no rows this cycle (a just-bootstrapped one in particular)
+		// resumes from here rather than bootstrapping again.
+		if limited || g.committed.Contain(watermark) {
+			return run.pushStreamMarks(ctx, s, mark(g.committed))
 		}
 	}
+}
+
+// gtidStream tracks the transactions a bounded GTID cycle has delivered.
+type gtidStream struct {
+	committed   gomysql.GTIDSet // transactions fully delivered — the record cursor
+	inflight    string          // GTID of the transaction whose rows are streaming
+	inflightSet gomysql.GTIDSet // the same GTID as a set, for floor checks
+}
+
+// fold adds the in-flight transaction to the delivered set.
+func (g *gtidStream) fold() error {
+	if g.inflight == "" {
+		return nil
+	}
+	if err := g.committed.Update(g.inflight); err != nil {
+		return fmt.Errorf("mysql cdc: fold gtid %q: %w", g.inflight, err)
+	}
+	g.inflight, g.inflightSet = "", nil
+	return nil
+}
+
+// apply reads one event, and reports a run that reached its row limit.
+func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *replication.BinlogEvent) (bool, error) {
+	switch e := ev.Event.(type) {
+	case *replication.GTIDEvent:
+		// Header of the next transaction: the previous one (if any) is fully
+		// delivered — fold it before tracking the new in-flight GTID.
+		if err := g.fold(); err != nil {
+			return false, err
+		}
+		sid, err := uuid.FromBytes(e.SID)
+		if err != nil {
+			return false, fmt.Errorf("mysql cdc: gtid sid: %w", err)
+		}
+		g.inflight = fmt.Sprintf("%s:%d", sid, e.GNO)
+		if g.inflightSet, err = gomysql.ParseMysqlGTIDSet(g.inflight); err != nil {
+			return false, fmt.Errorf("mysql cdc: parse gtid %q: %w", g.inflight, err)
+		}
+	case *replication.XIDEvent:
+		return false, g.fold() // transaction commit
+	case *replication.QueryEvent:
+		switch q := strings.ToUpper(strings.TrimSpace(string(e.Query))); {
+		case q == "BEGIN", q == "COMMIT", q == "ROLLBACK", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "):
+			// not a commit boundary
+		default:
+			if err := g.fold(); err != nil {
+				return false, err
+			}
+			run.clearSchema()
+		}
+	case *replication.RowsEvent:
+		// Records carry the committed-set cursor: resuming from it replays the
+		// current (uncommitted-at-cursor-time) transaction in full.
+		return run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(g.committed))
+	}
+	return false, nil
 }
 
 // gtidBootstrap decodes the checkpointed floors, snapshots the resources without

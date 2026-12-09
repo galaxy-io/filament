@@ -29,6 +29,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	}
 	if len(opts.Resources) == 0 {
 		return nil
+	}
+	if err := s.checkRowValueOptions(ctx); err != nil {
+		return err
 	}
 	run := newCDCRun(sink, opts.Resources, opts.Limit)
 	bootstrap := resourcesWithoutCheckpoints(opts.Resources, opts.Checkpoints)
@@ -140,22 +144,15 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			pos.Pos = ev.Header.LogPos
 		}
 
-		switch e := ev.Event.(type) {
-		case *replication.QueryEvent:
-			// DDL (or any statement event): drop the schema cache so the next row
-			// event re-reads column lists that may have changed.
-			run.clearSchema()
-		case *replication.RowsEvent:
-			limited, err := run.pushRowsEvent(ctx, s, ev.Header.EventType, e, posString(pos))
-			if err != nil {
-				return err
-			}
-			if limited {
-				// Truncated: mark every resource at the current position so a
-				// resource that saw no rows this cycle (a just-bootstrapped one in
-				// particular) still resumes from here rather than starting over.
-				return run.pushStreamMarks(ctx, s, mark(pos))
-			}
+		limited, err := run.pushEvents(ctx, s, ev, posString(pos))
+		if err != nil {
+			return err
+		}
+		if limited {
+			// Truncated: mark every resource at the current position so a
+			// resource that saw no rows this cycle (a just-bootstrapped one in
+			// particular) still resumes from here rather than starting over.
+			return run.pushStreamMarks(ctx, s, mark(pos))
 		}
 
 		if posCmp(pos, watermark) >= 0 {
@@ -226,6 +223,9 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 	if db != s.database || !r.tracked[table] || r.skip(table) {
 		return false, nil
 	}
+	if isPartialUpdate(typ) {
+		return false, errPartialJSON(table)
+	}
 	t, err := r.table(ctx, s, table, len(e.Table.ColumnType))
 	if err != nil {
 		return false, err
@@ -236,6 +236,28 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 	}
 	r.emitted += n
 	return r.limit > 0 && r.emitted >= r.limit, nil
+}
+
+// pushEvents reads one binlog event at a file position, and reports a run that
+// reached its row limit. A compressed transaction is read whole: the position
+// is after it.
+func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.BinlogEvent, cursor string) (bool, error) {
+	limited := false
+	for _, ev := range binlogEvents(ev) {
+		switch e := ev.Event.(type) {
+		case *replication.QueryEvent:
+			// DDL (or any statement event): drop the schema cache so the next
+			// row event re-reads column lists that may have changed.
+			r.clearSchema()
+		case *replication.RowsEvent:
+			full, err := r.pushRowsEvent(ctx, s, ev.Header.EventType, e, cursor)
+			if err != nil {
+				return false, err
+			}
+			limited = limited || full
+		}
+	}
+	return limited, nil
 }
 
 // pushStreamMarks drains every resource's writer at the cursor the callback
@@ -322,6 +344,48 @@ func isDeleteRows(t replication.EventType) bool {
 
 func isUpdateRows(t replication.EventType) bool {
 	return t == replication.UPDATE_ROWS_EVENTv0 || t == replication.UPDATE_ROWS_EVENTv1 || t == replication.UPDATE_ROWS_EVENTv2
+}
+
+// isPartialUpdate reports an update logged with binlog_row_value_options set to
+// PARTIAL_JSON. Its after image holds a JSON column as a diff from the before
+// image, which the binlog library decodes only in part.
+func isPartialUpdate(t replication.EventType) bool {
+	return t == replication.PARTIAL_UPDATE_ROWS_EVENT
+}
+
+func errPartialJSON(table string) error {
+	return fmt.Errorf("mysql: %s has a partial JSON update in the binlog, which cannot be read whole; set binlog_row_value_options to '' on the server and in every session that writes the table, then resync it", table)
+}
+
+// binlogEvents returns the events a compressed transaction carries, or ev.
+func binlogEvents(ev *replication.BinlogEvent) []*replication.BinlogEvent {
+	if payload, ok := ev.Event.(*replication.TransactionPayloadEvent); ok {
+		return payload.Events
+	}
+	return []*replication.BinlogEvent{ev}
+}
+
+// checkRowValueOptions refuses a server that logs JSON updates as diffs.
+// Servers before MySQL 8.0.3 have no such option.
+func (s *Source) checkRowValueOptions(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, "SHOW GLOBAL VARIABLES LIKE 'binlog_row_value_options'")
+	if err != nil {
+		return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var name, value string
+	for rows.Next() {
+		if err := rows.Scan(&name, &value); err != nil {
+			return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+	}
+	if strings.Contains(strings.ToUpper(value), "PARTIAL_JSON") {
+		return errors.New("mysql: binlog_row_value_options is PARTIAL_JSON, which logs JSON updates as diffs the binlog library cannot read whole; set it to ''")
+	}
+	return nil
 }
 
 // table returns the tracked table's decoder and writer, reading the decoder

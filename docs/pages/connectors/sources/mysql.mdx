@@ -155,6 +155,8 @@ needs neither `LOCK TABLES` nor InnoDB.
 Requirements:
 
 - `ROW` binlog format (the 8.0+ default)
+- `binlog_row_value_options` left empty, on the server and in every session
+  that writes a CDC table
 - Binlog retention covering the resume window
 - `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges
 - `LOCK TABLES` and `SELECT` on the CDC tables, held for a moment when a table is first bootstrapped
@@ -170,6 +172,13 @@ Behavior worth knowing:
 - A column-count mismatch between a binlog event and the cached schema fails
   the run rather than mis-mapping values. Re-snapshot the table after
   incompatible DDL.
+- Compressed transactions, from `binlog_transaction_compression=ON`, are read
+  like any other.
+- `binlog_row_value_options=PARTIAL_JSON` logs a JSON update as a list of
+  changes to the old document. The binlog reader decodes only the first of
+  them, so a run refuses a server with that setting and fails at the first
+  such update to a CDC table, rather than write a wrong document. Clear the
+  setting wherever it is set, then re-snapshot the table.
 
 ### Continuous execution
 
