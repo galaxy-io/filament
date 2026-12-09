@@ -259,8 +259,8 @@ type baselineWork struct {
 	// owed are the current table's rows left to merge, and owing how many.
 	owed  []owedRows
 	owing int
-	// writers are the transactions that had written to a table when the stream
-	// opened, for each table that rejoins it.
+	// writers are the transactions that had written to a table when a running
+	// stream opened again.
 	writers map[string][]string
 	// recent are the transactions decoded since the last window snapshot that
 	// a new one might not see.
@@ -340,7 +340,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		}
 		work.tables[p.Name] = &baselineTable{name: p.Name, dec: dec}
 		decoder.unanchor(p.Name)
-		if p.Rejoins {
+		if !fresh {
 			if work.writers[p.Name], err = s.tableWriters(ctx, p.Name); err != nil {
 				return nil, nil, err
 			}
@@ -415,9 +415,11 @@ func (s *walSession) Holding() bool { return s.baseline.owing > 0 }
 // Close has nothing to release: no snapshot outlives its epoch.
 func (s *walSession) Close(context.Context) {}
 
-// Ready reports whether a table that rejoins the stream may be anchored. A
-// change made before the table joined the publication is never sent, so the
-// anchor must see every transaction that had made one.
+// Ready reports whether a table's windows see every change this session is
+// never sent: one made before the table joined the publication, or one an
+// earlier session read. The latter's commit can still be hidden, behind a
+// synchronous standby, and nothing records which those are. So the table waits
+// for every transaction that had written to it when the session opened.
 func (s *walSession) Ready(ctx context.Context, table string) (bool, error) {
 	if len(s.baseline.writers[table]) == 0 {
 		return true, nil

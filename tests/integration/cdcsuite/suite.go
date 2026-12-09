@@ -126,7 +126,8 @@ func Run(t *testing.T, a Adapter, opts Options) {
 				t.Run("reanchor", func(t *testing.T) { testReanchor(t, a, r, opts, d.open) })
 			}
 			if s, ok := a.(Staller); ok {
-				t.Run("stalled", func(t *testing.T) { testStalled(t, a, s, opts, d.open(t), name("stalled")) })
+				t.Run("stalled", func(t *testing.T) { testStalled(t, a, s, opts, d.open(t), name("stalled"), false) })
+				t.Run("stalled-restart", func(t *testing.T) { testStalled(t, a, s, opts, d.open(t), name("stalled_restart"), true) })
 			}
 			t.Run("resync", func(t *testing.T) { testResync(t, a, opts, d.open(t), name("resync")) })
 			t.Run("quiet", func(t *testing.T) { testQuiet(t, a, opts, d.open(t), name("quiet")) })
@@ -368,7 +369,7 @@ func testReanchor(t *testing.T, a Adapter, r Rewriter, opts Options, open func(*
 
 // A change the stream delivered but readers do not see yet holds back the
 // window that would land its row as it was.
-func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, table string) {
+func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, table string, restart bool) {
 	h := scenario(t, a, opts, dst, table)
 	h.open()
 	h.step()
@@ -380,7 +381,7 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 	defer func() { _ = release() }()
 	committed := make(chan error, 1)
 	go func() {
-		committed <- transact(h.ctx, a, table, Txn{Ops: []Op{{Kind: Update, ID: row, Value: "stalled"}}})
+		committed <- transact(h.ctx, a, table, Txn{Ops: []Op{{Kind: Delete, ID: row - 1}, {Kind: Update, ID: row, Value: "stalled"}}})
 	}()
 	time.Sleep(500 * time.Millisecond)
 	for !h.seen[row] {
@@ -393,6 +394,11 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 	}
 	if h.last != afterLog {
 		t.Fatal("a window read the row before the log delivered its change")
+	}
+	// A new session resumes past the change, so the log does not tell it what
+	// its windows must see.
+	if restart {
+		h.restart()
 	}
 	released := make(chan error, 1)
 	go func() {

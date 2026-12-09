@@ -274,16 +274,17 @@ type gatedReader struct {
 
 func (r *gatedReader) Ready(context.Context, string) (bool, error) { return r.ready, nil }
 
-func TestBaselinesRejoinWaitsForItsReader(t *testing.T) {
-	for _, rejoins := range []bool{true, false} {
+func TestBaselinesWaitForTheirReader(t *testing.T) {
+	resumed := BaselineCursor{Generation: 1, Seq: 1, Anchor: []byte(`{}`)}
+	for name, table := range map[string]BaselineTable{"first read": {Name: "t"}, "rejoins": {Name: "t", Rejoins: true}, "resumed": {Name: "t", Cursor: &resumed, Generation: 1}} {
 		r := &gatedReader{fakeReader: fakeReader{windows: 1}}
-		b := NewBaselines(BaselinesOptions{Domain: logDomain, Codec: testBaselineCodec, Tables: []BaselineTable{{Name: "t", Rejoins: rejoins}}, Reader: r})
-		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); handled == rejoins || err != nil {
-			t.Fatalf("rejoins=%v: turn at a closed gate = %v %v", rejoins, handled, err)
+		b := NewBaselines(BaselinesOptions{Domain: logDomain, Codec: testBaselineCodec, Tables: []BaselineTable{table}, Reader: r})
+		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); handled || err != nil {
+			t.Fatalf("%s: turn at a closed gate = %v %v", name, handled, err)
 		}
 		r.ready = true
-		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); handled != rejoins || err != nil {
-			t.Fatalf("rejoins=%v: turn at an open gate = %v %v", rejoins, handled, err)
+		if _, handled, err := b.Turn(t.Context(), &controlLog{}, logPos(5)); !handled || err != nil {
+			t.Fatalf("%s: turn at an open gate = %v %v", name, handled, err)
 		}
 	}
 }

@@ -199,7 +199,9 @@ windows, about once per commit interval of the sink. The slot is acknowledged as
 those changes land, without waiting for the whole copy. A transaction left open
 on the source can still hold back WAL removal and vacuum.
 
-A restart resumes the copy at its last certified window. A table starts its
+A restart resumes the copy at its last certified window, once transactions that
+were writing to the table at the restart have finished. Streamed changes continue
+meanwhile. A table starts its
 copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
 example, when a partition it copies is dropped, or when the copy runs past about
 a billion transactions. A partition added meanwhile does not restart it. The
