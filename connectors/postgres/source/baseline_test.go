@@ -104,7 +104,7 @@ func TestSnapshotSeesDecodedTransactions(t *testing.T) {
 // does not see it. Above, the snapshot is never asked, however far ids have
 // moved on since.
 func TestAnchorAppliesWhatItsSnapshotMisses(t *testing.T) {
-	run := pgCDCRun{inTxn: true, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{}}
+	run := pgCDCRun{inTxn: true, floors: map[string]cdcPosition{}, anchors: map[string]pgSnapshot{}}
 	run.unanchor("t")
 	run.xid, run.commitLSN = 102, 0x20
 	if run.pastFloor("t", run.floorPosition(0)) {

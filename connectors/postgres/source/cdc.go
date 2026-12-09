@@ -113,7 +113,7 @@ type pgCDCRun struct {
 	limited   bool
 	inTxn     bool
 	lastLSN   pglogrepl.LSN
-	floors    map[string]pglogrepl.LSN
+	floors    map[string]cdcPosition
 	// retains names the tables whose destination keeps its rows when a
 	// baseline starts over. Before such a table's anchor its deletes still
 	// apply, and nothing else does.
@@ -126,7 +126,7 @@ type pgCDCRun struct {
 	// xid is the open transaction's id.
 	xid uint32
 	// commitLSN is the open transaction's commit record position, from its
-	// BEGIN. Floors compare it, not a row's own position.
+	// BEGIN. Floors compare it before a row's own position.
 	commitLSN pglogrepl.LSN
 }
 
@@ -228,7 +228,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			}
 		}
 		for _, resource := range bootstrapResources {
-			run.floors[resource] = bootstrapFloor
+			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
 		}
 	default:
 		bootstrapShards, err = s.planShards(ctx, bootstrapResources, 1)
@@ -256,7 +256,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			}
 		}()
 		for _, resource := range bootstrapResources {
-			run.floors[resource] = bootstrapFloor
+			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
 		}
 	}
 
@@ -907,12 +907,12 @@ func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64
 		if !ok {
 			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
 		}
-		lsn, err := pglogrepl.ParseLSN(raw)
+		pos, err := parseCDCPosition(raw)
 		if err != nil {
 			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
 		}
-		if !found || lsn < start {
-			start = lsn
+		if !found || pos.commit < start {
+			start = pos.commit
 			found = true
 		}
 		if seq > maxSeq {
@@ -922,8 +922,8 @@ func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64
 	return start, maxSeq, found, nil
 }
 
-func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]pglogrepl.LSN, error) {
-	floors := make(map[string]pglogrepl.LSN, len(cps))
+func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]cdcPosition, error) {
+	floors := make(map[string]cdcPosition, len(cps))
 	for resource, cp := range cps {
 		if cp == nil {
 			continue
@@ -932,13 +932,47 @@ func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]pglo
 		if !ok {
 			return nil, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
 		}
-		lsn, err := pglogrepl.ParseLSN(raw)
+		pos, err := parseCDCPosition(raw)
 		if err != nil {
 			return nil, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
 		}
-		floors[resource] = lsn
+		floors[resource] = pos
 	}
 	return floors, nil
+}
+
+// cdcPosition places a change in the order pgoutput sends it: by the commit
+// LSN of its transaction, then by its own LSN. A transaction arrives whole
+// once it commits, so a change's own LSN can sit below a position an earlier
+// cycle already passed, while its commit LSN cannot. A plain LSN (a stream
+// mark, a bootstrap floor, or a row cursor from before this format) has no
+// change part, so it comes before every change of a transaction that commits
+// at or after it.
+type cdcPosition struct {
+	commit, change pglogrepl.LSN
+}
+
+func (p cdcPosition) String() string { return p.change.String() + "@" + p.commit.String() }
+
+func (p cdcPosition) before(q cdcPosition) bool {
+	return p.commit < q.commit || p.commit == q.commit && p.change < q.change
+}
+
+func parseCDCPosition(raw string) (cdcPosition, error) {
+	change, commit, ok := strings.Cut(raw, "@")
+	if !ok {
+		lsn, err := pglogrepl.ParseLSN(raw)
+		return cdcPosition{commit: lsn}, err
+	}
+	var p cdcPosition
+	var err error
+	if p.commit, err = pglogrepl.ParseLSN(commit); err != nil {
+		return cdcPosition{}, err
+	}
+	if p.change, err = pglogrepl.ParseLSN(change); err != nil {
+		return cdcPosition{}, err
+	}
+	return p, nil
 }
 
 func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
@@ -1004,7 +1038,7 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 		// keeps its rows. The resync that recovers from a truncate has to read
 		// past it, after the operator emptied the destination.
 		for _, id := range msg.RelationIDs {
-			if rel, ok := r.relations[id]; ok && rel.tracked && r.pastFloor(rel.message.RelationName, r.floorPosition(0)) {
+			if rel, ok := r.relations[id]; ok && rel.tracked && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
 				return 0, fmt.Errorf("postgres cdc: TRUNCATE of %s.%s cannot be represented as row deletes", rel.message.Namespace, rel.message.RelationName)
 			}
 		}
@@ -1058,27 +1092,28 @@ func (r *pgCDCRun) relation(id uint32) (*cdcRelation, bool) {
 // carries only its key columns, the rest null), stamped with its operation and
 // stream position.
 func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
-	if !r.pastFloor(rel.message.RelationName, r.floorPosition(lsn)) {
-		return r.pushUnanchored(rel, tuple, op, lsn)
+	pos := r.floorPosition(lsn)
+	if !r.pastFloor(rel.message.RelationName, pos) {
+		return r.pushUnanchored(rel, tuple, op, pos)
 	}
 	if rel.drift != nil {
 		return rel.drift
 	}
-	return r.append(rel, tuple, fallback, op, lsn)
+	return r.append(rel, tuple, fallback, op, pos)
 }
 
 // pushUnanchored takes what a table needs of a change below its floor. The
 // baseline that follows an unanchored table's changes lands every row that
 // still exists, so all a destination that keeps its rows needs is the deletes.
-func (r *pgCDCRun) pushUnanchored(rel *cdcRelation, tuple *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
+func (r *pgCDCRun) pushUnanchored(rel *cdcRelation, tuple *pglogrepl.TupleData, op rowmodel.Operation, pos cdcPosition) error {
 	table := rel.message.RelationName
 	if op != rowmodel.OpDelete || !r.unanchored(table) || !r.retains[table] || rel.keyDrift {
 		return nil
 	}
-	return r.append(rel, tuple, nil, op, lsn)
+	return r.append(rel, tuple, nil, op, pos)
 }
 
-func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
+func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, pos cdcPosition) error {
 	w, err := r.writer(rel.message.RelationName)
 	if err != nil {
 		return err
@@ -1087,7 +1122,7 @@ func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData
 		return err
 	}
 	r.seq++
-	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: lsn.String(), Seq: r.seq}); err != nil {
+	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq}); err != nil {
 		return err
 	}
 	r.emitted++
@@ -1098,24 +1133,27 @@ func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData
 }
 
 // floorPosition is the position a row is compared against a floor at: its
-// transaction's commit. A floor marks a prefix of commits, as a snapshot's
-// consistent point or a resumed checkpoint does. A transaction that wrote
-// before the floor but committed after it is outside that prefix, so all of
-// its rows replay. This is PostgreSQL's own rule for skipping transactions
-// below a slot's start. A row outside a transaction keeps its own position.
-func (r *pgCDCRun) floorPosition(lsn pglogrepl.LSN) pglogrepl.LSN {
+// transaction's commit, then its own position. A floor marks a prefix of
+// commits, as a snapshot's consistent point or a resumed checkpoint does. A
+// transaction that wrote before the floor but committed after it is outside
+// that prefix, so all of its rows replay. This is PostgreSQL's own rule for
+// skipping transactions below a slot's start. A row outside a transaction
+// keeps its own position.
+func (r *pgCDCRun) floorPosition(lsn pglogrepl.LSN) cdcPosition {
 	if r.inTxn && r.commitLSN != 0 {
-		return r.commitLSN
+		return cdcPosition{commit: r.commitLSN, change: lsn}
 	}
-	return lsn
+	return cdcPosition{commit: lsn, change: lsn}
 }
 
 // unanchored reports a table whose baseline has yet to start, or start over.
-func (r *pgCDCRun) unanchored(resource string) bool { return r.floors[resource] == unanchoredFloor }
+func (r *pgCDCRun) unanchored(resource string) bool {
+	return r.floors[resource].commit == unanchoredFloor
+}
 
-func (r *pgCDCRun) pastFloor(resource string, lsn pglogrepl.LSN) bool {
+func (r *pgCDCRun) pastFloor(resource string, pos cdcPosition) bool {
 	floor, ok := r.floors[resource]
-	if !ok || lsn >= floor {
+	if !ok || !pos.before(floor) {
 		return true
 	}
 	anchor, ok := r.anchors[resource]
