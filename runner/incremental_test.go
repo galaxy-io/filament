@@ -186,6 +186,10 @@ func TestRunOneResyncCheckpoint(t *testing.T) {
 				IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionIncrementalUpsert},
 				CursorConfigs:  map[string]filament.ResourceCursorConfig{"users": {Field: "updated_at"}},
 			}
+			if tc.openErr != nil {
+				spec.Resources = append(spec.Resources, "orders")
+				spec.IngestionTypes["orders"] = filament.IngestionFullUpsert
+			}
 			key, _ := spec.ResourceCheckpointKey("users")
 			saved := filament.NewCheckpoint("users").Set("position", "saved")
 			if err := store.SaveResourceCheckpoint(ctx, spec.Tenant, filament.ResourceCheckpointState{Key: key, Run: tc.owner, Checkpoint: saved}); err != nil {
@@ -203,7 +207,7 @@ func TestRunOneResyncCheckpoint(t *testing.T) {
 			if tc.wantRead {
 				waitForFact(t, facts, events.RunCompleted.Name())
 			} else {
-				waitForFact(t, facts, events.RunFailed.Name())
+				assertStartedResourcesFailed(t, facts, spec.Resources, `open sink "test-sink": sink unavailable`)
 			}
 			if got := source.previous != nil; got != tc.wantRead {
 				t.Fatalf("planned a read = %v, want %v", got, tc.wantRead)
@@ -254,6 +258,12 @@ func TestRunOneResyncCheckpointErrorFailsStartedResources(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	assertStartedResourcesFailed(t, facts, spec.Resources, "load resync checkpoint")
+}
+
+func assertStartedResourcesFailed(t *testing.T, facts eventbus.Subscription, resources []string, wantError string) {
+	t.Helper()
+
 	var started, failed []string
 	deadline := time.After(5 * time.Second)
 	for {
@@ -270,11 +280,11 @@ func TestRunOneResyncCheckpointErrorFailsStartedResources(t *testing.T) {
 			case events.ResourceFailedEvent:
 				failed = append(failed, fact.Resource)
 			case events.RunFailedEvent:
-				if !strings.Contains(data.Error, "load resync checkpoint") {
-					t.Fatalf("run failed for an unexpected reason: %s", data.Error)
+				if !strings.Contains(data.Error, wantError) {
+					t.Fatalf("run failed with %q, want error containing %q", data.Error, wantError)
 				}
-				if !slices.Equal(started, spec.Resources) || !slices.Equal(failed, started) {
-					t.Fatalf("started resources = %v, failed resources = %v, want both %v", started, failed, spec.Resources)
+				if !slices.Equal(started, resources) || !slices.Equal(failed, started) {
+					t.Fatalf("started resources = %v, failed resources = %v, want both %v", started, failed, resources)
 				}
 				return
 			}
