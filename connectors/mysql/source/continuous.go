@@ -224,6 +224,7 @@ var (
 	_ streamkit.LogDecoder[*replication.BinlogEvent] = (*binlogSession)(nil)
 	_ streamkit.BaselineReader                       = (*binlogSession)(nil)
 	_ streamkit.BaselineGate                         = (*binlogSession)(nil)
+	_ streamkit.BaselineAwaiter                      = (*binlogSession)(nil)
 )
 
 // InTransaction reports a transaction whose GTID was read and whose commit was

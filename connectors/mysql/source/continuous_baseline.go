@@ -457,6 +457,16 @@ func (s *binlogSession) Ready(ctx context.Context, table string) (bool, error) {
 	return s.committed.Contain(h.through), nil
 }
 
+// Awaiting names the log position the held window of table waits for the
+// binlog to reach.
+func (s *binlogSession) Awaiting(table string) (filament.Position, bool) {
+	t := s.baseline.table(table)
+	if t == nil || t.held == nil || s.committed.Contain(t.held.through) {
+		return filament.Position{}, false
+	}
+	return gtidPosition(t.held.through), true
+}
+
 // holdWindow reads t's planned range at a snapshot that sees every
 // transaction the binlog delivered.
 func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error {
