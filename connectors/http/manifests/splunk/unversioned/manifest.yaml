@@ -86,5 +86,26 @@ resources:
       index: string?
       raw: {path: $, type: json, mode: remainder}
 
+  # The connection probe skips export resources, so this one-row read of the
+  # token's own user is what TestConnection calls. Splunk requires no
+  # capability for it.
+  - name: current_user
+    path: /services/authentication/current-context
+    query:
+      output_mode: json
+    records: $.entry
+    primary_key: [username]
+    fields:
+      username: {path: content.username, type: string}
+      realname: {path: content.realname, type: string, nullable: true}
+      email: {path: content.email, type: string, nullable: true}
+      type: {path: content.type, type: string, nullable: true}
+      roles: {path: content.roles, type: json, nullable: true}
+      capabilities: {path: content.capabilities, type: json, nullable: true}
+      default_app: {path: content.defaultApp, type: string, nullable: true}
+      tz: {path: content.tz, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
 discovery:
   mode: static
+  default_resources: [events]

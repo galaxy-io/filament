@@ -331,10 +331,15 @@ func (s *Source) lookupPages(ctx context.Context, qualified string) (int, error)
 // by blocks (not a row LIMIT + keyset) keeps each query a tightly-bounded TID range
 // scan, the cost the open-ended cursor used to blow up.
 func (s *Source) windowBlocks(ctx context.Context, qualified string) (int, error) {
+	return s.windowBlocksFrom(ctx, s.pool, qualified)
+}
+
+// windowBlocksFrom sizes a window through q, such as a held snapshot.
+func (s *Source) windowBlocksFrom(ctx context.Context, q rowQuerier, qualified string) (int, error) {
 	// count(*) over block 0 only — a single-block TID range scan.
-	q := "SELECT count(*) FROM " + qualified + " t WHERE t.ctid < '(1,0)'::tid"
+	sql := "SELECT count(*) FROM " + qualified + " t WHERE t.ctid < '(1,0)'::tid"
 	var rowsPerBlock int
-	if err := s.pool.QueryRow(ctx, q).Scan(&rowsPerBlock); err != nil {
+	if err := q.QueryRow(ctx, sql).Scan(&rowsPerBlock); err != nil {
 		return 0, err
 	}
 	if rowsPerBlock < 1 {

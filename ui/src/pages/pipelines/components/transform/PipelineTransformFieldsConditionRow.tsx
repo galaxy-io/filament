@@ -1,18 +1,13 @@
 import type { FC, ReactNode } from "react";
 
-import { styled } from "@linaria/react";
-
 import SelectInput, {
   SelectInputSize,
   SelectInputVariant,
   type SelectOption,
 } from "@galaxy-io/dls/inputs/SelectInput";
-import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
+import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
+import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 
-import {
-  TRANSFORM_CONDITION_STACK_WIDTH,
-  TRANSFORM_GAP,
-} from "@/pages/pipelines/components/transform/constants";
 import {
   getCompatibleTransformFunctions,
   getTransformArgumentSpec,
@@ -48,19 +43,6 @@ import {
 } from "@/pages/pipelines/components/transform/utils";
 
 const DIRECT_OPERATOR_ID = "direct";
-
-const OperatorValue = styled.div`
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: ${TRANSFORM_GAP}px;
-
-  width: 100%;
-  min-width: 0;
-
-  @container (max-width: ${TRANSFORM_CONDITION_STACK_WIDTH}px) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-`;
 
 const lowerFirst = (value: string): string => value.charAt(0).toLowerCase() + value.slice(1);
 
@@ -139,29 +121,33 @@ const PipelineTransformFieldsConditionRow: FC<PipelineTransformFieldsConditionRo
       gutter={gutter}
       action={action}
     >
-      <Flex alignItems={AlignItems.START} direction={FlexDirection.COLUMN} gap={8} fillWidth>
-        <PipelineTransformFieldsLeaf
-          expr={root}
-          onChange={setColumn}
-          placeholder="Choose a column..."
-          isColumnOnly
-          isError={editor.errors.has(call ? getTransformInputPath(path, call) : path)}
-        />
-        <OperatorValue>
+      <Flex alignItems={AlignItems.START} gap={8} fillWidth>
+        <FlexItem grow={1} basis={0} minWidth={0}>
+          <PipelineTransformFieldsLeaf
+            expr={root}
+            onChange={setColumn}
+            placeholder="Choose a column..."
+            isColumnOnly
+            isError={editor.errors.has(call ? getTransformInputPath(path, call) : path)}
+            isClearable={false}
+          />
+        </FlexItem>
+        <FlexItem grow={1} basis={0} minWidth={0}>
           <SelectInput
             ariaLabel="Operator"
             options={operatorOptions}
             value={selectedOperatorId || null}
             onChange={(id) => (id === null ? onChange(root) : setOperator(id))}
-            isClearable
             placeholder="Choose an operator..."
-            variant={SelectInputVariant.TERTIARY}
+            variant={SelectInputVariant.SECONDARY}
             size={SelectInputSize.MEDIUM}
             isError={call !== undefined && editor.errors.has(path)}
             isDisabled={editor.isDisabled || column === undefined}
             fillWidth
           />
-          {fn && call && valueSpec && value.kind !== TransformExprKind.CALL && (
+        </FlexItem>
+        {fn && call && valueSpec && value.kind !== TransformExprKind.CALL && (
+          <FlexItem grow={1} basis={0} minWidth={0}>
             <PipelineTransformFieldsLeaf
               expr={value}
               onChange={setValue}
@@ -172,8 +158,8 @@ const PipelineTransformFieldsConditionRow: FC<PipelineTransformFieldsConditionRo
               isOptional={valueSpec.isOptional}
               isError={editor.errors.has(getTransformArgumentPath(path, call, 0))}
             />
-          )}
-        </OperatorValue>
+          </FlexItem>
+        )}
       </Flex>
     </PipelineTransformFieldsRow>
   );
