@@ -125,16 +125,23 @@ const (
 // not count, since its rows are gone.
 //
 // Once the landing's snapshot has expired, the table's properties stand in for
-// it, unless what is left of the history passes by the landing: it goes back to
-// the snapshot the landing was added to.
+// it, unless what is left of the history passes by the landing: it reaches the
+// snapshot the landing was added to, or that snapshot's child.
 func landed(tbl *icetable.Table, landing string) bool {
 	if landing == "" {
 		return false
 	}
 	props := tbl.Properties()
+	base := ""
+	if props[landingProperty] == landing {
+		base = props[landingBaseProperty]
+	}
 	for s := tbl.CurrentSnapshot(); s != nil; {
 		if s.Summary != nil && s.Summary.Properties[landingProperty] == landing {
 			return true
+		}
+		if base != "" && strconv.FormatInt(s.SnapshotID, 10) == base {
+			return false
 		}
 		if s.ParentSnapshotID == nil {
 			return false

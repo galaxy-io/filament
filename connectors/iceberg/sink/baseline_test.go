@@ -201,14 +201,22 @@ func TestBaselineReplayedLandingAfterMaintenance(t *testing.T) {
 		"rolled back and expired":            {"rollback", "expire"},
 		"rolled back under a commit":         {"rollback", "commit"},
 		"rolled back, committed to, expired": {"rollback", "commit", "expire"},
+		"rolled back, older history expired": {"early", "rollback", "expire"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newTestEnv(t)
+			want := idRange(0, 200)
+			// An earlier snapshot leaves the certified one a parent to expire.
+			if steps[0] == "early" {
+				steps = steps[1:]
+				other := openBaselineSession(t, env)
+				other.mustEpoch(other.apply(5000, 1, ""))
+				want = append(want, 5000)
+			}
 			first := openBaselineSession(t, env)
 			first.mustEpoch(first.apply(0, 100, "w0"))
-			certified := env.snapshots(t)[0]
+			certified := env.snapshots(t)[len(env.snapshots(t))-1]
 			first.mustEpoch(first.apply(100, 100, "w1"))
-			want := idRange(0, 200)
 			for i, step := range steps {
 				switch step {
 				case "commit":
