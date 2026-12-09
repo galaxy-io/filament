@@ -35,9 +35,8 @@ See [Create authentication tokens](https://docs.splunk.com/Documentation/Splunk/
 The token's user needs the `search` capability and read access to every index
 the query names.
 
-Start `search_query` with the `search` command or with a generating command
-such as `| tstats`. The REST API does not add the leading `search` the way the
-Splunk web UI does.
+Start `search_query` with the `search` command. The REST API does not add it
+the way the Splunk web UI does.
 
 ## Resources
 
@@ -51,9 +50,9 @@ Splunk web UI does.
 bucket and offset address for the event. Every other field the search returns,
 including search-time extractions, lands in `raw`.
 
-The search should return raw events. Transforming commands such as `stats` or
-`timechart` drop `_cd` and `_time`, which the primary key and the incremental
-cursor need. To read a second search, create a second connection.
+The search must return raw events with `_cd`, `_time`, and `_raw`. Every
+result needs all three or the read fails. Transforming and generating commands
+such as `stats`, `timechart`, and `tstats` return rows without them. To read a second search, create a second connection.
 
 `current_user` is optional and not selected by default. It has one row for the
 token's own user with its roles and capabilities, which shows what the search
