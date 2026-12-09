@@ -172,12 +172,17 @@ SELECT EXISTS (
   WHERE pipelines.tenant_id = @tenant_id AND pipelines.id = @pipeline_id
 );
 
--- name: LoadStreamResourceCheckpointForUpdate :one
-SELECT r.status AS resource_status, c.cursor, c.last_run_id, c.updated_at
+-- name: LockStreamResourceForPromotion :one
+SELECT r.id AS resource_id, r.status AS resource_status
 FROM replication_streams AS s
 JOIN replication_stream_resources AS r ON r.replication_stream_id = s.id
-LEFT JOIN pipeline_resource_checkpoints AS c ON c.replication_stream_resource_id = r.id
 WHERE s.id = @replication_stream_id
   AND s.tenant_id = @tenant_id
   AND r.resource_name = @resource_name
 FOR UPDATE OF s, r;
+
+-- name: LoadStreamCheckpointForUpdate :one
+SELECT cursor, last_run_id, updated_at
+FROM pipeline_resource_checkpoints
+WHERE replication_stream_resource_id = @resource_id
+FOR UPDATE;

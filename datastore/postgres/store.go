@@ -669,12 +669,14 @@ func (s *Store) SaveResourceCheckpoint(ctx context.Context, tenant filament.Tena
 // PromoteResourceCheckpoint decides and saves a checkpoint
 // promotion in one transaction. The stored row is locked before
 // the decision (stream checkpoints lock the stream and resource
-// rows first, the order a stream reset takes), so a reset marker,
-// a stream reset or a newer promotion cannot land between the
-// decision and the write: it commits before the decision reads,
-// or waits on the lock and overwrites after. Run records are read
-// inside the transaction, so a resync run saved mid-decision is
-// ordered the same way.
+// rows first, the order a stream reset takes, then load the
+// checkpoint in a second statement so the decision reads the
+// state the locks settled on), so a reset marker, a stream reset
+// or a newer promotion cannot land between the decision and the
+// write: it commits before the decision reads, or waits on the
+// lock and overwrites after. Run records are read inside the
+// transaction, so a resync run saved mid-decision is ordered the
+// same way.
 func (s *Store) PromoteResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -774,21 +776,34 @@ func promoteRouteCheckpoint(ctx context.Context, q *sqlcgen.Queries, runs promot
 }
 
 func promoteStreamCheckpoint(ctx context.Context, q *sqlcgen.Queries, runs promotionRunReader, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
-	row, err := q.LoadStreamResourceCheckpointForUpdate(ctx, sqlcgen.LoadStreamResourceCheckpointForUpdateParams{
+	// Lock the stream and resource rows first, then load the
+	// checkpoint in a second statement. One statement that locks
+	// the stream rows and joins the checkpoint reads the
+	// checkpoint from the snapshot taken before the lock wait, so
+	// a reset that commits while the statement waits would still
+	// hand the decision the checkpoint it deleted. The second
+	// statement starts after the locks are held and reads the
+	// post-reset state.
+	locked, err := q.LockStreamResourceForPromotion(ctx, sqlcgen.LockStreamResourceForPromotionParams{
 		ReplicationStreamID: key.ReplicationStreamID, TenantID: string(tenant), ResourceName: key.Resource,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("save resource checkpoint %q/%q: %w", key.ReplicationStreamID, key.Resource, filament.ErrNotFound)
 	}
 	if err != nil {
-		return false, fmt.Errorf("datastore/postgres: load stream resource checkpoint: %w", err)
+		return false, fmt.Errorf("datastore/postgres: lock stream resource: %w", err)
 	}
-	if row.ResourceStatus == 3 {
+	if locked.ResourceStatus == 3 {
 		return false, fmt.Errorf("save resource checkpoint %q/%q: %w", key.ReplicationStreamID, key.Resource, filament.ErrNotFound)
 	}
 	var stored *filament.ResourceCheckpointState
-	if row.LastRunID.Valid {
-		state, err := resourceCheckpointState(key, row.Cursor, row.LastRunID.String, row.UpdatedAt)
+	row, err := q.LoadStreamCheckpointForUpdate(ctx, pgtype.Text{String: locked.ResourceID, Valid: true})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return false, fmt.Errorf("datastore/postgres: load stream resource checkpoint: %w", err)
+	default:
+		state, err := resourceCheckpointState(key, row.Cursor, row.LastRunID, row.UpdatedAt)
 		if err != nil {
 			return false, err
 		}
