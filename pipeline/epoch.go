@@ -32,6 +32,9 @@ func (p *Pipeline) BindEpoch(ref filament.EpochRef) error {
 	in.completed = make(filament.DomainPositions)
 	in.epochRows, in.epochBytes = 0, 0
 	in.epochResources = make(map[string]streamproof.ResourceTotals)
+	for _, w := range in.writers {
+		w.wrote = false
+	}
 	return nil
 }
 
