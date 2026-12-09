@@ -1038,8 +1038,10 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 				}
 			}
 		}
+		// A continuous stream stays on the table, so that the first change to
+		// apply fails on the drift instead of being skipped and acknowledged.
 		if len(rel.keys) != len(t.pks) {
-			rel.tracked = false
+			rel.keys, rel.tracked = nil, rel.drift != nil
 		}
 	}
 	r.relations[msg.RelationID] = rel
