@@ -55,8 +55,9 @@ result needs all three or the read fails. Transforming and generating commands
 such as `stats`, `timechart`, and `tstats` return rows without them. To read a second search, create a second connection.
 
 `current_user` is optional and not selected by default. It has one row for the
-token's own user with its roles and capabilities, which shows what the search
-can reach. Splunk needs no capability to read it.
+token's own user with its role names and capabilities. It does not list the
+indexes those roles can search. Splunk sets that on each role. Splunk needs no
+capability to read it.
 
 ## Modes
 
