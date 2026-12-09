@@ -29,6 +29,22 @@ type mysqlAdapter struct {
 	composite bool
 	// pageSize sets the window size, a hundred pages of it, 1 when zero.
 	pageSize int
+	// partition ends the table's definition, to partition it.
+	partition string
+	// wide makes value a longtext that holds 20 KB in every fourth row.
+	wide bool
+	// unique adds a column with a unique index of its own.
+	unique bool
+	// writer, when set, makes the suite's changes: a pool whose sessions log
+	// their transactions differently.
+	writer *sql.DB
+}
+
+func (a mysqlAdapter) writes() *sql.DB {
+	if a.writer != nil {
+		return a.writer
+	}
+	return a.db.DB
 }
 
 var (
@@ -92,17 +108,24 @@ func (a mysqlAdapter) CreateTable(ctx context.Context, table string, rows int) e
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	columns, key := "", "id"
+	columns, key, value, seed := "", "id", "varchar(255)", "RPAD('old', 200, 'x')"
 	if a.composite {
 		columns, key = "region int NOT NULL DEFAULT 3, ", "region, id"
 	}
+	if a.wide {
+		value, seed = "longtext", "IF(n % 4 = 0, RPAD('old', 20000, 'w'), RPAD('old', 200, 'x'))"
+	}
+	extra, into, from := "", "id, value", ""
+	if a.unique {
+		extra, into, from = ", code varchar(40) NULL, UNIQUE KEY (code)", "id, value, code", ", CONCAT('c', n)"
+	}
 	statements := []string{
-		fmt.Sprintf("CREATE TABLE `%s` (%sid %s NOT NULL, value varchar(255) NOT NULL, note varchar(255) NOT NULL DEFAULT '', PRIMARY KEY (%s))", table, columns, a.key, key),
+		fmt.Sprintf("CREATE TABLE `%s` (%sid %s NOT NULL, value %s NOT NULL, note varchar(255) NOT NULL DEFAULT ''%s, PRIMARY KEY (%s))%s", table, columns, a.key, value, extra, key, a.partition),
 	}
 	if rows > 0 {
 		statements = append(statements,
 			"SET SESSION cte_max_recursion_depth = 1000000",
-			fmt.Sprintf("INSERT INTO `%s` (id, value) WITH RECURSIVE g(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM g WHERE n < %d) SELECT %s, RPAD('old', 200, 'x') FROM g ORDER BY n", table, rows-1, a.id("n")))
+			fmt.Sprintf("INSERT INTO `%s` (%s) WITH RECURSIVE g(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM g WHERE n < %d) SELECT %s, %s%s FROM g ORDER BY n", table, into, rows-1, a.id("n"), seed, from))
 	}
 	for _, statement := range statements {
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
@@ -115,7 +138,7 @@ func (a mysqlAdapter) CreateTable(ctx context.Context, table string, rows int) e
 // Begin reads committed rows, which takes no gap locks. The suite holds
 // transactions open beside others that insert next to their rows.
 func (a mysqlAdapter) Begin(ctx context.Context) (cdcsuite.Tx, error) {
-	tx, err := a.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := a.writes().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return &mysqlTx{a: a, tx: tx}, err
 }
 
@@ -146,7 +169,7 @@ func (t *mysqlTx) Apply(ctx context.Context, table string, op cdcsuite.Op) error
 // again replays the statements a deadlock rolled back.
 func (t *mysqlTx) again(ctx context.Context) error {
 	_ = t.tx.Rollback()
-	tx, err := t.a.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := t.a.writes().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
