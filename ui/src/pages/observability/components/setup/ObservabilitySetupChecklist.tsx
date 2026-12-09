@@ -21,16 +21,25 @@ import {
 } from "@/pages/observability/components/setup/constants";
 import ObservabilitySetupChecklistStep from "@/pages/observability/components/setup/ObservabilitySetupChecklistStep";
 import {
-  type ObservabilitySetupStep,
+  ObservabilitySetupStep,
   ObservabilitySetupStepStatus,
 } from "@/pages/observability/components/setup/types";
 import { useObservabilitySetup } from "@/pages/observability/hooks/useObservabilitySetup";
 
 import { useFilamentFlowOpen } from "@/module/hooks";
 
+import { useSuspenseConnectionAccess, useSuspensePipelineAccess } from "@/api/queries/access";
+
 const ObservabilitySetupChecklist: FC = () => {
   const openFlow = useFilamentFlowOpen();
   const { completedSteps, activeStep, completedCount } = useObservabilitySetup();
+  const canCreatePipeline = useSuspensePipelineAccess().canCreate !== false;
+  const canCreateConnection = useSuspenseConnectionAccess().canCreate !== false;
+  const stepToCanStartMap: Record<ObservabilitySetupStep, boolean> = {
+    [ObservabilitySetupStep.SOURCE]: canCreateConnection,
+    [ObservabilitySetupStep.SINK]: canCreateConnection,
+    [ObservabilitySetupStep.PIPELINE]: canCreatePipeline,
+  };
 
   const handleStepClick = (step: ObservabilitySetupStep) => {
     const { flow, connectorKind } = OBSERVABILITY_SETUP_STEP_TO_FLOW_MAP[step];
@@ -83,6 +92,7 @@ const ObservabilitySetupChecklist: FC = () => {
                   key={step}
                   step={step}
                   status={getStepStatus(step)}
+                  canStart={stepToCanStartMap[step]}
                   onClick={handleStepClick}
                 />
               ))}

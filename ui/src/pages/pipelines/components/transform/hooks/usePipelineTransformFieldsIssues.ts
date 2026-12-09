@@ -16,7 +16,7 @@ import { useValidateTransformQuery } from "@/api/queries/transforms";
 
 export const usePipelineTransformFieldsIssues = (): Map<TransformStep["id"], string[]> => {
   const { steps } = usePipelineTransformFieldsState();
-  const { resource, columnSelection, sourceConnectionId, grammarVersion } =
+  const { resource, columnSelection, sourceConnectionId, grammarVersion, isReadOnly } =
     usePipelineTransformFieldsEnvironment();
   const definition = useMemo(
     () => serializeTransformDefinition(resource, steps, grammarVersion),
@@ -29,7 +29,7 @@ export const usePipelineTransformFieldsIssues = (): Map<TransformStep["id"], str
       transform: definition,
       columns: columnSelection,
     }),
-    options: { enabled: sourceConnectionId !== "" && definition !== undefined },
+    options: { enabled: !isReadOnly && sourceConnectionId !== "" && definition !== undefined },
   });
   return useMemo(
     () =>

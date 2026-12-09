@@ -26,6 +26,7 @@ import {
   type ServiceAccount,
 } from "@/gen/auth/v1/service_accounts_pb";
 
+import SettingsLatchkeyBanner from "@/pages/settings/components/SettingsLatchkeyBanner";
 import SettingsServiceAccountsCreateDialog from "@/pages/settings/components/service-accounts/SettingsServiceAccountsCreateDialog";
 import SettingsServiceAccountsCredentials from "@/pages/settings/components/service-accounts/SettingsServiceAccountsCredentials";
 import {
@@ -46,6 +47,21 @@ import {
 import { useConfirm } from "@/hooks/useConfirm";
 import { useOverlaySession } from "@/hooks/useOverlaySession";
 
+const SETTINGS_SERVICE_ACCOUNTS_ROLE_COLUMN: TableColumn<ServiceAccount> = {
+  id: "role",
+  header: "Permissions",
+  accessor: (account) => SETTINGS_SERVICE_ACCOUNT_ROLE_TO_LABEL_MAP[account.role],
+  width: SETTINGS_SERVICE_ACCOUNTS_TABLE_COLUMN_WIDTH_ROLE,
+  canSort: true,
+  cell: ({ row }) => (
+    <Chip
+      label={SETTINGS_SERVICE_ACCOUNT_ROLE_TO_LABEL_MAP[row.role]}
+      size={ChipSize.SMALL}
+      {...SETTINGS_ROLE_TO_CHIP_PROPS_MAP[row.role]}
+    />
+  ),
+};
+
 interface SettingsServiceAccountsContentState {
   isCreateOpen: boolean;
   rotatedCredentials: ServiceAccountCredentials | undefined;
@@ -56,7 +72,11 @@ const DEFAULT_STATE: SettingsServiceAccountsContentState = {
   rotatedCredentials: undefined,
 };
 
-const SettingsServiceAccountsContent: FC = () => {
+interface SettingsServiceAccountsContentProps {
+  hasRoles: boolean;
+}
+
+const SettingsServiceAccountsContent: FC<SettingsServiceAccountsContentProps> = ({ hasRoles }) => {
   const [state, setState] = useState<SettingsServiceAccountsContentState>(DEFAULT_STATE);
   const { toast } = useToast();
   const { copy } = useClipboard();
@@ -138,20 +158,7 @@ const SettingsServiceAccountsContent: FC = () => {
         </Text>
       ),
     },
-    {
-      id: "role",
-      header: "Permissions",
-      accessor: (account) => SETTINGS_SERVICE_ACCOUNT_ROLE_TO_LABEL_MAP[account.role],
-      width: SETTINGS_SERVICE_ACCOUNTS_TABLE_COLUMN_WIDTH_ROLE,
-      canSort: true,
-      cell: ({ row }) => (
-        <Chip
-          label={SETTINGS_SERVICE_ACCOUNT_ROLE_TO_LABEL_MAP[row.role]}
-          size={ChipSize.SMALL}
-          {...SETTINGS_ROLE_TO_CHIP_PROPS_MAP[row.role]}
-        />
-      ),
-    },
+    ...(hasRoles ? [SETTINGS_SERVICE_ACCOUNTS_ROLE_COLUMN] : []),
   ];
 
   const isActionPending = isRotating || isRemoving;
@@ -172,6 +179,7 @@ const SettingsServiceAccountsContent: FC = () => {
     <>
       <PageLayout
         header="Service accounts"
+        banner={!hasRoles && <SettingsLatchkeyBanner />}
         actions={
           <Button
             label="New service account"
@@ -222,6 +230,7 @@ const SettingsServiceAccountsContent: FC = () => {
       <SettingsServiceAccountsCreateDialog
         key={createSession}
         isOpen={state.isCreateOpen}
+        hasRoles={hasRoles}
         onClose={handleCloseCreate}
       />
       <ConfirmDialog

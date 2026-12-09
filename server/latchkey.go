@@ -103,7 +103,7 @@ func RunParent(store filament.DataStore) latchkey.ParentResolver {
 	}
 }
 
-// CheckAccess answers for the caller's own access, so the UI can disable
+// CheckAccess answers for the caller's own access, so the UI can hide
 // what the caller may not do.
 func (a *Server) CheckAccess(ctx context.Context, req *connect.Request[ingestionv1.CheckAccessRequest]) (*connect.Response[ingestionv1.CheckAccessResponse], error) {
 	in := req.Msg.GetChecks()

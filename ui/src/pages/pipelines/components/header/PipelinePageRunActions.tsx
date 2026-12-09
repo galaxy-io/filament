@@ -12,6 +12,7 @@ import { getPipelineValidationErrors, isPipelineRunnable } from "@/pages/pipelin
 import { useFilamentFlowOpen, usePipelineParams } from "@/module/hooks";
 import { Flow } from "@/module/types";
 
+import { useSuspensePipelineAccess } from "@/api/queries/access";
 import { useValidatePipelineQuery } from "@/api/queries/capabilities";
 import { createGetPipelineInput, useSuspenseGetPipelineQuery } from "@/api/queries/pipelines";
 import { useSuspenseListActivePipelineRunsQuery } from "@/api/queries/runs";
@@ -31,6 +32,8 @@ const PipelinePageRunActions: FC = () => {
   const isContinuous = pipeline?.executionMode === ExecutionMode.CONTINUOUS;
 
   const { data: activeRunsData } = useSuspenseListActivePipelineRunsQuery(id);
+  const { canInvoke } = useSuspensePipelineAccess(id);
+  const canRun = canInvoke !== false;
   const activeRun = activeRunsData.runs.find((run) => !isContinuous || isContinuousRunActive(run));
 
   const validateInput = useMemo(
@@ -43,6 +46,7 @@ const PipelinePageRunActions: FC = () => {
   );
   const { data: validation, error: validationError } = useValidatePipelineQuery({
     input: validateInput,
+    options: { enabled: canRun },
   });
   const runErrors = useMemo(
     () =>
@@ -57,7 +61,11 @@ const PipelinePageRunActions: FC = () => {
   }
 
   if (activeRun) {
-    return <PipelinePageActiveRunActions run={activeRun} />;
+    return <PipelinePageActiveRunActions run={activeRun} canSignal={canRun} />;
+  }
+
+  if (!canRun) {
+    return null;
   }
 
   return (

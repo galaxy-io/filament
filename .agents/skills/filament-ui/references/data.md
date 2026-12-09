@@ -20,12 +20,12 @@ The transport and the query client belong to the host (`src/host/api/`). Library
 | `host/api/queryClient.ts` | `staleTime` 30s, `refetchOnWindowFocus`, 3 retries. `NON_RETRYABLE_CODES` skips the retry for `NotFound`, `PermissionDenied`, `Unauthenticated`, `InvalidArgument` and `Unimplemented`, so a missing service (no `AuthService` on a bare server) fails at once instead of spinning. |
 | `host/api/TransportQueryClientProvider.tsx` | `TransportProvider` + `QueryClientProvider`, mounted once in `host/main.tsx` inside `GalaxyProvider`. |
 | `api/utils.ts` | Pagination (`INITIAL_PAGE_PARAM`, `getNextPageParam`), `createListSearchInput` and `createListSortingInput`, the option types `UseInfiniteQueryOptions` and `UseSuspenseQueryOptions`, `InfiniteQueryInput`, and `batchIterable` for streams. |
-| `api/queries/constants.ts` | `PROBE_QUERY_OPTIONS`, `ACTIVE_RUNS_REFETCH_INTERVAL`, `ACTIVE_PIPELINE_RUNS_PAGE_SIZE`. |
+| `api/queries/constants.ts` | `PROBE_QUERY_OPTIONS`, `ACTIVE_RUNS_REFETCH_INTERVAL`, `ACTIVE_PIPELINE_RUNS_PAGE_SIZE`, the `ACCESS_KIND_*` Latchkey kinds. |
 | `utils/errors.ts` | `getErrorMessage(error, fallback)` returns `rawMessage` for a `ConnectError`, so toasts never show the `[code]` prefix. |
 
 ## The query file contract
 
-One file per resource (`pipelines.ts`, `connections.ts`, `runs.ts`, `connectors.ts`, `schedules.ts`, `notifiers.ts`, `pipeline_versions.ts`, `capabilities.ts`, `transforms.ts`, `metrics.ts`, `auth.ts`). Export only what has a consumer. Hooks reference `IngestionService.method.x` directly and let connect-query infer the generics from the method. The `options` parameter is typed with connect-query's option types.
+One file per resource (`pipelines.ts`, `connections.ts`, `runs.ts`, `connectors.ts`, `schedules.ts`, `notifiers.ts`, `pipeline_versions.ts`, `capabilities.ts`, `transforms.ts`, `metrics.ts`, `auth.ts`, `access.ts`). Export only what has a consumer. Hooks reference `IngestionService.method.x` directly and let connect-query infer the generics from the method. The `options` parameter is typed with connect-query's option types.
 
 ```ts
 export const createGetPipelineInput = (id: Pipeline["id"]) =>
@@ -130,7 +130,7 @@ export const useGetConnectionQueries = (
 - `useListRunsInfiniteQuery` and its suspense twin pass `select: selectUniqueRunPages`, which drops a run already seen on an earlier page when polling shifts the cursor.
 - `useListActivePipelineRunsQuery(pipelineId)` and `useSuspenseListActivePipelineRunsQuery(pipelineId)` build their input privately (`status: [...ACTIVE_RUN_STATUSES]`, `ACTIVE_PIPELINE_RUNS_PAGE_SIZE`) and poll on the pipeline schedule's `nextFireAt`.
 - `useConnectionWebhookSpec(connection)` in `components/webhooks/hooks/` returns the connector spec's `webhook` block only when that connection receives webhooks. Every webhook surface (drawer, create flows, canvas, endpoint sync) branches on it, never on a connector name. Delivery URLs come from `GetWebhookDeliveryURL`, which answers before an endpoint exists.
-- `useCanManageTeam({ enabled })` in `api/queries/auth.ts` is a `select` on `ListMembers` that returns `canManage` as `boolean | undefined`. Compare with `=== true` or `=== false`, because `undefined` means not known yet.
+- `api/queries/access.ts` answers what the caller may do through `CheckAccess`. `usePipelineAccess({ pipelineId })` returns `canCreate`, `canUpdate`, `canInvoke` and `canDelete`, `useConnectionAccess({ connectionId })` returns `canCreate`, `canUpdate`, `canDelete` and `canUse`, and `useTeamAccess({ enabled })` returns `canManage` and `isEnforced` (Latchkey holds the roles). Pages use the `useSuspense*` twins, and start the check with `usePrefetch*Access` before their first suspense hook so it runs beside the page's own query. Every value is `boolean | undefined`, and `undefined` means not known yet. Hide an action on `=== false`, so `off` mode and a slow check never hide anything, and show an admin-only link on `=== true`.
 - `useRefreshObservabilityQueries()` in `api/queries/metrics.ts` returns a callback that invalidates timeseries, aggregate, runs, connections and pipelines for the current transport and resolves once they refetch.
 - `useTailRunsStream(runIds)` uses `experimental_streamedQuery` with `batchIterable` (150ms batches), a reducer capped at 2000 events and `gcTime: 0`. When the server closes the stream the query errors and nothing reconnects.
 
@@ -165,7 +165,7 @@ const request = create(UpdatePipelineRequestSchema, {
 | An expanded table row (`PipelineHistoryRunInfo`) | plain `useXQuery` | `isError` text, then a `Skeleton`, then content |
 
 - Pages suspend once, then everything paints together. There are no route loaders for page data. The standalone's `__root` and `_app` `beforeLoad` call `ensureQueryData` only to gate auth (the config and the session).
-- A page gated on a permission suspends on the query that answers it first, then renders a child that suspends on the gated data. `ServiceAccountsPage` reads `canManage` from `useSuspenseListMembersQuery` and only then mounts `SettingsServiceAccountsContent`, so a member never requests service accounts.
+- A page gated on a permission suspends on the query that answers it first, then renders a child that suspends on the gated data. `ServiceAccountsPage` reads `canManage` from `useSuspenseTeamAccess` and only then mounts `SettingsServiceAccountsContent`, so a member never requests service accounts.
 - Overlays never suspend. They sit above the route's boundary, so a suspend there would blank the app.
 - **Gate on `isLoading`, never `isPending`.** A disabled query pends forever.
 - A definitive 404 passes `retry: false` (`ConnectionDrawer`, `EditConnectionModal`).

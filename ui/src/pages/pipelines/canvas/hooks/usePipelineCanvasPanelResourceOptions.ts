@@ -15,6 +15,7 @@ import { usePipelineCanvasEdgeResources } from "@/pages/pipelines/canvas/hooks/u
 import { usePipelineCanvasState } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
 import { getEdgeModeOptions, isConnectionNode } from "@/pages/pipelines/canvas/utils";
+import { usePipelineCanEdit } from "@/pages/pipelines/hooks/usePipelineCanEdit";
 import { usePipelineExecutionMode } from "@/pages/pipelines/hooks/usePipelineExecutionMode";
 
 import { useValidatePipelineQuery } from "@/api/queries/capabilities";
@@ -22,6 +23,7 @@ import { PROBE_QUERY_OPTIONS } from "@/api/queries/constants";
 
 export const usePipelineCanvasPanelResourceOptions = (edge: CanvasEdge) => {
   const executionMode = usePipelineExecutionMode();
+  const canEdit = usePipelineCanEdit();
   const { nodes } = usePipelineCanvasState();
   const configFor = (id: string) => {
     const node = nodes.find((node) => node.id === id);
@@ -80,7 +82,7 @@ export const usePipelineCanvasPanelResourceOptions = (edge: CanvasEdge) => {
     input: validationInput,
     options: {
       ...PROBE_QUERY_OPTIONS,
-      enabled: !!sourceConnection && !!sinkConnection,
+      enabled: canEdit && !!sourceConnection && !!sinkConnection,
     },
   });
 

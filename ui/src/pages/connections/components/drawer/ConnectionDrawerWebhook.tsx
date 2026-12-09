@@ -24,6 +24,7 @@ import WebhookEndpointStatusBeacon from "@/components/webhooks/WebhookEndpointSt
 import WebhookEndpointStatusCallout from "@/components/webhooks/WebhookEndpointStatusCallout";
 
 import ConnectionDrawerSection from "@/pages/connections/components/drawer/ConnectionDrawerSection";
+import { useConnectionCanCreatePipeline } from "@/pages/connections/hooks/useConnectionCanCreatePipeline";
 
 import { useFilamentFlowOpen } from "@/module/hooks";
 import { Flow } from "@/module/types";
@@ -45,6 +46,7 @@ interface ConnectionDrawerWebhookProps {
 
 const ConnectionDrawerWebhook: FC<ConnectionDrawerWebhookProps> = ({ connection, webhook }) => {
   const openFlow = useFilamentFlowOpen();
+  const canCreatePipeline = useConnectionCanCreatePipeline(connection);
   const { data, error, isError, isFetched, isLoading } = useGetWebhookEndpointQuery({
     input: createGetWebhookEndpointInput(connection.id),
     options: { retry: false },
@@ -83,7 +85,7 @@ const ConnectionDrawerWebhook: FC<ConnectionDrawerWebhookProps> = ({ connection,
             status={status}
             actions={
               <Flex alignItems={AlignItems.CENTER} gap={12}>
-                {NEEDS_PIPELINE_STATUSES.has(status) && (
+                {NEEDS_PIPELINE_STATUSES.has(status) && canCreatePipeline && (
                   <Button
                     label="Create pipeline"
                     size={ButtonSize.SMALL}

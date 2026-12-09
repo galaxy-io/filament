@@ -26,6 +26,7 @@ import CreatePipelineModalConnectionRow from "@/pages/pipelines/components/creat
 import CreatePipelineModalConnectionRowFrame from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalConnectionRowFrame";
 import CreatePipelineModalConnectionsState from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalConnectionsState";
 
+import { useConnectionAccess } from "@/api/queries/access";
 import {
   createListConnectionsInput,
   useListConnectionsInfiniteQuery,
@@ -51,6 +52,7 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
   const [state, setState] = useState<CreatePipelineModalConnectionsPaneState>(DEFAULT_STATE);
 
   const handleCreateConnection = useCreatePipelineModalCreateConnection(kind);
+  const { canCreate } = useConnectionAccess();
 
   const handleSearch = (q: string) => {
     setState((prev) => ({ ...prev, q }));
@@ -163,12 +165,14 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
             fillWidth
           />
         </FlexItem>
-        <Button
-          label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[kind]}
-          icon={PlusIcon}
-          variant={ButtonVariant.SECONDARY}
-          onClick={handleCreateConnection}
-        />
+        {canCreate !== false && (
+          <Button
+            label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[kind]}
+            icon={PlusIcon}
+            variant={ButtonVariant.SECONDARY}
+            onClick={handleCreateConnection}
+          />
+        )}
       </Flex>
       <Divider />
       {renderList()}

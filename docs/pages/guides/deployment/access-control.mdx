@@ -34,9 +34,10 @@ every connection, pipeline and run through Latchkey's Everyone group. A new
 service account can do nothing until an Admin binds it in Latchkey.
 
 Roles are set in Latchkey's admin UI. Filament's members and service accounts
-pages hide role controls and link there when `GALAXY_LATCHKEY_URL` is set, and
-`SetMemberRole` is refused. Buttons the caller may not use are disabled through
-`CheckAccess`.
+pages hide their role controls, and link to Latchkey when `GALAXY_LATCHKEY_URL`
+is set. `SetMemberRole` is refused. In every mode the UI asks `CheckAccess`
+what the caller may do and hides the actions they may not, such as Run, Edit
+schedule or Delete.
 
 A tenant created by sign-up, and the bootstrap tenant, get their founder as
 their first Admin in Latchkey. A Keycloak bootstrap service account is the

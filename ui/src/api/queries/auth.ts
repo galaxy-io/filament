@@ -59,11 +59,6 @@ export const useGetSessionQuery = ({
   return useQuery(AuthService.method.getSession, {}, { ...PROBE_QUERY_OPTIONS, ...options });
 };
 
-const selectCanManageTeam = (response: ListMembersResponse) => response.canManage;
-
-export const useCanManageTeam = ({ enabled = true }: { enabled?: boolean } = {}) =>
-  useQuery(AuthService.method.listMembers, {}, { select: selectCanManageTeam, enabled }).data;
-
 export const useListMembersQuery = ({
   options = {},
 }: {

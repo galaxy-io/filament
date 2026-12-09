@@ -16,3 +16,7 @@ export const ALCHEMY_QUERY_OPTIONS = {
   retry: false,
   staleTime: 30 * 1000,
 } as const;
+
+export const ACCESS_KIND_CONNECTION = "filament.connection";
+export const ACCESS_KIND_MEMBER = "filament.member";
+export const ACCESS_KIND_PIPELINE = "filament.pipeline";
