@@ -177,6 +177,9 @@ type StreamOpenOpts struct {
 	// Truncate. A new baseline cannot show which of those rows the source
 	// deleted, so the session must deliver the deletes that precede it.
 	Retains map[string]bool
+	// Appends names the resources whose destination appends every change, as a
+	// history. A baseline row must not repeat a change the session delivers.
+	Appends map[string]bool
 }
 
 // StreamSession owns its connection and protocol liveness under backpressure.

@@ -56,8 +56,8 @@ type BaselineReader interface {
 	Close(ctx context.Context)
 }
 
-// BaselineGate is a BaselineReader that may hold back the baseline of a table
-// that rejoins the stream. The log reads on meanwhile.
+// BaselineGate is a BaselineReader that may hold back a table's windows. The
+// log reads on meanwhile.
 type BaselineGate interface {
 	Ready(ctx context.Context, table string) (bool, error)
 }
@@ -244,13 +244,10 @@ func (b *Baselines) Turn(ctx context.Context, out filament.StreamRecordSink, at 
 	return coverage, true, nil
 }
 
-// ready reports whether t's next window may be read. A table that rejoins the
-// stream waits for the log to catch up, and for its reader.
+// ready reports whether t's next window may be read. It waits for the reader,
+// and a table that rejoins the stream first waits for the log to catch up.
 func (b *Baselines) ready(ctx context.Context, t *baselineState) (bool, error) {
-	if !t.Rejoins || t.Cursor != nil {
-		return true, nil
-	}
-	if b.logCaughtUp != nil && !b.logCaughtUp() {
+	if t.Rejoins && t.Cursor == nil && b.logCaughtUp != nil && !b.logCaughtUp() {
 		return false, nil
 	}
 	gate, ok := b.opts.Reader.(BaselineGate)

@@ -27,7 +27,7 @@ read starts that table again.
 | `replication` | Connection | `standard` | `standard` for snapshot/incremental reads, `cdc` for logical replication. |
 | `schema` | Connection | `public` | Schema to read tables from. |
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
-| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks). `0` disables sharding. |
+| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks), and per window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
 | `max_conns` | Pipeline | pgx default | Maximum source connections. Set to at least the run's parallelism + 1. |
 | `scan_strategy` | Pipeline | `keyset` | One of `auto`, `keyset`, `bitmap`, `ctid`. See below. |
 | `encoding` | Pipeline | `native` | `native` (typed binary columns, JSON assembled client-side) or `jsonb` (server-side `to_jsonb`). |
@@ -192,11 +192,34 @@ provides that capability. Each selected table needs a primary key, and the
 source database needs logical replication enabled. No streaming-specific sink
 implementation is required.
 
-The default `snapshot_mode=initial` copies existing rows from a consistent
-snapshot, then streams changes retained from that snapshot's WAL position.
-The entire snapshot completes as one write boundary, even if it exceeds the
-configured boundary limits. A restart before its first checkpoint repeats the
-snapshot and catches up from retained WAL before certifying progress.
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it. Tables are read one at a time, in windows of `shard_pages` heap
+blocks. Each window is its own write boundary. Streamed changes are read between
+windows, about once per commit interval of the sink. The slot is acknowledged as
+those changes land, without waiting for the whole copy. A transaction left open
+on the source can still hold back WAL removal and vacuum.
+
+A restart resumes the copy at its last certified window, once transactions that
+were writing to the table at the restart have finished. Streamed changes continue
+meanwhile. A table starts its
+copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
+example, when a partition it copies is dropped, or when the copy runs past about
+a billion transactions. A partition added meanwhile does not restart it. The
+destination shows a table partly loaded until its last window lands. A table
+added to a running stream is read the same way and joins the stream once its
+copy completes.
+
+Rows that no transaction changed since the table's copy began land as plain
+inserts, without a merge, on sinks that support it. The other rows are collected
+across windows and go through the sink's merge together, before the next
+streamed changes. An append destination gets each row once, with two
+exceptions. A copy that starts over, after a rewrite for example, sends every
+row again. A row written under a savepoint in a transaction that was open when
+the copy began can arrive twice. A row changed during its table's copy arrives
+only as that change, without the version the copy began with. Creating the pipeline's slot waits for transactions already
+open on the source to finish. A table added to a running stream waits only for
+transactions already writing to that table, and the rest of the stream continues
+meanwhile.
 
 Set `snapshot_mode=none` to start with changes only. After a checkpoint is
 certified, restarts resume from that position without repeating the snapshot.
@@ -223,7 +246,17 @@ repeat after a failure between destination success and checkpoint persistence.
   - A "slot is active" error means another client still holds the route's slot.
   - A checkpoint older than the slot's confirmed position is a hard error.
     The WAL was consumed by another client, and the stream cannot be replayed.
-  - `TRUNCATE` of a tracked table fails the run.
+  - `TRUNCATE` of a tracked table is not replicated. A publication Filament
+    creates does not publish it, so the run continues and the destination keeps
+    the old rows. With merge writes, resync the table afterwards. A continuous resync
+    into Iceberg empties the destination table first. For other destinations,
+    empty the table yourself before the resync. An append destination keeps its
+    history and does not record the truncate, so do not empty it.
+  - A publication whose `publish` option includes `truncate` stops the run when
+    a tracked table is truncated after its copy began. Filament keeps that
+    option on a publication that already exists, even one it manages. A
+    truncate before a table's copy starts, or one the copy already read past, is
+    ignored, because the copy reads the emptied table.
   - An update carrying an unchanged TOAST column with no old value is an
     error. Set `REPLICA IDENTITY FULL` on that table.
 </Warning>
@@ -255,7 +288,8 @@ publication whole.
   Partition maintenance bypasses the change stream in these cases.
 
   - `ATTACH PARTITION` of a table that already holds rows adds them without
-    WAL inserts. Resync the resource to read them.
+    WAL inserts, even while the table is being copied. Resync the resource to
+    read them.
   - `DETACH PARTITION` removes rows without WAL deletes.
   - A foreign table partition has no WAL and cannot be read by ctid, so a full
     read or snapshot that includes one fails.
