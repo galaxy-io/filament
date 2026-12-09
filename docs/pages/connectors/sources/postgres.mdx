@@ -177,7 +177,11 @@ Zero-change runs still persist the final LSN per resource. A change's source
 position is its own LSN and its transaction's commit LSN, written
 `change@commit`. Changes arrive in commit order, so a run reads a transaction
 in full even when it began before the previous run ended, and a paused run
-resumes inside the transaction it stopped in. A
+resumes inside the transaction it stopped in. Checkpoints stored as a plain LSN
+by earlier releases still resume. Releases before this format read only the
+change part of a `change@commit` cursor, so rolling a worker back while a paused
+run's cursor is stored fails that pipeline with the checkpoint-older-than-slot
+error below. Runs that completed end on a plain LSN and are not affected. A
 primary-key-changing update is emitted as a delete of the old row plus an
 insert of the new one. Standby status is reported every 10 seconds, and only
 the previously durable cursor is acknowledged.
