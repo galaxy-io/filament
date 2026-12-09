@@ -45,28 +45,19 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	}
 	nbytes := arrowbatch.Bytes(b.Rows())
 
-	st.mu.Lock()
-	rb := st.buf[b.Resource]
-	if rb == nil {
-		rb = newRecordBuf(st.budget)
-		st.buf[b.Resource] = rb
-	}
-	st.mu.Unlock()
-
+	rb := st.buffer(b.Resource)
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 	if err := rb.setPolicy(policy); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
 	}
-	var err error
-	if mode := policy.Capability.Mode; mode == filament.WriteAppend || mode == filament.WriteReplace {
-		// Append and replace write data files now; Commit only attaches them.
-		ident := it.tbl.Identifier()
-		err = rb.appendFile(ctx, b, nbytes, func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) })
-	} else {
-		err = rb.append(b, nbytes)
+	landing := ""
+	if opts.KnownNewKeys {
+		landing = opts.Landing
 	}
-	if err != nil {
+	ident := it.tbl.Identifier()
+	files := func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) }
+	if err := rb.add(ctx, b, nbytes, landing, files); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
 	}
 
@@ -100,6 +91,9 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 		if err != nil {
 			return fmt.Errorf("build arrow schema: %w", err)
 		}
+		if err := rb.emptyFirst(ctx, it); err != nil {
+			return err
+		}
 		return s.writeMutationBuffer(ctx, it, rb, mode, arrowSchema)
 	case writeModeReplace:
 		// A replace that received no rows has no files and empties the table.
@@ -110,6 +104,9 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 		if rb.files == nil {
 			return nil
 		}
+		if done, err := landed(ctx, it.tbl, rb.landing); err != nil || done {
+			return err
+		}
 		if updated, err = rb.files.commitAppend(ctx, it.tbl); err != nil {
 			return fmt.Errorf("append: %w", err)
 		}
@@ -118,6 +115,22 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 	}
 	it.tbl = updated
 	it.schema = updated.Schema()
+	return nil
+}
+
+// emptyFirst empties the table of a truncated buffer whose rows still need
+// folding by key, in a snapshot of its own. If the rows then fail to land, the
+// epoch is read again and truncates again.
+func (rb *recordBuf) emptyFirst(ctx context.Context, it *iceTable) error {
+	if !rb.truncate {
+		return nil
+	}
+	var none *streamedFiles
+	emptied, err := none.commitReplace(ctx, it.tbl)
+	if err != nil {
+		return fmt.Errorf("truncate: %w", err)
+	}
+	it.tbl = emptied
 	return nil
 }
 
