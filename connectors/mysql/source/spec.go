@@ -15,6 +15,7 @@ func (s *Source) Spec() filament.ConnectorSpec {
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg",
 		Version:      "2",
 		Modes:        []filament.ReadMode{filament.ModeFull, filament.ModeIncremental, filament.ModeCDC},
+		Stream:       &filament.StreamCapabilities{Input: filament.InputChanges, EmitsOps: []filament.Operation{filament.OpInsert, filament.OpUpdate, filament.OpDelete}, Ordering: []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}, Delivery: filament.DeliveryReplayableAtLeastOnce},
 		SourcePolicies: filament.SourcePolicies(
 			filament.IngestionFullReplace,
 			filament.IngestionFullUpsert,
