@@ -149,3 +149,20 @@ func TestBaselineCursorRoundTrip(t *testing.T) {
 		t.Error("accepted a key of the wrong width")
 	}
 }
+
+func TestHeldRowsCapsWindowBytes(t *testing.T) {
+	s := &Source{pageSize: 10}
+	for _, c := range []struct {
+		rowBytes int64
+		want     int
+	}{
+		{0, 1000},                // unknown: a window's rows
+		{200, 1000},              // narrow rows fit
+		{windowBytes / 500, 500}, // wide rows: fewer
+		{windowBytes, 10},        // a page at least
+	} {
+		if got := s.heldRows(&baselineTable{rowBytes: c.rowBytes}); got != c.want {
+			t.Errorf("rows of %d bytes: %d, want %d", c.rowBytes, got, c.want)
+		}
+	}
+}

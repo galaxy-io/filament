@@ -201,8 +201,10 @@ reader, so binlog retention is the only limit on how long a stream can stop.
 
 The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it, with no table locks. Tables are read one at a time, in windows
-of primary-key ranges about 100 times `page_size` rows long. Each window is
-its own write boundary, and streamed changes are read between windows. A
+of primary-key ranges about 100 times `page_size` rows long. A window of a
+table with wide rows holds fewer, about 64 MiB of them, since a window stays in
+memory until it lands. Each window is its own write boundary, and streamed
+changes are read between windows. A
 restart resumes the copy at its last certified window. Rebuilding a table, with
 `OPTIMIZE TABLE` or `ALTER TABLE ... FORCE` for example, does not restart its
 copy. The destination shows a table partly loaded until its last window lands.

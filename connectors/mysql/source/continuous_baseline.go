@@ -67,6 +67,13 @@ import (
 // windowPages is how many pages of rows a window reads.
 const windowPages = 100
 
+// windowBytes is how many bytes of rows a held window may plan to read. A
+// window still reads a page of rows, however wide.
+const windowBytes = 64 << 20
+
+// heldRowBytes is what a held column costs beyond its value.
+const heldRowBytes = 24
+
 // baselineAnchor is where a table's baseline starts, the cursor's opaque
 // anchor.
 type baselineAnchor struct {
@@ -210,6 +217,9 @@ type baselineTable struct {
 	since   *gomysql.MysqlGTIDSet
 	changed map[string]bool
 	held    *heldWindow
+	// rowBytes is how many bytes a held row takes, as the last window held
+	// them, or as the server estimates before any. Zero is unknown.
+	rowBytes int64
 }
 
 // plan sets the range the binlog owns up to, from since on.
@@ -234,6 +244,8 @@ func (t *baselineTable) plan(c baselineCursor) error {
 type heldWindow struct {
 	rows [][][]byte
 	keys []string
+	// bytes is what the rows take.
+	bytes int64
 	// through is gtid_executed after the window was read. confirmed says it
 	// was read again once the binlog reached it, which leaves no commit that
 	// gtid_executed had not yet admitted.
@@ -430,6 +442,38 @@ func keyKindOf(dataType, columnType, collation string) keyKind {
 // windowRows is how many rows a window plans to read.
 func (s *Source) windowRows() int { return max(s.pageSize, 1) * windowPages }
 
+// heldRows is how many rows t's next held window plans to read: a window's
+// rows, fewer when they would take more than windowBytes, and a page at least.
+func (s *Source) heldRows(t *baselineTable) int {
+	rows := s.windowRows()
+	if t.rowBytes <= 0 {
+		return rows
+	}
+	return int(max(min(int64(rows), windowBytes/t.rowBytes), int64(max(s.pageSize, 1))))
+}
+
+// estimateRowBytes reads the server's estimate of t's row size, which a held
+// row of it takes about as much as. A table the server has no statistics for
+// yet gets none.
+func (s *binlogSession) estimateRowBytes(ctx context.Context, t *baselineTable) error {
+	rows, err := s.source.db.QueryContext(ctx, "SELECT AVG_ROW_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", s.source.database, t.name)
+	if err != nil {
+		return fmt.Errorf("estimate row size: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var size sql.NullInt64
+	if rows.Next() {
+		if err := rows.Scan(&size); err != nil {
+			return fmt.Errorf("estimate row size: %w", err)
+		}
+	}
+	t.rowBytes = size.Int64 + int64(heldRowBytes*len(t.dec.types))
+	if !size.Valid || size.Int64 == 0 {
+		t.rowBytes = 0
+	}
+	return rows.Err()
+}
+
 // Ready reads a window of a table whose keys Go orders, and holds it until the
 // binlog has read every transaction its snapshot could see.
 func (s *binlogSession) Ready(ctx context.Context, table string) (bool, error) {
@@ -508,6 +552,7 @@ func (h *heldWindow) read(rows *sql.Rows, t *baselineTable) error {
 			if v != nil {
 				row[i] = bytes.Clone(v)
 			}
+			h.bytes += int64(len(v)) + heldRowBytes
 		}
 		values := make([][]byte, len(t.keyIdx))
 		for i, c := range t.keyIdx {
@@ -620,9 +665,14 @@ func (s *binlogSession) anchor(ctx context.Context, w *streamkit.BaselineWindow,
 	}
 	// The binlog applies a table's changes from its anchor on.
 	t.cursor = &c
-	if t.kinds == nil {
+	switch {
+	case t.kinds == nil:
 		err = t.plan(c)
-	} else {
+	case t.rowBytes == 0:
+		if err = s.estimateRowBytes(ctx, t); err == nil {
+			c, err = s.planNext(ctx, w, t, c)
+		}
+	default:
 		c, err = s.planNext(ctx, w, t, c)
 	}
 	if err != nil || len(c.Hi) > 0 {
@@ -679,6 +729,9 @@ func (s *binlogSession) landWindow(ctx context.Context, w *streamkit.BaselineWin
 		c.Done = true
 		return c, nil
 	}
+	if len(h.rows) > 0 {
+		t.rowBytes = h.bytes / int64(len(h.rows))
+	}
 	c.Next = c.Hi
 	return s.planNext(ctx, w, t, c)
 }
@@ -716,7 +769,7 @@ func (s *binlogSession) mergeWindow(ctx context.Context, t *baselineTable, c bas
 // window runs to the end of the table.
 func (s *binlogSession) planWindow(ctx context.Context, t *baselineTable, next []string) ([]string, error) {
 	where, args := rangeWhere(t.pks, next, nil)
-	rows, err := s.source.db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT 1 OFFSET %d", keysetOrder(t.pks), s.source.qualified(t.name), where, keysetOrder(t.pks), s.source.windowRows()-1), args...)
+	rows, err := s.source.db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT 1 OFFSET %d", keysetOrder(t.pks), s.source.qualified(t.name), where, keysetOrder(t.pks), s.source.heldRows(t)-1), args...)
 	if err != nil {
 		return nil, fmt.Errorf("plan window: %w", err)
 	}
