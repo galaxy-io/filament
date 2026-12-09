@@ -22,11 +22,16 @@ type mysqlAdapter struct {
 	// key is the id column's type, and idOf the expression that makes one
 	// from an integer.
 	key, idOf string
+	// composite leads the key with a constant column.
+	composite bool
+	// pageSize sets the window size, a hundred pages of it, 1 when zero.
+	pageSize int
 }
 
 var (
 	_ cdcsuite.Adapter = mysqlAdapter{}
 	_ cdcsuite.Staller = mysqlAdapter{}
+	_ cdcsuite.Evolver = mysqlAdapter{}
 )
 
 // serverIDs gives every source its own replica identity: the server drops a
@@ -40,12 +45,23 @@ func init() { serverIDs.Store(1000) }
 // stall.
 
 func TestMySQLContinuousCDCSuite(t *testing.T) {
-	cdcsuite.Run(t, mysqlAdapter{db: testcontainers.MySQLContainer(t), key: "bigint"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
+	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "bigint"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
 }
 
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
-	cdcsuite.Run(t, mysqlAdapter{db: testcontainers.MySQLContainer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
+	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
+}
+
+// suiteServer logs column names, which a destination that keeps its rows needs
+// for the deletes logged before a column was added.
+func suiteServer(t *testing.T) *testcontainers.MySQL {
+	t.Helper()
+	db := testcontainers.MySQLContainer(t)
+	if _, err := db.RootDB.ExecContext(t.Context(), "SET GLOBAL binlog_row_metadata = FULL"); err != nil {
+		t.Fatal(err)
+	}
+	return db
 }
 
 func (a mysqlAdapter) NewSource(t *testing.T, ctx context.Context) filament.StreamSource {
@@ -53,7 +69,7 @@ func (a mysqlAdapter) NewSource(t *testing.T, ctx context.Context) filament.Stre
 	src := mysqlsource.New()
 	// A window reads a hundred pages of a row each.
 	if err := src.Configure(ctx, filament.NewConfig(map[string]any{
-		"dsn": a.db.DSN, "replication": "cdc", "page_size": 1, "server_id": int(serverIDs.Add(1)),
+		"dsn": a.db.DSN, "replication": "cdc", "page_size": max(a.pageSize, 1), "server_id": int(serverIDs.Add(1)),
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +89,12 @@ func (a mysqlAdapter) CreateTable(ctx context.Context, table string, rows int) e
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	columns, key := "", "id"
+	if a.composite {
+		columns, key = "region int NOT NULL DEFAULT 3, ", "region, id"
+	}
 	statements := []string{
-		fmt.Sprintf("CREATE TABLE `%s` (id %s PRIMARY KEY, value varchar(255) NOT NULL, note varchar(255) NOT NULL DEFAULT '')", table, a.key),
+		fmt.Sprintf("CREATE TABLE `%s` (%sid %s NOT NULL, value varchar(255) NOT NULL, note varchar(255) NOT NULL DEFAULT '', PRIMARY KEY (%s))", table, columns, a.key, key),
 	}
 	if rows > 0 {
 		statements = append(statements,
@@ -181,6 +201,12 @@ func (a mysqlAdapter) Stall(ctx context.Context) (func() error, error) {
 	return func() error {
 		return set(context.WithoutCancel(ctx), "SET GLOBAL rpl_semi_sync_source_enabled = OFF")
 	}, err
+}
+
+// AddColumn leaves the binlog written before it with fewer columns.
+func (a mysqlAdapter) AddColumn(ctx context.Context, table string) error {
+	_, err := a.db.DB.ExecContext(ctx, "ALTER TABLE `"+table+"` ADD COLUMN extra int DEFAULT 7")
+	return err
 }
 
 func (mysqlAdapter) BaselineCodec() string { return mysqlsource.BaselineCodec }

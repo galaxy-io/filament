@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	gomysql "github.com/go-mysql-org/go-mysql/mysql"
@@ -360,6 +361,15 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if s.replaying {
 		return 0, s.replay(owner, typ, e)
 	}
+	// A table read again from its anchor has no use for the changes before it,
+	// which may be in the columns it had before. A destination that keeps its
+	// rows takes the deletes among them, by column name.
+	if got := len(e.Table.ColumnType); got != len(t.dec.types) && owner != nil && owner.cursor == nil {
+		if !owner.retains || !isDeleteRows(typ) {
+			return 0, nil
+		}
+		return s.namedDeletes(t, e)
+	}
 	if got := len(e.Table.ColumnType); got != len(t.dec.types) {
 		return 0, fmt.Errorf("mysql continuous: a change to %s has %d columns, want %d; resync the table", name, got, len(t.dec.types))
 	}
@@ -443,4 +453,44 @@ func gtidOf(e *replication.GTIDEvent) string {
 		return fmt.Sprintf("?:%d", e.GNO)
 	}
 	return fmt.Sprintf("%s:%d", sid, e.GNO)
+}
+
+// namedDeletes appends deletes logged in other columns than the table has now,
+// with their key columns found by name and the rest null. Only
+// binlog_row_metadata=FULL logs the names. Without them the deletes are
+// skipped.
+func (s *binlogSession) namedDeletes(t *streamTable, e *replication.RowsEvent) (int, error) {
+	names := e.Table.ColumnNameString()
+	if len(names) != len(e.Table.ColumnType) {
+		return 0, nil
+	}
+	at, err := s.after()
+	if err != nil {
+		return 0, err
+	}
+	w, err := s.writer(string(e.Table.Table), t)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, logged := range e.Rows {
+		row := make([]any, len(t.dec.types))
+		for _, pk := range t.dec.pks {
+			at := slices.Index(names, pk.name)
+			i := slices.IndexFunc(t.dec.schema.Fields, func(f rowmodel.Field) bool { return f.Name == pk.name })
+			if at < 0 || i < 0 || at >= len(logged) {
+				return n, nil
+			}
+			row[i] = logged[at]
+		}
+		if err := t.dec.appendBinlogRow(w, row); err != nil {
+			return n, fmt.Errorf("mysql continuous: %s row: %w", e.Table.Table, err)
+		}
+		s.seq++
+		if err := w.EndRow(rowmodel.Meta{Op: rowmodel.OpDelete, LSN: string(at.Value), Seq: s.seq}); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
