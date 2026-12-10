@@ -223,6 +223,36 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 	}
 }
 
+// CREATE TABLE ... SELECT logs the new table's rows in its own transaction,
+// which ends at their XID, not at the statement.
+func TestMySQLContinuousCreateTableSelect(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := db.DB.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	exec("CREATE TABLE copied (id bigint PRIMARY KEY, v text NOT NULL)", "INSERT INTO copied VALUES (1, 'a'), (2, 'b')")
+	stream := openStream(t, ctx, db, "copied", 62460, nil)
+	exec("CREATE TABLE copied_again SELECT * FROM copied", "INSERT INTO copied VALUES (3, 'after')")
+	if err := stream.until(t, ctx, "3"); err != nil {
+		t.Fatalf("the stream stopped at CREATE TABLE ... SELECT: %v", err)
+	}
+	if err := stream.session.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resumed := openStream(t, ctx, db, "copied", 62461, stream.positions)
+	exec("INSERT INTO copied VALUES (4, 'resumed')")
+	if err := resumed.until(t, ctx, "4"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // MySQL 8.4 writers can tag their transactions. A tagged transaction is read
 // like any other, on a streamed table or elsewhere, and its tagged GTID is
 // certified, so a restart resumes past it.
