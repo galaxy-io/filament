@@ -299,10 +299,11 @@ func TestWebhookEndpointsReconcileWithConnectorSpec(t *testing.T) {
 	}
 }
 
-// "Moving an endpoint off a pipeline removes its binding, so it needs Update
-// on that pipeline too." The annotation reads only the request, so the
-// handler checks the stored binding.
-func TestPutWebhookEndpointMovingOffAPipelineNeedsUpdate(t *testing.T) {
+// boundWebhookEndpoint is a server checking against real Latchkey, with a
+// webhook source connection whose endpoint is bound to pipeline-one. acme is
+// provisioned, and alice holds nothing on pipeline-one.
+func boundWebhookEndpoint(t *testing.T) (*Server, *latchkeytest.Engine, *sqlite.Store, string, int64) {
+	t.Helper()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
 	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
@@ -341,21 +342,43 @@ func TestPutWebhookEndpointMovingOffAPipelineNeedsUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	// The handler is called directly, past the interceptor, so the only check
 	// is the handler's own. A grant on another pipeline provisions acme.
 	engine.Grant(t, "acme", "user:alice", pipelineKind, latchkeyv1.Action_ACTION_UPDATE, "pipeline-two")
-	unbind := func() error {
-		_, err := api.PutWebhookEndpoint(asAlice(t), connect.NewRequest(&ingestionv1.PutWebhookEndpointRequest{
-			Endpoint: &ingestionv1.WebhookEndpointConfig{SourceConnectionId: sourceID}, ExpectedRevision: bound.Revision,
-		}))
-		return err
-	}
-	if err := unbind(); connect.CodeOf(err) != connect.CodePermissionDenied {
+	return api, engine, store, sourceID, bound.Revision
+}
+
+// unbindAsAlice saves the endpoint bound to nothing.
+func unbindAsAlice(t *testing.T, api *Server, sourceID string, revision int64) error {
+	t.Helper()
+	_, err := api.PutWebhookEndpoint(asAlice(t), connect.NewRequest(&ingestionv1.PutWebhookEndpointRequest{
+		Endpoint: &ingestionv1.WebhookEndpointConfig{SourceConnectionId: sourceID}, ExpectedRevision: revision,
+	}))
+	return err
+}
+
+// "Moving an endpoint off a pipeline removes its binding, so it needs Update
+// on that pipeline too." The annotation reads only the request, so the
+// handler checks the stored binding.
+func TestPutWebhookEndpointMovingOffAPipelineNeedsUpdate(t *testing.T) {
+	api, engine, _, sourceID, revision := boundWebhookEndpoint(t)
+	if err := unbindAsAlice(t, api, sourceID, revision); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("unbinding pipeline-one without update on it: %v, want permission denied", err)
 	}
 	engine.Grant(t, "acme", "user:alice", pipelineKind, latchkeyv1.Action_ACTION_UPDATE, "pipeline-one")
-	if err := unbind(); err != nil {
+	if err := unbindAsAlice(t, api, sourceID, revision); err != nil {
 		t.Fatalf("unbinding pipeline-one with update on it: %v", err)
+	}
+}
+
+// A binding to a deleted pipeline delivers nothing, so moving the endpoint
+// off it needs no grant on that pipeline.
+func TestPutWebhookEndpointMovingOffADeletedPipeline(t *testing.T) {
+	api, _, store, sourceID, revision := boundWebhookEndpoint(t)
+	if err := store.DeletePipeline(context.Background(), filament.DefaultTenantID, "pipeline-one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := unbindAsAlice(t, api, sourceID, revision); err != nil {
+		t.Fatalf("unbinding deleted pipeline-one: %v", err)
 	}
 }

@@ -69,7 +69,17 @@ func (t *Target) CreatePipeline(ctx context.Context, name string, pipeline model
 	if err != nil {
 		return model.Pipeline{}, t.rpcError(err)
 	}
-	return pipelineFromProto(created.Msg.GetPipeline(), connections), nil
+	shell := created.Msg.GetPipeline()
+	// A server older than this CLI ignores the graph and saves an empty
+	// pipeline, which is deleted again rather than reported as created.
+	if shell.GetCurrentVersion() == nil {
+		err := fmt.Errorf("%s did not save the graph of pipeline %q: upgrade the server to this CLI's version", t.endpoint, name)
+		if _, deleteErr := t.client.DeletePipeline(ctx, connect.NewRequest(&ingestionv1.DeletePipelineRequest{Id: shell.GetId()})); deleteErr != nil {
+			err = fmt.Errorf("%w, and delete the empty pipeline by hand: %w", err, t.rpcError(deleteErr))
+		}
+		return model.Pipeline{}, err
+	}
+	return pipelineFromProto(shell, connections), nil
 }
 
 // UpdatePipeline stores a new graph version. The read revision must still
