@@ -59,7 +59,10 @@ needed none.
 ## Upgrading
 
 `LATCHKEY_MODE` defaults to `off`, so an upgrade without Latchkey keeps
-today's behavior and needs no new settings.
+today's access decisions and needs no new settings. With Zitadel, one thing
+changes in every mode: a user with no Filament grant can no longer sign in, as
+[Signing in](#signing-in) says. Before upgrading, give each such user a role or
+the `member` grant in Zitadel.
 
 Filament creates a tenant in Latchkey only when someone signs up, and for the
 bootstrap tenant on every boot. An organization that already exists in Zitadel
