@@ -167,9 +167,13 @@ already landed. Fresh single-write instances receive the same evidence before
 their `Begin`.
 
 A resync, a destination change, or a resource that rejoins the stream restarts
-its baseline, and the first epoch of that baseline empties the destination. The
-store drops the resource's evidence in the same transaction as its baseline
-progress, so that epoch resumes with none. Certified evidence is otherwise kept
+its baseline. Whether that baseline empties the destination depends on the sink
+and the write policy. An append policy keeps what the destination holds, and so
+does a sink that does not implement `BaselineSink`. The store cannot tell which
+case applies, so it drops the resource's evidence in the same transaction as
+its baseline progress, and the restarted baseline resumes with none. A replay
+of its first epoch then behaves as it would for a sink without evidence.
+Certified evidence is otherwise kept
 by source resource, so put what identifies the destination in the payload and
 ignore evidence that names another one. A retried certification compares
 certificate bytes, so report the same evidence for the same writes. Bounded
