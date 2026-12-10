@@ -32,17 +32,14 @@ permissions**:
 | Resource | Application permission |
 |---|---|
 | `users` | `User.Read.All` |
-| `groups` | `Group-NestingSupport.ReadWrite.All` |
+| `groups` | `GroupMember.Read.All` |
 | `group_members` | `GroupMember.Read.All` |
 
 A Microsoft Entra administrator must grant admin consent for these permissions
 in the app registration by selecting **Grant admin consent for \<tenant\>**.
 The connection test probes `/v1.0/users`, so `User.Read.All` must be consented
-even when selecting only groups or group members. Microsoft's list-groups
-permission table marks `Group-NestingSupport.ReadWrite.All` as the
-least-privileged application permission for that endpoint. `Group.ReadBasic.All`
-is listed as a higher-privileged alternative. For group members, this connector
-uses `GroupMember.Read.All`; Microsoft's
+even when selecting only groups or group members. This connector uses
+`GroupMember.Read.All` for both group listing and member reads. Microsoft's
 [list-members permission table](https://learn.microsoft.com/en-us/graph/api/group-list-members?view=graph-rest-1.0)
 lists `GroupMember.ReadBasic.All` as least privileged and `GroupMember.Read.All`
 as a higher-privileged option.
