@@ -274,6 +274,10 @@ refresh and replay.
 
 ## Behavior
 
+The `ad_accounts` resource keeps the nullable `business` column for schema
+compatibility. It leaves that column null so account discovery works with
+`ads_read` alone. Meta requires `business_management` to fetch that field.
+
 - **Auth** sends the token as a bearer token in the `Authorization` header
   rather than the `access_token` query parameter, which keeps it out of the
   URLs the connector builds. Meta does not document whether its `paging.next`
