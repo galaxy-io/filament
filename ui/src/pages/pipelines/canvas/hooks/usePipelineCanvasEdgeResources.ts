@@ -12,9 +12,13 @@ import {
   type ResourceColumns,
 } from "@/gen/ingestion/v1/connectors_pb";
 
+import { ALCHEMY_PRIMARY_KEY_FIELD } from "@/components/alchemy/constants";
+
 import { getCanvasEdgeResource } from "@/pages/pipelines/canvas/graph/serialize";
 import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
+import { usePipelineCanvasState } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
+import { isConnectionNode } from "@/pages/pipelines/canvas/utils";
 import { getCursorOptions, getDefaultCursor } from "@/pages/pipelines/components/resource/utils";
 import { usePipelineExecutionMode } from "@/pages/pipelines/hooks/usePipelineExecutionMode";
 
@@ -40,9 +44,11 @@ export interface PipelineCanvasEdgeResources {
   isColumnSelectable: boolean;
   partitions: ResourceColumns["partitions"];
   hasPrimaryKey: boolean;
+  configuredPrimaryKey: ResourceColumn["name"][];
 }
 
 const NO_PARTITIONS: ResourceColumns["partitions"] = [];
+const NO_KEY: ResourceColumn["name"][] = [];
 
 export const usePipelineCanvasEdgeResources = (
   edge: CanvasEdge,
@@ -50,6 +56,19 @@ export const usePipelineCanvasEdgeResources = (
 ): PipelineCanvasEdgeResources => {
   const executionMode = usePipelineExecutionMode();
   const isContinuous = executionMode === ExecutionMode.CONTINUOUS;
+  const { nodes } = usePipelineCanvasState();
+  const sourceNode = nodes.find((node) => node.id === edge.source);
+  const configuredKey =
+    sourceNode && isConnectionNode(sourceNode)
+      ? sourceNode.data.config?.[ALCHEMY_PRIMARY_KEY_FIELD]
+      : undefined;
+  const configuredPrimaryKey = useMemo(
+    () =>
+      Array.isArray(configuredKey)
+        ? configuredKey.filter((key): key is string => typeof key === "string")
+        : NO_KEY,
+    [configuredKey],
+  );
   const connectionByNodeId = usePipelineCanvasConnections();
   const sourceConnection = connectionByNodeId.get(edge.source);
   const sourceConnectionId = sourceConnection?.id ?? "";
@@ -92,7 +111,9 @@ export const usePipelineCanvasEdgeResources = (
     isColumnSelectable: entry?.selectableColumns ?? false,
     partitions: entry?.partitions ?? NO_PARTITIONS,
     hasPrimaryKey:
+      configuredPrimaryKey.length > 0 ||
       (discovered?.resources.find((candidate) => candidate.name === resource)?.primaryKey.length ??
         0) > 0,
+    configuredPrimaryKey,
   };
 };

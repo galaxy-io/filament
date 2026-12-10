@@ -14,6 +14,7 @@ import AlchemyRuntimeIcon from "@/components/alchemy/AlchemyRuntimeIcon";
 import { ALCHEMY_NEW_FUNCTION_OPTION_ID } from "@/components/alchemy/constants";
 import { useAlchemyReturn } from "@/components/alchemy/hooks/useAlchemyReturn";
 import {
+  formatAlchemyFunctionName,
   getAlchemyCreateFunctionHref,
   getAlchemyFunctionOption,
   hasAlchemyRuntimeIcon,
@@ -37,7 +38,15 @@ import {
 const createFunctionOption = (fn: AlchemyFunction): SelectOption => ({
   ...getAlchemyFunctionOption(fn),
   ...(hasAlchemyRuntimeIcon(fn)
-    ? { leading: <AlchemyRuntimeIcon alchemyFunction={fn} /> }
+    ? {
+        leading: (
+          <AlchemyRuntimeIcon
+            label={fn.runtime}
+            darkIconUrl={fn.runtimeDarkIconUrl}
+            lightIconUrl={fn.runtimeLightIconUrl}
+          />
+        ),
+      }
     : { icon: CubeIcon }),
 });
 
@@ -71,7 +80,7 @@ const PipelineTransformFieldsStepAlchemy: FC<PipelineTransformFieldsStepAlchemyP
   const hasUpdate = step.version > 0 && latest > step.version;
   const pinnedOption: SelectOption = {
     ...(selected ? createFunctionOption(selected) : { id: step.function, icon: CubeIcon }),
-    label: `${selected?.name || step.function}@v${step.version}`,
+    label: formatAlchemyFunctionName(selected?.name ?? "", step.function, step.version),
   };
 
   const functionOptions = functions.map((fn) =>

@@ -12,19 +12,29 @@ export const getAlchemyFunctionDisabledReason = (fn: AlchemyFunction): string | 
   return undefined;
 };
 
+export const getAlchemySourceFunctionDisabledReason = (fn: AlchemyFunction): string | undefined =>
+  getAlchemyFunctionDisabledReason(fn) ?? (fn.scalarInput ? undefined : "Needs scalar inputs");
+
 export const hasAlchemyRuntimeIcon = (fn: {
   runtimeDarkIconUrl: string;
   runtimeLightIconUrl: string;
 }): boolean => fn.runtimeDarkIconUrl !== "" && fn.runtimeLightIconUrl !== "";
 
-export const getAlchemyFunctionOption = (fn: AlchemyFunction): SelectOption => {
-  const disabledReason = getAlchemyFunctionDisabledReason(fn);
+export const formatAlchemyFunctionName = (
+  name: AlchemyFunction["name"],
+  id: AlchemyFunction["id"],
+  version: bigint | number,
+): string => (version > 0 ? `${name || id}@v${version}` : name || id);
+
+export const getAlchemyFunctionOption = (
+  fn: AlchemyFunction,
+  getDisabledReason: (fn: AlchemyFunction) => string | undefined = getAlchemyFunctionDisabledReason,
+): SelectOption => {
+  const disabledReason = getDisabledReason(fn);
   return {
     id: fn.id,
-    label: fn.name || fn.id,
-    description: [fn.runtime, fn.currentVersion > 0n ? `v${fn.currentVersion}` : ""]
-      .filter(Boolean)
-      .join(" "),
+    label: formatAlchemyFunctionName(fn.name, fn.id, fn.currentVersion),
+    description: fn.description || fn.runtime,
     isDisabled: disabledReason !== undefined,
     disabledReason,
   };

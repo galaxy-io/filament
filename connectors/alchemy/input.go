@@ -9,8 +9,21 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 )
 
+// scalarInputs rejects a function whose input holds a list or struct, which parameters cannot fill.
+func scalarInputs(schema *arrow.Schema) error {
+	for _, f := range schema.Fields() {
+		if arrow.IsNested(f.Type.ID()) {
+			return fmt.Errorf("alchemy: function input %q is %s; a source function takes only scalar inputs", f.Name, f.Type)
+		}
+	}
+	return nil
+}
+
 // inputBatch builds the one-row batch a function takes from params, one value per input field.
 func inputBatch(schema *arrow.Schema, params map[string]any) (arrow.RecordBatch, error) {
+	if err := scalarInputs(schema); err != nil {
+		return nil, err
+	}
 	for name := range params {
 		if len(schema.FieldIndices(name)) == 0 {
 			return nil, fmt.Errorf("alchemy: parameter %q is not an input of the function", name)
@@ -19,9 +32,6 @@ func inputBatch(schema *arrow.Schema, params map[string]any) (arrow.RecordBatch,
 	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
 	defer b.Release()
 	for i, f := range schema.Fields() {
-		if arrow.IsNested(f.Type.ID()) {
-			return nil, fmt.Errorf("alchemy: function input %q is %s; a source function takes only scalar inputs", f.Name, f.Type)
-		}
 		v, ok := params[f.Name]
 		if !ok || v == nil {
 			if !f.Nullable {

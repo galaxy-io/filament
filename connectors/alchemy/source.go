@@ -66,7 +66,7 @@ func (s *Source) Spec() filament.ConnectorSpec {
 		Config: filament.ConfigSchema{Fields: []filament.ConfigField{
 			{Name: "function", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Alchemy function to call. It needs an Arrow contract whose input fields are all scalars."},
 			{Name: "parameters", Type: filament.FieldObject, Scope: filament.ScopePipeline, Help: "The function's input, one value per input field."},
-			{Name: "primary_key", Type: filament.FieldList, Scope: filament.ScopePipeline, Help: "Output columns that identify a row. Upsert needs them."},
+			{Name: "primary_key", Type: filament.FieldList, Scope: filament.ScopePipeline, Help: "Non-nullable output columns that identify a row, which upsert needs."},
 		}},
 		Resources: filament.ResourceCapabilities{Discoverable: true, SelectableColumns: true},
 	}
@@ -88,12 +88,19 @@ func (s *Source) Configure(_ context.Context, cfg filament.Config) error {
 	return nil
 }
 
-// TestConnection confirms the function version is ready and usable as a source.
+// TestConnection confirms the function version is ready and usable as a source, its inputs as well as its output.
 func (s *Source) TestConnection(ctx context.Context, cfg filament.Config) error {
 	if err := s.Configure(ctx, cfg); err != nil {
 		return err
 	}
-	_, err := s.Schema(ctx, "")
+	_, contract, err := s.contract(ctx)
+	if err != nil {
+		return err
+	}
+	if err := scalarInputs(contract.Input); err != nil {
+		return err
+	}
+	_, err = s.selected("", contract.Output)
 	return err
 }
 

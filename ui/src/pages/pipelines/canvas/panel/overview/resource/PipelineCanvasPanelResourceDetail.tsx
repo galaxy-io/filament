@@ -101,6 +101,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     hasCursorStart,
     isColumnSelectable,
     partitions,
+    configuredPrimaryKey,
     sinkConnection,
     sinkConfig,
   } = options;
@@ -147,13 +148,26 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
   const lockedColumnNames = useMemo(
     () =>
       getLockedColumnNames({
-        primaryKey: (columns ?? NO_COLUMNS)
-          .filter((column) => column.isPrimaryKey)
-          .map((column) => column.name),
+        primaryKey: [
+          ...new Set([
+            ...(columns ?? NO_COLUMNS)
+              .filter((column) => column.isPrimaryKey)
+              .map((column) => column.name),
+            ...configuredPrimaryKey,
+          ]),
+        ],
         cursor: cursor || defaultCursor,
         isCursorLocked: hasReadLevers && readMode === ReadMode.INCREMENTAL && !isManagedIncremental,
       }),
-    [columns, cursor, defaultCursor, hasReadLevers, readMode, isManagedIncremental],
+    [
+      columns,
+      configuredPrimaryKey,
+      cursor,
+      defaultCursor,
+      hasReadLevers,
+      readMode,
+      isManagedIncremental,
+    ],
   );
   const selectedColumnNames = useMemo(
     () =>

@@ -443,7 +443,7 @@ observability:
 
 alchemy:
   # -- Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as
-  # `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables alchemy steps.
+  # `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables the alchemy source and alchemy steps.
   serverUrl: ""
   # -- Arrow bytes batched into one alchemy call, stored as `ALCHEMY_BATCH_MAX_BYTES`. Zero takes the 16 MiB default; at most 64 MiB.
   batchMaxBytes: 0

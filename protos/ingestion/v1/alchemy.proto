@@ -30,6 +30,8 @@ message AlchemyFunction {
   string runtime_dark_icon_url = 7;
   string runtime_light_icon_url = 8;
   string runtime_handler_path = 9;
+  // scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs.
+  bool scalar_input = 10;
 }
 
 // ListAlchemyFunctionsResponse is empty with enabled false when the server has no alchemy configured.
@@ -39,6 +41,16 @@ message ListAlchemyFunctionsResponse {
   reserved "ui_url";
   repeated AlchemyFunction functions = 3;
   PaginationResponse pagination = 4;
+  // runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has.
+  repeated AlchemyRuntime runtimes = 5;
+}
+
+// AlchemyRuntime is one language runtime a function can be written in.
+message AlchemyRuntime {
+  string id = 1;
+  string label = 2;
+  string dark_icon_url = 3;
+  string light_icon_url = 4;
 }
 
 // GetAlchemyFunctionRequest names one function to describe, and optionally a version whose build to report.
@@ -62,4 +74,6 @@ message GetAlchemyFunctionResponse {
   string version_status_message = 3;
   // input is the current version's Arrow input, one field per scalar column. It is empty for any other contract.
   repeated ConfigField input = 4;
+  // key_columns are the current version's non-nullable Arrow output columns, the ones a source's primary key may name.
+  repeated string key_columns = 5;
 }

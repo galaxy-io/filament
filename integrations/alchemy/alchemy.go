@@ -163,7 +163,7 @@ func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (trans
 	}
 	arrowContract := v.GetSpec().GetContract().GetArrow()
 	if arrowContract == nil {
-		return transform.Contract{}, errors.New("function has no Arrow contract; alchemy steps need one")
+		return transform.Contract{}, errors.New("function has no Arrow contract")
 	}
 	in, err := decodeSchema(arrowContract.GetInputSchema())
 	if err != nil {

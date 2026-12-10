@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ingestion/v1/alchemy.proto.
  */
 export const file_ingestion_v1_alchemy: GenFile = /*@__PURE__*/
-  fileDesc("Chppbmdlc3Rpb24vdjEvYWxjaGVteS5wcm90bxIMaW5nZXN0aW9uLnYxImIKG0xpc3RBbGNoZW15RnVuY3Rpb25zUmVxdWVzdBIOCgZzZWFyY2gYASABKAkSMwoKcGFnaW5hdGlvbhgCIAEoCzIfLmluZ2VzdGlvbi52MS5QYWdpbmF0aW9uUmVxdWVzdCKBAgoPQWxjaGVteUZ1bmN0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSFwoPY3VycmVudF92ZXJzaW9uGAQgASgDEjgKDWNvbnRyYWN0X2tpbmQYBSABKA4yIS5pbmdlc3Rpb24udjEuQWxjaGVteUNvbnRyYWN0S2luZBIPCgdydW50aW1lGAYgASgJEh0KFXJ1bnRpbWVfZGFya19pY29uX3VybBgHIAEoCRIeChZydW50aW1lX2xpZ2h0X2ljb25fdXJsGAggASgJEhwKFHJ1bnRpbWVfaGFuZGxlcl9wYXRoGAkgASgJIqUBChxMaXN0QWxjaGVteUZ1bmN0aW9uc1Jlc3BvbnNlEg8KB2VuYWJsZWQYASABKAgSMAoJZnVuY3Rpb25zGAMgAygLMh0uaW5nZXN0aW9uLnYxLkFsY2hlbXlGdW5jdGlvbhI0CgpwYWdpbmF0aW9uGAQgASgLMiAuaW5nZXN0aW9uLnYxLlBhZ2luYXRpb25SZXNwb25zZUoECAIQA1IGdWlfdXJsIjgKGUdldEFsY2hlbXlGdW5jdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoAyLTAQoaR2V0QWxjaGVteUZ1bmN0aW9uUmVzcG9uc2USLwoIZnVuY3Rpb24YASABKAsyHS5pbmdlc3Rpb24udjEuQWxjaGVteUZ1bmN0aW9uEjoKDnZlcnNpb25fc3RhdHVzGAIgASgOMiIuaW5nZXN0aW9uLnYxLkFsY2hlbXlWZXJzaW9uU3RhdHVzEh4KFnZlcnNpb25fc3RhdHVzX21lc3NhZ2UYAyABKAkSKAoFaW5wdXQYBCADKAsyGS5pbmdlc3Rpb24udjEuQ29uZmlnRmllbGQqhAEKE0FsY2hlbXlDb250cmFjdEtpbmQSJQohQUxDSEVNWV9DT05UUkFDVF9LSU5EX1VOU1BFQ0lGSUVEEAASHwobQUxDSEVNWV9DT05UUkFDVF9LSU5EX0FSUk9XEAESJQohQUxDSEVNWV9DT05UUkFDVF9LSU5EX0pTT05fU0NIRU1BEAIqqAEKFEFsY2hlbXlWZXJzaW9uU3RhdHVzEiYKIkFMQ0hFTVlfVkVSU0lPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIjCh9BTENIRU1ZX1ZFUlNJT05fU1RBVFVTX0JVSUxESU5HEAESIAocQUxDSEVNWV9WRVJTSU9OX1NUQVRVU19SRUFEWRACEiEKHUFMQ0hFTVlfVkVSU0lPTl9TVEFUVVNfRkFJTEVEEANiBnByb3RvMw", [file_ingestion_v1_common, file_ingestion_v1_pagination]);
+  fileDesc("Chppbmdlc3Rpb24vdjEvYWxjaGVteS5wcm90bxIMaW5nZXN0aW9uLnYxImIKG0xpc3RBbGNoZW15RnVuY3Rpb25zUmVxdWVzdBIOCgZzZWFyY2gYASABKAkSMwoKcGFnaW5hdGlvbhgCIAEoCzIfLmluZ2VzdGlvbi52MS5QYWdpbmF0aW9uUmVxdWVzdCKXAgoPQWxjaGVteUZ1bmN0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSFwoPY3VycmVudF92ZXJzaW9uGAQgASgDEjgKDWNvbnRyYWN0X2tpbmQYBSABKA4yIS5pbmdlc3Rpb24udjEuQWxjaGVteUNvbnRyYWN0S2luZBIPCgdydW50aW1lGAYgASgJEh0KFXJ1bnRpbWVfZGFya19pY29uX3VybBgHIAEoCRIeChZydW50aW1lX2xpZ2h0X2ljb25fdXJsGAggASgJEhwKFHJ1bnRpbWVfaGFuZGxlcl9wYXRoGAkgASgJEhQKDHNjYWxhcl9pbnB1dBgKIAEoCCLVAQocTGlzdEFsY2hlbXlGdW5jdGlvbnNSZXNwb25zZRIPCgdlbmFibGVkGAEgASgIEjAKCWZ1bmN0aW9ucxgDIAMoCzIdLmluZ2VzdGlvbi52MS5BbGNoZW15RnVuY3Rpb24SNAoKcGFnaW5hdGlvbhgEIAEoCzIgLmluZ2VzdGlvbi52MS5QYWdpbmF0aW9uUmVzcG9uc2USLgoIcnVudGltZXMYBSADKAsyHC5pbmdlc3Rpb24udjEuQWxjaGVteVJ1bnRpbWVKBAgCEANSBnVpX3VybCJaCg5BbGNoZW15UnVudGltZRIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRIVCg1kYXJrX2ljb25fdXJsGAMgASgJEhYKDmxpZ2h0X2ljb25fdXJsGAQgASgJIjgKGUdldEFsY2hlbXlGdW5jdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoAyLoAQoaR2V0QWxjaGVteUZ1bmN0aW9uUmVzcG9uc2USLwoIZnVuY3Rpb24YASABKAsyHS5pbmdlc3Rpb24udjEuQWxjaGVteUZ1bmN0aW9uEjoKDnZlcnNpb25fc3RhdHVzGAIgASgOMiIuaW5nZXN0aW9uLnYxLkFsY2hlbXlWZXJzaW9uU3RhdHVzEh4KFnZlcnNpb25fc3RhdHVzX21lc3NhZ2UYAyABKAkSKAoFaW5wdXQYBCADKAsyGS5pbmdlc3Rpb24udjEuQ29uZmlnRmllbGQSEwoLa2V5X2NvbHVtbnMYBSADKAkqhAEKE0FsY2hlbXlDb250cmFjdEtpbmQSJQohQUxDSEVNWV9DT05UUkFDVF9LSU5EX1VOU1BFQ0lGSUVEEAASHwobQUxDSEVNWV9DT05UUkFDVF9LSU5EX0FSUk9XEAESJQohQUxDSEVNWV9DT05UUkFDVF9LSU5EX0pTT05fU0NIRU1BEAIqqAEKFEFsY2hlbXlWZXJzaW9uU3RhdHVzEiYKIkFMQ0hFTVlfVkVSU0lPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIjCh9BTENIRU1ZX1ZFUlNJT05fU1RBVFVTX0JVSUxESU5HEAESIAocQUxDSEVNWV9WRVJTSU9OX1NUQVRVU19SRUFEWRACEiEKHUFMQ0hFTVlfVkVSU0lPTl9TVEFUVVNfRkFJTEVEEANiBnByb3RvMw", [file_ingestion_v1_common, file_ingestion_v1_pagination]);
 
 /**
  * ListAlchemyFunctionsRequest pages the caller's alchemy functions, optionally narrowed by name.
@@ -92,6 +92,13 @@ export type AlchemyFunction = Message<"ingestion.v1.AlchemyFunction"> & {
    * @generated from field: string runtime_handler_path = 9;
    */
   runtimeHandlerPath: string;
+
+  /**
+   * scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs.
+   *
+   * @generated from field: bool scalar_input = 10;
+   */
+  scalarInput: boolean;
 };
 
 /**
@@ -121,6 +128,13 @@ export type ListAlchemyFunctionsResponse = Message<"ingestion.v1.ListAlchemyFunc
    * @generated from field: ingestion.v1.PaginationResponse pagination = 4;
    */
   pagination?: PaginationResponse | undefined;
+
+  /**
+   * runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has.
+   *
+   * @generated from field: repeated ingestion.v1.AlchemyRuntime runtimes = 5;
+   */
+  runtimes: AlchemyRuntime[];
 };
 
 /**
@@ -129,6 +143,40 @@ export type ListAlchemyFunctionsResponse = Message<"ingestion.v1.ListAlchemyFunc
  */
 export const ListAlchemyFunctionsResponseSchema: GenMessage<ListAlchemyFunctionsResponse> = /*@__PURE__*/
   messageDesc(file_ingestion_v1_alchemy, 2);
+
+/**
+ * AlchemyRuntime is one language runtime a function can be written in.
+ *
+ * @generated from message ingestion.v1.AlchemyRuntime
+ */
+export type AlchemyRuntime = Message<"ingestion.v1.AlchemyRuntime"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string label = 2;
+   */
+  label: string;
+
+  /**
+   * @generated from field: string dark_icon_url = 3;
+   */
+  darkIconUrl: string;
+
+  /**
+   * @generated from field: string light_icon_url = 4;
+   */
+  lightIconUrl: string;
+};
+
+/**
+ * Describes the message ingestion.v1.AlchemyRuntime.
+ * Use `create(AlchemyRuntimeSchema)` to create a new message.
+ */
+export const AlchemyRuntimeSchema: GenMessage<AlchemyRuntime> = /*@__PURE__*/
+  messageDesc(file_ingestion_v1_alchemy, 3);
 
 /**
  * GetAlchemyFunctionRequest names one function to describe, and optionally a version whose build to report.
@@ -152,7 +200,7 @@ export type GetAlchemyFunctionRequest = Message<"ingestion.v1.GetAlchemyFunction
  * Use `create(GetAlchemyFunctionRequestSchema)` to create a new message.
  */
 export const GetAlchemyFunctionRequestSchema: GenMessage<GetAlchemyFunctionRequest> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_alchemy, 3);
+  messageDesc(file_ingestion_v1_alchemy, 4);
 
 /**
  * @generated from message ingestion.v1.GetAlchemyFunctionResponse
@@ -181,6 +229,13 @@ export type GetAlchemyFunctionResponse = Message<"ingestion.v1.GetAlchemyFunctio
    * @generated from field: repeated ingestion.v1.ConfigField input = 4;
    */
   input: ConfigField[];
+
+  /**
+   * key_columns are the current version's non-nullable Arrow output columns, the ones a source's primary key may name.
+   *
+   * @generated from field: repeated string key_columns = 5;
+   */
+  keyColumns: string[];
 };
 
 /**
@@ -188,7 +243,7 @@ export type GetAlchemyFunctionResponse = Message<"ingestion.v1.GetAlchemyFunctio
  * Use `create(GetAlchemyFunctionResponseSchema)` to create a new message.
  */
 export const GetAlchemyFunctionResponseSchema: GenMessage<GetAlchemyFunctionResponse> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_alchemy, 4);
+  messageDesc(file_ingestion_v1_alchemy, 5);
 
 /**
  * AlchemyContractKind is how a function types its boundary; only ARROW can back a transform step.

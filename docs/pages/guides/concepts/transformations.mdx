@@ -105,7 +105,9 @@ column must keep its type.
 An alchemy step sends the batch to a function running on
 [alchemy](https://github.com/galaxy-io/alchemy) and takes what it returns as the
 row. The version is required, so every run of a pipeline runs the same code.
-Publishing a new version changes nothing until the step is pinned to it.
+Publishing a new version changes nothing until the step is pinned to it. To
+load the rows a function fetches as a table of their own, use the
+[Alchemy source](/pages/connectors/sources/alchemy) instead.
 
 The function must have an Arrow contract. Its input names the columns it reads.
 Each one must exist with the same Arrow type, and a nullable column needs a

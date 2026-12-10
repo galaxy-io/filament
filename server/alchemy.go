@@ -32,9 +32,10 @@ const alchemyRPCTimeout = 30 * time.Second
 // alchemyRuntimesTimeout bounds the runtime lookup that only decorates a response.
 const alchemyRuntimesTimeout = 5 * time.Second
 
-// runtimeCache holds the last runtime list alchemy returned.
+// runtimeCache holds the last runtime list alchemy returned, in its order and by image.
 type runtimeCache struct {
 	mu      sync.Mutex
+	list    []*functionsv1.Runtime
 	byImage map[string]*functionsv1.Runtime
 	at      time.Time
 }
@@ -67,10 +68,19 @@ func (a *Server) ListAlchemyFunctions(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, alchemyError("list alchemy functions", err)
 	}
-	runtimes := a.alchemyRuntimes(ctx)
+	list, runtimes := a.alchemyRuntimes(ctx)
 	resp := &ingestionv1.ListAlchemyFunctionsResponse{
 		Enabled:   true,
 		Functions: make([]*ingestionv1.AlchemyFunction, 0, len(out.Msg.GetFunctions())),
+		Runtimes:  make([]*ingestionv1.AlchemyRuntime, 0, len(list)),
+	}
+	for _, rt := range list {
+		resp.Runtimes = append(resp.Runtimes, &ingestionv1.AlchemyRuntime{
+			Id:           rt.GetId(),
+			Label:        rt.GetLabel(),
+			DarkIconUrl:  rt.GetDarkIconUrl(),
+			LightIconUrl: rt.GetLightIconUrl(),
+		})
 	}
 	if p := out.Msg.GetPagination(); p != nil {
 		resp.Pagination = &ingestionv1.PaginationResponse{Total: p.GetTotal(), PreviousCursor: p.PreviousCursor, NextCursor: p.NextCursor}
@@ -106,9 +116,12 @@ func (a *Server) GetAlchemyFunction(ctx context.Context, req *connect.Request[in
 		resp.VersionStatusMessage = version.Msg.GetVersion().GetStatusMessage()
 	}
 	// Runtimes only decorate the function, so they go last and cannot spend the version lookup's time.
-	input := alchemy.ParameterFields(out.Msg.GetFunction().GetCurrentVersion().GetSpec().GetContract().GetArrow().GetInputSchema())
+	contract := out.Msg.GetFunction().GetCurrentVersion().GetSpec().GetContract().GetArrow()
+	input := alchemy.ParameterFields(contract.GetInputSchema())
 	resp.Input = convert.ConfigSchemaToProto(filament.ConfigSchema{Fields: input}).GetFields()
-	resp.Function = alchemyFunction(out.Msg.GetFunction(), a.alchemyRuntimes(ctx))
+	resp.KeyColumns = alchemy.KeyColumns(contract.GetOutputSchema())
+	_, runtimes := a.alchemyRuntimes(ctx)
+	resp.Function = alchemyFunction(out.Msg.GetFunction(), runtimes)
 	return connect.NewResponse(resp), nil
 }
 
@@ -133,6 +146,7 @@ func alchemyFunction(fn *functionsv1.Function, runtimes map[string]*functionsv1.
 		Description:    fn.GetDescription(),
 		CurrentVersion: current.GetVersion(),
 		ContractKind:   contractKind(current.GetSpec().GetContract()),
+		ScalarInput:    alchemy.ScalarInput(current.GetSpec().GetContract().GetArrow().GetInputSchema()),
 	}
 	if rt, ok := runtimes[current.GetSpec().GetImage()]; ok {
 		item.Runtime = rt.GetLabel()
@@ -153,13 +167,13 @@ func contractKind(c *functionsv1.Contract) ingestionv1.AlchemyContractKind {
 	return ingestionv1.AlchemyContractKind_ALCHEMY_CONTRACT_KIND_UNSPECIFIED
 }
 
-// alchemyRuntimes indexes runtimes by image; they only decorate the list, so a failure is logged, not returned.
-func (a *Server) alchemyRuntimes(ctx context.Context) map[string]*functionsv1.Runtime {
+// alchemyRuntimes lists runtimes in alchemy's order and indexes them by image; they only decorate the list, so a failure is logged, not returned, and the last good lookup is served until a refresh succeeds.
+func (a *Server) alchemyRuntimes(ctx context.Context) ([]*functionsv1.Runtime, map[string]*functionsv1.Runtime) {
 	a.runtimes.mu.Lock()
-	cached, at := a.runtimes.byImage, a.runtimes.at
+	list, cached, at := a.runtimes.list, a.runtimes.byImage, a.runtimes.at
 	a.runtimes.mu.Unlock()
 	if cached != nil && time.Since(at) < alchemyRuntimesTTL {
-		return cached
+		return list, cached
 	}
 	// A shorter deadline keeps a stalled lookup from spending the time the caller's real call needs.
 	ctx, cancel := context.WithTimeout(ctx, alchemyRuntimesTimeout)
@@ -171,16 +185,16 @@ func (a *Server) alchemyRuntimes(ctx context.Context) map[string]*functionsv1.Ru
 				filament.Field{Key: "event.name", Value: "alchemy.runtimes.unavailable"},
 				filament.Field{Key: "error", Value: err.Error()})
 		}
-		return nil
+		return list, cached
 	}
 	byImage := make(map[string]*functionsv1.Runtime, len(out.Msg.GetRuntimes()))
 	for _, rt := range out.Msg.GetRuntimes() {
 		byImage[rt.GetImage()] = rt
 	}
 	a.runtimes.mu.Lock()
-	a.runtimes.byImage, a.runtimes.at = byImage, time.Now()
+	a.runtimes.list, a.runtimes.byImage, a.runtimes.at = out.Msg.GetRuntimes(), byImage, time.Now()
 	a.runtimes.mu.Unlock()
-	return byImage
+	return out.Msg.GetRuntimes(), byImage
 }
 
 // alchemyError keeps a caller's own codes, such as a canceled request, and reports anything else as alchemy being unavailable.

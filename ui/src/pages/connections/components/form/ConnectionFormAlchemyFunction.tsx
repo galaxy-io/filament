@@ -12,6 +12,7 @@ import { useAlchemyReturn } from "@/components/alchemy/hooks/useAlchemyReturn";
 import {
   getAlchemyCreateFunctionHref,
   getAlchemyFunctionOption,
+  getAlchemySourceFunctionDisabledReason,
   hasAlchemyRuntimeIcon,
 } from "@/components/alchemy/utils";
 import { INPUT_VARIANT_TO_SELECT_INPUT_VARIANT_MAP } from "@/components/fields/constants";
@@ -28,9 +29,17 @@ import {
 } from "@/api/queries/alchemy";
 
 const createFunctionOption = (fn: AlchemyFunction): SelectOption => ({
-  ...getAlchemyFunctionOption(fn),
+  ...getAlchemyFunctionOption(fn, getAlchemySourceFunctionDisabledReason),
   ...(hasAlchemyRuntimeIcon(fn)
-    ? { leading: <AlchemyRuntimeIcon alchemyFunction={fn} /> }
+    ? {
+        leading: (
+          <AlchemyRuntimeIcon
+            label={fn.runtime}
+            darkIconUrl={fn.runtimeDarkIconUrl}
+            lightIconUrl={fn.runtimeLightIconUrl}
+          />
+        ),
+      }
     : { icon: CubeIcon }),
 });
 

@@ -6,3 +6,4 @@ export const ALCHEMY_RUNTIME_ICON_SIZE = 14;
 export const ALCHEMY_CONNECTOR = "alchemy";
 export const ALCHEMY_FUNCTION_FIELD = "function";
 export const ALCHEMY_PARAMETERS_FIELD = "parameters";
+export const ALCHEMY_PRIMARY_KEY_FIELD = "primary_key";

@@ -234,6 +234,26 @@ func TestRejections(t *testing.T) {
 	}
 }
 
+func TestConnectionChecksInputsAndOutput(t *testing.T) {
+	nested := searchContract()
+	nested.Input = arrow.NewSchema([]arrow.Field{{Name: "tags", Type: arrow.ListOf(arrow.BinaryTypes.String)}}, nil)
+	for name, tt := range map[string]struct {
+		contract transform.Contract
+		want     string
+	}{
+		"usable":       {searchContract(), ""},
+		"nested input": {nested, "only scalar inputs"},
+	} {
+		s := New()
+		s.UseFunctions(&fakeFunctions{contract: tt.contract})
+		s.UseTenant("t1")
+		err := s.TestConnection(context.Background(), filament.NewConfig(searchConfig(nil)))
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Fatalf("%s: error = %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
 func TestExtractCallsTheLatestVersion(t *testing.T) {
 	fns := &fakeFunctions{contract: searchContract()}
 	s := configured(t, fns, map[string]any{"function": search.ID, "parameters": map[string]any{"search": "exa"}})

@@ -58,6 +58,37 @@ func ParameterFields(raw []byte) []filament.ConfigField {
 	return fields
 }
 
+// ScalarInput reports whether every column of an Arrow contract's input is a scalar, which the source needs. raw that
+// is not a schema is not.
+func ScalarInput(raw []byte) bool {
+	schema, err := decodeSchema(raw)
+	if err != nil {
+		return false
+	}
+	for _, f := range schema.Fields() {
+		if arrow.IsNested(f.Type.ID()) {
+			return false
+		}
+	}
+	return true
+}
+
+// KeyColumns names an Arrow contract's non-nullable output columns, the ones a primary key may name. raw that is not a
+// schema yields none.
+func KeyColumns(raw []byte) []string {
+	schema, err := decodeSchema(raw)
+	if err != nil {
+		return nil
+	}
+	var keys []string
+	for _, f := range schema.Fields() {
+		if !f.Nullable {
+			keys = append(keys, f.Name)
+		}
+	}
+	return keys
+}
+
 // EncodeSchema writes a schema-only IPC stream, the form an Arrow contract takes.
 func EncodeSchema(s *arrow.Schema) ([]byte, error) {
 	var buf bytes.Buffer

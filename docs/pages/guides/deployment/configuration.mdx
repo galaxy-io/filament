@@ -164,29 +164,48 @@ remain JSON on standard output; Filament does not export logs through OTLP.
 
 ### Alchemy
 
-Alchemy transform steps run functions on an alchemy server. The server, the
-control plane and workers read these variables.
+Alchemy runs the functions behind the
+[Alchemy source](/pages/connectors/sources/alchemy) and Alchemy transform
+steps. The server, the control plane, workers and standalone read these
+variables.
 
 | Variable | Default | Description |
 |---|---|---|
-| `GALAXY_ALCHEMY_SERVER_URL` | `GALAXY_ALCHEMY_URL` | Alchemy API the server, control plane and workers call. Set it when they reach alchemy at an internal address. Unset with `GALAXY_ALCHEMY_URL` unset disables alchemy steps |
-| `ALCHEMY_BATCH_MAX_BYTES` | `16777216` | Arrow bytes batched into one function call, at most 64 MiB. A call whose encoded input is over alchemy's 64 MiB limit is split by rows |
-| `ALCHEMY_MAX_IN_FLIGHT` | `4` | Function calls a run keeps in flight |
+| `GALAXY_ALCHEMY_SERVER_URL` | `GALAXY_ALCHEMY_URL` | Alchemy API that Filament calls. Set it when Filament reaches Alchemy at an internal address. With both URLs unset, the Alchemy source and Alchemy steps are off |
+| `ALCHEMY_BATCH_MAX_BYTES` | `16777216` | Transform steps only. Arrow bytes batched into one function call, at most 64 MiB. A call whose encoded input is over Alchemy's 64 MiB limit is split by rows |
+| `ALCHEMY_MAX_IN_FLIGHT` | `4` | Transform steps only. Function calls a run keeps in flight |
 
-The transform builder links to Alchemy's UI to create or open a function only
-when `GALAXY_ALCHEMY_URL` is set. For people to come back with the new
+With a URL set, an invalid batch value still stops the process at start, even
+when only the source uses Alchemy.
+
+For the source, set the URL on the server and on every process that executes
+runs. The server answers connection tests, discovery, the function picker and
+the parameter form itself, without sending them to `WORKER_URL`. Runs call the
+function from worker Jobs, from a worker started with `-execute`, or from
+standalone.
+
+The Helm chart sets `GALAXY_ALCHEMY_SERVER_URL` on the server, the control
+plane and workers. It takes the value from `alchemy.serverUrl`, or from
+`galaxy.productUrls.alchemy` when `alchemy.serverUrl` is unset. With neither
+URL set, the source's catalog card reads **Not configured**, and tests and runs
+fail with `alchemy is not configured`.
+
+Links into Alchemy's UI need `GALAXY_ALCHEMY_URL`. Without it, the transform
+builder cannot create or open a function there, and the source's **Function**
+picker offers no **New function**. For people to come back with the new
 function, Alchemy needs `GALAXY_FILAMENT_URL` set to this UI.
 
 Every call carries an idempotency key, so a call retried after a dropped
 connection replays its first result instead of running again. Alchemy keeps
 those results in its function logs bucket and rejects keyed calls without one,
-so configure that bucket on alchemy before running alchemy steps.
+so configure that bucket on Alchemy before using the Alchemy source or Alchemy
+steps.
 
 With `AUTH_PROVIDER=proxy`, each call names the run's tenant in
 `X-Forwarded-Tenant` and `X-Forwarded-Service: filament`. Alchemy must trust
-those headers only from the gateway and filament, so restrict who can reach it
+those headers only from the gateway and Filament, so restrict who can reach it
 with a network policy. With any other provider, or with authentication off,
-filament calls alchemy without auth headers.
+Filament calls Alchemy without auth headers.
 
 ## Server
 
@@ -368,7 +387,7 @@ NATS server, SQLite datastore, and read-only environment secret provider.
 | `NATS_STORE_DIR` | `<temporary directory>/filament-standalone` | Embedded JetStream storage directory |
 | `STORE_PATH` | `<NATS_STORE_DIR>/filament.db` | SQLite database path |
 
-Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS` and the `GALAXY_<PRODUCT>_URL` variables. Its secret provider
+Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS`, the `GALAXY_<PRODUCT>_URL` variables and the [Alchemy](#alchemy) variables. Its secret provider
 maps a reference such as `postgres-creds/dsn` to `POSTGRES_CREDS_DSN`. It
 cannot create, update, or delete secrets.
 

@@ -9,5 +9,5 @@ import (
 const Name = "alchemy"
 
 func init() {
-	registry.RegisterSource(Name, true, func() filament.Source { return New() })
+	registry.RegisterSource(Name, false, func() filament.Source { return New() })
 }

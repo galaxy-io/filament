@@ -13,7 +13,7 @@ import (
 // and the caller's tenant, and leaves everything else to next.
 func Worker(next filament.Worker, fns transform.FunctionService) filament.Worker {
 	only := registry.NewSources()
-	only.RegisterWithPreview(Name, true, func() filament.Source {
+	only.RegisterWithPreview(Name, false, func() filament.Source {
 		source := New()
 		source.UseFunctions(fns)
 		return source
