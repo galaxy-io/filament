@@ -909,6 +909,15 @@ func TestLogSessionEndsWhereATurnWaits(t *testing.T) {
 	if err := s.Acknowledge(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
+	// A position the session reported says nothing of where its decoder is,
+	// which may read it again: only a decoded commit ends the read.
+	turn.at = 3
+	if c, err = s.Read(t.Context(), &controlLog{}, long); err != nil || len(c.Positions) == 0 {
+		t.Fatalf("a read awaiting a reported position = %+v %v, want a commit", c, err)
+	}
+	if err := s.Acknowledge(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
 	// Once there, a read waits for nothing and runs to its boundary.
 	turn.at = 0
 	short := filament.Boundary{MaxRecords: 1 << 20, MaxWait: time.Minute, MaxAge: 200 * time.Millisecond}

@@ -315,9 +315,7 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 	if err != nil {
 		return coverage, err
 	}
-	if err := s.awaitTurn(); err != nil {
-		return coverage, err
-	}
+	s.awaitTurn()
 	end, err := s.readLog(ctx, out, b, yields)
 	if err != nil {
 		return coverage, err
@@ -369,21 +367,20 @@ func (s *LogSession[E]) takeOver(ctx context.Context) error {
 }
 
 // awaitTurn ends the coming log read where a declined turn waits for the log
-// to be, if the turn names a position.
-func (s *LogSession[E]) awaitTurn() (err error) {
+// to be, if the turn names a position. Only an event the read decodes says
+// the log got there: a session that resumed reports a position its decoder
+// reads up to again.
+func (s *LogSession[E]) awaitTurn() {
 	s.await, s.awaited = filament.Position{}, false
 	a, ok := s.opts.Turn.(interface {
 		Awaiting() (filament.Position, bool)
 	})
 	if !ok {
-		return nil
+		return
 	}
 	if s.await, ok = a.Awaiting(); !ok {
 		s.await = filament.Position{}
-		return nil
 	}
-	s.awaited, err = s.past(s.position, s.await)
-	return err
 }
 
 // turn offers the read to the session's turn, if it has one.
