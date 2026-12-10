@@ -101,7 +101,7 @@ func WithSinks(s filament.SinkRegistry) Option { return func(c *Config) { c.Sink
 // WithSecrets sets the secrets provider used to resolve secret refs (default: none).
 func WithSecrets(s filament.Secrets) Option { return func(c *Config) { c.Secrets = s } }
 
-// WithAlchemy enables alchemy transform steps; a nil client leaves them disabled.
+// WithAlchemy enables the alchemy source and transform steps; a nil client leaves them disabled.
 func WithAlchemy(client *alchemy.Client, batch pipeline.FunctionBatch) Option {
 	return func(c *Config) {
 		if client == nil {

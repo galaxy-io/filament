@@ -17,7 +17,7 @@ import (
 	"github.com/galaxy-io/filament/transform"
 )
 
-// Config is what a binary needs for alchemy steps; Functions is nil, not a nil client, when disabled.
+// Config is what a binary needs for the alchemy source and steps; Functions is nil, not a nil client, when disabled.
 type Config struct {
 	Client        *alchemy.Client
 	Functions     transform.FunctionService

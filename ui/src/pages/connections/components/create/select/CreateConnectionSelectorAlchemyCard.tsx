@@ -76,7 +76,7 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
   }, [connector, onConnectorSelect]);
 
   const interactivity = isConnectable
-    ? { isInteractive: true as const, onClick: handleConnect }
+    ? { isInteractive: true as const, onClick: handleConnect, ariaLabel: "Connect Alchemy" }
     : { isInteractive: false as const };
 
   const status = match({ isLoading, isError, isOff })

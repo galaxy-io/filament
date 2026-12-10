@@ -107,7 +107,7 @@ const FIELD_TYPE_TO_FIELD_COMPONENT_MAP: Record<FieldType, FieldComponent> = {
 };
 ```
 
-- `Field` takes `field`, `value`, `onChange`, `variant`, `isDisabled`, `path`, `getError(path)` and `storedSecretRefs`. It computes the label and the per-path error and secret flag, then renders the leaf component.
+- `Field` takes `field`, `value`, `onChange`, `variant`, `isDisabled`, `path`, `getError(path)` and `storedSecretRefs`. It computes the label and the per-path error and secret flag, then renders the leaf component. An optional `component` replaces the leaf for one field, which is how `ConnectionForm` maps `alchemy.function` to `ConnectionFormAlchemyFunction`.
 - Every leaf takes `FieldComponentProps` from `fields/types.ts` (`field`, `value: JsonValue`, `onChange(JsonValue)`, `variant`, `error`, `isDisabled`, `label`, `hasStoredSecret`).
 - Each `FieldX` is one DLS input with its own label. `label` comes from `formatFieldName(field.name)`, `labelTooltip={field.help || undefined}`, `isRequired={field.required}`, `error`, `fillWidth`. `FieldBoolean` and `FieldObject` wrap a DLS `Field` because the checkbox and the code editor have no label of their own. An object with sub-fields is a collapsible `Widget` in `Field.tsx` with its error line under the children, and the child paths are `${path}.${child.name}`. With `isFlat` the children render in place with no `Widget`. `PipelineNodeConfigFields` passes it because pipeline fields already sit in the connection's collapsible card, and an accordion never nests inside another.
 - Placeholders are `Enter ${label}...` for text and `Select ${label}...` for selects.

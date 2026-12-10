@@ -21,6 +21,7 @@ import type { ConfigField, ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 import { type ConnectorSpec, ValidateConfigRequestSchema } from "@/gen/ingestion/v1/connectors_pb";
 
+import { ALCHEMY_CONNECTOR, ALCHEMY_FUNCTION_FIELD } from "@/components/alchemy/constants";
 import { CONNECTOR_KIND_TO_NOUN_MAP } from "@/components/connections/constants";
 import { formatConnectorName, getConnectorFamily } from "@/components/connections/utils";
 import Field from "@/components/fields/Field";
@@ -62,7 +63,7 @@ import { getErrorMessage, isNotFoundError } from "@/utils/errors";
 import { getNameError, isNameValid } from "@/utils/validation";
 
 const CONNECTION_FORM_FIELD_TO_COMPONENT_MAP: Record<string, FieldComponent | undefined> = {
-  "alchemy.function": ConnectionFormAlchemyFunction,
+  [`${ALCHEMY_CONNECTOR}.${ALCHEMY_FUNCTION_FIELD}`]: ConnectionFormAlchemyFunction,
 };
 
 interface ConnectionFormProps {

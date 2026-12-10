@@ -6,7 +6,7 @@ import { AlchemyContractKind, type AlchemyFunction } from "@/gen/ingestion/v1/al
 import { ALCHEMY_REQUEST_PARAM, ALCHEMY_RETURN_LABEL } from "@/components/alchemy/constants";
 import type { AlchemyReturnMessage } from "@/components/alchemy/types";
 
-export const getAlchemyFunctionDisabledReason = (fn: AlchemyFunction): string | undefined => {
+const getAlchemyFunctionDisabledReason = (fn: AlchemyFunction): string | undefined => {
   if (fn.contractKind !== AlchemyContractKind.ARROW) return "Needs an Arrow contract";
   if (fn.currentVersion === 0n) return "No version is ready yet";
   return undefined;
