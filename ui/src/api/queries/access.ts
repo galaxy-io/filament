@@ -25,7 +25,10 @@ import {
 const REFETCH_INTERVAL_MS = 60_000;
 
 /** call pairs a method with the request the caller would send. */
-export const call = <M extends DescMethod>(method: M, request: MessageInitShape<M["input"]>): Call =>
+export const call = <M extends DescMethod>(
+  method: M,
+  request: MessageInitShape<M["input"]>,
+): Call =>
   create(CallSchema, {
     procedure: `/${method.parent.typeName}/${method.name}`,
     request: toBinary(method.input, create(method.input, request)),
@@ -116,11 +119,11 @@ export const usePipelineAccess = ({
   pipelineId?: Pipeline["id"];
   transport?: Transport;
 } = {}) => {
-  const { data } = useQuery(CallCheckService.method.checkCalls, checkCalls(pipelineCalls(pipelineId)), {
-    transport,
-    refetchInterval: REFETCH_INTERVAL_MS,
-    select: allowedOf,
-  });
+  const { data } = useQuery(
+    CallCheckService.method.checkCalls,
+    checkCalls(pipelineCalls(pipelineId)),
+    { transport, refetchInterval: REFETCH_INTERVAL_MS, select: allowedOf },
+  );
   return getPipelineAccess(data);
 };
 

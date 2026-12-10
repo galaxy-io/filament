@@ -27,9 +27,9 @@ import {
 } from "@/gen/ingestion/v1/pipelines_pb";
 
 import type {
+  CreatePipelineModalContextValue,
   CreatePipelineModalResourceRow,
   CreatePipelineModalSinkRow,
-  CreatePipelineModalState,
 } from "@/pages/pipelines/components/create/types";
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
 import type { PipelineNotifierState } from "@/pages/pipelines/components/notifier/types";
@@ -163,7 +163,7 @@ const createEdges = ({
 // The pipeline's first version is saved with it, in one call, so a caller
 // who may create but not update a pipeline is never left with an empty one.
 export const mapCreatePipelineStateToRequest = (
-  state: CreatePipelineModalState,
+  state: CreatePipelineModalContextValue,
   name: Pipeline["name"],
   webhook: WebhookSpec | undefined,
 ): CreatePipelineRequest =>
