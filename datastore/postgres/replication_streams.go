@@ -190,7 +190,8 @@ func (s *Store) ReconcileReplicationStreamResources(ctx context.Context, streamI
 // stream lock: unknown and retired names become pending, names left out are
 // retired, and active names in reset go back to pending so they are read from
 // the beginning again. Names that were retired or are in reset lose the
-// progress of an earlier baseline. Any change moves the membership revision.
+// progress of an earlier baseline and the sink evidence certified with it. Any
+// change moves the membership revision.
 func reconcileStreamMembership(ctx context.Context, q *sqlcgen.Queries, streamID string, tenant filament.TenantID, names []string, bootstrapMode string, reset []string) ([]*sqlcgen.ReplicationStreamResource, error) {
 	before, err := q.ListReplicationStreamResources(ctx, streamID)
 	if err != nil {
@@ -222,6 +223,14 @@ func reconcileStreamMembership(ctx context.Context, q *sqlcgen.Queries, streamID
 	}
 	if err := dropBaselineCursors(ctx, q, streamID, tenant, restarted); err != nil {
 		return nil, fmt.Errorf("datastore/postgres: drop baseline progress: %w", err)
+	}
+	// A restarted resource's first epoch empties its destination, so the sink
+	// evidence certified before it no longer describes what the destination
+	// holds.
+	if len(restarted) > 0 {
+		if err := q.DropLatestStreamEvidence(ctx, sqlcgen.DropLatestStreamEvidenceParams{StreamID: streamID, TenantID: string(tenant), ResourceNames: restarted}); err != nil {
+			return nil, fmt.Errorf("datastore/postgres: drop sink evidence: %w", err)
+		}
 	}
 	rows, err := q.ListReplicationStreamResources(ctx, streamID)
 	if err != nil {
