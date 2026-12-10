@@ -45,16 +45,16 @@ func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlannin
 	return filament.ReplicationStreamPlan{
 		Resources:        append([]string(nil), request.Resources...),
 		ConsumerName:     "filament_" + strings.ReplaceAll(request.ReplicationStreamID, "-", ""),
-		ConsumerConfig:   map[string]any{"kind": "mysql_gtid", "server_id": serverID},
+		ConsumerConfig:   map[string]any{"kind": "mysql_gtid", "server_id": int64(serverID)},
 		ContinuityConfig: map[string]any{"database": request.Config.String("database")},
 	}, nil
 }
 
 // BindReplicationStream runs a stream with the server_id it was planned with.
 func (s *Source) BindReplicationStream(config map[string]any, stream filament.ReplicationStream) (map[string]any, error) {
-	id, ok := stream.ConsumerConfig["server_id"]
-	if !ok {
-		return nil, fmt.Errorf("mysql source: replication stream %q has no server_id", stream.ID)
+	id, err := boundServerID(stream.ConsumerConfig["server_id"])
+	if err != nil {
+		return nil, fmt.Errorf("mysql source: replication stream %q: %w", stream.ID, err)
 	}
 	out := maps.Clone(config)
 	if out == nil {
@@ -62,6 +62,33 @@ func (s *Source) BindReplicationStream(config map[string]any, stream filament.Re
 	}
 	out["server_id"] = id
 	return out, nil
+}
+
+// boundServerID reads a planned server_id as the integer the source's config
+// reads, whether it was planned in this process or decoded from storage.
+func boundServerID(v any) (int64, error) {
+	var id int64
+	switch n := v.(type) {
+	case uint32:
+		id = int64(n)
+	case int:
+		id = int64(n)
+	case int64:
+		id = n
+	case float64:
+		if n != math.Trunc(n) {
+			return 0, fmt.Errorf("server_id %v is not an integer", n)
+		}
+		id = int64(n)
+	case nil:
+		return 0, errors.New("no server_id")
+	default:
+		return 0, fmt.Errorf("server_id has type %T", v)
+	}
+	if id <= 0 || id > math.MaxUint32 {
+		return 0, fmt.Errorf("server_id %d is out of range", id)
+	}
+	return id, nil
 }
 
 // streamServerID derives a server_id from a stream's identity, away from the

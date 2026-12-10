@@ -50,7 +50,7 @@ func TestPlanReplicationStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, ok := plan.ConsumerConfig["server_id"].(uint32)
+	id, ok := plan.ConsumerConfig["server_id"].(int64)
 	if !ok || id < 1<<30 || plan.ConsumerName != "filament_ab" {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -59,12 +59,24 @@ func TestPlanReplicationStream(t *testing.T) {
 		t.Fatalf("two streams share server_id %v: %v", id, err)
 	}
 	request.Config = filament.NewConfig(map[string]any{"replication": "cdc", "server_id": 77})
-	if plan, err = New().PlanReplicationStream(request); err != nil || plan.ConsumerConfig["server_id"] != uint32(77) {
+	if plan, err = New().PlanReplicationStream(request); err != nil || plan.ConsumerConfig["server_id"] != int64(77) {
 		t.Fatalf("configured server_id: %+v %v", plan.ConsumerConfig, err)
 	}
-	bound, err := New().BindReplicationStream(map[string]any{"replication": "cdc"}, filament.ReplicationStream{ConsumerConfig: map[string]any{"server_id": float64(77)}})
-	if err != nil || bound["server_id"] != float64(77) {
-		t.Fatalf("bound = %v %v", bound, err)
+	// A plan bound as planned, or as storage decodes it, configures the
+	// source with its server_id.
+	for _, planned := range []any{plan.ConsumerConfig["server_id"], uint32(77), float64(77)} {
+		bound, err := New().BindReplicationStream(map[string]any{"replication": "cdc"}, filament.ReplicationStream{ConsumerConfig: map[string]any{"server_id": planned}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := configuredServerID(filament.NewConfig(bound)); got != 77 {
+			t.Fatalf("server_id %v (%T) configured %d, want 77", planned, planned, got)
+		}
+	}
+	for _, bad := range []any{nil, float64(1.5), int64(-1), "77"} {
+		if _, err := New().BindReplicationStream(nil, filament.ReplicationStream{ConsumerConfig: map[string]any{"server_id": bad}}); err == nil {
+			t.Fatalf("server_id %v (%T) bound", bad, bad)
+		}
 	}
 }
 
