@@ -4,6 +4,7 @@ package cdc_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -71,12 +72,19 @@ func TestMySQLContinuousWideRowsMakeSmallerWindows(t *testing.T) {
 			done = cursor.Done
 		}
 	}
-	ids := map[string]bool{}
+	// Every seeded row arrives once, and nothing else does.
+	seen := map[string]int{}
 	for _, record := range testutil.DataRecords(out.Records) {
-		ids[record.ID] = true
+		seen[record.ID]++
 	}
-	if len(ids) != 300 {
-		t.Fatalf("destination got %d rows, want 300", len(ids))
+	for id := 1; id <= 300; id++ {
+		if n := seen[strconv.Itoa(id)]; n != 1 {
+			t.Errorf("row %d arrived %d times, want once", id, n)
+		}
+		delete(seen, strconv.Itoa(id))
+	}
+	if len(seen) > 0 {
+		t.Errorf("rows the table never held arrived: %v", seen)
 	}
 	// The anchor, then windows of about 128 rows: 64 MiB of half-MiB rows.
 	if windows < 4 {

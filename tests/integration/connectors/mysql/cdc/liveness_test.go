@@ -15,7 +15,6 @@ import (
 	"github.com/galaxy-io/filament"
 	mysqlsource "github.com/galaxy-io/filament/connectors/mysql/source"
 	"github.com/galaxy-io/filament/streamkit"
-	"github.com/galaxy-io/filament/tests/internal/testutil"
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
 
@@ -30,7 +29,8 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 		// restart closes the session after every certified window and opens
 		// the next from what was certified.
 		restart bool
-		// perWindow bounds the epochs a window takes.
+		// perWindow bounds the certified epochs from one landed window to the
+		// next. A read that certifies nothing is not an epoch.
 		perWindow int
 	}{
 		{"alive", false, 6},
@@ -41,20 +41,7 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 			defer cancel()
 			const rows, windows = 20000, 20
 			table := "busy_" + c.name
-			for _, statement := range []string{
-				fmt.Sprintf("CREATE TABLE %s (id bigint PRIMARY KEY, v varchar(200) NOT NULL)", table),
-				"SET SESSION cte_max_recursion_depth = 100000",
-				fmt.Sprintf("INSERT INTO %s WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < %d) SELECT n, REPEAT('x', 100) FROM g", table, rows),
-			} {
-				conn, err := db.DB.Conn(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := conn.ExecContext(ctx, statement); err != nil {
-					t.Fatalf("%s: %v", statement, err)
-				}
-				_ = conn.Close()
-			}
+			seedTable(t, ctx, db.DB, table, rows)
 			src := mysqlsource.New()
 			// Windows of a thousand rows.
 			if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "page_size": rows / windows / 100})); err != nil {
@@ -84,9 +71,9 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 			session := open()
 			defer func() { _ = session.Close(context.Background()) }()
 			epochs, sessions, landed, began := 0, 1, 0, time.Now()
-			for done := false; !done; {
-				if epochs > windows*c.perWindow {
-					t.Fatalf("%d windows landed in %d epochs over %d sessions", landed, epochs, sessions)
+			for since, done := 0, false; !done; {
+				if since > c.perWindow {
+					t.Fatalf("window %d took over %d epochs; %d epochs over %d sessions", landed+1, c.perWindow, epochs, sessions)
 				}
 				coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 5000, MaxWait: 200 * time.Millisecond, MaxAge: 500 * time.Millisecond})
 				if err != nil {
@@ -96,6 +83,7 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 					continue
 				}
 				epochs++
+				since++
 				if err := session.Acknowledge(ctx, coverage); err != nil {
 					t.Fatal(err)
 				}
@@ -115,7 +103,7 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 				if seq == landed || done {
 					continue
 				}
-				landed = seq
+				landed, since = seq, 0
 				if !c.restart {
 					continue
 				}
@@ -125,40 +113,34 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 				session, sessions = open(), sessions+1
 			}
 			t.Logf("%d epochs over %d sessions in %.1fs", epochs, sessions, time.Since(began).Seconds())
-			// The destination holds what the source holds once the log reads
-			// past the last write.
 			stop()
-			want := sourceIDs(t, ctx, db.DB, table)
-			for range 50 {
-				if got := appliedIDs(out); maps.Equal(got, want) {
-					return
-				}
-				coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 100000, MaxWait: 200 * time.Millisecond, MaxAge: 500 * time.Millisecond})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(coverage.Positions) > 0 {
-					if err := session.Acknowledge(ctx, coverage); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			got := appliedIDs(out)
-			missing, extra := 0, 0
-			for id := range want {
-				if !got[id] {
-					missing++
-				}
-			}
-			for id := range got {
-				if !want[id] {
-					extra++
-				}
-			}
-			t.Fatalf("destination differs from the source: %d missing, %d extra", missing, extra)
+			awaitSource(t, ctx, db.DB, table, session, out)
 		})
 	}
 }
+
+// seedTable creates table with rows rows of 100 bytes. The recursion limit is
+// a session's, so the insert runs on the session that raised it.
+func seedTable(t *testing.T, ctx context.Context, db *sql.DB, table string, rows int) {
+	t.Helper()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	for _, statement := range []string{
+		fmt.Sprintf("CREATE TABLE %s (id bigint PRIMARY KEY, v varchar(200) NOT NULL)", table),
+		"SET SESSION cte_max_recursion_depth = 100000",
+		fmt.Sprintf("INSERT INTO %s WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < %d) SELECT n, REPEAT('x', 100) FROM g", table, rows),
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+}
+
+// txnTimeout bounds one transaction of a fixture's writer.
+const txnTimeout = 30 * time.Second
 
 // writeSteadily changes, deletes and inserts rows across the table in small
 // transactions until stopped.
@@ -168,26 +150,7 @@ func writeSteadily(t *testing.T, ctx context.Context, db *sql.DB, table string, 
 	n := 0
 	wg.Go(func() {
 		for i := 0; ctx.Err() == nil; i++ {
-			tx, err := db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-			if err != nil {
-				t.Errorf("writer: %v", err)
-				return
-			}
-			for _, s := range []struct {
-				sql  string
-				args []any
-			}{
-				{"UPDATE " + table + " SET v = ? WHERE id = ?", []any{"u" + strconv.Itoa(i), (i*7919)%rows + 1}},
-				{"DELETE FROM " + table + " WHERE id = ?", []any{(i*104729)%rows + 1}},
-				{"INSERT INTO " + table + " VALUES (?, 'new')", []any{1000000 + i}},
-			} {
-				if _, err := tx.ExecContext(context.Background(), s.sql, s.args...); err != nil {
-					_ = tx.Rollback()
-					t.Errorf("writer: %v", err)
-					return
-				}
-			}
-			if err := tx.Commit(); err != nil {
+			if err := writeOnce(ctx, db, table, rows, i); err != nil {
 				t.Errorf("writer: %v", err)
 				return
 			}
@@ -195,42 +158,119 @@ func writeSteadily(t *testing.T, ctx context.Context, db *sql.DB, table string, 
 			time.Sleep(2 * time.Millisecond)
 		}
 	})
-	// Stopping twice is safe, so a test defers it as well as stopping when
-	// it needs the writes done.
+	// Stopping twice is safe, so a test defers it as well as stopping when it
+	// needs the writes done.
 	return sync.OnceFunc(func() { cancel(); wg.Wait(); t.Logf("writer: %d transactions", n) })
 }
 
-func sourceIDs(t *testing.T, ctx context.Context, db *sql.DB, table string) map[string]bool {
+// writeOnce commits one of writeSteadily's transactions. Stopping the writer
+// lets the transaction finish, so it runs under a deadline of its own, which
+// ends it if the server stops answering.
+func writeOnce(ctx context.Context, db *sql.DB, table string, rows, i int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txnTimeout)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	for _, s := range []struct {
+		sql  string
+		args []any
+	}{
+		{"UPDATE " + table + " SET v = ? WHERE id = ?", []any{"u" + strconv.Itoa(i), (i*7919)%rows + 1}},
+		{"DELETE FROM " + table + " WHERE id = ?", []any{(i*104729)%rows + 1}},
+		{"INSERT INTO " + table + " VALUES (?, 'new')", []any{1000000 + i}},
+	} {
+		if _, err := tx.ExecContext(ctx, s.sql, s.args...); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// awaitSource reads until the destination holds what the source holds, once
+// the source stops changing. It compares the rows after every read it allows.
+func awaitSource(t *testing.T, ctx context.Context, db *sql.DB, table string, session filament.StreamSession, out *collector) {
 	t.Helper()
-	rows, err := db.QueryContext(ctx, "SELECT id FROM "+table)
+	want := sourceRows(t, ctx, db, table)
+	for reads := 0; ; reads++ {
+		got := appliedRows(t, out, table)
+		if maps.Equal(got, want) {
+			return
+		}
+		if reads == 50 {
+			t.Fatalf("destination differs from the source: %s", rowsDiff(got, want))
+		}
+		readEpoch(t, ctx, session, out)
+	}
+}
+
+// sourceRows is each row's v by id.
+func sourceRows(t *testing.T, ctx context.Context, db *sql.DB, table string) map[string]string {
+	t.Helper()
+	rows, err := db.QueryContext(ctx, "SELECT id, v FROM "+table)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
-	ids := map[string]bool{}
+	got := map[string]string{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, v string
+		if err := rows.Scan(&id, &v); err != nil {
 			t.Fatal(err)
 		}
-		ids[id] = true
+		got[id] = v
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	return ids
+	return got
 }
 
-// appliedIDs replays what the stream sent: a baseline row lands, a log row
-// lands or leaves.
-func appliedIDs(out *collector) map[string]bool {
-	ids := map[string]bool{}
-	for _, record := range testutil.DataRecords(out.Records) {
-		if record.Op == filament.OpDelete {
-			delete(ids, record.ID)
+// appliedRows replays what the stream sent for table, each row's v by id: a
+// baseline row lands, a log row lands or leaves.
+func appliedRows(t *testing.T, out *collector, table string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for _, batch := range out.BatchesFor(table) {
+		if batch.Drained || batch.Control != nil {
 			continue
 		}
-		ids[record.ID] = true
+		rows := batch.Rows()
+		id, v := rows.Schema().FieldIndices("id"), rows.Schema().FieldIndices("v")
+		if len(id) != 1 || len(v) != 1 {
+			t.Fatalf("a batch of %s lacks id or v: %s", table, rows.Schema())
+		}
+		for i := range int(rows.NumRows()) {
+			key := rows.Column(id[0]).ValueStr(i)
+			if batch.Op(i) == filament.OpDelete {
+				delete(got, key)
+				continue
+			}
+			got[key] = rows.Column(v[0]).ValueStr(i)
+		}
 	}
-	return ids
+	return got
+}
+
+// rowsDiff counts the rows got lacks, holds without want, and holds with
+// another value.
+func rowsDiff(got, want map[string]string) string {
+	missing, extra, stale := 0, 0, 0
+	for id, v := range want {
+		g, ok := got[id]
+		switch {
+		case !ok:
+			missing++
+		case g != v:
+			stale++
+		}
+	}
+	for id := range got {
+		if _, ok := want[id]; !ok {
+			extra++
+		}
+	}
+	return fmt.Sprintf("%d missing, %d extra, %d stale", missing, extra, stale)
 }

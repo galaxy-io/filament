@@ -117,14 +117,29 @@ func readBounded(t *testing.T, ctx context.Context, db *testcontainers.MySQL, ta
 }
 
 // readContinuous streams the table's changes made by change, certifying what
-// it reads, and stops at the first error or once the log is idle.
+// it reads, until the read fails or delivers the insert of 7 that change ends
+// with.
 func readContinuous(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int, change func()) ([]testutil.Record, error) {
+	t.Helper()
+	stream := openStream(t, ctx, db, table, serverID)
+	change()
+	err := stream.until(t, ctx, "7")
+	return testutil.DataRecords(stream.out.Records), err
+}
+
+// statementStream is a stream of one table with no baseline.
+type statementStream struct {
+	session filament.StreamSession
+	out     *collector
+}
+
+func openStream(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int) *statementStream {
 	t.Helper()
 	src := mysqlsource.New()
 	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none", "server_id": serverID})); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = src.Teardown(context.Background()) }()
+	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
 	session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
 		Resources:      []string{table},
 		Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: table, Generation: 1, Token: 1},
@@ -133,24 +148,37 @@ func readContinuous(t *testing.T, ctx context.Context, db *testcontainers.MySQL,
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = session.Close(context.Background()) }()
-	change()
+	t.Cleanup(func() { _ = session.Close(context.Background()) })
 	out := &collector{}
-	defer out.Release()
-	for idle := 0; idle < 3; {
-		coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 1000, MaxWait: 300 * time.Millisecond, MaxAge: 300 * time.Millisecond})
+	t.Cleanup(out.Release)
+	return &statementStream{session: session, out: out}
+}
+
+// until reads and certifies until a read fails, which it returns, or the
+// stream delivers a row with id.
+func (s *statementStream) until(t *testing.T, ctx context.Context, id string) error {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		for _, row := range testutil.DataRecords(s.out.Records) {
+			if row.ID == id {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stream never delivered row %s or failed", id)
+		}
+		coverage, err := s.session.Read(ctx, s.out, filament.Boundary{MaxRecords: 1000, MaxWait: 300 * time.Millisecond, MaxAge: 300 * time.Millisecond})
 		if err != nil {
-			return testutil.DataRecords(out.Records), err
+			return err
 		}
 		if len(coverage.Positions) == 0 {
-			idle++
 			continue
 		}
-		if err := session.Acknowledge(ctx, coverage); err != nil {
+		if err := s.session.Acknowledge(ctx, coverage); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return testutil.DataRecords(out.Records), nil
 }
 
 // A statement run from another default schema can still change a streamed
@@ -176,13 +204,14 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 	}
 	table := "`" + db.Database + "`.reordered"
 	run("CREATE DATABASE elsewhere", "USE elsewhere", "CREATE TABLE "+table+" (id bigint PRIMARY KEY, a int NOT NULL, b int NOT NULL)")
-	_, err = readContinuous(t, ctx, db, "reordered", 62440, func() {
-		run("CREATE TABLE elsewhere.unrelated (id int PRIMARY KEY)",
-			"INSERT INTO "+table+" VALUES (1, 10, 20)",
-			"ALTER TABLE "+table+" MODIFY b int NOT NULL AFTER id",
-			"INSERT INTO "+table+" VALUES (2, 30, 40)")
-	})
-	if err == nil || !strings.Contains(err.Error(), "changed during the session") {
+	// The stream reads past a statement that leaves its table alone.
+	stream := openStream(t, ctx, db, "reordered", 62440)
+	run("CREATE TABLE elsewhere.unrelated (id int PRIMARY KEY)", "INSERT INTO "+table+" VALUES (1, 10, 20)")
+	if err := stream.until(t, ctx, "1"); err != nil {
+		t.Fatalf("the stream stopped before the reorder: %v", err)
+	}
+	run("ALTER TABLE "+table+" MODIFY b int NOT NULL AFTER id", "INSERT INTO "+table+" VALUES (2, 30, 40)")
+	if err := stream.until(t, ctx, "2"); err == nil || !strings.Contains(err.Error(), "changed during the session") {
 		t.Fatalf("err = %v, want the session to end at the reorder", err)
 	}
 }

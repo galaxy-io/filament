@@ -4,9 +4,10 @@ package cdc_test
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,29 +17,17 @@ import (
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
 
-// A worker that dies while a window is held leaves the window's changes in the
-// binlog. If the server purges them before the next worker starts, that worker
-// must refuse the stream rather than land a window it cannot correct, and a
-// resync must copy the table whole again.
+// A worker that dies with a window planned leaves the changes the window must
+// learn in the binlog, from the GTID set the window was planned at, which is
+// older than the certified position. If the server purges them before the
+// next worker starts, that worker must refuse the stream rather than land a
+// window it cannot correct, and a resync must copy the table whole again.
 func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 	db := testcontainers.MySQLContainer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	const table, rows = "purged_rows", 20000
-	for _, statement := range []string{
-		fmt.Sprintf("CREATE TABLE %s (id bigint PRIMARY KEY, v varchar(200) NOT NULL)", table),
-		"SET SESSION cte_max_recursion_depth = 100000",
-		fmt.Sprintf("INSERT INTO %s WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < %d) SELECT n, REPEAT('x', 100) FROM g", table, rows),
-	} {
-		conn, err := db.DB.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-		_ = conn.Close()
-	}
+	seedTable(t, ctx, db.DB, table, rows)
 	src := mysqlsource.New()
 	// Windows of a thousand rows, so the baseline is far from done when the
 	// worker dies.
@@ -56,15 +45,20 @@ func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 	stop := writeSteadily(t, ctx, db.DB, table, rows)
 	defer stop()
 
-	// Read until a window has landed and the next is held, then die.
+	// Read until a window has landed and the next is planned at a set older
+	// than the certified position, so a worker must read the binlog from
+	// before it, then die.
 	out := &collector{}
 	defer out.Release()
-	session, err := src.OpenStream(ctx, opts)
+	first, err := src.OpenStream(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for held := false; !held; {
-		coverage := readEpoch(t, ctx, session, out)
+	closeFirst := sync.OnceValue(func() error { return first.Close(context.Background()) })
+	defer func() { _ = closeFirst() }()
+	var since string
+	for since == "" {
+		coverage := readEpoch(t, ctx, first, out)
 		if len(coverage.Positions) == 0 {
 			continue
 		}
@@ -72,9 +66,9 @@ func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 		if len(coverage.Activated) > 0 {
 			t.Fatal("the baseline finished before the worker died")
 		}
-		held = baselineSeq(t, opts.CommittedPositions) >= 2
+		since = plannedSince(t, opts.CommittedPositions)
 	}
-	if err := session.Close(ctx); err != nil {
+	if err := closeFirst(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -94,11 +88,12 @@ func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 
 	opts.Attempt.Token++
 	opts.CommittedPositions = maps.Clone(opts.CommittedPositions)
-	if unexpected, err := src.OpenStream(ctx, opts); err == nil || !strings.Contains(err.Error(), "no longer holds") || !strings.Contains(err.Error(), "resync") {
+	// The binlog is read from the window's set, so that is what it lacks.
+	if unexpected, err := src.OpenStream(ctx, opts); err == nil || !strings.Contains(err.Error(), "no longer holds transactions after \""+since+"\"") || !strings.Contains(err.Error(), "resync") {
 		if unexpected != nil {
 			_ = unexpected.Close(ctx)
 		}
-		t.Fatalf("open behind the purged binlog = %v, want a refusal that asks for a resync", err)
+		t.Fatalf("open behind the purged binlog = %v, want a refusal after the window's set %q that asks for a resync", err, since)
 	}
 
 	// A resync starts a new generation from nothing and copies what the table
@@ -109,7 +104,8 @@ func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 	opts.MembershipRevision++
 	resynced := &collector{}
 	defer resynced.Release()
-	if session, err = src.OpenStream(ctx, opts); err != nil {
+	session, err := src.OpenStream(ctx, opts)
+	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = session.Close(context.Background()) }()
@@ -120,8 +116,8 @@ func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 		coverage := readEpoch(t, ctx, session, resynced)
 		done = len(coverage.Activated) > 0
 	}
-	if got, want := appliedIDs(resynced), sourceIDs(t, ctx, db.DB, table); !maps.Equal(got, want) {
-		t.Fatalf("resynced destination holds %d rows, source %d", len(got), len(want))
+	if got, want := appliedRows(t, resynced, table), sourceRows(t, ctx, db.DB, table); !maps.Equal(got, want) {
+		t.Fatalf("resynced destination differs from the source: %s", rowsDiff(got, want))
 	}
 }
 
@@ -139,6 +135,41 @@ func readEpoch(t *testing.T, ctx context.Context, session filament.StreamSession
 		t.Fatal(err)
 	}
 	return coverage
+}
+
+// plannedSince is the GTID set the certified baseline cursor's next window was
+// planned at, when that is older than the certified log position, and empty
+// otherwise.
+func plannedSince(t *testing.T, positions filament.DomainPositions) string {
+	t.Helper()
+	var since, at string
+	for _, p := range positions {
+		switch p.Codec {
+		case mysqlsource.PositionCodec:
+			at = string(p.Value)
+		case mysqlsource.BaselineCodec:
+			cursor, err := streamkit.ParseBaselineCursor(p.Codec, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var progress struct {
+				Hi    []string `json:"hi"`
+				Since string   `json:"since"`
+			}
+			if len(cursor.Token) > 0 {
+				if err := json.Unmarshal(cursor.Token, &progress); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if cursor.Seq >= 2 && len(progress.Hi) > 0 {
+				since = progress.Since
+			}
+		}
+	}
+	if since == "" || since == at {
+		return ""
+	}
+	return since
 }
 
 // baselineSeq is the sequence of the baseline cursor among the positions, or

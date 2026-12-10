@@ -28,7 +28,9 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	exec := func(statements ...string) {
+	// exec fails the test it is given, so a subtest's failure stops only that
+	// subtest.
+	exec := func(t *testing.T, statements ...string) {
 		t.Helper()
 		for _, statement := range statements {
 			if _, err := conn.ExecContext(ctx, statement); err != nil {
@@ -36,7 +38,7 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 			}
 		}
 	}
-	exec("SET SESSION sql_generate_invisible_primary_key = ON",
+	exec(t, "SET SESSION sql_generate_invisible_primary_key = ON",
 		"CREATE TABLE invisible_bounded (name varchar(40) NOT NULL, v int)",
 		"CREATE TABLE invisible_continuous (name varchar(40) NOT NULL, v int)",
 		"INSERT INTO invisible_bounded (name, v) VALUES ('a', 1), ('b', 2), ('c', 3)",
@@ -63,7 +65,7 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 		if got := changes(initial.Records); !slices.Equal(got, []string{"insert:1", "insert:2", "insert:3"}) {
 			t.Fatalf("snapshot = %v", got)
 		}
-		exec("UPDATE invisible_bounded SET v = 9 WHERE name = 'b'", "DELETE FROM invisible_bounded WHERE name = 'c'")
+		exec(t, "UPDATE invisible_bounded SET v = 9 WHERE name = 'b'", "DELETE FROM invisible_bounded WHERE name = 'c'")
 		out := &testutil.CollectSink{}
 		defer out.Release()
 		if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{
@@ -90,7 +92,7 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 		defer func() { _ = session.Close(context.Background()) }()
 		out := &collector{}
 		defer out.Release()
-		exec("UPDATE invisible_continuous SET v = 9 WHERE name = 'b'")
+		exec(t, "UPDATE invisible_continuous SET v = 9 WHERE name = 'b'")
 		for activated := false; !activated; {
 			coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 1000, MaxWait: 300 * time.Millisecond, MaxAge: 300 * time.Millisecond})
 			if err != nil {
@@ -114,7 +116,7 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 
 	// A unique key is not a primary key, though InnoDB clusters on it.
 	t.Run("unique key", func(t *testing.T) {
-		exec("SET SESSION sql_generate_invisible_primary_key = OFF",
+		exec(t, "SET SESSION sql_generate_invisible_primary_key = OFF",
 			"CREATE TABLE unique_only (code varchar(20) NOT NULL, v int, UNIQUE KEY (code))")
 		_, err := src.OpenStream(ctx, filament.StreamOpenOpts{
 			Resources:      []string{"unique_only"},
