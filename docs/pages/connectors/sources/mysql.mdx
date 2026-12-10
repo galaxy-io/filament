@@ -229,6 +229,9 @@ boundaries after it is read. A stream that falls behind a busy server slows
 the copy until it catches up. A restart reads the pending window again, so the
 copy keeps going when a worker restarts once per window, but a worker that
 fails at every boundary makes no progress on the copy.
+`filament.stream.baseline.window.time` shows when each table last landed a
+window, so an alert on it catches a copy that stalls. See
+[Metrics](/pages/guides/deployment/metrics).
 
 That holds for keys whose order Filament can compare itself. Those are keys
 whose columns are integers, `varbinary`, or `varchar` with the
