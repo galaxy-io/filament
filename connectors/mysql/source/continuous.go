@@ -391,13 +391,14 @@ func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) err
 
 // query handles a statement event. BEGIN and savepoints sit inside a
 // transaction, and so does a CREATE TABLE ... SELECT, which logs its rows
-// after it and ends at their XID. COMMIT ends one on a table without
+// after it and ends at their XID. It is logged with START TRANSACTION after
+// its columns, and any table options after that. COMMIT ends one on a table without
 // transactions. Anything else is DDL, which is a transaction of its own.
 func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *replication.QueryEvent) (streamkit.LogStep, error) {
 	q := strings.ToUpper(strings.TrimSpace(string(e.Query)))
 	xa := xaKindOf(q)
 	switch {
-	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), strings.HasSuffix(q, " START TRANSACTION"), xa == xaInside:
+	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), strings.HasPrefix(q, "CREATE TABLE") && strings.Contains(q, ") START TRANSACTION"), xa == xaInside:
 		return step, nil
 	case xa == xaOpen:
 		s.xa = true

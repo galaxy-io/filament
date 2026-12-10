@@ -262,7 +262,10 @@ func TestMySQLContinuousCreateTableSelect(t *testing.T) {
 	}
 	exec("CREATE TABLE copied (id bigint PRIMARY KEY, v text NOT NULL)", "INSERT INTO copied VALUES (1, 'a'), (2, 'b')")
 	stream := openStream(t, ctx, db, "copied", 62460, nil)
-	exec("CREATE TABLE copied_again SELECT * FROM copied", "INSERT INTO copied VALUES (3, 'after')")
+	// A table's options are logged after the statement's START TRANSACTION.
+	exec("CREATE TABLE copied_again SELECT * FROM copied",
+		"CREATE TABLE copied_options ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 SELECT * FROM copied",
+		"INSERT INTO copied VALUES (3, 'after')")
 	if err := stream.until(t, ctx, "3"); err != nil {
 		t.Fatalf("the stream stopped at CREATE TABLE ... SELECT: %v", err)
 	}
