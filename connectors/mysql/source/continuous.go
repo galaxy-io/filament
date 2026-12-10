@@ -404,7 +404,7 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 		return step, nil
 	case q == "COMMIT", s.replaying, xa == xaOnePhase, xa == xaOutcome:
 	default:
-		if err := s.refuseTruncate(string(e.Query), string(e.Schema)); err != nil {
+		if err := s.refuseTruncate(ctx, string(e.Query), string(e.Schema)); err != nil {
 			return step, err
 		}
 		if err := s.checkLayouts(ctx); err != nil {
@@ -417,14 +417,26 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 }
 
 // refuseTruncate fails the session at a TRUNCATE of a streamed table, whose
-// deleted rows the binlog does not carry.
-func (s *binlogSession) refuseTruncate(query, schema string) error {
+// deleted rows the binlog does not carry. The binlog keeps the statement as it
+// was written, so on a server whose table names ignore case it may name the
+// table in another case.
+func (s *binlogSession) refuseTruncate(ctx context.Context, query, schema string) error {
 	db, table, ok := truncated(query, schema)
-	if !ok || db != s.source.database {
+	if !ok {
 		return nil
 	}
-	if _, tracked := s.tables[table]; tracked {
-		return errTruncate(table)
+	var lowerCase int
+	if err := s.source.db.QueryRowContext(ctx, "SELECT @@lower_case_table_names").Scan(&lowerCase); err != nil {
+		return fmt.Errorf("mysql continuous: read lower_case_table_names: %w", err)
+	}
+	same := func(a, b string) bool { return a == b || (lowerCase != 0 && strings.EqualFold(a, b)) }
+	if !same(db, s.source.database) {
+		return nil
+	}
+	for name := range s.tables {
+		if same(name, table) {
+			return errTruncate(name)
+		}
 	}
 	return nil
 }

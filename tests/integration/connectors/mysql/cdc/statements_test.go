@@ -223,6 +223,29 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 	}
 }
 
+// A server whose table names ignore case takes a TRUNCATE that names a
+// streamed table in another case, and logs it as written.
+func TestMySQLContinuousTruncateInAnotherCase(t *testing.T) {
+	db := testcontainers.MySQLContainer(t, "--lower-case-table-names=1")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	for _, statement := range []string{"CREATE TABLE orders (id bigint PRIMARY KEY, v text NOT NULL)", "INSERT INTO orders VALUES (1, 'a')"} {
+		if _, err := db.DB.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	_, err := readContinuous(t, ctx, db, "orders", 62470, func() {
+		for _, statement := range []string{"TRUNCATE TABLE Orders", "INSERT INTO orders VALUES (7, 'after')"} {
+			if _, err := db.DB.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("err = %v, want the truncate refused", err)
+	}
+}
+
 // CREATE TABLE ... SELECT logs the new table's rows in its own transaction,
 // which ends at their XID, not at the statement.
 func TestMySQLContinuousCreateTableSelect(t *testing.T) {
