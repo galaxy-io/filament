@@ -89,3 +89,41 @@ func TestNotifierRefusesAnotherResourcesSecret(t *testing.T) {
 		t.Errorf("an update naming another notifier's secret: %v, want invalid argument", err)
 	}
 }
+
+// A notifier saved before refs were checked may hold another resource's
+// secret ref. Deleting it deletes only its own secrets.
+func TestDeletingANotifierKeepsAnotherResourcesSecret(t *testing.T) {
+	ctx := context.Background()
+	store := sqlite.NewMemory()
+	t.Cleanup(func() { _ = store.Close() })
+	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := New(nil, store, nil, nil, WithSecrets(secrets))
+	if _, err := store.CreatePipeline(ctx, &ingestionv1.Pipeline{Id: "p1", TenantId: string(filament.DefaultTenantID), Name: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	connectionRef := filament.ConnectionSecretPrefix + string(filament.DefaultTenantID) + "/c1/password/r1"
+	if err := secrets.Write(ctx, connectionRef, filament.Secret{Tenant: filament.DefaultTenantID, Value: []byte("hunter2")}); err != nil {
+		t.Fatal(err)
+	}
+	config, err := structpb.NewStruct(map[string]any{"url": "https://example.com/hook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateNotifier(ctx, &ingestionv1.Notifier{
+		Id: "n1", TenantId: string(filament.DefaultTenantID), PipelineId: "p1", Name: "legacy",
+		NotificationType: ingestionv1.NotificationType_NOTIFICATION_TYPE_WEBHOOK, IsEnabled: true,
+		Events: []ingestionv1.NotifierEvent{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_FAILED},
+		Config: config, SecretRefs: map[string]string{webhook.HeadersField: connectionRef},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.DeletePipelineNotifier(testCtx(), connect.NewRequest(&ingestionv1.DeletePipelineNotifierRequest{PipelineId: "p1", NotifierId: "n1"})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secrets.Read(ctx, connectionRef); err != nil {
+		t.Errorf("the connection's secret after deleting the notifier: %v", err)
+	}
+}

@@ -315,6 +315,9 @@ func TestCreatePipelineWithAGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if created.Msg.GetPipeline().GetCurrentVersion() == nil {
+		t.Error("CreatePipeline did not return the version it saved")
+	}
 	versions, err := api.ListPipelineVersions(ctx, connect.NewRequest(&ingestionv1.ListPipelineVersionsRequest{PipelineId: created.Msg.GetPipeline().GetId()}))
 	if err != nil {
 		t.Fatal(err)

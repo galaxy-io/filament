@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"connectrpc.com/connect"
@@ -108,6 +109,19 @@ func (a *Server) requireScheduleInvoke(ctx context.Context, id string) error {
 	}
 	if !allowed[0] {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("a schedule runs the pipeline, so it needs invoke on every pipeline"))
+	}
+	return nil
+}
+
+// requirePipelineUpdate refuses unless the caller may update pipeline id,
+// for a change its annotation cannot see.
+func (a *Server) requirePipelineUpdate(ctx context.Context, id string) error {
+	allowed, err := a.latchkey.Allowed(ctx, []latchkey.Check{{Kind: pipelineKind, Action: latchkeyv1.Action_ACTION_UPDATE, ResourceID: id}})
+	if err != nil {
+		return err
+	}
+	if !allowed[0] {
+		return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("the endpoint is bound to pipeline %s, so moving it needs update on that pipeline", id))
 	}
 	return nil
 }

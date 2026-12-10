@@ -16,6 +16,7 @@ const API_SERVICE_PATHS = [
   "/ingestion.v1.IngestionService",
   "/metrics.v1.MetricsService",
   "/auth.v1.AuthService",
+  "/latchkey.v1.CallCheckService",
 ];
 
 export const API_PROXY = Object.fromEntries(

@@ -27,6 +27,20 @@ func notifierSecretPrefix(tenant, notifierID string) string {
 	return fmt.Sprintf("%s%s/notifier/%s/", filament.ConnectionSecretPrefix, tenant, notifierID)
 }
 
+// ownedNotifierRefs are the refs among refs that notifierID's own secrets
+// have. A rule saved before ownNotifierRefs may hold another resource's ref,
+// and cleanup must never delete that secret.
+func ownedNotifierRefs(refs map[string]string, tenant, notifierID string) map[string]string {
+	own := notifierSecretPrefix(tenant, notifierID)
+	owned := make(map[string]string, len(refs))
+	for field, ref := range refs {
+		if strings.HasPrefix(ref, own) {
+			owned[field] = ref
+		}
+	}
+	return owned
+}
+
 // ownNotifierRefs refuses a managed ref that is not notifierID's own, such as
 // a connection's credential copied from a read. A rule deletes its refs with
 // it, so a foreign one would delete a secret its caller may not change.
@@ -163,6 +177,6 @@ func (a *Server) deletePipelineNotifierSecrets(ctx context.Context, tenant filam
 		return
 	}
 	for _, n := range rules {
-		a.deleteSecretRefs(ctx, mapValues(n.GetSecretRefs()))
+		a.deleteSecretRefs(ctx, mapValues(ownedNotifierRefs(n.GetSecretRefs(), string(tenant), n.GetId())))
 	}
 }

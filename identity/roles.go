@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -68,12 +69,16 @@ func (ProviderRoles) Grant(role authv1.Role) (string, error) {
 func (r ProviderRoles) SetRole(role authv1.Role) (string, error) { return r.Grant(role) }
 
 // TenantCreated provisions the tenant in Latchkey when Tenants is set. The
-// admin's grant is otherwise the whole of it.
+// admin's grant is otherwise the whole of it. Shadow mode enforces nothing,
+// so a failure is logged and does not stop a sign-up or a boot.
 func (r ProviderRoles) TenantCreated(ctx context.Context, admin Caller) error {
 	if r.Tenants == nil {
 		return nil
 	}
-	return ensureTenant(ctx, r.Tenants, admin)
+	if err := ensureTenant(ctx, r.Tenants, admin); err != nil {
+		slog.WarnContext(ctx, "latchkey tenant not provisioned in shadow mode", "tenant", admin.TenantExternalID, "error", err)
+	}
+	return nil
 }
 
 // tenantTimeout bounds TenantCreated's attempts, which boot and sign-up

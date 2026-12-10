@@ -2,7 +2,6 @@ package remote
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -59,30 +58,18 @@ func (t *Target) GetPipeline(ctx context.Context, name string) (model.Pipeline, 
 	return pipelineFromProto(item, connections), nil
 }
 
-// CreatePipeline creates the pipeline and its first graph version. The API
-// has no single call for both, so a failed version deletes the shell again.
+// CreatePipeline creates the pipeline with its first graph version in one
+// call, so a caller who may create but not update pipelines can.
 func (t *Target) CreatePipeline(ctx context.Context, name string, pipeline model.Pipeline) (model.Pipeline, error) {
 	graph, connections, err := t.graphToProto(ctx, pipeline)
 	if err != nil {
 		return model.Pipeline{}, err
 	}
-	created, err := t.client.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: name}))
+	created, err := t.client.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: name, Graph: graph}))
 	if err != nil {
 		return model.Pipeline{}, t.rpcError(err)
 	}
-	shell := created.Msg.GetPipeline()
-	version, err := t.client.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
-		PipelineId: shell.GetId(), Graph: graph,
-	}))
-	if err != nil {
-		_, deleteErr := t.client.DeletePipeline(ctx, connect.NewRequest(&ingestionv1.DeletePipelineRequest{Id: shell.GetId()}))
-		if deleteErr != nil {
-			deleteErr = fmt.Errorf("delete pipeline %q by hand: %w", name, t.rpcError(deleteErr))
-		}
-		return model.Pipeline{}, errors.Join(t.rpcError(err), deleteErr)
-	}
-	shell.CurrentVersion = version.Msg.GetVersion()
-	return pipelineFromProto(shell, connections), nil
+	return pipelineFromProto(created.Msg.GetPipeline(), connections), nil
 }
 
 // UpdatePipeline stores a new graph version. The read revision must still

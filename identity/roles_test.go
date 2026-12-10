@@ -69,6 +69,13 @@ func TestProviderRoles(t *testing.T) {
 	if err := shadow.TenantCreated(t.Context(), Caller{TenantExternalID: "acme", UserID: "u1"}); err != nil || len(f.got) != 1 || f.got[0].GetTenant() != "acme" {
 		t.Errorf("shadow TenantCreated = %v, %d EnsureTenant calls, want acme provisioned", err, len(f.got))
 	}
+	// Shadow enforces nothing, so a Latchkey that stays down fails no boot.
+	down := ProviderRoles{Tenants: &tenants{fails: -1}}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := down.TenantCreated(ctx, Caller{TenantExternalID: "acme", UserID: "u1"}); err != nil {
+		t.Errorf("shadow TenantCreated with Latchkey down = %v, want nil", err)
+	}
 }
 
 type tenants struct {

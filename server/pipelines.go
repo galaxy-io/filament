@@ -79,9 +79,16 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if graph != nil {
-		if _, err := a.store.CreatePipelineVersion(ctx, tenant, id, &ingestionv1.PipelineVersion{Graph: graph}); err != nil {
+		version, err := a.store.CreatePipelineVersion(ctx, tenant, id, &ingestionv1.PipelineVersion{Graph: graph})
+		if err != nil {
+			// The pipeline is stored first, so it goes again rather than stay
+			// empty behind the error, even if the request was cancelled.
+			if deleteErr := a.store.DeletePipeline(context.WithoutCancel(ctx), tenant, id); deleteErr != nil {
+				err = errors.Join(err, fmt.Errorf("delete pipeline %s: %w", id, deleteErr))
+			}
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
+		created.CurrentVersion = version
 		// The schedule's pre-created rows compile the version just saved.
 		if schedule != nil {
 			if st, err := a.schedules.LoadPipelineSchedule(ctx, tenant, id); err == nil {
