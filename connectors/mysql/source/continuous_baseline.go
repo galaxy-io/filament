@@ -370,6 +370,9 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 				return nil, nil, err
 			}
 		}
+		if t.kinds == nil && opts.Appends[p.Name] {
+			return nil, nil, fmt.Errorf("mysql continuous: %s has a primary key MySQL orders by its collation, so its baseline merges rows the binlog may send again, which a destination that appends every change would keep twice; give the table a key that orders by its bytes, such as an integer or a utf8mb4_0900_bin string, or write it to a destination that merges", p.Name)
+		}
 		work.tables[p.Name] = t
 		if p.Cursor == nil {
 			continue

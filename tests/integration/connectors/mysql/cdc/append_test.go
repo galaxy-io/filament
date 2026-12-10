@@ -5,6 +5,7 @@ package cdc_test
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,4 +118,46 @@ func TestMySQLContinuousAppendSendsEachRowOnce(t *testing.T) {
 			t.Errorf("row %d never existed and was sent", id)
 		}
 	}
+}
+
+// A key Go cannot order makes the baseline merge its rows, so a row it lands
+// may also come from the binlog. An append destination would keep both, so
+// such a table is refused before anything is sent.
+func TestMySQLContinuousAppendRefusesMergedBaselines(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, statement := range []string{
+		"CREATE TABLE append_collated (id varchar(20) PRIMARY KEY, name text NOT NULL)",
+		"INSERT INTO append_collated VALUES ('a', 'x'), ('B', 'y')",
+	} {
+		if _, err := db.DB.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	src := mysqlsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc"})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	opts := filament.StreamOpenOpts{
+		Resources:  []string{"append_collated"},
+		Membership: map[string]filament.ReplicationStreamResourceStatus{"append_collated": filament.ReplicationStreamResourcePending},
+		Attempt:    filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: "append-collated", Generation: 1, Token: 1}, MembershipRevision: 1,
+		CheckAuthority: func(context.Context) error { return nil },
+		Appends:        map[string]bool{"append_collated": true},
+	}
+	if session, err := src.OpenStream(ctx, opts); err == nil || !strings.Contains(err.Error(), "collation") {
+		if session != nil {
+			_ = session.Close(context.Background())
+		}
+		t.Fatalf("open = %v, want a refusal of the collated key", err)
+	}
+	// A destination that merges takes the same table.
+	opts.Appends = nil
+	session, err := src.OpenStream(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = session.Close(context.Background())
 }
