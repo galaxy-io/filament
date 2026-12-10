@@ -152,3 +152,37 @@ func readContinuous(t *testing.T, ctx context.Context, db *testcontainers.MySQL,
 	}
 	return testutil.DataRecords(out.Records), nil
 }
+
+// A statement run from another default schema can still change a streamed
+// table by naming its schema. Reordering two columns of one type keeps every
+// change's column count, so only the layout check can tell. Statements that
+// leave the streamed tables alone are read past.
+func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	root, err := db.RootDB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	run := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := root.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	table := "`" + db.Database + "`.reordered"
+	run("CREATE DATABASE elsewhere", "USE elsewhere", "CREATE TABLE "+table+" (id bigint PRIMARY KEY, a int NOT NULL, b int NOT NULL)")
+	_, err = readContinuous(t, ctx, db, "reordered", 62440, func() {
+		run("CREATE TABLE elsewhere.unrelated (id int PRIMARY KEY)",
+			"INSERT INTO "+table+" VALUES (1, 10, 20)",
+			"ALTER TABLE "+table+" MODIFY b int NOT NULL AFTER id",
+			"INSERT INTO "+table+" VALUES (2, 30, 40)")
+	})
+	if err == nil || !strings.Contains(err.Error(), "changed during the session") {
+		t.Fatalf("err = %v, want the session to end at the reorder", err)
+	}
+}

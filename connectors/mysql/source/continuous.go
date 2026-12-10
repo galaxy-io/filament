@@ -314,7 +314,7 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 		if err := s.refuseTruncate(string(e.Query), string(e.Schema)); err != nil {
 			return step, err
 		}
-		if err := s.checkLayouts(ctx, string(e.Schema)); err != nil {
+		if err := s.checkLayouts(ctx); err != nil {
 			return step, err
 		}
 	}
@@ -337,11 +337,9 @@ func (s *binlogSession) refuseTruncate(query, schema string) error {
 }
 
 // checkLayouts fails the session once a statement changed a streamed table's
-// columns. The session that follows reads them again.
-func (s *binlogSession) checkLayouts(ctx context.Context, schema string) error {
-	if schema != "" && schema != s.source.database {
-		return nil
-	}
+// columns. The session that follows reads them again. A statement names its
+// tables in any schema, whatever its default, so every statement is checked.
+func (s *binlogSession) checkLayouts(ctx context.Context) error {
 	for name, t := range s.tables {
 		dec, err := s.source.decoderFor(ctx, name)
 		if err != nil {
