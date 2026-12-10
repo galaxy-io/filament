@@ -205,8 +205,12 @@ The server needs `gtid_mode=ON`, `binlog_format=ROW` and
 The stream's position is a GTID set, so it names the same transactions on every
 server of a topology and survives a failover to a replica that has them. The
 binlog must still hold every transaction after the certified position, or the
-worker stops and the stream needs a resync. MySQL keeps no state for a binlog
-reader, so binlog retention is the only limit on how long a stream can stop.
+worker stops and the stream needs a resync. A stream restarted while
+semi-synchronous replication holds back a commit it already delivered waits up
+to the replication timeout for the server to complete it. A server that never
+does is not the one the stream read, and the stream needs a resync. MySQL keeps
+no state for a binlog reader, so binlog retention is the only limit on how long
+a stream can stop.
 
 The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it, with no table locks. Tables are read one at a time, in windows
@@ -231,10 +235,10 @@ its table's copy arrives only as that change, without the version the copy
 began with.
 
 A window lands only once the stream has read past every transaction its read
-could see. MySQL cannot say which transactions a read saw, so the stream reads
-to the server's position after the read, and then to the position after that,
-to catch commits the server had not yet counted. A window usually lands a few
-boundaries after it is read. A stream that falls behind a busy server slows
+could see. MySQL cannot say which transactions a read saw, but it writes a
+transaction to the binlog before the commit makes it visible. The stream notes
+where the binlog ends once the read has begun, and lands the window after
+reading that far. A window usually lands a boundary or two after it is read. A stream that falls behind a busy server slows
 the copy until it catches up. A restart reads the pending window again, so the
 copy keeps going when a worker restarts once per window, but a worker that
 fails at every boundary makes no progress on the copy.
