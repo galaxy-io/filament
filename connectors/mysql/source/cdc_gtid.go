@@ -164,8 +164,8 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		return false, g.fold() // transaction commit
 	case *replication.QueryEvent:
 		xa := xaKindOf(string(e.Query))
-		switch q := strings.ToUpper(strings.TrimSpace(string(e.Query))); {
-		case q == "BEGIN", q == "COMMIT", q == "ROLLBACK", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), xa == xaOpen, xa == xaInside:
+		switch {
+		case txnControl(string(e.Query)), xa == xaOpen, xa == xaInside:
 			// not a commit boundary
 		case xa == xaOnePhase:
 			run.xa = false

@@ -236,11 +236,21 @@ func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
 		r.xa = false
 		return nil
 	}
+	if txnControl(string(e.Query)) {
+		return nil
+	}
 	if db, table, ok := truncated(string(e.Query), string(e.Schema)); ok && db == s.database && r.tracked[table] && !r.skip(table) {
 		return errTruncate(table)
 	}
 	r.clearSchema()
 	return nil
+}
+
+// txnControl reports a statement that begins, ends or marks a transaction,
+// which changes no table.
+func txnControl(query string) bool {
+	q := strings.ToUpper(strings.TrimSpace(query))
+	return q == "BEGIN" || q == "COMMIT" || q == "ROLLBACK" || strings.HasPrefix(q, "SAVEPOINT ") || strings.HasPrefix(q, "ROLLBACK TO ")
 }
 
 func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.EventType, e *replication.RowsEvent, cursor string) (bool, error) {

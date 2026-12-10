@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/go-mysql-org/go-mysql/replication"
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -111,5 +112,26 @@ func TestStatementKinds(t *testing.T) {
 	}
 	if _, _, ok := truncated("DELETE FROM orders", "app"); ok {
 		t.Error("a DELETE read as a TRUNCATE")
+	}
+}
+
+// A statement that only marks a transaction keeps the cached column lists,
+// and any other may be DDL and drops them.
+func TestStatementKeepsDecodersAcrossTransactions(t *testing.T) {
+	s := &Source{database: "app"}
+	r := &cdcRun{tracked: map[string]bool{"orders": true}, tables: map[string]*cdcTable{"orders": {dec: &rowDecoder{}}}}
+	for _, q := range []string{"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT a", "ROLLBACK TO a"} {
+		if err := r.statement(s, &replication.QueryEvent{Query: []byte(q), Schema: []byte("app")}); err != nil {
+			t.Fatal(err)
+		}
+		if r.tables["orders"].dec == nil {
+			t.Fatalf("%s dropped the cached decoder", q)
+		}
+	}
+	if err := r.statement(s, &replication.QueryEvent{Query: []byte("ALTER TABLE orders ADD c int"), Schema: []byte("app")}); err != nil {
+		t.Fatal(err)
+	}
+	if r.tables["orders"].dec != nil {
+		t.Fatal("DDL kept the cached decoder")
 	}
 }
