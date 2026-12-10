@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -147,5 +148,92 @@ resources:
 	}
 	if m.Resources[0].Writes != nil {
 		t.Fatalf("expected no writes block, got: %#v", m.Resources[0].Writes)
+	}
+}
+
+func TestResourceWritesRejectsUnknownRowReferenceInPath(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      update:
+        method: PATCH
+        path: /people/{{row.emial}}`
+
+	_, err := Parse([]byte(validWritesManifest(writes)))
+	if err == nil {
+		t.Fatal("expected an unknown {{row.x}} reference in path to be rejected")
+	}
+	if !strings.Contains(err.Error(), "emial") {
+		t.Fatalf("expected the error to name the bad field, got: %v", err)
+	}
+}
+
+func TestResourceWritesRejectsUnknownRowReferenceInQuery(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people/upsert
+        query:
+          matching_value: "{{row.emial}}"`
+
+	_, err := Parse([]byte(validWritesManifest(writes)))
+	if err == nil {
+		t.Fatal("expected an unknown {{row.x}} reference in query to be rejected")
+	}
+	if !strings.Contains(err.Error(), "emial") {
+		t.Fatalf("expected the error to name the bad field, got: %v", err)
+	}
+}
+
+func TestResourceWritesRejectsUnknownRowReferenceInHeader(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people/upsert
+        headers:
+          X-Person: "{{row.emial}}"`
+
+	_, err := Parse([]byte(validWritesManifest(writes)))
+	if err == nil {
+		t.Fatal("expected an unknown {{row.x}} reference in a header to be rejected")
+	}
+	if !strings.Contains(err.Error(), "emial") {
+		t.Fatalf("expected the error to name the bad field, got: %v", err)
+	}
+}
+
+func TestResourceWritesRejectsUnknownRowReferenceWithFilter(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people/upsert
+        body:
+          encoding: json
+          template:
+            nickname: '{{row.missing | default "x"}}'`
+
+	_, err := Parse([]byte(validWritesManifest(writes)))
+	if err == nil {
+		t.Fatal("expected an unknown field behind a default filter to be rejected")
+	}
+	if !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("expected the error to name the bad field, got: %v", err)
+	}
+}
+
+func TestResourceWritesFallsBackToResourceFields(t *testing.T) {
+	const writes = `      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people/upsert
+        body:
+          encoding: json
+          template:
+            email: "{{row.email}}"`
+
+	if _, err := Parse([]byte(validWritesManifest(writes))); err != nil {
+		t.Fatalf("expected writes to fall back to the resource fields, got: %v", err)
 	}
 }

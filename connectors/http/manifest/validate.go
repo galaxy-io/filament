@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -988,13 +989,19 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 	writesPath := path + ".writes"
 
 	var fields FieldList
-	for j, fieldSet := range r.Writes.UseFields {
-		set, ok := m.FieldSets[fieldSet]
-		if !ok {
-			_ = agg.Addf(fmt.Sprintf("%s.use_fields[%d]", writesPath, j), "unknown field set %q", fieldSet)
-			continue
+	if len(r.Writes.UseFields) == 0 {
+		// No writes-specific field sets: reuse the resource's own fields
+		// (Normalize already resolved the resource's use_fields into r.Fields)
+		fields = append(fields, r.Fields...)
+	} else {
+		for j, fieldSet := range r.Writes.UseFields {
+			set, ok := m.FieldSets[fieldSet]
+			if !ok {
+				_ = agg.Addf(fmt.Sprintf("%s.use_fields[%d]", writesPath, j), "unknown field set %q", fieldSet)
+				continue
+			}
+			fields = append(fields, set...)
 		}
-		fields = append(fields, set...)
 	}
 	if len(r.Writes.ExcludeFields) > 0 {
 		excluded := make(map[string]struct{}, len(r.Writes.ExcludeFields))
@@ -1014,8 +1021,16 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 		known[field.Name] = struct{}{}
 	}
 
+	// With no writes use_fields and no resource fields there is nothing to check
+	// names against, so report that once instead of an "unknown field" error
+	// per reference.
+	hasFields := len(r.Writes.UseFields) > 0 || len(r.Fields) > 0
+	if !hasFields {
+		_ = agg.Addf(writesPath+".use_fields", "is required when the resource declares no fields")
+	}
+
 	for j, key := range r.Writes.PrimaryKey {
-		if _, ok := known[key]; !ok {
+		if _, ok := known[key]; hasFields && !ok {
 			_ = agg.Addf(fmt.Sprintf("%s.primary_key[%d]", writesPath, j), "unknown field %q", key)
 		}
 	}
@@ -1026,7 +1041,9 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 	if len(r.Writes.Ops) == 0 {
 		_ = agg.Addf(writesPath, "must declare at least one write operation")
 	}
-	for op, write := range r.Writes.Ops {
+	// Sorted so error order is stable between runs.
+	for _, op := range slices.Sorted(maps.Keys(r.Writes.Ops)) {
+		write := r.Writes.Ops[op]
 		opPath := fmt.Sprintf("%s.%s", writesPath, op)
 		if !knownWriteOps[op] {
 			_ = agg.Addf(opPath, "unknown write operation %q", op)
@@ -1040,14 +1057,28 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 		if write.Path == "" {
 			_ = agg.Addf(opPath+".path", "is required")
 		}
-		validateTemplateScopes(agg, opPath+".path", write.Path, writeTemplateScopes)
-		for key, value := range write.Query {
-			validateTemplateScopes(agg, opPath+".query."+key, value, writeTemplateScopes)
+		validateWriteString(agg, opPath+".path", write.Path, known, hasFields)
+		for _, key := range slices.Sorted(maps.Keys(write.Query)) {
+			validateWriteString(agg, opPath+".query."+key, write.Query[key], known, hasFields)
 		}
-		for key, value := range write.Headers {
-			validateTemplateScopes(agg, opPath+".headers."+key, value, writeTemplateScopes)
+		for _, key := range slices.Sorted(maps.Keys(write.Headers)) {
+			validateWriteString(agg, opPath+".headers."+key, write.Headers[key], known, hasFields)
 		}
-		validateWriteBodyFields(agg, opPath+".body", write.Body.Template, known)
+		validateWriteBodyFields(agg, opPath+".body", write.Body.Template, known, hasFields)
+	}
+}
+
+// validateWriteString checks scopes for one templated string and, when the
+// writes block declares fields, that every {{row.x}} names one of them.
+func validateWriteString(agg *errs.ManifestErrors, path, s string, known map[string]struct{}, hasFields bool) {
+	validateTemplateScopes(agg, path, s, writeTemplateScopes)
+	if !hasFields {
+		return
+	}
+	for _, ref := range extractRowReferences(s) {
+		if _, ok := known[ref]; !ok {
+			_ = agg.Addf(path, "references unknown field %q", ref)
+		}
 	}
 }
 
@@ -1055,24 +1086,19 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 // reference: config/env as usual, plus row for the incoming record
 var writeTemplateScopes = []string{"config", "env", "row"}
 
-// validateWriteBodyFields walks a write op's body template and ensures every
-// {{row.x}} reference names a field the writes block actually declares.
-func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, known map[string]struct{}) {
+// validateWriteBodyFields walks a write op's body template and checks every
+// string leaf with validateWriteString.
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, known map[string]struct{}, hasFields bool) {
 	switch v := node.(type) {
 	case string:
-		validateTemplateScopes(agg, path, v, writeTemplateScopes)
-		for _, ref := range extractRowReferences(v) {
-			if _, ok := known[ref]; !ok {
-				_ = agg.Addf(path, "references unknown field %q", ref)
-			}
-		}
+		validateWriteString(agg, path, v, known, hasFields)
 	case map[string]any:
-		for key, value := range v {
-			validateWriteBodyFields(agg, path+"."+key, value, known)
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			validateWriteBodyFields(agg, path+"."+key, v[key], known, hasFields)
 		}
 	case []any:
 		for i, value := range v {
-			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, known)
+			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, known, hasFields)
 		}
 	}
 }
@@ -1088,7 +1114,9 @@ func extractRowReferences(s string) []string {
 	return refs
 }
 
-// rowReferencePattern matches {{row.field}} and {{row.field | default "..."}}.
+// rowReferencePattern matches flat {{row.field}} and
+// {{row.field | default "..."}} references. Nested paths such as
+// {{row.a.b}} are not supported by the writes grammar.
 var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_]+)\s*(?:\|[^}]*)?\}\}`)
 
 func validateManagedAuth(agg *errs.ManifestErrors, m *Manifest, spec AuthSpec) {
