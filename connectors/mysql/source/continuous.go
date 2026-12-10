@@ -117,8 +117,8 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 
 // checkContinuousServer rejects a server whose binlog cannot carry a stream.
 func (s *Source) checkContinuousServer(ctx context.Context) error {
-	var gtid, format, image string
-	if err := s.db.QueryRowContext(ctx, "SELECT @@gtid_mode, @@binlog_format, @@binlog_row_image").Scan(&gtid, &format, &image); err != nil {
+	var gtid, format, image, metadata string
+	if err := s.db.QueryRowContext(ctx, "SELECT @@gtid_mode, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata").Scan(&gtid, &format, &image, &metadata); err != nil {
 		return fmt.Errorf("mysql continuous: read binlog settings: %w", err)
 	}
 	if err := s.checkRowValueOptions(ctx); err != nil {
@@ -131,6 +131,10 @@ func (s *Source) checkContinuousServer(ctx context.Context) error {
 		return fmt.Errorf("mysql continuous: binlog_format is %s, want ROW", format)
 	case !strings.EqualFold(image, "FULL"):
 		return fmt.Errorf("mysql continuous: binlog_row_image is %s, want FULL", image)
+	case !strings.EqualFold(metadata, "FULL"):
+		// Only FULL names a change's columns, which tells a change logged
+		// before a column change from one after it.
+		return fmt.Errorf("mysql continuous: binlog_row_metadata is %s, want FULL; run SET PERSIST binlog_row_metadata = FULL, or set it in the parameter group on a managed server", metadata)
 	}
 	return nil
 }
@@ -543,6 +547,11 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if s.xa {
 		return 0, errXA(name)
 	}
+	// A change without column names could be in columns the table had before
+	// a reorder, which no count tells.
+	if len(e.Table.ColumnName) == 0 {
+		return 0, fmt.Errorf("mysql continuous: a change to %s was logged without column names; set binlog_row_metadata to FULL and resync the table", name)
+	}
 	owner := s.baseline.table(name)
 	if s.replaying {
 		return 0, s.replay(owner, typ, e)
@@ -661,8 +670,7 @@ func fieldNames(dec *rowDecoder) []string {
 
 // namedDeletes appends deletes logged in other columns than the table has now,
 // with their key columns found by name and the rest null. An update deletes
-// the key a row moved from. Only binlog_row_metadata=FULL logs the names.
-// Without them the deletes are skipped.
+// the key a row moved from, as binlog_row_metadata=FULL names them.
 func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, e *replication.RowsEvent) (int, error) {
 	names := e.Table.ColumnNameString()
 	if len(names) != len(e.Table.ColumnType) {

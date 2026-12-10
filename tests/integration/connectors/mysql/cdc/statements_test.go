@@ -366,3 +366,44 @@ func TestMySQLContinuousResumeAcrossReorder(t *testing.T) {
 		t.Fatalf("err = %v, want the change logged in the old order refused", err)
 	}
 }
+
+// Only binlog_row_metadata=FULL names a change's columns, without which a
+// resumed worker cannot tell a change logged before a reorder of columns of
+// one type. A stream refuses to open without it, and refuses a change logged
+// after the server was set back.
+func TestMySQLContinuousRequiresRowMetadata(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := db.RootDB.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	exec("CREATE TABLE `" + db.Database + "`.named (id bigint PRIMARY KEY, a int NOT NULL, b int NOT NULL)")
+	stream := openStream(t, ctx, db, "named", 62500, nil)
+	exec("SET GLOBAL binlog_row_metadata = MINIMAL", "INSERT INTO `"+db.Database+"`.named VALUES (1, 10, 20)")
+	t.Cleanup(func() { _, _ = db.RootDB.ExecContext(context.Background(), "SET GLOBAL binlog_row_metadata = FULL") })
+	if err := stream.until(t, ctx, "1"); err == nil || !strings.Contains(err.Error(), "without column names") {
+		t.Fatalf("err = %v, want a change without column names refused", err)
+	}
+	src := mysqlsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none", "server_id": 62501})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+		Resources:      []string{"named"},
+		Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: "named", Generation: 1, Token: 2},
+		CheckAuthority: func(context.Context) error { return nil },
+	})
+	if err == nil {
+		_ = session.Close(ctx)
+	}
+	if err == nil || !strings.Contains(err.Error(), "binlog_row_metadata is MINIMAL") {
+		t.Fatalf("open = %v, want a refusal without binlog_row_metadata=FULL", err)
+	}
+}

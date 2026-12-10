@@ -57,6 +57,7 @@ func MySQLContainer(t testing.TB, flags ...string) *MySQL {
 				"--log-bin=mysql-bin",
 				"--binlog-format=ROW",
 				"--binlog-row-image=FULL",
+				"--binlog-row-metadata=FULL",
 				"--gtid-mode=ON",
 				"--enforce-gtid-consistency=ON",
 				"--local-infile=ON",

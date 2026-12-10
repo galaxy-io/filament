@@ -199,8 +199,11 @@ To enable it, set the source connection's `replication` to `cdc`, choose
 Use merge for current table state or append for change history when the sink
 accepts CDC operations. The control datastore must support continuous runs,
 which the PostgreSQL datastore does. Each selected table needs a primary key.
-The server needs `gtid_mode=ON`, `binlog_format=ROW` and
-`binlog_row_image=FULL`. A server without GTIDs keeps using bounded runs.
+The server needs `gtid_mode=ON`, `binlog_format=ROW`,
+`binlog_row_image=FULL` and `binlog_row_metadata=FULL`. The last makes the
+binlog name each change's columns, so a worker that resumes can tell a change
+logged before a column change from one after it. A server without GTIDs keeps
+using bounded runs.
 
 The stream's position is a GTID set, so it names the same transactions on every
 server of a topology and survives a failover to a replica that has them. The
@@ -270,17 +273,12 @@ repeat after a failure between destination success and checkpoint persistence.
   - A truncate of a streamed table, a change to one inside an XA transaction,
     or a change logged without all its columns stops the worker. Fix the
     cause and resync the table.
-  - A column change to a streamed table stops the worker. Review the schema
-    and resync the table. A destination that keeps its rows through a resync
-    also needs `binlog_row_metadata=FULL` on the server. Without it the
-    deletes logged before the change do not reach that destination.
-  - A worker that resumes reads the changes it had not certified with the
-    columns the table has now. With `binlog_row_metadata=FULL` the binlog
-    names each change's columns, so a change logged before a column change
-    stops the worker. Without it the worker sees only the number of columns,
-    and a reorder or rename that keeps their number and types goes unseen.
-    Set `binlog_row_metadata=FULL`, or resync a streamed table after such a
-    change.
+  - A column change to a streamed table stops the worker, and so does a
+    change a resumed worker reads in the columns the table had before. Review
+    the schema and resync the table. A destination that keeps its rows through
+    the resync takes the deletes and moved keys logged before the change.
+  - A change logged without column names, after `binlog_row_metadata` was set
+    back from `FULL`, stops the worker. Set it to `FULL` and resync the table.
   - Two binlog readers with the same `server_id` disconnect each other. Leave
     `server_id` unset on continuous pipelines unless the topology reserves an
     id for each.
