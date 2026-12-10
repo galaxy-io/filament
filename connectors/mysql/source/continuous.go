@@ -353,9 +353,16 @@ func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 	return at, nil
 }
 
-// after is the position once the transaction being read commits.
+// after is the position once the transaction being read commits. It holds
+// every certified transaction, read again yet or not: a server that took over
+// from another may log a new transaction before one that was certified.
 func (s *binlogSession) after() (filament.Position, error) {
 	next := s.committed.Clone()
+	if s.delivered != nil {
+		if err := next.Update(s.delivered.String()); err != nil {
+			return filament.Position{}, fmt.Errorf("mysql continuous: fold the certified set: %w", err)
+		}
+	}
 	if err := next.Update(s.inflight); err != nil {
 		return filament.Position{}, fmt.Errorf("mysql continuous: fold %s: %w", s.inflight, err)
 	}

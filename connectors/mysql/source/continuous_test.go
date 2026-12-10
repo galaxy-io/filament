@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	gomysql "github.com/go-mysql-org/go-mysql/mysql"
+
 	"github.com/galaxy-io/filament"
 )
 
@@ -165,5 +167,32 @@ func TestHeldRowsCapsWindowBytes(t *testing.T) {
 		if got := s.heldRows(&baselineTable{rowBytes: c.rowBytes}); got != c.want {
 			t.Errorf("rows of %d bytes: %d, want %d", c.rowBytes, got, c.want)
 		}
+	}
+}
+
+// A session replaying from a window's set reads a server's binlog in that
+// server's order. After a failover a new transaction may come before one that
+// was certified, and the position after it still holds the certified one.
+func TestPositionHoldsTheCertifiedSet(t *testing.T) {
+	set := func(s string) *gomysql.MysqlGTIDSet {
+		t.Helper()
+		g, err := gomysql.ParseMysqlGTIDSet(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.(*gomysql.MysqlGTIDSet)
+	}
+	const a = "3e11fa47-71ca-11e1-9e33-c80aa9429562"
+	s := &binlogSession{committed: set(a + ":1"), delivered: set(a + ":1-2"), inflight: a + ":3"}
+	at, err := s.after()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parsePosition(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Contain(set(a+":1-3")) || !set(a+":1-3").Contain(got) {
+		t.Fatalf("position after %s:3 = %s, want %s:1-3", a, got, a)
 	}
 }
