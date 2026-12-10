@@ -5,6 +5,7 @@ package cdc_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -121,19 +122,23 @@ func readBounded(t *testing.T, ctx context.Context, db *testcontainers.MySQL, ta
 // with.
 func readContinuous(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int, change func()) ([]testutil.Record, error) {
 	t.Helper()
-	stream := openStream(t, ctx, db, table, serverID)
+	stream := openStream(t, ctx, db, table, serverID, nil)
 	change()
 	err := stream.until(t, ctx, "7")
 	return testutil.DataRecords(stream.out.Records), err
 }
 
-// statementStream is a stream of one table with no baseline.
+// statementStream is a stream of one table with no baseline. positions is
+// what it certified.
 type statementStream struct {
-	session filament.StreamSession
-	out     *collector
+	session   filament.StreamSession
+	out       *collector
+	positions filament.DomainPositions
 }
 
-func openStream(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int) *statementStream {
+// openStream opens a stream of table from certified, or from the server's
+// position for none.
+func openStream(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int, certified filament.DomainPositions) *statementStream {
 	t.Helper()
 	src := mysqlsource.New()
 	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none", "server_id": serverID})); err != nil {
@@ -141,9 +146,10 @@ func openStream(t *testing.T, ctx context.Context, db *testcontainers.MySQL, tab
 	}
 	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
 	session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
-		Resources:      []string{table},
-		Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: table, Generation: 1, Token: 1},
-		CheckAuthority: func(context.Context) error { return nil },
+		Resources:          []string{table},
+		Attempt:            filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: table, Generation: 1, Token: 1},
+		CheckAuthority:     func(context.Context) error { return nil },
+		CommittedPositions: maps.Clone(certified),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +157,7 @@ func openStream(t *testing.T, ctx context.Context, db *testcontainers.MySQL, tab
 	t.Cleanup(func() { _ = session.Close(context.Background()) })
 	out := &collector{}
 	t.Cleanup(out.Release)
-	return &statementStream{session: session, out: out}
+	return &statementStream{session: session, out: out, positions: filament.DomainPositions{}}
 }
 
 // until reads and certifies until a read fails, which it returns, or the
@@ -178,6 +184,7 @@ func (s *statementStream) until(t *testing.T, ctx context.Context, id string) er
 		if err := s.session.Acknowledge(ctx, coverage); err != nil {
 			t.Fatal(err)
 		}
+		maps.Copy(s.positions, coverage.Positions)
 	}
 }
 
@@ -205,7 +212,7 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 	table := "`" + db.Database + "`.reordered"
 	run("CREATE DATABASE elsewhere", "USE elsewhere", "CREATE TABLE "+table+" (id bigint PRIMARY KEY, a int NOT NULL, b int NOT NULL)")
 	// The stream reads past a statement that leaves its table alone.
-	stream := openStream(t, ctx, db, "reordered", 62440)
+	stream := openStream(t, ctx, db, "reordered", 62440, nil)
 	run("CREATE TABLE elsewhere.unrelated (id int PRIMARY KEY)", "INSERT INTO "+table+" VALUES (1, 10, 20)")
 	if err := stream.until(t, ctx, "1"); err != nil {
 		t.Fatalf("the stream stopped before the reorder: %v", err)
@@ -213,5 +220,57 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 	run("ALTER TABLE "+table+" MODIFY b int NOT NULL AFTER id", "INSERT INTO "+table+" VALUES (2, 30, 40)")
 	if err := stream.until(t, ctx, "2"); err == nil || !strings.Contains(err.Error(), "changed during the session") {
 		t.Fatalf("err = %v, want the session to end at the reorder", err)
+	}
+}
+
+// MySQL 8.4 writers can tag their transactions. A tagged transaction is read
+// like any other, on a streamed table or elsewhere, and its tagged GTID is
+// certified, so a restart resumes past it.
+func TestMySQLContinuousTaggedTransactions(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	root := rootConn(t, ctx, db)
+	defer func() { _ = root.Close() }()
+	run := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := root.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	run("CREATE TABLE tagged (id bigint PRIMARY KEY, v text NOT NULL)", "CREATE TABLE tagged_other (id bigint PRIMARY KEY)")
+	stream := openStream(t, ctx, db, "tagged", 62450, nil)
+	run("SET gtid_next = 'AUTOMATIC:filament'",
+		"INSERT INTO tagged VALUES (1, 'tagged')",
+		"INSERT INTO tagged_other VALUES (1)",
+		"SET gtid_next = 'AUTOMATIC'",
+		"INSERT INTO tagged VALUES (2, 'after')")
+	if err := stream.until(t, ctx, "2"); err != nil {
+		t.Fatalf("the stream stopped at a tagged transaction: %v", err)
+	}
+	if got := testutil.DataRecords(stream.out.Records); len(got) != 2 || got[0].ID != "1" {
+		t.Fatalf("rows = %+v, want the tagged insert of 1, then 2", got)
+	}
+	var position string
+	for _, p := range stream.positions {
+		if p.Codec == mysqlsource.PositionCodec {
+			position = string(p.Value)
+		}
+	}
+	if !strings.Contains(position, ":filament:") {
+		t.Fatalf("certified position %q lacks the tagged transactions", position)
+	}
+	if err := stream.session.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resumed := openStream(t, ctx, db, "tagged", 62451, stream.positions)
+	run("INSERT INTO tagged VALUES (3, 'resumed')")
+	if err := resumed.until(t, ctx, "3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.DataRecords(resumed.out.Records); len(got) != 1 {
+		t.Fatalf("resumed rows = %+v, want only the insert of 3", got)
 	}
 }

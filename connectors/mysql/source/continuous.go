@@ -13,7 +13,6 @@ import (
 
 	gomysql "github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
-	"github.com/google/uuid"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -347,6 +346,9 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 	switch e := ev.Event.(type) {
 	case *replication.GTIDEvent:
 		return step, s.begin(ctx, e)
+	case *replication.GtidTaggedLogEvent:
+		// A transaction a writer tagged, on MySQL 8.4.
+		return step, s.begin(ctx, &e.GTIDEvent)
 	case *replication.RowsEvent:
 		rows, err := s.rows(ev.Header.EventType, e)
 		step.Rows = rows
@@ -367,18 +369,15 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 }
 
 func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) error {
+	// The GTID names the transaction's tag, if it has one.
+	txn, err := e.GTIDNext()
+	if err != nil {
+		return fmt.Errorf("mysql continuous: gtid: %w", err)
+	}
 	if s.inflight != "" {
-		return fmt.Errorf("mysql continuous: transaction %s began inside %s", gtidOf(e), s.inflight)
+		return fmt.Errorf("mysql continuous: transaction %s began inside %s", txn, s.inflight)
 	}
-	sid, err := uuid.FromBytes(e.SID)
-	if err != nil {
-		return fmt.Errorf("mysql continuous: gtid source id: %w", err)
-	}
-	s.inflight = fmt.Sprintf("%s:%d", sid, e.GNO)
-	txn, err := gomysql.ParseMysqlGTIDSet(s.inflight)
-	if err != nil {
-		return fmt.Errorf("mysql continuous: parse gtid %s: %w", s.inflight, err)
-	}
+	s.inflight = txn.String()
 	s.txn = txn.(*gomysql.MysqlGTIDSet)
 	if s.replaying = s.delivered.Contain(s.txn); s.replaying {
 		return nil
@@ -599,14 +598,6 @@ func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, pus
 		}
 	}
 	return n, nil
-}
-
-func gtidOf(e *replication.GTIDEvent) string {
-	sid, err := uuid.FromBytes(e.SID)
-	if err != nil {
-		return fmt.Sprintf("?:%d", e.GNO)
-	}
-	return fmt.Sprintf("%s:%d", sid, e.GNO)
 }
 
 // namedDeletes appends deletes logged in other columns than the table has now,
