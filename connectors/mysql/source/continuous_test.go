@@ -122,7 +122,8 @@ func TestKeyKindOf(t *testing.T) {
 }
 
 func TestBaselineCursorRoundTrip(t *testing.T) {
-	c := baselineCursor{Generation: 2, Seq: 3,
+	c := baselineCursor{
+		Generation: 2, Seq: 3,
 		baselineAnchor:   baselineAnchor{ID: "x", Keys: []string{"id"}, Types: []string{"bigint"}},
 		baselineProgress: baselineProgress{Next: []string{"99"}, Hi: []string{"199"}, Since: "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"},
 	}
