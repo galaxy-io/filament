@@ -161,6 +161,22 @@ func (q *Queries) CreateStreamAttempt(ctx context.Context, arg CreateStreamAttem
 	return &i, err
 }
 
+const dropLatestStreamEvidence = `-- name: DropLatestStreamEvidence :exec
+UPDATE stream_epochs e SET evidence = e.evidence - $1::text[] FROM replication_streams s
+WHERE s.id = $2 AND s.tenant_id = $3 AND e.stream_id = s.id AND e.epoch = s.last_epoch
+`
+
+type DropLatestStreamEvidenceParams struct {
+	ResourceNames []string
+	StreamID      string
+	TenantID      string
+}
+
+func (q *Queries) DropLatestStreamEvidence(ctx context.Context, arg DropLatestStreamEvidenceParams) error {
+	_, err := q.db.Exec(ctx, dropLatestStreamEvidence, arg.ResourceNames, arg.StreamID, arg.TenantID)
+	return err
+}
+
 const endStreamAttempt = `-- name: EndStreamAttempt :execrows
 UPDATE stream_attempts SET ended_at = clock_timestamp(), termination = $1, reason = $2
 WHERE token = $3 AND tenant_id = $4 AND ended_at IS NULL AND (NOT $5::boolean OR expires_at > clock_timestamp())

@@ -56,6 +56,9 @@ WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id) AND e.str
 -- name: LatestStreamPositions :one
 SELECT e.positions FROM replication_streams s JOIN stream_epochs e ON e.stream_id = s.id AND e.epoch = s.last_epoch
 WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id);
+-- name: DropLatestStreamEvidence :exec
+UPDATE stream_epochs e SET evidence = e.evidence - sqlc.arg(resource_names)::text[] FROM replication_streams s
+WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id) AND e.stream_id = s.id AND e.epoch = s.last_epoch;
 -- name: LatestStreamEvidence :one
 SELECT e.evidence FROM replication_streams s JOIN stream_epochs e ON e.stream_id = s.id AND e.epoch = s.last_epoch
 WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id);
