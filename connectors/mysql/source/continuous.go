@@ -2,11 +2,13 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	gomysql "github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
@@ -147,6 +149,52 @@ func (s *Source) streamTables(ctx context.Context, resources []string) (map[stri
 	return tables, nil
 }
 
+// semiSyncGrace is how long past its semi-synchronous timeout a server may
+// take to commit a transaction it has logged, and maxExecutedWait the longest a
+// stream waits for that.
+const (
+	semiSyncGrace   = time.Second
+	maxExecutedWait = time.Minute
+)
+
+// awaitExecuted waits for the server to execute every certified transaction.
+// The binlog carries a transaction before its commit, and semi-synchronous
+// replication holds that commit until a replica acknowledges it or the
+// timeout passes, so a stream certified while a commit waited can restart
+// before the server lists it. A server that still lacks one after that is not
+// the server that logged it, and the stream needs a resync.
+func (s *Source) awaitExecuted(ctx context.Context, certified *gomysql.MysqlGTIDSet) error {
+	wait := semiSyncGrace
+	var name string
+	var timeout int64
+	err := s.db.QueryRowContext(ctx, "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('rpl_semi_sync_source_timeout', 'rpl_semi_sync_master_timeout')").Scan(&name, &timeout)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("mysql continuous: read the semi-synchronous timeout: %w", err)
+	default:
+		wait = min(time.Duration(timeout)*time.Millisecond+semiSyncGrace, maxExecutedWait)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		executed, err := s.gtidExecuted(ctx)
+		if err != nil {
+			return err
+		}
+		if executed.Contain(certified) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("mysql continuous: certified position %q holds transactions the server has not executed after %s; if the server failed over, resync the stream", certified.String(), wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 // resumeSet returns the certified set, or what the server has executed for a
 // stream with nothing certified, and where the binlog is read from. That is
 // the oldest of it and the sets a pending window's changes are tracked from,
@@ -167,7 +215,9 @@ func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, posit
 		}
 	}
 	if !executed.Contain(certified) {
-		return nil, nil, fmt.Errorf("mysql continuous: certified position %q holds transactions the server has not executed", certified.String())
+		if err := s.awaitExecuted(ctx, certified); err != nil {
+			return nil, nil, err
+		}
 	}
 	start = certified
 	for _, set := range since {
