@@ -358,15 +358,9 @@ function's newest ready version, along with any key already saved. When there
 are none, the field does not show.
 
 When the sink supports upsert, the new pipeline form picks **Upsert** by
-default. Without a key, upsert runs as append and keeps repeated rows. The
-**Select resources** step warns that the resource has no primary key, because
-the key is picked on the next step. The canvas drops the warning once a key is
-set.
-
-A column selection must keep every key column, or the pipeline does not save.
-The canvas locks the key columns in the column picker. When you create the
-pipeline, keep the column you plan to use as the key selected on **Select
-resources**.
+default. Without a key, upsert runs as append and keeps repeated rows, and the
+canvas warns until a key is set. A column selection must keep every key column,
+or the pipeline does not save.
 
 Through the [CLI](/pages/guides/usage/cli#remote-contexts) or the API,
 `primary_key` is a list of column names. This command sets the key and the

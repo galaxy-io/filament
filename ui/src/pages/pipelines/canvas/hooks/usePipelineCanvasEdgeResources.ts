@@ -44,11 +44,9 @@ export interface PipelineCanvasEdgeResources {
   isColumnSelectable: boolean;
   partitions: ResourceColumns["partitions"];
   hasPrimaryKey: boolean;
-  configuredPrimaryKey: ResourceColumn["name"][];
 }
 
 const NO_PARTITIONS: ResourceColumns["partitions"] = [];
-const NO_KEY: ResourceColumn["name"][] = [];
 
 export const usePipelineCanvasEdgeResources = (
   edge: CanvasEdge,
@@ -62,13 +60,7 @@ export const usePipelineCanvasEdgeResources = (
     sourceNode && isConnectionNode(sourceNode)
       ? sourceNode.data.config?.[ALCHEMY_PRIMARY_KEY_FIELD]
       : undefined;
-  const configuredPrimaryKey = useMemo(
-    () =>
-      Array.isArray(configuredKey)
-        ? configuredKey.filter((key): key is string => typeof key === "string")
-        : NO_KEY,
-    [configuredKey],
-  );
+  const hasConfiguredKey = Array.isArray(configuredKey) && configuredKey.length > 0;
   const connectionByNodeId = usePipelineCanvasConnections();
   const sourceConnection = connectionByNodeId.get(edge.source);
   const sourceConnectionId = sourceConnection?.id ?? "";
@@ -111,9 +103,8 @@ export const usePipelineCanvasEdgeResources = (
     isColumnSelectable: entry?.selectableColumns ?? false,
     partitions: entry?.partitions ?? NO_PARTITIONS,
     hasPrimaryKey:
-      configuredPrimaryKey.length > 0 ||
+      hasConfiguredKey ||
       (discovered?.resources.find((candidate) => candidate.name === resource)?.primaryKey.length ??
         0) > 0,
-    configuredPrimaryKey,
   };
 };
