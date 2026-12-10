@@ -50,6 +50,8 @@ func ParameterFields(raw []byte) []filament.ConfigField {
 		switch {
 		case f.Type.ID() == arrow.BOOL:
 			kind = filament.FieldBool
+		case f.Type.ID() == arrow.INT64, f.Type.ID() == arrow.UINT64:
+			// A number input rounds past 2^53, so a 64-bit integer is typed as text.
 		case arrow.IsInteger(f.Type.ID()):
 			kind = filament.FieldInt
 		}

@@ -105,7 +105,7 @@ func (p *Pipeline) packer(ctx context.Context) {
 				flushAll(time.Time{})
 				submit([]queuedBatch{item}, nil)
 			case b.Drained || plan == nil || !plan.Invokes() || plan.Reshapes():
-				// A plan that changes the row count cannot be split back into a pack's batches.
+				// A plan that may change the row count cannot be split back into a pack's batches.
 				flush(b.Resource)
 				submit([]queuedBatch{item}, plan)
 			default:

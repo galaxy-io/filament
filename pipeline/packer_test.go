@@ -21,7 +21,9 @@ var (
 	upperStep = &transform.Definition{Version: 1, Resources: map[string]transform.Resource{
 		"users": {Steps: []transform.Step{{Alchemy: &transform.AlchemyStep{Function: upperRef.ID, Version: upperRef.Version}}}},
 	}}
-	nField = arrow.NewSchema([]arrow.Field{{Name: "id", Type: arrow.PrimitiveTypes.Int64}, {Name: "n", Type: arrow.BinaryTypes.String, Nullable: true}}, nil)
+	// cdcField is nField as a change stream carries it, with every non-key column nullable.
+	cdcField = arrow.NewSchema([]arrow.Field{{Name: "id", Type: arrow.PrimitiveTypes.Int64, Nullable: true}, {Name: "n", Type: arrow.BinaryTypes.String, Nullable: true}}, nil)
+	nField   = arrow.NewSchema([]arrow.Field{{Name: "id", Type: arrow.PrimitiveTypes.Int64}, {Name: "n", Type: arrow.BinaryTypes.String, Nullable: true}}, nil)
 )
 
 // functionsFunc adapts a function over the input record to a FunctionService.
@@ -89,7 +91,9 @@ func userRowsN(n int) []row {
 func runPacked(t *testing.T, sink filament.Sink, fns transform.FunctionService, cfg Config, rows []row) error {
 	t.Helper()
 	cfg.Tenant, cfg.Run, cfg.Sink = "t1", "r1", sink
-	cfg.WritePolicies = defaultWritePolicies(rows)
+	if cfg.WritePolicies == nil {
+		cfg.WritePolicies = defaultWritePolicies(rows)
+	}
 	cfg.Transform = upperStep
 	if cfg.Contracts == nil {
 		cfg.Contracts = transform.ContractMap{upperRef: {Input: nField, Output: nField}}
@@ -115,7 +119,16 @@ func TestPackerPacksSmallBatchesIntoOneCall(t *testing.T) {
 		calls = append(calls, in.NumRows())
 		return xNames(in), nil
 	})
-	if err := runPacked(t, sink, fns, Config{}, userRowsN(10)); err != nil {
+	// Only a change stream packs: its rows stay aligned, so a pack splits back into its batches.
+	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	policy.Resource = "users"
+	changes := transform.ContractMap{upperRef: {Input: cdcField, Output: cdcField}}
+	cfg := Config{Audit: &AuditConfig{CDC: true}, WritePolicies: map[string]filament.WritePolicy{"users": policy}, Contracts: changes}
+	rows := userRowsN(10)
+	for i := range rows {
+		rows[i].meta = filament.RowMeta{Op: filament.OpInsert, LSN: "0/1", Seq: uint64(i + 1)}
+	}
+	if err := runPacked(t, sink, fns, cfg, rows); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 1 || calls[0] != 10 {

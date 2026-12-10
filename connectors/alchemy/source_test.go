@@ -266,3 +266,29 @@ func TestExtractCallsTheLatestVersion(t *testing.T) {
 		t.Fatalf("resolved %v, want %v", fns.resolved, search)
 	}
 }
+
+func TestInputBatchFillsWhatAFormLeavesUnset(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "fresh", Type: arrow.FixedWidthTypes.Boolean},
+		{Name: "min_score", Type: arrow.PrimitiveTypes.Float64, Nullable: true},
+		{Name: "note", Type: arrow.BinaryTypes.String, Nullable: true},
+	}, nil)
+	rec, err := inputBatch(schema, map[string]any{"min_score": "", "note": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rec.Release()
+	if fresh := rec.Column(0).(*array.Boolean); fresh.IsNull(0) || fresh.Value(0) {
+		t.Fatal("an unset required boolean should be false")
+	}
+	if !rec.Column(1).IsNull(0) {
+		t.Fatal("a cleared nullable float should be null")
+	}
+	if note := rec.Column(2).(*array.String); note.IsNull(0) || note.Value(0) != "" {
+		t.Fatal("an empty string should stay an empty string")
+	}
+	required := arrow.NewSchema([]arrow.Field{{Name: "min_score", Type: arrow.PrimitiveTypes.Float64}}, nil)
+	if _, err := inputBatch(required, map[string]any{"min_score": ""}); err == nil {
+		t.Fatal("a cleared required float should fail")
+	}
+}

@@ -33,6 +33,10 @@ func inputBatch(schema *arrow.Schema, params map[string]any) (arrow.RecordBatch,
 	defer b.Release()
 	for i, f := range schema.Fields() {
 		v, ok := params[f.Name]
+		if (!ok || v == nil) && !f.Nullable && f.Type.ID() == arrow.BOOL {
+			// A form shows an unset checkbox as unchecked without storing it.
+			v, ok = false, true
+		}
 		if !ok || v == nil {
 			if !f.Nullable {
 				return nil, fmt.Errorf("alchemy: parameter %q is required", f.Name)
@@ -43,6 +47,11 @@ func inputBatch(schema *arrow.Schema, params map[string]any) (arrow.RecordBatch,
 		text, err := parameterText(v)
 		if err != nil {
 			return nil, fmt.Errorf("alchemy: parameter %q: %w", f.Name, err)
+		}
+		if text == "" && f.Nullable && !arrow.IsBaseBinary(f.Type.ID()) {
+			// A cleared text input stores an empty string, which only a string or binary column can hold.
+			b.Field(i).AppendNull()
+			continue
 		}
 		if err := b.Field(i).AppendValueFromString(text); err != nil {
 			return nil, fmt.Errorf("alchemy: parameter %q is not a %s: %w", f.Name, f.Type, err)

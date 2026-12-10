@@ -69,7 +69,7 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
   const { data, isLoading, isError, error } = useListAlchemyFunctionsInfiniteQuery();
   const page = data?.pages[0];
   const isOff = page?.enabled === false;
-  const isConnectable = !isOff && !isError;
+  const isConnectable = page?.enabled === true && !isError;
 
   const handleConnect = useCallback(() => {
     onConnectorSelect(connector);

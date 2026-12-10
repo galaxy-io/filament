@@ -46,8 +46,6 @@ type Step struct {
 type AlchemyStep struct {
 	Function string `yaml:"function"`
 	Version  int64  `yaml:"version"`
-	// Reshapes says the function may return a different number of rows, in any order and under new keys.
-	Reshapes bool `yaml:"reshapes,omitempty"`
 }
 
 // Expr is a column reference, a literal, or a function call, and exactly one

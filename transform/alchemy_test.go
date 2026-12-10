@@ -415,7 +415,8 @@ func TestApplyAlchemyFreeRows(t *testing.T) {
 	}}
 	opts := []Option{WithContracts(ContractMap{upper: contract}), WithInvoker(inv)}
 
-	aligned, err := Compile(alchemyDef(upper), keyedUsersSchema(), append(opts, WithFreeRows())...)
+	def := alchemyDef(upper)
+	aligned, err := Compile(def, keyedUsersSchema(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,16 +425,6 @@ func TestApplyAlchemyFreeRows(t *testing.T) {
 	}
 	if _, err := aligned.Apply(context.Background(), memory.DefaultAllocator, userRows(t, "ada", "grace")); err == nil {
 		t.Fatal("a row-aligned plan accepted a different row count")
-	}
-
-	def := alchemyDef(upper)
-	def.Resources["users"].Steps[0].Alchemy.Reshapes = true
-	held, err := Compile(def, keyedUsersSchema(), opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if held.Reshapes() {
-		t.Fatal("a reshaping step is honored without free rows")
 	}
 	free, err := Compile(def, keyedUsersSchema(), append(opts, WithFreeRows())...)
 	if err != nil {
@@ -452,5 +443,44 @@ func TestApplyAlchemyFreeRows(t *testing.T) {
 	}
 	if got := out.Column(0).(*array.Int64).Int64Values(); got[0] != 20 || got[1] != 21 {
 		t.Fatalf("ids = %v, want [20 21]", got)
+	}
+}
+
+func TestApplyAlchemyFreeRowsResizesConstantPassThrough(t *testing.T) {
+	id := arrow.Field{Name: "id", Type: arrow.PrimitiveTypes.Int64}
+	contract := Contract{Input: arrowFields(id, utf8("name", false)), Output: arrowFields(id, utf8("name", false))}
+	// respond keeps only the first input row.
+	inv := &fakeInvoker{respond: func(in arrow.RecordBatch) (arrow.RecordBatch, error) {
+		return in.NewSlice(0, 1), nil
+	}}
+	def := alchemyDef(upper)
+	plan, err := Compile(def, keyedUsersSchema(), WithContracts(ContractMap{upper: contract}), WithInvoker(inv), WithFreeRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	withRunID := func(ids ...string) arrow.RecordBatch {
+		rows := userRows(t, "ada", "grace")
+		b := array.NewStringBuilder(memory.DefaultAllocator)
+		defer b.Release()
+		b.AppendValues(ids, nil)
+		col := b.NewArray()
+		defer col.Release()
+		fields := append(rows.Schema().Fields(), arrow.Field{Name: "_filament_run_id", Type: arrow.BinaryTypes.String, Nullable: true})
+		rec := array.NewRecordBatch(arrow.NewSchema(fields, nil), append(rows.Columns(), col), rows.NumRows())
+		t.Cleanup(rec.Release)
+		return rec
+	}
+
+	out, err := plan.Apply(context.Background(), memory.DefaultAllocator, withRunID("run-1", "run-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Release()
+	last := out.Column(int(out.NumCols()) - 1).(*array.String)
+	if out.NumRows() != 1 || last.Len() != 1 || last.Value(0) != "run-1" {
+		t.Fatalf("rows = %d, run id column = %v", out.NumRows(), last)
+	}
+	if _, err := plan.Apply(context.Background(), memory.DefaultAllocator, withRunID("run-1", "run-2")); err == nil || !strings.Contains(err.Error(), "vary by row") {
+		t.Fatalf("err = %v, want a pass-through column that varies to be refused", err)
 	}
 }

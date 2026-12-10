@@ -12,7 +12,7 @@ import {
   type ResourceColumns,
 } from "@/gen/ingestion/v1/connectors_pb";
 
-import { ALCHEMY_PRIMARY_KEY_FIELD } from "@/components/alchemy/constants";
+import { ALCHEMY_CONNECTOR, ALCHEMY_PRIMARY_KEY_FIELD } from "@/components/alchemy/constants";
 
 import { getCanvasEdgeResource } from "@/pages/pipelines/canvas/graph/serialize";
 import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
@@ -56,13 +56,13 @@ export const usePipelineCanvasEdgeResources = (
   const isContinuous = executionMode === ExecutionMode.CONTINUOUS;
   const { nodes } = usePipelineCanvasState();
   const sourceNode = nodes.find((node) => node.id === edge.source);
+  const connectionByNodeId = usePipelineCanvasConnections();
+  const sourceConnection = connectionByNodeId.get(edge.source);
   const configuredKey =
-    sourceNode && isConnectionNode(sourceNode)
+    sourceNode && isConnectionNode(sourceNode) && sourceConnection?.connector === ALCHEMY_CONNECTOR
       ? sourceNode.data.config?.[ALCHEMY_PRIMARY_KEY_FIELD]
       : undefined;
   const hasConfiguredKey = Array.isArray(configuredKey) && configuredKey.length > 0;
-  const connectionByNodeId = usePipelineCanvasConnections();
-  const sourceConnection = connectionByNodeId.get(edge.source);
   const sourceConnectionId = sourceConnection?.id ?? "";
   const isCdc = sourceConnection?.replication === ReplicationMode.CDC;
   const hasReadLevers = !isCdc && !isContinuous;

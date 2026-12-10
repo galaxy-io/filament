@@ -21,6 +21,9 @@ func writeRows(ctx context.Context, w arrowbatch.RowWriter, rec arrow.RecordBatc
 			return fmt.Errorf("output column %q is missing", field.Name)
 		}
 		cols[i] = rec.Column(at[0])
+		if !field.Nullable && cols[i].NullN() > 0 {
+			return fmt.Errorf("output column %q holds nulls but is not nullable", field.Name)
+		}
 		appendValue, err := appender(w, cols[i])
 		if err != nil {
 			return fmt.Errorf("output column %q: %w", field.Name, err)

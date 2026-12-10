@@ -2,6 +2,7 @@ package transform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/compute"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/arrow-go/v18/arrow/scalar"
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -70,11 +72,57 @@ func (p *Plan) Apply(ctx context.Context, mem memory.Allocator, rec arrow.Record
 			return nil, fmt.Errorf("transform: %w", err)
 		}
 	}
-	if int64(f.rows) != rec.NumRows() && int(rec.NumCols()) > n {
-		return nil, fmt.Errorf("transform: a step returned %d rows for %d, so pass-through columns no longer line up", f.rows, rec.NumRows())
+	pass := rec.Columns()[n:]
+	if int64(f.rows) != rec.NumRows() && len(pass) > 0 {
+		resized, err := resize(mem, pass, f.rows)
+		if err != nil {
+			return nil, fmt.Errorf("transform: a step returned %d rows for %d: %w", f.rows, rec.NumRows(), err)
+		}
+		defer func() {
+			for _, c := range resized {
+				c.Release()
+			}
+		}()
+		pass = resized
 	}
-	cols := append(slices.Clone(f.cols), rec.Columns()[n:]...)
+	cols := append(slices.Clone(f.cols), pass...)
 	return array.NewRecordBatch(p.outputSchema(rec.Schema()), cols, int64(f.rows)), nil
+}
+
+// resize rebuilds pass-through columns at rows rows. Only a column that holds one value throughout, as a run's
+// lineage columns do, can follow a changed row count.
+func resize(mem memory.Allocator, pass []arrow.Array, rows int) (out []arrow.Array, err error) {
+	defer func() {
+		if err != nil {
+			for _, c := range out {
+				c.Release()
+			}
+		}
+	}()
+	for _, col := range pass {
+		if col.Len() == 0 {
+			return out, errors.New("pass-through columns of an empty batch cannot be rebuilt")
+		}
+		value, err := scalar.GetScalar(col, 0)
+		if err != nil {
+			return out, err
+		}
+		same, err := scalar.MakeArrayFromScalar(value, col.Len(), mem)
+		if err != nil {
+			return out, err
+		}
+		constant := array.Equal(col, same)
+		same.Release()
+		if !constant {
+			return out, errors.New("pass-through columns vary by row and no longer line up")
+		}
+		resized, err := scalar.MakeArrayFromScalar(value, rows, mem)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, resized)
+	}
+	return out, nil
 }
 
 // outputSchema is the plan's output schema followed by any pass-through
