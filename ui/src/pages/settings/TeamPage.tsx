@@ -25,6 +25,7 @@ import {
 } from "@/gen/auth/v1/members_pb";
 import type { GetSessionResponse } from "@/gen/auth/v1/session_pb";
 
+import SettingsLatchkeyBanner from "@/pages/settings/components/SettingsLatchkeyBanner";
 import SettingsTeamInviteModal from "@/pages/settings/components/team/SettingsTeamInviteModal";
 import {
   SETTINGS_ROLE_OPTIONS,
@@ -40,6 +41,7 @@ import { formatMemberName } from "@/pages/settings/utils";
 import { useFilamentSearchUpdate, useTeamSearch } from "@/module/hooks";
 import type { TeamSearch } from "@/module/schemas";
 
+import { useSuspenseTeamAccess } from "@/api/queries/access";
 import {
   useGetSessionQuery,
   useRemoveMemberMutation,
@@ -53,8 +55,24 @@ import { useOverlaySession } from "@/hooks/useOverlaySession";
 import { getErrorMessage } from "@/utils/errors";
 import { mapOptionIdToEnum } from "@/utils/select";
 
+const SETTINGS_TEAM_ROLE_COLUMN: TableColumn<Member> = {
+  id: "role",
+  header: "Role",
+  accessor: (row) => SETTINGS_ROLE_TO_LABEL_MAP[row.role],
+  width: SETTINGS_TEAM_TABLE_COLUMN_WIDTH_ROLE,
+  canSort: true,
+  cell: ({ row }) => (
+    <Chip
+      label={SETTINGS_ROLE_TO_LABEL_MAP[row.role]}
+      size={ChipSize.SMALL}
+      {...SETTINGS_ROLE_TO_CHIP_PROPS_MAP[row.role]}
+    />
+  ),
+};
+
 const createSettingsTeamColumns = (
   userId: GetSessionResponse["userId"] | undefined,
+  hasRoles: boolean,
 ): TableColumn<Member>[] => [
   {
     id: "name",
@@ -92,20 +110,7 @@ const createSettingsTeamColumns = (
       </Text>
     ),
   },
-  {
-    id: "role",
-    header: "Role",
-    accessor: (row) => SETTINGS_ROLE_TO_LABEL_MAP[row.role],
-    width: SETTINGS_TEAM_TABLE_COLUMN_WIDTH_ROLE,
-    canSort: true,
-    cell: ({ row }) => (
-      <Chip
-        label={SETTINGS_ROLE_TO_LABEL_MAP[row.role]}
-        size={ChipSize.SMALL}
-        {...SETTINGS_ROLE_TO_CHIP_PROPS_MAP[row.role]}
-      />
-    ),
-  },
+  ...(hasRoles ? [SETTINGS_TEAM_ROLE_COLUMN] : []),
 ];
 
 const TeamPage: FC = () => {
@@ -114,8 +119,10 @@ const TeamPage: FC = () => {
   const { view, inviteToken } = useTeamSearch();
 
   const { data: session } = useGetSessionQuery();
+  const { canManage, isEnforced } = useSuspenseTeamAccess();
   const { data: membersData } = useSuspenseListMembersQuery();
-  const canManageTeam = membersData.canManage;
+  const canManageTeam = canManage === true;
+  const hasRoles = !isEnforced;
   const { mutate: setMemberRole, isPending: isSettingRole } = useSetMemberRoleMutation();
   const { mutate: removeMember, isPending: isRemovingMember } = useRemoveMemberMutation();
 
@@ -177,12 +184,16 @@ const TeamPage: FC = () => {
     [setMemberRole, toast],
   );
 
-  const columns = useMemo(() => createSettingsTeamColumns(session?.userId), [session?.userId]);
+  const columns = useMemo(
+    () => createSettingsTeamColumns(session?.userId, hasRoles),
+    [session?.userId, hasRoles],
+  );
 
   return (
     <>
       <PageLayout
         header="Team"
+        banner={isEnforced && <SettingsLatchkeyBanner />}
         actions={
           canManageTeam && (
             <Button
@@ -202,15 +213,23 @@ const TeamPage: FC = () => {
             rowActions={(row) =>
               canManageTeam && row.userId !== session?.userId ? (
                 <>
-                  <MenuItem label="Change role" icon={UserGearIcon} isDisabled={isMutatingMembers}>
-                    <MenuRadioGroup
-                      label="Role"
-                      options={SETTINGS_ROLE_OPTIONS}
-                      value={String(row.role)}
-                      onChange={(id) => handleRoleChange(row, mapOptionIdToEnum(Role, id))}
-                    />
-                  </MenuItem>
-                  <MenuSeparator />
+                  {hasRoles && (
+                    <>
+                      <MenuItem
+                        label="Change role"
+                        icon={UserGearIcon}
+                        isDisabled={isMutatingMembers}
+                      >
+                        <MenuRadioGroup
+                          label="Role"
+                          options={SETTINGS_ROLE_OPTIONS}
+                          value={String(row.role)}
+                          onChange={(id) => handleRoleChange(row, mapOptionIdToEnum(Role, id))}
+                        />
+                      </MenuItem>
+                      <MenuSeparator />
+                    </>
+                  )}
                   <MenuItem
                     label="Remove member"
                     icon={TrashIcon}
@@ -242,6 +261,7 @@ const TeamPage: FC = () => {
         isOpen={isInviteOpen}
         view={view}
         inviteToken={inviteToken}
+        hasRoles={hasRoles}
         onViewChange={handleViewChange}
         onClose={() => handleViewChange(undefined)}
       />

@@ -12,70 +12,309 @@ import "ingestion/v1/runs.proto";
 import "ingestion/v1/transformations.proto";
 import "ingestion/v1/version.proto";
 import "ingestion/v1/webhooks.proto";
+import "latchkey/v1/options.proto";
+
+option (latchkey.v1.domain) = {
+  name: "filament"
+  display_name: "Filament"
+};
 
 // IngestionService is the engine-as-a-service surface the pipeline UI drives.
 service IngestionService {
+  option (latchkey.v1.kind) = {
+    name: "filament.connector"
+    display_name: "Connector"
+    actions: [ACTION_READ]
+  };
+  option (latchkey.v1.kind) = {
+    name: "filament.connection"
+    display_name: "Connection"
+    resource_scoped: true
+    actions: [ACTION_CREATE, ACTION_READ, ACTION_UPDATE, ACTION_DELETE, ACTION_USE]
+  };
+  option (latchkey.v1.kind) = {
+    name: "filament.pipeline"
+    display_name: "Pipeline"
+    resource_scoped: true
+    actions: [ACTION_CREATE, ACTION_READ, ACTION_UPDATE, ACTION_DELETE, ACTION_INVOKE]
+  };
+  option (latchkey.v1.kind) = {
+    name: "filament.run"
+    display_name: "Run"
+    parent_kind: "filament.pipeline"
+    actions: [ACTION_READ]
+  };
+
   // Catalog of registered source/sink connectors and their config schemas.
-  rpc ListConnectors(ListConnectorsRequest) returns (ListConnectorsResponse);
-  rpc GetConnector(GetConnectorRequest) returns (GetConnectorResponse);
+  rpc ListConnectors(ListConnectorsRequest) returns (ListConnectorsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connector", action: ACTION_READ};
+  }
+  rpc GetConnector(GetConnectorRequest) returns (GetConnectorResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connector", action: ACTION_READ};
+  }
 
   // Ephemeral source/sink operations; no persisted state.
-  rpc ValidateConfig(ValidateConfigRequest) returns (ValidateConfigResponse);
-  rpc DiscoverResources(DiscoverResourcesRequest) returns (DiscoverResourcesResponse);
-  rpc GetResourceColumns(GetResourceColumnsRequest) returns (GetResourceColumnsResponse);
+  rpc ValidateConfig(ValidateConfigRequest) returns (ValidateConfigResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "connection_id"
+      if_set: "connection_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_CREATE
+      unless_set: "connection_id"
+    };
+  }
+  rpc DiscoverResources(DiscoverResourcesRequest) returns (DiscoverResourcesResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "connection_id"
+      if_set: "connection_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_CREATE
+      unless_set: "connection_id"
+    };
+  }
+  rpc GetResourceColumns(GetResourceColumnsRequest) returns (GetResourceColumnsResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "connection_id"
+      if_set: "connection_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_CREATE
+      unless_set: "connection_id"
+    };
+  }
 
   // Connections; reusable, tenant-scoped sources and sinks.
-  rpc CreateConnection(CreateConnectionRequest) returns (CreateConnectionResponse);
-  rpc UpdateConnection(UpdateConnectionRequest) returns (UpdateConnectionResponse);
-  rpc GetConnection(GetConnectionRequest) returns (GetConnectionResponse);
-  rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse);
-  rpc DeleteConnection(DeleteConnectionRequest) returns (DeleteConnectionResponse);
+  rpc CreateConnection(CreateConnectionRequest) returns (CreateConnectionResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connection", action: ACTION_CREATE};
+  }
+  rpc UpdateConnection(UpdateConnectionRequest) returns (UpdateConnectionResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_UPDATE
+      id_field: "connection.id"
+    };
+  }
+  rpc GetConnection(GetConnectionRequest) returns (GetConnectionResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connection", action: ACTION_READ};
+  }
+  rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connection", action: ACTION_READ};
+  }
+  rpc DeleteConnection(DeleteConnectionRequest) returns (DeleteConnectionResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_DELETE
+      id_field: "id"
+    };
+  }
 
   // Tenant-owned webhook endpoint configuration. Delivery uses a separate HTTP path.
-  rpc GetWebhookEndpoint(GetWebhookEndpointRequest) returns (GetWebhookEndpointResponse);
-  rpc PutWebhookEndpoint(PutWebhookEndpointRequest) returns (PutWebhookEndpointResponse);
-  rpc GetWebhookDeliveryURL(GetWebhookDeliveryURLRequest) returns (GetWebhookDeliveryURLResponse);
+  rpc GetWebhookEndpoint(GetWebhookEndpointRequest) returns (GetWebhookEndpointResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connection", action: ACTION_READ};
+  }
+  rpc PutWebhookEndpoint(PutWebhookEndpointRequest) returns (PutWebhookEndpointResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_UPDATE
+      id_field: "endpoint.source_connection_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "endpoint.pipeline_id"
+      if_set: "endpoint.pipeline_id"
+    };
+  }
+  rpc GetWebhookDeliveryURL(GetWebhookDeliveryURLRequest) returns (GetWebhookDeliveryURLResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.connection", action: ACTION_READ};
+  }
 
   // Pipeline options and validation are resolved for the complete graph.
-  rpc ValidatePipeline(ValidatePipelineRequest) returns (ValidatePipelineResponse);
+  rpc ValidatePipeline(ValidatePipelineRequest) returns (ValidatePipelineResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "graph.nodes[].connection_id"
+    };
+  }
 
   // Transformations; the function catalog and per-resource compile check a builder needs.
-  rpc ListTransformFunctions(ListTransformFunctionsRequest) returns (ListTransformFunctionsResponse);
-  rpc ValidateTransform(ValidateTransformRequest) returns (ValidateTransformResponse);
-  rpc ListAlchemyFunctions(ListAlchemyFunctionsRequest) returns (ListAlchemyFunctionsResponse);
-  rpc GetAlchemyFunction(GetAlchemyFunctionRequest) returns (GetAlchemyFunctionResponse);
+  rpc ListTransformFunctions(ListTransformFunctionsRequest) returns (ListTransformFunctionsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc ValidateTransform(ValidateTransformRequest) returns (ValidateTransformResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "source_connection_id"
+    };
+  }
+  rpc ListAlchemyFunctions(ListAlchemyFunctionsRequest) returns (ListAlchemyFunctionsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc GetAlchemyFunction(GetAlchemyFunctionRequest) returns (GetAlchemyFunctionResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
 
   // Pipelines; the persisted node graph.
-  rpc CreatePipeline(CreatePipelineRequest) returns (CreatePipelineResponse);
-  rpc CreatePipelineVersion(CreatePipelineVersionRequest) returns (CreatePipelineVersionResponse);
-  rpc UpdatePipeline(UpdatePipelineRequest) returns (UpdatePipelineResponse);
-  rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse);
-  rpc GetPipelineVersion(GetPipelineVersionRequest) returns (GetPipelineVersionResponse);
-  rpc ListPipelineVersions(ListPipelineVersionsRequest) returns (ListPipelineVersionsResponse);
-  rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse);
-  rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse);
+  rpc CreatePipeline(CreatePipelineRequest) returns (CreatePipelineResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_CREATE};
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "graph.nodes[].connection_id"
+      if_set: "graph"
+    };
+  }
+  rpc CreatePipelineVersion(CreatePipelineVersionRequest) returns (CreatePipelineVersionResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.connection"
+      action: ACTION_USE
+      id_field: "graph.nodes[].connection_id"
+    };
+  }
+  rpc UpdatePipeline(UpdatePipelineRequest) returns (UpdatePipelineResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+  }
+  rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc GetPipelineVersion(GetPipelineVersionRequest) returns (GetPipelineVersionResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc ListPipelineVersions(ListPipelineVersionsRequest) returns (ListPipelineVersionsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_DELETE
+      id_field: "id"
+    };
+  }
 
   // Pipeline schedules; one primary schedule per pipeline. Enable/disable is
   // expressed through PipelineScheduleConfig.is_enabled on update; a schedule
   // is removed only by deleting its pipeline.
-  rpc CreatePipelineSchedule(CreatePipelineScheduleRequest) returns (CreatePipelineScheduleResponse);
-  rpc UpdatePipelineSchedule(UpdatePipelineScheduleRequest) returns (UpdatePipelineScheduleResponse);
+  rpc CreatePipelineSchedule(CreatePipelineScheduleRequest) returns (CreatePipelineScheduleResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_INVOKE
+      id_field: "pipeline_id"
+    };
+  }
+  rpc UpdatePipelineSchedule(UpdatePipelineScheduleRequest) returns (UpdatePipelineScheduleResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_INVOKE
+      id_field: "pipeline_id"
+    };
+  }
 
   // Pipeline notifications; multiple independent rules per pipeline.
-  rpc CreatePipelineNotifier(CreatePipelineNotifierRequest) returns (CreatePipelineNotifierResponse);
-  rpc UpdatePipelineNotifier(UpdatePipelineNotifierRequest) returns (UpdatePipelineNotifierResponse);
-  rpc ListPipelineNotifiers(ListPipelineNotifiersRequest) returns (ListPipelineNotifiersResponse);
-  rpc DeletePipelineNotifier(DeletePipelineNotifierRequest) returns (DeletePipelineNotifierResponse);
+  rpc CreatePipelineNotifier(CreatePipelineNotifierRequest) returns (CreatePipelineNotifierResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+  }
+  rpc UpdatePipelineNotifier(UpdatePipelineNotifierRequest) returns (UpdatePipelineNotifierResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+  }
+  rpc ListPipelineNotifiers(ListPipelineNotifiersRequest) returns (ListPipelineNotifiersResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.pipeline", action: ACTION_READ};
+  }
+  rpc DeletePipelineNotifier(DeletePipelineNotifierRequest) returns (DeletePipelineNotifierResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+    };
+  }
 
   // Runs; compile + submit a pipeline, then list / snapshot / signal.
-  rpc RunPipeline(RunPipelineRequest) returns (RunPipelineResponse);
-  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
-  rpc GetRun(GetRunRequest) returns (GetRunResponse);
-  rpc SignalRun(SignalRunRequest) returns (SignalRunResponse);
+  rpc RunPipeline(RunPipelineRequest) returns (RunPipelineResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_INVOKE
+      id_field: "pipeline_id"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+      if_set: "worker_configuration"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+      if_set: "resync_resources"
+    };
+  }
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.run", action: ACTION_READ};
+  }
+  rpc GetRun(GetRunRequest) returns (GetRunResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.run", action: ACTION_READ};
+  }
+  rpc SignalRun(SignalRunRequest) returns (SignalRunResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.pipeline"
+      action: ACTION_INVOKE
+      id_field: "run_id"
+      resolve_parent: "filament.run"
+    };
+  }
 
   // Live progress; server-streams a run's facts with optional snapshot replay.
-  rpc TailRun(TailRunRequest) returns (stream TailRunResponse);
+  rpc TailRun(TailRunRequest) returns (stream TailRunResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.run", action: ACTION_READ};
+  }
 
   // The build version stamped into the server binary.
-  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
+  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse) {
+    option (latchkey.v1.authenticated) = true;
+  }
+
 }

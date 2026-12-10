@@ -85,7 +85,7 @@ func (p *Provider) ensureProjectRoles(ctx context.Context) error {
 	for _, role := range existing.GetProjectRoles() {
 		have[role.GetKey()] = true
 	}
-	for _, key := range identity.RoleKeys() {
+	for _, key := range identity.GrantKeys() {
 		if have[key] {
 			continue
 		}
@@ -112,15 +112,21 @@ func (p *Provider) ensureProjectGrant(ctx context.Context, orgID string) error {
 	_, err := p.api.ProjectServiceV2().CreateProjectGrant(ctx, &projectv2.CreateProjectGrantRequest{
 		ProjectId:             p.project.id,
 		GrantedOrganizationId: orgID,
-		RoleKeys:              identity.RoleKeys(),
+		RoleKeys:              identity.GrantKeys(),
 	})
-	// An existing grant is the desired state, not a failure; a later
-	// authorization call surfaces anything genuinely broken.
-	p.projectGrants.Store(orgID, struct{}{})
-	if err != nil && !isAlreadyExists(err) {
-		return err
+	if isAlreadyExists(err) {
+		// A grant made before a key existed lacks it. Bringing it up to date
+		// is best effort, since a later authorization call surfaces a grant
+		// that is still wrong.
+		_, _ = p.api.ProjectServiceV2().UpdateProjectGrant(ctx, &projectv2.UpdateProjectGrantRequest{
+			ProjectId:             p.project.id,
+			GrantedOrganizationId: orgID,
+			RoleKeys:              identity.GrantKeys(),
+		})
+		err = nil
 	}
-	return nil
+	p.projectGrants.Store(orgID, struct{}{})
+	return err
 }
 
 // grantRole gives a user one filament role in their organization.
@@ -200,8 +206,8 @@ func (p *Provider) bootstrapAdmin(ctx context.Context, orgID string, b Bootstrap
 	if err != nil {
 		return fmt.Errorf("resolve admin: %w", err)
 	}
-	if len(users.GetResult()) > 0 {
-		return nil
+	if found := users.GetResult(); len(found) > 0 {
+		return p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: orgID, UserID: found[0].GetUserId()})
 	}
 	created, err := p.api.UserServiceV2().CreateUser(ctx, &userv2.CreateUserRequest{
 		OrganizationId: orgID,
@@ -221,8 +227,12 @@ func (p *Provider) bootstrapAdmin(ctx context.Context, orgID string, b Bootstrap
 	if err != nil {
 		return fmt.Errorf("create admin: %w", err)
 	}
-	if err := p.grantRole(ctx, orgID, created.GetId(), identity.RoleKey(authv1.Role_ROLE_ADMIN)); err != nil {
+	adminKey, err := p.access.Grant(authv1.Role_ROLE_ADMIN)
+	if err != nil {
+		return err
+	}
+	if err := p.grantRole(ctx, orgID, created.GetId(), adminKey); err != nil {
 		return fmt.Errorf("grant admin: %w", p.discardUser(ctx, created.GetId(), err))
 	}
-	return nil
+	return p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: orgID, UserID: created.GetId()})
 }

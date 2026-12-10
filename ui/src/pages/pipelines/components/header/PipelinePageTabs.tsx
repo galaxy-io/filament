@@ -12,15 +12,21 @@ import {
   PIPELINE_PAGE_TABS_INSET,
 } from "@/pages/pipelines/components/header/constants";
 import { PipelinePageTab } from "@/pages/pipelines/components/header/types";
+import { hasPipelineSettingsAccess } from "@/pages/pipelines/utils";
 
 import { useFilamentMatchRoute, usePipelineParams } from "@/module/hooks";
 import { createFilamentHref } from "@/module/paths";
 
+import { useSuspensePipelineAccess } from "@/api/queries/access";
+
 const PipelinePageTabs: FC = () => {
   const { id } = usePipelineParams();
   const matchRoute = useFilamentMatchRoute();
+  const hasSettings = hasPipelineSettingsAccess(useSuspensePipelineAccess(id));
 
-  const items: TabLinkItem<PipelinePageTab>[] = PIPELINE_PAGE_TABS.map((tab) => ({
+  const tabs = PIPELINE_PAGE_TABS.filter((tab) => hasSettings || tab !== PipelinePageTab.SETTINGS);
+
+  const items: TabLinkItem<PipelinePageTab>[] = tabs.map((tab) => ({
     id: tab,
     label: PIPELINE_PAGE_TAB_TO_LABEL_MAP[tab],
     icon: PIPELINE_PAGE_TAB_TO_ICON_MAP[tab],
@@ -28,9 +34,8 @@ const PipelinePageTabs: FC = () => {
   }));
 
   const activeTab =
-    PIPELINE_PAGE_TABS.find((tab) =>
-      matchRoute(PIPELINE_PAGE_TAB_TO_PATH_MAP[tab], { params: { id } }),
-    ) ?? PipelinePageTab.CANVAS;
+    tabs.find((tab) => matchRoute(PIPELINE_PAGE_TAB_TO_PATH_MAP[tab], { params: { id } })) ??
+    PipelinePageTab.CANVAS;
 
   return (
     <Tabs

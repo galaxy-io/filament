@@ -56,7 +56,7 @@ func (p *Provider) ListMembers(ctx context.Context, _ *connect.Request[authv1.Li
 	}
 	return connect.NewResponse(&authv1.ListMembersResponse{
 		Members:   members,
-		CanManage: caller.IsAdmin(),
+		CanManage: p.access.CanManage(caller),
 	}), nil
 }
 
@@ -96,7 +96,7 @@ func grantedRole(authorization *authorizationv2.Authorization) authv1.Role {
 // code that redeems their invitation. Nothing is emailed; the admin shares
 // the link.
 func (p *Provider) InviteMember(ctx context.Context, req *connect.Request[authv1.InviteMemberRequest]) (*connect.Response[authv1.InviteMemberResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -104,9 +104,9 @@ func (p *Provider) InviteMember(ctx context.Context, req *connect.Request[authv1
 	if m.GetEmail() == "" || m.GetGivenName() == "" || m.GetFamilyName() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("email, given_name, and family_name are required"))
 	}
-	roleKey := identity.RoleKey(m.GetRole())
-	if roleKey == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role is required"))
+	roleKey, err := p.access.Grant(m.GetRole())
+	if err != nil {
+		return nil, err
 	}
 	orgID := caller.TenantExternalID
 
@@ -159,7 +159,7 @@ func (p *Provider) discardUser(ctx context.Context, userID string, cause error) 
 // SetMemberRole reassigns a member's role, creating the authorization when
 // the member has none yet.
 func (p *Provider) SetMemberRole(ctx context.Context, req *connect.Request[authv1.SetMemberRoleRequest]) (*connect.Response[authv1.SetMemberRoleResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -167,9 +167,9 @@ func (p *Provider) SetMemberRole(ctx context.Context, req *connect.Request[authv
 	if m.GetUserId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("user_id is required"))
 	}
-	roleKey := identity.RoleKey(m.GetRole())
-	if roleKey == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role is required"))
+	roleKey, err := p.access.SetRole(m.GetRole())
+	if err != nil {
+		return nil, err
 	}
 	orgID := caller.TenantExternalID
 
@@ -203,7 +203,7 @@ func (p *Provider) SetMemberRole(ctx context.Context, req *connect.Request[authv
 // RemoveMember deletes a member of the caller's tenant. Callers cannot
 // remove themselves, and members of other tenants are unreachable.
 func (p *Provider) RemoveMember(ctx context.Context, req *connect.Request[authv1.RemoveMemberRequest]) (*connect.Response[authv1.RemoveMemberResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}

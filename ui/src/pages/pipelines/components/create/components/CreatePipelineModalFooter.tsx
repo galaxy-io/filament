@@ -21,7 +21,6 @@ import {
 import {
   mapCreatePipelineNotifierToRequest,
   mapCreatePipelineStateToRequest,
-  mapCreatePipelineStateToVersionRequest,
 } from "@/pages/pipelines/components/create/serialize";
 import type { PipelineNotifier } from "@/pages/pipelines/components/notifier/types";
 
@@ -29,7 +28,6 @@ import { useFilamentNavigate } from "@/module/hooks";
 import { FilamentPath } from "@/module/paths";
 
 import { useCreatePipelineNotifierMutation } from "@/api/queries/notifiers";
-import { useCreatePipelineVersionMutation } from "@/api/queries/pipeline_versions";
 import { useCreatePipelineMutation } from "@/api/queries/pipelines";
 
 import { getErrorMessage } from "@/utils/errors";
@@ -42,7 +40,6 @@ const CreatePipelineModalFooter: FC = () => {
   const { goBack, goNext, setSubmitting } = useCreatePipelineModalActions();
 
   const { mutate: createPipeline } = useCreatePipelineMutation();
-  const { mutate: createPipelineVersion } = useCreatePipelineVersionMutation();
   const { mutateAsync: createPipelineNotifier } = useCreatePipelineNotifierMutation();
   const syncWebhookEndpoint = useWebhookEndpointSync();
   const { webhook } = useConnectionWebhookSpec(state.sourceConnection);
@@ -72,46 +69,22 @@ const CreatePipelineModalFooter: FC = () => {
   const handleCreate = () => {
     setSubmitting(true);
 
-    createPipeline(mapCreatePipelineStateToRequest(state, state.effectiveName), {
-      onSuccess: (response) => {
+    createPipeline(mapCreatePipelineStateToRequest(state, state.effectiveName, webhook), {
+      onSuccess: async (response) => {
         const pipelineId = response.pipeline?.id;
         if (!pipelineId) {
           setSubmitting(false);
           return;
         }
-
-        const versionRequest = mapCreatePipelineStateToVersionRequest({
+        toast({
+          variant: ToastVariant.SUCCESS,
+          header: "Pipeline created",
+        });
+        await syncWebhookEndpoint({
           sourceConnection: state.sourceConnection,
-          rowsBySink: state.rowsBySink,
-          sinks: state.sinks,
-          nodeConfigs: state.nodeConfigs,
-          replication: state.replication,
-          executionMode: state.executionMode,
           pipelineId,
-          webhook,
         });
-
-        createPipelineVersion(versionRequest, {
-          onSuccess: async () => {
-            toast({
-              variant: ToastVariant.SUCCESS,
-              header: "Pipeline created",
-            });
-            await syncWebhookEndpoint({
-              sourceConnection: state.sourceConnection,
-              pipelineId,
-            });
-            void handleFinish(pipelineId, state.notifiers);
-          },
-          onError: (error) => {
-            toast({
-              variant: ToastVariant.ERROR,
-              header: "Pipeline created without connections",
-              description: getErrorMessage(error, "Failed to add connections"),
-            });
-            void handleFinish(pipelineId, state.notifiers);
-          },
-        });
+        void handleFinish(pipelineId, state.notifiers);
       },
       onError: (error) => {
         setSubmitting(false);

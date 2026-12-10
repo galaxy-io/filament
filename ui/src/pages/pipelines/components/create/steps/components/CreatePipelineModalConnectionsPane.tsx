@@ -1,4 +1,4 @@
-import { type FC, type RefObject, useState } from "react";
+import { type FC, type RefObject, useMemo, useState } from "react";
 
 import { PlusIcon } from "@phosphor-icons/react";
 import { keepPreviousData } from "@tanstack/react-query";
@@ -14,6 +14,7 @@ import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import ScrollArea from "@galaxy-io/dls/layout/ScrollArea";
 
 import type { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
+import { IngestionService } from "@/gen/ingestion/v1/service_pb";
 
 import {
   CONNECTOR_KIND_TO_CREATE_TITLE_MAP,
@@ -26,6 +27,7 @@ import CreatePipelineModalConnectionRow from "@/pages/pipelines/components/creat
 import CreatePipelineModalConnectionRowFrame from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalConnectionRowFrame";
 import CreatePipelineModalConnectionsState from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalConnectionsState";
 
+import { call, useCallsAllowed, useConnectionAccess } from "@/api/queries/access";
 import {
   createListConnectionsInput,
   useListConnectionsInfiniteQuery,
@@ -51,6 +53,7 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
   const [state, setState] = useState<CreatePipelineModalConnectionsPaneState>(DEFAULT_STATE);
 
   const handleCreateConnection = useCreatePipelineModalCreateConnection(kind);
+  const { canCreate } = useConnectionAccess();
 
   const handleSearch = (q: string) => {
     setState((prev) => ({ ...prev, q }));
@@ -62,7 +65,19 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
       options: { placeholderData: keepPreviousData },
     });
 
-  const kindConnections = data?.pages.flatMap((page) => page.connections) ?? [];
+  const listed = useMemo(() => data?.pages.flatMap((page) => page.connections) ?? [], [data]);
+  // A pipeline uses each connection in it, so one the caller may not use is
+  // not offered. It shows until the answer is known.
+  const usable = useCallsAllowed(
+    useMemo(
+      () =>
+        listed.map((connection) =>
+          call(IngestionService.method.validateConfig, { connectionId: connection.id }),
+        ),
+      [listed],
+    ),
+  );
+  const kindConnections = listed.filter((_, index) => usable?.[index] !== false);
   const endRef = useEndReached({
     onEndReached: hasNextPage ? () => void fetchNextPage() : undefined,
     isEnabled: !isFetchingNextPage,
@@ -163,12 +178,14 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
             fillWidth
           />
         </FlexItem>
-        <Button
-          label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[kind]}
-          icon={PlusIcon}
-          variant={ButtonVariant.SECONDARY}
-          onClick={handleCreateConnection}
-        />
+        {canCreate !== false && (
+          <Button
+            label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[kind]}
+            icon={PlusIcon}
+            variant={ButtonVariant.SECONDARY}
+            onClick={handleCreateConnection}
+          />
+        )}
       </Flex>
       <Divider />
       {renderList()}

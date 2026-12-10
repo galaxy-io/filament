@@ -89,7 +89,7 @@ encryption to protect resolved connection credentials in transit.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| galaxy.productUrls | object | `{"alchemy":"","filament":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
+| galaxy.productUrls | object | `{"alchemy":"","filament":"","latchkey":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
 
 ## Server parameters
 
@@ -252,6 +252,14 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.zitadel.existingSecret | string | `""` | Server-only Secret containing `AUTH_PAT` for external Zitadel, plus `AUTH_BOOTSTRAP_ADMIN_PASSWORD` when bootstrapping an admin. Kept apart from `existingSecret`, which every worker receives. Unset, the chart creates a dedicated Secret from `auth.zitadel.pat` and `auth.bootstrap.adminPassword`. Vendored Zitadel mints its own PAT. |
 | auth.zitadel.issuer | string | required when `auth.enabled=true` | Issuer URL Filament reaches the provider at, stored in the ConfigMap as `AUTH_ISSUER`. Only the server talks to Zitadel, so an in-cluster name is fine, but it must equal the issuer Zitadel advertises or discovery fails. |
 | auth.zitadel.pat | string | required for external Zitadel unless `auth.zitadel.existingSecret` is set | Machine-user personal access token, stored in the chart-created Secret as `AUTH_PAT`. Zitadel generates the token itself and will not accept one you choose, so create the machine user out of band and paste the result here. Ignored when `zitadel.enabled=true`: the vendored setup job mints a token into its own Secret and the server reads it from there. |
+
+## Access control parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| latchkey.addr | string | `""` | Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`. |
+| latchkey.mode | string | `"off"` | Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`. Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles. |
+| latchkey.tokenAudience | string | `"latchkey"` | Audience of the projected service account token the server calls Latchkey with. |
 
 ## Observability parameters
 

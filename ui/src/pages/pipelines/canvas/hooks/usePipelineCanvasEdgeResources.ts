@@ -16,6 +16,7 @@ import { getCanvasEdgeResource } from "@/pages/pipelines/canvas/graph/serialize"
 import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
 import { getCursorOptions, getDefaultCursor } from "@/pages/pipelines/components/resource/utils";
+import { usePipelineCanEdit } from "@/pages/pipelines/hooks/usePipelineCanEdit";
 import { usePipelineExecutionMode } from "@/pages/pipelines/hooks/usePipelineExecutionMode";
 
 import { useDiscoverResourcesQuery, useGetResourceColumnsQuery } from "@/api/queries/connectors";
@@ -57,7 +58,8 @@ export const usePipelineCanvasEdgeResources = (
   const hasReadLevers = !isCdc && !isContinuous;
   const isTransformable = !isContinuous;
   const resource = getCanvasEdgeResource(edge);
-  const isQueryable = enabled && sourceConnectionId !== "" && resource !== "";
+  const canEdit = usePipelineCanEdit();
+  const isQueryable = enabled && canEdit && sourceConnectionId !== "" && resource !== "";
 
   const { data: discovered } = useDiscoverResourcesQuery({
     input: create(DiscoverResourcesRequestSchema, { connectionId: sourceConnectionId }),

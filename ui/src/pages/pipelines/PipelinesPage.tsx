@@ -20,6 +20,7 @@ import { useFilamentFlowOpen, useFilamentSearchUpdate, usePipelinesSearch } from
 import type { PipelinesSearch } from "@/module/schemas";
 import { Flow } from "@/module/types";
 
+import { usePrefetchPipelineAccess, useSuspensePipelineAccess } from "@/api/queries/access";
 import {
   createListPipelinesInput,
   useSuspenseListPipelinesInfiniteQuery,
@@ -31,6 +32,7 @@ const PipelinesPage: FC = () => {
   const updateSearch = useFilamentSearchUpdate<PipelinesSearch>();
   const openFlow = useFilamentFlowOpen();
   const search = usePipelinesSearch();
+  usePrefetchPipelineAccess();
 
   const { data, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useSuspenseListPipelinesInfiniteQuery({
@@ -38,6 +40,7 @@ const PipelinesPage: FC = () => {
     });
 
   const pipelines = useMemo(() => data.pages.flatMap((page) => page.pipelines), [data.pages]);
+  const canCreatePipeline = useSuspensePipelineAccess().canCreate !== false;
 
   const sorting = useMemo(
     () => createTableSorting(search, PIPELINES_TABLE_SORT_BY_TO_COLUMN_ID_MAP),
@@ -68,13 +71,15 @@ const PipelinesPage: FC = () => {
         <PipelinesPageEmptyGraphic
           actions={
             <Flex alignItems={AlignItems.CENTER} gap={16}>
-              <Button
-                label={PIPELINE_CREATE_TITLE}
-                icon={PlusIcon}
-                variant={ButtonVariant.PRIMARY}
-                size={ButtonSize.LARGE}
-                onClick={handleNewPipeline}
-              />
+              {canCreatePipeline && (
+                <Button
+                  label={PIPELINE_CREATE_TITLE}
+                  icon={PlusIcon}
+                  variant={ButtonVariant.PRIMARY}
+                  size={ButtonSize.LARGE}
+                  onClick={handleNewPipeline}
+                />
+              )}
               <DocsLink label="Learn about pipelines" path={PIPELINES_DOCS_PATH} />
             </Flex>
           }
@@ -98,7 +103,7 @@ const PipelinesPage: FC = () => {
     <PageLayout
       header="Pipelines"
       actions={
-        isFirstRun ? undefined : (
+        isFirstRun || !canCreatePipeline ? undefined : (
           <Button
             label={PIPELINE_CREATE_TITLE}
             icon={PlusIcon}

@@ -9,6 +9,7 @@ export const hostRuntimeConfigSchema = z.object({
     .object({
       [GalaxyProduct.ALCHEMY]: hostProductUrlSchema,
       [GalaxyProduct.FILAMENT]: hostProductUrlSchema,
+      [GalaxyProduct.LATCHKEY]: hostProductUrlSchema,
     } satisfies Record<GalaxyProduct, z.ZodType>)
     .optional()
     .catch(undefined),

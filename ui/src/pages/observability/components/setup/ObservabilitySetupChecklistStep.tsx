@@ -29,12 +29,14 @@ import { ObservabilitySetupStepStatus } from "@/pages/observability/components/s
 interface ObservabilitySetupChecklistStepProps {
   step: ObservabilitySetupStep;
   status: ObservabilitySetupStepStatus;
+  canStart: boolean;
   onClick: (step: ObservabilitySetupStep) => void;
 }
 
 const ObservabilitySetupChecklistStep: FC<ObservabilitySetupChecklistStepProps> = ({
   step,
   status,
+  canStart,
   onClick,
 }) => {
   const handleClick = () => onClick(step);
@@ -74,15 +76,18 @@ const ObservabilitySetupChecklistStep: FC<ObservabilitySetupChecklistStepProps> 
           .with(ObservabilitySetupStepStatus.COMPLETED, () => (
             <Chip label="Done" variant={ChipVariant.SUCCESS} />
           ))
-          .otherwise(() => (
-            <Button
-              label={OBSERVABILITY_SETUP_STEP_TO_ACTION_LABEL_MAP[step]}
-              icon={ArrowRightIcon}
-              variant={OBSERVABILITY_SETUP_STATUS_TO_BUTTON_VARIANT_MAP[status]}
-              onClick={handleClick}
-              isIconTrailing
-            />
-          ))}
+          .otherwise(
+            () =>
+              canStart && (
+                <Button
+                  label={OBSERVABILITY_SETUP_STEP_TO_ACTION_LABEL_MAP[step]}
+                  icon={ArrowRightIcon}
+                  variant={OBSERVABILITY_SETUP_STATUS_TO_BUTTON_VARIANT_MAP[status]}
+                  onClick={handleClick}
+                  isIconTrailing
+                />
+              ),
+          )}
       </FlexItem>
     </Flex>
   );

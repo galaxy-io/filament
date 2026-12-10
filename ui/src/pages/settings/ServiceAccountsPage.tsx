@@ -7,12 +7,12 @@ import PageLayout from "@galaxy-io/dls/layout/PageLayout";
 
 import SettingsServiceAccountsContent from "@/pages/settings/components/service-accounts/SettingsServiceAccountsContent";
 
-import { useSuspenseListMembersQuery } from "@/api/queries/auth";
+import { useSuspenseTeamAccess } from "@/api/queries/access";
 
 const ServiceAccountsPage: FC = () => {
-  const { data } = useSuspenseListMembersQuery();
+  const { canManage, isEnforced } = useSuspenseTeamAccess();
 
-  if (!data.canManage) {
+  if (canManage !== true) {
     return (
       <PageLayout header="Service accounts">
         <ErrorLayout
@@ -24,7 +24,7 @@ const ServiceAccountsPage: FC = () => {
     );
   }
 
-  return <SettingsServiceAccountsContent />;
+  return <SettingsServiceAccountsContent hasRoles={!isEnforced} />;
 };
 
 export default ServiceAccountsPage;

@@ -14,6 +14,10 @@ import { MenuItem, MenuSeparator } from "@galaxy-io/dls/menu/Menu";
 import { ExecutionMode } from "@/gen/ingestion/v1/common_pb";
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 
+import { hasPipelineSettingsAccess } from "@/pages/pipelines/utils";
+
+import { usePipelineAccess } from "@/api/queries/access";
+
 import { ACTIVE_RUN_STATUSES } from "@/constants";
 
 interface PipelinesTableRowActionsProps {
@@ -33,29 +37,40 @@ const PipelinesTableRowActions: FC<PipelinesTableRowActionsProps> = ({
   onSettings,
   onCopyId,
 }) => {
+  const access = usePipelineAccess({ pipelineId: pipeline.id });
+  const canRun = access.canInvoke !== false;
+  const canEdit = access.canUpdate !== false;
+  const canToggleSchedule = canRun && canEdit;
+  const hasSettings = hasPipelineSettingsAccess(access);
   const isActive = pipeline.lastRun ? ACTIVE_RUN_STATUSES.has(pipeline.lastRun.status) : false;
   const scheduleConfig =
     pipeline.executionMode === ExecutionMode.CONTINUOUS ? undefined : pipeline.schedule?.config;
 
   return (
     <>
-      <MenuItem
-        label="Run now"
-        icon={PlayIcon}
-        onSelect={() => onRun(pipeline)}
-        isDisabled={isActive}
-      />
-      {scheduleConfig && (
+      {canRun && (
+        <MenuItem
+          label="Run now"
+          icon={PlayIcon}
+          onSelect={() => onRun(pipeline)}
+          isDisabled={isActive}
+        />
+      )}
+      {scheduleConfig && canToggleSchedule && (
         <MenuItem
           label={scheduleConfig.isEnabled ? "Pause schedule" : "Resume schedule"}
           icon={scheduleConfig.isEnabled ? CalendarXIcon : CalendarCheckIcon}
           onSelect={() => onScheduleToggle(pipeline)}
         />
       )}
-      <MenuSeparator />
-      <MenuItem label="Edit pipeline" icon={PencilSimpleIcon} onSelect={() => onEdit(pipeline)} />
-      <MenuItem label="Settings" icon={GearIcon} onSelect={() => onSettings(pipeline)} />
-      <MenuSeparator />
+      {canRun && <MenuSeparator />}
+      {canEdit && (
+        <MenuItem label="Edit pipeline" icon={PencilSimpleIcon} onSelect={() => onEdit(pipeline)} />
+      )}
+      {hasSettings && (
+        <MenuItem label="Settings" icon={GearIcon} onSelect={() => onSettings(pipeline)} />
+      )}
+      {hasSettings && <MenuSeparator />}
       <MenuItem label="Copy pipeline ID" icon={CopyIcon} onSelect={() => onCopyId(pipeline)} />
     </>
   );

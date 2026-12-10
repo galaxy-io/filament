@@ -18,7 +18,7 @@ import {
   APP_LAYOUT_COMMAND_PALETTE_STORAGE_KEY,
 } from "@/host/layouts/app/constants";
 
-import { useCanManageTeam } from "@/api/queries/auth";
+import { useTeamAccess } from "@/api/queries/access";
 
 const AppLayoutCommandPalette: FC = () => {
   const palette = useDisclosure();
@@ -27,7 +27,7 @@ const AppLayoutCommandPalette: FC = () => {
   const { session } = useRouteContext({ from: "/_app" });
   const { activeTheme, setTheme } = useGalaxyTheme();
   const filamentItems = useFilamentCommandItems();
-  const canManageTeam = useCanManageTeam({ enabled: session.isAuthenticated }) === true;
+  const canManageTeam = useTeamAccess({ enabled: session.isAuthenticated }).canManage === true;
   const isDark = activeTheme === GalaxyTheme.DARK;
 
   const items = useMemo<CommandPaletteItem[]>(
