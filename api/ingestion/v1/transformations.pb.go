@@ -500,8 +500,11 @@ type ValidateTransformResponse struct {
 	ExpressionTypes []*TransformExpressionType `protobuf:"bytes,4,rep,name=expression_types,json=expressionTypes,proto3" json:"expression_types,omitempty"`
 	// output_arrow_schema is output_columns as an Arrow IPC schema, to seed an alchemy contract.
 	OutputArrowSchema []byte `protobuf:"bytes,5,opt,name=output_arrow_schema,json=outputArrowSchema,proto3" json:"output_arrow_schema,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// yaml is the transform as the yaml document a definition is written in,
+	// empty when it did not parse.
+	Yaml          string `protobuf:"bytes,6,opt,name=yaml,proto3" json:"yaml,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValidateTransformResponse) Reset() {
@@ -569,6 +572,13 @@ func (x *ValidateTransformResponse) GetOutputArrowSchema() []byte {
 	return nil
 }
 
+func (x *ValidateTransformResponse) GetYaml() string {
+	if x != nil {
+		return x.Yaml
+	}
+	return ""
+}
+
 var File_ingestion_v1_transformations_proto protoreflect.FileDescriptor
 
 const file_ingestion_v1_transformations_proto_rawDesc = "" +
@@ -611,13 +621,14 @@ const file_ingestion_v1_transformations_proto_rawDesc = "" +
 	"\acolumns\x18\x04 \x03(\tR\acolumns\"P\n" +
 	"\x17TransformExpressionType\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12!\n" +
-	"\flogical_type\x18\x02 \x01(\tR\vlogicalType\"\xaf\x02\n" +
+	"\flogical_type\x18\x02 \x01(\tR\vlogicalType\"\xc3\x02\n" +
 	"\x19ValidateTransformResponse\x12\x14\n" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x125\n" +
 	"\x06issues\x18\x02 \x03(\v2\x1d.ingestion.v1.ValidationErrorR\x06issues\x12C\n" +
 	"\x0eoutput_columns\x18\x03 \x03(\v2\x1c.ingestion.v1.ResourceColumnR\routputColumns\x12P\n" +
 	"\x10expression_types\x18\x04 \x03(\v2%.ingestion.v1.TransformExpressionTypeR\x0fexpressionTypes\x12.\n" +
-	"\x13output_arrow_schema\x18\x05 \x01(\fR\x11outputArrowSchemaB\xb5\x01\n" +
+	"\x13output_arrow_schema\x18\x05 \x01(\fR\x11outputArrowSchema\x12\x12\n" +
+	"\x04yaml\x18\x06 \x01(\tR\x04yamlB\xb5\x01\n" +
 	"\x10com.ingestion.v1B\x14TransformationsProtoP\x01Z:github.com/galaxy-io/filament/api/ingestion/v1;ingestionv1\xa2\x02\x03IXX\xaa\x02\fIngestion.V1\xca\x02\fIngestion\\V1\xe2\x02\x18Ingestion\\V1\\GPBMetadata\xea\x02\rIngestion::V1b\x06proto3"
 
 var (

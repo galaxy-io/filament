@@ -26,6 +26,7 @@ import type {
   TransformChain,
   TransformChainCall,
 } from "@/pages/pipelines/components/transform/types";
+import { hasTransformCallArguments } from "@/pages/pipelines/components/transform/utils";
 
 interface PipelineTransformFieldsChainProps {
   chain: TransformChain;
@@ -76,7 +77,7 @@ const PipelineTransformFieldsChain: FC<PipelineTransformFieldsChainProps> = ({
                 />
               )
             }
-            isBoxed={!inSubject}
+            isBoxed={!inSubject && hasTransformCallArguments(fn, call)}
           >
             <PipelineTransformFieldsCall
               call={call}
@@ -96,7 +97,7 @@ const PipelineTransformFieldsChain: FC<PipelineTransformFieldsChainProps> = ({
           <Button
             label="Add function"
             icon={PlusIcon}
-            variant={depth === 0 ? ButtonVariant.SECONDARY : ButtonVariant.TERTIARY}
+            variant={ButtonVariant.SECONDARY}
             size={ButtonSize.SMALL}
             onClick={() => onChange([...chain.calls, { fn: "", args: [] }])}
             isDisabled={isDisabled || !isComplete}
