@@ -91,9 +91,11 @@ that type cannot be compared reliably on resume.
 
 Times and timestamps carry microseconds, so the 100 ns digit of a `time(7)`,
 `datetime2(7)` or `datetimeoffset(7)` value is truncated. `datetime2` is scale
-7 unless declared otherwise. In a primary key, two rows whose key differs only
-in that digit reach the destination with the same key, and a merge or upsert
-keeps one of them. Non-Unicode text is decoded by its column's collation.
+7 unless declared otherwise. Two rows whose key differs only in that digit
+would reach the destination with the same key, so a table whose primary key
+includes one of these columns at scale 7 is not offered for selection and a
+run of it fails. Declare the column at scale 6 or lower to read it.
+Non-Unicode text is decoded by its column's collation.
 
 Well-known binary has no spatial reference ID. To keep it, add a computed
 column such as `location.STSrid` to the table.
@@ -102,9 +104,22 @@ column such as `location.STSrid` to the table.
 
 Incremental resources need a primary key without `sql_variant` columns and a
 non-null cursor column, which is a `datetime`, `datetime2`, `smalldatetime`,
-`datetimeoffset` or `rowversion` column. Conventional names such as
-`updated_at` and `ModifiedDate` are recommended automatically, then a
-`rowversion` column. A cursor can also be selected per pipeline resource.
+`datetimeoffset`, integer or `rowversion` column. Filament suggests a datetime
+with a conventional name such as `updated_at` or `ModifiedDate`, then a
+`rowversion` column, then a table's only eligible column, and uses it when no
+cursor is set. Any eligible column can be chosen per pipeline resource
+instead.
+
+An integer cursor such as an identity column picks up only rows whose value
+grows. Use one on an append-only table, or when every update also raises the
+value. An integer cursor takes no lookback.
+
+An integer cursor also needs values to become visible in order. An identity
+or sequence hands out values when rows are inserted, not when they commit, so
+with concurrent writers `id = 11` can commit while `id = 10` is still open. A
+run that reads `11` first moves the watermark past `10`, which is then never
+read. Use an integer cursor only when writers commit in value order. A
+`rowversion` cursor or CDC covers concurrent writers.
 
 The first incremental run captures the current `(cursor, primary key...)`
 high watermark, then performs a resumable primary-key backfill. Later runs
@@ -125,6 +140,31 @@ and followed by the primary key keeps incremental reads from sorting.
 
 ```sql
 CREATE INDEX users_incremental ON dbo.users (updated_at, id);
+```
+
+### Start value
+
+A resource can set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
+`rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
+the start value or the column restarts the resource from the new setting.
+
+A cursor must be a `NOT NULL` column. When `updated_at` is `NULL` until a
+row's first update, add a persisted computed column that falls back to
+`created_at` and use it as the cursor. An index on it keeps reads fast.
+
+```sql
+ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED NOT NULL;
+CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
+```
+
+`PERSISTED NOT NULL` makes the column `NOT NULL` even when `created_at`
+allows `NULL`. The `ALTER TABLE` then fails if a row has both columns `NULL`,
+so fill those rows first.
+
+```sql
+UPDATE dbo.users SET created_at = SYSUTCDATETIME() WHERE updated_at IS NULL AND created_at IS NULL;
 ```
 
 ## Change data capture
@@ -157,7 +197,9 @@ change, then saves the position it reached. A table without a checkpoint is
 read in full first, unless `snapshot_mode` is `none`.
 
 Change tables hold NULL for computed columns, so CDC reads leave computed
-columns out of the table, in the snapshot as well as in changes.
+columns out of the table, in the snapshot as well as in changes. A table
+whose primary key includes a computed column cannot be read with CDC and is
+not selectable. Full refresh still reads it.
 
 ### Ordering
 

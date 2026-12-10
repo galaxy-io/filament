@@ -25,7 +25,7 @@ func (s *Sink) Begin(ctx context.Context) error {
 	if err := s.lifecycle.CheckBegin(); err != nil {
 		return err
 	}
-	st := &stage{buf: map[string]*recordBuf{}, committed: map[string]bool{}}
+	st := &stage{buf: map[string]*recordBuf{}, committed: map[string]bool{}, budget: newStageBudget(s.stageBufLimitBytes)}
 	if err := s.lifecycle.MarkBegun(); err != nil {
 		return err
 	}

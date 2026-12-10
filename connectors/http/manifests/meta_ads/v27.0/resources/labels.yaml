@@ -1,0 +1,15 @@
+resources:
+  - name: ad_labels
+    path: /{account}/adlabels
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,name,created_time,updated_time"
+    primary_key: [id]
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      id: string
+      name: string?
+      created_time: timestamptz?
+      updated_time: timestamptz?

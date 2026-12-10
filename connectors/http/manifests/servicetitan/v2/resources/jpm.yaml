@@ -275,3 +275,126 @@ resources:
       start_param: from
       inject_into: query
       checkpoint_key: project_notes_export_token
+  - name: job_cancel_reasons
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/job-cancel-reasons
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: job_hold_reasons
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/job-hold-reasons
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: project_types
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/project-types
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      description: string?
+      createdById: int64?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: project_statuses
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/project-statuses
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      order: int32?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: project_substatuses
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/project-substatuses
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      statusId: int64?
+      order: int32?
+      active: bool?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: budget_codes
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/work-breakdown-structure/budget-codes
+    primary_key: [id]
+    fields:
+      id: int64
+      code: string?
+      description: string?
+      segments: json?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: budget_code_segments
+    path: /jpm/v2/tenant/{{ config.tenant_id }}/work-breakdown-structure/segments
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      type: string?
+      structure: string?
+      isActive: bool?
+      isRequired: bool?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000

@@ -17,6 +17,9 @@ import {
   TRANSFORM_ALCHEMY_WORKBENCH_SOURCE_PREFIX,
   TRANSFORM_FUNCTION_TO_ICON_MAP,
   TRANSFORM_LITERAL_KIND_TO_ICON_MAP,
+  TRANSFORM_PLACEHOLDER_COLUMN,
+  TRANSFORM_PLACEHOLDER_FUNCTION,
+  TRANSFORM_PLACEHOLDER_VALUE,
 } from "@/pages/pipelines/components/transform/constants";
 import {
   getTransformAcceptedColumns,
@@ -457,3 +460,29 @@ export const createTransformSelectModel = <T>(
   options: entries.map((entry) => entry.option),
   payloadById: new Map(entries.map((entry) => [entry.option.id, entry.payload])),
 });
+
+export const getTransformStepPlaceholderNoun = (step: TransformStep): string | null =>
+  match(step)
+    .with({ kind: TransformStepKind.RENAME }, ({ pairs }) =>
+      pairs[0]?.from ? null : TRANSFORM_PLACEHOLDER_COLUMN,
+    )
+    .with({ kind: TransformStepKind.DROP }, ({ names }) =>
+      names[0] ? null : TRANSFORM_PLACEHOLDER_COLUMN,
+    )
+    .with({ kind: TransformStepKind.ALCHEMY }, ({ function: fn }) =>
+      fn ? null : TRANSFORM_PLACEHOLDER_FUNCTION,
+    )
+    .with({ kind: TransformStepKind.COMPUTE }, ({ outputs }) => {
+      const root = getTransformChain(outputs[0]?.expr ?? TRANSFORM_EMPTY_EXPR).root;
+      if (root.kind === TransformExprKind.EMPTY) return TRANSFORM_PLACEHOLDER_COLUMN;
+      if (root.kind === TransformExprKind.LITERAL && !root.value)
+        return TRANSFORM_PLACEHOLDER_VALUE;
+      return null;
+    })
+    .with({ kind: TransformStepKind.RAW }, () => null)
+    .exhaustive();
+
+export const hasTransformCallArguments = (
+  fn: TransformFunction | undefined,
+  call: TransformChainCall,
+): boolean => call.args.length > 0 || (fn !== undefined && getTransformCallSlotCount(fn) > 0);

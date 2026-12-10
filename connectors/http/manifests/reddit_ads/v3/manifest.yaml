@@ -1,0 +1,82 @@
+# Reddit Ads API v3. Contract from https://ads-api.reddit.com/api/v3/openapi.json
+# and https://ads-api.reddit.com/docs/v3/. Every list returns {data, pagination}
+# and pages by following pagination.next_url as Reddit instructs.
+version: 1
+name: reddit_ads
+display_name: Reddit Ads
+description: Advertising platform for building and managing campaigns that promote posts in Reddit feeds and communities, with audience targeting and performance reporting.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-reddit-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-reddit-light.svg
+api_version: "v3"
+config:
+  client_id:
+    order: 1
+    type: string
+    required: true
+    help: App ID of your Reddit developer application.
+  client_secret:
+    order: 2
+    type: secret
+    required: true
+    help: Secret of your Reddit developer application.
+  refresh_token:
+    order: 3
+    type: secret
+    required: true
+    help: Refresh token from authorizing the app with duration=permanent and the adsread scope. Saved connections keep replacement tokens.
+  end_date:
+    type: string
+    scope: pipeline
+    default: "2100-01-01"
+    format: date
+    help: Exclusive UTC end date for report resources, as YYYY-MM-DD. The default leaves the window open so each run reads through the latest data. Set a fixed date to stop reports at that day, or if Reddit rejects the open window.
+connection:
+  base_url: https://ads-api.reddit.com/api/v3
+  auth:
+    oauth2:
+      token_url: https://www.reddit.com/api/v1/access_token
+      grant_type: refresh_token
+      client_auth: client_secret_basic
+      client_id: config.client_id
+      client_secret: config.client_secret
+      refresh_token: config.refresh_token
+      managed_refresh: true
+      binding: [reddit_ads, "{{ config.client_id }}", "{{ config.client_secret }}"]
+  headers:
+    Accept: application/json
+    # Reddit throttles generic user agents and asks for platform:app:version.
+    User-Agent: "filament:{{ config.client_id }}:1.0"
+  timeout_seconds: 60
+  rate_limit:
+    # Reporting allows 60 requests a minute and most read groups allow more.
+    # Lower quotas such as billing and leads fall back to 429 retries.
+    requests_per_second: 1
+    burst: 1
+defaults:
+  method: GET
+  response:
+    records: $.data
+    pagination: {next_url: pagination.next_url}
+# Resources are grouped by Reddit Ads API family.
+includes:
+  - resources/accounts.yaml
+  - resources/campaigns.yaml
+  - resources/profiles.yaml
+  - resources/audiences.yaml
+  - resources/conversions.yaml
+  - resources/lead_gen.yaml
+  - resources/catalogs.yaml
+  - resources/reference.yaml
+  - resources/reports.yaml
+discovery:
+  mode: static
+  default_resources:
+    - businesses
+    - ad_accounts
+    - campaigns
+    - ad_groups
+    - ads
+    - ad_account_daily_report
+    - campaign_daily_report
+    - ad_group_daily_report
+    - ad_daily_report
