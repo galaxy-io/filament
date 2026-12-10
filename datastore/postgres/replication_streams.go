@@ -224,9 +224,10 @@ func reconcileStreamMembership(ctx context.Context, q *sqlcgen.Queries, streamID
 	if err := dropBaselineCursors(ctx, q, streamID, tenant, restarted); err != nil {
 		return nil, fmt.Errorf("datastore/postgres: drop baseline progress: %w", err)
 	}
-	// A restarted resource's first epoch empties its destination, so the sink
-	// evidence certified before it no longer describes what the destination
-	// holds.
+	// A restarted resource's first epoch may empty its destination, depending
+	// on the sink and the write policy. The store cannot tell, so it drops the
+	// evidence certified before the restart, erring toward a duplicate on
+	// replay rather than a skipped row.
 	if len(restarted) > 0 {
 		if err := q.DropLatestStreamEvidence(ctx, sqlcgen.DropLatestStreamEvidenceParams{StreamID: streamID, TenantID: string(tenant), ResourceNames: restarted}); err != nil {
 			return nil, fmt.Errorf("datastore/postgres: drop sink evidence: %w", err)
