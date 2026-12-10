@@ -14,7 +14,7 @@ resources:
   - name: ad_accounts
     path: /me/adaccounts
     query:
-      fields: "id,account_id,name,account_status,disable_reason,currency,timezone_id,timezone_name,timezone_offset_hours_utc,amount_spent,balance,spend_cap,min_campaign_group_spend_cap,min_daily_budget,age,business,business_name,business_street,business_street2,business_city,business_state,business_zip,business_country_code,end_advertiser,end_advertiser_name,media_agency,partner,io_number,is_personal,is_notifications_enabled,is_attribution_spec_system_default,fb_entity,capabilities,user_tasks,created_time"
+      fields: "id,account_id,name,account_status,disable_reason,currency,timezone_id,timezone_name,timezone_offset_hours_utc,amount_spent,balance,spend_cap,min_campaign_group_spend_cap,min_daily_budget,age,business_name,business_street,business_street2,business_city,business_state,business_zip,business_country_code,end_advertiser,end_advertiser_name,media_agency,partner,io_number,is_personal,is_notifications_enabled,is_attribution_spec_system_default,fb_entity,capabilities,user_tasks,created_time"
     primary_key: [id]
     fields:
       id: string
