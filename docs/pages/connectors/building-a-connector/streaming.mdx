@@ -162,9 +162,17 @@ epoch's certificate, in the same transaction as the source positions. Before
 each `Begin`, `ResumeEvidence` receives the latest certified evidence of each
 of the run's resources. When a worker stops after commit and before
 certification, the next attempt replays the epoch from the previous positions
-with the evidence certified alongside them, and the sink skips the rows it
-already landed. Fresh single-write instances receive the same evidence before
-their `Begin`.
+with the evidence certified alongside them. Fresh single-write instances
+receive the same evidence before their `Begin`.
+
+Each resource's evidence comes with `Repeats`. It reports that the replay
+delivers the same rows in the same order, so the sink may skip the leading rows
+it already landed. The runner sets it once per attempt. The source must promise
+strict global order, and the resource must have been an active member with no
+unfinished baseline when the attempt started. A replayed baseline window can
+hold fewer rows than the one it replays, and an unordered source can interleave
+its domains another way. Without `Repeats` the sink lands every replayed row
+again.
 
 A resync, a destination change, or a resource that rejoins the stream restarts
 its baseline. Whether that baseline empties the destination depends on the sink

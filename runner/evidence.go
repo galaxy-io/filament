@@ -3,18 +3,39 @@ package runner
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/internal/streamproof"
+	"github.com/galaxy-io/filament/streamkit"
 )
 
 // beginEpoch resumes the sink from the evidence certified so far and starts
 // the epoch's write.
-func beginEpoch(ctx context.Context, spec filament.RunSpec, dst filament.Sink, certified map[string]filament.ReceiptEvidence) error {
-	if err := resumeEvidence(ctx, dst, destinationEvidence(spec, certified)); err != nil {
+func beginEpoch(ctx context.Context, spec filament.RunSpec, dst filament.Sink, certified map[string]filament.ReceiptEvidence, repeats map[string]bool) error {
+	if err := resumeEvidence(ctx, dst, destinationEvidence(spec, certified, repeats)); err != nil {
 		return err
 	}
 	return dst.Begin(ctx)
+}
+
+// replayRepeats reports, for each of the run's resources, whether a replay
+// from the attempt's starting state delivers the same rows in the same order.
+// That takes a source with strict global order, a stream with certified
+// positions, and a resource that was an active member with no unfinished
+// baseline. A replayed baseline window can hold fewer rows than the one it
+// replays.
+func replayRepeats(source filament.ConnectorSpec, state filament.StreamState, resources []string) map[string]bool {
+	out := make(map[string]bool, len(resources))
+	if source.Stream == nil || !slices.Contains(source.Stream.Ordering, filament.OrderingGlobalStrict) || len(state.CommittedPositions) == 0 {
+		return out
+	}
+	for _, resource := range resources {
+		active := state.Membership[resource] == filament.ReplicationStreamResourceActive
+		out[resource] = active && !streamkit.BaselineUnfinished(state.CommittedPositions, resource)
+	}
+	return out
 }
 
 // epochReceipts lists the epoch's per-resource totals with the evidence the
@@ -31,25 +52,39 @@ func epochReceipts(spec filament.RunSpec, dst filament.Sink, resources map[strin
 }
 
 // destinationEvidence keys the certified evidence of the run's resources by the
-// destination names the sink sees. Evidence of a resource the run no longer
-// writes stays in the store and is not handed over.
-func destinationEvidence(spec filament.RunSpec, certified map[string]filament.ReceiptEvidence) map[string]filament.ReceiptEvidence {
-	out := make(map[string]filament.ReceiptEvidence, len(certified))
+// destination names the sink sees, each with whether its replay repeats.
+// Evidence of a resource the run no longer writes stays in the store and is
+// not handed over.
+func destinationEvidence(spec filament.RunSpec, certified map[string]filament.ReceiptEvidence, repeats map[string]bool) map[string]filament.ResumedEvidence {
+	out := make(map[string]filament.ResumedEvidence, len(certified))
 	for _, resource := range spec.Resources {
 		if evidence, ok := certified[resource]; ok {
-			out[destinationOf(spec, resource)] = *evidence.Clone()
+			out[destinationOf(spec, resource)] = filament.ResumedEvidence{Evidence: *evidence.Clone(), Repeats: repeats[resource]}
 		}
 	}
 	return out
 }
 
+// cloneResumed copies resumed evidence so its holder owns the payloads.
+func cloneResumed(resumed map[string]filament.ResumedEvidence) map[string]filament.ResumedEvidence {
+	out := maps.Clone(resumed)
+	if out == nil {
+		out = map[string]filament.ResumedEvidence{}
+	}
+	for destination, r := range out {
+		r.Evidence = *r.Evidence.Clone()
+		out[destination] = r
+	}
+	return out
+}
+
 // resumeEvidence hands certified evidence to a sink with the evidence contract.
-func resumeEvidence(ctx context.Context, sink filament.Sink, certified map[string]filament.ReceiptEvidence) error {
+func resumeEvidence(ctx context.Context, sink filament.Sink, resumed map[string]filament.ResumedEvidence) error {
 	evidenceSink, ok := sink.(filament.EvidenceSink)
 	if !ok {
 		return nil
 	}
-	return evidenceSink.ResumeEvidence(ctx, filament.MergeEvidence(certified, nil))
+	return evidenceSink.ResumeEvidence(ctx, cloneResumed(resumed))
 }
 
 // maxEvidenceBytes bounds one resource's evidence payload. Every epoch row
