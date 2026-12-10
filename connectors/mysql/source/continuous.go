@@ -455,9 +455,19 @@ func (s *binlogSession) checkLayouts(ctx context.Context) error {
 			return fmt.Errorf("mysql continuous: %s changed during the session", name)
 		}
 		// A key's collation is not in the schema, but a baseline's windows
-		// order by it.
+		// order by it, merged or not.
 		owner := s.baseline.table(name)
-		if owner == nil || owner.retains {
+		if owner == nil {
+			continue
+		}
+		collations, err := s.source.keyCollations(ctx, name)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(collations, owner.collations) {
+			return fmt.Errorf("mysql continuous: %s changed during the session", name)
+		}
+		if owner.retains {
 			continue
 		}
 		kinds, err := s.source.keyKinds(ctx, name, len(dec.pks))

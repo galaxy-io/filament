@@ -84,6 +84,9 @@ type baselineAnchor struct {
 	ID    string   `json:"id"`
 	Keys  []string `json:"keys"`
 	Types []string `json:"types"`
+	// Collations are the key columns' collations, empty for a column without
+	// one. Windows page in their order.
+	Collations []string `json:"collations,omitempty"`
 	// Merge says windows merge their rows and the binlog applies every change.
 	Merge bool `json:"merge,omitempty"`
 }
@@ -213,6 +216,9 @@ type baselineTable struct {
 	// rowBytes is how many bytes a held row takes, as the last window held
 	// them, or as the server estimates before any. Zero is unknown.
 	rowBytes int64
+	// collations are the key columns' collations when the baseline was
+	// planned.
+	collations []string
 }
 
 // plan sets the range the binlog owns up to, from since on.
@@ -358,6 +364,9 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 			return nil, nil, err
 		}
 		t := &baselineTable{name: p.Name, dec: dec, pks: dec.pks, keyIdx: keyIdx, retains: opts.Retains[p.Name]}
+		if t.collations, err = s.keyCollations(ctx, p.Name); err != nil {
+			return nil, nil, err
+		}
 		if !t.retains {
 			if t.kinds, err = s.keyKinds(ctx, p.Name, len(dec.pks)); err != nil {
 				return nil, nil, err
@@ -374,7 +383,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		if err != nil {
 			return nil, nil, err
 		}
-		if !slices.Equal(c.Keys, pkNames(t.pks)) || !slices.Equal(c.Types, pkTypes(t.pks)) || c.Merge != (t.kinds == nil) {
+		if !slices.Equal(c.Keys, pkNames(t.pks)) || !slices.Equal(c.Types, pkTypes(t.pks)) || !slices.Equal(c.Collations, t.collations) || c.Merge != (t.kinds == nil) {
 			planned[i].Cursor = nil
 			continue
 		}
@@ -384,6 +393,33 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		t.cursor = &c
 	}
 	return work, planned, nil
+}
+
+// keyCollations returns the collation of each primary-key column, in key
+// order, empty for a column without one.
+func (s *Source) keyCollations(ctx context.Context, table string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(c.COLLATION_NAME, '')
+		FROM information_schema.STATISTICS s
+		JOIN information_schema.COLUMNS c
+			ON c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.COLUMN_NAME = s.COLUMN_NAME
+		WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.INDEX_NAME = 'PRIMARY'
+		ORDER BY s.SEQ_IN_INDEX`, s.database, table)
+	if err != nil {
+		return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var collations []string
+	for rows.Next() {
+		var collation string
+		if err := rows.Scan(&collation); err != nil {
+			return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+		}
+		collations = append(collations, collation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+	}
+	return collations, nil
 }
 
 // keyKinds says how each primary-key column orders, or nil when Go cannot
@@ -642,7 +678,7 @@ func (s *binlogSession) readWindow(ctx context.Context, w *streamkit.BaselineWin
 // A baseline whose keys Go orders plans its first window's range.
 func (s *binlogSession) anchor(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable) (baselineCursor, error) {
 	c := baselineCursor{Generation: w.NextGeneration(), baselineAnchor: baselineAnchor{
-		ID: rand.Text(), Keys: pkNames(t.pks), Types: pkTypes(t.pks), Merge: t.kinds == nil,
+		ID: rand.Text(), Keys: pkNames(t.pks), Types: pkTypes(t.pks), Collations: t.collations, Merge: t.kinds == nil,
 	}}
 	g, err := c.generic()
 	if err != nil {
@@ -745,6 +781,16 @@ func (s *binlogSession) mergeWindow(ctx context.Context, t *baselineTable, c bas
 	})
 	if err != nil {
 		return c, err
+	}
+	// The window does not wait for the binlog, so it may read before the
+	// session learns the key's collation changed. Read after the window, an
+	// unchanged collation is the one the window paged in.
+	collations, err := s.source.keyCollations(ctx, t.name)
+	if err != nil {
+		return c, err
+	}
+	if !slices.Equal(collations, t.collations) {
+		return c, fmt.Errorf("mysql continuous: %s changed during the session", t.name)
 	}
 	if n > 0 {
 		c.Next = last
