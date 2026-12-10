@@ -106,14 +106,17 @@ type EpochBounded interface {
 // replays the epoch from the previous certified positions and resumes the sink
 // with the evidence certified with them, so the sink can tell which replayed
 // rows it already landed. A resync, a destination change, or a resource that
-// rejoins the stream restarts the resource's baseline, whose first epoch
-// empties the destination. The store drops the resource's evidence in the same
-// transaction as its baseline progress, so that epoch resumes with none.
-// Certified evidence is otherwise kept by source resource, so put what
-// identifies the destination in the payload and ignore evidence that names
-// another. A retried certification compares certificate bytes, so the sink
-// must report the same evidence for the same writes. Bounded runs never call
-// either method.
+// rejoins the stream restarts the resource's baseline. Whether that baseline
+// empties the destination depends on the sink and the write policy: an append
+// policy, or a sink that is not a BaselineSink, keeps what it holds. The store
+// cannot tell which applies, so it drops the resource's evidence in the same
+// transaction as its baseline progress and the restarted baseline resumes with
+// none. A replay of its first epoch then behaves as it would for a sink
+// without evidence. Certified evidence is otherwise kept by source resource,
+// so put what identifies the destination in the payload and ignore evidence
+// that names another. A retried certification compares certificate bytes, so
+// the sink must report the same evidence for the same writes. Bounded runs
+// never call either method.
 type EvidenceSink interface {
 	ResumeEvidence(ctx context.Context, certified map[string]ReceiptEvidence) error
 	Evidence() (map[string]ReceiptEvidence, error)
