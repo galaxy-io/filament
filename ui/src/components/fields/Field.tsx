@@ -47,6 +47,7 @@ interface FieldProps {
   path?: string;
   getError?: (path: string) => string | undefined;
   storedSecretRefs?: Record<string, string>;
+  component?: FieldComponent;
 }
 
 const Field: FC<FieldProps> = ({
@@ -58,6 +59,7 @@ const Field: FC<FieldProps> = ({
   path = field.name,
   getError,
   storedSecretRefs,
+  component,
 }) => {
   const label = useMemo(() => formatFieldName(field.name), [field.name]);
 
@@ -100,7 +102,9 @@ const Field: FC<FieldProps> = ({
     );
   }
 
-  const Component = field.readOnly ? FieldReadOnly : FIELD_TYPE_TO_FIELD_COMPONENT_MAP[field.type];
+  const Component = field.readOnly
+    ? FieldReadOnly
+    : (component ?? FIELD_TYPE_TO_FIELD_COMPONENT_MAP[field.type]);
   if (!Component || (field.readOnly && (value === null || value === ""))) return null;
 
   return (

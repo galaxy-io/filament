@@ -388,3 +388,69 @@ func TestApplyAlchemyKeysPassThroughUnchanged(t *testing.T) {
 		t.Fatalf("a changed key: error = %v", err)
 	}
 }
+
+func TestApplyAlchemyFreeRows(t *testing.T) {
+	id := arrow.Field{Name: "id", Type: arrow.PrimitiveTypes.Int64}
+	contract := Contract{Input: arrowFields(id, utf8("name", false)), Output: arrowFields(id, utf8("name", false))}
+	// respond returns each input row twice under new ids, dropping "ada".
+	inv := &fakeInvoker{respond: func(in arrow.RecordBatch) (arrow.RecordBatch, error) {
+		ids := array.NewInt64Builder(memory.DefaultAllocator)
+		names := array.NewStringBuilder(memory.DefaultAllocator)
+		defer ids.Release()
+		defer names.Release()
+		for i, v := range in.Column(0).(*array.Int64).Int64Values() {
+			name := in.Column(1).(*array.String).Value(i)
+			if name == "ada" {
+				continue
+			}
+			for copy := range int64(2) {
+				ids.Append(v*10 + copy)
+				names.Append(name)
+			}
+		}
+		idCol, nameCol := ids.NewArray(), names.NewArray()
+		defer idCol.Release()
+		defer nameCol.Release()
+		return array.NewRecordBatch(contract.Output, []arrow.Array{idCol, nameCol}, int64(idCol.Len())), nil
+	}}
+	opts := []Option{WithContracts(ContractMap{upper: contract}), WithInvoker(inv)}
+
+	aligned, err := Compile(alchemyDef(upper), keyedUsersSchema(), append(opts, WithFreeRows())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aligned.Reshapes() {
+		t.Fatal("a plan without free rows reports that it reshapes")
+	}
+	if _, err := aligned.Apply(context.Background(), memory.DefaultAllocator, userRows(t, "ada", "grace")); err == nil {
+		t.Fatal("a row-aligned plan accepted a different row count")
+	}
+
+	def := alchemyDef(upper)
+	def.Resources["users"].Steps[0].Alchemy.Reshapes = true
+	held, err := Compile(def, keyedUsersSchema(), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Reshapes() {
+		t.Fatal("a reshaping step is honored without free rows")
+	}
+	free, err := Compile(def, keyedUsersSchema(), append(opts, WithFreeRows())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !free.Reshapes() {
+		t.Fatal("a plan with free rows does not report that it reshapes")
+	}
+	out, err := free.Apply(context.Background(), memory.DefaultAllocator, userRows(t, "ada", "grace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Release()
+	if out.NumRows() != 2 {
+		t.Fatalf("rows = %d, want 2", out.NumRows())
+	}
+	if got := out.Column(0).(*array.Int64).Int64Values(); got[0] != 20 || got[1] != 21 {
+		t.Fatalf("ids = %v, want [20 21]", got)
+	}
+}

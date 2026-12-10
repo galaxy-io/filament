@@ -4,12 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { AlchemyFunction } from "@/gen/ingestion/v1/alchemy_pb";
 
-import { TRANSFORM_ALCHEMY_RETURN_CHANNEL } from "@/pages/pipelines/components/transform/constants";
-import { parseAlchemyReturnMessage } from "@/pages/pipelines/components/transform/utils";
+import { ALCHEMY_RETURN_CHANNEL } from "@/components/alchemy/constants";
+import { parseAlchemyReturnMessage } from "@/components/alchemy/utils";
 
 import { createListAlchemyFunctionsQueryKey } from "@/api/queries/alchemy";
 
-export const usePipelineTransformFieldsAlchemyReturn = (
+export const useAlchemyReturn = (
   request: string | null,
   onReturn: (functionId: AlchemyFunction["id"], version: number) => void,
 ) => {
@@ -22,7 +22,7 @@ export const usePipelineTransformFieldsAlchemyReturn = (
 
   useEffect(() => {
     if (!request) return;
-    const channel = new BroadcastChannel(TRANSFORM_ALCHEMY_RETURN_CHANNEL);
+    const channel = new BroadcastChannel(ALCHEMY_RETURN_CHANNEL);
     channel.onmessage = ({ data }: MessageEvent<unknown>) => {
       const message = parseAlchemyReturnMessage(data);
       if (message?.request !== request) return;

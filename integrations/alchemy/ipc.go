@@ -10,6 +10,8 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+
+	"github.com/galaxy-io/filament"
 )
 
 // newReader caps every message at the stream's own size, so a hostile header cannot force a large allocation.
@@ -30,6 +32,30 @@ func decodeSchema(raw []byte) (*arrow.Schema, error) {
 	}
 	defer r.Release()
 	return r.Schema(), nil
+}
+
+// ParameterFields describes an Arrow contract's input as config fields, one per scalar column. A column that is
+// not nullable is required. raw that is not a schema yields none.
+func ParameterFields(raw []byte) []filament.ConfigField {
+	schema, err := decodeSchema(raw)
+	if err != nil {
+		return nil
+	}
+	fields := make([]filament.ConfigField, 0, schema.NumFields())
+	for _, f := range schema.Fields() {
+		if arrow.IsNested(f.Type.ID()) {
+			continue
+		}
+		kind := filament.FieldString
+		switch {
+		case f.Type.ID() == arrow.BOOL:
+			kind = filament.FieldBool
+		case arrow.IsInteger(f.Type.ID()):
+			kind = filament.FieldInt
+		}
+		fields = append(fields, filament.ConfigField{Name: f.Name, Type: kind, Required: !f.Nullable, Scope: filament.ScopePipeline, Help: f.Type.String()})
+	}
+	return fields
 }
 
 // EncodeSchema writes a schema-only IPC stream, the form an Arrow contract takes.
@@ -54,7 +80,7 @@ func encodeBatch(rec arrow.RecordBatch) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// decodeBatch reads an IPC stream that must hold exactly one record batch.
+// decodeBatch reads every record batch of an IPC stream as one batch.
 func decodeBatch(raw []byte, mem memory.Allocator) (arrow.RecordBatch, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("output is empty")
@@ -64,23 +90,28 @@ func decodeBatch(raw []byte, mem memory.Allocator) (arrow.RecordBatch, error) {
 		return nil, err
 	}
 	defer r.Release()
-	if !r.Next() {
-		if err := r.Err(); err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+	var recs []arrow.RecordBatch
+	defer func() {
+		for _, rec := range recs {
+			rec.Release()
 		}
-		return nil, errors.New("output holds no record batch")
-	}
-	rec := r.RecordBatch()
-	rec.Retain()
-	if r.Next() {
-		rec.Release()
-		return nil, errors.New("output holds more than one record batch")
+	}()
+	for r.Next() {
+		rec := r.RecordBatch()
+		rec.Retain()
+		recs = append(recs, rec)
 	}
 	if err := r.Err(); err != nil && !errors.Is(err, io.EOF) {
-		rec.Release()
 		return nil, fmt.Errorf("output: %w", err)
 	}
-	return rec, nil
+	switch len(recs) {
+	case 0:
+		return nil, errors.New("output holds no record batch")
+	case 1:
+		recs[0].Retain()
+		return recs[0], nil
+	}
+	return concatBatches(mem, recs)
 }
 
 // concatBatches joins same-schema batches into one new batch.

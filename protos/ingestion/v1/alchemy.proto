@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package ingestion.v1;
 
+import "ingestion/v1/common.proto";
 import "ingestion/v1/pagination.proto";
 
 // AlchemyContractKind is how a function types its boundary; only ARROW can back a transform step.
@@ -59,4 +60,6 @@ message GetAlchemyFunctionResponse {
   // version_status is the requested version's build, unspecified when no version was requested.
   AlchemyVersionStatus version_status = 2;
   string version_status_message = 3;
+  // input is the current version's Arrow input, one field per scalar column. It is empty for any other contract.
+  repeated ConfigField input = 4;
 }

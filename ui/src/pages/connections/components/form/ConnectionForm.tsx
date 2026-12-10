@@ -24,9 +24,11 @@ import { type ConnectorSpec, ValidateConfigRequestSchema } from "@/gen/ingestion
 import { CONNECTOR_KIND_TO_NOUN_MAP } from "@/components/connections/constants";
 import { formatConnectorName, getConnectorFamily } from "@/components/connections/utils";
 import Field from "@/components/fields/Field";
+import type { FieldComponent } from "@/components/fields/types";
 import { getConnectionScopedFields, isFieldVisible } from "@/components/fields/utils";
 
 import { getConnectorVersions } from "@/pages/connections/components/create/utils";
+import ConnectionFormAlchemyFunction from "@/pages/connections/components/form/ConnectionFormAlchemyFunction";
 import ConnectionFormHeader from "@/pages/connections/components/form/ConnectionFormHeader";
 import ConnectionFormIngestionToggle from "@/pages/connections/components/form/ConnectionFormIngestionToggle";
 import ConnectionFormPreviewAlert from "@/pages/connections/components/form/ConnectionFormPreviewAlert";
@@ -58,6 +60,10 @@ import { IS_DEBUG } from "@/constants";
 
 import { getErrorMessage, isNotFoundError } from "@/utils/errors";
 import { getNameError, isNameValid } from "@/utils/validation";
+
+const CONNECTION_FORM_FIELD_TO_COMPONENT_MAP: Record<string, FieldComponent | undefined> = {
+  "alchemy.function": ConnectionFormAlchemyFunction,
+};
 
 interface ConnectionFormProps {
   isOpen: boolean;
@@ -271,6 +277,7 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
             getError={getFieldError}
             isDisabled={isDisabled}
             storedSecretRefs={secretRefs}
+            component={CONNECTION_FORM_FIELD_TO_COMPONENT_MAP[`${connectorName}.${field.name}`]}
           />
         ))}
       </>

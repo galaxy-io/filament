@@ -7,21 +7,19 @@ import { useGalaxyTheme } from "@galaxy-io/dls/theme/useGalaxyTheme";
 
 import type { AlchemyFunction } from "@/gen/ingestion/v1/alchemy_pb";
 
-import { TRANSFORM_ALCHEMY_RUNTIME_ICON_SIZE } from "@/pages/pipelines/components/transform/constants";
+import { ALCHEMY_RUNTIME_ICON_SIZE } from "@/components/alchemy/constants";
 
 const Icon = styled.img`
   flex-shrink: 0;
-  width: ${TRANSFORM_ALCHEMY_RUNTIME_ICON_SIZE}px;
-  height: ${TRANSFORM_ALCHEMY_RUNTIME_ICON_SIZE}px;
+  width: ${ALCHEMY_RUNTIME_ICON_SIZE}px;
+  height: ${ALCHEMY_RUNTIME_ICON_SIZE}px;
 `;
 
-interface PipelineTransformFieldsAlchemyRuntimeIconProps {
+interface AlchemyRuntimeIconProps {
   alchemyFunction: AlchemyFunction;
 }
 
-const PipelineTransformFieldsAlchemyRuntimeIcon: FC<
-  PipelineTransformFieldsAlchemyRuntimeIconProps
-> = ({ alchemyFunction }) => {
+const AlchemyRuntimeIcon: FC<AlchemyRuntimeIconProps> = ({ alchemyFunction }) => {
   const { activeTheme } = useGalaxyTheme();
   return (
     <Icon
@@ -35,4 +33,4 @@ const PipelineTransformFieldsAlchemyRuntimeIcon: FC<
   );
 };
 
-export default PipelineTransformFieldsAlchemyRuntimeIcon;
+export default AlchemyRuntimeIcon;

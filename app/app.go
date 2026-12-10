@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
+	alchemysource "github.com/galaxy-io/filament/connectors/alchemy"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/host"
@@ -191,6 +192,9 @@ func Serve(ctx context.Context, ln net.Listener, opts ...Option) error {
 func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []string, cleanup func(), err error) {
 	orch := orchestrator.New()
 	w := worker.Local(cfg.Sources, cfg.Sinks)
+	if cfg.alchemy != nil {
+		w = alchemysource.Worker(w, cfg.alchemy)
+	}
 	apiOptions := []server.Option{server.WithSecrets(cfg.Secrets), server.WithMetricsStore(cfg.Metrics), server.WithLogger(cfg.Log)}
 	var receiver *webhooks.Receiver
 	if cfg.webhookInbox != nil {

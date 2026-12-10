@@ -10,20 +10,19 @@ import SelectInput, {
 
 import type { AlchemyFunction } from "@/gen/ingestion/v1/alchemy_pb";
 
+import AlchemyRuntimeIcon from "@/components/alchemy/AlchemyRuntimeIcon";
+import { ALCHEMY_NEW_FUNCTION_OPTION_ID } from "@/components/alchemy/constants";
+import { useAlchemyReturn } from "@/components/alchemy/hooks/useAlchemyReturn";
 import {
-  TRANSFORM_ALCHEMY_NEW_FUNCTION_OPTION_ID,
-  TRANSFORM_ALCHEMY_UPDATE_VERSION_OPTION_ID,
-} from "@/pages/pipelines/components/transform/constants";
-import { usePipelineTransformFieldsAlchemyReturn } from "@/pages/pipelines/components/transform/hooks/usePipelineTransformFieldsAlchemyReturn";
-import PipelineTransformFieldsAlchemyRuntimeIcon from "@/pages/pipelines/components/transform/PipelineTransformFieldsAlchemyRuntimeIcon";
+  getAlchemyCreateFunctionHref,
+  getAlchemyFunctionOption,
+  hasAlchemyRuntimeIcon,
+} from "@/components/alchemy/utils";
+
+import { TRANSFORM_ALCHEMY_UPDATE_VERSION_OPTION_ID } from "@/pages/pipelines/components/transform/constants";
 import { usePipelineTransformFieldsEditor } from "@/pages/pipelines/components/transform/PipelineTransformFieldsProvider";
 import type { TransformAlchemyStep } from "@/pages/pipelines/components/transform/types";
-import {
-  getAlchemyArrowContract,
-  getAlchemyCreateFunctionHref,
-  getAlchemyFunctionDisabledReason,
-  hasAlchemyRuntimeIcon,
-} from "@/pages/pipelines/components/transform/utils";
+import { getAlchemyArrowContract } from "@/pages/pipelines/components/transform/utils";
 
 import { useGalaxyProductUrl } from "@/module/GalaxyProductsProvider";
 import { GalaxyProduct } from "@/module/types";
@@ -35,21 +34,12 @@ import {
   useListAlchemyFunctionsInfiniteQuery,
 } from "@/api/queries/alchemy";
 
-const createFunctionOption = (fn: AlchemyFunction): SelectOption => {
-  const disabledReason = getAlchemyFunctionDisabledReason(fn);
-  return {
-    id: fn.id,
-    label: fn.name || fn.id,
-    description: [fn.runtime, fn.currentVersion > 0n ? `v${fn.currentVersion}` : ""]
-      .filter(Boolean)
-      .join(" "),
-    isDisabled: disabledReason !== undefined,
-    disabledReason,
-    ...(hasAlchemyRuntimeIcon(fn)
-      ? { leading: <PipelineTransformFieldsAlchemyRuntimeIcon alchemyFunction={fn} /> }
-      : { icon: CubeIcon }),
-  };
-};
+const createFunctionOption = (fn: AlchemyFunction): SelectOption => ({
+  ...getAlchemyFunctionOption(fn),
+  ...(hasAlchemyRuntimeIcon(fn)
+    ? { leading: <AlchemyRuntimeIcon alchemyFunction={fn} /> }
+    : { icon: CubeIcon }),
+});
 
 interface PipelineTransformFieldsStepAlchemyProps {
   step: TransformAlchemyStep;
@@ -65,7 +55,7 @@ const PipelineTransformFieldsStepAlchemy: FC<PipelineTransformFieldsStepAlchemyP
   const contract = useMemo(() => getAlchemyArrowContract(arrowSchema), [arrowSchema]);
   const [search, setSearch] = useState("");
   const [request, setRequest] = useState<string | null>(null);
-  usePipelineTransformFieldsAlchemyReturn(request, (functionId, version) => {
+  useAlchemyReturn(request, (functionId, version) => {
     setRequest(null);
     onChange({ ...step, function: functionId, version });
   });
@@ -101,7 +91,7 @@ const PipelineTransformFieldsStepAlchemy: FC<PipelineTransformFieldsStepAlchemyP
         ]
       : []),
     ...(alchemyUrl
-      ? [{ id: TRANSFORM_ALCHEMY_NEW_FUNCTION_OPTION_ID, label: "New function", icon: PlusIcon }]
+      ? [{ id: ALCHEMY_NEW_FUNCTION_OPTION_ID, label: "New function", icon: PlusIcon }]
       : []),
   ];
 
@@ -111,7 +101,7 @@ const PipelineTransformFieldsStepAlchemy: FC<PipelineTransformFieldsStepAlchemyP
       options={[...pinned, ...functionOptions]}
       value={step.function || null}
       onChange={(id) => {
-        if (id === TRANSFORM_ALCHEMY_NEW_FUNCTION_OPTION_ID) {
+        if (id === ALCHEMY_NEW_FUNCTION_OPTION_ID) {
           if (!alchemyUrl) return;
           const next = crypto.randomUUID();
           setRequest(next);

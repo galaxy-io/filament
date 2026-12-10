@@ -1,0 +1,58 @@
+---
+title: "Alchemy source connector"
+sidebarTitle: "Alchemy"
+description: "Load the rows an Alchemy function returns, such as the results of an API call or a search, into any sink."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-alchemy-dark.svg"
+---
+
+Connector ID `alchemy`
+
+The preview Alchemy source calls one [Alchemy](https://alchemy.getgalaxy.io)
+function and loads the rows it returns. Use it for data you acquire with code,
+such as a search API or a scraped page. The deployment must be connected to
+Alchemy through `GALAXY_ALCHEMY_SERVER_URL` or `GALAXY_ALCHEMY_URL`.
+
+## The function
+
+A connection is one function. The function needs an Arrow contract.
+
+- Every input field is a scalar, such as a string, a number, a boolean or a
+  timestamp. A function with a list or struct input cannot be a source.
+- The output schema becomes the table. It may hold any number of rows in one or
+  more record batches.
+- Output columns use the Arrow types Filament stores, which are bool, int16,
+  int32, int64, float32, float64, decimal128, utf8, binary, date32, time64 and
+  timestamp in microseconds.
+
+Keep API keys in the function's own Alchemy secrets. Do not pass them as
+parameters.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `function` | Connection | required | The Alchemy function to call. The form lists your functions. |
+| `parameters` | Pipeline | none | The function's input as an object with one value per input field. A nullable input field may be left out. |
+| `primary_key` | Pipeline | none | Output columns that identify a row. Upsert needs them. Each must be non-nullable in the output schema. |
+
+Each run calls the function's latest ready version.
+
+The pipeline shows one input per function input field. A function with `search` and `limit` inputs takes these parameters.
+
+```json
+{"search": "data replication", "limit": 25}
+```
+
+## Resources
+
+Resource discovery lists one resource named after the function. A run calls the
+function once with the pipeline's parameters and writes every returned row.
+
+You can select which output columns a pipeline keeps. The function still
+returns every column and the unselected ones are dropped before the sink.
+
+## Modes
+
+Full only, with `full_replace`, `full_upsert` and `full_append` write policies.
+The function's output for one call is limited to Alchemy's payload size, 64 MiB
+by default.

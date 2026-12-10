@@ -8,6 +8,8 @@ import (
 
 	functionsv1 "github.com/galaxy-io/alchemy/api/functions/v1"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"github.com/galaxy-io/filament"
 )
 
@@ -46,5 +48,30 @@ func TestCredentialsScopeEveryCall(t *testing.T) {
 		if _, err := call(ctx, connect.NewRequest(&functionsv1.GetFunctionRequest{})); err == nil || reached != nil {
 			t.Fatalf("%s: err = %v, reached alchemy = %v", name, err, reached != nil)
 		}
+	}
+}
+
+func TestParameterFields(t *testing.T) {
+	raw, err := EncodeSchema(arrow.NewSchema([]arrow.Field{
+		{Name: "search", Type: arrow.BinaryTypes.String},
+		{Name: "limit", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+		{Name: "fresh", Type: arrow.FixedWidthTypes.Boolean, Nullable: true},
+		{Name: "tags", Type: arrow.ListOf(arrow.BinaryTypes.String), Nullable: true},
+	}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ParameterFields(raw)
+	if len(got) != 3 {
+		t.Fatalf("fields = %+v, want the three scalar inputs", got)
+	}
+	if got[0].Name != "search" || got[0].Type != filament.FieldString || !got[0].Required {
+		t.Fatalf("search = %+v", got[0])
+	}
+	if got[1].Type != filament.FieldInt || got[1].Required || got[2].Type != filament.FieldBool {
+		t.Fatalf("limit = %+v, fresh = %+v", got[1], got[2])
+	}
+	if ParameterFields([]byte("junk")) != nil {
+		t.Fatal("a broken schema should yield no fields")
 	}
 }

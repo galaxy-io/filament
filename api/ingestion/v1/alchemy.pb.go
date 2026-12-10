@@ -407,8 +407,10 @@ type GetAlchemyFunctionResponse struct {
 	// version_status is the requested version's build, unspecified when no version was requested.
 	VersionStatus        AlchemyVersionStatus `protobuf:"varint,2,opt,name=version_status,json=versionStatus,proto3,enum=ingestion.v1.AlchemyVersionStatus" json:"version_status,omitempty"`
 	VersionStatusMessage string               `protobuf:"bytes,3,opt,name=version_status_message,json=versionStatusMessage,proto3" json:"version_status_message,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// input is the current version's Arrow input, one field per scalar column. It is empty for any other contract.
+	Input         []*ConfigField `protobuf:"bytes,4,rep,name=input,proto3" json:"input,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetAlchemyFunctionResponse) Reset() {
@@ -462,11 +464,18 @@ func (x *GetAlchemyFunctionResponse) GetVersionStatusMessage() string {
 	return ""
 }
 
+func (x *GetAlchemyFunctionResponse) GetInput() []*ConfigField {
+	if x != nil {
+		return x.Input
+	}
+	return nil
+}
+
 var File_ingestion_v1_alchemy_proto protoreflect.FileDescriptor
 
 const file_ingestion_v1_alchemy_proto_rawDesc = "" +
 	"\n" +
-	"\x1aingestion/v1/alchemy.proto\x12\fingestion.v1\x1a\x1dingestion/v1/pagination.proto\"v\n" +
+	"\x1aingestion/v1/alchemy.proto\x12\fingestion.v1\x1a\x19ingestion/v1/common.proto\x1a\x1dingestion/v1/pagination.proto\"v\n" +
 	"\x1bListAlchemyFunctionsRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12?\n" +
 	"\n" +
@@ -490,11 +499,12 @@ const file_ingestion_v1_alchemy_proto_rawDesc = "" +
 	"paginationJ\x04\b\x02\x10\x03R\x06ui_url\"E\n" +
 	"\x19GetAlchemyFunctionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\x03R\aversion\"\xd8\x01\n" +
+	"\aversion\x18\x02 \x01(\x03R\aversion\"\x89\x02\n" +
 	"\x1aGetAlchemyFunctionResponse\x129\n" +
 	"\bfunction\x18\x01 \x01(\v2\x1d.ingestion.v1.AlchemyFunctionR\bfunction\x12I\n" +
 	"\x0eversion_status\x18\x02 \x01(\x0e2\".ingestion.v1.AlchemyVersionStatusR\rversionStatus\x124\n" +
-	"\x16version_status_message\x18\x03 \x01(\tR\x14versionStatusMessage*\x84\x01\n" +
+	"\x16version_status_message\x18\x03 \x01(\tR\x14versionStatusMessage\x12/\n" +
+	"\x05input\x18\x04 \x03(\v2\x19.ingestion.v1.ConfigFieldR\x05input*\x84\x01\n" +
 	"\x13AlchemyContractKind\x12%\n" +
 	"!ALCHEMY_CONTRACT_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bALCHEMY_CONTRACT_KIND_ARROW\x10\x01\x12%\n" +
@@ -530,6 +540,7 @@ var file_ingestion_v1_alchemy_proto_goTypes = []any{
 	(*GetAlchemyFunctionResponse)(nil),   // 6: ingestion.v1.GetAlchemyFunctionResponse
 	(*PaginationRequest)(nil),            // 7: ingestion.v1.PaginationRequest
 	(*PaginationResponse)(nil),           // 8: ingestion.v1.PaginationResponse
+	(*ConfigField)(nil),                  // 9: ingestion.v1.ConfigField
 }
 var file_ingestion_v1_alchemy_proto_depIdxs = []int32{
 	7, // 0: ingestion.v1.ListAlchemyFunctionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
@@ -538,11 +549,12 @@ var file_ingestion_v1_alchemy_proto_depIdxs = []int32{
 	8, // 3: ingestion.v1.ListAlchemyFunctionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
 	3, // 4: ingestion.v1.GetAlchemyFunctionResponse.function:type_name -> ingestion.v1.AlchemyFunction
 	1, // 5: ingestion.v1.GetAlchemyFunctionResponse.version_status:type_name -> ingestion.v1.AlchemyVersionStatus
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	9, // 6: ingestion.v1.GetAlchemyFunctionResponse.input:type_name -> ingestion.v1.ConfigField
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_v1_alchemy_proto_init() }
@@ -550,6 +562,7 @@ func file_ingestion_v1_alchemy_proto_init() {
 	if File_ingestion_v1_alchemy_proto != nil {
 		return
 	}
+	file_ingestion_v1_common_proto_init()
 	file_ingestion_v1_pagination_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{

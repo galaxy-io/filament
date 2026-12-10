@@ -14,6 +14,7 @@ import (
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/integrations/alchemy"
+	"github.com/galaxy-io/filament/internal/convert"
 	"github.com/galaxy-io/filament/transform"
 )
 
@@ -105,6 +106,8 @@ func (a *Server) GetAlchemyFunction(ctx context.Context, req *connect.Request[in
 		resp.VersionStatusMessage = version.Msg.GetVersion().GetStatusMessage()
 	}
 	// Runtimes only decorate the function, so they go last and cannot spend the version lookup's time.
+	input := alchemy.ParameterFields(out.Msg.GetFunction().GetCurrentVersion().GetSpec().GetContract().GetArrow().GetInputSchema())
+	resp.Input = convert.ConfigSchemaToProto(filament.ConfigSchema{Fields: input}).GetFields()
 	resp.Function = alchemyFunction(out.Msg.GetFunction(), a.alchemyRuntimes(ctx))
 	return connect.NewResponse(resp), nil
 }

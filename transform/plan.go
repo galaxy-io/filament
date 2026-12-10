@@ -34,6 +34,11 @@ func (p *Plan) Invokes() bool {
 	return slices.ContainsFunc(p.ops, func(o op) bool { _, ok := o.(alchemyOp); return ok })
 }
 
+// Reshapes reports whether Apply may return a different number of rows than it was given.
+func (p *Plan) Reshapes() bool {
+	return slices.ContainsFunc(p.ops, func(o op) bool { a, ok := o.(alchemyOp); return ok && a.free })
+}
+
 // Schema is the schema of every record Apply returns.
 func (p *Plan) Schema() rowmodel.Schema { return p.out.Clone() }
 
@@ -65,8 +70,11 @@ func (p *Plan) Apply(ctx context.Context, mem memory.Allocator, rec arrow.Record
 			return nil, fmt.Errorf("transform: %w", err)
 		}
 	}
+	if int64(f.rows) != rec.NumRows() && int(rec.NumCols()) > n {
+		return nil, fmt.Errorf("transform: a step returned %d rows for %d, so pass-through columns no longer line up", f.rows, rec.NumRows())
+	}
 	cols := append(slices.Clone(f.cols), rec.Columns()[n:]...)
-	return array.NewRecordBatch(p.outputSchema(rec.Schema()), cols, rec.NumRows()), nil
+	return array.NewRecordBatch(p.outputSchema(rec.Schema()), cols, int64(f.rows)), nil
 }
 
 // outputSchema is the plan's output schema followed by any pass-through

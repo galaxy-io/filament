@@ -74,12 +74,7 @@ export const TRANSFORM_ALCHEMY_FUNCTIONS_PATH = "functions";
 export const TRANSFORM_ALCHEMY_WORKBENCH_PATH = "workbench";
 export const TRANSFORM_ALCHEMY_WORKBENCH_FILE_PARAM = "file";
 export const TRANSFORM_ALCHEMY_WORKBENCH_SOURCE_PREFIX = "source:";
-export const TRANSFORM_ALCHEMY_RETURN_CHANNEL = "filament:alchemy-return";
-export const TRANSFORM_ALCHEMY_RETURN_LABEL = "Filament";
-export const TRANSFORM_ALCHEMY_REQUEST_PARAM = "alchemyRequest";
-export const TRANSFORM_ALCHEMY_NEW_FUNCTION_OPTION_ID = "alchemy:new-function";
 export const TRANSFORM_ALCHEMY_UPDATE_VERSION_OPTION_ID = "alchemy:update-version";
-export const TRANSFORM_ALCHEMY_RUNTIME_ICON_SIZE = 14;
 export const TRANSFORM_ALCHEMY_LOGO_HEIGHT = 12;
 
 export const TRANSFORM_LITERAL_KINDS = Object.values(TransformLiteralKind);
