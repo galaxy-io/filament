@@ -124,6 +124,15 @@ func (s *Source) TestConnection(ctx context.Context, cfg filament.Config) error 
 	return nil
 }
 
+// configuredServerID is the replication client's server_id, the default when
+// none is set.
+func configuredServerID(cfg filament.Config) uint32 {
+	if n := cfg.Int("server_id"); cfg.Has("server_id") && n > 0 && n <= math.MaxUint32 {
+		return uint32(n)
+	}
+	return defaultServerID
+}
+
 // Configure reads dsn/database/page_size/shard_pages/max_conns and opens a connection
 // pool. Set max_conns to at least the run's parallelism so concurrent shard reads
 // each get a connection instead of queueing.
@@ -150,12 +159,7 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 		// 0 is a valid value here (disable sharding), so honor it as-is.
 		s.shardPages = cfg.Int("shard_pages")
 	}
-	s.serverID = defaultServerID
-	if cfg.Has("server_id") {
-		if n := cfg.Int("server_id"); n > 0 && n <= math.MaxUint32 {
-			s.serverID = uint32(n)
-		}
-	}
+	s.serverID = configuredServerID(cfg)
 	s.snapshotMode = filament.SnapshotInitial
 	if v := cfg.String("snapshot_mode"); v != "" {
 		s.snapshotMode = filament.SnapshotMode(v)

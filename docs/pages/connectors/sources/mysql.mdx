@@ -27,7 +27,7 @@ timestamp-watermark incremental reads, and binlog CDC.
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
 | `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
 | `max_conns` | Pipeline | | Maximum source connections. |
-| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. |
+| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. A continuous pipeline derives its own from the stream unless this is set. |
 | `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
 
 ## Snapshot reads
@@ -117,10 +117,11 @@ ALTER TABLE users
 
 CDC connects as a binlog replica (go-mysql `BinlogSyncer`) and decodes
 insert, update, and delete events into the same columns the snapshot
-reader produces. Runs have catch-up semantics. Each captures the server's
-current binlog position as a watermark, streams from the checkpoint up to it,
-and returns. Continuous CDC is a re-request loop, so it can run on a schedule.
-No-change runs still persist the watermark.
+reader produces. Bounded runs have catch-up semantics. Each captures the
+server's current binlog position as a watermark, streams from the checkpoint up
+to it, and returns, so they can run on a schedule. No-change runs still persist
+the watermark. [Continuous execution](#continuous-execution) keeps one binlog
+session open instead.
 
 | Binlog position | When it is used | Operational effect |
 |---|---|---|
@@ -154,6 +155,8 @@ needs neither `LOCK TABLES` nor InnoDB.
 Requirements:
 
 - `ROW` binlog format (the 8.0+ default)
+- `binlog_row_image` set to `FULL` and `binlog_row_value_options` left empty,
+  on the server and in every session that writes a CDC table
 - Binlog retention covering the resume window
 - `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges
 - `LOCK TABLES` and `SELECT` on the CDC tables, held for a moment when a table is first bootstrapped
@@ -169,6 +172,117 @@ Behavior worth knowing:
 - A column-count mismatch between a binlog event and the cached schema fails
   the run rather than mis-mapping values. Re-snapshot the table after
   incompatible DDL.
+- Compressed transactions, from `binlog_transaction_compression=ON`, are read
+  like any other.
+- `binlog_row_value_options=PARTIAL_JSON` logs a JSON update as a list of
+  changes to the old document. The binlog reader decodes only the first of
+  them, so a run refuses a server with that setting and fails at the first
+  such update to a CDC table, rather than write a wrong document. Clear the
+  setting wherever it is set, then re-snapshot the table.
+- A session with `binlog_row_image` set to `MINIMAL` or `NOBLOB` logs changes
+  without some of their columns. A run fails at the first such change to a CDC
+  table rather than write NULL over the columns left out. Set the option back
+  to `FULL` in that session, then re-snapshot the table.
+- `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
+  run fails at a truncate of a CDC table. Re-snapshot the table.
+- An XA transaction logs its changes apart from its outcome, so a run fails at
+  a change to a CDC table inside one. XA transactions on other tables are read
+  past.
+
+### Continuous execution
+
+Continuous CDC keeps one binlog session open and commits finite write
+boundaries as changes arrive. It does not repeatedly launch bounded runs.
+
+To enable it, set the source connection's `replication` to `cdc`, choose
+**Continuous** execution for the pipeline, and select the tables explicitly.
+Use merge for current table state or append for change history when the sink
+accepts CDC operations. The control datastore must support continuous runs,
+which the PostgreSQL datastore does. Each selected table needs a primary key.
+The server needs `gtid_mode=ON`, `binlog_format=ROW`,
+`binlog_row_image=FULL` and `binlog_row_metadata=FULL`. The last makes the
+binlog name each change's columns, so a worker that resumes can tell a change
+logged before a column change from one after it. A server without GTIDs keeps
+using bounded runs.
+
+The stream's position is a GTID set, so it names the same transactions on every
+server of a topology and survives a failover to a replica that has them. The
+binlog must still hold every transaction after the certified position, or the
+worker stops and the stream needs a resync. A stream restarted while
+semi-synchronous replication holds back a commit it already delivered waits up
+to the replication timeout for the server to complete it. A server that never
+does is not the one the stream read, and the stream needs a resync. MySQL keeps
+no state for a binlog reader, so binlog retention is the only limit on how long
+a stream can stop.
+
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it, with no table locks. Tables are read one at a time, in windows
+of primary-key ranges about 100 times `page_size` rows long. A window of a
+table with wide rows holds fewer, about 64 MiB of them, since a window stays in
+memory until it lands. Each window is its own write boundary, and streamed
+changes are read between windows. A
+restart resumes the copy at its last certified window. Rebuilding a table, with
+`OPTIMIZE TABLE` or `ALTER TABLE ... FORCE` for example, does not restart its
+copy. The destination shows a table partly loaded until its last window lands.
+A table added to a running stream is read the same way and joins the stream
+once its copy completes.
+
+Each row reaches the destination once, from either the copy or the stream.
+While a window is planned, the stream delivers every change to a key up to the
+window's end and drops the changes to keys past it, which later windows read. A
+window then lands only the rows no change reached, as plain inserts without a
+merge on sinks that support it. A window waits for the server to show every
+transaction the stream delivered, so a commit held back by semi-synchronous
+replication delays the window until the commit completes. A row changed during
+its table's copy arrives only as that change, without the version the copy
+began with.
+
+A window lands only once the stream has read past every transaction its read
+could see. MySQL cannot say which transactions a read saw, but it writes a
+transaction to the binlog before the commit makes it visible. The stream notes
+where the binlog ends once the read has begun, and lands the window after
+reading that far. A window usually lands a boundary or two after it is read. A stream that falls behind a busy server slows
+the copy until it catches up. A restart reads the pending window again, so the
+copy keeps going when a worker restarts once per window, but a worker that
+fails at every boundary makes no progress on the copy.
+`filament.stream.baseline.window.time` shows when each table last landed a
+window, so an alert on it catches a copy that stalls. See
+[Metrics](/pages/guides/deployment/metrics).
+
+That holds for keys whose order Filament can compare itself. Those are keys
+whose columns are integers, `varbinary`, or `varchar` with the
+`utf8mb4_0900_bin` collation. Any other key, such as a `varchar` with a
+case-insensitive collation, copies in windows that merge every row, and the
+stream delivers every change from the copy's start. An append destination
+would then get a row from both, so a stream refuses to copy such a table to
+one. A destination whose sink cannot empty a table, such
+as one that ignores truncates, also gets merged windows.
+
+Set `snapshot_mode=none` to start with changes only. After a checkpoint is
+certified, restarts resume from that position without repeating the snapshot.
+
+Write boundaries end only after complete source transactions. A transaction
+larger than the configured row or byte target stays in one boundary. Pause
+drains the current boundary. Resume uses the saved position. Stop ends the
+execution. Continuous pipelines do not use cron schedules. Append writes can
+repeat after a failure between destination success and checkpoint persistence.
+
+<Warning>
+  A few events stop a continuous worker until someone acts.
+
+  - A truncate of a streamed table, a change to one inside an XA transaction,
+    or a change logged without all its columns stops the worker. Fix the
+    cause and resync the table.
+  - A column change to a streamed table stops the worker, and so does a
+    change a resumed worker reads in the columns the table had before. Review
+    the schema and resync the table. A destination that keeps its rows through
+    the resync takes the deletes and moved keys logged before the change.
+  - A change logged without column names, after `binlog_row_metadata` was set
+    back from `FULL`, stops the worker. Set it to `FULL` and resync the table.
+  - Two binlog readers with the same `server_id` disconnect each other. Leave
+    `server_id` unset on continuous pipelines unless the topology reserves an
+    id for each.
+</Warning>
 
 See [Replication modes](/pages/guides/concepts/replication-modes) for how
 modes map to write policies.

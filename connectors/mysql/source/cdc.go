@@ -29,7 +29,9 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +71,9 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	}
 	if len(opts.Resources) == 0 {
 		return nil
+	}
+	if err := s.checkRowValueOptions(ctx); err != nil {
+		return err
 	}
 	run := newCDCRun(sink, opts.Resources, opts.Limit)
 	bootstrap := resourcesWithoutCheckpoints(opts.Resources, opts.Checkpoints)
@@ -140,22 +145,15 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			pos.Pos = ev.Header.LogPos
 		}
 
-		switch e := ev.Event.(type) {
-		case *replication.QueryEvent:
-			// DDL (or any statement event): drop the schema cache so the next row
-			// event re-reads column lists that may have changed.
-			run.clearSchema()
-		case *replication.RowsEvent:
-			limited, err := run.pushRowsEvent(ctx, s, ev.Header.EventType, e, posString(pos))
-			if err != nil {
-				return err
-			}
-			if limited {
-				// Truncated: mark every resource at the current position so a
-				// resource that saw no rows this cycle (a just-bootstrapped one in
-				// particular) still resumes from here rather than starting over.
-				return run.pushStreamMarks(ctx, s, mark(pos))
-			}
+		limited, err := run.pushEvents(ctx, s, ev, posString(pos))
+		if err != nil {
+			return err
+		}
+		if limited {
+			// Truncated: mark every resource at the current position so a
+			// resource that saw no rows this cycle (a just-bootstrapped one in
+			// particular) still resumes from here rather than starting over.
+			return run.pushStreamMarks(ctx, s, mark(pos))
 		}
 
 		if posCmp(pos, watermark) >= 0 {
@@ -189,6 +187,8 @@ type cdcRun struct {
 	seq     uint64
 	emitted int
 	limit   int
+	// xa says the events being read are an XA transaction's changes.
+	xa bool
 }
 
 // cdcTable is one tracked table's decoder (from information_schema) and the row
@@ -221,10 +221,51 @@ func (r *cdcRun) clearSchema() {
 	}
 }
 
+// statement reads a statement event. An XA transaction's changes are marked
+// so a streamed table's among them are refused, a TRUNCATE of a streamed table
+// is refused, and any other statement may be DDL: the schema cache is dropped
+// so the next row event reads column lists that may have changed.
+func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
+	switch xaKindOf(string(e.Query)) {
+	case xaOpen:
+		r.xa = true
+		return nil
+	case xaInside:
+		return nil
+	case xaOnePhase:
+		r.xa = false
+		return nil
+	}
+	if txnControl(string(e.Query)) {
+		return nil
+	}
+	if db, table, ok := truncated(string(e.Query), string(e.Schema)); ok && db == s.database && r.tracked[table] && !r.skip(table) {
+		return errTruncate(table)
+	}
+	r.clearSchema()
+	return nil
+}
+
+// txnControl reports a statement that begins, ends or marks a transaction,
+// which changes no table.
+func txnControl(query string) bool {
+	q := strings.ToUpper(strings.TrimSpace(query))
+	return q == "BEGIN" || q == "COMMIT" || q == "ROLLBACK" || strings.HasPrefix(q, "SAVEPOINT ") || strings.HasPrefix(q, "ROLLBACK TO ")
+}
+
 func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.EventType, e *replication.RowsEvent, cursor string) (bool, error) {
 	db, table := string(e.Table.Schema), string(e.Table.Table)
 	if db != s.database || !r.tracked[table] || r.skip(table) {
 		return false, nil
+	}
+	if isPartialUpdate(typ) {
+		return false, errPartialJSON(table)
+	}
+	if partialImage(e) {
+		return false, errPartialImage(table)
+	}
+	if r.xa {
+		return false, errXA(table)
 	}
 	t, err := r.table(ctx, s, table, len(e.Table.ColumnType))
 	if err != nil {
@@ -236,6 +277,31 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 	}
 	r.emitted += n
 	return r.limit > 0 && r.emitted >= r.limit, nil
+}
+
+// pushEvents reads one binlog event at a file position, and reports a run that
+// reached its row limit. A compressed transaction is read whole: the position
+// is after it.
+func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.BinlogEvent, cursor string) (bool, error) {
+	limited := false
+	for _, ev := range binlogEvents(ev) {
+		if isXAPrepare(ev) {
+			r.xa = false
+		}
+		switch e := ev.Event.(type) {
+		case *replication.QueryEvent:
+			if err := r.statement(s, e); err != nil {
+				return false, err
+			}
+		case *replication.RowsEvent:
+			full, err := r.pushRowsEvent(ctx, s, ev.Header.EventType, e, cursor)
+			if err != nil {
+				return false, err
+			}
+			limited = limited || full
+		}
+	}
+	return limited, nil
 }
 
 // pushStreamMarks drains every resource's writer at the cursor the callback
@@ -266,6 +332,7 @@ func (r *cdcRun) pushStreamMarks(ctx context.Context, s *Source, cursor func(res
 // the after image; a key-changing update appends OpDelete(before) +
 // OpInsert(after) so the sink's merge keeps exactly one row.
 func (r *cdcRun) pushRows(t *cdcTable, typ replication.EventType, table string, rows [][]any, cursor string) (int, error) {
+	t.dec.unsign(rows)
 	push := func(op rowmodel.Operation, row []any) error {
 		if err := t.dec.appendBinlogRow(t.writer, row); err != nil {
 			return fmt.Errorf("mysql cdc: %s row: %w", table, err)
@@ -322,6 +389,125 @@ func isDeleteRows(t replication.EventType) bool {
 
 func isUpdateRows(t replication.EventType) bool {
 	return t == replication.UPDATE_ROWS_EVENTv0 || t == replication.UPDATE_ROWS_EVENTv1 || t == replication.UPDATE_ROWS_EVENTv2
+}
+
+// isPartialUpdate reports an update logged with binlog_row_value_options set to
+// PARTIAL_JSON. Its after image holds a JSON column as a diff from the before
+// image, which the binlog library decodes only in part.
+func isPartialUpdate(t replication.EventType) bool {
+	return t == replication.PARTIAL_UPDATE_ROWS_EVENT
+}
+
+// partialImage reports a rows event logged without some of its columns, as a
+// session with binlog_row_image set to MINIMAL or NOBLOB logs it. The binlog
+// library leaves the missing values nil, which read as NULL.
+func partialImage(e *replication.RowsEvent) bool {
+	for _, skipped := range e.SkippedColumns {
+		if len(skipped) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func errPartialImage(table string) error {
+	return fmt.Errorf("mysql: %s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync it", table)
+}
+
+// xaKind says what an XA statement does to the transaction being read. A
+// prepared XA transaction logs its changes under one GTID, ended by an XA
+// prepare event, and its outcome under another.
+type xaKind int
+
+const (
+	xaNone xaKind = iota
+	// xaOpen starts an XA transaction, and xaInside sits inside one.
+	xaOpen
+	xaInside
+	// xaOnePhase commits an XA transaction without preparing it.
+	xaOnePhase
+	// xaOutcome commits or rolls back a prepared XA transaction, a
+	// transaction of its own.
+	xaOutcome
+)
+
+func xaKindOf(query string) xaKind {
+	q := strings.ToUpper(strings.Join(strings.Fields(query), " "))
+	switch {
+	case strings.HasPrefix(q, "XA START"), strings.HasPrefix(q, "XA BEGIN"):
+		return xaOpen
+	case strings.HasPrefix(q, "XA END"):
+		return xaInside
+	case strings.HasPrefix(q, "XA COMMIT") && strings.HasSuffix(q, "ONE PHASE"):
+		return xaOnePhase
+	case strings.HasPrefix(q, "XA COMMIT"), strings.HasPrefix(q, "XA ROLLBACK"):
+		return xaOutcome
+	}
+	return xaNone
+}
+
+// isXAPrepare reports the event that ends a prepared XA transaction's changes.
+func isXAPrepare(ev *replication.BinlogEvent) bool {
+	return ev.Header.EventType == replication.XA_PREPARE_LOG_EVENT
+}
+
+func errXA(table string) error {
+	return fmt.Errorf("mysql: %s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync it", table)
+}
+
+var truncatePattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*TRUNCATE\\s+(?:TABLE\\s+)?(?:`([^`]+)`|([^\\s.`;]+))(?:\\.(?:`([^`]+)`|([^\\s.`;]+)))?")
+
+// truncated returns the table a TRUNCATE statement empties, in the schema it
+// names or else the statement's default schema.
+func truncated(query, schema string) (string, string, bool) {
+	m := truncatePattern.FindStringSubmatch(query)
+	if m == nil {
+		return "", "", false
+	}
+	first, second := m[1]+m[2], m[3]+m[4]
+	if second == "" {
+		return schema, first, true
+	}
+	return first, second, true
+}
+
+func errTruncate(table string) error {
+	return fmt.Errorf("mysql: %s was truncated, which the binlog logs as a statement without the rows it deleted; resync the table", table)
+}
+
+func errPartialJSON(table string) error {
+	return fmt.Errorf("mysql: %s has a partial JSON update in the binlog, which cannot be read whole; set binlog_row_value_options to '' on the server and in every session that writes the table, then resync it", table)
+}
+
+// binlogEvents returns the events a compressed transaction carries, or ev.
+func binlogEvents(ev *replication.BinlogEvent) []*replication.BinlogEvent {
+	if payload, ok := ev.Event.(*replication.TransactionPayloadEvent); ok {
+		return payload.Events
+	}
+	return []*replication.BinlogEvent{ev}
+}
+
+// checkRowValueOptions refuses a server that logs JSON updates as diffs.
+// Servers before MySQL 8.0.3 have no such option.
+func (s *Source) checkRowValueOptions(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, "SHOW GLOBAL VARIABLES LIKE 'binlog_row_value_options'")
+	if err != nil {
+		return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var name, value string
+	for rows.Next() {
+		if err := rows.Scan(&name, &value); err != nil {
+			return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+	}
+	if strings.Contains(strings.ToUpper(value), "PARTIAL_JSON") {
+		return errors.New("mysql: binlog_row_value_options is PARTIAL_JSON, which logs JSON updates as diffs the binlog library cannot read whole; set it to ''")
+	}
+	return nil
 }
 
 // table returns the tracked table's decoder and writer, reading the decoder

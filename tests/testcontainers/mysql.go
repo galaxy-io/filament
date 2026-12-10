@@ -37,8 +37,9 @@ type MySQL struct {
 }
 
 // MySQLContainer starts a MySQL 8.4 server with row binlogs and GTIDs enabled,
-// grants the test user replication privileges, and registers cleanup.
-func MySQLContainer(t testing.TB) *MySQL {
+// grants the test user replication privileges, and registers cleanup. flags
+// are more server options.
+func MySQLContainer(t testing.TB, flags ...string) *MySQL {
 	t.Helper()
 	ctx := context.Background()
 	ctr, err := tc.GenericContainer(ctx, tc.GenericContainerRequest{
@@ -51,15 +52,16 @@ func MySQLContainer(t testing.TB) *MySQL {
 				"MYSQL_PASSWORD":      mysqlPassword,
 				"MYSQL_ROOT_PASSWORD": mysqlRootPass,
 			},
-			Cmd: []string{
+			Cmd: append([]string{
 				"--server-id=1",
 				"--log-bin=mysql-bin",
 				"--binlog-format=ROW",
 				"--binlog-row-image=FULL",
+				"--binlog-row-metadata=FULL",
 				"--gtid-mode=ON",
 				"--enforce-gtid-consistency=ON",
 				"--local-infile=ON",
-			},
+			}, flags...),
 			ExposedPorts: []string{"3306/tcp"},
 			WaitingFor: wait.ForListeningPort("3306/tcp").
 				WithStartupTimeout(3 * time.Minute),

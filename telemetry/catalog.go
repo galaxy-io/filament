@@ -58,6 +58,9 @@ var (
 	bytesWritten          = counter("filament.sink.io", "By", "Bytes written to sinks.", attrPipelineID, attrResourceName)
 	checkpointFlushFailed = counter("filament.checkpoint.failures", "{failure}", "Cursor writes that failed and were only logged.")
 
+	baselineWindows    = counter("filament.stream.baseline.windows", "{window}", "Baseline windows a continuous stream certified, its anchor included.", attrPipelineID, attrResourceName)
+	baselineWindowTime = gauge("filament.stream.baseline.window.time", "s", "When a continuous stream last certified a baseline window of a resource, as a Unix timestamp, or zero once its baseline is done.", attrPipelineID, attrResourceName)
+
 	scheduleFires           = counter("filament.schedule.fires", "{run}", "Scheduled runs the scheduler requested.")
 	scheduleOverlapSkips    = counter("filament.schedule.skips", "{run}", "Scheduled runs skipped because the last one was still running.")
 	scheduleTickFailures    = counter("filament.schedule.tick.failures", "{failure}", "Scheduler ticks that failed.")
@@ -88,6 +91,9 @@ type Set struct {
 
 	recordsRead, recordsWritten, recordsRejected, bytesWritten, checkpointFlushFailed Counter
 
+	baselineWindows    Counter
+	baselineWindowTime Gauge
+
 	scheduleFires, scheduleOverlapSkips, scheduleTickFailures Counter
 	scheduleSubmitFailures, scheduleReconcileFailed           Counter
 
@@ -117,6 +123,9 @@ func New(b Backend) *Set {
 		recordsRejected:       b.Counter(recordsRejected),
 		bytesWritten:          b.Counter(bytesWritten),
 		checkpointFlushFailed: b.Counter(checkpointFlushFailed),
+
+		baselineWindows:    b.Counter(baselineWindows),
+		baselineWindowTime: b.Gauge(baselineWindowTime),
 
 		scheduleFires:           b.Counter(scheduleFires),
 		scheduleOverlapSkips:    b.Counter(scheduleOverlapSkips),
@@ -257,6 +266,21 @@ func (s *Set) BatchWritten(ctx context.Context, pipeline, resource string, recor
 	}
 	s.recordsWritten.Add(ctx, float64(records), pipeline, resource)
 	s.bytesWritten.Add(ctx, float64(bytes), pipeline, resource)
+}
+
+// BaselineWindow records a baseline window a continuous stream certified for
+// one resource at at. A baseline that is done sets the time to zero, so a
+// stalled baseline is one whose time is set and old.
+func (s *Set) BaselineWindow(ctx context.Context, pipeline, resource string, at time.Time, done bool) {
+	if s == nil {
+		return
+	}
+	s.baselineWindows.Add(ctx, 1, pipeline, resource)
+	if done {
+		s.baselineWindowTime.Set(ctx, 0, pipeline, resource)
+		return
+	}
+	s.baselineWindowTime.Set(ctx, float64(at.Unix()), pipeline, resource)
 }
 
 // RecordsRead adds the records sources handed to a run for one resource.
