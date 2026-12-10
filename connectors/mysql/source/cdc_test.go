@@ -82,3 +82,34 @@ func TestAppendBinlogRowBit(t *testing.T) {
 		t.Errorf("mask = %x, want 0a05", got)
 	}
 }
+
+func TestStatementKinds(t *testing.T) {
+	for query, want := range map[string]xaKind{
+		"XA START X'31',X'',1":            xaOpen,
+		"xa begin 'a'":                    xaOpen,
+		"XA END X'31',X'',1":              xaInside,
+		"XA COMMIT X'31',X'',1 ONE PHASE": xaOnePhase,
+		"XA COMMIT X'31',X'',1":           xaOutcome,
+		"XA ROLLBACK X'31',X'',1":         xaOutcome,
+		"COMMIT":                          xaNone,
+		"ALTER TABLE xa ADD c int":        xaNone,
+	} {
+		if got := xaKindOf(query); got != want {
+			t.Errorf("xaKindOf(%q) = %v, want %v", query, got, want)
+		}
+	}
+	for _, c := range []struct{ query, schema, db, table string }{
+		{"TRUNCATE TABLE orders", "app", "app", "orders"},
+		{"truncate `orders`", "app", "app", "orders"},
+		{"TRUNCATE app.orders", "admin", "app", "orders"},
+		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", "app", "order items"},
+	} {
+		db, table, ok := truncated(c.query, c.schema)
+		if !ok || db != c.db || table != c.table {
+			t.Errorf("truncated(%q) = %q %q %v, want %q %q", c.query, db, table, ok, c.db, c.table)
+		}
+	}
+	if _, _, ok := truncated("DELETE FROM orders", "app"); ok {
+		t.Error("a DELETE read as a TRUNCATE")
+	}
+}

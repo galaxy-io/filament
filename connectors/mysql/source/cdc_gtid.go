@@ -163,14 +163,26 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 	case *replication.XIDEvent:
 		return false, g.fold() // transaction commit
 	case *replication.QueryEvent:
+		xa := xaKindOf(string(e.Query))
 		switch q := strings.ToUpper(strings.TrimSpace(string(e.Query))); {
-		case q == "BEGIN", q == "COMMIT", q == "ROLLBACK", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "):
+		case q == "BEGIN", q == "COMMIT", q == "ROLLBACK", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), xa == xaOpen, xa == xaInside:
 			// not a commit boundary
+		case xa == xaOnePhase:
+			run.xa = false
+			return false, g.fold()
 		default:
-			if err := g.fold(); err != nil {
+			// The statement is its own transaction: it is checked against the
+			// floors before it folds.
+			if err := run.statement(s, e); err != nil {
 				return false, err
 			}
-			run.clearSchema()
+			return false, g.fold()
+		}
+		return false, run.statement(s, e)
+	case *replication.GenericEvent:
+		if isXAPrepare(ev) {
+			run.xa = false
+			return false, g.fold()
 		}
 	case *replication.RowsEvent:
 		// Records carry the committed-set cursor: resuming from it replays the

@@ -1,0 +1,154 @@
+//go:build integration
+
+package cdc_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/galaxy-io/filament"
+	mysqlsource "github.com/galaxy-io/filament/connectors/mysql/source"
+	"github.com/galaxy-io/filament/tests/internal/testutil"
+	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
+)
+
+// Some statements change rows the binlog does not carry as rows. An XA
+// transaction logs its changes apart from its outcome, and TRUNCATE logs no
+// deleted rows. A streamed table changed either way is refused rather than
+// left out of step with the source. XA on other tables reads as before.
+func TestMySQLStatementsWithoutRows(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	exec := func(t *testing.T, statements ...string) {
+		t.Helper()
+		conn, err := db.DB.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		for _, statement := range statements {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	xa := func(id, statement string, onePhase bool) []string {
+		if onePhase {
+			return []string{"XA START '" + id + "'", statement, "XA END '" + id + "'", "XA COMMIT '" + id + "' ONE PHASE"}
+		}
+		return []string{"XA START '" + id + "'", statement, "XA END '" + id + "'", "XA PREPARE '" + id + "'", "XA COMMIT '" + id + "'"}
+	}
+	cases := []struct {
+		name string
+		// change runs on the streamed table t and the other table o.
+		change func(n int) []string
+		// refused is what the refusal says, empty for none.
+		refused string
+	}{
+		{"xa elsewhere", func(n int) []string {
+			return append(xa(fmt.Sprintf("o%d", n), "INSERT INTO %o VALUES (5, 'x')", false), xa(fmt.Sprintf("p%d", n), "INSERT INTO %o VALUES (6, 'x')", true)...)
+		}, ""},
+		{"xa prepared", func(n int) []string { return xa(fmt.Sprintf("t%d", n), "INSERT INTO %t VALUES (5, 'x')", false) }, "XA transaction"},
+		{"xa one phase", func(n int) []string { return xa(fmt.Sprintf("u%d", n), "INSERT INTO %t VALUES (5, 'x')", true) }, "XA transaction"},
+		{"truncate", func(int) []string { return []string{"TRUNCATE TABLE %t"} }, "truncated"},
+	}
+	n := 0
+	for _, path := range []string{"bounded", "continuous"} {
+		for _, c := range cases {
+			t.Run(path+"/"+c.name, func(t *testing.T) {
+				n++
+				table, other := fmt.Sprintf("stmt_%d", n), fmt.Sprintf("stmt_other_%d", n)
+				exec(t, "CREATE TABLE "+table+" (id bigint PRIMARY KEY, v text NOT NULL)", "CREATE TABLE "+other+" (id bigint PRIMARY KEY, v text NOT NULL)",
+					"INSERT INTO "+table+" VALUES (1, 'a')")
+				var statements []string
+				for _, s := range c.change(n) {
+					statements = append(statements, strings.NewReplacer("%t", table, "%o", other).Replace(s))
+				}
+				// A change after the statement shows the reader went past it.
+				statements = append(statements, "INSERT INTO "+table+" VALUES (7, 'after')")
+				var err error
+				var rows []testutil.Record
+				if path == "bounded" {
+					rows, err = readBounded(t, ctx, db, table, 62420+n, func() { exec(t, statements...) })
+				} else {
+					rows, err = readContinuous(t, ctx, db, table, 62420+n, func() { exec(t, statements...) })
+				}
+				if c.refused == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(rows) != 1 || rows[0].ID != "7" {
+						t.Fatalf("rows = %+v, want the insert of 7", rows)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), c.refused) || !strings.Contains(err.Error(), "resync") {
+					t.Fatalf("err = %v, want a refusal that says %q and asks for a resync", err, c.refused)
+				}
+			})
+		}
+	}
+}
+
+// readBounded reads the table's changes made by change, from a checkpoint
+// taken before it.
+func readBounded(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int, change func()) ([]testutil.Record, error) {
+	t.Helper()
+	src := mysqlsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": serverID})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	first := &testutil.CollectSink{}
+	defer first.Release()
+	if err := src.ExtractChanges(ctx, first, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+		t.Fatal(err)
+	}
+	cp := testutil.StreamCheckpoint(t, first.Records, table)
+	change()
+	out := &testutil.CollectSink{}
+	defer out.Release()
+	err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{table}, Checkpoints: map[string]filament.Checkpoint{table: cp}})
+	return testutil.DataRecords(out.Records), err
+}
+
+// readContinuous streams the table's changes made by change, certifying what
+// it reads, and stops at the first error or once the log is idle.
+func readContinuous(t *testing.T, ctx context.Context, db *testcontainers.MySQL, table string, serverID int, change func()) ([]testutil.Record, error) {
+	t.Helper()
+	src := mysqlsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none", "server_id": serverID})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+		Resources:      []string{table},
+		Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: table, Generation: 1, Token: 1},
+		CheckAuthority: func(context.Context) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close(context.Background()) }()
+	change()
+	out := &collector{}
+	defer out.Release()
+	for idle := 0; idle < 3; {
+		coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 1000, MaxWait: 300 * time.Millisecond, MaxAge: 300 * time.Millisecond})
+		if err != nil {
+			return testutil.DataRecords(out.Records), err
+		}
+		if len(coverage.Positions) == 0 {
+			idle++
+			continue
+		}
+		if err := session.Acknowledge(ctx, coverage); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return testutil.DataRecords(out.Records), nil
+}

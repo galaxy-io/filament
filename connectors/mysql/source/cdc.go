@@ -31,6 +31,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,6 +187,8 @@ type cdcRun struct {
 	seq     uint64
 	emitted int
 	limit   int
+	// xa says the events being read are an XA transaction's changes.
+	xa bool
 }
 
 // cdcTable is one tracked table's decoder (from information_schema) and the row
@@ -218,6 +221,28 @@ func (r *cdcRun) clearSchema() {
 	}
 }
 
+// statement reads a statement event. An XA transaction's changes are marked
+// so a streamed table's among them are refused, a TRUNCATE of a streamed table
+// is refused, and any other statement may be DDL: the schema cache is dropped
+// so the next row event reads column lists that may have changed.
+func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
+	switch xaKindOf(string(e.Query)) {
+	case xaOpen:
+		r.xa = true
+		return nil
+	case xaInside:
+		return nil
+	case xaOnePhase:
+		r.xa = false
+		return nil
+	}
+	if db, table, ok := truncated(string(e.Query), string(e.Schema)); ok && db == s.database && r.tracked[table] && !r.skip(table) {
+		return errTruncate(table)
+	}
+	r.clearSchema()
+	return nil
+}
+
 func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.EventType, e *replication.RowsEvent, cursor string) (bool, error) {
 	db, table := string(e.Table.Schema), string(e.Table.Table)
 	if db != s.database || !r.tracked[table] || r.skip(table) {
@@ -228,6 +253,9 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 	}
 	if partialImage(e) {
 		return false, errPartialImage(table)
+	}
+	if r.xa {
+		return false, errXA(table)
 	}
 	t, err := r.table(ctx, s, table, len(e.Table.ColumnType))
 	if err != nil {
@@ -247,11 +275,14 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.BinlogEvent, cursor string) (bool, error) {
 	limited := false
 	for _, ev := range binlogEvents(ev) {
+		if isXAPrepare(ev) {
+			r.xa = false
+		}
 		switch e := ev.Event.(type) {
 		case *replication.QueryEvent:
-			// DDL (or any statement event): drop the schema cache so the next
-			// row event re-reads column lists that may have changed.
-			r.clearSchema()
+			if err := r.statement(s, e); err != nil {
+				return false, err
+			}
 		case *replication.RowsEvent:
 			full, err := r.pushRowsEvent(ctx, s, ev.Header.EventType, e, cursor)
 			if err != nil {
@@ -370,6 +401,67 @@ func partialImage(e *replication.RowsEvent) bool {
 
 func errPartialImage(table string) error {
 	return fmt.Errorf("mysql: %s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync it", table)
+}
+
+// xaKind says what an XA statement does to the transaction being read. A
+// prepared XA transaction logs its changes under one GTID, ended by an XA
+// prepare event, and its outcome under another.
+type xaKind int
+
+const (
+	xaNone xaKind = iota
+	// xaOpen starts an XA transaction, and xaInside sits inside one.
+	xaOpen
+	xaInside
+	// xaOnePhase commits an XA transaction without preparing it.
+	xaOnePhase
+	// xaOutcome commits or rolls back a prepared XA transaction, a
+	// transaction of its own.
+	xaOutcome
+)
+
+func xaKindOf(query string) xaKind {
+	q := strings.ToUpper(strings.Join(strings.Fields(query), " "))
+	switch {
+	case strings.HasPrefix(q, "XA START"), strings.HasPrefix(q, "XA BEGIN"):
+		return xaOpen
+	case strings.HasPrefix(q, "XA END"):
+		return xaInside
+	case strings.HasPrefix(q, "XA COMMIT") && strings.HasSuffix(q, "ONE PHASE"):
+		return xaOnePhase
+	case strings.HasPrefix(q, "XA COMMIT"), strings.HasPrefix(q, "XA ROLLBACK"):
+		return xaOutcome
+	}
+	return xaNone
+}
+
+// isXAPrepare reports the event that ends a prepared XA transaction's changes.
+func isXAPrepare(ev *replication.BinlogEvent) bool {
+	return ev.Header.EventType == replication.XA_PREPARE_LOG_EVENT
+}
+
+func errXA(table string) error {
+	return fmt.Errorf("mysql: %s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync it", table)
+}
+
+var truncatePattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*TRUNCATE\\s+(?:TABLE\\s+)?(?:`([^`]+)`|([^\\s.`;]+))(?:\\.(?:`([^`]+)`|([^\\s.`;]+)))?")
+
+// truncated returns the table a TRUNCATE statement empties, in the schema it
+// names or else the statement's default schema.
+func truncated(query, schema string) (string, string, bool) {
+	m := truncatePattern.FindStringSubmatch(query)
+	if m == nil {
+		return "", "", false
+	}
+	first, second := m[1]+m[2], m[3]+m[4]
+	if second == "" {
+		return schema, first, true
+	}
+	return first, second, true
+}
+
+func errTruncate(table string) error {
+	return fmt.Errorf("mysql: %s was truncated, which the binlog logs as a statement without the rows it deleted; resync the table", table)
 }
 
 func errPartialJSON(table string) error {

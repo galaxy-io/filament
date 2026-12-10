@@ -215,9 +215,11 @@ type binlogSession struct {
 	// one being read is.
 	delivered *gomysql.MysqlGTIDSet
 	replaying bool
-	out       filament.StreamRecordSink
-	seq       uint64
-	baseline  *baselineWork
+	// xa says the transaction being read is an XA transaction's changes.
+	xa       bool
+	out      filament.StreamRecordSink
+	seq      uint64
+	baseline *baselineWork
 }
 
 var (
@@ -263,6 +265,11 @@ func (s *binlogSession) Decode(ctx context.Context, out filament.StreamRecordSin
 	case *replication.QueryEvent:
 		return s.query(ctx, step, e)
 	}
+	if isXAPrepare(ev) {
+		at, err := s.commit(ctx)
+		step.Completed = at
+		return step, err
+	}
 	return step, nil
 }
 
@@ -295,11 +302,18 @@ func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) err
 // is DDL, which is a transaction of its own.
 func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *replication.QueryEvent) (streamkit.LogStep, error) {
 	q := strings.ToUpper(strings.TrimSpace(string(e.Query)))
+	xa := xaKindOf(q)
 	switch {
-	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "):
+	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), xa == xaInside:
 		return step, nil
-	case q == "COMMIT", s.replaying:
+	case xa == xaOpen:
+		s.xa = true
+		return step, nil
+	case q == "COMMIT", s.replaying, xa == xaOnePhase, xa == xaOutcome:
 	default:
+		if err := s.refuseTruncate(string(e.Query), string(e.Schema)); err != nil {
+			return step, err
+		}
 		if err := s.checkLayouts(ctx, string(e.Schema)); err != nil {
 			return step, err
 		}
@@ -307,6 +321,19 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 	at, err := s.commit(ctx)
 	step.Completed = at
 	return step, err
+}
+
+// refuseTruncate fails the session at a TRUNCATE of a streamed table, whose
+// deleted rows the binlog does not carry.
+func (s *binlogSession) refuseTruncate(query, schema string) error {
+	db, table, ok := truncated(query, schema)
+	if !ok || db != s.source.database {
+		return nil
+	}
+	if _, tracked := s.tables[table]; tracked {
+		return errTruncate(table)
+	}
+	return nil
 }
 
 // checkLayouts fails the session once a statement changed a streamed table's
@@ -345,7 +372,7 @@ func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 	if err := s.committed.Update(s.inflight); err != nil {
 		return filament.Position{}, fmt.Errorf("mysql continuous: fold %s: %w", s.inflight, err)
 	}
-	s.inflight, s.txn = "", nil
+	s.inflight, s.txn, s.xa = "", nil, false
 	if s.replaying {
 		s.replaying = false
 		return filament.Position{}, nil
@@ -384,6 +411,9 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	}
 	if partialImage(e) {
 		return 0, errPartialImage(name)
+	}
+	if s.xa {
+		return 0, errXA(name)
 	}
 	owner := s.baseline.table(name)
 	if s.replaying {
