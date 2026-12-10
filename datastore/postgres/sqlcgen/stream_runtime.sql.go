@@ -379,6 +379,23 @@ func (q *Queries) InitializeStreamExecution(ctx context.Context, arg InitializeS
 	return err
 }
 
+const latestStreamEvidence = `-- name: LatestStreamEvidence :one
+SELECT e.evidence FROM replication_streams s JOIN stream_epochs e ON e.stream_id = s.id AND e.epoch = s.last_epoch
+WHERE s.id = $1 AND s.tenant_id = $2
+`
+
+type LatestStreamEvidenceParams struct {
+	StreamID string
+	TenantID string
+}
+
+func (q *Queries) LatestStreamEvidence(ctx context.Context, arg LatestStreamEvidenceParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, latestStreamEvidence, arg.StreamID, arg.TenantID)
+	var evidence []byte
+	err := row.Scan(&evidence)
+	return evidence, err
+}
+
 const latestStreamPositions = `-- name: LatestStreamPositions :one
 SELECT e.positions FROM replication_streams s JOIN stream_epochs e ON e.stream_id = s.id AND e.epoch = s.last_epoch
 WHERE s.id = $1 AND s.tenant_id = $2

@@ -356,6 +356,7 @@ type StreamEpoch struct {
 	Certificate  []byte
 	Positions    []byte
 	CommittedAt  pgtype.Timestamptz
+	Evidence     []byte
 }
 
 type Tenant struct {

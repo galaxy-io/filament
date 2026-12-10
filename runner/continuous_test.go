@@ -61,6 +61,7 @@ func (s *continuousTestStore) CommitEpoch(_ context.Context, r filament.EpochCom
 	}
 	c := filament.CommittedEpoch{Certificate: r.Certificate.Clone(), CommittedAt: time.Now()}
 	s.cert = &c
+	s.state.CommittedEvidence = filament.MergeEvidence(s.state.CommittedEvidence, r.Certificate.Receipts)
 	s.revisions = append(s.revisions, r.Certificate.Ref.MembershipRevision)
 	if len(r.Certificate.Coverage.Activated) > 0 {
 		s.state.MembershipRevision++

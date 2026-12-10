@@ -90,6 +90,32 @@ type EpochBounded interface {
 	EpochBoundary(cfg Config) (Boundary, error)
 }
 
+// EvidenceSink is the optional sink contract for destination-owned state that
+// a continuous epoch certifies together with its source positions, such as a
+// destination stream's identity and the last offset a commit made durable.
+// Both methods key evidence by the destination resource names the sink sees in
+// Apply. Before each epoch's Begin, ResumeEvidence receives the latest
+// certified evidence of each of the run's resources that has any. After the
+// epoch's last Apply and before Commit, Evidence reports what that Commit makes
+// durable, with exactly one entry for each resource the epoch wrote. A missing
+// or extra entry, an invalid value, or a payload over 4 KiB fails the epoch
+// before Commit.
+//
+// The store keeps evidence in the same transaction as the epoch's positions.
+// When an attempt ends after Commit and before certification, the next attempt
+// replays the epoch from the previous certified positions and resumes the sink
+// with the evidence certified with them, so the sink can tell which replayed
+// rows it already landed. Certified evidence follows the source resource, so a
+// pipeline change that renames a destination hands the new name the old one's
+// evidence. Put what identifies the destination in the payload and ignore
+// evidence that names another. A retried certification compares certificate
+// bytes, so the sink must report the same evidence for the same writes.
+// Bounded runs never call either method.
+type EvidenceSink interface {
+	ResumeEvidence(ctx context.Context, certified map[string]ReceiptEvidence) error
+	Evidence() (map[string]ReceiptEvidence, error)
+}
+
 // SinkSpec is a sink's self-description: identity, config schema, and
 // capabilities. It powers the catalog.
 type SinkSpec struct {
