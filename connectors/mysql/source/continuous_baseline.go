@@ -62,7 +62,10 @@ import (
 // snapshot opened after gtid_executed holds a set sees all of it. Under
 // semi-synchronous replication the binlog carries a transaction before its
 // commit, so a window waits until gtid_executed holds what the binlog
-// delivered.
+// delivered. The other way round, gtid_executed can lag what a snapshot sees,
+// but the binlog cannot: a transaction is written to the binlog before its
+// engine commit makes it visible. A window therefore waits for the binlog to be
+// read past the end it had once the snapshot was open.
 
 // windowPages is how many pages of rows a window reads.
 const windowPages = 100
@@ -246,11 +249,11 @@ type heldWindow struct {
 	keys []string
 	// bytes is what the rows take.
 	bytes int64
-	// through is gtid_executed after the window was read. confirmed says it
-	// was read again once the binlog reached it, which leaves no commit that
-	// gtid_executed had not yet admitted.
-	through   *gomysql.MysqlGTIDSet
-	confirmed bool
+	// end is where the binlog ended once the window's snapshot was open:
+	// every transaction the snapshot sees is before it. through is
+	// gtid_executed then, which the binlog reaches about as soon.
+	end     gomysql.Position
+	through *gomysql.MysqlGTIDSet
 }
 
 // owns reports whether the binlog applies a change to a row in transaction
@@ -489,23 +492,12 @@ func (s *binlogSession) Ready(ctx context.Context, table string) (bool, error) {
 			return false, err
 		}
 	}
-	h := t.held
-	if !s.committed.Contain(h.through) {
-		return false, nil
-	}
-	if h.confirmed {
-		return true, nil
-	}
-	now, err := s.source.gtidExecuted(ctx)
-	if err != nil {
-		return false, err
-	}
-	h.through, h.confirmed = now.(*gomysql.MysqlGTIDSet), true
-	return s.committed.Contain(h.through), nil
+	return s.inflight == "" && s.read.Name != "" && s.read.Compare(t.held.end) >= 0, nil
 }
 
 // Awaiting names the log position the held window of table waits for the
-// binlog to reach.
+// binlog to reach, as a GTID set. Once the binlog holds it, the window waits
+// only for the binlog's end, which comes about as soon.
 func (s *binlogSession) Awaiting(table string) (filament.Position, bool) {
 	t := s.baseline.table(table)
 	if t == nil || t.held == nil || s.committed.Contain(t.held.through) {
@@ -533,6 +525,9 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 	}
 	through, err := s.source.gtidExecuted(ctx)
 	if err != nil {
+		return err
+	}
+	if h.end, err = s.source.masterPosition(ctx); err != nil {
 		return err
 	}
 	h.through = through.(*gomysql.MysqlGTIDSet)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -73,7 +74,11 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err := lifecycle.CheckAuthority(ctx); err != nil {
 		return nil, err
 	}
-	syncer := replication.NewBinlogSyncer(s.binlogConfig())
+	// An idle server sends a heartbeat with its position, which tells a
+	// waiting window the binlog was read to its end.
+	config := s.binlogConfig()
+	config.HeartbeatPeriod = time.Second
+	syncer := replication.NewBinlogSyncer(config)
 	defer func() {
 		if result != nil {
 			syncer.Close()
@@ -266,7 +271,9 @@ type binlogSession struct {
 	delivered *gomysql.MysqlGTIDSet
 	replaying bool
 	// xa says the transaction being read is an XA transaction's changes.
-	xa       bool
+	xa bool
+	// read is where in the binlog the events decoded so far end.
+	read     gomysql.Position
 	out      filament.StreamRecordSink
 	seq      uint64
 	baseline *baselineWork
@@ -285,12 +292,48 @@ func (s *binlogSession) InTransaction() bool { return s.inflight != "" }
 
 // Decode applies one binlog event.
 func (s *binlogSession) Decode(ctx context.Context, out filament.StreamRecordSink, ev *replication.BinlogEvent) (streamkit.LogStep, error) {
+	s.advance(ev)
+	return s.decode(ctx, out, ev)
+}
+
+// advance moves the binlog position read through to the end of ev. A rotate
+// names the next file, and a heartbeat where the server is, past any
+// transaction it skipped. A compressed transaction's events are inside it.
+func (s *binlogSession) advance(ev *replication.BinlogEvent) {
+	switch e := ev.Event.(type) {
+	case *replication.RotateEvent:
+		s.read = gomysql.Position{Name: string(e.NextLogName), Pos: logOffset(e.Position)}
+		return
+	case *replication.HeartbeatEvent:
+		if e.Filename != "" {
+			s.read.Name = e.Filename
+		}
+		if pos := logOffset(e.Offset); pos > 0 {
+			s.read.Pos = pos
+			return
+		}
+	}
+	if ev.Header.LogPos > 0 {
+		s.read.Pos = ev.Header.LogPos
+	}
+}
+
+// logOffset narrows an offset in a binlog file, which the protocol keeps in 32
+// bits. One out of range reads as the file's start, which is past no boundary.
+func logOffset(v uint64) uint32 {
+	if v > math.MaxUint32 {
+		return 0
+	}
+	return uint32(v)
+}
+
+func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSink, ev *replication.BinlogEvent) (streamkit.LogStep, error) {
 	s.out = out
 	step := streamkit.LogStep{Bytes: int64(ev.Header.EventSize)}
 	if payload, ok := ev.Event.(*replication.TransactionPayloadEvent); ok {
 		// A compressed transaction: its events, read in order.
 		for _, inner := range payload.Events {
-			got, err := s.Decode(ctx, out, inner)
+			got, err := s.decode(ctx, out, inner)
 			if err != nil {
 				return step, err
 			}

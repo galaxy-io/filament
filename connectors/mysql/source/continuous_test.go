@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	gomysql "github.com/go-mysql-org/go-mysql/mysql"
+	"github.com/go-mysql-org/go-mysql/replication"
 
 	"github.com/galaxy-io/filament"
 )
@@ -206,5 +207,34 @@ func TestPositionHoldsTheCertifiedSet(t *testing.T) {
 	}
 	if !got.Contain(set(a+":1-3")) || !set(a+":1-3").Contain(got) {
 		t.Fatalf("position after %s:3 = %s, want %s:1-3", a, got, a)
+	}
+}
+
+// The decoder tracks where in the binlog its events end: a rotate names the
+// next file, an event's header its end, and a heartbeat where an idle server
+// is.
+func TestAdvanceTracksTheBinlogRead(t *testing.T) {
+	s := &binlogSession{}
+	event := func(e replication.Event, logPos uint32) *replication.BinlogEvent {
+		return &replication.BinlogEvent{Header: &replication.EventHeader{LogPos: logPos}, Event: e}
+	}
+	steps := []struct {
+		ev   *replication.BinlogEvent
+		want gomysql.Position
+	}{
+		{event(&replication.RotateEvent{NextLogName: []byte("bin.000002"), Position: 4}, 0), gomysql.Position{Name: "bin.000002", Pos: 4}},
+		{event(&replication.QueryEvent{}, 300), gomysql.Position{Name: "bin.000002", Pos: 300}},
+		{event(&replication.HeartbeatEvent{Filename: "bin.000002", Offset: 900}, 0), gomysql.Position{Name: "bin.000002", Pos: 900}},
+		{event(&replication.HeartbeatEvent{}, 950), gomysql.Position{Name: "bin.000002", Pos: 950}},
+		{event(&replication.RotateEvent{NextLogName: []byte("bin.000003"), Position: 4}, 0), gomysql.Position{Name: "bin.000003", Pos: 4}},
+	}
+	for i, step := range steps {
+		s.advance(step.ev)
+		if s.read != step.want {
+			t.Fatalf("step %d: read %v, want %v", i, s.read, step.want)
+		}
+	}
+	if s.read.Compare(gomysql.Position{Name: "bin.000002", Pos: 99999}) <= 0 {
+		t.Fatal("a later file is not past an earlier one")
 	}
 }
