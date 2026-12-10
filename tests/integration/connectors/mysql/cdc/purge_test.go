@@ -54,6 +54,7 @@ func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
 		CommittedPositions: filament.DomainPositions{},
 	}
 	stop := writeSteadily(t, ctx, db.DB, table, rows)
+	defer stop()
 
 	// Read until a window has landed and the next is held, then die.
 	out := &collector{}

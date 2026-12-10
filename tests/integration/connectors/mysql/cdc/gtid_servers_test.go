@@ -69,6 +69,7 @@ func TestMySQLContinuousGTIDsFromSeveralServers(t *testing.T) {
 		CommittedPositions: filament.DomainPositions{},
 	}
 	stop := writeAsTwoServers(t, ctx, db, table, rows, otherSource)
+	defer stop()
 	out := &collector{}
 	defer out.Release()
 	open := func() filament.StreamSession {
@@ -185,5 +186,7 @@ func writeAsTwoServers(t *testing.T, ctx context.Context, db *testcontainers.MyS
 			time.Sleep(2 * time.Millisecond)
 		}
 	})
-	return func() { cancel(); wg.Wait(); t.Logf("writer: %d transactions", n) }
+	// Stopping twice is safe, so a test defers it as well as stopping when
+	// it needs the writes done.
+	return sync.OnceFunc(func() { cancel(); wg.Wait(); t.Logf("writer: %d transactions", n) })
 }

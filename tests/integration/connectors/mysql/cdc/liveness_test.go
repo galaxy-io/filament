@@ -69,6 +69,7 @@ func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
 				CommittedPositions: filament.DomainPositions{},
 			}
 			stop := writeSteadily(t, ctx, db.DB, table, rows)
+			defer stop()
 			out := &collector{}
 			defer out.Release()
 			open := func() filament.StreamSession {
@@ -194,7 +195,9 @@ func writeSteadily(t *testing.T, ctx context.Context, db *sql.DB, table string, 
 			time.Sleep(2 * time.Millisecond)
 		}
 	})
-	return func() { cancel(); wg.Wait(); t.Logf("writer: %d transactions", n) }
+	// Stopping twice is safe, so a test defers it as well as stopping when
+	// it needs the writes done.
+	return sync.OnceFunc(func() { cancel(); wg.Wait(); t.Logf("writer: %d transactions", n) })
 }
 
 func sourceIDs(t *testing.T, ctx context.Context, db *sql.DB, table string) map[string]bool {

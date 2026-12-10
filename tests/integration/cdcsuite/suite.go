@@ -395,6 +395,12 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 		committed <- transact(h.ctx, a, table, Txn{Ops: []Op{{Kind: Delete, ID: row - 1}, {Kind: Update, ID: row, Value: "stalled"}}})
 	}()
 	time.Sleep(500 * time.Millisecond)
+	// Both paths read past a stalled commit, so the commit must stall.
+	select {
+	case err := <-committed:
+		t.Fatalf("the change did not stall: %v", err)
+	default:
+	}
 	if opts.StallUnordered {
 		testStalledUnordered(h, release, committed, restart)
 		h.assertTables(table)
