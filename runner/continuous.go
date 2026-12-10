@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -392,6 +393,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := session.Acknowledge(runCtx, coverage); err != nil {
 			return err
 		}
+		measureBaselines(runCtx, cfg, coverage, time.Now())
 		if len(coverage.Activated) > 0 {
 			if state, err = reloadMembership(runCtx, cfg, lease, session); err != nil {
 				return err
@@ -400,6 +402,26 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		epoch++
 	}
 	return nil
+}
+
+// measureBaselines records the baseline windows a certified epoch landed. An
+// epoch carries a table's cursor only when it lands a window of it, or plans
+// a baseline it has not started, whose cursor has no sequence yet.
+func measureBaselines(ctx context.Context, cfg ContinuousConfig, coverage filament.Coverage, at time.Time) {
+	if cfg.Metrics == nil {
+		return
+	}
+	for d, p := range coverage.Positions {
+		_, table, ok := strings.Cut(d.Domain, "/baseline/")
+		if !ok || table == "" {
+			continue
+		}
+		c, err := streamkit.ParseBaselineCursor(p.Codec, p)
+		if err != nil || c.Seq == 0 {
+			continue
+		}
+		cfg.Metrics.BaselineWindow(ctx, cfg.Spec.PipelineID, table, at, c.Done)
+	}
 }
 
 func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) error {

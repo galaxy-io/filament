@@ -84,6 +84,17 @@ resource is quarantined are dropped before they are queued, so they count as
 neither read nor rejected. Records a sink wrote and then aborted, such as a
 failed run's uncommitted writes, stay in `filament.sink.records`.
 
+## Continuous baselines
+
+A continuous stream copies a table's existing rows in windows while it follows
+the log. The worker records each window once its epoch is certified. The
+anchor that starts a baseline counts as a window.
+
+| Metric | Type | Unit | Attributes | What it measures |
+|---|---|---|---|---|
+| `filament.stream.baseline.windows` | Counter | `{window}` | `filament.pipeline.id`, `filament.resource.name` | Baseline windows a continuous stream certified, its anchor included |
+| `filament.stream.baseline.window.time` | Gauge | `s` | `filament.pipeline.id`, `filament.resource.name` | When a continuous stream last certified a baseline window of a resource, as a Unix timestamp, or zero once its baseline is done |
+
 ## Schedules
 
 The scheduler in the control plane records these.
@@ -169,6 +180,23 @@ time() - max by (filament_pipeline_id) (filament_pipeline_last_success_time_seco
 
 `filament.pipeline.last_failure.time` is when a pipeline's last run failed. A
 pipeline whose newest failure is later than its newest success is failing now.
+
+`filament.stream.baseline.window.time` says whether a baseline still moves.
+Alert when a resource whose baseline is not done has certified no window for
+longer than a window takes. A window waits for the log to read past the rows it
+copied, so a busy source takes longer.
+
+```promql
+time() - (filament_stream_baseline_window_time_seconds > 0) > 900
+```
+
+A worker that restarts before it certifies a window records none, and its
+series goes stale. Alert on that too.
+
+```promql
+absent_over_time(filament_stream_baseline_window_time_seconds[30m])
+  and on() max(filament_stream_baseline_window_time_seconds offset 30m) > 0
+```
 
 ## Counting with `increase`
 
