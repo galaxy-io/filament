@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 
@@ -61,14 +62,16 @@ func init() { serverIDs.Store(1000) }
 
 // No MySQL window owes a merge. gtid_executed, the binlog's head, admits a
 // semi-synchronous commit once readers see it, so windows read on during a
-// stall.
-
+// stall. The suites take most of the package's time, and each runs on a
+// server of its own, so they run alongside each other.
 func TestMySQLContinuousCDCSuite(t *testing.T) {
+	t.Parallel()
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "bigint"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
 }
 
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
+	t.Parallel()
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
 }
 
@@ -271,8 +274,12 @@ func (a mysqlAdapter) Stall(ctx context.Context) (func() error, error) {
 		"SET GLOBAL rpl_semi_sync_source_timeout = 600000",
 		"SET GLOBAL rpl_semi_sync_source_enabled = ON",
 	)
+	// The release runs in cleanup, after the test's context may be done, so it
+	// keeps a deadline of its own.
 	return func() error {
-		return set(context.WithoutCancel(ctx), "SET GLOBAL rpl_semi_sync_source_enabled = OFF")
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		return set(ctx, "SET GLOBAL rpl_semi_sync_source_enabled = OFF")
 	}, err
 }
 
