@@ -563,6 +563,7 @@ func (s *binlogSession) writer(name string, t *streamTable) (arrowbatch.RowWrite
 // its key is an update of the after image. One that changes it is a delete of
 // the before image and an insert of the after image.
 func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, push func(rowmodel.Operation, []any) error) (int, error) {
+	dec.unsign(rows)
 	n := 0
 	switch {
 	case isWriteRows(typ), isDeleteRows(typ):

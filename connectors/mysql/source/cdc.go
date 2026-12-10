@@ -322,6 +322,7 @@ func (r *cdcRun) pushStreamMarks(ctx context.Context, s *Source, cursor func(res
 // the after image; a key-changing update appends OpDelete(before) +
 // OpInsert(after) so the sink's merge keeps exactly one row.
 func (r *cdcRun) pushRows(t *cdcTable, typ replication.EventType, table string, rows [][]any, cursor string) (int, error) {
+	t.dec.unsign(rows)
 	push := func(op rowmodel.Operation, row []any) error {
 		if err := t.dec.appendBinlogRow(t.writer, row); err != nil {
 			return fmt.Errorf("mysql cdc: %s row: %w", table, err)

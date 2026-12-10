@@ -90,8 +90,6 @@ func TestOrderKeyMatchesMySQLOrder(t *testing.T) {
 		{[]keyKind{keySigned}, [][]byte{[]byte("-5")}, [][]byte{[]byte("3")}},
 		{[]keyKind{keySigned}, [][]byte{[]byte("-9223372036854775808")}, [][]byte{[]byte("9223372036854775807")}},
 		{[]keyKind{keyUnsigned}, [][]byte{[]byte("9223372036854775807")}, [][]byte{[]byte("18446744073709551615")}},
-		// A binlog without signedness carries a large unsigned value as negative.
-		{[]keyKind{keyUnsigned}, [][]byte{[]byte("5")}, [][]byte{[]byte("-1")}},
 		{[]keyKind{keyBytes}, [][]byte{[]byte("a")}, [][]byte{[]byte("a\x00")}},
 		{[]keyKind{keyBytes}, [][]byte{[]byte("a\x00")}, [][]byte{[]byte("a\x01")}},
 		{[]keyKind{keyBytes}, [][]byte{[]byte("ab")}, [][]byte{[]byte("b")}},
@@ -236,5 +234,47 @@ func TestAdvanceTracksTheBinlogRead(t *testing.T) {
 	}
 	if s.read.Compare(gomysql.Position{Name: "bin.000002", Pos: 99999}) <= 0 {
 		t.Fatal("a later file is not past an earlier one")
+	}
+}
+
+// A table map without signedness leaves an unsigned integer above the signed
+// range negative at its column's width, which the decoder corrects before a
+// key is ordered or a row is written.
+func TestUnsignCorrectsNarrowUnsignedIntegers(t *testing.T) {
+	cols := []column{
+		{name: "t", dataType: "tinyint", fullType: "tinyint unsigned"},
+		{name: "s", dataType: "smallint", fullType: "smallint unsigned"},
+		{name: "m", dataType: "mediumint", fullType: "mediumint unsigned"},
+		{name: "i", dataType: "int", fullType: "int unsigned"},
+		{name: "b", dataType: "bigint", fullType: "bigint unsigned"},
+		{name: "signed", dataType: "int", fullType: "int"},
+	}
+	dec := newRowDecoder("t", cols, nil)
+	rows := [][]any{
+		{int8(-56), int16(-25536), int32(-6777216), int32(-1294967296), int64(-1), int32(-5)},
+		{int8(7), int16(7), int32(7), int32(7), int64(7), nil},
+	}
+	dec.unsign(rows)
+	want := [][]any{
+		{uint64(200), uint64(40000), uint64(10000000), uint64(3000000000), uint64(18446744073709551615), int32(-5)},
+		{int8(7), int16(7), int32(7), int32(7), int64(7), nil},
+	}
+	for r := range rows {
+		for c := range rows[r] {
+			if rows[r][c] != want[r][c] {
+				t.Errorf("row %d column %s: got %#v, want %#v", r, cols[c].name, rows[r][c], want[r][c])
+			}
+		}
+	}
+	key, err := orderKey([]keyKind{keyUnsigned}, [][]byte{valueBytes(rows[0][3])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hi, _ := orderKey([]keyKind{keyUnsigned}, [][]byte{[]byte("3000000001")})
+	if bytes.Compare(key, hi) >= 0 {
+		t.Fatal("3000000000 does not order before 3000000001")
+	}
+	if _, err := orderKey([]keyKind{keyUnsigned}, [][]byte{[]byte("-1")}); err == nil {
+		t.Fatal("a negative unsigned key was ordered")
 	}
 }

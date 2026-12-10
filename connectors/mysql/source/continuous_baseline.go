@@ -172,7 +172,7 @@ func orderKey(kinds []keyKind, values [][]byte) ([]byte, error) {
 			}
 			out = binary.BigEndian.AppendUint64(out, uint64(n)^1<<63) //nolint:gosec // the sign flip is the point
 		case keyUnsigned:
-			n, err := parseUnsigned(string(v))
+			n, err := strconv.ParseUint(string(v), 10, 64)
 			if err != nil {
 				return nil, err
 			}
@@ -188,16 +188,6 @@ func orderKey(kinds []keyKind, values [][]byte) ([]byte, error) {
 		}
 	}
 	return out, nil
-}
-
-// parseUnsigned reads an unsigned integer. A binlog without column signedness
-// carries one above the signed range as negative.
-func parseUnsigned(text string) (uint64, error) {
-	if strings.HasPrefix(text, "-") {
-		n, err := strconv.ParseInt(text, 10, 64)
-		return uint64(n), err //nolint:gosec // the two's complement is the value
-	}
-	return strconv.ParseUint(text, 10, 64)
 }
 
 // baselineTable is a table whose baseline the session reads, and how its

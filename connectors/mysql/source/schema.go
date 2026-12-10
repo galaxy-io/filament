@@ -21,6 +21,9 @@ type rowDecoder struct {
 	selectList string
 	types      []mysqlType
 	pks        []pkColumn
+	// unsigned is the width in bits of each unsigned integer column, zero for
+	// any other.
+	unsigned []uint8
 }
 
 // decoderFor builds table's row decoder from information_schema.
@@ -36,20 +39,58 @@ func (s *Source) decoderFor(ctx context.Context, table string) (*rowDecoder, err
 // the parser for each column.
 func newRowDecoder(table string, cols []column, pks []pkColumn) *rowDecoder {
 	d := &rowDecoder{
-		schema: rowmodel.Schema{Resource: table, PrimaryKey: pkNames(pks), Engine: engine},
-		types:  make([]mysqlType, len(cols)),
-		pks:    pks,
+		schema:   rowmodel.Schema{Resource: table, PrimaryKey: pkNames(pks), Engine: engine},
+		types:    make([]mysqlType, len(cols)),
+		pks:      pks,
+		unsigned: make([]uint8, len(cols)),
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
 		t := typeFor(c.dataType, c.fullType)
 		parts[i], d.types[i] = "t."+quoteIdent(c.name), t
+		if isUnsignedType(c.fullType) {
+			d.unsigned[i] = intBits[strings.ToLower(c.dataType)]
+		}
 		d.schema.Fields = append(d.schema.Fields, rowmodel.Field{
 			Name: c.name, Nullable: c.nullable, Logical: t.logical, Native: c.fullType, Precision: t.precision, Scale: t.scale,
 		})
 	}
 	d.selectList = strings.Join(parts, ", ")
 	return d
+}
+
+// intBits is the width of each integer type.
+var intBits = map[string]uint8{"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "integer": 32, "bigint": 64}
+
+// unsign corrects the unsigned integers of binlog rows. A table map without
+// column signedness, which a server need not send, leaves one above the
+// signed range negative, at its column's width.
+func (d *rowDecoder) unsign(rows [][]any) {
+	for _, row := range rows {
+		for i, bits := range d.unsigned {
+			if bits == 0 || i >= len(row) {
+				continue
+			}
+			if n, ok := signedInt(row[i]); ok && n < 0 {
+				row[i] = uint64(n) & (1<<bits - 1) //nolint:gosec // the two's complement at the column's width is the value
+			}
+		}
+	}
+}
+
+// signedInt returns a binlog integer decoded as signed.
+func signedInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int8:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case int64:
+		return n, true
+	}
+	return 0, false
 }
 
 // indexOf returns the positions of the named columns; a name the live table
