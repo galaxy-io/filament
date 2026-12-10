@@ -183,3 +183,88 @@ func TestMySQLBinlogSessionOptions(t *testing.T) {
 		}
 	})
 }
+
+// A session that logs MINIMAL or NOBLOB row images leaves columns out of its
+// changes. Read whole, the missing values would land as NULL over the values
+// the row still holds, so a change logged that way is refused.
+func TestMySQLPartialRowImages(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	exec := func(t *testing.T, image string, statements ...string) {
+		t.Helper()
+		conn, err := db.DB.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		for _, statement := range append([]string{"SET SESSION binlog_row_image = " + image}, statements...) {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	for i, image := range []string{"NOBLOB", "MINIMAL"} {
+		table := "image_" + strings.ToLower(image)
+		exec(t, "FULL", fmt.Sprintf("CREATE TABLE %s (id bigint PRIMARY KEY, n int NOT NULL, b blob NOT NULL)", table),
+			fmt.Sprintf("INSERT INTO %s VALUES (1, 1, REPEAT('b', 100))", table))
+		change := fmt.Sprintf("UPDATE %s SET n = n + 1 WHERE id = 1", table)
+
+		t.Run(image+"/bounded", func(t *testing.T) {
+			src := mysqlsource.New()
+			if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": 62410 + 2*i})); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = src.Teardown(context.Background()) }()
+			out := &testutil.CollectSink{}
+			defer out.Release()
+			if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+				t.Fatal(err)
+			}
+			cp := testutil.StreamCheckpoint(t, out.Records, table)
+			exec(t, image, change)
+			next := &testutil.CollectSink{}
+			defer next.Release()
+			err := src.ExtractChanges(ctx, next, filament.ChangeExtractOpts{Resources: []string{table}, Checkpoints: map[string]filament.Checkpoint{table: cp}})
+			if err == nil || !strings.Contains(err.Error(), "binlog_row_image") {
+				t.Fatalf("%s change: err = %v, want a refusal", image, err)
+			}
+		})
+
+		t.Run(image+"/continuous", func(t *testing.T) {
+			src := mysqlsource.New()
+			if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none", "server_id": 62411 + 2*i})); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = src.Teardown(context.Background()) }()
+			session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+				Resources:      []string{table},
+				Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: "image-" + image, Generation: 1, Token: 1},
+				CheckAuthority: func(context.Context) error { return nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close(context.Background()) }()
+			exec(t, image, change)
+			out := &collector{}
+			defer out.Release()
+			for range 20 {
+				coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 1000, MaxWait: 300 * time.Millisecond, MaxAge: 300 * time.Millisecond})
+				if err != nil {
+					if !strings.Contains(err.Error(), "binlog_row_image") {
+						t.Fatalf("%s change: err = %v, want a refusal", image, err)
+					}
+					if rows := testutil.DataRecords(out.Records); len(rows) != 0 {
+						t.Fatalf("%s change sent %d rows before the refusal", image, len(rows))
+					}
+					return
+				}
+				if len(coverage.Positions) > 0 {
+					t.Fatalf("%s change certified %v", image, coverage.Positions)
+				}
+			}
+			t.Fatalf("%s change was never refused", image)
+		})
+	}
+}

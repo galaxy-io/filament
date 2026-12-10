@@ -226,6 +226,9 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 	if isPartialUpdate(typ) {
 		return false, errPartialJSON(table)
 	}
+	if partialImage(e) {
+		return false, errPartialImage(table)
+	}
 	t, err := r.table(ctx, s, table, len(e.Table.ColumnType))
 	if err != nil {
 		return false, err
@@ -351,6 +354,22 @@ func isUpdateRows(t replication.EventType) bool {
 // image, which the binlog library decodes only in part.
 func isPartialUpdate(t replication.EventType) bool {
 	return t == replication.PARTIAL_UPDATE_ROWS_EVENT
+}
+
+// partialImage reports a rows event logged without some of its columns, as a
+// session with binlog_row_image set to MINIMAL or NOBLOB logs it. The binlog
+// library leaves the missing values nil, which read as NULL.
+func partialImage(e *replication.RowsEvent) bool {
+	for _, skipped := range e.SkippedColumns {
+		if len(skipped) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func errPartialImage(table string) error {
+	return fmt.Errorf("mysql: %s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync it", table)
 }
 
 func errPartialJSON(table string) error {

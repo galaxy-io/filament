@@ -375,6 +375,9 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if s.inflight == "" {
 		return 0, fmt.Errorf("mysql continuous: rows of %s outside a transaction", name)
 	}
+	if partialImage(e) {
+		return 0, errPartialImage(name)
+	}
 	owner := s.baseline.table(name)
 	if s.replaying {
 		return 0, s.replay(owner, typ, e)
