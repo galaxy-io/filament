@@ -155,8 +155,8 @@ needs neither `LOCK TABLES` nor InnoDB.
 Requirements:
 
 - `ROW` binlog format (the 8.0+ default)
-- `binlog_row_value_options` left empty, on the server and in every session
-  that writes a CDC table
+- `binlog_row_image` set to `FULL` and `binlog_row_value_options` left empty,
+  on the server and in every session that writes a CDC table
 - Binlog retention covering the resume window
 - `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges
 - `LOCK TABLES` and `SELECT` on the CDC tables, held for a moment when a table is first bootstrapped
@@ -179,6 +179,15 @@ Behavior worth knowing:
   them, so a run refuses a server with that setting and fails at the first
   such update to a CDC table, rather than write a wrong document. Clear the
   setting wherever it is set, then re-snapshot the table.
+- A session with `binlog_row_image` set to `MINIMAL` or `NOBLOB` logs changes
+  without some of their columns. A run fails at the first such change to a CDC
+  table rather than write NULL over the columns left out. Set the option back
+  to `FULL` in that session, then re-snapshot the table.
+- `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
+  run fails at a truncate of a CDC table. Re-snapshot the table.
+- An XA transaction logs its changes apart from its outcome, so a run fails at
+  a change to a CDC table inside one. XA transactions on other tables are read
+  past.
 
 ### Continuous execution
 
@@ -237,8 +246,9 @@ That holds for keys whose order Filament can compare itself. Those are keys
 whose columns are integers, `varbinary`, or `varchar` with the
 `utf8mb4_0900_bin` collation. Any other key, such as a `varchar` with a
 case-insensitive collation, copies in windows that merge every row, and the
-stream delivers every change from the copy's start. An append destination can
-then get a row from both. A destination whose sink cannot empty a table, such
+stream delivers every change from the copy's start. An append destination
+would then get a row from both, so a stream refuses to copy such a table to
+one. A destination whose sink cannot empty a table, such
 as one that ignores truncates, also gets merged windows.
 
 Set `snapshot_mode=none` to start with changes only. After a checkpoint is
@@ -251,10 +261,11 @@ execution. Continuous pipelines do not use cron schedules. Append writes can
 repeat after a failure between destination success and checkpoint persistence.
 
 <Warning>
-  Continuous CDC has operational sharp edges:
+  A few events stop a continuous worker until someone acts.
 
-  - `TRUNCATE TABLE` is not replicated as a change. The destination keeps the
-    old rows. With merge writes, resync the table afterwards.
+  - A truncate of a streamed table, a change to one inside an XA transaction,
+    or a change logged without all its columns stops the worker. Fix the
+    cause and resync the table.
   - A column change to a streamed table stops the worker. Review the schema
     and resync the table. A destination that keeps its rows through a resync
     also needs `binlog_row_metadata=FULL` on the server. Without it the
