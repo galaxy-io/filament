@@ -20,6 +20,7 @@ Meta's API docs but has not been tested against a live ad account.
 |---|---|---|---|
 | `access_token` | Connection | | Required. Secret. System user or long-lived user access token with the `ads_read` permission. |
 | `insights_date_preset` | Pipeline | `last_28d` | Relative date range that every daily insights resource reads. |
+| `insights_time_range` | Pipeline | | Optional JSON object with `since` and `until` dates. Overrides the daily preset. |
 | `hourly_insights_date_preset` | Pipeline | `last_28d` | Relative date range that `campaign_insights_hourly` reads. |
 | `activities_start_date` | Pipeline | | Required for `activities`. YYYY-MM-DD date that full reads and the first incremental run start from. |
 
@@ -52,6 +53,11 @@ caps `maximum` at 37 months. `hourly_insights_date_preset` offers the same
 presets up to `this_year` and leaves out `last_year`, `maximum`, and
 `data_maximum`, because Meta returns no hourly data for a range that starts more
 than 13 months ago.
+
+Set `insights_time_range` to `{"since":"2026-01-01","until":"2026-01-07"}` to
+backfill that inclusive date range. Use full upsert when replaying date ranges
+and keep each request small enough for synchronous Insights. Clear the option
+to return to the relative preset. The hourly resource still uses its own preset.
 
 ## Resources
 
@@ -218,10 +224,22 @@ over `hourly_insights_date_preset`. It reads delivery, cost, click, and action m
 frequency with hourly breakdowns and does not allow video metrics, so the
 resource reads neither.
 
+The following opt-in resources return daily ad-level impressions, all clicks,
+and inline link clicks.
+
+| Resource | Breakdown |
+|---|---|
+| `ad_insights_impression_device` | `impression_device` |
+| `ad_insights_placement_device_platform` | `publisher_platform`, `platform_position`, `device_platform` |
+| `ad_insights_image_asset` | `image_asset`, including its ID and the returned asset metadata |
+| `ad_insights_video_asset` | `video_asset`, including its ID and the returned asset metadata |
+
+Asset breakdowns can return zero rows even when ad-level Insights has delivery.
+
 ## Modes
 
 All resources support full reads. Use **full upsert** for insights. Each run
-rereads the days in its preset and replaces those rows by key.
+rereads the days in its selected range and updates those rows by key.
 **Full replace** would delete every day outside the preset, so avoid it for
 insights. Meta says insights
 [do not change after 28 days](https://developers.facebook.com/documentation/ads-commerce/marketing-api/insights/best-practices),
@@ -251,8 +269,8 @@ have advanced the watermark, the next run starts from it and can skip events
 that a slower account had not yet delivered. A newly added ad account also
 starts at the shared watermark. Run a full read to recover either case.
 
-Insights do not support incremental reads. Meta's `time_range` needs an end
-date, and the manifest cannot compute the current date.
+Insights use full reads. Explicit date ranges let callers choose the dates to
+refresh and replay.
 
 ## Behavior
 
@@ -286,12 +304,10 @@ compatibility. It leaves that column null so account discovery works with
   data. Meta returns code `100` subcode `1504018` or code `2` subcode `1504038`
   and the read fails. Ad-level and breakdown insights over a long preset on a
   large account are the likeliest to time out. Meta's remedy is an asynchronous
-  report or a request split into shorter date ranges, and the connector supports
-  neither. A shorter preset can reduce the timeout risk, but Meta sets no
-  size below which a query is sure to finish, and a preset shorter than 28 days
-  leaves older days stale, as described in Modes. A backfill with `maximum` is likeliest to
-  finish for account and campaign insights and likeliest to time out for
-  ad-level and breakdown insights on large accounts.
+  report or a request split into shorter date ranges. Use a shorter explicit range
+  or preset for synchronous requests. Meta gives no guaranteed maximum request
+  size. A backfill with `maximum` is likelier to finish for account and campaign
+  insights than for ad-level and breakdown insights on large accounts.
 - **Insights history** follows Meta's retention. `maximum` returns at most 37
   months. Breakdown queries that start more than 13 months ago leave out reach,
   frequency, and `cpp`. Hourly queries that start more than 13 months ago return
