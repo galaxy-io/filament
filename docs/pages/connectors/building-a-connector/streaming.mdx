@@ -152,6 +152,26 @@ same sink lifecycle. `Abort` must preserve previously durable writes. A replay
 can still duplicate append data if destination commit succeeded before the
 runner saved its certificate.
 
+A sink that can recognize its own writes closes that gap with
+`filament.EvidenceSink`. After an epoch's last `Apply` and before `Commit`,
+`Evidence` reports what the commit makes durable, such as a destination stream
+and its last offset. It returns exactly one entry per resource the epoch wrote,
+keyed by destination resource, and each payload is at most 4 KiB. Anything
+else fails the epoch before `Commit`. The store saves the evidence with the
+epoch's certificate, in the same transaction as the source positions. Before
+each `Begin`, `ResumeEvidence` receives the latest certified evidence of each
+of the run's resources. When a worker stops after commit and before
+certification, the next attempt replays the epoch from the previous positions
+with the evidence certified alongside them, and the sink skips the rows it
+already landed. Fresh single-write instances receive the same evidence before
+their `Begin`.
+
+Certified evidence follows the source resource. A pipeline change that renames
+a destination hands the new name the old one's evidence, so put what identifies
+the destination in the payload and ignore evidence that names another one. A
+retried certification compares certificate bytes, so report the same evidence
+for the same writes. Bounded runs never use evidence.
+
 ## Add live message schema support
 
 Implement `filament.MessageSchemaSource.OpenMessageStream` to opt in. The runner

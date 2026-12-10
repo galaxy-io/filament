@@ -84,7 +84,11 @@ func (s *Store) CommitEpoch(ctx context.Context, request filament.EpochCommit) (
 	if err != nil {
 		return filament.CommittedEpoch{}, err
 	}
-	row, err := insertEpoch(ctx, q, stream, cert, data, positions)
+	evidence, err := evidenceSnapshot(ctx, q, stream, activation, cert.Receipts)
+	if err != nil {
+		return filament.CommittedEpoch{}, err
+	}
+	row, err := insertEpoch(ctx, q, stream, cert, data, positions, evidence)
 	if err != nil {
 		return filament.CommittedEpoch{}, err
 	}
@@ -101,14 +105,28 @@ func (s *Store) CommitEpoch(ctx context.Context, request filament.EpochCommit) (
 	return filament.CommittedEpoch{Certificate: cert, CommittedAt: row.CommittedAt.Time}, nil
 }
 
+// evidenceSnapshot applies the certificate's receipt evidence to the snapshot
+// stored with the previous epoch and encodes the result for the new epoch row.
+func evidenceSnapshot(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, activation *sqlcgen.GetStreamExecutionRow, receipts []filament.EpochReceipt) ([]byte, error) {
+	var previous map[string]filament.ReceiptEvidence
+	if activation.LastEpoch > 0 {
+		var err error
+		previous, err = latestEvidence(ctx, q, stream)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(filament.MergeEvidence(previous, receipts))
+}
+
 // insertEpoch records the certificate, adds its totals to the run, and folds
 // its per-resource receipts into the run's resource rows, all in one
 // transaction so the counts never disagree.
-func insertEpoch(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, cert filament.EpochCertificate, data, positions []byte) (*sqlcgen.CreateStreamEpochRow, error) {
+func insertEpoch(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, cert filament.EpochCertificate, data, positions, evidence []byte) (*sqlcgen.CreateStreamEpochRow, error) {
 	row, err := q.CreateStreamEpoch(ctx, sqlcgen.CreateStreamEpochParams{
 		StreamID: stream.ID, TenantID: stream.TenantID,
 		Epoch: cert.Ref.Epoch, AttemptToken: cert.Ref.Attempt.Token,
-		Certificate: data, Positions: positions,
+		Certificate: data, Positions: positions, Evidence: evidence,
 		RunID: string(cert.Ref.Attempt.RunID), Records: cert.Records, Bytes: cert.Bytes,
 	})
 	if err != nil {

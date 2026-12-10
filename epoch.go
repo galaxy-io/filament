@@ -171,6 +171,22 @@ func (e *ReceiptEvidence) Clone() *ReceiptEvidence {
 	return &ReceiptEvidence{Format: e.Format, Version: e.Version, Payload: bytes.Clone(e.Payload)}
 }
 
+// MergeEvidence returns a copy of certified, keyed by source resource, with the
+// evidence of receipts applied. A receipt with evidence replaces its resource's
+// entry, and one without keeps it.
+func MergeEvidence(certified map[string]ReceiptEvidence, receipts []EpochReceipt) map[string]ReceiptEvidence {
+	merged := make(map[string]ReceiptEvidence, len(certified)+len(receipts))
+	for resource, evidence := range certified {
+		merged[resource] = *evidence.Clone()
+	}
+	for _, receipt := range receipts {
+		if receipt.Evidence != nil {
+			merged[receipt.Resource] = *receipt.Evidence.Clone()
+		}
+	}
+	return merged
+}
+
 // EpochReceipt contains stable aggregate evidence; it is not a dedup guarantee.
 // Evidence uses a destination-owned versioned encoding, immutable across retries.
 type EpochReceipt struct {
