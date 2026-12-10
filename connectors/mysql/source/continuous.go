@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -548,12 +549,13 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	}
 	// A table read again from its anchor has no use for the changes before it,
 	// which may be in the columns it had before. A destination that keeps its
-	// rows takes the deletes among them, by column name.
+	// rows takes the deletes among them, and the old keys of updates that
+	// moved a row, by column name.
 	if loggedOther(t.dec, e) && owner != nil && owner.cursor == nil {
-		if !owner.retains || !isDeleteRows(typ) {
+		if !owner.retains || (!isDeleteRows(typ) && !isUpdateRows(typ) && !isPartialUpdate(typ)) {
 			return 0, nil
 		}
-		return s.namedDeletes(t, e)
+		return s.namedDeletes(t, typ, e)
 	}
 	if loggedOther(t.dec, e) {
 		return 0, fmt.Errorf("mysql continuous: a change to %s was logged with columns %d %q, but the table has %d %q; resync the table", name, len(e.Table.ColumnType), e.Table.ColumnNameString(), len(t.dec.types), fieldNames(t.dec))
@@ -658,13 +660,22 @@ func fieldNames(dec *rowDecoder) []string {
 }
 
 // namedDeletes appends deletes logged in other columns than the table has now,
-// with their key columns found by name and the rest null. Only
-// binlog_row_metadata=FULL logs the names. Without them the deletes are
-// skipped.
-func (s *binlogSession) namedDeletes(t *streamTable, e *replication.RowsEvent) (int, error) {
+// with their key columns found by name and the rest null. An update deletes
+// the key a row moved from. Only binlog_row_metadata=FULL logs the names.
+// Without them the deletes are skipped.
+func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, e *replication.RowsEvent) (int, error) {
 	names := e.Table.ColumnNameString()
 	if len(names) != len(e.Table.ColumnType) {
 		return 0, nil
+	}
+	deleted := e.Rows
+	if !isDeleteRows(typ) {
+		deleted = nil
+		for i := 0; i+1 < len(e.Rows); i += 2 {
+			if before, after := e.Rows[i], e.Rows[i+1]; namedKey(t.dec, names, before) != namedKey(t.dec, names, after) {
+				deleted = append(deleted, before)
+			}
+		}
 	}
 	at, err := s.after()
 	if err != nil {
@@ -675,7 +686,7 @@ func (s *binlogSession) namedDeletes(t *streamTable, e *replication.RowsEvent) (
 		return 0, err
 	}
 	n := 0
-	for _, logged := range e.Rows {
+	for _, logged := range deleted {
 		row := make([]any, len(t.dec.types))
 		for _, pk := range t.dec.pks {
 			at := slices.Index(names, pk.name)
@@ -695,6 +706,22 @@ func (s *binlogSession) namedDeletes(t *streamTable, e *replication.RowsEvent) (
 		n++
 	}
 	return n, nil
+}
+
+// namedKey renders the key of a row logged with names, its columns found by
+// name.
+func namedKey(dec *rowDecoder, names []string, logged []any) string {
+	var b strings.Builder
+	for _, pk := range dec.pks {
+		v := []byte(nil)
+		if at := slices.Index(names, pk.name); at >= 0 && at < len(logged) {
+			v = valueBytes(logged[at])
+		}
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.Write(v)
+	}
+	return b.String()
 }
 
 // refusePartial fails on a partial JSON update the stream would send. One a
