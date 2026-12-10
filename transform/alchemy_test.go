@@ -415,16 +415,25 @@ func TestApplyAlchemyFreeRows(t *testing.T) {
 	}}
 	opts := []Option{WithContracts(ContractMap{upper: contract}), WithInvoker(inv)}
 
-	def := alchemyDef(upper)
-	aligned, err := Compile(def, keyedUsersSchema(), opts...)
+	aligned, err := Compile(alchemyDef(upper), keyedUsersSchema(), append(opts, WithFreeRows())...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if aligned.Reshapes() {
-		t.Fatal("a plan without free rows reports that it reshapes")
+		t.Fatal("a step that does not reshape reports that it does")
 	}
 	if _, err := aligned.Apply(context.Background(), memory.DefaultAllocator, userRows(t, "ada", "grace")); err == nil {
 		t.Fatal("a row-aligned plan accepted a different row count")
+	}
+
+	def := alchemyDef(upper)
+	def.Resources["users"].Steps[0].Alchemy.Reshapes = true
+	held, err := Compile(def, keyedUsersSchema(), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Reshapes() {
+		t.Fatal("a reshaping step is honored without free rows")
 	}
 	free, err := Compile(def, keyedUsersSchema(), append(opts, WithFreeRows())...)
 	if err != nil {
@@ -454,6 +463,7 @@ func TestApplyAlchemyFreeRowsResizesConstantPassThrough(t *testing.T) {
 		return in.NewSlice(0, 1), nil
 	}}
 	def := alchemyDef(upper)
+	def.Resources["users"].Steps[0].Alchemy.Reshapes = true
 	plan, err := Compile(def, keyedUsersSchema(), WithContracts(ContractMap{upper: contract}), WithInvoker(inv), WithFreeRows())
 	if err != nil {
 		t.Fatal(err)

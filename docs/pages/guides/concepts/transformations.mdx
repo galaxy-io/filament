@@ -126,6 +126,20 @@ logical equivalent fails validation.
 The function returns exactly one row per input row, in order. It cannot filter
 rows.
 
+Set `reshapes` on the step to lift both rules.
+
+```yaml
+- alchemy:
+    function: fn_split_notes
+    version: 2
+    reshapes: true
+```
+
+A reshaping function may return any number of rows, in any order, under new
+primary key values. Its output replaces the batch. The step is called once per
+batch, so its calls are not joined. A CDC run ignores `reshapes` and holds the
+step to one row per input row with unchanged keys.
+
 ## Expressions
 
 An expression is one of three things.
@@ -335,8 +349,8 @@ bigger.
 
 ## Limits
 
-- Steps never remove rows. A `where` condition picks rows to rewrite, not rows
-  to keep.
+- Steps never remove rows, except an alchemy step that sets `reshapes`. A
+  `where` condition picks rows to rewrite, not rows to keep.
 - A transformation sees one resource at a time. There are no joins, lookups, or
   aggregations.
 - The expression catalog is closed. `to_date` is the only type conversion.

@@ -115,8 +115,8 @@ func WithContracts(c Contracts) Option { return func(cc *compiler) { cc.contract
 // WithInvoker binds the invoker alchemy steps call at run time.
 func WithInvoker(inv Invoker) Option { return func(cc *compiler) { cc.invoker = inv } }
 
-// WithFreeRows lets alchemy steps return any number of rows with any keys. Only a caller that holds no per-row
-// state beside the columns may set it; without it a step is held to row alignment.
+// WithFreeRows honors alchemy steps that reshape, which return any number of rows with any keys. Only a caller
+// that holds no per-row state beside the columns may set it; without it such a step is held to row alignment.
 func WithFreeRows() Option { return func(cc *compiler) { cc.freeRows = true } }
 
 // Functions lists the distinct function versions the alchemy steps of resources reference, or of all of them when none are named.
@@ -166,7 +166,7 @@ func (c *compiler) alchemy(path string, st *AlchemyStep) {
 		out:     out,
 		outIdx:  outIdx,
 		outKeys: outKeys,
-		free:    c.freeRows,
+		free:    c.freeRows && st.Reshapes,
 	})
 }
 
