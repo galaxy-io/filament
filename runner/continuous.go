@@ -327,6 +327,9 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 	// certified follows the store's evidence snapshot, advanced by each
 	// certified epoch, so every Begin resumes from what is durable.
 	certified := filament.MergeEvidence(state.CommittedEvidence, nil)
+	// A replay only happens as an attempt starts, so whether it repeats is
+	// decided once, from the state the session opened with.
+	repeats := replayRepeats(cfg.Source.Spec(), state, spec.Resources)
 	for count := 0; cfg.MaxEpochs == 0 || count < cfg.MaxEpochs; count++ {
 		if stop.stopping.Load() {
 			return nil
@@ -338,7 +341,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := p.BindEpoch(ref); err != nil {
 			return err
 		}
-		if err := beginEpoch(runCtx, spec, dst, certified); err != nil {
+		if err := beginEpoch(runCtx, spec, dst, certified, repeats); err != nil {
 			return err
 		}
 		*activeEpoch = &ref

@@ -328,6 +328,22 @@ func DropBaselineCursors(committed filament.DomainPositions, tables []string) bo
 	return len(committed) < before
 }
 
+// BaselineUnfinished reports whether committed holds a baseline cursor for
+// table, beside any log, that is not done. A cursor that does not parse
+// counts as unfinished.
+func BaselineUnfinished(committed filament.DomainPositions, table string) bool {
+	for log := range committed {
+		p, ok := committed[BaselineDomain(log, table)]
+		if !ok {
+			continue
+		}
+		if c, err := ParseBaselineCursor(p.Codec, p); err != nil || !c.Done {
+			return true
+		}
+	}
+	return false
+}
+
 // PlanBaselines chooses the tables a session reads baselines for. A stream
 // with no certified log position reads every table. A running stream reads its
 // pending members and resumes any baseline a cursor left unfinished. A pending

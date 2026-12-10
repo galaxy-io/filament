@@ -34,7 +34,7 @@ type boundarySink struct {
 	commitBytes map[string]int64
 	// evidence is the certified evidence the runner last handed over, kept for
 	// the fresh instance a single-write sink gets at the next Begin.
-	evidence map[string]filament.ReceiptEvidence
+	evidence map[string]filament.ResumedEvidence
 }
 
 func newBoundarySink(sink filament.Sink, factory func() (filament.Sink, error)) filament.Sink {
@@ -113,10 +113,10 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 
 // ResumeEvidence hands certified evidence to the open sink. Between writes
 // there is no live sink, so the next Begin hands it to the fresh one.
-func (s *boundarySink) ResumeEvidence(ctx context.Context, certified map[string]filament.ReceiptEvidence) error {
+func (s *boundarySink) ResumeEvidence(ctx context.Context, certified map[string]filament.ResumedEvidence) error {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
-	s.evidence = filament.MergeEvidence(certified, nil)
+	s.evidence = cloneResumed(certified)
 	if s.current == nil {
 		return nil
 	}

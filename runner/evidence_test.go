@@ -5,10 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/streamkit"
 )
 
 // evidenceRecorder is a sink's evidence contract that records every resume and
@@ -23,11 +27,13 @@ type evidenceRecorder struct {
 	none     bool
 	extra    string
 	size     int
-	resumed  []map[string]filament.ReceiptEvidence
+	resumed  []map[string]filament.ResumedEvidence
 	reported int
 }
 
-func (r *evidenceRecorder) ResumeEvidence(_ context.Context, certified map[string]filament.ReceiptEvidence) error {
+var _ filament.EvidenceSink = (*evidenceRecorder)(nil)
+
+func (r *evidenceRecorder) ResumeEvidence(_ context.Context, certified map[string]filament.ResumedEvidence) error {
 	r.resumed = append(r.resumed, certified)
 	return nil
 }
@@ -74,6 +80,15 @@ func payloadOf(t *testing.T, evidence map[string]filament.ReceiptEvidence, resou
 	return string(e.Payload)
 }
 
+func resumedPayload(t *testing.T, resumed map[string]filament.ResumedEvidence, resource string) string {
+	t.Helper()
+	r, ok := resumed[resource]
+	if !ok {
+		t.Fatalf("no evidence for %s in %+v", resource, resumed)
+	}
+	return string(r.Evidence.Payload)
+}
+
 // Each Begin resumes from the evidence certified so far: the store's snapshot
 // first, then each certified epoch's report. The certificate carries the
 // report for the coming commit.
@@ -88,13 +103,13 @@ func TestContinuousCertifiesSinkEvidence(t *testing.T) {
 	if src.ack != 2 || len(sink.resumed) != 2 {
 		t.Fatalf("acks=%d resumes=%d", src.ack, len(sink.resumed))
 	}
-	if got := payloadOf(t, sink.resumed[0], "events"); got != "stored" {
+	if got := resumedPayload(t, sink.resumed[0], "events"); got != "stored" {
 		t.Fatalf("first resume = %q, want the stored evidence", got)
 	}
 	if _, ok := sink.resumed[0]["removed"]; ok {
 		t.Fatal("evidence of a resource the run does not write was handed over")
 	}
-	if got := payloadOf(t, sink.resumed[1], "events"); got != "epoch-1" {
+	if got := resumedPayload(t, sink.resumed[1], "events"); got != "epoch-1" {
 		t.Fatalf("second resume = %q, want the first epoch's evidence", got)
 	}
 	receipts := store.cert.Certificate.Receipts
@@ -116,7 +131,7 @@ func TestContinuousMapsEvidenceToDestinations(t *testing.T) {
 	if err := RunContinuous(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := payloadOf(t, sink.resumed[0], "landing_events"); got != "stored" {
+	if got := resumedPayload(t, sink.resumed[0], "landing_events"); got != "stored" {
 		t.Fatalf("resume under destination name = %q", got)
 	}
 	receipts := store.cert.Certificate.Receipts
@@ -137,10 +152,10 @@ func TestContinuousResumesFreshSinksWithCertifiedEvidence(t *testing.T) {
 	if err := RunContinuous(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(first.resumed) != 1 || payloadOf(t, first.resumed[0], "events") != "stored" {
+	if len(first.resumed) != 1 || resumedPayload(t, first.resumed[0], "events") != "stored" {
 		t.Fatalf("first instance resumes = %+v", first.resumed)
 	}
-	if len(second.resumed) != 1 || payloadOf(t, second.resumed[0], "events") != "first-1" {
+	if len(second.resumed) != 1 || resumedPayload(t, second.resumed[0], "events") != "first-1" {
 		t.Fatalf("fresh instance resumes = %+v, want the first boundary's evidence", second.resumed)
 	}
 	receipts := store.cert.Certificate.Receipts
@@ -216,10 +231,75 @@ func TestContinuousReplayResumesFromCertifiedEvidence(t *testing.T) {
 	if err := RunContinuous(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := payloadOf(t, replay.resumed[0], "events"); got != "certified-1" {
+	if got := resumedPayload(t, replay.resumed[0], "events"); got != "certified-1" {
 		t.Fatalf("replay resumed from %q, want the evidence certified before the lost epoch", got)
 	}
 	if got := payloadOf(t, store.state.CommittedEvidence, "events"); got != "replay-1" {
 		t.Fatalf("store evidence after replay = %q", got)
+	}
+}
+
+// A replay repeats a resource's rows only from a strictly ordered source, past
+// a resource's baseline, on a stream that has certified positions.
+func TestReplayRepeatsOnlyLogChangesInStrictOrder(t *testing.T) {
+	log := filament.DomainKey{Incarnation: "source", Domain: "log"}
+	cursor := func(c streamkit.BaselineCursor) filament.Position {
+		t.Helper()
+		p, err := c.Position("baseline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	anchor := []byte(`{"lsn":"0/1"}`)
+	positions := filament.DomainPositions{
+		log:                                   {Codec: "opaque", Value: []byte("1")},
+		streamkit.BaselineDomain(log, "done"): cursor(streamkit.BaselineCursor{Generation: 1, Seq: 3, Anchor: anchor, Done: true}),
+		streamkit.BaselineDomain(log, "windowed"): cursor(streamkit.BaselineCursor{Generation: 1, Seq: 2, Anchor: anchor}),
+		streamkit.BaselineDomain(log, "planned"):  cursor(streamkit.BaselineCursor{}),
+	}
+	active := filament.ReplicationStreamResourceActive
+	membership := map[string]filament.ReplicationStreamResourceStatus{"log": active, "done": active, "windowed": active, "planned": active, "pending": filament.ReplicationStreamResourcePending}
+	resources := []string{"log", "done", "windowed", "planned", "pending", "unknown"}
+	strict := filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}}}
+	got := replayRepeats(strict, filament.StreamState{CommittedPositions: positions, Membership: membership}, resources)
+	want := map[string]bool{"log": true, "done": true, "windowed": false, "planned": false, "pending": false, "unknown": false}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("repeats = %v, want %v", got, want)
+	}
+	for name, c := range map[string]struct {
+		source filament.ConnectorSpec
+		state  filament.StreamState
+	}{
+		"unordered source": {filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingNone}}}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
+		"partition order":  {filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingPartition}}}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
+		"no stream":        {filament.ConnectorSpec{}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
+		"fresh stream":     {strict, filament.StreamState{Membership: membership}},
+	} {
+		if got := replayRepeats(c.source, c.state, resources); slices.Contains(slices.Collect(maps.Values(got)), true) {
+			t.Fatalf("%s: repeats = %v, want none", name, got)
+		}
+	}
+}
+
+// The runner hands the bit over with the evidence. The fixture's source makes
+// no ordering promise, so the same run without one never repeats.
+func TestContinuousResumesWithReplayRepeats(t *testing.T) {
+	for _, ordering := range [][]filament.Ordering{{filament.OrderingGlobalStrict}, nil} {
+		cfg, store, src, _ := continuousFixture(t)
+		cfg.MaxEpochs = 1
+		src.ordering = ordering
+		store.state.CommittedPositions = filament.DomainPositions{{Incarnation: "source", Domain: "log"}: {Codec: "opaque", Value: []byte("1")}}
+		store.state.Membership = map[string]filament.ReplicationStreamResourceStatus{"events": filament.ReplicationStreamResourceActive}
+		store.state.CommittedEvidence = map[string]filament.ReceiptEvidence{"events": evidenceOf("stored")}
+		sink := &evidenceContinuousSink{evidenceRecorder: evidenceRecorder{resource: "events", label: "epoch"}}
+		cfg.Sink = sink
+		if err := RunContinuous(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		want := len(ordering) > 0
+		if got := sink.resumed[0]["events"]; got.Repeats != want || string(got.Evidence.Payload) != "stored" {
+			t.Fatalf("ordering %v: resumed %+v, want repeats %v", ordering, got, want)
+		}
 	}
 }
