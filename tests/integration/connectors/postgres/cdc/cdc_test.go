@@ -5,6 +5,7 @@ package cdc_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -303,6 +304,68 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 		if !rec.Drained {
 			t.Fatalf("idle scheduled catch-up replayed data: %#v", idle.Records)
 		}
+	}
+}
+
+// A transaction that writes before a checkpoint but commits after it is not
+// part of what the checkpoint covers. pgoutput delivers it whole after the
+// checkpoint, and the resource floor must not drop its early rows.
+func TestPostgresCDCResumeKeepsTransactionStraddlingCheckpoint(t *testing.T) {
+	pg := testcontainers.SharedPostgresCDC(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pg.Pool().Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE cdc_straddle (id bigint PRIMARY KEY, name text NOT NULL);
+		ALTER TABLE cdc_straddle REPLICA IDENTITY FULL;`)
+	src := pgsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "slot_name": "filament_test_straddle"})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	checkpoints := map[string]filament.Checkpoint{}
+	cycle := func() []string {
+		t.Helper()
+		out := &testutil.CollectSink{}
+		defer out.Release()
+		if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{"cdc_straddle"}, Checkpoints: checkpoints}); err != nil {
+			t.Fatal(err)
+		}
+		checkpoints["cdc_straddle"] = testutil.StreamCheckpoint(t, out.Records, "cdc_straddle")
+		var ids []string
+		for _, rec := range testutil.DataRecords(out.Records) {
+			ids = append(ids, rec.ID)
+		}
+		return ids
+	}
+	cycle()
+
+	// The open transaction writes its row first, then a second one commits
+	// behind it and moves the checkpoint past that write.
+	open, err := pg.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Rollback(context.Background()) }()
+	if _, err := open.Exec(ctx, `INSERT INTO cdc_straddle VALUES (1, 'early write, late commit')`); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO cdc_straddle VALUES (2, 'committed first')`)
+	if got := cycle(); !slices.Equal(got, []string{"2"}) {
+		t.Fatalf("first cycle = %v, want only the committed row 2", got)
+	}
+	if err := open.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := cycle(); !slices.Equal(got, []string{"1"}) {
+		t.Fatalf("second cycle = %v, want the late row 1", got)
+	}
+	if got := cycle(); len(got) != 0 {
+		t.Fatalf("idle cycle replayed %v", got)
 	}
 }
 
