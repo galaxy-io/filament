@@ -327,3 +327,39 @@ func TestMySQLContinuousTaggedTransactions(t *testing.T) {
 		t.Fatalf("resumed rows = %+v, want only the insert of 3", got)
 	}
 }
+
+// A session that resumes reads the binlog it had not certified with the
+// columns the table has now. A change logged before a reorder of two columns
+// of one type has as many columns, so only the names a binlog with
+// binlog_row_metadata=FULL logs tell it was logged in the old order.
+func TestMySQLContinuousResumeAcrossReorder(t *testing.T) {
+	db := testcontainers.MySQLContainer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := db.RootDB.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	exec("SET GLOBAL binlog_row_metadata = FULL", "CREATE TABLE `"+db.Database+"`.resumed (id bigint PRIMARY KEY, a int NOT NULL, b int NOT NULL)")
+	stream := openStream(t, ctx, db, "resumed", 62490, nil)
+	exec("INSERT INTO `" + db.Database + "`.resumed VALUES (1, 10, 20)")
+	if err := stream.until(t, ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.session.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// While no worker runs, a change is logged in the old order, then the
+	// columns swap.
+	exec("INSERT INTO `"+db.Database+"`.resumed VALUES (2, 30, 40)",
+		"ALTER TABLE `"+db.Database+"`.resumed MODIFY b int NOT NULL AFTER id",
+		"INSERT INTO `"+db.Database+"`.resumed (id, a, b) VALUES (3, 50, 60)")
+	resumed := openStream(t, ctx, db, "resumed", 62491, stream.positions)
+	if err := resumed.until(t, ctx, "3"); err == nil || !strings.Contains(err.Error(), "logged with columns") || !strings.Contains(err.Error(), "resync") {
+		t.Fatalf("err = %v, want the change logged in the old order refused", err)
+	}
+}

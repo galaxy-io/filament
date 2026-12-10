@@ -538,14 +538,14 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	// A table read again from its anchor has no use for the changes before it,
 	// which may be in the columns it had before. A destination that keeps its
 	// rows takes the deletes among them, by column name.
-	if got := len(e.Table.ColumnType); got != len(t.dec.types) && owner != nil && owner.cursor == nil {
+	if loggedOther(t.dec, e) && owner != nil && owner.cursor == nil {
 		if !owner.retains || !isDeleteRows(typ) {
 			return 0, nil
 		}
 		return s.namedDeletes(t, e)
 	}
-	if got := len(e.Table.ColumnType); got != len(t.dec.types) {
-		return 0, fmt.Errorf("mysql continuous: a change to %s has %d columns, want %d; resync the table", name, got, len(t.dec.types))
+	if loggedOther(t.dec, e) {
+		return 0, fmt.Errorf("mysql continuous: a change to %s was logged with columns %d %q, but the table has %d %q; resync the table", name, len(e.Table.ColumnType), e.Table.ColumnNameString(), len(t.dec.types), fieldNames(t.dec))
 	}
 	if isPartialUpdate(typ) {
 		return 0, s.refusePartial(owner, name, e)
@@ -624,6 +624,26 @@ func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, pus
 		}
 	}
 	return n, nil
+}
+
+// loggedOther reports a change logged in other columns than dec reads: more
+// or fewer, or, where the binlog names them, other names or another order. A
+// binlog with binlog_row_metadata=MINIMAL names none, so a session that
+// resumes across a reorder of columns of one type cannot tell.
+func loggedOther(dec *rowDecoder, e *replication.RowsEvent) bool {
+	if len(e.Table.ColumnType) != len(dec.types) {
+		return true
+	}
+	names := e.Table.ColumnNameString()
+	return len(names) > 0 && !slices.Equal(names, fieldNames(dec))
+}
+
+func fieldNames(dec *rowDecoder) []string {
+	names := make([]string, len(dec.schema.Fields))
+	for i, f := range dec.schema.Fields {
+		names[i] = f.Name
+	}
+	return names
 }
 
 // namedDeletes appends deletes logged in other columns than the table has now,

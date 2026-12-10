@@ -280,7 +280,7 @@ func (s *binlogSession) replay(t *baselineTable, typ replication.EventType, e *r
 	if t == nil || t.cursor == nil || t.kinds == nil {
 		return nil
 	}
-	if len(e.Table.ColumnType) != len(t.dec.types) {
+	if loggedOther(t.dec, e) {
 		t.cursor = nil
 		return nil
 	}

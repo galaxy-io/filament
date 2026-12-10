@@ -274,6 +274,13 @@ repeat after a failure between destination success and checkpoint persistence.
     and resync the table. A destination that keeps its rows through a resync
     also needs `binlog_row_metadata=FULL` on the server. Without it the
     deletes logged before the change do not reach that destination.
+  - A worker that resumes reads the changes it had not certified with the
+    columns the table has now. With `binlog_row_metadata=FULL` the binlog
+    names each change's columns, so a change logged before a column change
+    stops the worker. Without it the worker sees only the number of columns,
+    and a reorder or rename that keeps their number and types goes unseen.
+    Set `binlog_row_metadata=FULL`, or resync a streamed table after such a
+    change.
   - Two binlog readers with the same `server_id` disconnect each other. Leave
     `server_id` unset on continuous pipelines unless the topology reserves an
     id for each.
