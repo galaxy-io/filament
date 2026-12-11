@@ -9,4 +9,6 @@ export interface IngestionV1ListAlchemyFunctionsResponse {
     enabled?: boolean | undefined;
     functions?: Filament.IngestionV1AlchemyFunction[] | undefined;
     pagination?: Filament.IngestionV1PaginationResponse | undefined;
+    /** runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has. */
+    runtimes?: Filament.IngestionV1AlchemyRuntime[] | undefined;
 }

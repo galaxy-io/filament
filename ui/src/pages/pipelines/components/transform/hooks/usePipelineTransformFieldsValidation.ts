@@ -44,7 +44,10 @@ const NO_COLUMNS: ResourceColumn[] = [];
 const NO_ERRORS = new Map<string, string[]>();
 const NO_TYPES = new Map<string, string>();
 
-export const usePipelineTransformFieldsValidation = (draft: PipelineTransformFieldsDraft) => {
+export const usePipelineTransformFieldsValidation = (
+  draft: PipelineTransformFieldsDraft,
+  isEnabled: boolean,
+) => {
   const { steps } = usePipelineTransformFieldsState();
   const {
     resource,
@@ -56,7 +59,7 @@ export const usePipelineTransformFieldsValidation = (draft: PipelineTransformFie
     isReadOnly,
   } = usePipelineTransformFieldsEnvironment();
   const savedIssues = usePipelineTransformFieldsIssues();
-  const pending = usePipelineTransformFieldsAlchemyBuild(draft.step);
+  const pending = usePipelineTransformFieldsAlchemyBuild(draft.step, isEnabled);
   const requiresValidation = sourceConnectionId !== "";
 
   const prefixDefinition = useMemo(() => {
@@ -76,7 +79,7 @@ export const usePipelineTransformFieldsValidation = (draft: PipelineTransformFie
       transform: prefixDefinition,
       columns: columnSelection,
     }),
-    options: { enabled: hasPrefix },
+    options: { enabled: isEnabled && hasPrefix },
   });
   const columns = hasPrefix ? (prefix.data?.outputColumns ?? NO_COLUMNS) : resourceColumns;
   const arrowSchema = prefix.data?.outputArrowSchema.length
@@ -106,6 +109,7 @@ export const usePipelineTransformFieldsValidation = (draft: PipelineTransformFie
     }),
     options: {
       enabled:
+        isEnabled &&
         requiresValidation &&
         isValidatable &&
         isSettled &&
@@ -164,5 +168,17 @@ export const usePipelineTransformFieldsValidation = (draft: PipelineTransformFie
     pending !== null ||
     (requiresValidation && !isFresh);
 
-  return { editor, issues, warnings, pending, typeSummary, isSaveDisabled };
+  const yaml = isValidatable ? (validation.data?.yaml ?? "") : "";
+
+  return {
+    editor,
+    issues,
+    warnings,
+    pending,
+    typeSummary,
+    yaml,
+    isComplete,
+    isLoading: isPrefixPending,
+    isSaveDisabled,
+  };
 };

@@ -1,0 +1,665 @@
+---
+title: "Alchemy source connector"
+sidebarTitle: "Alchemy"
+description: "Call an Alchemy function and load the rows it returns into any sink, such as the results of an API call, a search or a scraped page."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-alchemy-dark.svg"
+---
+
+Connector ID `alchemy`
+
+The Alchemy source calls one [Alchemy](https://alchemy.getgalaxy.io) function
+and loads the rows it returns. The function is code you write, so the source
+reaches anything code can, such as an API with no Filament connector, a search
+or a scraped page. Each run calls the function once with the pipeline's
+parameters and writes every row it returns to one table. There is no
+incremental mode.
+
+Use the source to fetch rows. To compute columns on rows another source
+already reads, use an [Alchemy step](/pages/guides/concepts/transformations#alchemy)
+instead. A step returns one row per input row and pins a version. A source
+returns any number of rows and calls the newest ready version.
+
+## Setup
+
+- **Filament connected to Alchemy.** Set `GALAXY_ALCHEMY_SERVER_URL` on the
+  server and on every process that executes runs. When it is unset, Filament
+  falls back to `GALAXY_ALCHEMY_URL`.
+  [Alchemy configuration](/pages/guides/deployment/configuration#alchemy) says
+  which processes read them.
+- **A function logs bucket on Alchemy.** Every call Filament makes carries an
+  idempotency key, and Alchemy refuses keyed calls unless its `LOGS_BUCKET` is
+  set. The Workbench sends no key, so a function can run there and still fail
+  from Filament.
+- **The source in the catalog.** When the worker sets `CONNECTOR_SOURCES`,
+  include `alchemy` in it. Otherwise the Alchemy card does not appear. See
+  [Connector allowlist](/pages/guides/deployment/configuration#connector-allowlist).
+- **An Arrow function with a ready version.** See
+  [Writing a source function](#writing-a-source-function).
+
+The Alchemy card leads the source catalog. Its status shows whether this
+deployment can use it.
+
+| Status | Meaning |
+|---|---|
+| **Checking** | Filament is asking Alchemy for its functions |
+| **Available** | Alchemy answered. The icons after it are the runtimes you can write functions in |
+| **Not configured** | The server has neither `GALAXY_ALCHEMY_SERVER_URL` nor `GALAXY_ALCHEMY_URL`. **Connect** is disabled |
+| **Not responding** | The server could not reach Alchemy. The error shows under the status and **Connect** is disabled |
+
+With `GALAXY_ALCHEMY_URL` set to Alchemy's web address, the **Function** picker
+also offers **New function**. It opens Alchemy's create flow in a new tab. Once
+you choose **Create function** there, Alchemy returns that tab to Filament. It
+closes itself, and the connection form you started from selects the new
+function. The trip back needs `GALAXY_FILAMENT_URL` set on Alchemy. The first
+version may still be building when you return, so wait for it before you choose
+**Validate**.
+
+## Quickstart
+
+This builds a source from the public Hacker News API. A Python function takes a
+feed and a limit and returns one row per post. With `feed` set to `top` and
+`limit` set to `30`, a run writes the top 30 posts.
+
+### 1. Define the contract
+
+In Alchemy, choose **New function**. On **Choose source**, pick **Code** and
+set **Language** to **Python 3.13**. On **Define contract**, keep **Arrow**.
+Each side starts with an `id` field of type `utf8` that is not nullable. Rename
+the input's field to `feed` and tick **Nullable**. Change the output's `id` to
+`int64` and leave it non-nullable. Add the rest with **Add field**. New fields
+start nullable.
+
+| Side | Field | Type | Nullable |
+|---|---|---|---|
+| Input | `feed` | `utf8` | Yes |
+| Input | `limit` | `int64` | Yes |
+| Output | `id` | `int64` | No |
+| Output | `rank` | `int64` | Yes |
+| Output | `title` | `utf8` | Yes |
+| Output | `url` | `utf8` | Yes |
+| Output | `author` | `utf8` | Yes |
+| Output | `score` | `int64` | Yes |
+| Output | `comments` | `int64` | Yes |
+| Output | `posted_at` | `timestamp[us, tz=UTC]` | Yes |
+| Output | `hn_url` | `utf8` | Yes |
+
+The inputs become the pipeline's parameters and the outputs become the table's
+columns. Alchemy checks the output by position, so keep this order. `id` is the
+only non-nullable output, so it is the only column that can be a primary key.
+
+### 2. Write the handler
+
+On **Write code**, replace the starter in `handler.py` with this handler. The
+Arrow starter returns its input unchanged, which this output contract rejects.
+
+```python handler.py
+"""Hacker News: the posts on one feed, one row per post, from the official Hacker News API."""
+
+import json
+import sys
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+import pyarrow as pa
+
+API = "https://hacker-news.firebaseio.com/v0"
+FEEDS = {
+    "top": "topstories",
+    "new": "newstories",
+    "best": "beststories",
+    "ask": "askstories",
+    "show": "showstories",
+    "jobs": "jobstories",
+}
+DEFAULT_FEED = "top"
+DEFAULT_LIMIT = 30
+MAX_POSTS = 100
+WORKERS = 16
+TIMEOUT_S = 10
+
+OUTPUT = pa.schema(
+    [
+        pa.field("id", pa.int64(), nullable=False),
+        pa.field("rank", pa.int64()),
+        pa.field("title", pa.string()),
+        pa.field("url", pa.string()),
+        pa.field("author", pa.string()),
+        pa.field("score", pa.int64()),
+        pa.field("comments", pa.int64()),
+        pa.field("posted_at", pa.timestamp("us", tz="UTC")),
+        pa.field("hn_url", pa.string()),
+    ]
+)
+
+
+def get(path: str):
+    with urllib.request.urlopen(f"{API}/{path}.json", timeout=TIMEOUT_S) as response:
+        return json.load(response)
+
+
+def post(rank: int, item_id: int) -> dict:
+    item = get(f"item/{item_id}") or {}
+    posted = item.get("time")
+    return {
+        "id": item_id,
+        "rank": rank,
+        "title": item.get("title"),
+        "url": item.get("url"),
+        "author": item.get("by"),
+        "score": item.get("score"),
+        "comments": item.get("descendants"),
+        "posted_at": datetime.fromtimestamp(posted, timezone.utc) if posted else None,
+        "hn_url": f"https://news.ycombinator.com/item?id={item_id}",
+    }
+
+
+rows_in = pa.ipc.open_stream(sys.stdin.buffer).read_next_batch().to_pylist()
+params = rows_in[0] if rows_in else {}
+feed = (params.get("feed") or DEFAULT_FEED).strip().lower()
+if feed not in FEEDS:
+    raise ValueError(f"feed {feed!r} is not one of {', '.join(FEEDS)}")
+limit = min(max(params.get("limit") or DEFAULT_LIMIT, 1), MAX_POSTS)
+
+ids = get(FEEDS[feed])[:limit]
+with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    rows = list(pool.map(post, range(1, len(ids) + 1), ids))
+
+output = pa.RecordBatch.from_pylist(rows, schema=OUTPUT)
+with pa.ipc.new_stream(sys.stdout.buffer, OUTPUT) as writer:
+    writer.write_batch(output)
+```
+
+The handler reads its one input row from stdin and writes its rows to stdout.
+It falls back to `top` and `30` when a parameter is null or empty. It builds the
+batch from a declared schema, so `id` stays non-nullable and `posted_at` keeps
+its UTC zone. It fetches with `urllib`, because the Python runtime holds only
+the standard library and `pyarrow`.
+
+### 3. Allow internet access
+
+On **Set resources**, set **Outbound access** under **Network** to
+**Internet**. A new function starts with **None**, which allows no network
+access. You can change it later under **Resources** in the function's
+**Settings**.
+
+### 4. Create and test it
+
+On **Name function**, enter `hacker-news`, add a description such as
+`Posts on one Hacker News feed`, and choose **Create function**. Filament's
+picker shows the description under the name. Alchemy builds the first version.
+Once the **Versions** tab shows it as **Ready**, open the **Workbench**, set
+`input.json` to one row and choose **Run**.
+
+```json input.json
+[{"feed": "top", "limit": 5}]
+```
+
+The result shows the rows the function returned. Anything the handler writes to
+stderr shows in its logs.
+
+### 5. Connect it in Filament
+
+Choose **New source**, then **Connect** on the Alchemy card. Name the
+connection `hacker-news` and pick `hacker-news@v1` under **Function**. Choose
+**Validate**. When the form shows **Connected**, choose **Create connection**.
+
+### 6. Create the pipeline
+
+In the connection's drawer, choose **Create pipeline** and pick a sink, such as
+[stdout](/pages/connectors/sinks/standard-output). On **Select resources**,
+keep the `hacker-news` resource and set its **Write mode** to **Replace**.
+Stdout prints the rows either way. In a sink that keeps a table, Replace makes
+it hold the current feed after every run. On **Configure delivery**, the
+source's card shows **Feed** and **Limit**. Enter `top` and `30`, then name the
+pipeline `hacker-news`.
+
+### 7. Run it
+
+Open the pipeline, choose **Run**, then **Run now**. The run calls the function
+once and writes 30 rows, one per post. It passes its integrity checks.
+
+To keep a table keyed by post in a sink that supports upsert, select the
+source node on the canvas and pick `id` under **Primary Key** in its
+**Configuration** section. Then set the resource's **Write mode** to
+**Upsert** and save. The [Primary key](#primary-key) section has the details.
+
+## Writing a source function
+
+A source function is an Alchemy function with an Arrow contract. Alchemy's
+[contracts](https://alchemy.getgalaxy.io/pages/concepts/contracts) page covers
+the format. These rules matter for a source.
+
+- **One input row.** The input is an Arrow stream holding one batch of one
+  row, built from the pipeline's parameters. Read row 0. A nullable input the
+  pipeline leaves out arrives as null. A text field cleared in the web app
+  sends an empty string instead, so treat an empty value the way you treat
+  null and apply defaults in code.
+- **Scalar inputs.** Every input field must be a scalar, such as a string, a
+  number, a boolean, a date or a timestamp. A function with a list or struct
+  input fails the connection test, and the picker marks it **Needs scalar
+  inputs**.
+- **At least one input.** Alchemy needs a field on each side of the contract. A
+  function that takes no parameters still declares one input. Make it nullable
+  and leave it out of the parameters.
+- **Any number of rows out.** The output may hold any number of rows, zero
+  included, in one or more batches. It must hold at least one batch, so write
+  an empty batch when there are no rows. Its fields must match the contract in
+  name, type and order. A nullable contract field accepts a non-nullable
+  column, but not the other way round.
+- **A declared output schema.** Build the output against an explicit schema.
+  pyarrow infers every column as nullable, which breaks a non-nullable field
+  such as a primary key. It can also pick the wrong type or time zone.
+- **Logs on stderr.** Stdout carries the output, so `print()` corrupts it. Log
+  to stderr and read the lines in the invocation's log in Alchemy.
+- **Libraries.** A function built from code imports only its runtime's
+  standard library, its Arrow library and its own files. Other packages need an
+  [image function](https://alchemy.getgalaxy.io/pages/guides/image-function).
+- **Network.** **Outbound access** set to **Internet** reaches the public
+  internet. Private, loopback and link-local addresses stay unreachable. See
+  [egress](https://alchemy.getgalaxy.io/pages/concepts/isolation#egress).
+- **Secrets.** Keep API keys in the function's Alchemy
+  [secrets](https://alchemy.getgalaxy.io/pages/concepts/secrets). Add them in
+  the **Environment** section of **Choose source** when you create the
+  function, or later under **Environment** in its **Settings**. They reach the
+  process as environment variables. Parameters are ordinary pipeline settings,
+  not secrets.
+
+### Output types
+
+Each output field's Arrow type decides its column type.
+
+| Contract type | Column type |
+|---|---|
+| `bool` | `bool` |
+| `int16`, `int32`, `int64` | The same integer type |
+| `float32`, `float64` | The same float type |
+| `decimal128` with precision 1 to 38, such as `decimal128(38, 9)` | `decimal` |
+| `utf8` | `string` |
+| `binary` | `bytes` |
+| `date32` | `date` |
+| `time64[us]` | `time` |
+| `timestamp[us]` | `timestamp` |
+| `timestamp[us, tz=UTC]` | `timestamptz` |
+
+Every other type fails the connection test and every run. That covers `json`,
+`uuid`, `list<utf8>` and `fixed_size_list<float32>[384]` from Alchemy's type
+list, along with `int8`, unsigned integers, `large_utf8`, `large_binary`, other
+time units and time zones other than UTC. Alchemy's Python guide uses `uint32`
+in its Arrow example, so change that type before you reuse it.
+
+The source ignores field metadata. A `filament.logical` hint does not turn a
+`utf8` field into `json` or `uuid` the way it does in a transform step, so send
+those values as `utf8`. Names that start with `_filament_` are reserved for
+Filament's own columns.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `function` | Connection | | Required. ID of the Alchemy function to call. The web app lists functions by name and saves the ID |
+| `parameters` | Pipeline | | The function's input, an object with one value per input field |
+| `primary_key` | Pipeline | | Output columns that identify a row. Each must be in the output and non-nullable |
+
+### Function
+
+The **Function** picker lists your Alchemy functions as `name@vN`, where `vN`
+is the newest ready version. The function's description shows underneath, or
+its runtime when it has none. The picker is searchable. A function without an
+Arrow contract shows **Needs an Arrow contract**, and one with no ready version
+shows **No version is ready yet**. One whose input holds a list or struct
+shows **Needs scalar inputs**. None of them can be picked.
+
+The connection stores the function's ID, not a version. The `@vN` in the label
+does not pin one.
+
+### Parameters
+
+`parameters` becomes the function's one input row.
+
+- Every key must name an input field.
+- A nullable input may be left out or set to `null`, and the function receives
+  a null. A non-nullable input needs a value.
+- A value is a string, a number or a boolean. Filament parses its text into the
+  input's Arrow type, so `30` and `"30"` both fill an `int64` input and `2.5`
+  does not.
+- A JSON number travels as a float, so an integer past 2^53 loses digits. Pass
+  a large `int64` as a string, such as `"9007199254740993"`.
+- A `date32` input takes a date such as `2026-12-01`. A
+  `timestamp[us, tz=UTC]` input takes a time with a zone, such as
+  `2026-12-01T09:30:00Z`. A `timestamp[us]` input takes one without, such as
+  `2026-12-01T09:30:00`.
+
+Through the API or the CLI, `parameters` is a JSON object.
+
+```json
+{"feed": "top", "limit": 30}
+```
+
+The web app builds one field per scalar input of the function's newest ready
+version. Find them in the source's card on **Configure delivery**, and later in
+the source node's **Configuration** section on the canvas. An integer input
+gets a number field, a `bool` input a checkbox, and every other type a text
+field. Each field's label tooltip names its Arrow type, such as `utf8` or
+`int64`, and a checkbox shows it as its label. A non-nullable input is marked
+required. If the web app cannot load the function, or the function has no
+scalar inputs, one **Parameters** JSON editor takes their place.
+
+Saving does not enforce the required marker. Filament checks parameters when a
+run builds the input, before it calls the function. A missing or mistyped value
+fails the run, not the save.
+
+### Primary key
+
+The web app shows **Primary Key** in the source's card on **Configure
+delivery**, below the parameters, and later in the source node's
+**Configuration** section. It lists the non-nullable output columns of the
+function's newest ready version, along with any key already saved. When there
+are none, the field does not show.
+
+When the sink supports upsert, the new pipeline form picks **Upsert** by
+default. Without a key, upsert runs as append and keeps repeated rows, and the
+canvas warns until a key is set. A column selection must keep every key column,
+or the pipeline does not save.
+
+Through the [CLI](/pages/guides/usage/cli#remote-contexts) or the API,
+`primary_key` is a list of column names. This command sets the key and the
+write mode on a pipeline whose sink supports upsert.
+
+```sh
+filament pipeline edit hacker-news --source-primary-key id --write-mode upsert
+```
+
+`filament pipeline create` takes the same `--source-primary-key` and
+`--source-parameters` flags. Each key column must be in the function's output
+and non-nullable there.
+
+## Resources
+
+Discovery lists exactly one resource, named after the function. A function
+named `hacker-news` loads a `hacker-news` resource.
+
+A pipeline can keep only some output columns. The function still returns every
+column, and Filament drops the rest before the sink.
+
+## Modes
+
+Full only, with `full_replace`, `full_upsert` and `full_append` write policies.
+Upsert needs a [primary key](#primary-key). See
+[Replication modes](/pages/guides/concepts/replication-modes) for what each
+policy does.
+
+## Behavior
+
+Each run takes these steps.
+
+1. Filament looks up the function's newest ready version and its contract.
+2. It checks the output columns and the primary key, so a function whose output
+   Filament cannot store is never called.
+3. It builds the one-row input from `parameters`.
+4. It calls exactly that version once. Alchemy checks the input and the output
+   against the contract.
+5. It joins the returned batches into one batch in memory and writes it.
+
+- **Retries.** Alchemy reruns a failed attempt as many times as the function's
+  **Retries** setting says, twice by default. An output that breaks the
+  contract is never retried. When Alchemy is unreachable or asks for a retry,
+  Filament tries the call up to 4 times under one idempotency key, so a resend
+  replays the first result instead of running the function again.
+- **Reruns.** The idempotency key belongs to one call, not to the run. The
+  source keeps no checkpoint, so a new or retried run calls the function again
+  from the start, and a function with side effects repeats them on every run.
+- **Events.** The source publishes no `batch.function_invoked` or
+  `batch.function_failed` facts. Those come from transform steps. A failed call
+  fails the run with the function's error.
+- **Tenant.** Filament finds and calls the function as the pipeline's tenant.
+  [Alchemy configuration](/pages/guides/deployment/configuration#alchemy)
+  covers the headers it sends behind an authenticating proxy.
+
+### Connection test
+
+**Validate** checks that the function exists, that its newest ready version has
+an Arrow contract, that every input is a scalar and that every output column
+can be stored. It does not call the function or check parameters, so a
+parameter mistake first shows up on a run. A primary key column that is missing
+from the output or nullable fails when you save a pipeline that upserts, and on
+the first run otherwise.
+
+### When the function changes
+
+<Warning>
+  Every run calls the newest ready version, so a new version reaches the
+  pipeline on its next run with no change in Filament. Check a contract change
+  against the pipelines that use the function before you build it.
+
+  - A version that is still building or failed to build changes nothing. Runs
+    keep calling the last ready version until a new one is ready.
+  - A new non-nullable input fails the run with `is required`. A removed or
+    renamed input that the pipeline still sets fails with
+    `is not an input of the function`. Remove the old key with the CLI or the
+    API, because the web app no longer shows it.
+  - Added, removed or retyped output columns change the table, and the sink
+    handles it like any other schema change.
+  - A key column that is removed or turns nullable fails the run, and so does a
+    removed column the pipeline selects.
+</Warning>
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Input and output of one call | 64 MiB each, fixed by Alchemy |
+| Function timeout per attempt | 30 seconds by default and 300 seconds at most, set on the function in Alchemy |
+| Function retries | 2 by default, 0 to 10, set on the function in Alchemy |
+| One call from Filament | 10 minutes, including Alchemy's retries |
+| Function and contract lookups | 30 seconds each |
+| Calls per run | One |
+
+`ALCHEMY_BATCH_MAX_BYTES` and `ALCHEMY_MAX_IN_FLIGHT` tune transform steps
+only.
+
+## Troubleshooting
+
+### Setup
+
+<AccordionGroup>
+  <Accordion title="The catalog has no Alchemy card">
+    **Cause.** The worker sets `CONNECTOR_SOURCES` and leaves out `alchemy`.
+
+    **Fix.** Add `alchemy` to the list on every worker. See
+    [Connector allowlist](/pages/guides/deployment/configuration#connector-allowlist).
+  </Accordion>
+  <Accordion title="The catalog card reads Not configured">
+    **Cause.** The server has neither `GALAXY_ALCHEMY_SERVER_URL` nor
+    `GALAXY_ALCHEMY_URL`.
+
+    **Fix.** Set the URL on the server and on every process that executes
+    runs, then restart them. See
+    [Alchemy configuration](/pages/guides/deployment/configuration#alchemy).
+  </Accordion>
+  <Accordion title="The catalog card reads Not responding">
+    **Cause.** The server could not list Alchemy's functions within 30
+    seconds, or Alchemy refused the call. The message under the status gives
+    the reason. The **Function** picker reads **Alchemy is unavailable** for
+    the same reason.
+
+    **Fix.** Check that Alchemy is running and that the server reaches it at
+    `GALAXY_ALCHEMY_SERVER_URL`, or at `GALAXY_ALCHEMY_URL` when that is unset.
+  </Accordion>
+  <Accordion title="Validation or a run says Alchemy is not configured">
+    ```text
+    alchemy is not configured
+    ```
+
+    **Cause.** The process that validated the connection or ran the pipeline
+    has no Alchemy URL. The server answers validation itself. Runs execute in
+    worker Jobs, in a worker started with `-execute`, or in standalone.
+
+    **Fix.** Set the same URL on the server and on every process that executes
+    runs.
+  </Accordion>
+  <Accordion title="The function is not found">
+    ```text
+    alchemy: function <id>: not_found: function "<id>" not found
+    ```
+
+    **Cause.** The function was deleted in Alchemy, or it belongs to a tenant
+    other than the one Filament calls as.
+
+    **Fix.** Edit the connection and pick the function again. Behind a
+    gateway, see [Alchemy configuration](/pages/guides/deployment/configuration#alchemy)
+    for the tenant headers.
+  </Accordion>
+  <Accordion title="The function has no ready version">
+    ```text
+    alchemy: function <id> has no ready version
+    ```
+
+    **Cause.** No version of the function has finished building.
+
+    **Fix.** Wait for the first build on the **Versions** tab in Alchemy. If it
+    failed, fix the error and build again from **New version**.
+  </Accordion>
+  <Accordion title="The function has no Arrow contract">
+    ```text
+    alchemy: function <id>@v<n>: function has no Arrow contract
+    ```
+
+    **Cause.** The function has a JSON Schema contract.
+
+    **Fix.** Use a function with an Arrow contract. The picker marks the others
+    with **Needs an Arrow contract**.
+  </Accordion>
+  <Accordion title="Alchemy refuses the call without a logs bucket">
+    ```text
+    alchemy: function <id>@v<n>: failed_precondition: idempotency keys need a function logs bucket to keep outputs in
+    ```
+
+    **Cause.** Every call from Filament carries an idempotency key, and Alchemy
+    keeps replayable outputs in its function logs bucket. The Workbench sends
+    no key, so the same function runs there and still fails from Filament.
+
+    **Fix.** Set `LOGS_BUCKET` on Alchemy.
+  </Accordion>
+</AccordionGroup>
+
+### Output
+
+<AccordionGroup>
+  <Accordion title="An output column has no Filament type">
+    ```text
+    alchemy: function output: field "<name>": Arrow type <type> has no filament type
+    alchemy: function output: field "<name>": logical type "<logical>" is stored as <want>, not <type>
+    ```
+
+    **Cause.** The field's type is not in [Output types](#output-types). The
+    second form is a known type in the wrong unit or time zone, such as
+    `timestamp[ns]`.
+
+    **Fix.** Change the field to a supported type and build a new version. A
+    `json` or `uuid` value can travel as `utf8`.
+  </Accordion>
+  <Accordion title="An output column is reserved">
+    ```text
+    alchemy: function output "<name>" is a reserved column
+    ```
+
+    **Cause.** The field's name starts with `_filament_`.
+
+    **Fix.** Rename the field in the contract and the handler.
+  </Accordion>
+  <Accordion title="The primary key is rejected">
+    ```text
+    alchemy: primary key column "<name>" is not in the function's output
+    alchemy: primary key column "<name>" is nullable in the function's output
+    ```
+
+    **Cause.** `primary_key` names a column the output lacks, or one the
+    contract marks nullable. A pipeline that upserts fails to save. Any other
+    pipeline fails on its run.
+
+    **Fix.** Correct `primary_key`, or make the field non-nullable in a new
+    version and have the handler always fill it.
+  </Accordion>
+  <Accordion title="A selected column is gone">
+    ```text
+    alchemy: selected column "<name>" is not in the function's output
+    ```
+
+    **Cause.** A newer version dropped a column the pipeline selects.
+
+    **Fix.** Update the pipeline's column selection.
+  </Accordion>
+  <Accordion title="Upsert keeps repeated rows">
+    **Cause.** The pipeline has no `primary_key`, so upsert runs as append.
+
+    **Fix.** Pick the key under [Primary key](#primary-key), or pick
+    **Replace**.
+  </Accordion>
+</AccordionGroup>
+
+### Parameters and calls
+
+<AccordionGroup>
+  <Accordion title="A parameter is rejected">
+    ```text
+    alchemy: parameter "<name>" is required
+    alchemy: parameter "<name>" is not an input of the function
+    alchemy: parameter "<name>" is not a <type>: <reason>
+    alchemy: parameter "<name>": <value> is not a scalar
+    ```
+
+    **Cause.** The four messages match four mistakes, in order. A non-nullable
+    input has no value. A key names no input. A value does not parse as the
+    input's type, such as `2.5` for an `int64`. A value is an object or a list.
+    A new version that changed the inputs causes the first two.
+
+    **Fix.** Correct a value in the source node's **Configuration** section on
+    the canvas. A key the function no longer takes has no field there. Replace
+    the whole object with the CLI, such as
+    `filament pipeline edit hacker-news --source-parameters '{"feed": "top", "limit": 30}'`,
+    or through the API.
+  </Accordion>
+  <Accordion title="A list or struct input is rejected">
+    ```text
+    alchemy: function input "<name>" is <type>; a source function takes only scalar inputs
+    ```
+
+    **Cause.** The contract has a list or struct input. **Validate** catches
+    it on a new connection. A version built after the connection was saved
+    fails its runs instead.
+
+    **Fix.** Change that input to a scalar type in a new version.
+  </Accordion>
+  <Accordion title="The function ran and failed">
+    ```text
+    alchemy: function <id>@v<n>: function failed (<kind>, invocation <id>): <message>
+    ```
+
+    **Cause.** The kind says why.
+
+    - `FUNCTION_ERROR_KIND_CRASHED` means the process exited without a result.
+      The message is the end of stderr.
+    - `FUNCTION_ERROR_KIND_TIMEOUT` means an attempt ran past the function's
+      **Timeout**.
+    - `FUNCTION_ERROR_KIND_OUTPUT_INVALID` means the output broke the contract,
+      such as a column pyarrow inferred as nullable, a field out of order or a
+      stream with no batch. Each violation is appended.
+
+    A handler that cannot reach its API because **Outbound access** is
+    **None** usually crashes.
+
+    **Fix.** Open the invocation on the function's **Invocations** tab in
+    Alchemy and read its logs, then fix the handler or the function's settings.
+  </Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [Transformations](/pages/guides/concepts/transformations#alchemy) for Alchemy steps that compute columns
+- [Replication modes](/pages/guides/concepts/replication-modes) for the write policies
+- [Alchemy configuration](/pages/guides/deployment/configuration#alchemy) for the deployment variables
+- [CLI](/pages/guides/usage/cli) for setting the primary key and parameters
+- [Contracts](https://alchemy.getgalaxy.io/pages/concepts/contracts) in Alchemy's docs
+- [Write a Python function](https://alchemy.getgalaxy.io/pages/guides/python-function) in Alchemy's docs
+- [Functions and versions](https://alchemy.getgalaxy.io/pages/concepts/functions-and-versions) in Alchemy's docs

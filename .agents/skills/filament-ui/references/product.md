@@ -58,7 +58,7 @@ Seven flows carry the product, four to set it up and three to operate it. A new 
 
 **Who and why.** An engineer gives Filament access to a system to read from or write to.
 
-**The path.** Sources (or Sinks) → **New source** → pick a connector from the searchable catalog → name it and fill the fields the connector's schema asks for → **Validate** → a green "Connected" beacon and the save button → the toast "Connection created" → the connection's drawer opens.
+**The path.** Sources (or Sinks) → **New source** → pick a connector from the searchable catalog → name it and fill the fields the connector's schema asks for → **Validate** → a green "Connected" beacon and the save button → the toast "Connection created" → the connection's drawer opens. The Alchemy source sits first in the source catalog, two columns wide. Its footer says whether Alchemy is available on this instance, from `ListAlchemyFunctions`, and Connect is disabled when it is not configured or not responding.
 
 **Webhooks.** A connector that can read either way, whose spec `webhook` names an `ingestion_field`, wears a small round webhook badge on its logo corner in the catalog. A connection wears the same badge on its Sources card when it reads webhooks. The generic Webhook connector gets none, since its logo already says it. When the spec names an `ingestion_field`, the form opens with a **Read from** toggle, API or Webhooks. It writes that field, hides the API fields under Webhooks and locks once the connection exists. The UI never offers `both`, so every pipeline keeps one execution mode. After create, a Webhooks connection gets its signing key at once. Filament mints it and shows it once, or the provider issues it and the user pastes it, or picks **Set up later**. Either way the delivery URLs and the spec's setup steps sit beside it. The connection's drawer always lists the delivery URLs, before any key or pipeline exists. The API version select shows only when a connector has more than one version.
 
@@ -82,9 +82,11 @@ Seven flows carry the product, four to set it up and three to operate it. A new 
 
 **The path.** The pipeline's **Canvas** tab → select a node or an edge, which opens the right sidebar → edit in the sidebar → the header shows unsaved changes and any save issues → **Save** writes a new version ("Pipeline saved"). Any earlier version can be previewed from history behind a preview banner.
 
-**How it should feel.** Safe to explore. Nothing reaches production until Save, Undo always works, and a preview is read-only. Problems are listed as you go, not at save time.
+**Transformations.** The Transformations section of a resource starts open and lists its steps as rows that reorder by drag. **Add step** and a click on a row open the step modal. Its primary button reads **Add step** or **Update step** (`⌘↵`), never Save, and puts the step in the canvas draft. Cancel and Escape change nothing. Delete sits in the edit modal's footer. The modal reads as a sentence. A blue alert on top states the step in plain words. The action row sits flush left, and each later clause has its word (as, to, and, then, where) in a label column to the left of its field, never inside the field. Each function argument has its own row with its name in the label column. Every clause word and argument name is lowercase and shares one sans style and one left edge, and the and/or that switches a group is the same word with an underline on hover. The All rows and Matching rows toggle carries no label, and each condition is one line (column, operator, value). Pickers that have their own remove button carry no clear button. The footer's left side shows what the step does to the schema (`+` adds, `~` replaces, `−` removes) or the red Invalid pill, never an error line under a field.
 
-**What breaks it.** Autosave. A change that applies without Save. Validation that waits for the click. A preview you can accidentally edit.
+**How it should feel.** Safe to explore. Nothing reaches production until Save, Undo always works, and a preview is read-only. Problems are listed as you go, not at save time. The header Save is the only button on the canvas that says Save.
+
+**What breaks it.** Autosave. A change that applies without Save. A second Save inside the sidebar or a modal. Validation that waits for the click. A preview you can accidentally edit.
 
 ### 4. Schedule and notify
 
@@ -148,7 +150,7 @@ The calls an engineer would otherwise guess at. Each follows from the flows abov
 | Bulk actions or row selection? | **Ask first.** No table has selection today. Propose the design and wait for a yes. |
 | Category color? | From the **one registry map** of domain concept to `RoleColor`. Transforms are blue, schedules are yellow. A new concept gets an entry there, never a hue picked in a feature. |
 | Status color? | Only for status, through `variant` or the run hue map. A healthy screen is monochrome. |
-| Tooltips on the canvas panel chrome? | **None** (decided 2026-10-12). The open panel, Back, Delete and Close buttons and the activity header use standard icons and sit under the cursor all the time, so tooltips there fired on every pass. Each keeps its `ariaLabel`. The exception covers that chrome only, every other icon-only control keeps its tooltip. |
+| Tooltips on the canvas panel chrome? | **None** (decided 2026-10-12). The open panel, Back, Delete and Close buttons and the activity header use standard icons and sit under the cursor all the time, so tooltips there fired on every pass. Each keeps its `ariaLabel`. The transform builder joins the exception (decided 2026-12-08): the step row's Edit, the step modal's YAML and Delete step, and the and/or switch carry `ariaLabel` only. So does the Close on every `BaseHeader`, which titles the modal side panels (YAML, Run resources, Create pipeline columns). Its `MEDIUM` size matches the modal title row, so a side panel header lines up with the modal header beside it. Every other icon-only control keeps its tooltip. |
 | Something the DLS lacks? | **Compose, then request.** Build it from DLS parts with as little local `styled` as possible, then open a GitHub issue on `galaxy-io/dls` with the file path, a screenshot and the API you wish existed. |
 
 ## Keyboard
