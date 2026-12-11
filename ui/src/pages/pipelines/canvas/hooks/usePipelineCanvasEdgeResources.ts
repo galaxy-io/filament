@@ -16,9 +16,9 @@ import { getCanvasEdgeResource } from "@/pages/pipelines/canvas/graph/serialize"
 import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
 import { getCursorOptions, getDefaultCursor } from "@/pages/pipelines/components/resource/utils";
-import { usePipelineCanEdit } from "@/pages/pipelines/hooks/usePipelineCanEdit";
 import { usePipelineExecutionMode } from "@/pages/pipelines/hooks/usePipelineExecutionMode";
 
+import { useConnectionAccess } from "@/api/queries/access";
 import { useDiscoverResourcesQuery, useGetResourceColumnsQuery } from "@/api/queries/connectors";
 import { PROBE_QUERY_OPTIONS } from "@/api/queries/constants";
 
@@ -58,8 +58,10 @@ export const usePipelineCanvasEdgeResources = (
   const hasReadLevers = !isCdc && !isContinuous;
   const isTransformable = !isContinuous;
   const resource = getCanvasEdgeResource(edge);
-  const canEdit = usePipelineCanEdit();
-  const isQueryable = enabled && canEdit && sourceConnectionId !== "" && resource !== "";
+  // The metadata calls need use on the connection, so a read-only view that
+  // has it still shows the saved selection.
+  const canUse = useConnectionAccess({ connectionId: sourceConnectionId }).canUse === true;
+  const isQueryable = enabled && canUse && sourceConnectionId !== "" && resource !== "";
 
   const { data: discovered } = useDiscoverResourcesQuery({
     input: create(DiscoverResourcesRequestSchema, { connectionId: sourceConnectionId }),

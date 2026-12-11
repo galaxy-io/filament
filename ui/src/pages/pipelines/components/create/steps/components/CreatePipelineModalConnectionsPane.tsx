@@ -78,10 +78,12 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
     ),
   );
   const kindConnections = listed.filter((_, index) => usable?.[index] !== false);
+  // Pages are counted as loaded, not as shown, so a page with nothing usable
+  // still leads to the next one.
   const endRef = useEndReached({
     onEndReached: hasNextPage ? () => void fetchNextPage() : undefined,
     isEnabled: !isFetchingNextPage,
-    itemCount: kindConnections.length,
+    itemCount: listed.length,
   });
 
   const renderList = () => {
@@ -124,7 +126,7 @@ const CreatePipelineModalConnectionsPane: FC<CreatePipelineModalConnectionsPaneP
       );
     }
 
-    if (!kindConnections.length) {
+    if (!kindConnections.length && !hasNextPage) {
       return (
         <CreatePipelineModalConnectionsState
           message={

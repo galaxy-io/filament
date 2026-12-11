@@ -99,9 +99,11 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
     }),
   );
 
-  const parsed = parseWorkerConfiguration(state.workerConfiguration);
+  // A caller who may not configure the worker runs with the pipeline's own.
+  const workerText = canConfigure ? state.workerConfiguration : defaultWorkerConfiguration;
+  const parsed = parseWorkerConfiguration(workerText);
   const isWorkerDefault =
-    state.workerConfiguration === defaultWorkerConfiguration ||
+    workerText === defaultWorkerConfiguration ||
     (!parsed.error && isWorkerConfigurationEqual(parsed.configuration, workerConfiguration));
   const runResources = canSubset ? state.selectedResources : resources;
   const isSubset = runResources.length < resources.length;

@@ -22,6 +22,7 @@ import (
 // Latchkey names Filament's domain and the kinds the server checks in code.
 const (
 	LatchkeyDomain = "filament"
+	connectionKind = "filament.connection"
 	pipelineKind   = "filament.pipeline"
 	// RunKind is the child kind whose parent RunParent resolves.
 	RunKind = "filament.run"
@@ -109,6 +110,23 @@ func (a *Server) requireScheduleInvoke(ctx context.Context, id string) error {
 	}
 	if !allowed[0] {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("a schedule runs the pipeline, so it needs invoke on every pipeline"))
+	}
+	return nil
+}
+
+// requireConnectionChange refuses unless the caller may update connection id
+// or create connections, for a call that reaches settings the saved connection
+// does not hold by changing field. Either grant could save those settings.
+func (a *Server) requireConnectionChange(ctx context.Context, id, field string) error {
+	allowed, err := a.latchkey.Allowed(ctx, []latchkey.Check{
+		{Kind: connectionKind, Action: latchkeyv1.Action_ACTION_UPDATE, ResourceID: id},
+		{Kind: connectionKind, Action: latchkeyv1.Action_ACTION_CREATE},
+	})
+	if err != nil {
+		return err
+	}
+	if !allowed[0] && !allowed[1] {
+		return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("changing %q reaches settings connection %s does not hold, so it needs update on it or create on connections", field, id))
 	}
 	return nil
 }

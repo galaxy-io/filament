@@ -144,7 +144,7 @@ func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Reques
 			ClientId:    userID,
 			Name:        name,
 			Description: description,
-			Role:        req.Msg.GetRole(),
+			Role:        identity.RoleFromKey(roleKey),
 		},
 		ClientSecret: secret.GetClientSecret(),
 	}), nil

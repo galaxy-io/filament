@@ -10,6 +10,10 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/galaxy-io/latchkey"
+	latchkeyv1 "github.com/galaxy-io/latchkey/api/latchkey/v1"
+	"github.com/galaxy-io/latchkey/latchkeytest"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
@@ -45,6 +49,7 @@ func (s *recordingSource) Spec() filament.ConnectorSpec {
 	return filament.ConnectorSpec{Name: s.name, Config: filament.ConfigSchema{Fields: []filament.ConfigField{
 		{Name: "host", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection},
 		{Name: "password", Type: filament.FieldSecret, Required: true, Scope: filament.ScopeConnection},
+		{Name: "schema", Type: filament.FieldString, Scope: filament.ScopePipeline},
 	}}}
 }
 
@@ -100,7 +105,7 @@ func (f savedConnectionFixture) create(t *testing.T, name string, cfg map[string
 	return created.Msg.GetConnection()
 }
 
-func newSavedConnectionFixture(t *testing.T) savedConnectionFixture {
+func newSavedConnectionFixture(t *testing.T, opts ...Option) savedConnectionFixture {
 	t.Helper()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
@@ -116,7 +121,7 @@ func newSavedConnectionFixture(t *testing.T) savedConnectionFixture {
 	// A plain sink so pipeline validation has somewhere to write.
 	sinks := registry.NewSinks()
 	sinks.Register("live-sink", func() filament.Sink { return &liveProbeSink{probes: &atomic.Int32{}} })
-	api := New(worker.Local(sources, sinks), store, nil, nil, WithSecrets(secrets))
+	api := New(worker.Local(sources, sinks), store, nil, nil, append([]Option{WithSecrets(secrets)}, opts...)...)
 	f := savedConnectionFixture{api: api, store: store, secrets: secrets, seen: seen}
 
 	connection := f.create(t, "primary", map[string]any{"host": savedHost, "password": savedPassword})
@@ -249,6 +254,102 @@ func TestSavedConnectionConfig(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// "ValidateConfig, DiscoverResources or GetResourceColumns on a saved
+// connection that changes one of its connection fields or supplies a secret
+// also needs update on that connection or create on connections, because the
+// call reaches settings the connection does not hold. Pipeline-scoped fields
+// may change with use alone."
+func TestChangingASavedConnectionNeedsUpdateOrCreate(t *testing.T) {
+	changes := map[string]map[string]any{
+		"another host": {"host": otherHost, "password": "their-password"},
+		"a secret":     {"password": "their-password"},
+	}
+	for _, grant := range []latchkeyv1.Action{latchkeyv1.Action_ACTION_UPDATE, create} {
+		t.Run(grant.String(), func(t *testing.T) {
+			f, engine := enforcedSavedConnection(t)
+			for name, call := range savedConnectionCalls(t, f) {
+				if err := call(nil); err != nil {
+					t.Errorf("%s with use on the saved connection: %v", name, err)
+				}
+				if err := call(map[string]any{"schema": "audit"}); err != nil {
+					t.Errorf("%s with a pipeline-scoped field: %v", name, err)
+				}
+				for change, cfg := range changes {
+					*f.seen = nil
+					if err := call(cfg); connect.CodeOf(err) != connect.CodePermissionDenied {
+						t.Errorf("%s with %s and only use: %v, want permission denied", name, change, err)
+					}
+					for _, got := range *f.seen {
+						if got.host == otherHost || got.password == "their-password" {
+							t.Errorf("%s with %s and only use reached the connector with %+v", name, change, got)
+						}
+					}
+				}
+			}
+			id := ""
+			if grant == latchkeyv1.Action_ACTION_UPDATE {
+				id = f.connectionID
+			}
+			engine.Grant(t, "acme", "user:alice", connectionKind, grant, id)
+			for name, call := range savedConnectionCalls(t, f) {
+				for change, cfg := range changes {
+					if err := call(cfg); err != nil {
+						t.Errorf("%s with %s and %s: %v", name, change, grant, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+// enforcedSavedConnection is the saved connection fixture behind real
+// Latchkey, where alice holds use on the saved connection.
+func enforcedSavedConnection(t *testing.T) (savedConnectionFixture, *latchkeytest.Engine) {
+	t.Helper()
+	reg, err := NewLatchkeyRegistration("0.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := latchkeytest.NewEngine(t, reg)
+	// No run is checked, so run parents need no store of their own.
+	runs := sqlite.NewMemory()
+	t.Cleanup(func() { _ = runs.Close() })
+	ic, err := reg.Interceptor(latchkey.ModeEmbedded, engine, LatchkeyCaller, LatchkeyOptions(runs)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ic.Run(t.Context())
+	f := newSavedConnectionFixture(t, WithLatchkey(ic))
+	engine.Grant(t, "acme", "user:alice", connectionKind, latchkeyv1.Action_ACTION_USE, f.connectionID)
+	return f, engine
+}
+
+// savedConnectionCalls are alice's calls on the fixture's saved connection,
+// each with cfg laid over it.
+func savedConnectionCalls(t *testing.T, f savedConnectionFixture) map[string]func(cfg map[string]any) error {
+	return map[string]func(cfg map[string]any) error{
+		"validate": func(cfg map[string]any) error {
+			_, err := f.api.ValidateConfig(asAlice(t), connect.NewRequest(&ingestionv1.ValidateConfigRequest{
+				Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, Connector: savedConnector,
+				ConnectionId: f.connectionID, Config: configStruct(t, cfg),
+			}))
+			return err
+		},
+		"discover": func(cfg map[string]any) error {
+			_, err := f.api.DiscoverResources(asAlice(t), connect.NewRequest(&ingestionv1.DiscoverResourcesRequest{
+				ConnectionId: f.connectionID, Config: configStruct(t, cfg),
+			}))
+			return err
+		},
+		"columns": func(cfg map[string]any) error {
+			_, err := f.api.GetResourceColumns(asAlice(t), connect.NewRequest(&ingestionv1.GetResourceColumnsRequest{
+				ConnectionId: f.connectionID, Config: configStruct(t, cfg), Resources: []string{"users"},
+			}))
+			return err
+		},
 	}
 }
 
