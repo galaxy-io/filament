@@ -193,10 +193,12 @@ EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', 
 ```
 
 Each table needs a primary key, and tables without one are not offered for
-selection. A run is a bounded catch-up. It replays every
+selection. A bounded run is a catch-up. It replays every
 change committed after each table's checkpoint up to the newest captured
 change, then saves the position it reached. A table without a checkpoint is
-read in full first, unless `snapshot_mode` is `none`.
+read in full first, unless `snapshot_mode` is `none`. A continuous pipeline
+keeps reading instead, as [continuous execution](#continuous-execution)
+describes.
 
 Change tables hold NULL for computed columns, so CDC reads leave computed
 columns out of the table, in the snapshot as well as in changes. A table
@@ -261,17 +263,133 @@ EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
 Change tables are shared by every reader. Removing a pipeline never disables
 capture on a table.
 
+### Continuous execution
+
+Continuous CDC keeps reading the change tables and commits finite write
+boundaries as changes arrive. It does not repeatedly launch bounded runs.
+
+To enable it, set the source connection's `replication` to `cdc`, choose
+**Continuous** execution for the pipeline, and select the tables explicitly.
+Use merge for current table state or append for change history when the sink
+accepts CDC operations. The control datastore must support continuous runs,
+which the PostgreSQL datastore does. Each selected table needs a primary key
+and a capture instance that captures all its columns.
+
+The stream's position is a log sequence number. The source polls capture's
+newest commit about once a second and reads every change up to it, so changes
+arrive as fast as the capture job copies them. Change tables keep no state for
+a reader, so the cleanup job's retention is the only limit on how long a
+stream can stop. If cleanup removes changes after the certified position, the
+worker stops and the stream needs a resync. A restored database starts a new log
+history, even when restored in place under the same name, so a stream over it
+also needs a resync.
+
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it. Under snapshot isolation, which `isolation` picks when the
+database allows it, the copy takes no locks that writers wait for. Under read
+committed it can wait for a writer's open transaction. Tables are read one at a time, in windows
+of primary-key ranges `shard_rows` rows long. A window of a table with wide
+rows holds fewer, about 64 MiB of them, since a window stays in memory until
+it lands. Rows inserted into a window's range after it is planned add to what
+it holds. Each window is its own write boundary, and streamed changes are read
+between windows. A restart resumes the copy at its last certified window. The
+destination shows a table partly loaded until its last window lands. A table
+added to a running stream is read the same way and joins the stream once its
+copy completes.
+
+For a key Filament can order, each row reaches the destination once, from
+either the copy or the stream. While a window is planned, the stream delivers
+every change to a key up to the window's end and drops the changes to keys
+past it, which later windows read. A window then lands only the rows no change reached, as plain inserts without a
+merge on sinks that support it. A row changed during its table's copy arrives
+only as that change, without the version the copy began with.
+
+A window of a key Filament can order lands only once the stream has read past
+every transaction its read could see. The source reads where the database log
+ends once the window is read, and lands the window after the change tables hold everything up to
+there. Capture copies the log behind the database, so that takes until capture
+writes a later change, or until a capture scan that began after the window
+finds nothing to copy. A window usually lands a few seconds after it is read.
+A capture job that falls behind slows the copy until it catches up, and a
+stopped capture job stops it. A restart reads the pending window again, so the
+copy keeps going when a worker restarts once per window, but a worker that
+fails at every boundary makes no progress on the copy.
+`filament.stream.baseline.window.time` shows when each table last landed a
+window, so an alert on it catches a copy that stalls. See
+[Metrics](/pages/guides/deployment/metrics).
+
+Reading the log end needs the permissions the [permissions](#permissions)
+section lists. A stream that copies tables refuses to start without them, or on
+a readable secondary, which does not report its log end. Set
+`snapshot_mode=none` to stream changes only, which needs neither.
+
+Filament can order keys whose columns are integers or `uniqueidentifier`. Any
+other key, such as text or `varbinary`, copies in windows that merge every row
+and land without waiting for capture, and the stream delivers every change
+from the copy's start, so a row can arrive from both. An append destination
+would then get a row from both, so a stream refuses to copy such a table to
+one. A destination whose sink cannot empty a table, such as one that ignores
+truncates, also gets merged windows.
+
+After a checkpoint is certified, restarts resume from that position without
+repeating the snapshot. Write boundaries end only after complete source
+transactions. A transaction larger than the configured row or byte target
+stays in one boundary. A boundary also ends only where a read of the change
+tables ends, so it can run up to that read's changes past its targets. Pause drains the current boundary. Resume uses the
+saved position. Stop ends the execution. Continuous pipelines do not use cron
+schedules. Append writes can repeat after a failure between destination
+success and checkpoint persistence.
+
+<Warning>
+  A few events stop a continuous worker until someone acts.
+
+  - A statement that changes a streamed table's columns or key stops the
+    worker once it has read every change before the statement, also when
+    the statement ran while the worker was stopped. Add a capture
+    instance that captures the new columns if the statement added any, then
+    resync the table. A destination that keeps its rows through the resync
+    takes the deletes and moved keys captured before its copy, by key.
+  - `ALTER TABLE ... SWITCH` on a streamed table stops the worker. Resync the
+    table, or rebuild a destination that keeps its rows through a resync.
+  - Disabling capture on a streamed table stops the worker. Enable it again
+    and resync the table.
+  - Cleanup that removes changes the stream has not read stops the worker.
+    Raising retention afterward does not bring them back. Resync the table on
+    a destination that clears it. The removed changes may include deletes,
+    which no copy sees, so rebuild a destination that keeps its rows through
+    a resync. Then raise the cleanup job's retention.
+</Warning>
+
+SQL Server refuses `TRUNCATE TABLE` on a captured table. It still runs
+`ALTER TABLE ... SWITCH`, which moves a table's rows or a partition's rows
+without a change for any of them. A switch of a table that is not partitioned
+cannot be blocked. A partition switch can, when capture is enabled with
+`@allow_partition_switch = 0`, as `manage_capture` does. The stream stops at a switch it finds in the
+table's history, and the table needs a resync. A destination that keeps its
+rows through a resync also keeps the rows switched out, so rebuild that
+destination instead.
+
+```sql
+EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
+  @role_name = NULL, @allow_partition_switch = 0;
+```
+
 ## Permissions
 
 The login needs `SELECT` on the tables it reads and permission to see their
 metadata, which `SELECT` grants. CDC also needs `SELECT` on the `cdc` schema.
+A continuous stream also reads the database's recovery fork from
+`sys.database_recovery_status`, which every login sees unless
+`VIEW ANY DATABASE` was revoked from `public`. In that case grant it to the
+login.
 
 ```sql
 GRANT SELECT ON SCHEMA::cdc TO filament;
 ```
 
-The capture wait after an initial snapshot needs two more permissions. They are
-optional, and without them the next run catches up instead.
+The capture wait after an initial snapshot needs two more permissions. A
+bounded run works without them, and the next run catches up instead. A
+continuous stream that copies tables needs them.
 
 | SQL Server | Server permission, granted in `master` | Database permission |
 |---|---|---|
@@ -288,5 +406,5 @@ GRANT VIEW DATABASE PERFORMANCE STATE TO filament;
 
 ## Roadmap
 
-Continuous CDC execution, partition selection for snapshots and resumable CDC
-snapshots are planned.
+Partition selection for snapshots and resumable snapshots for bounded CDC runs
+are planned.
