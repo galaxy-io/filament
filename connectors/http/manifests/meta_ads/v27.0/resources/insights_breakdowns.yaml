@@ -126,7 +126,6 @@ resources:
       date_preset: "{{ config.insights_date_preset }}"
       time_range: '{{ config.insights_time_range | default "" }}'
       breakdowns: "age,gender"
-      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
     primary_key: [ad_id, date_start, age, gender]
     fields:
       account_id: string
@@ -241,7 +240,6 @@ resources:
       date_preset: "{{ config.insights_date_preset }}"
       time_range: '{{ config.insights_time_range | default "" }}'
       breakdowns: "region"
-      filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
     primary_key: [ad_id, date_start, region]
     fields:
       account_id: string
