@@ -135,6 +135,9 @@ type RunTransitionOptions struct {
 	ResetExecution   bool
 	PreserveProgress bool
 	Ended            bool
+	// CommandSeq is the bus stream sequence of a resume command, persisted on
+	// the run row so redelivery after a tracker restart still recognizes it.
+	CommandSeq uint64
 }
 
 // ResourceCheckpointKey identifies durable progress shared by runs of one

@@ -120,10 +120,8 @@ func publishCommand(
 // awaitDecision waits for the tracker's decision on command. Both decision
 // facts reuse the command's envelope, so the emit time ties them to this
 // command and not to another caller's. Only the outcome is success. A skip is
-// a conflict even when the run already has the command's target status: a
-// resume skipped at requested may be one the tracker applied before a restart
-// lost its run.requested, so the run might never be dispatched. Resuming a
-// requested run again republishes run.requested.
+// a conflict even when the run already has the command's target status, for
+// example when a concurrent caller resumed the run first.
 func awaitDecision(
 	ctx context.Context,
 	sub eventbus.Subscription,
