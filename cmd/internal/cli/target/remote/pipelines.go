@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -59,7 +60,9 @@ func (t *Target) GetPipeline(ctx context.Context, name string) (model.Pipeline, 
 }
 
 // CreatePipeline creates the pipeline with its first graph version in one
-// call, so a caller who may create but not update pipelines can.
+// call, so a caller who may create but not update pipelines can. A server
+// older than this CLI ignores the graph, so the version is then created in a
+// second call, and a failed one deletes the shell again.
 func (t *Target) CreatePipeline(ctx context.Context, name string, pipeline model.Pipeline) (model.Pipeline, error) {
 	graph, connections, err := t.graphToProto(ctx, pipeline)
 	if err != nil {
@@ -70,14 +73,18 @@ func (t *Target) CreatePipeline(ctx context.Context, name string, pipeline model
 		return model.Pipeline{}, t.rpcError(err)
 	}
 	shell := created.Msg.GetPipeline()
-	// A server older than this CLI ignores the graph and saves an empty
-	// pipeline, which is deleted again rather than reported as created.
 	if shell.GetCurrentVersion() == nil {
-		err := fmt.Errorf("%s did not save the graph of pipeline %q: upgrade the server to this CLI's version", t.endpoint, name)
-		if _, deleteErr := t.client.DeletePipeline(ctx, connect.NewRequest(&ingestionv1.DeletePipelineRequest{Id: shell.GetId()})); deleteErr != nil {
-			err = fmt.Errorf("%w, and delete the empty pipeline by hand: %w", err, t.rpcError(deleteErr))
+		version, err := t.client.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
+			PipelineId: shell.GetId(), Graph: graph,
+		}))
+		if err != nil {
+			_, deleteErr := t.client.DeletePipeline(ctx, connect.NewRequest(&ingestionv1.DeletePipelineRequest{Id: shell.GetId()}))
+			if deleteErr != nil {
+				deleteErr = fmt.Errorf("delete pipeline %q by hand: %w", name, t.rpcError(deleteErr))
+			}
+			return model.Pipeline{}, errors.Join(t.rpcError(err), deleteErr)
 		}
-		return model.Pipeline{}, err
+		shell.CurrentVersion = version.Msg.GetVersion()
 	}
 	return pipelineFromProto(shell, connections), nil
 }
