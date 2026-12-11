@@ -276,7 +276,7 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 |-----|------|---------|-------------|
 | alchemy.batchMaxBytes | int | `0` | Arrow bytes batched into one alchemy call, stored as `ALCHEMY_BATCH_MAX_BYTES`. Zero takes the 16 MiB default; at most 64 MiB. |
 | alchemy.maxInFlight | int | `0` | Alchemy calls a run keeps in flight, stored as `ALCHEMY_MAX_IN_FLIGHT`. Zero takes the default of 4. |
-| alchemy.serverUrl | string | `""` | Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables alchemy steps. |
+| alchemy.serverUrl | string | `""` | Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables the alchemy source and alchemy steps. |
 
 ## Vendored PostgreSQL parameters
 

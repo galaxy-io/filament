@@ -16,8 +16,10 @@ import Widget from "@galaxy-io/dls/widget/Widget";
 import type { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
+import { ALCHEMY_CONNECTOR } from "@/components/alchemy/constants";
 import { CONNECTOR_KIND_TO_PLURAL_NOUN_MAP } from "@/components/connections/constants";
 
+import CreateConnectionSelectorAlchemyCard from "@/pages/connections/components/create/select/CreateConnectionSelectorAlchemyCard";
 import CreateConnectionSelectorCard from "@/pages/connections/components/create/select/CreateConnectionSelectorCard";
 import CreateConnectionSelectorEmptyCard from "@/pages/connections/components/create/select/CreateConnectionSelectorEmptyCard";
 import {
@@ -50,6 +52,7 @@ const CreateConnectionSelectorBody: FC<CreateConnectionSelectorBodyProps> = ({
 }) => {
   const kindLabel = CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[connectorKind];
   const isError = error !== null;
+  const alchemy = families.find((connector) => connector.name === ALCHEMY_CONNECTOR);
 
   return (
     <Flex direction={FlexDirection.COLUMN} height="100%" variant={FlexVariant.BASE}>
@@ -81,27 +84,39 @@ const CreateConnectionSelectorBody: FC<CreateConnectionSelectorBodyProps> = ({
           <ScrollArea>
             <Box padding={16}>
               <Grid columns={CREATE_CONNECTION_SELECTOR_GRID_COLUMNS} gap={12}>
-                {isLoading
-                  ? Array.from({ length: CREATE_CONNECTION_SELECTOR_GHOST_COUNT }, (_, index) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: static skeleton list
-                      <Widget key={index}>
-                        <Flex alignItems={AlignItems.CENTER} gap={8}>
-                          <Box width={24}>
-                            <Skeleton variant={SkeletonVariant.RECT} size={SkeletonSize.SMALL} />
-                          </Box>
-                          <Box width={100}>
-                            <Skeleton />
-                          </Box>
-                        </Flex>
-                      </Widget>
-                    ))
-                  : families.map((connector) => (
-                      <CreateConnectionSelectorCard
-                        key={`${connector.name}-${connector.kind}`}
-                        connector={connector}
+                {isLoading ? (
+                  Array.from({ length: CREATE_CONNECTION_SELECTOR_GHOST_COUNT }, (_, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: static skeleton list
+                    <Widget key={index}>
+                      <Flex alignItems={AlignItems.CENTER} gap={8}>
+                        <Box width={24}>
+                          <Skeleton variant={SkeletonVariant.RECT} size={SkeletonSize.SMALL} />
+                        </Box>
+                        <Box width={100}>
+                          <Skeleton />
+                        </Box>
+                      </Flex>
+                    </Widget>
+                  ))
+                ) : (
+                  <>
+                    {alchemy && (
+                      <CreateConnectionSelectorAlchemyCard
+                        connector={alchemy}
                         onConnectorSelect={onConnectorSelect}
                       />
-                    ))}
+                    )}
+                    {families
+                      .filter((connector) => connector !== alchemy)
+                      .map((connector) => (
+                        <CreateConnectionSelectorCard
+                          key={`${connector.name}-${connector.kind}`}
+                          connector={connector}
+                          onConnectorSelect={onConnectorSelect}
+                        />
+                      ))}
+                  </>
+                )}
                 {!isLoading && <CreateConnectionSelectorEmptyCard />}
               </Grid>
             </Box>
