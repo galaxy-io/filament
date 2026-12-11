@@ -39,10 +39,12 @@ package sqlserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,6 +94,8 @@ type cdcTable struct {
 	through   lsn // this cycle has read every change at or before through
 	plan      readPlan
 	writer    arrowbatch.RowWriter
+	// ddlSeen is the last statement against the table a stream handled.
+	ddlSeen lsn
 }
 
 type cdcRun struct {
@@ -102,7 +106,28 @@ type cdcRun struct {
 	emitted int
 	limit   int
 	limited bool
+	// owner, when set, decides what each change becomes before it is
+	// written. A continuous stream's baselines own some changes themselves.
+	owner changeOwner
 }
+
+// changeOwner decides the fate of one change to ct whose key is key, as
+// checkpoint text.
+type changeOwner interface {
+	own(ct *cdcTable, op rowmodel.Operation, key []string) (changeFate, error)
+}
+
+// changeFate is what a change becomes.
+type changeFate uint8
+
+const (
+	// changeKept is written as captured.
+	changeKept changeFate = iota
+	// changeDropped is not written.
+	changeDropped
+	// changeKeyOnly is a delete written with its key alone, the rest null.
+	changeKeyOnly
+)
 
 func (r *cdcRun) writer(t *cdcTable) (arrowbatch.RowWriter, error) {
 	if t.writer == nil {
@@ -128,10 +153,11 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	if err := s.requireCDC(ctx); err != nil {
 		return err
 	}
-	run, err := s.trackTables(ctx, sink, opts)
+	run, err := s.trackTables(ctx, opts.Resources)
 	if err != nil {
 		return err
 	}
+	run.sink, run.limit = sink, opts.Limit
 	bootstrap, err := run.resume(opts.Checkpoints)
 	if err != nil {
 		return err
@@ -170,9 +196,9 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 }
 
 // trackTables reads each selected table's catalog and capture instances.
-func (s *Source) trackTables(ctx context.Context, sink arrowbatch.Inlet, opts filament.ChangeExtractOpts) (*cdcRun, error) {
-	run := &cdcRun{sink: sink, byName: map[string]*cdcTable{}, limit: opts.Limit}
-	for _, name := range opts.Resources {
+func (s *Source) trackTables(ctx context.Context, resources []string) (*cdcRun, error) {
+	run := &cdcRun{byName: map[string]*cdcTable{}}
+	for _, name := range resources {
 		t, err := s.tableMeta(ctx, name)
 		if err != nil {
 			return nil, err
@@ -318,8 +344,8 @@ func (s *Source) readChanges(ctx context.Context, run *cdcRun, tables []*cdcTabl
 	var queries []string
 	var args [][]any
 	for _, group := range changeGroups(pending) {
-		query, a := changeQuery(group, end)
-		readers = append(readers, &changeReader{stream: stream, tables: group})
+		query, a := changeQuery(group, func(ct *cdcTable) lsn { return ct.floor }, end)
+		readers = append(readers, newChangeReader(stream, group))
 		queries, args = append(queries, query), append(args, a)
 	}
 	var err error
@@ -464,8 +490,8 @@ func changeGroups(tables []*cdcTable) [][]*cdcTable {
 	return groups
 }
 
-// changeQuery builds the ordered read of tables' changes in (floor, upper].
-func changeQuery(tables []*cdcTable, end lsn) (string, []any) {
+// changeQuery builds the ordered read of tables' changes in (lower, upper].
+func changeQuery(tables []*cdcTable, lower func(*cdcTable) lsn, end lsn) (string, []any) {
 	var b strings.Builder
 	args := make([]any, 0, 2*len(tables))
 	b.WriteString("SELECT * FROM (")
@@ -492,7 +518,7 @@ func changeQuery(tables []*cdcTable, end lsn) (string, []any) {
 				}
 			}
 		}
-		args = append(args, ct.floor[:], ct.upper(end).bytes())
+		args = append(args, lower(ct).bytes(), ct.upper(end).bytes())
 		fmt.Fprintf(&b, " FROM %s WHERE [__$start_lsn] > @p%d AND [__$start_lsn] <= @p%d", inst.ct, len(args)-1, len(args))
 	}
 	b.WriteString(") x ORDER BY [s], [c], [q], [o]")
@@ -591,11 +617,27 @@ type changeValues interface {
 type changeReader struct {
 	stream *changeStream
 	tables []*cdcTable
+	// plans are the tables' read plans when the query was built. A stream's
+	// poller plans its next read while the session applies this one's rows.
+	plans []readPlan
 
 	offsets []int // first result column of each table's fields
 	decs    [][]decodeFunc
+	// drift says why a table's changes do not decode into its schema. It
+	// fails the first change written in full, not one that is dropped.
+	drift   []error
 	keys    [][]int // field index of each primary-key column
+	keyFmts [][]keyFormatter
+	keyText []string
 	scratch rowReader
+}
+
+func newChangeReader(stream *changeStream, tables []*cdcTable) *changeReader {
+	r := &changeReader{stream: stream, tables: tables, plans: make([]readPlan, len(tables))}
+	for i, ct := range tables {
+		r.plans[i] = ct.plan
+	}
+	return r
 }
 
 func (r *changeReader) Columns(cols []mssql.RawColumn) error {
@@ -609,6 +651,8 @@ func (r *changeReader) Columns(cols []mssql.RawColumn) error {
 	r.offsets = make([]int, len(r.tables))
 	r.decs = make([][]decodeFunc, len(r.tables))
 	r.keys = make([][]int, len(r.tables))
+	r.keyFmts = make([][]keyFormatter, len(r.tables))
+	r.drift = make([]error, len(r.tables))
 	at := changeHeader
 	for k, ct := range r.tables {
 		fields := ct.t.schema.Fields
@@ -617,15 +661,27 @@ func (r *changeReader) Columns(cols []mssql.RawColumn) error {
 		for i := range fields {
 			dec, err := decoderFor(&cols[at+i], fields[i])
 			if err != nil {
-				return fmt.Errorf("%s: %w", ct.t.qualified, err)
+				err = fmt.Errorf("%s: %w", ct.t.qualified, err)
+				if r.stream.run.owner == nil {
+					return err
+				}
+				r.drift[k] = cmp.Or(r.drift[k], err)
 			}
 			r.decs[k][i] = dec
 		}
 		for _, pk := range ct.t.schema.PrimaryKey {
 			for i, f := range fields {
-				if f.Name == pk {
-					r.keys[k] = append(r.keys[k], i)
+				if f.Name != pk {
+					continue
 				}
+				r.keys[k] = append(r.keys[k], i)
+				format, err := keyFormatterFor(&cols[at+i])
+				if err != nil {
+					// A key the instance captured as another type cannot
+					// be compared, so its changes are not owned by key.
+					format = nil
+				}
+				r.keyFmts[k] = append(r.keyFmts[k], format)
 			}
 		}
 		at += len(fields)
@@ -719,12 +775,30 @@ func (st *changeStream) keyChanged(r *changeReader, table int, after func(int) (
 // transaction's commit.
 func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmodel.Operation) error {
 	ct := r.tables[table]
-	if missing := ct.plan.uncaptured; len(missing) > 0 {
+	if owner := r.stream.run.owner; owner != nil {
+		key, err := r.key(table, value)
+		if err != nil {
+			return err
+		}
+		fate, err := owner.own(ct, op, key)
+		switch {
+		case err != nil:
+			return err
+		case fate == changeDropped:
+			return nil
+		case fate == changeKeyOnly:
+			return r.emitKey(table, value)
+		}
+		if err := r.drift[table]; err != nil {
+			return err
+		}
+	}
+	if missing := r.plans[table].uncaptured; len(missing) > 0 {
 		// NULL would overwrite the row's real value in the destination, and
 		// the row model cannot say "unknown".
 		return fmt.Errorf("a change to %s at %s is in capture instance %q, which does not capture %s, so the change's value for it is unknown; "+
 			"snapshot the table again to read it from the instance that does",
-			ct.t.qualified, r.stream.cur, ct.plan.inst.name, quoteNames(missing))
+			ct.t.qualified, r.stream.cur, r.plans[table].inst.name, quoteNames(missing))
 	}
 	run := r.stream.run
 	w, err := run.writer(ct)
@@ -749,6 +823,62 @@ func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmod
 	if run.limit > 0 && run.emitted >= run.limit {
 		run.limited = true
 	}
+	return nil
+}
+
+// key renders a change's key as checkpoint text, nil when the instance holds
+// it in a form that cannot be compared.
+func (r *changeReader) key(table int, value func(int) ([]byte, bool)) ([]string, error) {
+	r.keyText = r.keyText[:0]
+	for n, i := range r.keys[table] {
+		format := r.keyFmts[table][n]
+		v, ok := value(i)
+		if format == nil || !ok {
+			return nil, nil
+		}
+		text, err := format(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s key column %q: %w", r.tables[table].t.qualified, r.tables[table].t.schema.Fields[i].Name, err)
+		}
+		r.keyText = append(r.keyText, text)
+	}
+	return r.keyText, nil
+}
+
+// emitKey appends a delete that carries only the key, which is all a delete
+// needs. A key the instance holds in another form is passed over: that can
+// leave a deleted row behind, where failing would keep the table from being
+// read again at all.
+func (r *changeReader) emitKey(table int, value func(int) ([]byte, bool)) error {
+	ct := r.tables[table]
+	if len(r.keys[table]) != len(ct.t.schema.PrimaryKey) {
+		return nil
+	}
+	for _, i := range r.keys[table] {
+		if _, ok := value(i); !ok || r.decs[table][i] == nil {
+			return nil
+		}
+	}
+	run := r.stream.run
+	w, err := run.writer(ct)
+	if err != nil {
+		return err
+	}
+	for i, dec := range r.decs[table] {
+		v, _ := value(i)
+		if !slices.Contains(r.keys[table], i) {
+			w.Null()
+			continue
+		}
+		if err := dec(&r.scratch, w, v); err != nil {
+			return fmt.Errorf("%s column %q: %w", ct.t.qualified, ct.t.schema.Fields[i].Name, err)
+		}
+	}
+	run.seq++
+	if err := w.EndRow(rowmodel.Meta{Op: rowmodel.OpDelete, LSN: r.stream.cur.prev().String(), Seq: run.seq}); err != nil {
+		return err
+	}
+	run.emitted++
 	return nil
 }
 

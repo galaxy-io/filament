@@ -62,5 +62,6 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			}, Scope: filament.ScopePipeline, Help: "Transaction isolation for table reads. Snapshot needs ALLOW_SNAPSHOT_ISOLATION on the database"},
 		}...)},
 		Resources: filament.ResourceCapabilities{Discoverable: true, PerResourceCursor: true},
+		Stream:    &filament.StreamCapabilities{Input: filament.InputChanges, EmitsOps: []filament.Operation{filament.OpInsert, filament.OpUpdate, filament.OpDelete}, Ordering: []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}, Delivery: filament.DeliveryReplayableAtLeastOnce},
 	}
 }
