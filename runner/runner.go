@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
@@ -50,7 +52,14 @@ type Deps struct {
 
 // SpecFromState builds the RunSpec to execute from a persisted run state.
 func SpecFromState(s filament.RunState) filament.RunSpec {
-	return s.ExecutionSpec()
+	spec := s.ExecutionSpec()
+	// Only a resume after a committed pause leaves records on a requested run.
+	// The resume stamps RequestedAt, so a redelivered dispatch gets the same ID.
+	if s.Status == filament.RunRequested && s.Records > 0 {
+		name := string(s.Run) + "|" + s.RequestedAt.UTC().Format(time.RFC3339Nano)
+		spec.ResumeWriteID = filament.RunID(uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String())
+	}
+	return spec
 }
 
 // ShouldRun reports whether a persisted run is this attempt's to execute. Only a

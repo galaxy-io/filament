@@ -59,6 +59,10 @@ local_pg/_runs/<run-id>/<write-id>/_SUCCESS.json
 Each boundary has its own objects and manifest. The manifest retains the logical
 run ID. Continuous replace is not supported.
 
+A bounded CDC run that is paused and resumed also uses this layout for each
+resumed part. Everything committed before the first pause stays under the run
+ID, so read every manifest below `_runs/<run-id>/` to list all files of the run.
+
 Object names carry a four-digit file number to match the S3 layout. The GCS
 sink writes one object per resource, so the number is always `0000`.
 

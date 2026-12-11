@@ -90,6 +90,11 @@ Resource objects remain grouped by resource, so an external table can point at
 skip. Continuous replace is not supported. Each append boundary reopens the
 sink and produces independent objects and a manifest.
 
+A bounded CDC run that is paused and resumed also uses the `<write-id>` layout
+for each resumed part. Everything committed before the first pause stays under
+the run ID, so read every manifest below `_runs/<run-id>/` to list all files of
+the run.
+
 ### Partition template
 
 `partition` sets the folders between each resource and its files. Write it as
