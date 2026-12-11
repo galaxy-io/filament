@@ -53,7 +53,7 @@ func TestS3SinkPauseAndResume(t *testing.T) {
 	if err := modules.Run(ctx, mods...); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = modules.Close(); _ = bus.Close() }()
+	defer func() { cancel(); _ = modules.Close(); _ = bus.Close() }()
 
 	run, err := runs.Submit(ctx, bus, store, filament.RunSubmission{Request: filament.RunRequest{
 		Tenant: "tenant", PipelineID: "pipeline", PipelineVersionID: "v1", CheckpointRoute: "route",
