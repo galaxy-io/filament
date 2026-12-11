@@ -13,6 +13,8 @@ import { CONNECTOR_KIND_TO_NOUN_MAP } from "@/components/connections/constants";
 
 import { useCreatePipelineModalCreateConnection } from "@/pages/pipelines/components/create/hooks/useCreatePipelineModalCreateConnection";
 
+import { useConnectionAccess } from "@/api/queries/access";
+
 import { IS_DEBUG } from "@/constants";
 
 interface CreatePipelineModalConnectionsStateProps {
@@ -27,8 +29,9 @@ const CreatePipelineModalConnectionsState: FC<CreatePipelineModalConnectionsStat
   connectorKind,
 }) => {
   const handleCreateConnection = useCreatePipelineModalCreateConnection(connectorKind);
+  const { canCreate } = useConnectionAccess();
 
-  const actions = (
+  const actions = canCreate !== false && (
     <Button
       label={`Create ${CONNECTOR_KIND_TO_NOUN_MAP[connectorKind]}`}
       icon={PlusIcon}

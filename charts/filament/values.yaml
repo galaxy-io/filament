@@ -30,6 +30,7 @@ galaxy:
   productUrls:
     alchemy: ""
     filament: ""
+    latchkey: ""
 
 server:
   webhooks:
@@ -341,6 +342,15 @@ eventBus:
 
   # @ignore
   kafka: {}
+
+latchkey:
+  # -- Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`.
+  # Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles.
+  mode: "off"
+  # -- Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`.
+  addr: ""
+  # -- Audience of the projected service account token the server calls Latchkey with.
+  tokenAudience: latchkey
 
 auth:
   # -- Enable authentication. Disabled leaves the API unauthenticated and every

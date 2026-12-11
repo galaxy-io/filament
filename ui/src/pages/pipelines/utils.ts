@@ -57,3 +57,11 @@ export const isPipelineRunnable = (version: PipelineVersion | undefined): boolea
   (version?.graph?.nodes ?? []).some((node) => node.kind === ConnectorKind.SOURCE) &&
   (version?.graph?.nodes ?? []).some((node) => node.kind === ConnectorKind.SINK) &&
   (version?.graph?.edges ?? []).length > 0;
+
+export const hasPipelineSettingsAccess = ({
+  canUpdate,
+  canDelete,
+}: {
+  canUpdate: boolean | undefined;
+  canDelete: boolean | undefined;
+}): boolean => canUpdate !== false || canDelete !== false;

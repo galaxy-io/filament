@@ -40,6 +40,12 @@ import { useObservabilitySetup } from "@/pages/observability/hooks/useObservabil
 import { useFilamentFlowOpen } from "@/module/hooks";
 import { Flow } from "@/module/types";
 
+import {
+  usePrefetchConnectionAccess,
+  usePrefetchPipelineAccess,
+  useSuspensePipelineAccess,
+} from "@/api/queries/access";
+
 const OBSERVABILITY_PAGE_SCROLL_CSS = css`
   container-type: size;
 `;
@@ -80,9 +86,12 @@ const ObservabilityBlock = styled.div`
 `;
 
 const ObservabilityPage: FC = () => {
+  usePrefetchPipelineAccess();
+  usePrefetchConnectionAccess();
   const { isComplete } = useObservabilitySetup();
   const { scrollRef, takeoverRef } = useObservabilityScrollTakeover(isComplete);
   const openFlow = useFilamentFlowOpen();
+  const { canCreate } = useSuspensePipelineAccess();
 
   const handleNewPipeline = () => {
     openFlow(Flow.CREATE_PIPELINE);
@@ -98,12 +107,14 @@ const ObservabilityPage: FC = () => {
       actions={
         <>
           <ObservabilityPageActions />
-          <Button
-            label={PIPELINE_CREATE_TITLE}
-            icon={PlusIcon}
-            variant={ButtonVariant.PRIMARY}
-            onClick={handleNewPipeline}
-          />
+          {canCreate !== false && (
+            <Button
+              label={PIPELINE_CREATE_TITLE}
+              icon={PlusIcon}
+              variant={ButtonVariant.PRIMARY}
+              onClick={handleNewPipeline}
+            />
+          )}
         </>
       }
       banner={<ObservabilityFailuresBanner />}

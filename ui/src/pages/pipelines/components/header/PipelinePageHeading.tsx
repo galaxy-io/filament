@@ -9,7 +9,7 @@ import Box from "@galaxy-io/dls/layout/Box";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import EditableText from "@galaxy-io/dls/text/EditableText";
-import { TextSize, TextWeight } from "@galaxy-io/dls/text/Text";
+import Text, { TextSize, TextVariant, TextWeight } from "@galaxy-io/dls/text/Text";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
 import { useToast } from "@galaxy-io/dls/toast/useToast";
 
@@ -20,6 +20,7 @@ import {
 
 import { PIPELINE_UNTITLED_NAME } from "@/components/pipelines/constants";
 import PipelineFlow from "@/components/pipelines/PipelineFlow";
+import { formatPipelineName } from "@/components/pipelines/utils";
 import RouterLink from "@/components/RouterLink";
 
 import { usePipelineCanvasState } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
@@ -32,6 +33,7 @@ import { usePipelinePreviewVersion } from "@/pages/pipelines/hooks/usePipelinePr
 import { usePipelineParams } from "@/module/hooks";
 import { createFilamentHref, FilamentPath } from "@/module/paths";
 
+import { useSuspensePipelineAccess } from "@/api/queries/access";
 import {
   createGetPipelineInput,
   useSuspenseGetPipelineQuery,
@@ -54,6 +56,8 @@ const PipelinePageHeading: FC = () => {
   const { data: pipelineData } = useSuspenseGetPipelineQuery({
     input: createGetPipelineInput(id),
   });
+  const { canUpdate } = useSuspensePipelineAccess(id);
+  const canEdit = canUpdate !== false;
 
   const pipeline = pipelineData.pipeline;
   const versions = pipeline?.versions ?? [];
@@ -133,14 +137,26 @@ const PipelinePageHeading: FC = () => {
         <PipelineFlow sourceId={sourceId} sinkIds={sinkIds} hasEdges={state.edges.length > 0} />
       </FlexItem>
       <Box as="h1" minWidth={0}>
-        <EditableText
-          ariaLabel="Pipeline name"
-          value={pipeline.name}
-          placeholder={PIPELINE_UNTITLED_NAME}
-          onChange={handleNameChange}
-          size={TextSize.HEADING_MD}
-          weight={TextWeight.MEDIUM}
-        />
+        {canEdit ? (
+          <EditableText
+            ariaLabel="Pipeline name"
+            value={pipeline.name}
+            placeholder={PIPELINE_UNTITLED_NAME}
+            onChange={handleNameChange}
+            size={TextSize.HEADING_MD}
+            weight={TextWeight.MEDIUM}
+          />
+        ) : (
+          <Text
+            as="span"
+            size={TextSize.HEADING_MD}
+            weight={TextWeight.MEDIUM}
+            lineClamp={1}
+            shouldTooltipOnOverflow
+          >
+            {formatPipelineName(pipeline)}
+          </Text>
+        )}
       </Box>
       {versionOptions.length > 0 && (
         <FlexItem shrink={0} width={PIPELINE_PAGE_VERSION_SELECT_WIDTH}>
@@ -156,12 +172,18 @@ const PipelinePageHeading: FC = () => {
         </FlexItem>
       )}
       <FlexItem grow={1} minWidth={0}>
-        <EditableText
-          ariaLabel="Pipeline description"
-          value={pipeline.description}
-          placeholder="Add a description..."
-          onChange={handleDescriptionChange}
-        />
+        {canEdit ? (
+          <EditableText
+            ariaLabel="Pipeline description"
+            value={pipeline.description}
+            placeholder="Add a description..."
+            onChange={handleDescriptionChange}
+          />
+        ) : (
+          <Text variant={TextVariant.SECONDARY} lineClamp={1} shouldTooltipOnOverflow>
+            {pipeline.description}
+          </Text>
+        )}
       </FlexItem>
     </Flex>
   );

@@ -60,7 +60,7 @@ pnpm check:host      # type-check and build the fixture host against the package
    - Index redirects (`/` → `observability`, `pipelines/$id/` → `canvas`) as host files with absolute paths.
    - No `defaultPendingComponent`, `defaultErrorComponent` or `defaultNotFoundComponent` is needed. The route options carry Filament's own.
 6. **Own the query client.** Filament works with TanStack's defaults. Skip retries for `NotFound`, `PermissionDenied`, `Unauthenticated`, `InvalidArgument` and `Unimplemented`, or a missing pipeline retries for about 7s before its not-found page. A `staleTime` of 30s is recommended.
-7. **Proxy** `/ingestion.v1.IngestionService`, `/metrics.v1.MetricsService` and `/auth.v1.AuthService` to the Filament API at the transport's `baseUrl`. When another product also serves `metrics.v1.MetricsService`, put one product behind a prefix.
+7. **Proxy** `/ingestion.v1.IngestionService`, `/metrics.v1.MetricsService`, `/auth.v1.AuthService` and `/latchkey.v1.CallCheckService` to the Filament API at the transport's `baseUrl`. When another product also serves `metrics.v1.MetricsService`, put one product behind a prefix.
 8. **Give the layout a box.** `FilamentLayout` fills its parent, so the parent needs a definite height (a flex child with `min-height: 0`).
 9. **Tell Filament where the other Galaxy products live** with `productUrls` on `FilamentLayout`, keyed by `GalaxyProduct` from `./paths`. Each is the product's mount path on the same origin, such as `{ alchemy: "/functions" }`, or its full URL when it runs on its own domain. A product left out gets no links.
 

@@ -15,7 +15,7 @@ const runtimeConfigElementID = "filament-runtime-config"
 
 // products are the Galaxy products a deployment can point at each other,
 // each configured by GALAXY_<PRODUCT>_URL.
-var products = []string{"alchemy", "filament"}
+var products = []string{"alchemy", "filament", "latchkey"}
 
 // Config is what the server tells the UI at runtime. It is written into
 // index.html as JSON, so one UI build serves every deployment.

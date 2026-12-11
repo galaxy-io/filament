@@ -44,6 +44,7 @@ import { useFilamentNavigate } from "@/module/hooks";
 import { createFilamentFlowSearch, FilamentPath } from "@/module/paths";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 
+import { usePipelineAccess } from "@/api/queries/access";
 import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/connections";
 import { createGetPipelineInput, useGetPipelineQuery } from "@/api/queries/pipelines";
 
@@ -86,7 +87,8 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
     options: { enabled: !!sourceId },
   });
   const canSubset = canPipelineRunSubset(pipeline, sourceData?.connection);
-  const canResync = canPipelineRunResync(pipeline, sourceData?.connection);
+  const canConfigure = usePipelineAccess({ pipelineId: pipeline.id }).canUpdate !== false;
+  const canResync = canConfigure && canPipelineRunResync(pipeline, sourceData?.connection);
   const hasResourceOptions = canSubset || canResync;
   const defaultWorkerConfiguration = formatWorkerConfiguration(workerConfiguration);
   const [state, setState] = useState<PipelineRunModalState>(() =>
@@ -97,9 +99,11 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
     }),
   );
 
-  const parsed = parseWorkerConfiguration(state.workerConfiguration);
+  // A caller who may not configure the worker runs with the pipeline's own.
+  const workerText = canConfigure ? state.workerConfiguration : defaultWorkerConfiguration;
+  const parsed = parseWorkerConfiguration(workerText);
   const isWorkerDefault =
-    state.workerConfiguration === defaultWorkerConfiguration ||
+    workerText === defaultWorkerConfiguration ||
     (!parsed.error && isWorkerConfigurationEqual(parsed.configuration, workerConfiguration));
   const runResources = canSubset ? state.selectedResources : resources;
   const isSubset = runResources.length < resources.length;
@@ -241,19 +245,21 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
             </Flex>
           </Widget>
         )}
-        <Widget
-          isCollapsible
-          defaultIsOpen
-          header="Worker configuration"
-          actions={<PipelineRunModalSectionChip isDefault={isWorkerDefault} />}
-        >
-          <PipelineWorkerConfigurationEditor
-            value={state.workerConfiguration}
-            onChange={handleWorkerConfigurationChange}
-            error={parsed.error}
-            isPerRun
-          />
-        </Widget>
+        {canConfigure && (
+          <Widget
+            isCollapsible
+            defaultIsOpen
+            header="Worker configuration"
+            actions={<PipelineRunModalSectionChip isDefault={isWorkerDefault} />}
+          >
+            <PipelineWorkerConfigurationEditor
+              value={state.workerConfiguration}
+              onChange={handleWorkerConfigurationChange}
+              error={parsed.error}
+              isPerRun
+            />
+          </Widget>
+        )}
       </Flex>
     </Modal>
   );

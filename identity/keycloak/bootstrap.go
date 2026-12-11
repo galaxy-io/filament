@@ -3,11 +3,13 @@ package keycloak
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
+	"connectrpc.com/connect"
 	"golang.org/x/oauth2"
 
 	authv1 "github.com/galaxy-io/filament/api/auth/v1"
@@ -180,7 +182,7 @@ func (p *Provider) ensureRoles(ctx context.Context) error {
 	for _, role := range existing {
 		have[role.Name] = role
 	}
-	for _, key := range identity.RoleKeys() {
+	for _, key := range identity.GrantKeys() {
 		if _, ok := have[key]; ok {
 			continue
 		}
@@ -336,23 +338,40 @@ func (p *Provider) bootstrapServiceAccount(ctx context.Context, org organization
 	if err := p.admin.addMember(ctx, org.ID, user.ID); err != nil && !isStatus(err, http.StatusConflict) {
 		return fmt.Errorf("add member: %w", err)
 	}
-	if err := p.grantRole(ctx, user.ID, identity.RoleKey(authv1.Role_ROLE_ADMIN)); err != nil {
+	adminKey, err := p.access.Grant(authv1.Role_ROLE_ADMIN)
+	if err != nil {
+		return err
+	}
+	if err := p.grantRole(ctx, user.ID, adminKey); err != nil {
 		return fmt.Errorf("grant admin: %w", err)
 	}
-	return nil
+	// A configured person is the first admin when there is one.
+	if b.AdminEmail != "" {
+		return nil
+	}
+	return p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: org.Alias, UserID: user.ID, Machine: true})
 }
 
 // bootstrapAdmin converges the person who administers the tenant with the
 // password the deployer chose. A missing user is created signed-in-ready
 // with the Admin role. An existing one is left alone: the members page owns
-// the role from then on, and a password changed since is kept.
+// the role from then on, and a password changed since is kept. An existing
+// one outside the tenant is logged and skipped.
 //
 // The realm's user profile requires a name before anyone can sign in; the
 // tenant supplies one until the admin is known by a better one.
 func (p *Provider) bootstrapAdmin(ctx context.Context, org organizationRep, b Bootstrap) error {
-	_, err := p.admin.userByEmail(ctx, b.AdminEmail)
+	existing, err := p.admin.userByEmail(ctx, b.AdminEmail)
 	if err == nil {
-		return nil
+		// The email is realm-wide, so only a member of this tenant is its admin.
+		if err := p.requireMember(ctx, org, existing.ID); err != nil {
+			if connect.CodeOf(err) != connect.CodeNotFound {
+				return fmt.Errorf("check bootstrap admin membership: %w", err)
+			}
+			slog.WarnContext(ctx, "bootstrap admin is not a member of the tenant, so it is not made the tenant's first Admin", "tenant", b.Tenant)
+			return nil
+		}
+		return p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: org.Alias, UserID: existing.ID})
 	}
 	if !isStatus(err, http.StatusNotFound) {
 		return fmt.Errorf("resolve admin: %w", err)
@@ -372,8 +391,12 @@ func (p *Provider) bootstrapAdmin(ctx context.Context, org organizationRep, b Bo
 	if err := p.admin.addMember(ctx, org.ID, id); err != nil {
 		return fmt.Errorf("add member: %w", p.discardUser(ctx, id, err))
 	}
-	if err := p.grantRole(ctx, id, identity.RoleKey(authv1.Role_ROLE_ADMIN)); err != nil {
+	adminKey, err := p.access.Grant(authv1.Role_ROLE_ADMIN)
+	if err != nil {
+		return err
+	}
+	if err := p.grantRole(ctx, id, adminKey); err != nil {
 		return fmt.Errorf("grant admin: %w", p.discardUser(ctx, id, err))
 	}
-	return nil
+	return p.access.TenantCreated(ctx, identity.Caller{TenantExternalID: org.Alias, UserID: id})
 }

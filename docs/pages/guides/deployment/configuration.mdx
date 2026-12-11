@@ -224,6 +224,7 @@ Galaxy products link to each other, such as Filament opening Alchemy to write a 
 |---|---|---|
 | `GALAXY_ALCHEMY_URL` | unset | Where Alchemy's web application is served, such as `https://alchemy.example.com`. Chart value `galaxy.productUrls.alchemy` |
 | `GALAXY_FILAMENT_URL` | unset | Where Filament's web application is served, such as `https://filament.example.com`. Chart value `galaxy.productUrls.filament` |
+| `GALAXY_LATCHKEY_URL` | unset | Where Latchkey's admin UI is served. With `LATCHKEY_MODE=remote` the members pages link there to manage roles. Chart value `galaxy.productUrls.latchkey` |
 
 ### Webhooks
 
@@ -301,6 +302,26 @@ Filament verifies nothing in these headers. The gateway must strip any copy a cl
 </Warning>
 
 Only the server reads authentication variables.
+
+### Access control
+
+With an identity provider, Filament can hand its access decisions to
+[Latchkey](https://latchkey.getgalaxy.io). See
+[Access control](/pages/guides/deployment/access-control) for what each mode
+does.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LATCHKEY_MODE` | `off` | `off`, `shadow` or `remote`. `shadow` and `remote` need `AUTH_PROVIDER`. Chart value `latchkey.mode` |
+| `LATCHKEY_ADDR` | unset | Latchkey service address, such as `http://latchkey:8080`. Required in `shadow` and `remote`. Chart value `latchkey.addr` |
+| `LATCHKEY_TOKEN_FILE` | unset | File holding the token the server calls Latchkey with, read on every call so a rotated token is picked up. Required in `shadow` and `remote`, and refused when empty. The chart mounts a projected service account token with audience `latchkey.tokenAudience` |
+
+Latchkey must list the server's identity as the owner of the `filament`
+domain in `LATCHKEY_DOMAINS`. In Kubernetes that is
+`service:system:serviceaccount:<namespace>:<server service account>`.
+The server is not ready in `remote` mode until Latchkey has accepted its kinds.
+
+Only the server reads these variables.
 
 ## Control plane
 

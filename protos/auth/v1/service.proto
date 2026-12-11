@@ -5,6 +5,7 @@ package auth.v1;
 import "auth/v1/members.proto";
 import "auth/v1/service_accounts.proto";
 import "auth/v1/session.proto";
+import "latchkey/v1/options.proto";
 
 // AuthService is filament's identity surface. It is optional: with no
 // provider configured the server leaves it unimplemented and the API is
@@ -15,27 +16,80 @@ import "auth/v1/session.proto";
 // tenant until sign-in completes. Everything else is authenticated and
 // scoped to the caller's own tenant.
 service AuthService {
+  option (latchkey.v1.kind) = {
+    name: "filament.member"
+    display_name: "Member"
+    admin_only: true
+    actions: [ACTION_CREATE, ACTION_READ, ACTION_UPDATE, ACTION_DELETE]
+  };
+
   // Session; pre-token, public. An empty issuer means auth is disabled.
-  rpc GetAuthConfig(GetAuthConfigRequest) returns (GetAuthConfigResponse);
-  rpc Login(LoginRequest) returns (LoginResponse);
-  rpc GetToken(GetTokenRequest) returns (GetTokenResponse);
-  rpc Logout(LogoutRequest) returns (LogoutResponse);
-  rpc Register(RegisterRequest) returns (RegisterResponse);
-  rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse);
+  rpc GetAuthConfig(GetAuthConfigRequest) returns (GetAuthConfigResponse) {
+    option (latchkey.v1.public) = true;
+  }
+  rpc Login(LoginRequest) returns (LoginResponse) {
+    option (latchkey.v1.public) = true;
+  }
+  rpc GetToken(GetTokenRequest) returns (GetTokenResponse) {
+    option (latchkey.v1.public) = true;
+  }
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {
+    option (latchkey.v1.public) = true;
+  }
+  rpc Register(RegisterRequest) returns (RegisterResponse) {
+    option (latchkey.v1.public) = true;
+  }
+  rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse) {
+    option (latchkey.v1.public) = true;
+  }
 
   // Session; authenticated. The UI's sign-in check.
-  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse) {
+    option (latchkey.v1.authenticated) = true;
+  }
 
   // Members; authenticated tenant administration.
-  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
-  rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse);
-  rpc SetMemberRole(SetMemberRoleRequest) returns (SetMemberRoleResponse);
-  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
+    option (latchkey.v1.authenticated) = true;
+  }
+  rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.member", action: ACTION_CREATE};
+  }
+  rpc SetMemberRole(SetMemberRoleRequest) returns (SetMemberRoleResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.member"
+      action: ACTION_UPDATE
+      id_field: "user_id"
+    };
+  }
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.member"
+      action: ACTION_DELETE
+      id_field: "user_id"
+    };
+  }
 
   // Service accounts; authenticated tenant administration. Secrets are only
   // returned by create and rotate and cannot be retrieved later.
-  rpc ListServiceAccounts(ListServiceAccountsRequest) returns (ListServiceAccountsResponse);
-  rpc CreateServiceAccount(CreateServiceAccountRequest) returns (CreateServiceAccountResponse);
-  rpc RotateServiceAccountSecret(RotateServiceAccountSecretRequest) returns (RotateServiceAccountSecretResponse);
-  rpc RemoveServiceAccount(RemoveServiceAccountRequest) returns (RemoveServiceAccountResponse);
+  rpc ListServiceAccounts(ListServiceAccountsRequest) returns (ListServiceAccountsResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.member", action: ACTION_READ};
+  }
+  rpc CreateServiceAccount(CreateServiceAccountRequest) returns (CreateServiceAccountResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.member", action: ACTION_CREATE};
+  }
+  rpc RotateServiceAccountSecret(RotateServiceAccountSecretRequest) returns (RotateServiceAccountSecretResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.member"
+      action: ACTION_UPDATE
+      id_field: "user_id"
+    };
+  }
+  rpc RemoveServiceAccount(RemoveServiceAccountRequest) returns (RemoveServiceAccountResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "filament.member"
+      action: ACTION_DELETE
+      id_field: "user_id"
+    };
+  }
 }

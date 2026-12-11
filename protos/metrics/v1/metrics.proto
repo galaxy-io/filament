@@ -2,13 +2,26 @@ syntax = "proto3";
 
 package metrics.v1;
 
+import "latchkey/v1/options.proto";
+
 // MetricsService is a generic, read-only aggregation surface: two query
 // primitives (bucketed timeseries, windowed aggregate) parameterized by
 // metric and dimension enums. New metrics/dimensions are enum additions;
 // the RPC surface never changes.
 service MetricsService {
-  rpc QueryTimeseries(QueryTimeseriesRequest) returns (QueryTimeseriesResponse);
-  rpc QueryAggregate(QueryAggregateRequest) returns (QueryAggregateResponse);
+  option (latchkey.v1.kind) = {
+    name: "filament.run"
+    display_name: "Run"
+    parent_kind: "filament.pipeline"
+    actions: [ACTION_READ]
+  };
+
+  rpc QueryTimeseries(QueryTimeseriesRequest) returns (QueryTimeseriesResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.run", action: ACTION_READ};
+  }
+  rpc QueryAggregate(QueryAggregateRequest) returns (QueryAggregateResponse) {
+    option (latchkey.v1.requires) = {kind: "filament.run", action: ACTION_READ};
+  }
 }
 
 // Metric is an aggregatable measure over runs. RUN_COUNT/RUN_RECORDS/RUN_BYTES

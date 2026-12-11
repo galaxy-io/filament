@@ -26,9 +26,13 @@ import { getErrorMessage } from "@/utils/errors";
 
 interface PipelinePageActiveRunActionsProps {
   run: RunInfo;
+  canSignal: boolean;
 }
 
-const PipelinePageActiveRunActions: FC<PipelinePageActiveRunActionsProps> = ({ run }) => {
+const PipelinePageActiveRunActions: FC<PipelinePageActiveRunActionsProps> = ({
+  run,
+  canSignal,
+}) => {
   const { toast } = useToast();
   const { mutate: signalRun, isPending: isSignaling, variables } = useSignalRunMutation();
 
@@ -66,24 +70,28 @@ const PipelinePageActiveRunActions: FC<PipelinePageActiveRunActionsProps> = ({ r
         executionStatus={run.executionStatus}
         error={run.error}
       />
-      <Button
-        label={isResuming ? "Resume" : "Pause"}
-        icon={isResuming ? PlayIcon : PauseIcon}
-        iconWeight={IconWeight.FILL}
-        variant={ButtonVariant.SECONDARY}
-        isLoading={pendingSignal === pauseSignal}
-        isDisabled={isStopping || isBlocked || pendingSignal === stopSignal}
-        onClick={() => handleSignal(pauseSignal)}
-      />
-      <Button
-        label="Stop"
-        icon={StopIcon}
-        iconWeight={IconWeight.FILL}
-        variant={ButtonVariant.ERROR}
-        isLoading={pendingSignal === stopSignal}
-        isDisabled={isStopping || pendingSignal === pauseSignal}
-        onClick={() => handleSignal(stopSignal)}
-      />
+      {canSignal && (
+        <>
+          <Button
+            label={isResuming ? "Resume" : "Pause"}
+            icon={isResuming ? PlayIcon : PauseIcon}
+            iconWeight={IconWeight.FILL}
+            variant={ButtonVariant.SECONDARY}
+            isLoading={pendingSignal === pauseSignal}
+            isDisabled={isStopping || isBlocked || pendingSignal === stopSignal}
+            onClick={() => handleSignal(pauseSignal)}
+          />
+          <Button
+            label="Stop"
+            icon={StopIcon}
+            iconWeight={IconWeight.FILL}
+            variant={ButtonVariant.ERROR}
+            isLoading={pendingSignal === stopSignal}
+            isDisabled={isStopping || pendingSignal === pauseSignal}
+            onClick={() => handleSignal(stopSignal)}
+          />
+        </>
+      )}
     </>
   );
 };

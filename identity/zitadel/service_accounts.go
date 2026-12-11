@@ -88,14 +88,14 @@ func (p *Provider) ListServiceAccounts(ctx context.Context, _ *connect.Request[a
 	}
 	return connect.NewResponse(&authv1.ListServiceAccountsResponse{
 		ServiceAccounts: accounts,
-		CanManage:       caller.IsAdmin(),
+		CanManage:       p.access.CanManage(caller),
 	}), nil
 }
 
 // CreateServiceAccount creates a JWT machine user, grants its filament role,
 // and returns the client secret exactly once.
 func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Request[authv1.CreateServiceAccountRequest]) (*connect.Response[authv1.CreateServiceAccountResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +103,9 @@ func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Reques
 	if name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name is required"))
 	}
-	roleKey := identity.RoleKey(req.Msg.GetRole())
-	if roleKey == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("role is required"))
+	roleKey, err := p.access.Grant(req.Msg.GetRole())
+	if err != nil {
+		return nil, err
 	}
 	description := strings.TrimSpace(req.Msg.GetDescription())
 	created, err := p.api.UserServiceV2().CreateUser(ctx, &userv2.CreateUserRequest{
@@ -144,7 +144,7 @@ func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Reques
 			ClientId:    userID,
 			Name:        name,
 			Description: description,
-			Role:        req.Msg.GetRole(),
+			Role:        identity.RoleFromKey(roleKey),
 		},
 		ClientSecret: secret.GetClientSecret(),
 	}), nil
@@ -153,7 +153,7 @@ func (p *Provider) CreateServiceAccount(ctx context.Context, req *connect.Reques
 // RotateServiceAccountSecret invalidates the current client secret and returns
 // its replacement exactly once.
 func (p *Provider) RotateServiceAccountSecret(ctx context.Context, req *connect.Request[authv1.RotateServiceAccountSecretRequest]) (*connect.Response[authv1.RotateServiceAccountSecretResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (p *Provider) RotateServiceAccountSecret(ctx context.Context, req *connect.
 
 // RemoveServiceAccount deletes a machine user in the caller's organization.
 func (p *Provider) RemoveServiceAccount(ctx context.Context, req *connect.Request[authv1.RemoveServiceAccountRequest]) (*connect.Response[authv1.RemoveServiceAccountResponse], error) {
-	caller, err := adminCaller(ctx)
+	caller, err := p.adminCaller(ctx)
 	if err != nil {
 		return nil, err
 	}

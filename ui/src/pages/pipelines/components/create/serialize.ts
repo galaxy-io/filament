@@ -15,8 +15,6 @@ import {
 import {
   type CreatePipelineRequest,
   CreatePipelineRequestSchema,
-  type CreatePipelineVersionRequest,
-  CreatePipelineVersionRequestSchema,
   type Pipeline,
   type PipelineEdge,
   PipelineEdgeSchema,
@@ -29,9 +27,9 @@ import {
 } from "@/gen/ingestion/v1/pipelines_pb";
 
 import type {
+  CreatePipelineModalContextValue,
   CreatePipelineModalResourceRow,
   CreatePipelineModalSinkRow,
-  CreatePipelineModalState,
 } from "@/pages/pipelines/components/create/types";
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
 import type { PipelineNotifierState } from "@/pages/pipelines/components/notifier/types";
@@ -162,48 +160,29 @@ const createEdges = ({
   );
 };
 
-export const mapCreatePipelineStateToVersionRequest = ({
-  sourceConnection,
-  rowsBySink,
-  sinks,
-  nodeConfigs,
-  replication,
-  executionMode,
-  pipelineId,
-  webhook,
-}: {
-  sourceConnection: Connection | null;
-  rowsBySink: Record<Connection["id"], CreatePipelineModalResourceRow[]>;
-  sinks: CreatePipelineModalSinkRow[];
-  nodeConfigs: Record<Connection["id"], PipelineNodeConfig>;
-  replication: ReplicationMode;
-  executionMode: ExecutionMode;
-  pipelineId: Pipeline["id"];
-  webhook: WebhookSpec | undefined;
-}): CreatePipelineVersionRequest =>
-  create(CreatePipelineVersionRequestSchema, {
-    pipelineId,
-    graph: {
-      nodes: createNodes(sourceConnection, sinks, nodeConfigs),
-      edges: createEdges({
-        sourceConnection,
-        rowsBySink,
-        sinks,
-        hasReadLevers:
-          replication !== ReplicationMode.CDC && executionMode !== ExecutionMode.CONTINUOUS,
-        webhook,
-      }),
-    },
-  });
-
+// The pipeline's first version is saved with it, in one call, so a caller
+// who may create but not update a pipeline is never left with an empty one.
 export const mapCreatePipelineStateToRequest = (
-  state: CreatePipelineModalState,
+  state: CreatePipelineModalContextValue,
   name: Pipeline["name"],
+  webhook: WebhookSpec | undefined,
 ): CreatePipelineRequest =>
   create(CreatePipelineRequestSchema, {
     executionMode: state.executionMode,
     name: name.trim(),
     description: state.description.trim(),
+    graph: {
+      nodes: createNodes(state.sourceConnection, state.sinks, state.nodeConfigs),
+      edges: createEdges({
+        sourceConnection: state.sourceConnection,
+        rowsBySink: state.rowsBySink,
+        sinks: state.sinks,
+        hasReadLevers:
+          state.replication !== ReplicationMode.CDC &&
+          state.executionMode !== ExecutionMode.CONTINUOUS,
+        webhook,
+      }),
+    },
     schedule:
       state.executionMode !== ExecutionMode.CONTINUOUS && state.schedule.isEnabled
         ? {

@@ -52,6 +52,7 @@ interface SettingsTeamInviteModalProps {
   isOpen: boolean;
   view: SettingsTeamView | undefined;
   inviteToken?: string;
+  hasRoles: boolean;
   onViewChange: (view: SettingsTeamView, inviteToken?: string) => void;
   onClose: () => void;
 }
@@ -60,6 +61,7 @@ const SettingsTeamInviteModal: FC<SettingsTeamInviteModalProps> = ({
   isOpen,
   view,
   inviteToken,
+  hasRoles,
   onViewChange,
   onClose,
 }) => {
@@ -192,16 +194,18 @@ const SettingsTeamInviteModal: FC<SettingsTeamInviteModalProps> = ({
             fillWidth
             isRequired
           />
-          <SelectInput
-            label="Role"
-            options={SETTINGS_ROLE_OPTIONS}
-            value={String(state.role)}
-            onChange={(id) =>
-              setState((prev) => ({ ...prev, role: mapOptionIdToEnum(Role, id ?? "") }))
-            }
-            fillWidth
-            isRequired
-          />
+          {hasRoles && (
+            <SelectInput
+              label="Role"
+              options={SETTINGS_ROLE_OPTIONS}
+              value={String(state.role)}
+              onChange={(id) =>
+                setState((prev) => ({ ...prev, role: mapOptionIdToEnum(Role, id ?? "") }))
+              }
+              fillWidth
+              isRequired
+            />
+          )}
           {state.error && (
             <Box fillWidth>
               <Alert variant={AlertVariant.ERROR}>{state.error}</Alert>

@@ -82,18 +82,9 @@ func (a *Server) PutWebhookEndpoint(ctx context.Context, req *connect.Request[in
 	if err != nil {
 		return nil, err
 	}
-	var previous webhooks.Endpoint
-	if expected > 0 {
-		previous, err = a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, sourceID)
-		if errors.Is(err, filament.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		if previous.Revision != expected {
-			return nil, connect.NewError(connect.CodeAborted, filament.ErrVersionConflict)
-		}
+	previous, err := a.previousWebhookEndpoint(ctx, tenant, sourceID, expected, in.GetPipelineId())
+	if err != nil {
+		return nil, err
 	}
 	ingress, err := webhooks.ParseIngress(spec.Ingress)
 	if err != nil {
@@ -153,6 +144,53 @@ func (a *Server) PutWebhookEndpoint(ctx context.Context, req *connect.Request[in
 	return connect.NewResponse(&ingestionv1.PutWebhookEndpointResponse{
 		Endpoint: a.webhookEndpointProto(endpoint, time.Now()), MintedSecret: minted,
 	}), nil
+}
+
+// previousWebhookEndpoint is the endpoint an update at revision expected
+// replaces, or none for a create. The annotation checks the pipeline the
+// request binds. Moving the endpoint off another live pipeline removes that
+// pipeline's binding, so it needs Update on that pipeline too.
+func (a *Server) previousWebhookEndpoint(ctx context.Context, tenant filament.TenantID, sourceID string, expected int64, pipelineID string) (webhooks.Endpoint, error) {
+	if expected == 0 {
+		return webhooks.Endpoint{}, nil
+	}
+	previous, err := a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, sourceID)
+	if errors.Is(err, filament.ErrNotFound) {
+		return webhooks.Endpoint{}, connect.NewError(connect.CodeNotFound, err)
+	}
+	if err != nil {
+		return webhooks.Endpoint{}, connect.NewError(connect.CodeInternal, err)
+	}
+	if previous.Revision != expected {
+		return webhooks.Endpoint{}, connect.NewError(connect.CodeAborted, filament.ErrVersionConflict)
+	}
+	if previous.PipelineID == "" || previous.PipelineID == pipelineID {
+		return previous, nil
+	}
+	live, err := a.pipelineLive(ctx, tenant, previous.PipelineID)
+	if err != nil {
+		return webhooks.Endpoint{}, err
+	}
+	if live {
+		if err := a.requirePipelineUpdate(ctx, previous.PipelineID); err != nil {
+			return webhooks.Endpoint{}, err
+		}
+	}
+	return previous, nil
+}
+
+// pipelineLive reports whether pipeline id exists and is not deleted. A
+// binding to a deleted pipeline delivers nothing, so moving it off needs no
+// check on that pipeline.
+func (a *Server) pipelineLive(ctx context.Context, tenant filament.TenantID, id string) (bool, error) {
+	pipeline, err := a.store.LoadPipeline(ctx, tenant, id)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, err)
+	}
+	return pipeline.GetDeletedAt() == 0, nil
 }
 
 // webhookSpec returns the webhook spec of an active source connection whose

@@ -27,6 +27,7 @@
 package keycloak
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,8 @@ type Options struct {
 	// Bootstrap, when set, is a tenant converged on every boot with whoever
 	// gets in first.
 	Bootstrap Bootstrap
+	// Roles says where roles live. Nil is identity.ProviderRoles.
+	Roles identity.Roles
 }
 
 // Bootstrap names a tenant and who gets in first: a service account that
@@ -115,6 +118,7 @@ type Provider struct {
 	// inviteOnly refuses registration: an admin was bootstrapped and people
 	// join by invitation.
 	inviteOnly bool
+	access     identity.Roles
 	// callers caches session cookie -> cachedCaller so a browser's requests
 	// do not each round-trip to Keycloak.
 	callers sync.Map
@@ -171,6 +175,7 @@ func New(ctx context.Context, opts Options) (*Provider, error) {
 		admin:         &admin{base: adminBase, client: credentials.Client(context.WithoutCancel(ctx))},
 		secureCookies: strings.HasPrefix(opts.UIOrigin, "https://"),
 		inviteOnly:    opts.Bootstrap.AdminEmail != "",
+		access:        cmp.Or[identity.Roles](opts.Roles, identity.ProviderRoles{}),
 	}
 	if err := p.bootstrap(ctx); err != nil {
 		return nil, fmt.Errorf("keycloak bootstrap: %w", err)
@@ -203,7 +208,14 @@ func splitIssuer(issuer string) (server, realm string, err error) {
 // the session cookie Login set.
 func (p *Provider) Authenticate(ctx context.Context, header http.Header) (identity.Caller, error) {
 	if bearer, ok := strings.CutPrefix(header.Get("Authorization"), "Bearer "); ok && bearer != "" {
-		return p.authenticateToken(ctx, bearer)
+		caller, err := p.authenticateToken(ctx, bearer)
+		if err != nil {
+			return identity.Caller{}, err
+		}
+		// Filament mints bearer tokens only for service accounts, through
+		// GetToken. People sign in with a session.
+		caller.Machine = true
+		return caller, nil
 	}
 	if session, ok := sessionFromCookie(header); ok {
 		return p.authenticateSession(ctx, session)
@@ -246,13 +258,10 @@ func (p *Provider) authenticateToken(ctx context.Context, bearer string) (identi
 		TenantExternalID: c.Organizations[0],
 		TenantName:       c.Organizations[0],
 	}
-	for _, key := range c.ResourceAccess[p.clientID].Roles {
-		if role := identity.RoleFromKey(key); role != authv1.Role_ROLE_UNSPECIFIED {
-			caller.Roles = append(caller.Roles, role)
-		}
-	}
-	if len(caller.Roles) == 0 {
-		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("token carries no Filament role"))
+	var signIn bool
+	caller.Roles, signIn = identity.Granted(c.ResourceAccess[p.clientID].Roles)
+	if !signIn {
+		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("token carries no Filament grant"))
 	}
 	return caller, nil
 }
@@ -269,13 +278,13 @@ func (p *Provider) GetAuthConfig(_ context.Context, _ *connect.Request[authv1.Ge
 
 // adminCaller resolves the caller the interceptor stashed and requires
 // tenant administration.
-func adminCaller(ctx context.Context) (identity.Caller, error) {
+func (p *Provider) adminCaller(ctx context.Context) (identity.Caller, error) {
 	c, ok := identity.CallerFrom(ctx)
 	if !ok {
 		return identity.Caller{}, connect.NewError(connect.CodeUnauthenticated, errors.New("unauthenticated"))
 	}
-	if !c.IsAdmin() {
-		return identity.Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("only admins can manage the team"))
+	if err := p.access.RequireAdmin(c); err != nil {
+		return identity.Caller{}, err
 	}
 	return c, nil
 }
