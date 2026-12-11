@@ -29,6 +29,10 @@ type ingestStream interface {
 // (see sdk.go) so the sink is unit-testable with a fake.
 type ingestClient interface {
 	OpenStream(ctx context.Context, table string, schemaIPC []byte) (ingestStream, error)
+	// OpenPersistent creates a persistent stream of JSON records for table, or
+	// resumes stream id when it is not empty. A stream another session still
+	// holds fails with errStreamBusy.
+	OpenPersistent(ctx context.Context, table, id string) (persistentStream, error)
 	Close() error
 }
 
@@ -56,6 +60,9 @@ type Sink struct {
 	schemas     map[string]*arrow.Schema
 	schemaReady bool
 	setupErrs   []error
+	// persistent is set for exactly_once delivery in a continuous run, which
+	// writes JSON records to persistent streams instead of Arrow batches.
+	persistent *persistentState
 }
 
 // New returns an unconfigured sink backed by the official Zerobus SDK and the
@@ -79,6 +86,9 @@ func (s *Sink) Validate(cfg filament.Config) error {
 		return fmt.Errorf("databrickszerobus sink: connection config: %w", err)
 	}
 	if err := validateCompression(strings.TrimSpace(cfg.String("ipc_compression"))); err != nil {
+		return fmt.Errorf("databrickszerobus sink: %w", err)
+	}
+	if err := validateDelivery(strings.TrimSpace(cfg.String("delivery"))); err != nil {
 		return fmt.Errorf("databrickszerobus sink: %w", err)
 	}
 	return nil
@@ -128,6 +138,10 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	if err := validateCompression(compression); err != nil {
 		return fmt.Errorf("databrickszerobus sink: %w", err)
 	}
+	delivery := strings.TrimSpace(cfg.String("delivery"))
+	if err := validateDelivery(delivery); err != nil {
+		return fmt.Errorf("databrickszerobus sink: %w", err)
+	}
 	client, err := s.factory()(resolved, compression)
 	if err != nil {
 		return fmt.Errorf("databrickszerobus sink: open: %w", err)
@@ -145,6 +159,12 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.schemas = map[string]*arrow.Schema{}
 	s.schemaReady = false
 	s.setupErrs = nil
+	s.persistent = nil
+	// Only a continuous run certifies evidence, so a bounded run keeps the
+	// Arrow Flight path whatever the delivery.
+	if delivery == deliveryExactlyOnce && run.Options.Execution == filament.ExecutionContinuous {
+		s.persistent = newPersistentState()
+	}
 	return nil
 }
 
@@ -153,6 +173,9 @@ func (s *Sink) Commit(ctx context.Context) error {
 	defer clear(s.streams)
 	if s.client == nil {
 		return nil
+	}
+	if s.persistent != nil {
+		return s.finishPersistent(true)
 	}
 	var first error
 	for resource, stream := range s.streams {
@@ -179,6 +202,7 @@ func (s *Sink) Abort(ctx context.Context) error {
 	if s.client == nil {
 		return nil
 	}
+	_ = s.finishPersistent(false)
 	for _, stream := range s.streams {
 		_ = stream.Close()
 	}

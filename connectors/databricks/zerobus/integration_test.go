@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
 	"github.com/galaxy-io/filament"
@@ -116,6 +118,111 @@ func buildIntegrationBatch(t *testing.T, rs rowmodel.Schema) *arrowbatch.Batch {
 	rb.Field(0).(*array.Int64Builder).AppendValues([]int64{1, 2, 3}, nil)
 	rb.Field(1).(*array.StringBuilder).AppendValues([]string{"alice", "bob", "carol"}, nil)
 	rb.Field(2).(*array.Float64Builder).AppendValues([]float64{10.5, 20.25, 30.0}, nil)
+	b := arrowbatch.NewBatch(rb.NewRecord(), arrowbatch.Operations{})
+	b.Resource = rs.Resource
+	return b
+}
+
+// TestZerobusExactlyOnceIntegration drives the exactly_once path against a real
+// workspace through the window it exists for. Epoch 2 lands and its evidence
+// is lost, as when a worker stops after Commit and before certification. The
+// replay resumes from epoch 1's evidence with the same rows in other batches,
+// and the table must end with every id once. Needs DBZ_WAREHOUSE_ID to create
+// the table. Count the ids in Databricks after the run.
+func TestZerobusExactlyOnceIntegration(t *testing.T) {
+	env := func(k string) string { return os.Getenv(k) }
+	for _, k := range []string{"DBZ_WORKSPACE_URL", "DBZ_ZEROBUS_ENDPOINT", "DBZ_CLIENT_ID", "DBZ_CLIENT_SECRET", "DBZ_CATALOG", "DBZ_SCHEMA", "DBZ_WAREHOUSE_ID"} {
+		if env(k) == "" {
+			t.Skipf("skipping: %s not set", k)
+		}
+	}
+	resource := fmt.Sprintf("filament_zerobus_eos_%d", time.Now().Unix())
+	cfg := map[string]any{
+		"workspace_url":    env("DBZ_WORKSPACE_URL"),
+		"zerobus_endpoint": env("DBZ_ZEROBUS_ENDPOINT"),
+		"client_id":        env("DBZ_CLIENT_ID"),
+		"client_secret":    env("DBZ_CLIENT_SECRET"),
+		"catalog":          env("DBZ_CATALOG"),
+		"schema":           env("DBZ_SCHEMA"),
+		"warehouse_id":     env("DBZ_WAREHOUSE_ID"),
+		"create_table":     true,
+		"delivery":         "exactly_once",
+	}
+	rs := rowmodel.Schema{Resource: resource, Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "day", Logical: rowmodel.LogicalDate, Nullable: true},
+		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2, Nullable: true},
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	run := filament.RunSpec{
+		Run:           filament.RunID("integration-eos"),
+		Sink:          filament.Ref{Connector: "databrickszerobus", Config: cfg},
+		WritePolicies: map[string]filament.WritePolicy{"": filament.WritePolicyForIngestion(filament.IngestionFullAppend)},
+		Options:       filament.RunOptions{Execution: filament.ExecutionContinuous},
+	}
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = resource
+	// epoch writes ids in batches of sizes on a fresh sink, as a continuous run
+	// does for each epoch, and returns the evidence it reported.
+	epoch := func(certified map[string]filament.ResumedEvidence, from int64, sizes ...int) map[string]filament.ResumedEvidence {
+		t.Helper()
+		sink := zerobus.New()
+		if err := sink.Open(ctx, run); err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer func() { _ = sink.Close(ctx) }()
+		if err := sink.EnsureSchema(ctx, resource, rs); err != nil {
+			t.Fatalf("EnsureSchema: %v", err)
+		}
+		if err := sink.ResumeEvidence(ctx, certified); err != nil {
+			t.Fatalf("ResumeEvidence: %v", err)
+		}
+		if err := sink.Begin(ctx); err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		for i, size := range sizes {
+			b := eosBatch(t, rs, from, size)
+			b.Seq = uint64(i + 1)
+			from += int64(size)
+			if _, err := sink.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); err != nil {
+				b.Release()
+				t.Fatalf("Apply: %v", err)
+			}
+			b.Release()
+		}
+		evidence, err := sink.Evidence()
+		if err != nil {
+			t.Fatalf("Evidence: %v", err)
+		}
+		if err := sink.Commit(ctx); err != nil {
+			t.Fatalf("Commit: %v", err)
+		}
+		out := map[string]filament.ResumedEvidence{}
+		for destination, e := range evidence {
+			out[destination] = filament.ResumedEvidence{Evidence: e, Repeats: true}
+			t.Logf("evidence %s", e.Payload)
+		}
+		return out
+	}
+	certified := epoch(nil, 1, 3) // ids 1-3, certified
+	_ = epoch(certified, 4, 3)    // ids 4-6 land, certification lost
+	_ = epoch(certified, 4, 1, 4) // replay ids 4-8 in other batches
+	t.Logf("expect ids 1-8 once each in %s.%s.%s", env("DBZ_CATALOG"), env("DBZ_SCHEMA"), resource)
+}
+
+// eosBatch builds n rows with ids from first on.
+func eosBatch(t *testing.T, rs rowmodel.Schema, first int64, n int) *arrowbatch.Batch {
+	t.Helper()
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(rs))
+	defer rb.Release()
+	for i := range int64(n) {
+		rb.Field(0).(*array.Int64Builder).Append(first + i)
+		rb.Field(1).(*array.Date32Builder).Append(arrow.Date32(20432))
+		rb.Field(2).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
+		rb.Field(3).(*array.Decimal128Builder).Append(decimal128.FromI64(1234 + first + i))
+	}
 	b := arrowbatch.NewBatch(rb.NewRecord(), arrowbatch.Operations{})
 	b.Resource = rs.Resource
 	return b

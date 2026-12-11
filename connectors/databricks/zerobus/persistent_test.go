@@ -1,0 +1,434 @@
+package zerobus
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+
+	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/databricks/internal/connection"
+	"github.com/galaxy-io/filament/rowmodel"
+)
+
+// fakePersistentServer keeps persistent streams the way Zerobus does: records
+// commit on flush or close, a resume reports the last committed offset, and a
+// stream one session holds refuses another.
+type fakePersistentServer struct {
+	streams map[string]*fakeServerStream
+	created int
+	// busy refuses that many resumes as if another session held the stream.
+	busy int
+}
+
+type fakeServerStream struct {
+	table     string
+	committed []string
+	open      bool
+}
+
+func (f *fakePersistentServer) open(table, id string) (persistentStream, error) {
+	if f.streams == nil {
+		f.streams = map[string]*fakeServerStream{}
+	}
+	if id == "" {
+		f.created++
+		id = fmt.Sprintf("stream-%d", f.created)
+		f.streams[id] = &fakeServerStream{table: table, open: true}
+		return &fakePersistent{server: f, id: id}, nil
+	}
+	st, ok := f.streams[id]
+	if !ok || st.table != table {
+		return nil, errors.New("no such stream")
+	}
+	if f.busy > 0 || st.open {
+		if f.busy > 0 {
+			f.busy--
+		}
+		return nil, fmt.Errorf("%w: code 14006", errStreamBusy)
+	}
+	st.open = true
+	return &fakePersistent{server: f, id: id, resumed: true}, nil
+}
+
+// rows returns the committed records of the stream for table.
+func (f *fakePersistentServer) rows(table string) []string {
+	var out []string
+	for i := 1; i <= f.created; i++ {
+		if st := f.streams[fmt.Sprintf("stream-%d", i)]; st != nil && st.table == table {
+			out = append(out, st.committed...)
+		}
+	}
+	return out
+}
+
+type fakePersistent struct {
+	server  *fakePersistentServer
+	id      string
+	resumed bool
+	pending []string
+}
+
+func (s *fakePersistent) stream() *fakeServerStream { return s.server.streams[s.id] }
+func (s *fakePersistent) ID() string                { return s.id }
+func (s *fakePersistent) Watermark() (int64, bool) {
+	n := len(s.stream().committed)
+	return int64(n - 1), s.resumed && n > 0
+}
+
+func (s *fakePersistent) IngestJSON(record string) (int64, error) {
+	s.pending = append(s.pending, record)
+	return int64(len(s.stream().committed) + len(s.pending) - 1), nil
+}
+
+func (s *fakePersistent) Flush() error {
+	st := s.stream()
+	st.committed = append(st.committed, s.pending...)
+	s.pending = nil
+	return nil
+}
+
+func (s *fakePersistent) Close() error {
+	_ = s.Flush()
+	s.stream().open = false
+	return nil
+}
+
+// eosWrite is one exactly_once boundary of the sink against the fake server:
+// a fresh instance, as a continuous run gets for each epoch.
+type eosWrite struct {
+	t    *testing.T
+	sink *Sink
+}
+
+func openEOS(t *testing.T, server *fakePersistentServer, certified map[string]filament.ResumedEvidence) eosWrite {
+	t.Helper()
+	fc := &fakeClient{persistent: server}
+	s := &Sink{newClient: func(connection.Resolved, string) (ingestClient, error) { return fc, nil }}
+	run := filament.RunSpec{
+		Run:           "run-1",
+		Sink:          filament.Ref{Connector: sinkName, Config: map[string]any{"workspace_url": "https://dbc-test.cloud.databricks.com", "zerobus_endpoint": "1234.zerobus.us-west-2.cloud.databricks.com", "client_id": "app-id", "client_secret": "secret", "catalog": "main", "schema": "sales", "delivery": "exactly_once"}},
+		WritePolicies: map[string]filament.WritePolicy{"": filament.WritePolicyForIngestion(filament.IngestionFullAppend)},
+		Options:       filament.RunOptions{Execution: filament.ExecutionContinuous},
+	}
+	ctx := context.Background()
+	if err := s.Open(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	s.persistent.wait = time.Millisecond
+	if err := s.EnsureSchema(ctx, "users", testSchema()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumeEvidence(ctx, certified); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return eosWrite{t: t, sink: s}
+}
+
+// apply writes users with ids, in batches of the given sizes.
+func (w eosWrite) apply(ids []int64, sizes ...int) error {
+	w.t.Helper()
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	seq := uint64(0)
+	for _, size := range sizes {
+		chunk := ids[:size]
+		ids = ids[size:]
+		b := usersBatch(w.t, chunk)
+		seq++
+		b.Seq = seq
+		_, err := w.sink.Apply(context.Background(), b, filament.ApplyOptions{Policy: policy})
+		b.Release()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commit reports the write's evidence, commits and closes it, and returns the
+// evidence as the runner would resume the next write with it.
+func (w eosWrite) commit(repeats bool) map[string]filament.ResumedEvidence {
+	w.t.Helper()
+	evidence, err := w.sink.Evidence()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := w.sink.Commit(ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.sink.Close(ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	out := map[string]filament.ResumedEvidence{}
+	for destination, e := range evidence {
+		out[destination] = filament.ResumedEvidence{Evidence: e, Repeats: repeats}
+	}
+	return out
+}
+
+func usersBatch(t *testing.T, ids []int64) *arrowbatch.Batch {
+	t.Helper()
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(testSchema()))
+	defer rb.Release()
+	for _, id := range ids {
+		rb.Field(0).(*array.Int64Builder).Append(id)
+		rb.Field(1).(*array.StringBuilder).Append(fmt.Sprintf("u%d", id))
+	}
+	b := arrowbatch.NewBatch(rb.NewRecord(), arrowbatch.Operations{})
+	b.Resource = "users"
+	return b
+}
+
+func ids(from, to int64) []int64 {
+	var out []int64
+	for i := from; i <= to; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+func userIDs(t *testing.T, records []string) []int64 {
+	t.Helper()
+	var out []int64
+	for _, r := range records {
+		var row struct{ ID int64 }
+		if err := json.Unmarshal([]byte(r), &row); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, row.ID)
+	}
+	return out
+}
+
+func offsetOf(t *testing.T, evidence map[string]filament.ResumedEvidence) streamEvidence {
+	t.Helper()
+	var e streamEvidence
+	if err := json.Unmarshal(evidence["users"].Evidence.Payload, &e); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// The case exactly_once exists for. Epoch 2 lands and its certification is
+// lost. The replay starts from epoch 1's evidence and the same rows, in other
+// batches, and skips what landed, so every row lands once.
+func TestExactlyOnceReplaySkipsLandedRows(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 3), 3); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(true)
+	if e := offsetOf(t, certified); e.Table != "main.sales.users" || e.Stream != "stream-1" || e.Offset != 2 {
+		t.Fatalf("first evidence = %+v", e)
+	}
+	lost := openEOS(t, server, certified)
+	if err := lost.apply(ids(4, 6), 3); err != nil {
+		t.Fatal(err)
+	}
+	_ = lost.commit(true) // committed, never certified
+	replay := openEOS(t, server, certified)
+	if err := replay.apply(ids(4, 8), 1, 4); err != nil {
+		t.Fatal(err)
+	}
+	next := replay.commit(true)
+	if got, want := userIDs(t, server.rows("main.sales.users")), ids(1, 8); !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 7 || server.created != 1 {
+		t.Fatalf("evidence after replay = %+v, streams created %d", e, server.created)
+	}
+}
+
+// A replay shorter than what landed skips all of it, and the next write goes
+// on skipping from where that one stopped.
+func TestExactlyOnceShortReplayCarriesTheSkip(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(true)
+	lost := openEOS(t, server, certified)
+	if err := lost.apply(ids(3, 7), 5); err != nil {
+		t.Fatal(err)
+	}
+	_ = lost.commit(true)
+	short := openEOS(t, server, certified)
+	if err := short.apply(ids(3, 4), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified = short.commit(true)
+	if e := offsetOf(t, certified); e.Offset != 3 {
+		t.Fatalf("short replay evidence = %+v, want offset 3", e)
+	}
+	rest := openEOS(t, server, certified)
+	if err := rest.apply(ids(5, 9), 5); err != nil {
+		t.Fatal(err)
+	}
+	_ = rest.commit(true)
+	if got, want := userIDs(t, server.rows("main.sales.users")), ids(1, 9); !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+}
+
+// Without Repeats the replay may hold other rows, so the sink lands all of
+// them again and reports the server's offsets.
+func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(false)
+	lost := openEOS(t, server, certified)
+	if err := lost.apply(ids(3, 4), 2); err != nil {
+		t.Fatal(err)
+	}
+	_ = lost.commit(false)
+	replay := openEOS(t, server, certified)
+	if err := replay.apply([]int64{3}, 1); err != nil {
+		t.Fatal(err)
+	}
+	next := replay.commit(false)
+	if got, want := userIDs(t, server.rows("main.sales.users")), []int64{1, 2, 3, 4, 3}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Offset != 4 {
+		t.Fatalf("evidence = %+v, want the server's last offset 4", e)
+	}
+}
+
+// Evidence that names another table opens a new stream. A malformed payload
+// or an unknown version fails before any write.
+func TestExactlyOnceEvidenceForAnotherTable(t *testing.T) {
+	server := &fakePersistentServer{}
+	other := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{"table":"main.sales.people","stream":"stream-9","offset":4}`)}, Repeats: true}}
+	w := openEOS(t, server, other)
+	if err := w.apply(ids(1, 1), 1); err != nil {
+		t.Fatal(err)
+	}
+	if e := offsetOf(t, w.commit(true)); e.Stream != "stream-1" || e.Offset != 0 {
+		t.Fatalf("evidence = %+v, want a new stream", e)
+	}
+	s := &Sink{persistent: newPersistentState(), catalog: "main", schema: "sales"}
+	for name, r := range map[string]filament.ResumedEvidence{
+		"malformed": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{`)}},
+		"version":   {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: 9, Payload: []byte(`{}`)}},
+	} {
+		if err := s.ResumeEvidence(context.Background(), map[string]filament.ResumedEvidence{"users": r}); err == nil {
+			t.Fatalf("%s evidence accepted", name)
+		}
+	}
+}
+
+// A stream another session still holds is retried a bounded number of times.
+func TestExactlyOnceResumeRetriesABusyStream(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 1), 1); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(true)
+	server.busy = resumeAttempts - 1
+	w := openEOS(t, server, certified)
+	if err := w.apply(ids(2, 2), 1); err != nil {
+		t.Fatalf("resume after %d refusals: %v", resumeAttempts-1, err)
+	}
+	_ = w.commit(true)
+	server.busy = resumeAttempts
+	stuck := openEOS(t, server, certified)
+	if err := stuck.apply(ids(3, 3), 1); err == nil || !errors.Is(err, errStreamBusy) {
+		t.Fatalf("resume of a held stream = %v", err)
+	}
+}
+
+// Batches of one table out of order would break the skip, so they fail.
+func TestExactlyOnceRejectsOutOfOrderBatches(t *testing.T) {
+	w := openEOS(t, &fakePersistentServer{}, nil)
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	for i, seq := range []uint64{2, 1} {
+		b := usersBatch(t, ids(int64(i), int64(i)))
+		b.Seq = seq
+		_, err := w.sink.Apply(context.Background(), b, filament.ApplyOptions{Policy: policy})
+		b.Release()
+		if seq == 1 && (err == nil || !strings.Contains(err.Error(), "ordered writes")) {
+			t.Fatalf("out of order batch: %v", err)
+		}
+	}
+}
+
+// A bounded run keeps the Arrow Flight path, since nothing certifies evidence.
+func TestExactlyOnceBoundedRunUsesArrow(t *testing.T) {
+	fc := &fakeClient{}
+	s := openTestSink(t, fc, map[string]any{"delivery": "exactly_once"})
+	if s.persistent != nil {
+		t.Fatal("bounded run took the persistent path")
+	}
+	if err := s.Validate(filament.NewConfig(map[string]any{"workspace_url": "https://x.cloud.databricks.com", "zerobus_endpoint": "e", "client_id": "a", "client_secret": "b", "catalog": "c", "delivery": "twice"})); err == nil {
+		t.Fatal("unknown delivery accepted")
+	}
+}
+
+// Zerobus reads JSON records against the Delta table, so temporal values are
+// integers and decimals, binaries and JSON are strings.
+func TestRowEncoderUsesZerobusForms(t *testing.T) {
+	model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{
+		{Name: "flag", Logical: rowmodel.LogicalBool},
+		{Name: "small", Logical: rowmodel.LogicalInt16},
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2},
+		{Name: "doc", Logical: rowmodel.LogicalJSON},
+		{Name: "raw", Logical: rowmodel.LogicalBytes},
+		{Name: "day", Logical: rowmodel.LogicalDate},
+		{Name: "at", Logical: rowmodel.LogicalTimestampTZ},
+		{Name: "at_ntz", Logical: rowmodel.LogicalTimestamp},
+		{Name: "ratio", Logical: rowmodel.LogicalFloat64, Nullable: true},
+		{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+	}}
+	schema := arrowbatch.Schema(model)
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer rb.Release()
+	rb.Field(0).(*array.BooleanBuilder).Append(true)
+	rb.Field(1).(*array.Int16Builder).Append(-3)
+	rb.Field(2).(*array.Decimal128Builder).Append(decimal128.FromI64(1234))
+	rb.Field(3).(*array.StringBuilder).Append(`{"a":1}`)
+	rb.Field(4).(*array.BinaryBuilder).Append([]byte("hi"))
+	rb.Field(5).(*array.Date32Builder).Append(arrow.Date32(20432))
+	rb.Field(6).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
+	rb.Field(7).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000001))
+	rb.Field(8).AppendNull()
+	rb.Field(9).(*array.StringBuilder).Append("a \"quote\"\n")
+	rec := rb.NewRecord()
+	defer rec.Release()
+	enc, err := newRowEncoder(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := enc.appendRow(nil, rec, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"flag":true,"small":-3,"amount":"12.34","doc":"{\"a\":1}","raw":"aGk=","day":20432,"at":1765400000000000,"at_ntz":1765400000000001,"ratio":null,"name":"a \"quote\"\n"}`
+	if string(got) != want {
+		t.Fatalf("row =\n%s\nwant\n%s", got, want)
+	}
+	if _, err := newRowEncoder(arrowbatch.Schema(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "t", Logical: rowmodel.LogicalTime}}})); err == nil {
+		t.Fatal("time of day accepted")
+	}
+}

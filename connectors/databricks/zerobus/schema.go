@@ -24,6 +24,18 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filamen
 			return err
 		}
 	}
+	if s.persistent != nil {
+		// The stream opens on the resource's first Apply, once ResumeEvidence
+		// has said whether to resume one.
+		enc, err := newRowEncoder(arrowbatch.Schema(schema))
+		if err != nil {
+			return fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
+		}
+		s.persistent.mu.Lock()
+		s.persistent.encoders[resource] = enc
+		s.persistent.mu.Unlock()
+		return nil
+	}
 	arrowSchema := conformSchema(arrowbatch.Schema(schema))
 	ipc, err := schemaIPC(arrowSchema)
 	if err != nil {
