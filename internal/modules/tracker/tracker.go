@@ -39,10 +39,7 @@ type Module struct {
 	boundary map[ckKey]filament.CheckpointPolicy
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
-	// unannounced holds the outcome fact of a folded command until it is
-	// published (commands.go).
-	unannounced map[runKey]events.Fact
-	now         func() time.Time // the clock, replaced in tests
+	now   func() time.Time // the clock, replaced in tests
 }
 
 // bmAccount counts written rows per bitmap shard against the shard's expected total. A
@@ -75,7 +72,6 @@ func New() *Module {
 	return &Module{
 		cp: map[ckKey]filament.Checkpoint{}, since: map[ckKey]int{}, every: map[filament.RunID]int{},
 		bm: map[ckKey]*bmAccount{}, boundary: map[ckKey]filament.CheckpointPolicy{},
-		unannounced: map[runKey]events.Fact{},
 	}
 }
 
@@ -172,7 +168,7 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	// Terminal folds promote checkpoints and are idempotent. Apply them before
 	// advancing the dedup high-water mark so a failed promotion can be retried.
 	if status, terminal := terminalFactStatus(f.Data); terminal {
-		if err := m.apply(ctx, f); err != nil {
+		if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 			return err
 		}
 		seen, err := m.advance(ctx, f.Tenant, f.Run, msg.Seq())
@@ -208,7 +204,7 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 		m.logDuplicate(f, msg.Seq())
 		return nil // already applied — idempotent no-op
 	}
-	if err := m.apply(ctx, f); err != nil {
+	if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 		return err
 	}
 	// The mark advances in memory before the store write, so a failed write
@@ -249,6 +245,10 @@ func terminalFactStatus(data any) (string, bool) {
 // (page-fetched, batch-buffered, integrity-verified, rate-limited,
 // schedule-fired) carry no durable state change and are ignored.
 func (m *Module) apply(ctx context.Context, f events.Fact) error {
+	return m.applyWithSeq(ctx, f, 0)
+}
+
+func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) error {
 	env := f.Envelope
 	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
 		return err
@@ -361,7 +361,7 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 		return nil
 
 	default:
-		return m.applyCommand(ctx, env, f.Data) // commands.go, or ignored
+		return m.applyCommand(ctx, env, seq, f.Data) // commands.go, or ignored
 	}
 }
 

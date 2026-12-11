@@ -349,8 +349,8 @@ func (b *failingBus) Publish(ctx context.Context, subject string, payload any) e
 }
 
 // A resume whose run.requested could not be published must still announce it
-// when the command is redelivered, though the run is already requested and
-// the redelivered command no longer plans a transition.
+// when the command is redelivered, without also publishing a skip, even though
+// the run is already requested and no longer plans a transition.
 func TestCommandOutcomeIsPublishedOnRedelivery(t *testing.T) {
 	ctx := t.Context()
 	store := sqlite.NewMemory()
@@ -359,17 +359,18 @@ func TestCommandOutcomeIsPublishedOnRedelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	bus := &failingBus{Bus: inproc.New(), fail: events.RunRequested.Name()}
-	requested, err := bus.Subscribe(events.SubjectPattern(events.RunRequested), eventbus.SubOpts{})
+	sub, err := bus.Subscribe(events.RunPattern(state.Tenant, state.Run), eventbus.SubOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = requested.Close() }()
+	defer func() { _ = sub.Close() }()
 	m := New()
 	if err := m.Mount(ctx, module.Deps{DataStore: store, Bus: bus}); err != nil {
 		t.Fatal(err)
 	}
+	at := time.Now()
 	command := fakeMsg{fact: events.NewFact(events.RunResumeCommanded,
-		events.Envelope{Tenant: state.Tenant, Run: state.Run, At: time.Now()}, events.RunResumeCommandedEvent{}), seq: 1}
+		events.Envelope{Tenant: state.Tenant, Run: state.Run, At: at}, events.RunResumeCommandedEvent{}), seq: 1}
 	if err := m.onFact(ctx, command); err == nil {
 		t.Fatal("fold succeeded though run.requested was not published")
 	}
@@ -379,10 +380,16 @@ func TestCommandOutcomeIsPublishedOnRedelivery(t *testing.T) {
 	if err := m.onFact(ctx, command); err != nil {
 		t.Fatalf("redelivered fold: %v", err)
 	}
+	fact := awaitFact(t, sub, events.RunRequested.Name())
+	if !fact.At.Equal(at) {
+		t.Fatalf("run.requested At = %v, want %v", fact.At, at)
+	}
 	select {
-	case <-requested.C():
-	case <-time.After(time.Second):
-		t.Fatal("run.requested was not published on redelivery")
+	case msg := <-sub.C():
+		if f, _ := events.Decode(msg); f.Name == events.RunCommandSkipped.Name() {
+			t.Fatal("redelivered resume published run.command_skipped after publishing run.requested")
+		}
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 
@@ -545,10 +552,108 @@ func TestSkippedCommandPublishesItsDecision(t *testing.T) {
 	}
 }
 
-// A tracker that restarted after storing a resume, and so lost the
-// run.requested it had not published, cannot tell that resume from another
-// caller's. It reports a skip at requested instead of dispatching twice.
-func TestRedeliveredResumeAfterRestartReportsSkip(t *testing.T) {
+// A tracker that restarted after storing a resumed Requested state (and before
+// publishing run.requested) recognizes the redelivered command by its persisted
+// stream sequence, republishes run.requested with the command's envelope, and
+// does not skip it. A distinct concurrent resume command carries a different
+// sequence and still takes the skip path so the run is not dispatched twice.
+func TestRedeliveredResumeAfterRestartRepublishesRequested(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			store := openSignalStore(t, backend)
+			tenant := filament.TenantID(uuid.NewString())
+			run := filament.RunID(uuid.NewString())
+			if err := store.EnsureTenant(ctx, tenant, "resume restart test"); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveRun(ctx, filament.RunState{
+				Tenant: tenant, Run: run, Status: filament.RunPaused,
+				RequestedAt: time.Now(), Request: filament.RunRequest{Tenant: tenant},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// First tracker stores Requested, then fails to publish run.requested
+			// and exits (losing all in-memory state).
+			bus := &failingBus{Bus: inproc.New(), fail: events.RunRequested.Name()}
+			firstTracker := New()
+			if err := firstTracker.Mount(ctx, module.Deps{DataStore: store, Bus: bus}); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC().Truncate(time.Microsecond)
+			command := fakeMsg{
+				fact: events.NewFact(events.RunResumeCommanded,
+					events.Envelope{Tenant: tenant, Run: run, At: at},
+					events.RunResumeCommandedEvent{}),
+				seq: 7,
+			}
+			if err := firstTracker.onFact(ctx, command); err == nil {
+				t.Fatal("first fold succeeded though run.requested publish failed")
+			}
+			got, err := store.LoadRun(ctx, tenant, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != filament.RunRequested || got.ResumeCommandSeq != 7 {
+				t.Fatalf("after failed publish: status=%d resume_seq=%d, want requested and 7", got.Status, got.ResumeCommandSeq)
+			}
+
+			// Fresh tracker instance after restart receives redelivery of seq 7.
+			restarted, restartBus := mountedWithBus(t, store)
+			sub, err := restartBus.Subscribe(events.RunPattern(tenant, run), eventbus.SubOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sub.Close() }()
+			if err := restarted.onFact(ctx, command); err != nil {
+				t.Fatalf("redelivered fold after restart: %v", err)
+			}
+			fact := awaitFact(t, sub, events.RunRequested.Name())
+			if !fact.At.Equal(at) {
+				t.Fatalf("republished run.requested At = %v, want %v", fact.At, at)
+			}
+			if wantID := runcommands.Outcome(command.fact.Envelope, filament.SignalResume).MessageID(); fact.MessageID() != wantID {
+				t.Fatalf("republished message ID = %q, want %q", fact.MessageID(), wantID)
+			}
+			select {
+			case msg := <-sub.C():
+				if f, _ := events.Decode(msg); f.Name == events.RunCommandSkipped.Name() {
+					t.Fatal("redelivered resume after restart published run.command_skipped")
+				}
+			case <-time.After(100 * time.Millisecond):
+			}
+
+			// A different concurrent resume (seq 8) on the same requested run
+			// still reports skip and must not publish a second run.requested.
+			other := fakeMsg{
+				fact: events.NewFact(events.RunResumeCommanded,
+					events.Envelope{Tenant: tenant, Run: run, At: time.Now()},
+					events.RunResumeCommandedEvent{}),
+				seq: 8,
+			}
+			if err := restarted.onFact(ctx, other); err != nil {
+				t.Fatalf("concurrent resume fold: %v", err)
+			}
+			skipFact := awaitFact(t, sub, events.RunCommandSkipped.Name())
+			if skip := skipFact.Data.(events.RunCommandSkippedEvent); skip.Status != filament.RunRequested {
+				t.Fatalf("skip status %d, want requested", skip.Status)
+			}
+			select {
+			case msg := <-sub.C():
+				if f, _ := events.Decode(msg); f.Name == events.RunRequested.Name() {
+					t.Fatal("concurrent resume published a second run.requested")
+				}
+			case <-time.After(100 * time.Millisecond):
+			}
+		})
+	}
+}
+
+// A resume command that did not perform the transition to Requested (for
+// example on a freshly created Requested run) reports skip instead of
+// dispatching twice.
+func TestConcurrentResumeOnRequestedRunReportsSkip(t *testing.T) {
 	store := sqlite.NewMemory()
 	if err := store.SaveRun(t.Context(), filament.RunState{Tenant: "t1", Run: "r1", Status: filament.RunRequested, RequestedAt: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -567,7 +672,7 @@ func TestRedeliveredResumeAfterRestartReportsSkip(t *testing.T) {
 	select {
 	case msg := <-sub.C():
 		if f, _ := events.Decode(msg); f.Name == events.RunRequested.Name() {
-			t.Fatal("redelivered resume published run.requested, which could dispatch the run twice")
+			t.Fatal("resume on already-requested run published run.requested, which could dispatch the run twice")
 		}
 	case <-time.After(100 * time.Millisecond):
 	}
