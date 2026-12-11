@@ -4031,11 +4031,40 @@
           "runtimeHandlerPath": {
             "type": "string",
             "title": "runtime_handler_path"
+          },
+          "scalarInput": {
+            "type": "boolean",
+            "title": "scalar_input",
+            "description": "scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs."
           }
         },
         "title": "AlchemyFunction",
         "additionalProperties": false,
         "description": "AlchemyFunction is one function a transform step can pin; runtime fields are empty for image-based functions."
+      },
+      "ingestion.v1.AlchemyRuntime": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "id"
+          },
+          "label": {
+            "type": "string",
+            "title": "label"
+          },
+          "darkIconUrl": {
+            "type": "string",
+            "title": "dark_icon_url"
+          },
+          "lightIconUrl": {
+            "type": "string",
+            "title": "light_icon_url"
+          }
+        },
+        "title": "AlchemyRuntime",
+        "additionalProperties": false,
+        "description": "AlchemyRuntime is one language runtime a function can be written in."
       },
       "ingestion.v1.AlchemyVersionStatus": {
         "type": "string",
@@ -4961,6 +4990,22 @@
           "versionStatusMessage": {
             "type": "string",
             "title": "version_status_message"
+          },
+          "input": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.ConfigField"
+            },
+            "title": "input",
+            "description": "input is the current version's Arrow input, one field per scalar column. It is empty for any other contract."
+          },
+          "keyColumns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "key_columns",
+            "description": "key_columns are the current version's non-nullable Arrow output columns, the ones a source's primary key may name."
           }
         },
         "title": "GetAlchemyFunctionResponse",
@@ -5280,6 +5325,14 @@
               }
             ],
             "title": "pagination"
+          },
+          "runtimes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.AlchemyRuntime"
+            },
+            "title": "runtimes",
+            "description": "runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has."
           }
         },
         "title": "ListAlchemyFunctionsResponse",
