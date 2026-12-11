@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +57,7 @@ func (c *Connector) paginate(
 	strictCursor := tokenMode || res.Pagination.Strict
 	state, seen := c.initialPaginationState(res, pag, resumeState, tokenMode)
 	var totalRecords, pageCount int
+	var prevRecords []map[string]any
 	progressResource, err := emittedResourceName(res, parent, c.env)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resource name: %w", err)
@@ -98,6 +101,17 @@ func (c *Connector) paginate(
 			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
 		}
 
+		// A page identical to the one before it means the walk is not
+		// progressing: the API ignored the pagination parameter, or the
+		// manifest reads its records from a part of the response that never
+		// changes. Continuing would refetch the same page forever. The
+		// snapshot is taken before sendRecords filters records in place.
+		snapshot := slices.Clone(records)
+		repeated := len(snapshot) > 0 && slices.EqualFunc(snapshot, prevRecords, func(a, b map[string]any) bool {
+			return reflect.DeepEqual(a, b)
+		})
+		prevRecords = snapshot
+
 		checkpointValue := ""
 		if pag != nil && !tokenMode && !res.RestartOnResume {
 			checkpointValue = state.Checkpoint()
@@ -124,6 +138,9 @@ func (c *Connector) paginate(
 				}
 				return totalRecords, pageCount, checkpointResponseCursor(sink, progressResource, token)
 			}
+			if repeated {
+				return totalRecords, pageCount, fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(snapshot))
+			}
 			state = pagination.State{Cursor: token}
 			continue
 		}
@@ -141,6 +158,9 @@ func (c *Connector) paginate(
 
 		if state.Done {
 			return totalRecords, pageCount, nil
+		}
+		if repeated {
+			return totalRecords, pageCount, fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(snapshot))
 		}
 	}
 }
