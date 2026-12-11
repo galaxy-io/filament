@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	github.com/apache/arrow-go/v18 v18.8.0
-	github.com/databricks/zerobus-sdk/go v1.7.0
+	github.com/databricks/zerobus-sdk/go v1.9.0
 	github.com/galaxy-io/filament v0.0.0
 	golang.org/x/oauth2 v0.36.0
 )

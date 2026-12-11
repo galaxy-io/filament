@@ -2,6 +2,7 @@ package zerobus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	zb "github.com/databricks/zerobus-sdk/go"
@@ -86,3 +87,40 @@ func (s *sdkStream) Flush() error { return s.stream.Flush() }
 
 // Close releases the stream handle.
 func (s *sdkStream) Close() error { return s.stream.Close() }
+
+// OpenPersistent creates a persistent stream of JSON records for table, or
+// resumes id. The server refuses a resume while another session holds the
+// stream, which the SDK reports as retryable.
+func (c *sdkClient) OpenPersistent(ctx context.Context, table, id string) (persistentStream, error) {
+	opts := zb.DefaultStreamConfigurationOptions()
+	opts.RecordType = zb.RecordTypeJson
+	props := zb.TableProperties{TableName: table}
+	var (
+		stream *zb.ZerobusPersistentStream
+		err    error
+	)
+	if id == "" {
+		stream, err = c.sdk.CreatePersistentStream(props, c.resolved.ClientID, c.resolved.ClientSecret, opts)
+	} else {
+		stream, err = c.sdk.ResumePersistentStream(props, id, c.resolved.ClientID, c.resolved.ClientSecret, opts)
+	}
+	if err != nil {
+		var zerr *zb.ZerobusError
+		if id != "" && errors.As(err, &zerr) && zerr.IsRetryable {
+			return nil, fmt.Errorf("%w: %v", errStreamBusy, err)
+		}
+		return nil, err
+	}
+	return &sdkPersistentStream{stream: stream}, nil
+}
+
+// sdkPersistentStream adapts a Zerobus persistent stream to persistentStream.
+type sdkPersistentStream struct{ stream *zb.ZerobusPersistentStream }
+
+func (s *sdkPersistentStream) ID() string               { return s.stream.StreamID() }
+func (s *sdkPersistentStream) Watermark() (int64, bool) { return s.stream.ResumeWatermark() }
+func (s *sdkPersistentStream) IngestJSON(record string) (int64, error) {
+	return s.stream.IngestRecordOffset(record)
+}
+func (s *sdkPersistentStream) Flush() error { return s.stream.Flush() }
+func (s *sdkPersistentStream) Close() error { return s.stream.Close() }

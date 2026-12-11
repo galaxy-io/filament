@@ -45,6 +45,8 @@ type fakeClient struct {
 	opened  []string
 	closed  int
 	openErr error
+	// persistent serves exactly_once streams.
+	persistent *fakePersistentServer
 }
 
 // OpenStream records the table name and returns a fresh fakeStream for it, or
@@ -60,6 +62,14 @@ func (c *fakeClient) OpenStream(_ context.Context, table string, _ []byte) (inge
 	st := &fakeStream{}
 	c.streams[table] = st
 	return st, nil
+}
+
+// OpenPersistent hands out streams of the fake persistent server.
+func (c *fakeClient) OpenPersistent(_ context.Context, table, id string) (persistentStream, error) {
+	if c.persistent == nil {
+		return nil, errors.New("no persistent server")
+	}
+	return c.persistent.open(table, id)
 }
 
 // Close counts the close call.
