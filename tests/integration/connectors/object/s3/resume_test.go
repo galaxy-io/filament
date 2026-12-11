@@ -199,8 +199,11 @@ func (s *pausingChangeSource) ExtractChanges(ctx context.Context, sink filament.
 		if err := writer.Flush(); err != nil {
 			return err
 		}
-		s.stops <- struct{}{}
-		<-ctx.Done()
+		select {
+		case s.stops <- struct{}{}:
+			<-ctx.Done()
+		case <-ctx.Done():
+		}
 		return ctx.Err()
 	}
 	return writer.Drain(position(changeCount))
