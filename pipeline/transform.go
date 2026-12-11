@@ -30,10 +30,15 @@ func (p *Pipeline) planFor(resource string, supplied rowmodel.Schema) (*transfor
 		return nil, nil
 	}
 	// The source has already narrowed supplied to the selection.
-	schema := rowmodel.InputFor(supplied, nil, p.audit != nil && p.audit.CDC)
+	cdc := p.audit != nil && p.audit.CDC
+	schema := rowmodel.InputFor(supplied, nil, cdc)
 	schema.Resource = resource
-	plan, err := transform.Compile(p.transform, schema,
-		transform.WithContracts(p.contracts), transform.WithInvoker(p.invoker(resource)))
+	opts := []transform.Option{transform.WithContracts(p.contracts), transform.WithInvoker(p.invoker(resource))}
+	if !cdc {
+		// Only a change stream carries an operation per row, which a function must not reorder or drop.
+		opts = append(opts, transform.WithFreeRows())
+	}
+	plan, err := transform.Compile(p.transform, schema, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("pipeline: %w", err)
 	}

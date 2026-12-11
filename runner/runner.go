@@ -123,6 +123,12 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSourceAuth, err), nil, false)
 		return nil
 	}
+	if scoped, ok := src.(filament.TenantScoped); ok {
+		scoped.UseTenant(spec.Tenant)
+	}
+	if user, ok := src.(transform.FunctionUser); ok {
+		user.UseFunctions(deps.Functions)
+	}
 	if err := bindReplicationStream(extractCtx, deps.DataStore, src, &spec); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSourceConfig, err), nil, false)
 		return nil

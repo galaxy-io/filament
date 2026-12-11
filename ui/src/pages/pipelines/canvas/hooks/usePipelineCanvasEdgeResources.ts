@@ -12,9 +12,13 @@ import {
   type ResourceColumns,
 } from "@/gen/ingestion/v1/connectors_pb";
 
+import { ALCHEMY_CONNECTOR, ALCHEMY_PRIMARY_KEY_FIELD } from "@/components/alchemy/constants";
+
 import { getCanvasEdgeResource } from "@/pages/pipelines/canvas/graph/serialize";
 import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
+import { usePipelineCanvasState } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
+import { isConnectionNode } from "@/pages/pipelines/canvas/utils";
 import { getCursorOptions, getDefaultCursor } from "@/pages/pipelines/components/resource/utils";
 import { usePipelineExecutionMode } from "@/pages/pipelines/hooks/usePipelineExecutionMode";
 
@@ -51,8 +55,15 @@ export const usePipelineCanvasEdgeResources = (
 ): PipelineCanvasEdgeResources => {
   const executionMode = usePipelineExecutionMode();
   const isContinuous = executionMode === ExecutionMode.CONTINUOUS;
+  const { nodes } = usePipelineCanvasState();
+  const sourceNode = nodes.find((node) => node.id === edge.source);
   const connectionByNodeId = usePipelineCanvasConnections();
   const sourceConnection = connectionByNodeId.get(edge.source);
+  const configuredKey =
+    sourceNode && isConnectionNode(sourceNode) && sourceConnection?.connector === ALCHEMY_CONNECTOR
+      ? sourceNode.data.config?.[ALCHEMY_PRIMARY_KEY_FIELD]
+      : undefined;
+  const hasConfiguredKey = Array.isArray(configuredKey) && configuredKey.length > 0;
   const sourceConnectionId = sourceConnection?.id ?? "";
   const isCdc = sourceConnection?.replication === ReplicationMode.CDC;
   const hasReadLevers = !isCdc && !isContinuous;
@@ -96,6 +107,7 @@ export const usePipelineCanvasEdgeResources = (
     isColumnSelectable: entry?.selectableColumns ?? false,
     partitions: entry?.partitions ?? NO_PARTITIONS,
     hasPrimaryKey:
+      hasConfiguredKey ||
       (discovered?.resources.find((candidate) => candidate.name === resource)?.primaryKey.length ??
         0) > 0,
   };

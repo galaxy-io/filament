@@ -190,8 +190,10 @@ type AlchemyFunction struct {
 	RuntimeDarkIconUrl  string              `protobuf:"bytes,7,opt,name=runtime_dark_icon_url,json=runtimeDarkIconUrl,proto3" json:"runtime_dark_icon_url,omitempty"`
 	RuntimeLightIconUrl string              `protobuf:"bytes,8,opt,name=runtime_light_icon_url,json=runtimeLightIconUrl,proto3" json:"runtime_light_icon_url,omitempty"`
 	RuntimeHandlerPath  string              `protobuf:"bytes,9,opt,name=runtime_handler_path,json=runtimeHandlerPath,proto3" json:"runtime_handler_path,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs.
+	ScalarInput   bool `protobuf:"varint,10,opt,name=scalar_input,json=scalarInput,proto3" json:"scalar_input,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AlchemyFunction) Reset() {
@@ -287,12 +289,21 @@ func (x *AlchemyFunction) GetRuntimeHandlerPath() string {
 	return ""
 }
 
+func (x *AlchemyFunction) GetScalarInput() bool {
+	if x != nil {
+		return x.ScalarInput
+	}
+	return false
+}
+
 // ListAlchemyFunctionsResponse is empty with enabled false when the server has no alchemy configured.
 type ListAlchemyFunctionsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Functions     []*AlchemyFunction     `protobuf:"bytes,3,rep,name=functions,proto3" json:"functions,omitempty"`
-	Pagination    *PaginationResponse    `protobuf:"bytes,4,opt,name=pagination,proto3" json:"pagination,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Enabled    bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Functions  []*AlchemyFunction     `protobuf:"bytes,3,rep,name=functions,proto3" json:"functions,omitempty"`
+	Pagination *PaginationResponse    `protobuf:"bytes,4,opt,name=pagination,proto3" json:"pagination,omitempty"`
+	// runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has.
+	Runtimes      []*AlchemyRuntime `protobuf:"bytes,5,rep,name=runtimes,proto3" json:"runtimes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -348,6 +359,82 @@ func (x *ListAlchemyFunctionsResponse) GetPagination() *PaginationResponse {
 	return nil
 }
 
+func (x *ListAlchemyFunctionsResponse) GetRuntimes() []*AlchemyRuntime {
+	if x != nil {
+		return x.Runtimes
+	}
+	return nil
+}
+
+// AlchemyRuntime is one language runtime a function can be written in.
+type AlchemyRuntime struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	DarkIconUrl   string                 `protobuf:"bytes,3,opt,name=dark_icon_url,json=darkIconUrl,proto3" json:"dark_icon_url,omitempty"`
+	LightIconUrl  string                 `protobuf:"bytes,4,opt,name=light_icon_url,json=lightIconUrl,proto3" json:"light_icon_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AlchemyRuntime) Reset() {
+	*x = AlchemyRuntime{}
+	mi := &file_ingestion_v1_alchemy_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AlchemyRuntime) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AlchemyRuntime) ProtoMessage() {}
+
+func (x *AlchemyRuntime) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_alchemy_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AlchemyRuntime.ProtoReflect.Descriptor instead.
+func (*AlchemyRuntime) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_alchemy_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *AlchemyRuntime) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AlchemyRuntime) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *AlchemyRuntime) GetDarkIconUrl() string {
+	if x != nil {
+		return x.DarkIconUrl
+	}
+	return ""
+}
+
+func (x *AlchemyRuntime) GetLightIconUrl() string {
+	if x != nil {
+		return x.LightIconUrl
+	}
+	return ""
+}
+
 // GetAlchemyFunctionRequest names one function to describe, and optionally a version whose build to report.
 type GetAlchemyFunctionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -359,7 +446,7 @@ type GetAlchemyFunctionRequest struct {
 
 func (x *GetAlchemyFunctionRequest) Reset() {
 	*x = GetAlchemyFunctionRequest{}
-	mi := &file_ingestion_v1_alchemy_proto_msgTypes[3]
+	mi := &file_ingestion_v1_alchemy_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +458,7 @@ func (x *GetAlchemyFunctionRequest) String() string {
 func (*GetAlchemyFunctionRequest) ProtoMessage() {}
 
 func (x *GetAlchemyFunctionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_alchemy_proto_msgTypes[3]
+	mi := &file_ingestion_v1_alchemy_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +471,7 @@ func (x *GetAlchemyFunctionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlchemyFunctionRequest.ProtoReflect.Descriptor instead.
 func (*GetAlchemyFunctionRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_alchemy_proto_rawDescGZIP(), []int{3}
+	return file_ingestion_v1_alchemy_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetAlchemyFunctionRequest) GetId() string {
@@ -407,13 +494,17 @@ type GetAlchemyFunctionResponse struct {
 	// version_status is the requested version's build, unspecified when no version was requested.
 	VersionStatus        AlchemyVersionStatus `protobuf:"varint,2,opt,name=version_status,json=versionStatus,proto3,enum=ingestion.v1.AlchemyVersionStatus" json:"version_status,omitempty"`
 	VersionStatusMessage string               `protobuf:"bytes,3,opt,name=version_status_message,json=versionStatusMessage,proto3" json:"version_status_message,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// input is the current version's Arrow input, one field per scalar column. It is empty for any other contract.
+	Input []*ConfigField `protobuf:"bytes,4,rep,name=input,proto3" json:"input,omitempty"`
+	// key_columns are the current version's non-nullable Arrow output columns, the ones a source's primary key may name.
+	KeyColumns    []string `protobuf:"bytes,5,rep,name=key_columns,json=keyColumns,proto3" json:"key_columns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetAlchemyFunctionResponse) Reset() {
 	*x = GetAlchemyFunctionResponse{}
-	mi := &file_ingestion_v1_alchemy_proto_msgTypes[4]
+	mi := &file_ingestion_v1_alchemy_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -425,7 +516,7 @@ func (x *GetAlchemyFunctionResponse) String() string {
 func (*GetAlchemyFunctionResponse) ProtoMessage() {}
 
 func (x *GetAlchemyFunctionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_alchemy_proto_msgTypes[4]
+	mi := &file_ingestion_v1_alchemy_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -438,7 +529,7 @@ func (x *GetAlchemyFunctionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlchemyFunctionResponse.ProtoReflect.Descriptor instead.
 func (*GetAlchemyFunctionResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_alchemy_proto_rawDescGZIP(), []int{4}
+	return file_ingestion_v1_alchemy_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetAlchemyFunctionResponse) GetFunction() *AlchemyFunction {
@@ -462,16 +553,30 @@ func (x *GetAlchemyFunctionResponse) GetVersionStatusMessage() string {
 	return ""
 }
 
+func (x *GetAlchemyFunctionResponse) GetInput() []*ConfigField {
+	if x != nil {
+		return x.Input
+	}
+	return nil
+}
+
+func (x *GetAlchemyFunctionResponse) GetKeyColumns() []string {
+	if x != nil {
+		return x.KeyColumns
+	}
+	return nil
+}
+
 var File_ingestion_v1_alchemy_proto protoreflect.FileDescriptor
 
 const file_ingestion_v1_alchemy_proto_rawDesc = "" +
 	"\n" +
-	"\x1aingestion/v1/alchemy.proto\x12\fingestion.v1\x1a\x1dingestion/v1/pagination.proto\"v\n" +
+	"\x1aingestion/v1/alchemy.proto\x12\fingestion.v1\x1a\x19ingestion/v1/common.proto\x1a\x1dingestion/v1/pagination.proto\"v\n" +
 	"\x1bListAlchemyFunctionsRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12?\n" +
 	"\n" +
 	"pagination\x18\x02 \x01(\v2\x1f.ingestion.v1.PaginationRequestR\n" +
-	"pagination\"\xfc\x02\n" +
+	"pagination\"\x9f\x03\n" +
 	"\x0fAlchemyFunction\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -481,20 +586,31 @@ const file_ingestion_v1_alchemy_proto_rawDesc = "" +
 	"\aruntime\x18\x06 \x01(\tR\aruntime\x121\n" +
 	"\x15runtime_dark_icon_url\x18\a \x01(\tR\x12runtimeDarkIconUrl\x123\n" +
 	"\x16runtime_light_icon_url\x18\b \x01(\tR\x13runtimeLightIconUrl\x120\n" +
-	"\x14runtime_handler_path\x18\t \x01(\tR\x12runtimeHandlerPath\"\xc5\x01\n" +
+	"\x14runtime_handler_path\x18\t \x01(\tR\x12runtimeHandlerPath\x12!\n" +
+	"\fscalar_input\x18\n" +
+	" \x01(\bR\vscalarInput\"\xff\x01\n" +
 	"\x1cListAlchemyFunctionsResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12;\n" +
 	"\tfunctions\x18\x03 \x03(\v2\x1d.ingestion.v1.AlchemyFunctionR\tfunctions\x12@\n" +
 	"\n" +
 	"pagination\x18\x04 \x01(\v2 .ingestion.v1.PaginationResponseR\n" +
-	"paginationJ\x04\b\x02\x10\x03R\x06ui_url\"E\n" +
+	"pagination\x128\n" +
+	"\bruntimes\x18\x05 \x03(\v2\x1c.ingestion.v1.AlchemyRuntimeR\bruntimesJ\x04\b\x02\x10\x03R\x06ui_url\"\x80\x01\n" +
+	"\x0eAlchemyRuntime\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\"\n" +
+	"\rdark_icon_url\x18\x03 \x01(\tR\vdarkIconUrl\x12$\n" +
+	"\x0elight_icon_url\x18\x04 \x01(\tR\flightIconUrl\"E\n" +
 	"\x19GetAlchemyFunctionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\x03R\aversion\"\xd8\x01\n" +
+	"\aversion\x18\x02 \x01(\x03R\aversion\"\xaa\x02\n" +
 	"\x1aGetAlchemyFunctionResponse\x129\n" +
 	"\bfunction\x18\x01 \x01(\v2\x1d.ingestion.v1.AlchemyFunctionR\bfunction\x12I\n" +
 	"\x0eversion_status\x18\x02 \x01(\x0e2\".ingestion.v1.AlchemyVersionStatusR\rversionStatus\x124\n" +
-	"\x16version_status_message\x18\x03 \x01(\tR\x14versionStatusMessage*\x84\x01\n" +
+	"\x16version_status_message\x18\x03 \x01(\tR\x14versionStatusMessage\x12/\n" +
+	"\x05input\x18\x04 \x03(\v2\x19.ingestion.v1.ConfigFieldR\x05input\x12\x1f\n" +
+	"\vkey_columns\x18\x05 \x03(\tR\n" +
+	"keyColumns*\x84\x01\n" +
 	"\x13AlchemyContractKind\x12%\n" +
 	"!ALCHEMY_CONTRACT_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bALCHEMY_CONTRACT_KIND_ARROW\x10\x01\x12%\n" +
@@ -519,30 +635,34 @@ func file_ingestion_v1_alchemy_proto_rawDescGZIP() []byte {
 }
 
 var file_ingestion_v1_alchemy_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ingestion_v1_alchemy_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_ingestion_v1_alchemy_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_ingestion_v1_alchemy_proto_goTypes = []any{
 	(AlchemyContractKind)(0),             // 0: ingestion.v1.AlchemyContractKind
 	(AlchemyVersionStatus)(0),            // 1: ingestion.v1.AlchemyVersionStatus
 	(*ListAlchemyFunctionsRequest)(nil),  // 2: ingestion.v1.ListAlchemyFunctionsRequest
 	(*AlchemyFunction)(nil),              // 3: ingestion.v1.AlchemyFunction
 	(*ListAlchemyFunctionsResponse)(nil), // 4: ingestion.v1.ListAlchemyFunctionsResponse
-	(*GetAlchemyFunctionRequest)(nil),    // 5: ingestion.v1.GetAlchemyFunctionRequest
-	(*GetAlchemyFunctionResponse)(nil),   // 6: ingestion.v1.GetAlchemyFunctionResponse
-	(*PaginationRequest)(nil),            // 7: ingestion.v1.PaginationRequest
-	(*PaginationResponse)(nil),           // 8: ingestion.v1.PaginationResponse
+	(*AlchemyRuntime)(nil),               // 5: ingestion.v1.AlchemyRuntime
+	(*GetAlchemyFunctionRequest)(nil),    // 6: ingestion.v1.GetAlchemyFunctionRequest
+	(*GetAlchemyFunctionResponse)(nil),   // 7: ingestion.v1.GetAlchemyFunctionResponse
+	(*PaginationRequest)(nil),            // 8: ingestion.v1.PaginationRequest
+	(*PaginationResponse)(nil),           // 9: ingestion.v1.PaginationResponse
+	(*ConfigField)(nil),                  // 10: ingestion.v1.ConfigField
 }
 var file_ingestion_v1_alchemy_proto_depIdxs = []int32{
-	7, // 0: ingestion.v1.ListAlchemyFunctionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	0, // 1: ingestion.v1.AlchemyFunction.contract_kind:type_name -> ingestion.v1.AlchemyContractKind
-	3, // 2: ingestion.v1.ListAlchemyFunctionsResponse.functions:type_name -> ingestion.v1.AlchemyFunction
-	8, // 3: ingestion.v1.ListAlchemyFunctionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	3, // 4: ingestion.v1.GetAlchemyFunctionResponse.function:type_name -> ingestion.v1.AlchemyFunction
-	1, // 5: ingestion.v1.GetAlchemyFunctionResponse.version_status:type_name -> ingestion.v1.AlchemyVersionStatus
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	8,  // 0: ingestion.v1.ListAlchemyFunctionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	0,  // 1: ingestion.v1.AlchemyFunction.contract_kind:type_name -> ingestion.v1.AlchemyContractKind
+	3,  // 2: ingestion.v1.ListAlchemyFunctionsResponse.functions:type_name -> ingestion.v1.AlchemyFunction
+	9,  // 3: ingestion.v1.ListAlchemyFunctionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	5,  // 4: ingestion.v1.ListAlchemyFunctionsResponse.runtimes:type_name -> ingestion.v1.AlchemyRuntime
+	3,  // 5: ingestion.v1.GetAlchemyFunctionResponse.function:type_name -> ingestion.v1.AlchemyFunction
+	1,  // 6: ingestion.v1.GetAlchemyFunctionResponse.version_status:type_name -> ingestion.v1.AlchemyVersionStatus
+	10, // 7: ingestion.v1.GetAlchemyFunctionResponse.input:type_name -> ingestion.v1.ConfigField
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_v1_alchemy_proto_init() }
@@ -550,6 +670,7 @@ func file_ingestion_v1_alchemy_proto_init() {
 	if File_ingestion_v1_alchemy_proto != nil {
 		return
 	}
+	file_ingestion_v1_common_proto_init()
 	file_ingestion_v1_pagination_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -557,7 +678,7 @@ func file_ingestion_v1_alchemy_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ingestion_v1_alchemy_proto_rawDesc), len(file_ingestion_v1_alchemy_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

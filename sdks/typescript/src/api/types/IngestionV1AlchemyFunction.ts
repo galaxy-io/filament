@@ -16,4 +16,6 @@ export interface IngestionV1AlchemyFunction {
     runtimeDarkIconUrl?: string | undefined;
     runtimeLightIconUrl?: string | undefined;
     runtimeHandlerPath?: string | undefined;
+    /** scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs. */
+    scalarInput?: boolean | undefined;
 }
