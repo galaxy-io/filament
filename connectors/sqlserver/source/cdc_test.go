@@ -170,7 +170,6 @@ func TestChangeGroups(t *testing.T) {
 }
 
 func TestCaptureIdleSince(t *testing.T) {
-	baseline := captureProgress{session: 2, empty: 4}
 	for _, tc := range []struct {
 		name string
 		now  captureProgress
@@ -182,9 +181,31 @@ func TestCaptureIdleSince(t *testing.T) {
 		{"fresh session that captured", captureProgress{session: 3, empty: 0, fresh: true}, false},
 		{"no scan yet", captureProgress{}, false},
 	} {
-		if got := tc.now.idleSince(baseline); got != tc.want {
+		baseline := captureProgress{session: 2, empty: 4}
+		if got := tc.now.idleSince(&baseline); got != tc.want {
 			t.Errorf("%s: idleSince = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// An empty session that began before the log end was read, and shows up only
+// after it, counts by the empty scans it makes once it shows up.
+func TestCaptureIdleLateSession(t *testing.T) {
+	baseline := captureProgress{session: 692}
+	for i, tc := range []struct {
+		now  captureProgress
+		want bool
+	}{
+		{captureProgress{session: 693, empty: 2}, false},
+		{captureProgress{session: 693, empty: 3}, false},
+		{captureProgress{session: 693, empty: 4}, true},
+	} {
+		if got := tc.now.idleSince(&baseline); got != tc.want {
+			t.Errorf("poll %d: idleSince = %v, want %v", i, got, tc.want)
+		}
+	}
+	if baseline.session != 693 || baseline.empty != 2 {
+		t.Fatalf("baseline = %+v", baseline)
 	}
 }
 

@@ -892,7 +892,7 @@ func (s *Source) awaitCapture(ctx context.Context) (lsn, error) {
 		switch {
 		case now.captured.compare(target) >= 0:
 			return now.captured, nil
-		case now.idleSince(baseline):
+		case now.idleSince(&baseline):
 			return maxLSN(now.captured, target), nil
 		case time.Now().After(deadline):
 			return lsn{}, fmt.Errorf("sqlserver cdc: capture has not reached log position %s after %s (captured through %s); check that the capture job is running", target, captureWait, now.captured)
@@ -924,12 +924,18 @@ type captureProgress struct {
 // nothing to capture. SQL Server folds consecutive empty scans into one
 // session row whose start time stays at the first, so a fresh session counts
 // at once, and the same session counts after two more empty scans: scans run
-// one at a time, so the second started after baseline.
-func (p captureProgress) idleSince(baseline captureProgress) bool {
-	if p.empty == 0 {
+// one at a time, so the second started after baseline. A session that began
+// before the log end but shows up only later is neither, so it becomes the
+// baseline, and its own empty scans count from there.
+func (p captureProgress) idleSince(baseline *captureProgress) bool {
+	if p.fresh {
+		return p.empty > 0
+	}
+	if p.session != baseline.session {
+		*baseline = p
 		return false
 	}
-	return p.fresh || (p.session == baseline.session && p.empty >= baseline.empty+2)
+	return p.empty >= baseline.empty+2
 }
 
 func (s *Source) captureProgress(ctx context.Context, since string) (captureProgress, error) {
