@@ -32,6 +32,9 @@ type boundarySink struct {
 	policy    schema.Policy
 	// commitBytes is the last committed sink's CommitBytes report.
 	commitBytes map[string]int64
+	// evidence is the certified evidence the runner last handed over, kept for
+	// the fresh instance a single-write sink gets at the next Begin.
+	evidence map[string]filament.ResumedEvidence
 }
 
 func newBoundarySink(sink filament.Sink, factory func() (filament.Sink, error)) filament.Sink {
@@ -101,8 +104,39 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 				}
 			}
 		}
+		if err := resumeEvidence(ctx, s.current, s.evidence); err != nil {
+			return fmt.Errorf("prepare sink boundary: %w", err)
+		}
 	}
 	return s.current.Begin(ctx)
+}
+
+// ResumeEvidence hands certified evidence to the open sink. Between writes
+// there is no live sink, so the next Begin hands it to the fresh one.
+func (s *boundarySink) ResumeEvidence(ctx context.Context, certified map[string]filament.ResumedEvidence) error {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.evidence = cloneResumed(certified)
+	if s.current == nil {
+		return nil
+	}
+	return resumeEvidence(ctx, s.current, s.evidence)
+}
+
+// Evidence reports what the current sink's coming Commit makes durable. A
+// sink without the evidence contract reports none.
+func (s *boundarySink) Evidence() (map[string]filament.ReceiptEvidence, error) {
+	sink, ok := s.evidenceContract()
+	if !ok {
+		return nil, nil
+	}
+	return sink.Evidence()
+}
+
+// evidenceContract reports whether the current sink has the evidence contract.
+func (s *boundarySink) evidenceContract() (filament.EvidenceSink, bool) {
+	sink, ok := s.current.(filament.EvidenceSink)
+	return sink, ok
 }
 
 // Apply passes KnownNewKeys only to a sink with the baseline contract. The
@@ -161,7 +195,10 @@ func (s *boundarySink) Close(ctx context.Context) error {
 	return s.closeErr
 }
 
-var _ filament.BaselineSink = (*boundarySink)(nil)
+var (
+	_ filament.BaselineSink = (*boundarySink)(nil)
+	_ filament.EvidenceSink = (*boundarySink)(nil)
+)
 
 type boundarySchemaSink struct{ *boundarySink }
 

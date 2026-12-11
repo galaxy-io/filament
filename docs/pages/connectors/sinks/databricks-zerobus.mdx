@@ -13,9 +13,11 @@ over Arrow Flight. With `create_table` on, the sink creates the destination sche
 and tables itself, so a first run needs one grant on the catalog.
 
 The sink is **append-only**. It advertises `full_append`, `incremental_append`
-and `cdc_append`, and does not replace, upsert, merge or delete. Zerobus delivers
-**at-least-once**, so deduplicate downstream when you need exactly-once results,
-see [Failure behavior](#failure-behavior).
+and `cdc_append`, and does not replace, upsert, merge or delete. By default
+Zerobus delivers **at-least-once**, so deduplicate downstream when you need
+exactly-once results, see [Failure behavior](#failure-behavior). Continuous runs
+can set `delivery` to `exactly_once` instead, see
+[Exactly-once delivery](#exactly-once-delivery).
 
 ## Before you start
 
@@ -165,6 +167,7 @@ that failed.
 | `warehouse_id` | Connection | — | SQL warehouse that runs the DDL and grants when `create_table` is on. |
 | `schema` | Pipeline | — | Destination schema. Empty defaults to the normalized source connection name. |
 | `create_table` | Pipeline | `false` | Create the schema and tables if they do not exist and grant the principal on them. Requires `warehouse_id`. |
+| `delivery` | Pipeline | `at_least_once` | `at_least_once` or `exactly_once`. Exactly once applies to continuous runs, see [Exactly-once delivery](#exactly-once-delivery). |
 | `ipc_compression` | Pipeline | `none` | Arrow IPC compression on the ingest stream, one of `none`, `lz4` or `zstd`. |
 
 The sink prefers batches no larger than 50,000 rows or approximately 32 MiB.
@@ -188,6 +191,9 @@ Flight stream, ingests every batch and flushes to durability on commit.
 3. **Apply** serializes the Arrow batch to IPC bytes and calls `IngestBatch`.
 4. **Commit** calls `Flush` on every stream, which blocks until the data is
    durable, then closes it.
+
+Exactly-once delivery replaces the Arrow Flight stream with a persistent stream
+of JSON records, described below.
 
 ## Supported write modes
 
@@ -254,6 +260,47 @@ The sink returns the batch row count and encoded size in each write receipt and
 recomputes the batch integrity CRC at the write boundary. It does not read the
 committed table back.
 
+## Exactly-once delivery
+
+With `delivery` set to `exactly_once`, a continuous run writes each table
+through a Zerobus persistent stream, one JSON record per row. Filament
+certifies the stream ID and the last durable offset with each epoch, in the
+same transaction as the source positions. When a worker stops after the sink
+committed an epoch and before Filament certified it, the next attempt replays
+the epoch, resumes the stream and skips the rows Zerobus had already committed.
+Bounded runs keep the Arrow Flight path and deliver at least once.
+
+The skip applies only when the replay repeats the same rows in the same order.
+That takes a source that promises strict global order, such as the
+[PostgreSQL CDC source](/pages/connectors/sources/postgres), and a table whose
+baseline has finished. A replayed baseline window can hold fewer rows, and an
+unordered source such as Kafka or NATS can deliver them in another order, so in
+those cases the replay lands every row again.
+
+A table's first epoch opens a new stream, and Zerobus assigns its ID. That ID
+becomes durable only with the epoch's certificate, so a failure in that window
+can land the first epoch twice. Every later epoch resumes the same stream.
+
+The mode has costs.
+
+- JSON records are larger and slower than Arrow batches, and `ipc_compression`
+  does not apply.
+- Each epoch resumes the stream, which takes about a second.
+- Zerobus refuses to resume a stream another session still holds. The sink
+  retries for about three minutes, then fails the attempt, which the runtime
+  retries later.
+- Rows must reach the sink in order, so run with a single writer. A batch that
+  arrives out of order fails the epoch.
+- JSON has no NaN or infinity, so those floating point values fail the epoch.
+
+Records follow the Zerobus JSON forms. `DATE` is days since the epoch,
+`TIMESTAMP` and `TIMESTAMP_NTZ` are microseconds since the epoch, `DECIMAL` is
+decimal text, `BINARY` is base64, and columns that land as `STRING`, JSON
+included, are JSON strings.
+
+Persistent streams are in development in the Zerobus SDK, and their API can
+change in a minor release.
+
 ## Observability
 
 Row and byte counts flow into the engine's run metrics through the write receipt.
@@ -266,7 +313,7 @@ include it.
 
 ## Failure behavior
 
-Zerobus delivers at-least-once. A run that fails after some batches were
+With the default delivery, Zerobus delivers at-least-once. A run that fails after some batches were
 acknowledged leaves those rows in the table, and retries can append them again,
 so deduplicate by primary key downstream. A `cdc_append` table repeats keys by
 design, so deduplicate it on the key plus `_filament_source_position` and

@@ -152,6 +152,41 @@ same sink lifecycle. `Abort` must preserve previously durable writes. A replay
 can still duplicate append data if destination commit succeeded before the
 runner saved its certificate.
 
+A sink that can recognize its own writes closes that gap with
+`filament.EvidenceSink`. After an epoch's last `Apply` and before `Commit`,
+`Evidence` reports what the commit makes durable, such as a destination stream
+and its last offset. It returns exactly one entry per resource the epoch wrote,
+keyed by destination resource, and each payload is at most 4 KiB. Anything
+else fails the epoch before `Commit`. The store saves the evidence with the
+epoch's certificate, in the same transaction as the source positions. Before
+each `Begin`, `ResumeEvidence` receives the latest certified evidence of each
+of the run's resources. When a worker stops after commit and before
+certification, the next attempt replays the epoch from the previous positions
+with the evidence certified alongside them. Fresh single-write instances
+receive the same evidence before their `Begin`.
+
+Each resource's evidence comes with `Repeats`. It reports that the replay
+delivers the same rows in the same order, so the sink may skip the leading rows
+it already landed. The runner sets it once per attempt. The source must promise
+strict global order, and the resource must have been an active member with no
+unfinished baseline when the attempt started. A replayed baseline window can
+hold fewer rows than the one it replays, and an unordered source can interleave
+its domains another way. Without `Repeats` the sink lands every replayed row
+again.
+
+A resync, a destination change, or a resource that rejoins the stream restarts
+its baseline. Whether that baseline empties the destination depends on the sink
+and the write policy. An append policy keeps what the destination holds, and so
+does a sink that does not implement `BaselineSink`. The store cannot tell which
+case applies, so it drops the resource's evidence in the same transaction as
+its baseline progress, and the restarted baseline resumes with none. A replay
+of its first epoch then behaves as it would for a sink without evidence.
+Certified evidence is otherwise kept
+by source resource, so put what identifies the destination in the payload and
+ignore evidence that names another one. A retried certification compares
+certificate bytes, so report the same evidence for the same writes. Bounded
+runs never use evidence.
+
 ## Add live message schema support
 
 Implement `filament.MessageSchemaSource.OpenMessageStream` to opt in. The runner

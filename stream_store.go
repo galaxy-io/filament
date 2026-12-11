@@ -138,9 +138,12 @@ type StreamState struct {
 	Run                      RunID
 	Attempt                  *Attempt
 	CommittedPositions       DomainPositions
-	LastEpoch                *EpochKey
-	MembershipRevision       int64
-	Membership               map[string]ReplicationStreamResourceStatus
+	// CommittedEvidence is the latest certified receipt evidence of each source
+	// resource, kept with CommittedPositions. A resource without evidence is absent.
+	CommittedEvidence  map[string]ReceiptEvidence
+	LastEpoch          *EpochKey
+	MembershipRevision int64
+	Membership         map[string]ReplicationStreamResourceStatus
 }
 
 // ReconcileQuery selects a bounded page of tenant-scoped reconciliation candidates.

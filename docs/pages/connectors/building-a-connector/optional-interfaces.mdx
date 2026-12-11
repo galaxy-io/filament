@@ -99,6 +99,7 @@ run-level rate settings.
 | `SinkCapabilities.WritePolicies` | Declares write modes shared by bounded and continuous runs. The sink applies negotiated policies inside `Apply`. |
 | `SinkCapabilities.ReusableSession` | Allows repeated finite writes on an open session. Otherwise continuous runs open a fresh sink for each boundary. |
 | `SinkCapabilities.EncodedIntegrity` | Every `Apply` must return an `EncodedCRC` verified over the exact serialized bytes. |
+| `EvidenceSink` | Continuous runs only. `Evidence` reports destination-owned state for each resource an epoch wrote, before its `Commit`, and the store certifies it with the epoch's positions. `ResumeEvidence` hands the latest certified evidence of the run's resources back before each `Begin`. When its `Repeats` is set, a replayed epoch can skip rows the sink already landed. |
 
 The runner starts writes with `Begin`, writes through `Apply`, and finishes through
 `Commit` or `Abort`. `Close` releases the session. Both execution modes use this
