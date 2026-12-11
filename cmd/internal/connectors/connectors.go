@@ -5,6 +5,7 @@ package connectors
 import (
 	// Each blank import registers that connector's sources and sinks with
 	// the default registry from init().
+	_ "github.com/galaxy-io/filament/connectors/alchemy"
 	_ "github.com/galaxy-io/filament/connectors/appstoreconnect"
 	_ "github.com/galaxy-io/filament/connectors/bigquery"
 	_ "github.com/galaxy-io/filament/connectors/clickhouse"
@@ -17,6 +18,7 @@ import (
 	_ "github.com/galaxy-io/filament/connectors/nats"
 	_ "github.com/galaxy-io/filament/connectors/object"
 	_ "github.com/galaxy-io/filament/connectors/postgres"
+	_ "github.com/galaxy-io/filament/connectors/rabbitmq"
 	_ "github.com/galaxy-io/filament/connectors/redshift"
 	_ "github.com/galaxy-io/filament/connectors/sample"
 	_ "github.com/galaxy-io/filament/connectors/snowflake"

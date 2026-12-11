@@ -63,6 +63,7 @@ func run(ctx context.Context, migrateOnly bool) error {
 	if deps.Worker, err = boot.RemoteWorker(); err != nil {
 		return err
 	}
+	deps.Worker = deps.Alchemy.Worker(deps.Worker)
 	serverLog := deps.Log.With(filament.Field{Key: "component", Value: "server"})
 
 	// A nil provider means auth is disabled: the API stays unauthenticated

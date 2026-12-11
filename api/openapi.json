@@ -3944,7 +3944,7 @@
         "enum": [
           "NULL_VALUE"
         ],
-        "description": "Represents a JSON `null`.\n\n `NullValue` is a sentinel, using an enum with only one value to represent\n the null value for the `Value` type union.\n\n A field of type `NullValue` with any value other than `0` is considered\n invalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`\n set as a JSON `null` regardless of the integer value, and so will round trip\n to a `0` value."
+        "description": "`NullValue` is a singleton enumeration to represent the null value for the\n `Value` type union.\n\n The JSON representation for `NullValue` is JSON `null`."
       },
       "google.protobuf.Struct": {
         "type": "object",
@@ -4031,11 +4031,40 @@
           "runtimeHandlerPath": {
             "type": "string",
             "title": "runtime_handler_path"
+          },
+          "scalarInput": {
+            "type": "boolean",
+            "title": "scalar_input",
+            "description": "scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs."
           }
         },
         "title": "AlchemyFunction",
         "additionalProperties": false,
         "description": "AlchemyFunction is one function a transform step can pin; runtime fields are empty for image-based functions."
+      },
+      "ingestion.v1.AlchemyRuntime": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "id"
+          },
+          "label": {
+            "type": "string",
+            "title": "label"
+          },
+          "darkIconUrl": {
+            "type": "string",
+            "title": "dark_icon_url"
+          },
+          "lightIconUrl": {
+            "type": "string",
+            "title": "light_icon_url"
+          }
+        },
+        "title": "AlchemyRuntime",
+        "additionalProperties": false,
+        "description": "AlchemyRuntime is one language runtime a function can be written in."
       },
       "ingestion.v1.AlchemyVersionStatus": {
         "type": "string",
@@ -4961,6 +4990,22 @@
           "versionStatusMessage": {
             "type": "string",
             "title": "version_status_message"
+          },
+          "input": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.ConfigField"
+            },
+            "title": "input",
+            "description": "input is the current version's Arrow input, one field per scalar column. It is empty for any other contract."
+          },
+          "keyColumns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "key_columns",
+            "description": "key_columns are the current version's non-nullable Arrow output columns, the ones a source's primary key may name."
           }
         },
         "title": "GetAlchemyFunctionResponse",
@@ -5280,6 +5325,14 @@
               }
             ],
             "title": "pagination"
+          },
+          "runtimes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.AlchemyRuntime"
+            },
+            "title": "runtimes",
+            "description": "runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has."
           }
         },
         "title": "ListAlchemyFunctionsResponse",
@@ -7651,6 +7704,11 @@
             "title": "output_arrow_schema",
             "format": "byte",
             "description": "output_arrow_schema is output_columns as an Arrow IPC schema, to seed an alchemy contract."
+          },
+          "yaml": {
+            "type": "string",
+            "title": "yaml",
+            "description": "yaml is the transform as the yaml document a definition is written in,\n empty when it did not parse."
           }
         },
         "title": "ValidateTransformResponse",
