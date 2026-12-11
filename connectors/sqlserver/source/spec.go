@@ -37,7 +37,7 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			{
 				Name: "manage_capture", Type: filament.FieldBool, Default: true, Scope: filament.ScopeConnection,
 				VisibleWhen: &filament.FieldCondition{Field: "replication", Values: []string{replicationCDC}},
-				Help:        "Enable capture on a selected table that has no capture instance. Needs db_owner",
+				Help:        "Enable capture on a selected table that has no capture instance, with partition switching blocked. Needs db_owner",
 			},
 			{
 				Name: "capture_role", Type: filament.FieldString, Scope: filament.ScopeConnection,

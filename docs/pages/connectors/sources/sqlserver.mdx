@@ -31,7 +31,7 @@ with connection settings for Azure and Microsoft Entra sign-in.
 | `encrypt` | Connection | `true` | `true` encrypts the session, `strict` uses TDS 8.0, `false` encrypts the login only, `disable` turns TLS off. |
 | `trust_server_certificate` | Connection | `false` | Accept the server certificate without verifying it. |
 | `replication` | Connection | `standard` | `standard` reads tables with queries. `cdc` reads changes from SQL Server change tables. |
-| `manage_capture` | Connection | `true` | With `cdc`, enable capture on a selected table that has no capture instance. Needs `db_owner`. |
+| `manage_capture` | Connection | `true` | With `cdc`, enable capture on a selected table that has no capture instance, blocking partition switches on a partitioned one. Needs `db_owner`. |
 | `capture_role` | Connection | | Gating role for capture instances the source enables. Empty means none. |
 | `snapshot_mode` | Pipeline | `initial` | With `cdc`, `initial` reads a table in full before streaming its changes. `none` streams from the current position only. |
 | `schema` | Pipeline | `dbo` | Schema to read tables from. |
@@ -183,8 +183,10 @@ EXEC sys.sp_cdc_enable_db;
 ```
 
 With `manage_capture` on, the source enables capture on each selected table
-that has none, which needs `db_owner`. With it off, enable each table
-yourself.
+that has none, which needs `db_owner`. On a partitioned table it blocks
+partition switches, since change tables do not record the rows a switch moves.
+SQL Server cannot block a switch of a table that is not partitioned. With it
+off, enable each table yourself, which also lets you allow switching.
 
 ```sql
 EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', @role_name = NULL;
