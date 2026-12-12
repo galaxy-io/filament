@@ -13,6 +13,19 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// PromotionRunReader reads run records inside a checkpoint
+// promotion transaction, so a promotion decision sees the same run
+// history its write is atomic against.
+type PromotionRunReader interface {
+	LoadRun(ctx context.Context, tenant TenantID, id RunID) (RunState, error)
+	ListRuns(ctx context.Context, f RunFilter) ([]RunState, int, error)
+}
+
+// CheckpointPromotionDecider decides a checkpoint promotion from
+// the stored checkpoint (nil when absent): it returns the
+// checkpoint to save and whether saving is allowed.
+type CheckpointPromotionDecider func(stored *ResourceCheckpointState, runs PromotionRunReader) (save Checkpoint, ok bool, err error)
+
 // DataStore persists run, resource, checkpoint, and dedup state — the
 // control plane's system of record.
 type DataStore interface {
@@ -46,6 +59,17 @@ type DataStore interface {
 	SaveCheckpoint(ctx context.Context, tenant TenantID, id RunID, cp Checkpoint) error
 	LoadCheckpoint(ctx context.Context, tenant TenantID, id RunID, resource string) (Checkpoint, error)
 	SaveResourceCheckpoint(ctx context.Context, tenant TenantID, state ResourceCheckpointState) error
+	// PromoteResourceCheckpoint runs decide and the save it returns in
+	// one transaction that locks the stored checkpoint first (stream
+	// checkpoints also lock the membership rows a stream reset
+	// writes), so a reset marker, a stream reset or a newer promotion
+	// cannot land between the decision and the write: it commits
+	// before the decision reads, or waits and overwrites after.
+	// decide receives the stored checkpoint (nil when absent) and a
+	// reader for run records inside the same transaction. Returning
+	// ok=false saves nothing. It reports whether a checkpoint was
+	// saved.
+	PromoteResourceCheckpoint(ctx context.Context, tenant TenantID, key ResourceCheckpointKey, run RunID, decide CheckpointPromotionDecider) (bool, error)
 	LoadResourceCheckpoint(ctx context.Context, tenant TenantID, key ResourceCheckpointKey) (ResourceCheckpointState, error)
 	ListResourceCheckpoints(ctx context.Context, tenant TenantID, route ResourceCheckpointRoute) ([]ResourceCheckpointState, error)
 	DeleteResourceCheckpoint(ctx context.Context, tenant TenantID, key ResourceCheckpointKey) error

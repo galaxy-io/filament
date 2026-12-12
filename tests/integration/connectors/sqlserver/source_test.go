@@ -456,9 +456,9 @@ func TestSQLServerSource(t *testing.T) {
 			}
 			next := plan[tbl]
 			var ids []string
-			for _, r := range testutil.DataRecords(sink.Records) {
+			for seq, r := range testutil.DataRecords(sink.Records) {
 				ids = append(ids, r.ID)
-				next = checkpoint.MergeShardDelta(next, checkpoint.NewShardDelta(tbl, 0, r.Key))
+				next = checkpoint.MergeShardDelta(next, checkpoint.NewShardDelta(tbl, 0, r.Key, uint64(seq)))
 			}
 			return next, ids
 		}

@@ -35,12 +35,14 @@ func ReusePlan(resource string, prev filament.Checkpoint, cols, types []string, 
 	}
 	if old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) &&
 		slices.Equal(old.Types, types) && len(old.Shards) == 1 && old.Meta[MetaStart] == start {
+		old.ResetShardSeq() // batch sequences restart each run
 		return old.ToCheckpoint(resource), true
 	}
 	if old.Mode == checkpoint.ModeIncrementalBackfill && start == "" {
 		if promoted, valid := checkpoint.PromoteIncrementalBackfill(prev); valid {
 			target, _ := checkpoint.ParseKeyset(promoted)
 			if slices.Equal(target.Cols, cols) && slices.Equal(target.Types, types) && len(old.Shards) > 0 {
+				old.ResetShardSeq() // batch sequences restart each run
 				return old.ToCheckpoint(resource), true
 			}
 		}

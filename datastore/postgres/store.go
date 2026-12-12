@@ -296,7 +296,11 @@ func (s *Store) DeleteRun(ctx context.Context, tenant filament.TenantID, id fila
 
 // LoadRun returns the run with its current resource states reattached.
 func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
-	row, err := s.q.LoadRun(ctx, sqlcgen.LoadRunParams{TenantID: string(tenant), RunID: string(id)})
+	return loadRun(ctx, s.q, tenant, id)
+}
+
+func loadRun(ctx context.Context, q *sqlcgen.Queries, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
+	row, err := q.LoadRun(ctx, sqlcgen.LoadRunParams{TenantID: string(tenant), RunID: string(id)})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return filament.RunState{}, fmt.Errorf("load run %q: %w", id, filament.ErrNotFound)
@@ -317,7 +321,7 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 		return filament.RunState{}, err
 	}
 
-	resources, err := s.ListResources(ctx, tenant, id)
+	resources, err := listResources(ctx, q, tenant, id)
 	if err != nil {
 		return filament.RunState{}, err
 	}
@@ -331,8 +335,18 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 // its future fire time (pinning it above finished work) and slides into
 // chronological place once promoted.
 func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.RunState, int, error) {
-	q, args := listRunsQuery(f)
-	rows, err := s.pool.Query(ctx, q, args...)
+	return listRuns(ctx, s.pool, s.q, f)
+}
+
+// runQueryer is satisfied by the store pool and by a transaction
+// on it, so run reads can join a promotion transaction.
+type runQueryer interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func listRuns(ctx context.Context, db runQueryer, q *sqlcgen.Queries, f filament.RunFilter) ([]filament.RunState, int, error) {
+	query, args := listRunsQuery(f)
+	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("datastore/postgres: list runs: %w", err)
 	}
@@ -368,7 +382,7 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 	}
 
 	for i, id := range ids {
-		resources, err := s.ListResources(ctx, out[i].Tenant, id)
+		resources, err := listResources(ctx, q, out[i].Tenant, id)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -552,7 +566,11 @@ func upsertResource(ctx context.Context, q *sqlcgen.Queries, rs filament.Resourc
 
 // ListResources returns a run's resource states.
 func (s *Store) ListResources(ctx context.Context, tenant filament.TenantID, id filament.RunID) ([]filament.ResourceState, error) {
-	rows, err := s.q.ListResources(ctx, sqlcgen.ListResourcesParams{TenantID: string(tenant), RunID: string(id)})
+	return listResources(ctx, s.q, tenant, id)
+}
+
+func listResources(ctx context.Context, q *sqlcgen.Queries, tenant filament.TenantID, id filament.RunID) ([]filament.ResourceState, error) {
+	rows, err := q.ListResources(ctx, sqlcgen.ListResourcesParams{TenantID: string(tenant), RunID: string(id)})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: list resources: %w", err)
 	}
@@ -646,6 +664,213 @@ func (s *Store) SaveResourceCheckpoint(ctx context.Context, tenant filament.Tena
 		return fmt.Errorf("save resource checkpoint for pipeline %q: %w", state.Key.PipelineID, filament.ErrNotFound)
 	}
 	return nil
+}
+
+// PromoteResourceCheckpoint decides and saves a checkpoint
+// promotion in one transaction. The stored row is locked before
+// the decision (stream checkpoints lock the stream and resource
+// rows first, the order a stream reset takes, then load the
+// checkpoint in a second statement so the decision reads the
+// state the locks settled on), so a reset marker, a stream reset
+// or a newer promotion cannot land between the decision and the
+// write: it commits before the decision reads, or waits on the
+// lock and overwrites after. Run records are read inside the
+// transaction, so a resync run saved mid-decision is ordered the
+// same way.
+func (s *Store) PromoteResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("datastore/postgres: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	runs := promotionRunReader{db: tx, q: q}
+
+	var saved bool
+	if key.ReplicationStreamID != "" {
+		saved, err = promoteStreamCheckpoint(ctx, q, runs, tenant, key, run, decide)
+	} else {
+		saved, err = promoteRouteCheckpoint(ctx, q, runs, tenant, key, run, decide)
+	}
+	if err != nil || !saved {
+		return saved, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("datastore/postgres: commit: %w", err)
+	}
+	return true, nil
+}
+
+func promoteRouteCheckpoint(ctx context.Context, q *sqlcgen.Queries, runs promotionRunReader, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	// An absent row cannot be locked, so a first promotion inserts
+	// with ON CONFLICT DO NOTHING: a concurrent first write (a
+	// reset marker above all) either wins the insert and this
+	// promotion re-decides from its row, or waits and overwrites
+	// after this transaction commits.
+	for attempt := 0; attempt < 3; attempt++ {
+		var stored *filament.ResourceCheckpointState
+		row, err := q.LoadResourceCheckpointForUpdate(ctx, sqlcgen.LoadResourceCheckpointForUpdateParams{
+			TenantID:   string(tenant),
+			PipelineID: key.PipelineID, PipelineVersionID: key.PipelineVersionID,
+			RouteKey: key.Route, ResourceName: key.Resource,
+		})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return false, fmt.Errorf("datastore/postgres: load resource checkpoint: %w", err)
+		default:
+			state, err := resourceCheckpointState(key, row.Cursor, row.LastRunID, row.UpdatedAt)
+			if err != nil {
+				return false, err
+			}
+			stored = &state
+		}
+		save, ok, err := decide(stored, runs)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+		cursor, err := promotionCursor(key, save)
+		if err != nil {
+			return false, err
+		}
+		if stored == nil {
+			exists, err := q.PipelineExistsForCheckpoint(ctx, sqlcgen.PipelineExistsForCheckpointParams{TenantID: string(tenant), PipelineID: key.PipelineID})
+			if err != nil {
+				return false, fmt.Errorf("datastore/postgres: check pipeline for resource checkpoint: %w", err)
+			}
+			if !exists {
+				return false, fmt.Errorf("save resource checkpoint for pipeline %q: %w", key.PipelineID, filament.ErrNotFound)
+			}
+			rows, err := q.InsertResourceCheckpointIfAbsent(ctx, sqlcgen.InsertResourceCheckpointIfAbsentParams{
+				TenantID:   string(tenant),
+				PipelineID: key.PipelineID, PipelineVersionID: key.PipelineVersionID,
+				RouteKey: key.Route, ResourceName: key.Resource,
+				Cursor: cursor, LastRunID: string(run),
+			})
+			if err != nil {
+				return false, fmt.Errorf("datastore/postgres: save resource checkpoint: %w", err)
+			}
+			if rows == 0 {
+				continue
+			}
+			return true, nil
+		}
+		rows, err := q.SaveResourceCheckpoint(ctx, sqlcgen.SaveResourceCheckpointParams{
+			TenantID:   string(tenant),
+			PipelineID: key.PipelineID, PipelineVersionID: key.PipelineVersionID,
+			RouteKey: key.Route, ResourceName: key.Resource,
+			Cursor: cursor, LastRunID: string(run),
+		})
+		if err != nil {
+			return false, fmt.Errorf("datastore/postgres: save resource checkpoint: %w", err)
+		}
+		if rows == 0 {
+			return false, fmt.Errorf("save resource checkpoint for pipeline %q: %w", key.PipelineID, filament.ErrNotFound)
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("save resource checkpoint for pipeline %q: %w", key.PipelineID, filament.ErrVersionConflict)
+}
+
+func promoteStreamCheckpoint(ctx context.Context, q *sqlcgen.Queries, runs promotionRunReader, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	// Lock the stream and resource rows first, then load the
+	// checkpoint in a second statement. One statement that locks
+	// the stream rows and joins the checkpoint reads the
+	// checkpoint from the snapshot taken before the lock wait, so
+	// a reset that commits while the statement waits would still
+	// hand the decision the checkpoint it deleted. The second
+	// statement starts after the locks are held and reads the
+	// post-reset state.
+	locked, err := q.LockStreamResourceForPromotion(ctx, sqlcgen.LockStreamResourceForPromotionParams{
+		ReplicationStreamID: key.ReplicationStreamID, TenantID: string(tenant), ResourceName: key.Resource,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("save resource checkpoint %q/%q: %w", key.ReplicationStreamID, key.Resource, filament.ErrNotFound)
+	}
+	if err != nil {
+		return false, fmt.Errorf("datastore/postgres: lock stream resource: %w", err)
+	}
+	if locked.ResourceStatus == 3 {
+		return false, fmt.Errorf("save resource checkpoint %q/%q: %w", key.ReplicationStreamID, key.Resource, filament.ErrNotFound)
+	}
+	var stored *filament.ResourceCheckpointState
+	row, err := q.LoadStreamCheckpointForUpdate(ctx, pgtype.Text{String: locked.ResourceID, Valid: true})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return false, fmt.Errorf("datastore/postgres: load stream resource checkpoint: %w", err)
+	default:
+		state, err := resourceCheckpointState(key, row.Cursor, row.LastRunID, row.UpdatedAt)
+		if err != nil {
+			return false, err
+		}
+		stored = &state
+	}
+	save, ok, err := decide(stored, runs)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, nil
+	}
+	cursor, err := promotionCursor(key, save)
+	if err != nil {
+		return false, err
+	}
+	rows, err := q.SaveStreamResourceCheckpoint(ctx, sqlcgen.SaveStreamResourceCheckpointParams{
+		TenantID:   string(tenant),
+		PipelineID: key.PipelineID, PipelineVersionID: key.PipelineVersionID,
+		RouteKey: key.Route, ResourceName: key.Resource,
+		ReplicationStreamID: key.ReplicationStreamID,
+		Cursor:              cursor, LastRunID: string(run),
+	})
+	if err != nil {
+		return false, fmt.Errorf("datastore/postgres: save resource checkpoint: %w", err)
+	}
+	if rows == 0 {
+		return false, fmt.Errorf("save resource checkpoint %q/%q: %w", key.ReplicationStreamID, key.Resource, filament.ErrNotFound)
+	}
+	return true, nil
+}
+
+func promotionCursor(key filament.ResourceCheckpointKey, save filament.Checkpoint) ([]byte, error) {
+	if save == nil || save.Resource() != key.Resource {
+		return nil, fmt.Errorf("datastore/postgres: promote resource checkpoint: resource mismatch")
+	}
+	cursor, err := json.Marshal(save.Raw())
+	if err != nil {
+		return nil, fmt.Errorf("datastore/postgres: marshal resource checkpoint: %w", err)
+	}
+	return cursor, nil
+}
+
+// promotionRunReader reads run records inside a promotion
+// transaction.
+type promotionRunReader struct {
+	db runQueryer
+	q  *sqlcgen.Queries
+}
+
+func (r promotionRunReader) LoadRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
+	return loadRun(ctx, r.q, tenant, id)
+}
+
+func (r promotionRunReader) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.RunState, int, error) {
+	return listRuns(ctx, r.db, r.q, f)
+}
+
+func resourceCheckpointState(key filament.ResourceCheckpointKey, cursor []byte, lastRunID string, updatedAt pgtype.Timestamptz) (filament.ResourceCheckpointState, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(cursor, &raw); err != nil {
+		return filament.ResourceCheckpointState{}, fmt.Errorf("datastore/postgres: unmarshal resource checkpoint: %w", err)
+	}
+	return filament.ResourceCheckpointState{
+		Key: key, Run: filament.RunID(lastRunID), UpdatedAt: updatedAt.Time,
+		Checkpoint: &filament.CheckpointData{ResourceName: key.Resource, Cursor: raw},
+	}, nil
 }
 
 // LoadResourceCheckpoint returns durable cross-run progress for one route and

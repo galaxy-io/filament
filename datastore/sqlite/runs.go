@@ -218,7 +218,11 @@ func (s *Store) DeleteRun(ctx context.Context, tenant filament.TenantID, id fila
 
 // LoadRun returns the run with its current resource states reattached.
 func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
-	row, err := s.q.LoadRun(ctx, sqlcgen.LoadRunParams{TenantID: string(tenant), RunID: string(id)})
+	return loadRun(ctx, s.q, tenant, id)
+}
+
+func loadRun(ctx context.Context, q *sqlcgen.Queries, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
+	row, err := q.LoadRun(ctx, sqlcgen.LoadRunParams{TenantID: string(tenant), RunID: string(id)})
 	if errors.Is(err, sql.ErrNoRows) {
 		return filament.RunState{}, fmt.Errorf("load run %q: %w", id, filament.ErrNotFound)
 	}
@@ -231,7 +235,7 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 	if err != nil {
 		return filament.RunState{}, err
 	}
-	r.Resources, err = s.ListResources(ctx, tenant, id)
+	r.Resources, err = listResources(ctx, q, tenant, id)
 	if err != nil {
 		return filament.RunState{}, err
 	}
@@ -244,8 +248,19 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 // a static sqlc statement. Effective time is StartedAt, falling back to
 // RequestedAt, ScheduledAt, then CreatedAt.
 func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.RunState, int, error) {
+	return listRuns(ctx, s.db, s.q, f)
+}
+
+// runQueryer is satisfied by the store database and by a
+// transaction on it, so run reads can join a promotion
+// transaction.
+type runQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func listRuns(ctx context.Context, db runQueryer, q *sqlcgen.Queries, f filament.RunFilter) ([]filament.RunState, int, error) {
 	query, args := listRunsQuery(f)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("datastore/sqlite: list runs: %w", err)
 	}
@@ -276,7 +291,7 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 		return nil, 0, fmt.Errorf("datastore/sqlite: list runs: %w", err)
 	}
 	for i := range out {
-		out[i].Resources, err = s.ListResources(ctx, out[i].Tenant, out[i].Run)
+		out[i].Resources, err = listResources(ctx, q, out[i].Tenant, out[i].Run)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -400,7 +415,11 @@ func upsertResource(ctx context.Context, q *sqlcgen.Queries, rs filament.Resourc
 
 // ListResources returns a run's resource states ordered by name.
 func (s *Store) ListResources(ctx context.Context, tenant filament.TenantID, id filament.RunID) ([]filament.ResourceState, error) {
-	rows, err := s.q.ListResources(ctx, sqlcgen.ListResourcesParams{TenantID: string(tenant), RunID: string(id)})
+	return listResources(ctx, s.q, tenant, id)
+}
+
+func listResources(ctx context.Context, q *sqlcgen.Queries, tenant filament.TenantID, id filament.RunID) ([]filament.ResourceState, error) {
+	rows, err := q.ListResources(ctx, sqlcgen.ListResourcesParams{TenantID: string(tenant), RunID: string(id)})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: list resources: %w", err)
 	}
@@ -488,6 +507,99 @@ func (s *Store) SaveResourceCheckpoint(ctx context.Context, tenant filament.Tena
 	return nil
 }
 
+// PromoteResourceCheckpoint decides and saves a checkpoint
+// promotion in one transaction. The store runs on a single
+// connection, so the transaction serializes against every other
+// checkpoint write: a reset marker or a newer promotion either
+// commits before the decision reads, or waits and overwrites
+// after. Run records are read inside the transaction, so a
+// resync run saved mid-decision is ordered the same way.
+func (s *Store) PromoteResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey, run filament.RunID, decide filament.CheckpointPromotionDecider) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("datastore/sqlite: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+
+	var stored *filament.ResourceCheckpointState
+	row, err := q.LoadResourceCheckpoint(ctx, sqlcgen.LoadResourceCheckpointParams{
+		TenantID:   string(tenant),
+		PipelineID: key.PipelineID, PipelineVersionID: key.PipelineVersionID,
+		RouteKey: key.Route, ResourceName: key.Resource,
+	})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return false, fmt.Errorf("datastore/sqlite: load resource checkpoint: %w", err)
+	default:
+		state, err := resourceCheckpointState(key, row.LastRunID, row.UpdatedAt, row.Cursor)
+		if err != nil {
+			return false, err
+		}
+		stored = &state
+	}
+
+	save, ok, err := decide(stored, promotionRunReader{db: tx, q: q})
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, nil
+	}
+	if save == nil || save.Resource() != key.Resource {
+		return false, fmt.Errorf("datastore/sqlite: promote resource checkpoint: resource mismatch")
+	}
+	cursor, err := json.Marshal(save.Raw())
+	if err != nil {
+		return false, fmt.Errorf("datastore/sqlite: marshal resource checkpoint: %w", err)
+	}
+	now := nowMillis()
+	rows, err := q.SaveResourceCheckpoint(ctx, sqlcgen.SaveResourceCheckpointParams{
+		TenantID:   string(tenant),
+		PipelineID: key.PipelineID, PipelineVersionID: key.PipelineVersionID,
+		RouteKey: key.Route, ResourceName: key.Resource,
+		Cursor: string(cursor), LastRunID: string(run),
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		return false, fmt.Errorf("datastore/sqlite: save resource checkpoint: %w", err)
+	}
+	if rows == 0 {
+		return false, fmt.Errorf("save resource checkpoint for pipeline %q: %w", key.PipelineID, filament.ErrNotFound)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("datastore/sqlite: commit: %w", err)
+	}
+	return true, nil
+}
+
+// promotionRunReader reads run records inside a promotion
+// transaction.
+type promotionRunReader struct {
+	db runQueryer
+	q  *sqlcgen.Queries
+}
+
+func (r promotionRunReader) LoadRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
+	return loadRun(ctx, r.q, tenant, id)
+}
+
+func (r promotionRunReader) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.RunState, int, error) {
+	return listRuns(ctx, r.db, r.q, f)
+}
+
+func resourceCheckpointState(key filament.ResourceCheckpointKey, lastRunID string, updatedAt int64, cursor string) (filament.ResourceCheckpointState, error) {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(cursor), &raw); err != nil {
+		return filament.ResourceCheckpointState{}, fmt.Errorf("datastore/sqlite: unmarshal resource checkpoint: %w", err)
+	}
+	return filament.ResourceCheckpointState{
+		Key: key, Run: filament.RunID(lastRunID), UpdatedAt: millisTime(updatedAt),
+		Checkpoint: &filament.CheckpointData{ResourceName: key.Resource, Cursor: raw},
+	}, nil
+}
+
 // LoadResourceCheckpoint returns durable cross-run progress for one route and
 // resource.
 func (s *Store) LoadResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey) (filament.ResourceCheckpointState, error) {
@@ -502,14 +614,7 @@ func (s *Store) LoadResourceCheckpoint(ctx context.Context, tenant filament.Tena
 	if err != nil {
 		return filament.ResourceCheckpointState{}, fmt.Errorf("datastore/sqlite: load resource checkpoint: %w", err)
 	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(row.Cursor), &raw); err != nil {
-		return filament.ResourceCheckpointState{}, fmt.Errorf("datastore/sqlite: unmarshal resource checkpoint: %w", err)
-	}
-	return filament.ResourceCheckpointState{
-		Key: key, Run: filament.RunID(row.LastRunID), UpdatedAt: millisTime(row.UpdatedAt),
-		Checkpoint: &filament.CheckpointData{ResourceName: key.Resource, Cursor: raw},
-	}, nil
+	return resourceCheckpointState(key, row.LastRunID, row.UpdatedAt, row.Cursor)
 }
 
 // ListResourceCheckpoints returns every durable cursor under one route,

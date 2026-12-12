@@ -82,6 +82,42 @@ func (q *Queries) DeleteStreamResourceCheckpoint(ctx context.Context, arg Delete
 	return err
 }
 
+const insertResourceCheckpointIfAbsent = `-- name: InsertResourceCheckpointIfAbsent :execrows
+INSERT INTO pipeline_resource_checkpoints (
+  tenant_id, pipeline_id, pipeline_version_id, route_key, resource_name, cursor, last_run_id, updated_at
+)
+SELECT pipelines.tenant_id, $1, $2, $3, $4, $5, $6, now()
+FROM pipelines
+WHERE pipelines.tenant_id = $7 AND pipelines.id = $1
+ON CONFLICT (pipeline_id, pipeline_version_id, route_key, resource_name) DO NOTHING
+`
+
+type InsertResourceCheckpointIfAbsentParams struct {
+	PipelineID        string
+	PipelineVersionID string
+	RouteKey          string
+	ResourceName      string
+	Cursor            []byte
+	LastRunID         string
+	TenantID          string
+}
+
+func (q *Queries) InsertResourceCheckpointIfAbsent(ctx context.Context, arg InsertResourceCheckpointIfAbsentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertResourceCheckpointIfAbsent,
+		arg.PipelineID,
+		arg.PipelineVersionID,
+		arg.RouteKey,
+		arg.ResourceName,
+		arg.Cursor,
+		arg.LastRunID,
+		arg.TenantID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listResourceCheckpoints = `-- name: ListResourceCheckpoints :many
 SELECT resource_name, cursor, last_run_id, updated_at
 FROM pipeline_resource_checkpoints
@@ -215,6 +251,64 @@ func (q *Queries) LoadResourceCheckpoint(ctx context.Context, arg LoadResourceCh
 	return &i, err
 }
 
+const loadResourceCheckpointForUpdate = `-- name: LoadResourceCheckpointForUpdate :one
+SELECT cursor, last_run_id, updated_at
+FROM pipeline_resource_checkpoints
+WHERE tenant_id = $1
+  AND pipeline_id = $2
+  AND pipeline_version_id = $3
+  AND route_key = $4
+  AND resource_name = $5
+FOR UPDATE
+`
+
+type LoadResourceCheckpointForUpdateParams struct {
+	TenantID          string
+	PipelineID        string
+	PipelineVersionID string
+	RouteKey          string
+	ResourceName      string
+}
+
+type LoadResourceCheckpointForUpdateRow struct {
+	Cursor    []byte
+	LastRunID string
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) LoadResourceCheckpointForUpdate(ctx context.Context, arg LoadResourceCheckpointForUpdateParams) (*LoadResourceCheckpointForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, loadResourceCheckpointForUpdate,
+		arg.TenantID,
+		arg.PipelineID,
+		arg.PipelineVersionID,
+		arg.RouteKey,
+		arg.ResourceName,
+	)
+	var i LoadResourceCheckpointForUpdateRow
+	err := row.Scan(&i.Cursor, &i.LastRunID, &i.UpdatedAt)
+	return &i, err
+}
+
+const loadStreamCheckpointForUpdate = `-- name: LoadStreamCheckpointForUpdate :one
+SELECT cursor, last_run_id, updated_at
+FROM pipeline_resource_checkpoints
+WHERE replication_stream_resource_id = $1
+FOR UPDATE
+`
+
+type LoadStreamCheckpointForUpdateRow struct {
+	Cursor    []byte
+	LastRunID string
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) LoadStreamCheckpointForUpdate(ctx context.Context, resourceID pgtype.Text) (*LoadStreamCheckpointForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, loadStreamCheckpointForUpdate, resourceID)
+	var i LoadStreamCheckpointForUpdateRow
+	err := row.Scan(&i.Cursor, &i.LastRunID, &i.UpdatedAt)
+	return &i, err
+}
+
 const loadStreamResourceCheckpoint = `-- name: LoadStreamResourceCheckpoint :one
 SELECT c.cursor, c.last_run_id, c.updated_at
 FROM pipeline_resource_checkpoints c
@@ -241,6 +335,53 @@ func (q *Queries) LoadStreamResourceCheckpoint(ctx context.Context, arg LoadStre
 	var i LoadStreamResourceCheckpointRow
 	err := row.Scan(&i.Cursor, &i.LastRunID, &i.UpdatedAt)
 	return &i, err
+}
+
+const lockStreamResourceForPromotion = `-- name: LockStreamResourceForPromotion :one
+SELECT r.id AS resource_id, r.status AS resource_status
+FROM replication_streams AS s
+JOIN replication_stream_resources AS r ON r.replication_stream_id = s.id
+WHERE s.id = $1
+  AND s.tenant_id = $2
+  AND r.resource_name = $3
+FOR UPDATE OF s, r
+`
+
+type LockStreamResourceForPromotionParams struct {
+	ReplicationStreamID string
+	TenantID            string
+	ResourceName        string
+}
+
+type LockStreamResourceForPromotionRow struct {
+	ResourceID     string
+	ResourceStatus int16
+}
+
+func (q *Queries) LockStreamResourceForPromotion(ctx context.Context, arg LockStreamResourceForPromotionParams) (*LockStreamResourceForPromotionRow, error) {
+	row := q.db.QueryRow(ctx, lockStreamResourceForPromotion, arg.ReplicationStreamID, arg.TenantID, arg.ResourceName)
+	var i LockStreamResourceForPromotionRow
+	err := row.Scan(&i.ResourceID, &i.ResourceStatus)
+	return &i, err
+}
+
+const pipelineExistsForCheckpoint = `-- name: PipelineExistsForCheckpoint :one
+SELECT EXISTS (
+  SELECT 1 FROM pipelines
+  WHERE pipelines.tenant_id = $1 AND pipelines.id = $2
+)
+`
+
+type PipelineExistsForCheckpointParams struct {
+	TenantID   string
+	PipelineID string
+}
+
+func (q *Queries) PipelineExistsForCheckpoint(ctx context.Context, arg PipelineExistsForCheckpointParams) (bool, error) {
+	row := q.db.QueryRow(ctx, pipelineExistsForCheckpoint, arg.TenantID, arg.PipelineID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const saveResourceCheckpoint = `-- name: SaveResourceCheckpoint :execrows
