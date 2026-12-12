@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/galaxy-io/filament/connectors/http/errs"
 	"github.com/galaxy-io/filament/connectors/http/internal/timestamps"
@@ -398,6 +399,12 @@ func (m *Manifest) validateSemantics() error {
 		if r.Pagination.Strict && (r.Pagination.Type != "cursor" || r.Pagination.HasMorePath == "" || r.Response.RecordsPath == "") {
 			_ = agg.Addf(path+".pagination", "strict cursor pagination requires more and records paths")
 		}
+		// Only export downloads walk the window through runScopedExport, and
+		// that is where the span cap is checked. Anywhere else the option
+		// would be accepted and silently do nothing.
+		if r.Incremental != nil && r.Incremental.MaxRangeSeconds != 0 && r.Mode != "export" {
+			_ = agg.Addf(path+".incremental.max_range_seconds", "requires mode export; only export downloads enforce the cap")
+		}
 		if r.Incremental != nil && r.Incremental.ResponseCursor != "" {
 			spec := r.Incremental
 			if spec.CursorField != "" || spec.Comparator != "" || spec.OverlapSeconds != 0 || spec.EndParam != "" {
@@ -419,6 +426,12 @@ func (m *Manifest) validateSemantics() error {
 			}
 			if err := checkEnum(r.Incremental.InjectInto, ValidIncrementalInject); err != nil {
 				_ = agg.Addf(path+".incremental.inject_into", "%v", err)
+			}
+			// A direct download builds its GET without Tracker.Apply, so
+			// anything but the result URL's state template never reaches
+			// the request.
+			if r.Export != nil && r.Export.Direct && r.Incremental.InjectInto != "state" {
+				_ = agg.Addf(path+".incremental.inject_into", "direct downloads carry the window through result.url; requires state")
 			}
 			if err := checkEnum(r.Incremental.Comparator, ValidComparators); err != nil {
 				_ = agg.Addf(path+".incremental.comparator", "%v", err)
@@ -685,7 +698,11 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 			return fmt.Errorf("must be numeric")
 		}
 	case "time":
-		if _, err := timestamps.Parse(spec.Initial); err != nil {
+		if strings.HasPrefix(spec.Initial, "-") {
+			if _, err := timestamps.ResolveInitial(spec.Initial, time.Unix(0, 0)); err != nil {
+				return fmt.Errorf("must be a timestamp or runtime-relative duration")
+			}
+		} else if _, err := timestamps.Parse(spec.Initial); err != nil {
 			return fmt.Errorf("must be a timestamp")
 		}
 	}

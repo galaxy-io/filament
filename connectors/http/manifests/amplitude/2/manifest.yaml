@@ -137,7 +137,7 @@ resources:
       max_range_seconds: 31536000
       # The first read starts 3 months back. The checkpoint advances only on
       # observed cursors, and a range older than 365 days fails loudly.
-      initial: "2026-09-01T00:00:00Z"
+      initial: "-90d"
     export:
       # The export URL is the artifact itself, so the download request is
       # both the start and the completion of the read.

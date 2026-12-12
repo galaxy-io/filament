@@ -97,6 +97,12 @@ func WindowOnly() Option {
 	return func(t *Tracker) { t.windowOnly = true }
 }
 
+// WithEnd pins the extraction's upper bound instead of deriving it from the
+// clock, so a resumed run re-plans the window it started with.
+func WithEnd(end string) Option {
+	return func(t *Tracker) { t.end = end }
+}
+
 // New builds a Tracker. initialWatermark seeds from a stored checkpoint;
 // falls back to spec.Initial when empty.
 func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts ...Option) (*Tracker, error) {
@@ -133,9 +139,26 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	if spec.EndLagSeconds < 0 || (spec.EndLagSeconds > 0 && spec.EndParam == "") {
 		return nil, fmt.Errorf("incremental: end_lag_seconds must be 0 or greater and requires end_param")
 	}
+	t := &Tracker{
+		spec:     spec,
+		resource: resource,
+		now:      time.Now,
+		cmp:      cmp,
+	}
+	for _, opt := range opts {
+		opt(t)
+	}
+
 	start := initialWatermark
 	if start == "" {
 		start = spec.Initial
+		if spec.Comparator == "time" {
+			resolved, err := timestamps.ResolveInitial(spec.Initial, t.now())
+			if err != nil {
+				return nil, fmt.Errorf("incremental: initial watermark %q is invalid: %w", spec.Initial, err)
+			}
+			start = resolved
+		}
 	}
 	// Normalize a time-comparator start to RFC3339 before anything else
 	// sees it, so a checkpoint written before this fix (or an initial in a
@@ -160,7 +183,7 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	if err != nil {
 		return nil, fmt.Errorf("incremental: %w", err)
 	}
-	t := &Tracker{
+	t = &Tracker{
 		spec:     spec,
 		resource: resource,
 		start:    start,
@@ -171,7 +194,8 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	for _, opt := range opts {
 		opt(t)
 	}
-	if spec.EndParam != "" {
+	// WithEnd pins a persisted bound; derive one only when the run has none.
+	if spec.EndParam != "" && t.end == "" {
 		lag := time.Duration(spec.EndLagSeconds) * time.Second
 		t.end = t.now().UTC().Add(-lag).Truncate(time.Second).Format(time.RFC3339)
 	}
@@ -281,6 +305,10 @@ func (t *Tracker) Current() string {
 // minus overlap. Empty when the run has no starting point.
 func (t *Tracker) Start() string { return t.effective() }
 
+// End returns the extraction's upper bound as RFC3339: the value WithEnd
+// pins, or the clock minus end_lag_seconds when the run derives it.
+func (t *Tracker) End() string { return t.end }
+
 // Below reports whether v sorts before Start under the tracker's comparator.
 // An empty Start admits every value.
 func (t *Tracker) Below(v string) (bool, error) {
@@ -333,10 +361,13 @@ func (t *Tracker) Scope() map[string]string {
 }
 
 // WindowEmpty reports whether the fixed extraction window has no mature data
-// left to request: the effective start sorts after the frozen end bound. Both
-// bounds are RFC3339 instants here, so the comparison is independent of the
-// wire format. A tracker without an end bound, or one whose start cannot be
-// parsed, reports false so the request is still made and the server decides.
+// left to request. Both bounds are RFC3339 instants, but the wire carries them
+// at value_date_format precision, so each instant is projected onto that
+// precision before the comparison: a cursor of 09:45 with an end of 09:30
+// still rereads hour 09 when both bounds render as T09. Only a start past the
+// end's own request value leaves nothing to ask for. A tracker without an end
+// bound, or one whose start cannot be parsed, reports false so the request is
+// still made and the server decides.
 func (t *Tracker) WindowEmpty() bool {
 	if t.end == "" {
 		return false
@@ -353,7 +384,29 @@ func (t *Tracker) WindowEmpty() bool {
 	if err != nil {
 		return false
 	}
-	return startAt.After(endAt)
+	return t.atRequestPrecision(startAt).After(t.atRequestPrecision(endAt))
+}
+
+// atRequestPrecision projects an instant onto the precision the request can
+// express: a value_date_format layout round-trips through its own rendering,
+// and the epoch formats truncate to their unit. The empty format carries the
+// full RFC3339 value, so the instant passes through unchanged, as does a
+// layout that will not round-trip.
+func (t *Tracker) atRequestPrecision(at time.Time) time.Time {
+	switch layout := t.spec.ValueDateFormat; layout {
+	case "":
+		return at
+	case "epoch_millis":
+		return time.UnixMilli(at.UnixMilli()).UTC()
+	case "epoch_seconds":
+		return time.Unix(at.Unix(), 0).UTC()
+	default:
+		rounded, err := time.Parse(layout, at.Format(layout))
+		if err != nil {
+			return at
+		}
+		return rounded
+	}
 }
 
 // WindowSpan reports the distance from the effective start to the frozen end

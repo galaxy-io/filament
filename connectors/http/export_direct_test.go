@@ -114,9 +114,11 @@ func TestDirectExportValidation(t *testing.T) {
 		})
 	}
 	// A top-level direct export with download waiting may be incremental: the
-	// window bounds render into the download URL instead of a start request.
+	// window bounds travel through the result URL's state template instead of
+	// a start request, because a direct download never applies query, header,
+	// or body injection.
 	incremental := strings.Replace(base, "primary_key: [id]",
-		"incremental: {cursor_field: id, comparator: time, start_param: since, end_param: until, end_lag_seconds: 10800, value_date_format: '20060102T15', inject_into: query}\n    primary_key: [id]", 1)
+		"incremental: {cursor_field: id, comparator: time, start_param: since, end_param: until, end_lag_seconds: 10800, value_date_format: '20060102T15', inject_into: state}\n    primary_key: [id]", 1)
 	if _, err := manifest.Parse([]byte(incremental)); err != nil {
 		t.Fatalf("direct incremental export: %v", err)
 	}

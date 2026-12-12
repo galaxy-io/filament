@@ -42,6 +42,7 @@ type exportScopedJob struct {
 	Overlap   int               `json:"overlap,omitempty"`
 	Captures  map[string]string `json:"captures,omitempty"`
 	Candidate string            `json:"candidate,omitempty"`
+	End       string            `json:"end,omitempty"`
 }
 
 // Scoped reports whether a resource needs per-parent or incremental job state.

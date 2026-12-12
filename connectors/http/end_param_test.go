@@ -88,6 +88,7 @@ func TestEndParamValidation(t *testing.T) {
 		{"lex comparator", "      comparator: time\n", "      comparator: lex\n", "requires comparator time"},
 		{"lag without end", "      end_param: to_date\n", "      end_lag_seconds: 86400\n", "requires end_param"},
 		{"max range without end", "      end_param: to_date\n", "      max_range_seconds: 31536000\n", "requires end_param"},
+		{"max range outside export", "      end_param: to_date\n", "      end_param: to_date\n      max_range_seconds: 31536000\n", "requires mode export"},
 		{"negative lag", "      end_param: to_date\n", "      end_param: to_date\n      end_lag_seconds: -1\n", "end_lag_seconds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,6 +101,22 @@ func TestEndParamValidation(t *testing.T) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A direct download builds its GET without Tracker.Apply, so query, header,
+// and body injection would silently never reach the request. The window
+// travels through the result URL's state template instead, and any other
+// strategy is a manifest error.
+func TestDirectExportRequiresStateInjection(t *testing.T) {
+	base := strings.ReplaceAll(windowedZIPFixture(exportTestManifest), "BASE_URL", "https://example.com")
+	if err := NewManifest([]byte(base)).manifestErr; err != nil {
+		t.Fatalf("state-injecting direct manifest rejected: %v", err)
+	}
+	invalid := strings.Replace(base, "inject_into: state", "inject_into: query", 1)
+	err := NewManifest([]byte(invalid)).manifestErr
+	if err == nil || !strings.Contains(err.Error(), "requires state") {
+		t.Fatalf("error = %v, want requires state", err)
 	}
 }
 

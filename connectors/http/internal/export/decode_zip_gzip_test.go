@@ -217,13 +217,14 @@ func TestDecodeZIPInvalidNDJSON(t *testing.T) {
 }
 
 // The uncompressed budget is shared across members, so a ZIP cannot expand
-// past the limit one small member at a time.
+// past the limit one small member at a time. Each member fits the cap on its
+// own (12 and 24 bytes under 30), so only the shared total can fail the read.
 func TestDecodeZIPUncompressedBudgetShared(t *testing.T) {
 	archive := zipArchive(t,
 		[2]string{"123/a.json.gz", gzipNDJSON(t, `{"id":"a1"}`)},
 		[2]string{"123/b.json.gz", gzipNDJSON(t, `{"id":"b1"}`, `{"id":"b2"}`)},
 	)
-	spec := manifest.ExportResult{Archive: "zip", Files: "*/*.gz", Compression: "gzip", Format: "ndjson", MaxUncompressedBytes: 20}
+	spec := manifest.ExportResult{Archive: "zip", Files: "*/*.gz", Compression: "gzip", Format: "ndjson", MaxUncompressedBytes: 30}
 	err := decodeExport(t.Context(), bytes.NewReader(archive), spec, func(map[string]any) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "byte limit") {
 		t.Fatalf("err = %v, want byte limit error", err)

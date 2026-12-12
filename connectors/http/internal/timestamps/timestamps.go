@@ -43,7 +43,7 @@ func Normalize(s string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return t.Format(time.RFC3339Nano), nil
+	return t.UTC().Format(time.RFC3339Nano), nil
 }
 
 // epochMillisAbove separates the two epoch units numbers arrive in. Unix
@@ -66,4 +66,43 @@ func EpochMicros(f float64) int64 {
 // RFC3339Nano form Normalize produces.
 func NormalizeEpoch(f float64) string {
 	return time.UnixMicro(EpochMicros(f)).UTC().Format(time.RFC3339Nano)
+}
+
+// ResolveInitial resolves an absolute timestamp or a runtime-relative duration
+// from now. Relative values use a leading '-' and support h or d suffixes,
+// for example '-365d'. It returns an RFC3339Nano timestamp in UTC.
+func ResolveInitial(value string, now time.Time) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(value, "-") {
+		raw := strings.TrimPrefix(value, "-")
+		var duration time.Duration
+		if strings.HasSuffix(raw, "d") {
+			var days float64
+			if _, err := fmt.Sscanf(raw, "%fd", &days); err != nil || days < 0 {
+				return "", fmt.Errorf("invalid relative initial %q", value)
+			}
+			duration = time.Duration(days * 24 * float64(time.Hour))
+		} else if strings.HasSuffix(raw, "h") {
+			var hours float64
+			if _, err := fmt.Sscanf(raw, "%fh", &hours); err != nil || hours < 0 {
+				return "", fmt.Errorf("invalid relative initial %q", value)
+			}
+			duration = time.Duration(hours * float64(time.Hour))
+		} else {
+			parsed, err := time.ParseDuration(raw)
+			if err != nil {
+				return "", fmt.Errorf("invalid relative initial %q", value)
+			}
+			duration = parsed
+		}
+		return now.UTC().Add(-duration).Truncate(time.Second).Format(time.RFC3339Nano), nil
+	}
+	parsed, err := Parse(value)
+	if err != nil {
+		return "", err
+	}
+	return parsed.UTC().Format(time.RFC3339Nano), nil
 }

@@ -14,6 +14,11 @@ import (
 	"github.com/galaxy-io/filament/connectors/http/template"
 )
 
+// errExportNoFiles reports an artifact endpoint that answered 404: the
+// requested range holds no export files, an empty window rather than a
+// failed request.
+var errExportNoFiles = errors.New("export range has no files")
+
 func validateExportURL(location string, hosts []string) (*url.URL, error) {
 	u, err := url.Parse(location)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
@@ -108,6 +113,14 @@ func (c *Runtime) downloadExport(ctx context.Context, res manifest.Resource, loc
 				}
 				continue
 			}
+		}
+		// The Export API answers 404 when the requested range holds no export
+		// files: an empty window, not a failed request. Only a direct artifact
+		// reads it as empty; a job-creating export keeps the failure so a
+		// missing upstream job never looks like a successful start.
+		if resp.StatusCode == http.StatusNotFound && spec.Direct {
+			progress.ready()
+			return nil, errExportNoFiles
 		}
 		return nil, fmt.Errorf("export %s download returned HTTP %d", res.Name, resp.StatusCode)
 	}

@@ -289,8 +289,9 @@ func corruptMember(t *testing.T, gzipMember string) string {
 	return string(body)
 }
 
-// A 404 fails the run with no checkpoint advance for both a mature and a
-// recent window, and the retry re-requests the identical start bound.
+// A 404 on a direct export completes the run empty for both a mature and a
+// recent window: no records, no advance beyond the seed, and the next
+// generation re-requests the identical start bound.
 func TestWindowedDirectExport404DoesNotAdvance(t *testing.T) {
 	recent := time.Now().UTC().Add(-4 * time.Hour)
 	for _, tc := range []struct{ name, initial string }{
@@ -312,33 +313,34 @@ func TestWindowedDirectExport404DoesNotAdvance(t *testing.T) {
 				t.Fatal(err)
 			}
 			var first collectSink
-			err = src.ExtractFrom(t.Context(), &first, filament.ExtractOpts{Resources: []string{"items"}}, plan)
-			if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
-				t.Fatalf("err = %v, want HTTP 404", err)
+			if err := src.ExtractFrom(t.Context(), &first, filament.ExtractOpts{Resources: []string{"items"}}, plan); err != nil {
+				t.Fatalf("empty range failed the run: %v", err)
 			}
 			if len(first.records) != 0 {
 				t.Fatalf("records = %d, want 0", len(first.records))
 			}
 			attempt := exportAttempt(t, plan, &first)
-			entry := windowedState(t, src, attempt).Parents["$"]
-			if entry.Job == nil || entry.Job.Phase != "waiting" || entry.Job.Candidate != "" || entry.Committed != "" {
-				t.Fatalf("checkpoint advanced on 404: %#v", entry)
+			firstState := windowedState(t, src, attempt)
+			entry := firstState.Parents["$"]
+			if entry.Job == nil || entry.Job.Phase != "done" || entry.Job.Seed == "" ||
+				entry.Job.Candidate != entry.Job.Seed || entry.Committed != "" {
+				t.Fatalf("empty 404 advanced the watermark: %#v", entry)
 			}
 
-			// A fresh scheduled plan keeps the failed generation: the
-			// watermark is never promoted without a done job.
+			// The done generation promotes its candidate: exactly the seed the
+			// empty read started from, never the window end.
 			next, err := src.PlanIncremental(t.Context(), []string{"items"}, attempt, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			entry = windowedState(t, src, next).Parents["$"]
-			if entry.Job == nil || entry.Job.Phase != "waiting" || entry.Committed != "" {
-				t.Fatalf("failed generation not retained: %#v", entry)
+			if entry.Job != nil || entry.Committed != firstState.Parents["$"].Job.Seed {
+				t.Fatalf("done generation not promoted from its seed: %#v", entry)
 			}
 
 			var second collectSink
-			if err := src.ExtractFrom(t.Context(), &second, filament.ExtractOpts{Resources: []string{"items"}}, next); err == nil {
-				t.Fatal("retry succeeded against a 404")
+			if err := src.ExtractFrom(t.Context(), &second, filament.ExtractOpts{Resources: []string{"items"}}, next); err != nil {
+				t.Fatalf("second empty read failed: %v", err)
 			}
 			mu.Lock()
 			seen := append([]string(nil), urls...)
@@ -614,9 +616,65 @@ func TestWindowedDirectExportMaxRangeFailsBeforeRequest(t *testing.T) {
 	}
 }
 
+// The documented cap is a 365-day period: a window a minute inside it reads,
+// one an hour past it fails before any request. The end bound moves with the
+// wall clock, so the accepted window sits a minute under the cap.
+func TestWindowedDirectExportCapBoundaryWindow(t *testing.T) {
+	const maxRange = 31536000 // 365 days, the API's documented maximum period
+	base := time.Now().UTC()
+	for _, tc := range []struct {
+		name    string
+		initial string
+		wantErr string
+	}{
+		{"at cap", base.Add(-3*time.Hour - maxRange*time.Second + time.Minute).Format(time.RFC3339), ""},
+		{"1h over cap", base.Add(-3*time.Hour - maxRange*time.Second - time.Hour).Format(time.RFC3339), "max_range_seconds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var requests int
+			src, _ := exportSource(t, func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				requests++
+				mu.Unlock()
+				w.WriteHeader(http.StatusNotFound)
+			}, windowedFixture(t,
+				[2]string{`initial: "2026-01-01T00:00:00Z"`, `initial: "` + tc.initial + `"`},
+				[2]string{"end_lag_seconds: 10800\n", "end_lag_seconds: 10800\n      max_range_seconds: 31536000\n"},
+			))
+			plan, err := src.PlanIncremental(t.Context(), []string{"items"}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sink collectSink
+			err = src.ExtractFrom(t.Context(), &sink, filament.ExtractOpts{Resources: []string{"items"}}, plan)
+			mu.Lock()
+			got := requests
+			mu.Unlock()
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("window at the cap failed: %v", err)
+				}
+				if got != 1 {
+					t.Fatalf("requests = %d, want 1", got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if got != 0 {
+				t.Fatalf("requests = %d, want 0 before the cap check", got)
+			}
+		})
+	}
+}
+
 // A worker restart replays the failed run from its checkpoint. The retry
-// re-requests the same start bound, completes, and the committed watermark
-// advances only after the done candidate.
+// re-requests the identical window: the same start bound, and the end
+// frozen when the run was planned rather than recomputed from the restart
+// clock. The run completes and the committed watermark advances only after
+// the done candidate.
 func TestWindowedDirectExportResumesAfterFailure(t *testing.T) {
 	archive := windowedArchive(t)
 	var mu sync.Mutex
@@ -629,7 +687,9 @@ func TestWindowedDirectExportResumesAfterFailure(t *testing.T) {
 		failed = true
 		mu.Unlock()
 		if first {
-			w.WriteHeader(http.StatusNotFound)
+			// A corrupt artifact fails the run before any record lands,
+			// leaving the job waiting for the replay.
+			_, _ = w.Write([]byte("not an archive"))
 			return
 		}
 		if _, err := w.Write(archive); err != nil {
@@ -680,8 +740,11 @@ func TestWindowedDirectExportResumesAfterFailure(t *testing.T) {
 	if firstQuery.Get("start") != retryQuery.Get("start") || firstQuery.Get("start") != "20260101T00" {
 		t.Fatalf("start bounds = %q and %q, want 20260101T00", firstQuery.Get("start"), retryQuery.Get("start"))
 	}
-	if got := retryQuery.Get("end"); got != endBefore && got != endAfter {
-		t.Fatalf("retry end = %q, want %q or %q", got, endBefore, endAfter)
+	if got, want := retryQuery.Get("end"), firstQuery.Get("end"); got != want {
+		t.Fatalf("retry end = %q, want the first attempt's %q", got, want)
+	}
+	if got := firstQuery.Get("end"); got != endBefore && got != endAfter {
+		t.Fatalf("first end = %q, want %q or %q", got, endBefore, endAfter)
 	}
 
 	committed := exportAttempt(t, resumed, &second)

@@ -68,13 +68,18 @@ retries and restarts request the same range.
 
 The start bound is the last event read, floored to its hour, so each run
 rereads part of the checkpoint hour and picks up uploads that arrived during
-the last read. The first run starts at 2026-09-01. The start bound only
-advances on observed events, so a project that stops receiving events rereads
-the same window until it passes 365 days and the run fails on the API range
-limit.
+the last read. The first run starts 90 days before it runs, from a relative
+initial value, so every new connection begins inside the 365 day range limit.
+A saved checkpoint always wins over the configured initial value. The start
+bound only advances on observed events, so a project that stops receiving
+events rereads the same window until it passes 365 days and the run fails on
+the API range limit.
 
 The export is not deduplicated, and the reread hour returns events again. Use
 a mode that upserts on `uuid` to avoid duplicate events.
+
+A full refresh of `events` still requests a window, from the initial value to
+the end lag, because the Export API needs both bounds on every request.
 
 `event_types` performs full reads. Use **full upsert** to refresh the catalog,
 or **full replace** to remove event types no longer returned.
@@ -83,13 +88,14 @@ or **full replace** to remove event types no longer returned.
 
 - **Auth**. Requests use HTTP Basic auth with the project API key and secret
   key. Authentication and permission errors fail the read.
-- **Empty windows**. A requested window with no export files answers `404` and
-  fails the read without advancing the checkpoint, and the next schedule
-  retries the same start bound. A window whose start already sorts after its
-  frozen end bound makes no request and completes with zero rows.
+- **Empty windows**. A requested window with no export files answers `404`,
+  which completes the run with zero rows and keeps the start bound, so the
+  next schedule rereads the same window. A window whose start hour already
+  falls after its frozen end hour makes no request and completes with zero
+  rows.
 - **Availability**. Recent hours may not be exportable yet. The 3 hour end lag
   covers the 2 hour export delay, and a `404` for a recent hour resolves on a
-  later run once the checkpoint reaches it.
+  later run once its export files appear.
 - **Rate limiting**. The Export API allows 4 concurrent requests and 360 per
   hour per project key. Requests are paced to stay under that limit, and
   `429` and `5xx` responses retry with backoff before failing the run.
@@ -97,5 +103,5 @@ or **full replace** to remove event types no longer returned.
   files sit under a project ID directory, one JSON event per line, and several
   files per hour when volume is high. A corrupt or truncated archive fails the
   read without advancing the checkpoint.
-- **Range limits**. A window wider than 365 days fails before the request with
-  the window bounds in the error.
+- **Range limits**. A window wider than `max_range_seconds`, set to 365 days,
+  fails before the request with the window bounds in the error.

@@ -29,6 +29,89 @@ func fixedClock(t *testing.T, value string) Option {
 	return WithClock(func() time.Time { return at })
 }
 
+// The options passed to New must reach the tracker New returns. The early
+// tracker exists only so a relative initial resolves against the injected
+// clock; rebuilding the tracker around the resolved start must not drop the
+// clock or the window-only flag.
+func TestNewKeepsOptionsOnReturnedTracker(t *testing.T) {
+	spec := endSpec("query")
+	spec.Initial = "-90d"
+	spec.EndLagSeconds = 10800
+	tr, err := New(spec, "events", "", WindowOnly(), fixedClock(t, "2026-06-15T10:30:00Z"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tr.now().UTC().Format(time.RFC3339), "2026-06-15T10:30:00Z"; got != want {
+		t.Errorf("now() = %s, want injected clock %s (WithClock lost across the tracker rebuild)", got, want)
+	}
+	if !tr.windowOnly {
+		t.Error("windowOnly = false, want true (WindowOnly lost across the tracker rebuild)")
+	}
+	if got, want := tr.end, "2026-06-15T07:30:00Z"; got != want {
+		t.Errorf("end = %q, want %q (end bound must derive from the injected clock)", got, want)
+	}
+	if got, want := tr.start, "2026-03-17T10:30:00Z"; got != want {
+		t.Errorf("start = %q, want %q (relative initial must resolve from the injected clock)", got, want)
+	}
+}
+
+// A resume re-plans the window it started with. The end bound persisted at
+// the last second of a UTC hour must come back byte-identical once the clock
+// has rolled into the next hour, on the wire as well as in raw form.
+func TestWithEndFreezesBoundAcrossClockRoll(t *testing.T) {
+	spec := endSpec("query")
+	spec.Initial = "-90d"
+	spec.EndLagSeconds = 10800
+	spec.ValueDateFormat = "20060102T15"
+	plan, err := New(spec, "events", "", fixedClock(t, "2026-06-15T12:59:59Z"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen := plan.End()
+	if frozen != "2026-06-15T09:59:59Z" {
+		t.Fatalf("planned end = %q, want %q", frozen, "2026-06-15T09:59:59Z")
+	}
+	// The wall clock crosses the UTC hour before the resume re-plans.
+	resumed, err := New(spec, "events", plan.Start(), fixedClock(t, "2026-06-15T13:00:01Z"), WithEnd(frozen))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resumed.End(); got != frozen {
+		t.Errorf("resumed end = %q, want the persisted %q", got, frozen)
+	}
+	if got, want := resumed.Scope()[spec.EndParam], "20260615T09"; got != want {
+		t.Errorf("wire end = %q, want %q (the request window must not roll with the clock)", got, want)
+	}
+}
+
+// At request precision a cursor inside the end's hour still rereads that
+// hour: both bounds render to the same hourly wire value, so the window is
+// not empty even though the raw cursor sorts after the raw end. A start
+// past the end's hour still skips the request.
+func TestWindowEmptyComparesAtRequestPrecision(t *testing.T) {
+	spec := endSpec("query")
+	spec.ValueDateFormat = "20060102T15"
+	spec.EndLagSeconds = 10800
+	spec.OverlapSeconds = 0
+	// The end lands at 09:30 and the cursor sits at 09:45 in the same hour;
+	// both bounds render as T09, so hour 09 must still be reread.
+	same, err := New(spec, "events", "2026-06-15T09:45:00Z", fixedClock(t, "2026-06-15T12:30:00Z"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same.WindowEmpty() {
+		t.Fatal("window empty although both bounds render the reread hour T09")
+	}
+	// A cursor past the end's hour leaves nothing to request.
+	past, err := New(spec, "events", "2026-06-15T10:45:00Z", fixedClock(t, "2026-06-15T12:30:00Z"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !past.WindowEmpty() {
+		t.Fatal("window not empty although the start hour is past the end hour")
+	}
+}
+
 // Mixpanel's raw export takes a whole-day window and rejects a request
 // without to_date, so the end bound rides along with the start on every
 // request target.
