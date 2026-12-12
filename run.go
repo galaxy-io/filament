@@ -27,6 +27,11 @@ type RunSpec struct {
 	// It is set locally by the runner when opening a continuous sink session.
 	SinkWriteID        RunID     `json:"-"`
 	SinkWriteStartedAt time.Time `json:"-"`
+	// ResumeWriteID identifies the write of a run resumed after a pause that
+	// committed rows, and is empty otherwise. Those rows are already published
+	// under the run ID, so a sink that names its objects after the run uses this
+	// ID for the rest. Every resume has its own.
+	ResumeWriteID RunID `json:"-"`
 	// ExecutionID identifies one dispatch attempt of a logical run. Dispatchers
 	// derive it from the run.requested fact so redelivery is idempotent while a
 	// later resume creates fresh worker infrastructure.

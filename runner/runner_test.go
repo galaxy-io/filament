@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/datastore/sqlite"
@@ -367,6 +369,34 @@ func waitForFact(t *testing.T, sub eventbus.Subscription, name string) {
 			}
 		case <-deadline:
 			t.Fatalf("no %s fact published", name)
+		}
+	}
+}
+
+func TestSpecFromStateIdentifiesResumedWrite(t *testing.T) {
+	requested := time.Date(2026, 12, 11, 9, 30, 0, 250_000_000, time.UTC)
+	resumed := filament.RunState{Run: "run", Status: filament.RunRequested, Records: 6, RequestedAt: requested}
+	id := SpecFromState(resumed).ResumeWriteID
+	if _, err := uuid.Parse(string(id)); err != nil {
+		t.Fatalf("resumed write ID %q: %v", id, err)
+	}
+	redelivered := resumed
+	redelivered.RequestedAt = requested.In(time.FixedZone("IST", 5*60*60+30*60))
+	if got := SpecFromState(redelivered).ResumeWriteID; got != id {
+		t.Errorf("redelivered write ID = %q, want %q", got, id)
+	}
+	again := resumed
+	again.RequestedAt = requested.Add(time.Millisecond)
+	if got := SpecFromState(again).ResumeWriteID; got == "" || got == id {
+		t.Errorf("next resume write ID = %q, want a new one after %q", got, id)
+	}
+
+	for name, state := range map[string]filament.RunState{
+		"first dispatch":  {Run: "run", Status: filament.RunRequested, RequestedAt: requested},
+		"partial attempt": {Run: "run", Status: filament.RunPartial, Records: 6, RequestedAt: requested},
+	} {
+		if got := SpecFromState(state).ResumeWriteID; got != "" {
+			t.Errorf("%s write ID = %q, want none", name, got)
 		}
 	}
 }
