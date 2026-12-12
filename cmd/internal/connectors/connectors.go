@@ -6,6 +6,7 @@ import (
 	// Each blank import registers that connector's sources and sinks with
 	// the default registry from init().
 	_ "github.com/galaxy-io/filament/connectors/alchemy"
+	_ "github.com/galaxy-io/filament/connectors/appstoreconnect"
 	_ "github.com/galaxy-io/filament/connectors/bigquery"
 	_ "github.com/galaxy-io/filament/connectors/clickhouse"
 	_ "github.com/galaxy-io/filament/connectors/http"
