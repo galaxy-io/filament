@@ -19,6 +19,7 @@ import EmptyGraphic from "@/components/EmptyGraphic";
 import EmptyGraphicGhostBar from "@/components/EmptyGraphicGhostBar";
 import EmptyGraphicGhostTile from "@/components/EmptyGraphicGhostTile";
 import EmptyGraphicGhostTileFallback from "@/components/EmptyGraphicGhostTileFallback";
+import EmptyGraphicVeil, { EmptyGraphicVeilFade } from "@/components/EmptyGraphicVeil";
 
 interface SinkEmptyCard {
   nameWidth: number;
@@ -35,15 +36,12 @@ const SINK_EMPTY_CARDS: SinkEmptyCard[] = [
   { nameWidth: 50, metaWidth: 40 },
 ];
 
-const CardsWrapper = styled.div`
+const CardsWrapper = styled(EmptyGraphicVeil)`
   width: 100%;
 
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: ${t.space[12]};
-
-  mask-image: linear-gradient(180deg, black 55%, transparent 110%);
-  -webkit-mask-image: linear-gradient(180deg, black 55%, transparent 110%);
 `;
 
 const LiveCard = styled.div`
@@ -63,7 +61,7 @@ const ConnectionsPageSinksEmptyGraphic: FC = () => {
 
   return (
     <EmptyGraphic>
-      <CardsWrapper>
+      <CardsWrapper fade={EmptyGraphicVeilFade.BOTTOM}>
         <LiveCard>
           <Icon component={PlusIcon} size={16} variant={IconVariant.SECONDARY} />
         </LiveCard>

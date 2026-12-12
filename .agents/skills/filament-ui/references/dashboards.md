@@ -8,33 +8,36 @@ The observability page (`pages/observability/`) is the reference dashboard. All 
 <PageLayout
   header={<GalaxyFilamentWordmark size={OBSERVABILITY_WORDMARK_SIZE} ariaLabel="Filament" />}
   actions={<>…<ObservabilityPageActions />, New pipeline…</>}
-  banner={<ObservabilityFailuresBanner />}
+  banner={isComplete ? <ObservabilityFailuresBanner /> : undefined}
 >
-  <ChartGroupProvider shouldShareTooltip>
-    <ScrollArea ref={scrollRef} className={OBSERVABILITY_PAGE_SCROLL_CSS}>
-      <ObservabilityLayout>
-        <ObservabilityBand />
-        <Divider />
-        <Box padding={16} fillWidth>
-          <ObservabilityBlock>
-            <ObservabilityPipelinesWidget />
-            <ObservabilityBlockSide>
-              <ObservabilityScheduledWidget />
-              <ObservabilityConnectionsWidget kind={ConnectorKind.SOURCE} />
-              <ObservabilityConnectionsWidget kind={ConnectorKind.SINK} />
-            </ObservabilityBlockSide>
-          </ObservabilityBlock>
-        </Box>
-      </ObservabilityLayout>
-      <Flex ref={takeoverRef} …>
-        <ObservabilityRunsTableWidget />
-      </Flex>
-    </ScrollArea>
-  </ChartGroupProvider>
+  {isComplete ? (
+    <ChartGroupProvider shouldShareTooltip>
+      <ScrollArea ref={scrollRef} className={OBSERVABILITY_PAGE_SCROLL_CSS}>
+        <ObservabilityLayout>
+          <Flex direction={FlexDirection.COLUMN} gap={12} padding={16} fillWidth>
+            <ObservabilityBand />
+            <ObservabilityBlock>
+              <ObservabilityPipelinesWidget />
+              <ObservabilityBlockSide>
+                <ObservabilityScheduledWidget />
+                <ObservabilityConnectionsWidget kind={ConnectorKind.SOURCE} />
+                <ObservabilityConnectionsWidget kind={ConnectorKind.SINK} />
+              </ObservabilityBlockSide>
+            </ObservabilityBlock>
+          </Flex>
+        </ObservabilityLayout>
+        <Flex ref={takeoverRef} …>
+          <ObservabilityRunsTableWidget />
+        </Flex>
+      </ScrollArea>
+    </ChartGroupProvider>
+  ) : (
+    <ObservabilitySetup />
+  )}
 </PageLayout>
 ```
 
-- **Gate first.** `useObservabilitySetup()` suspends on three `pageSize: 1` inputs in `components/setup/constants.ts` (sources and sinks filtered by kind, pipelines including deleted). Until a source, a sink and a pipeline exist the page renders `ObservabilitySetupChecklist` alone, with no `PageLayout`, so no header row or page actions show.
+- **Gate first.** `useObservabilitySetup()` suspends on three `pageSize: 1` inputs in `components/setup/constants.ts` (sources and sinks filtered by kind, pipelines including deleted). Until a source, a sink and a pipeline exist the same `PageLayout` renders `ObservabilitySetup` as its content, with `ObservabilityPageActions` and New pipeline in the header and no failures banner, so nothing moves when setup finishes.
 - **The page is a DLS `PageLayout`.** `ObservabilityPageActions` fills `actions` with `ObservabilityTimeframeSwitcher` (a `ToggleInput` over `ObservabilityTimeframe`, labelled from `OBSERVABILITY_TIMEFRAME_TO_LABEL_MAP` the way Alchemy labels its timeframes), `ObservabilityRefreshIntervalSelect` (a `SelectInput` over `ObservabilityRefreshInterval`) and an icon-only Refresh `Button` (`ariaLabel`, `tooltip`) that awaits `useRefreshObservabilityQueries()` and holds `isLoading` in local state until it resolves.
 - **Scroll with `ScrollArea`**, never `overflow="auto"`.
 - **The layout is container queries on `ObservabilityLayout`.** The block is the run wall beside a 360px stack, and stacks under `OBSERVABILITY_BLOCK_STACK_MAX_WIDTH`. The wall sets the height. It never scrolls inside. It pages `OBSERVABILITY_PIPELINES_LIMIT` rows at a time, labelled only "1–10 of 33", with previous and next buttons in its footer and the page in `pipelinesPage`. It keeps its height on a short last page, so the wheel always moves the page. `ObservabilityBlockSide` takes `contain: size` so its lists end level with the wall. Scheduled flexes, Sources and Sinks hold `OBSERVABILITY_BLOCK_CONNECTIONS_HEIGHT`, and each scrolls inside a `ScrollArea` sized so a longer list shows part of its next row. `OBSERVABILITY_BLOCK_MIN_HEIGHT` keeps the stack usable with few pipelines.
@@ -134,7 +137,7 @@ DLS charts come from `@galaxy-io/dls/charts/*` and use the DLS's own d3 dependen
 
 ## The band
 
-`ObservabilityBand` is a grid of three `ObservabilityBandTile`s split by hairline borders, with a `Divider` under it. Under `OBSERVABILITY_BAND_WRAP_MAX_WIDTH` it wraps, Runs over a full row and Throughput beside Usage, so the Throughput and Usage headers keep their toggle and select beside the label. A tile stacks the label with an info `Icon` tooltip and an optional `actions` slot, the value row and a short chart, then a full-width `Divider` and the top three list. Tiles are not links and do not switch anything else on the page.
+`ObservabilityBand` is a flush `Widget` holding `ObservabilityBandGrid`, three `ObservabilityBandTile`s split by hairline borders. Under `OBSERVABILITY_BAND_WRAP_MAX_WIDTH` it wraps, Runs over a full row and Throughput beside Usage, so the Throughput and Usage headers keep their toggle and select beside the label. A tile stacks the label with an info `Icon` tooltip and an optional `actions` slot, the value row and a short chart, then a full-width `Divider` and the top three list. Tiles are not links and do not switch anything else on the page.
 
 - **Runs** carries `ObservabilityRunsViewToggle`, the same Past and Upcoming toggle History uses, on the shared `runs` param, so one switch moves both. `ObservabilityBandRunsTile` matches the view to a whole tile.
   - **Past** (`ObservabilityBandRunsPastTile`) shows the total and the non-zero featured statuses plus an "Other" count whose `InfoIcon` tooltip lists the rest. Counts that do not fit wrap onto a hidden second line. Its chart is every executed status, ignoring the History filter, and its list is "Most failures".
@@ -170,6 +173,20 @@ navigate({
 - Enums live in `pages/observability/types.ts` (`ObservabilityTimeframe`, `ObservabilityRefreshInterval`, `ObservabilityRunsView`, `ObservabilityPipelineHealth`).
 - Pure request builders live in `utils.ts` (`createTimeframeSince`, `createObservabilityTimeseriesInput`, `createObservabilityStatusFilter`). Every metric panel gets its request from `useObservabilityMetricInputs`. Band mappers live in `band/utils.ts` (`mapObservabilityBandRunsGroups`, `mapObservabilityBandPipelineLines`). The inputs take `bucketStartMs` from `useObservabilityBucketStart`, which moves at every hour or day boundary, so the window slides forward instead of freezing at mount.
 
-## Setup checklist
+## Setup
 
-`components/setup/ObservabilitySetupChecklist.tsx` is the onboarding screen shown before the dashboard has data. It fills the content area as the page's `main`, with the title as its `h1`. A `GridBackground` sits behind a centred column with the `GalaxyFilamentWordmark`, a card with an "n of total complete" caption, one `ObservabilitySetupChecklistStep` per step, and a `ProgressBar`. Every visual of a step row comes from status-keyed maps in `setup/constants.ts`, and a completed step shows `Chip label="Done" variant={ChipVariant.SUCCESS}`. Clicking a step opens the matching global flow through `OBSERVABILITY_SETUP_STEP_TO_FLOW_MAP` and `useFilamentFlowOpen`.
+`components/setup/ObservabilitySetup.tsx` is the page's content before the dashboard has data. A serif `h1` "Run your first pipeline" and one line of copy sit above `ObservabilitySetupSentence`, which reads "Move data from [source] to [sink] with a [New pipeline]" with a `TERTIARY` "Read the docs" `Button` at the end of the row (`BookOpenIcon`, `isExternal`, the same `X_LARGE` size) linking the first-pipeline guide. Under it a static ghost of the band and of the pipelines table fill the page.
+
+- **The sentence is DLS buttons.** `useObservabilitySetup` returns `steps`, one `ObservabilitySetupStepState` per step from `createObservabilitySetupStepState` in `setup/utils.ts`. The state is a union on `status`, so a completed step carries its `connection` and the active step its flow `seed`. `ObservabilitySetupStepButton` is one `Button size={ButtonSize.X_LARGE}` per step, branched with `match(state)`, each branch with its own mark in `leading`. A step is completed only while its connection exists, so New pipeline is never completed here. The dashboard replaces this screen once a pipeline exists.
+
+| Status | Button | Label | Click |
+|---|---|---|---|
+| Completed | `SECONDARY`, a filled `CheckCircle` and the `ConnectorTile` in `leading` | the connection's name | opens the connection drawer |
+| Active | `PRIMARY`, `Circle` and the step icon, no hotkey | `OBSERVABILITY_SETUP_STEP_TO_LABEL_MAP` | opens the step's flow from `OBSERVABILITY_SETUP_STEP_TO_FLOW_MAP`, seeded by `OBSERVABILITY_SETUP_STEP_TO_FLOW_SEED_MAP` (the connector kind, or the source and sink for New pipeline) |
+| Upcoming | `SECONDARY isDisabled`, `CircleDashed` and the step icon | `OBSERVABILITY_SETUP_STEP_TO_LABEL_MAP` | none |
+
+- **Header stays.** New pipeline keeps its place in the header during setup, as New sink does above the Sinks empty state. The sentence binds no hotkey.
+- **The ghosts are static and decorative.** Both are `aria-hidden`, drawn with `EmptyGraphicGhostBar`, `EmptyGraphicGhostTileFallback`, `Box` and token fills, and never animated, because nothing is loading.
+- **The ghosts share the real geometry.** `ObservabilitySetupGhostBand` renders `ObservabilityBandGrid`, the band's three columns and hairlines, which `ObservabilityBand` extends with its wrap rule. The ghost band never wraps, so the table stays in view at 1024px. `ObservabilitySetupGhostTable` renders `ObservabilityPipelinesFrame` and `ObservabilityPipelinesGrid` with one `ObservabilitySetupGhostTableCell` per `ObservabilityPipelinesColumn`, so it has the wall's columns, heights, run track for the current timeframe and container queries. A column the wall hides at a width the ghost hides too.
+- **One veil.** Every empty graphic fades through `EmptyGraphicVeil` (`components/EmptyGraphicVeil.tsx`) with `fade`, `BOTTOM` for the Pipelines, Sources, Sinks and table ghosts and `TOP` for the band. An empty graphic never writes its own fade `mask-image`.
+- **Rows find their grid by class.** `ObservabilityPipelinesFrame` retargets every `ObservabilityPipelinesGrid` and hides cells by `data-pipelines-column`, so a new row only needs to extend the grid and wrap its cells in `ObservabilityPipelinesColumnCell`.

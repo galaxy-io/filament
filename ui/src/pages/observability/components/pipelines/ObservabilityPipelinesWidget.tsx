@@ -1,6 +1,5 @@
 import { type FC, useMemo } from "react";
 
-import { styled } from "@linaria/react";
 import {
   ArrowRightIcon,
   CaretLeftIcon,
@@ -13,7 +12,6 @@ import Box from "@galaxy-io/dls/layout/Box";
 import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
-import { t } from "@galaxy-io/dls/theme/tokens/t";
 import Widget from "@galaxy-io/dls/widget/Widget";
 
 import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
@@ -23,20 +21,13 @@ import RouterLink from "@/components/RouterLink";
 
 import ObservabilityWidgetEmpty from "@/pages/observability/components/ObservabilityWidgetEmpty";
 import {
-  OBSERVABILITY_PIPELINES_COLUMNS_NAME_AND_TRACK,
-  OBSERVABILITY_PIPELINES_COLUMNS_NO_LAST_RUN,
-  OBSERVABILITY_PIPELINES_COLUMNS_NO_RECORDS,
-  OBSERVABILITY_PIPELINES_CONTAINER_NAME,
   OBSERVABILITY_PIPELINES_FOOTER_HEIGHT,
-  OBSERVABILITY_PIPELINES_HIDE_FLOW_MAX_WIDTH,
-  OBSERVABILITY_PIPELINES_HIDE_LAST_RUN_MAX_WIDTH,
-  OBSERVABILITY_PIPELINES_HIDE_RECORDS_MAX_WIDTH,
   OBSERVABILITY_PIPELINES_LIMIT,
   OBSERVABILITY_PIPELINES_PAGE_MIN_HEIGHT,
 } from "@/pages/observability/components/pipelines/constants";
+import ObservabilityPipelinesFrame from "@/pages/observability/components/pipelines/ObservabilityPipelinesFrame";
 import ObservabilityPipelinesHeader from "@/pages/observability/components/pipelines/ObservabilityPipelinesHeader";
 import ObservabilityPipelinesRow from "@/pages/observability/components/pipelines/ObservabilityPipelinesRow";
-import { ObservabilityPipelinesColumn } from "@/pages/observability/components/pipelines/types";
 import {
   createObservabilityPipelinesCells,
   getObservabilityPipelinesTrackWidth,
@@ -51,43 +42,6 @@ import { getObservabilityBucketCount } from "@/pages/observability/utils";
 import { useFilamentSearchUpdate, useObservabilitySearch } from "@/module/hooks";
 import { createFilamentHref, FilamentPath } from "@/module/paths";
 import type { ObservabilitySearch } from "@/module/schemas";
-
-const ObservabilityPipelinesFrame = styled.div<{ $trackWidth: number }>`
-  --observability-pipelines-track: ${({ $trackWidth }) => `${$trackWidth}px`};
-  container: ${OBSERVABILITY_PIPELINES_CONTAINER_NAME} / inline-size;
-  width: 100%;
-  background-color: ${t.color.background.primary};
-
-  @container ${OBSERVABILITY_PIPELINES_CONTAINER_NAME} (max-width: ${OBSERVABILITY_PIPELINES_HIDE_RECORDS_MAX_WIDTH}px) {
-    [data-pipelines-grid] {
-      grid-template-columns: ${OBSERVABILITY_PIPELINES_COLUMNS_NO_RECORDS};
-    }
-
-    [data-pipelines-column="${ObservabilityPipelinesColumn.RECORDS}"] {
-      display: none;
-    }
-  }
-
-  @container ${OBSERVABILITY_PIPELINES_CONTAINER_NAME} (max-width: ${OBSERVABILITY_PIPELINES_HIDE_LAST_RUN_MAX_WIDTH}px) {
-    [data-pipelines-grid] {
-      grid-template-columns: ${OBSERVABILITY_PIPELINES_COLUMNS_NO_LAST_RUN};
-    }
-
-    [data-pipelines-column="${ObservabilityPipelinesColumn.LAST_RUN}"] {
-      display: none;
-    }
-  }
-
-  @container ${OBSERVABILITY_PIPELINES_CONTAINER_NAME} (max-width: ${OBSERVABILITY_PIPELINES_HIDE_FLOW_MAX_WIDTH}px) {
-    [data-pipelines-grid] {
-      grid-template-columns: ${OBSERVABILITY_PIPELINES_COLUMNS_NAME_AND_TRACK};
-    }
-
-    [data-pipelines-column="${ObservabilityPipelinesColumn.FLOW}"] {
-      display: none;
-    }
-  }
-`;
 
 const ObservabilityPipelinesWidget: FC = () => {
   const updateSearch = useFilamentSearchUpdate<ObservabilitySearch>();
