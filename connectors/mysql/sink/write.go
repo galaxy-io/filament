@@ -102,6 +102,18 @@ func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, sel [
 	return n, int64(len(payload)), nil
 }
 
+// checkBatch runs the loader's NOT NULL check over the whole batch before any
+// statement, so every write path and both merge paths fail a batch alike.
+func (tbl *table) checkBatch(b *arrowbatch.Batch) error {
+	if len(tbl.rows.notNull) == 0 || b.NumRows() == 0 || int(b.Rows().NumCols()) != len(tbl.idents) {
+		return nil // nothing to check, or load reports the column mismatch
+	}
+	if err := tbl.rows.checkNotNull(b.Rows(), b.Op); err != nil {
+		return fmt.Errorf("mysql sink: write %s seq %d: %w", b.Resource, b.Seq, err)
+	}
+	return nil
+}
+
 // firstWarning returns the session's first warning from the statement just run
 // as an error, or nil when there is none.
 func firstWarning(ctx context.Context, x execer) error {
@@ -124,6 +136,9 @@ func firstWarning(ctx context.Context, x execer) error {
 // write loads the whole batch; replace makes duplicate keys overwrite, the
 // idempotent upsert an at-least-once resume relies on.
 func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, replace bool) (filament.WriteReceipt, error) {
+	if err := tbl.checkBatch(b); err != nil {
+		return filament.WriteReceipt{}, err
+	}
 	if t.evolution != "" {
 		return t.writeChecked(ctx, tbl, b, replace)
 	}
@@ -147,6 +162,9 @@ func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, repla
 func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	if tbl.mergeDeleteSQL == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge on keyless resource %q", b.Resource)
+	}
+	if err := tbl.checkBatch(b); err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	conn, err := t.db.Conn(ctx)
 	if err != nil {

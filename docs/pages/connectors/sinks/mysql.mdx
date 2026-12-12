@@ -129,6 +129,12 @@ continuous epochs, so it cannot receive the live NATS evolution path.
 `timestamp` cannot represent values past 2038. Native types from other engines
 are ignored. Only MySQL-native declarations pass through.
 
+An unbounded `decimal`, one without a precision, can hold NaN or an infinity,
+which MySQL cannot store. These values land as `NULL`. If the column is
+`NOT NULL`, the batch fails with an error that names the column. This holds
+for every insert or update in the batch, also one that a later change to the
+same key replaces, so a batch fails the same way whatever the key type.
+
 ## Atomicity and integrity
 
 Upserts use MySQL's `REPLACE` behavior. JSON values are converted to `utf8mb4`

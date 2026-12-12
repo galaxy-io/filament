@@ -1,6 +1,10 @@
 package mysql
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -202,6 +206,125 @@ func TestLastRows(t *testing.T) {
 	deletes, upserts := tbl.lastRows(c.chunks[0])
 	if !slices.Equal(deletes, []int{2, 7}) || !slices.Equal(upserts, []int{1, 4, 6}) {
 		t.Fatalf("lastRows = deletes %v, upserts %v; want [2 7], [1 4 6]", deletes, upserts)
+	}
+}
+
+func TestLoadPayloadUnboundedDecimalSpecials(t *testing.T) {
+	rs := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "amt", Logical: rowmodel.LogicalDecimal, Nullable: true},
+		{Name: "note", Logical: rowmodel.LogicalString},
+	}}
+	schema := arrowbatch.Schema(rs)
+	c := &collect{}
+	b := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 8}, c)
+	for i, v := range []string{"1.5", "NaN", "Infinity", "-Infinity", "nan", "+inf", "-INFINITY"} {
+		b.Int64(int64(i + 1))
+		b.String(v)
+		b.String(v)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.chunks[0].Release()
+	payload, _ := newLoader(schema, []int{0, 1, 2}).encode(c.chunks[0].Rows(), nil, nil)
+	got := string(payload)
+	want := "1\t1.5\t1.5\n" +
+		"2\t\\N\tNaN\n" +
+		"3\t\\N\tInfinity\n" +
+		"4\t\\N\t-Infinity\n" +
+		"5\t\\N\tnan\n" +
+		"6\t\\N\t+inf\n" +
+		"7\t\\N\t-INFINITY\n"
+	if got != want {
+		t.Fatalf("payload\n got %q\nwant %q", got, want)
+	}
+}
+
+// unreachable is a database whose every connection fails with errUnreachable,
+// so a write that gets past its checks returns that error.
+type unreachable struct{}
+
+var errUnreachable = errors.New("write reached the database")
+
+func (unreachable) Connect(context.Context) (driver.Conn, error) { return nil, errUnreachable }
+func (unreachable) Driver() driver.Driver                        { return nil }
+
+func TestWriteNotNullUnboundedDecimalSpecials(t *testing.T) {
+	rs := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "amt", Logical: rowmodel.LogicalDecimal},
+	}}
+	schema := arrowbatch.Schema(rs)
+	ins, del := rowmodel.OpInsert, rowmodel.OpDelete
+	type row struct {
+		id  int64
+		amt string
+		op  rowmodel.Operation
+	}
+	for _, tc := range []struct {
+		name string
+		rows []row
+		bad  string // the value the batch fails on, or "" when it reaches the database
+	}{
+		{"NaN", []row{{1, "1.5", ins}, {2, "NaN", ins}}, "NaN"},
+		{"Infinity", []row{{1, "1.5", ins}, {2, "Infinity", ins}}, "Infinity"},
+		{"-Infinity", []row{{1, "1.5", ins}, {2, "-Infinity", ins}}, "-Infinity"},
+		{"lower case", []row{{1, "nan", ins}}, "nan"},
+		{"short infinity", []row{{1, "-inf", ins}}, "-inf"},
+		// A later change to the key replaces the NaN. The batch still fails, on
+		// both merge paths, as applying its rows in order would.
+		{"superseded", []row{{1, "NaN", ins}, {1, "1.5", ins}}, "NaN"},
+		// A delete writes no values.
+		{"deleted", []row{{1, "1.5", ins}, {1, "NaN", del}}, ""},
+		{"finite", []row{{1, "1.5", ins}}, ""},
+	} {
+		c := &collect{}
+		bld := arrowbatch.NewBuilder(schema, nil, arrowbatch.Options{MaxRows: 8}, c)
+		hasDelete := false
+		for _, r := range tc.rows {
+			bld.Int64(r.id)
+			bld.String(r.amt)
+			if err := bld.EndRow(rowmodel.Meta{Op: r.op}); err != nil {
+				t.Fatal(err)
+			}
+			hasDelete = hasDelete || r.op == del
+		}
+		if err := bld.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		batch := c.chunks[0]
+		db := sql.OpenDB(unreachable{})
+		s := New()
+		s.db = db
+		table := func(exact bool) *table {
+			return &table{idents: []string{"`id`", "`amt`"}, rows: newLoader(schema, []int{0, 1}), mergeDeleteSQL: "DELETE", exactKeys: exact}
+		}
+		paths := map[string]func() error{
+			"merge on exact keys": func() error { _, err := s.writeMerge(context.Background(), table(true), batch); return err },
+			"merge on text keys":  func() error { _, err := s.writeMerge(context.Background(), table(false), batch); return err },
+		}
+		if !hasDelete { // plain writes carry no deletes
+			paths["upsert"] = func() error { _, err := s.write(context.Background(), table(false), batch, true); return err }
+		}
+		for path, write := range paths {
+			err := write()
+			if tc.bad == "" {
+				if !errors.Is(err, errUnreachable) {
+					t.Errorf("%s, %s: error = %v, want the write to reach the database", tc.name, path, err)
+				}
+				continue
+			}
+			want := `column "amt" is NOT NULL and cannot hold ` + tc.bad
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s, %s: error = %v, want it to contain %q", tc.name, path, err, want)
+			}
+		}
+		_ = db.Close()
+		batch.Release()
 	}
 }
 
