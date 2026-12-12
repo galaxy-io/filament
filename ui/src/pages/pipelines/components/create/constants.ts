@@ -1,11 +1,20 @@
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { CircleIcon, InfinityIcon, StackIcon } from "@phosphor-icons/react";
 
-import { ExecutionMode, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
+import { ConnectorKind, ExecutionMode, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
 
 import { CreatePipelineModalStep } from "@/pages/pipelines/components/create/types";
 
 export const CREATE_PIPELINE_MODAL_CONNECTION_GHOST_COUNT = 4;
+
+export const CREATE_PIPELINE_MODAL_CONNECTOR_KIND_TO_EMPTY_DESCRIPTION_MAP: Record<
+  ConnectorKind,
+  string
+> = {
+  [ConnectorKind.UNSPECIFIED]: "Create a connection to use in this pipeline.",
+  [ConnectorKind.SOURCE]: "Create a source to read from.",
+  [ConnectorKind.SINK]: "Create a sink to write to.",
+};
 export const CREATE_PIPELINE_MODAL_CONNECTION_ROW_HEIGHT = 40;
 export const CREATE_PIPELINE_MODAL_CONNECTION_CARET_WIDTH = 12;
 
