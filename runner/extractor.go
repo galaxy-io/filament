@@ -12,6 +12,31 @@ import (
 
 type extractorFunc func(context.Context, filament.RecordSink, filament.ExtractOpts) error
 
+// A resync starts from scratch on this run's first read. On a resumed
+// attempt, a cursor already written by this run supersedes the reset request.
+func resetResyncCheckpoints(ctx context.Context, ds filament.DataStore, spec filament.RunSpec) error {
+	for _, resource := range spec.Resync {
+		key, ok := spec.ResourceCheckpointKey(resource)
+		if !ok {
+			continue
+		}
+		state, err := ds.LoadResourceCheckpoint(ctx, spec.Tenant, key)
+		if errors.Is(err, filament.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("load resync checkpoint %q: %w", resource, err)
+		}
+		if spec.Run != "" && state.Run == spec.Run {
+			continue
+		}
+		if err := ds.DeleteResourceCheckpoint(ctx, spec.Tenant, key); err != nil && !errors.Is(err, filament.ErrNotFound) {
+			return fmt.Errorf("reset resync checkpoint %q: %w", resource, err)
+		}
+	}
+	return nil
+}
+
 // resolveExtractor picks how this run reads its source: a change stream for
 // CDC, a resumable read seeded from persisted cursors when any resource's
 // type checkpoints, or a plain full extract. Read behavior is per resource —

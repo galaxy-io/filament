@@ -7,7 +7,7 @@ description: "Configure the Filament server, control plane, and workers for a lo
 The server, control plane, and worker read configuration from environment
 variables. A deployment must give all three the same datastore, event bus, and
 secret-provider settings. The Helm chart renders these variables from chart
-values; other platforms set them directly.
+values. Other platforms set them directly.
 
 This page does not cover the `filament` CLI, which uses a YAML configuration
 file.
@@ -15,18 +15,18 @@ file.
 ## Shared configuration
 
 The server, control plane, and worker read the variables in this section.
-Only the worker links connector drivers; the server and control plane reach
+Only the worker links connector drivers. The server and control plane reach
 them through `WORKER_URL`.
 
 ### Private HTTP manifests
 
 | Variable | Default | Description |
 |---|---|---|
-| `HTTP_MANIFESTS_DIR` | unset | Directory containing private `<connector>/registry.json` files and API-version manifest folders. Adds private versions and can change default aliases; collisions with concrete bundled registrations fail startup. |
+| `HTTP_MANIFESTS_DIR` | unset | Directory containing private `<connector>/registry.json` files and API-version manifest folders. Adds private versions and can change default aliases. A collision with a concrete bundled registration fails startup. |
 
-Set it on every worker: the persistent worker that answers connector calls and
-the workers that execute runs. Files are loaded once at startup; missing,
-empty, or invalid configured directories stop startup. The variable does not mount or distribute files. See
+Set it on every worker, both the persistent worker that answers connector calls
+and the workers that execute runs. Files are loaded once at startup. A missing,
+empty, or invalid configured directory stops startup. The variable does not mount or distribute files. See
 [private catalog setup](/pages/connectors/building-a-connector/http-manifests#load-a-private-catalog-at-startup)
 for the directory structure and override behavior.
 
@@ -77,12 +77,12 @@ different hosts.
 |---|---|---|
 | `EVENTBUS_PROVIDER` | `nats` | Event bus implementation. `nats` is the only supported value |
 | `NATS_URL` | — | **Required.** NATS connection URL |
-| `NATS_STREAM` | `EVENTBUS` | JetStream stream name; Filament creates it when needed |
+| `NATS_STREAM` | `EVENTBUS` | JetStream stream name. Filament creates it when needed |
 | `NATS_SUBJECTS` | `>` | JetStream subject filter. The Helm chart uses `ingestion.v1.>` |
 | `NATS_TTL_SECONDS` | `604800` | Maximum message age in seconds. Set to `0` to disable age-based expiration |
 
 <Note>
-`DISPATCH_MODE` changes where runs execute; it does not replace the event bus.
+`DISPATCH_MODE` changes where runs execute. It does not replace the event bus.
 </Note>
 
 ### Secret provider
@@ -90,9 +90,9 @@ different hosts.
 | Variable | Default | Description |
 |---|---|---|
 | `SECRET_PROVIDER` | unset | Unset uses the configured datastore. External values are `aws-secrets-manager` and `gcp-secret-manager` |
-| `ENCRYPTION_KEY` | — | Base64-encoded AES key. Required when `SECRET_PROVIDER` is unset; it must decode to 16, 24, or 32 bytes |
+| `ENCRYPTION_KEY` | — | Base64-encoded AES key. Required when `SECRET_PROVIDER` is unset. It must decode to 16, 24, or 32 bytes |
 | `ENCRYPTION_KEY_ID` | `default` | Identifier stored with secrets written by the datastore-backed provider |
-| `SECRETS_PREFIX` | empty | Root name for external secrets, default `filament`. AWS names secrets `<prefix>/<tenant>/...` and GCP `<prefix>-<hash>`; GCP allows only letters, digits, `_`, and `-` |
+| `SECRETS_PREFIX` | empty | Root name for external secrets, default `filament`. AWS names secrets `<prefix>/<tenant>/...` and GCP `<prefix>-<hash>`. GCP allows only letters, digits, `_`, and `-` |
 | `AWS_REGION` | AWS SDK chain | AWS region. Startup fails if the SDK cannot resolve one |
 | `GCP_PROJECT_ID` | — | GCP project containing Secret Manager secrets. Required for `gcp-secret-manager` |
 | `GCP_REGION` | — | GCP region containing Secret Manager secrets. Required for `gcp-secret-manager` |
@@ -140,11 +140,11 @@ may need cleanup.
 
 | Variable | Default | Description |
 |---|---|---|
-| `LOG_LEVEL` | `INFO` | Log level: `INFO`, `DEBUG`, or `TRACE` |
+| `LOG_LEVEL` | `INFO` | Log level, one of `INFO`, `DEBUG`, or `TRACE` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Shared OTLP endpoint for metrics and traces |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | Metrics-specific OTLP endpoint |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | — | Trace-specific OTLP endpoint |
-| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | Transport for both exporters: `grpc` or `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | Transport for both exporters, either `grpc` or `http/protobuf` |
 | `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` | `OTEL_EXPORTER_OTLP_PROTOCOL` | Transport for metrics alone |
 | `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | `OTEL_EXPORTER_OTLP_PROTOCOL` | Transport for traces alone |
 | `OTEL_METRICS_EXPORTER` | `otlp` | Set to `none` to send no metrics |
@@ -160,33 +160,52 @@ what is exported. The
 exporters also honor the standard OTLP headers, TLS, timeout, and compression
 variables for that transport. Export errors are logged at `WARN`. Each process
 flushes buffered telemetry on exit, waiting up to 10 seconds. Application logs
-remain JSON on standard output; Filament does not export logs through OTLP.
+remain JSON on standard output. Filament does not export logs through OTLP.
 
 ### Alchemy
 
-Alchemy transform steps run functions on an alchemy server. The server, the
-control plane and workers read these variables.
+Alchemy runs the functions behind the
+[Alchemy source](/pages/connectors/sources/alchemy) and Alchemy transform
+steps. The server, the control plane, workers and standalone read these
+variables.
 
 | Variable | Default | Description |
 |---|---|---|
-| `GALAXY_ALCHEMY_SERVER_URL` | `GALAXY_ALCHEMY_URL` | Alchemy API the server, control plane and workers call. Set it when they reach alchemy at an internal address. Unset with `GALAXY_ALCHEMY_URL` unset disables alchemy steps |
-| `ALCHEMY_BATCH_MAX_BYTES` | `16777216` | Arrow bytes batched into one function call, at most 64 MiB. A call whose encoded input is over alchemy's 64 MiB limit is split by rows |
-| `ALCHEMY_MAX_IN_FLIGHT` | `4` | Function calls a run keeps in flight |
+| `GALAXY_ALCHEMY_SERVER_URL` | `GALAXY_ALCHEMY_URL` | Alchemy API that Filament calls. Set it when Filament reaches Alchemy at an internal address. With both URLs unset, the Alchemy source and Alchemy steps are off |
+| `ALCHEMY_BATCH_MAX_BYTES` | `16777216` | Transform steps only. Arrow bytes batched into one function call, at most 64 MiB. A call whose encoded input is over Alchemy's 64 MiB limit is split by rows |
+| `ALCHEMY_MAX_IN_FLIGHT` | `4` | Transform steps only. Function calls a run keeps in flight |
 
-The transform builder links to Alchemy's UI to create or open a function only
-when `GALAXY_ALCHEMY_URL` is set. For people to come back with the new
+With a URL set, an invalid batch value still stops the process at start, even
+when only the source uses Alchemy.
+
+For the source, set the URL on the server and on every process that executes
+runs. The server answers connection tests, discovery, the function picker and
+the parameter form itself, without sending them to `WORKER_URL`. Runs call the
+function from worker Jobs, from a worker started with `-execute`, or from
+standalone.
+
+The Helm chart sets `GALAXY_ALCHEMY_SERVER_URL` on the server, the control
+plane and workers. It takes the value from `alchemy.serverUrl`, or from
+`galaxy.productUrls.alchemy` when `alchemy.serverUrl` is unset. With neither
+URL set, the source's catalog card reads **Not configured**, and tests and runs
+fail with `alchemy is not configured`.
+
+Links into Alchemy's UI need `GALAXY_ALCHEMY_URL`. Without it, the transform
+builder cannot create or open a function there, and the source's **Function**
+picker offers no **New function**. For people to come back with the new
 function, Alchemy needs `GALAXY_FILAMENT_URL` set to this UI.
 
 Every call carries an idempotency key, so a call retried after a dropped
 connection replays its first result instead of running again. Alchemy keeps
 those results in its function logs bucket and rejects keyed calls without one,
-so configure that bucket on alchemy before running alchemy steps.
+so configure that bucket on Alchemy before using the Alchemy source or Alchemy
+steps.
 
 With `AUTH_PROVIDER=proxy`, each call names the run's tenant in
 `X-Forwarded-Tenant` and `X-Forwarded-Service: filament`. Alchemy must trust
-those headers only from the gateway and filament, so restrict who can reach it
+those headers only from the gateway and Filament, so restrict who can reach it
 with a network policy. With any other provider, or with authentication off,
-filament calls alchemy without auth headers.
+Filament calls Alchemy without auth headers.
 
 ## Server
 
@@ -253,12 +272,12 @@ true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 | `AUTH_PAT` | — | Zitadel machine-user personal access token. Required when `AUTH_PROVIDER=zitadel` |
 | `AUTH_CLIENT_ID` | — | Filament's confidential client in the Keycloak realm. Required when `AUTH_PROVIDER=keycloak` |
 | `AUTH_CLIENT_SECRET` | — | That client's secret. Required when `AUTH_PROVIDER=keycloak` |
-| `AUTH_ADMIN_USERNAME` | unset | Keycloak admin on the master realm. With `AUTH_ADMIN_PASSWORD`, the server creates the realm and client on boot when they are missing; unset, the realm's owners provision both |
+| `AUTH_ADMIN_USERNAME` | unset | Keycloak admin on the master realm. With `AUTH_ADMIN_PASSWORD`, the server creates the realm and client on boot when they are missing. Left unset, the realm's owners provision both |
 | `AUTH_ADMIN_PASSWORD` | unset | That admin's password |
 | `AUTH_BOOTSTRAP_TENANT` | unset | Tenant converged on every boot |
-| `AUTH_BOOTSTRAP_ADMIN_EMAIL` | unset | Person who administers the bootstrap tenant, created on boot and left alone once it exists. Closes sign-up: people join by invitation |
+| `AUTH_BOOTSTRAP_ADMIN_EMAIL` | unset | Person who administers the bootstrap tenant, created on boot and left alone once it exists. Closes sign-up, so people join by invitation |
 | `AUTH_BOOTSTRAP_ADMIN_PASSWORD` | unset | That person's initial password, chosen by you. Required with `AUTH_BOOTSTRAP_ADMIN_EMAIL` |
-| `AUTH_BOOTSTRAP_CLIENT_ID` | unset | Admin service account on the bootstrap tenant, so an SDK can act before any person signs in. Keycloak only; set with `AUTH_BOOTSTRAP_CLIENT_SECRET` or not at all |
+| `AUTH_BOOTSTRAP_CLIENT_ID` | unset | Admin service account on the bootstrap tenant, so an SDK can act before any person signs in. Keycloak only. Set it with `AUTH_BOOTSTRAP_CLIENT_SECRET` or not at all |
 | `AUTH_BOOTSTRAP_CLIENT_SECRET` | unset | Secret that service account authenticates with, chosen by you |
 | `AUTH_UI_ORIGIN` | `http://localhost:5173` | Origin that serves the web application. An `https://` origin enables secure session cookies |
 | `AUTH_PROXY_TENANT` | unset | Gateway tenant this deployment serves when `AUTH_PROVIDER=proxy`. Requests naming any other tenant are refused. Unset serves every tenant the gateway names |
@@ -294,13 +313,13 @@ coordinating schedules and runs.
 |---|---|---|
 | `HEALTH_ADDR` | `:8081` | Listen address for `/livez`, `/startupz`, and `/readyz` |
 | `WORKER_URL` | — | **Required.** Address of the persistent worker that answers connector calls |
-| `DISPATCH_MODE` | `kubernetes` | Run execution mode: `kubernetes` or `worker` |
+| `DISPATCH_MODE` | `kubernetes` | Run execution mode, either `kubernetes` or `worker` |
 | `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps in Kubernetes mode |
 | `REAPER_STALE_AFTER_SECONDS` | `300` | Time without a worker heartbeat before a running run is failed |
 
 In `kubernetes` mode, the control plane creates a worker Job for each run and
 uses the reaper to detect workers that stop reporting heartbeats. In `worker`
-mode, the control plane dispatches nothing: a long-lived worker started with
+mode, the control plane dispatches nothing. A long-lived worker started with
 `-execute` consumes requested runs from the event bus. There are no worker
 Jobs, heartbeats, or reaper.
 
@@ -338,10 +357,10 @@ executes one dispatched run and exits. With `-serve` it runs long-lived and
 answers connector calls for the server and control plane, needing neither
 datastore nor event bus. With `-execute` it runs long-lived and executes
 requested runs from the event bus, for deployments without Kubernetes. The two
-flags combine; neither combines with `RUN_ID`.
+flags combine, but neither combines with `RUN_ID`.
 
 With `-serve`, `/readyz` reports whether connector serving is available. This
-also applies to `-serve -execute`: a datastore or event-bus outage does not remove
+also applies to `-serve -execute`. A datastore or event-bus outage does not remove
 the connector service from its Service endpoints. An execution-only worker's
 readiness checks its datastore and event bus. Both modes report not ready before
 startup completes and during shutdown.
@@ -368,7 +387,7 @@ NATS server, SQLite datastore, and read-only environment secret provider.
 | `NATS_STORE_DIR` | `<temporary directory>/filament-standalone` | Embedded JetStream storage directory |
 | `STORE_PATH` | `<NATS_STORE_DIR>/filament.db` | SQLite database path |
 
-Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS` and the `GALAXY_<PRODUCT>_URL` variables. Its secret provider
+Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS`, the `GALAXY_<PRODUCT>_URL` variables and the [Alchemy](#alchemy) variables. Its secret provider
 maps a reference such as `postgres-creds/dsn` to `POSTGRES_CREDS_DSN`. It
 cannot create, update, or delete secrets.
 
@@ -379,7 +398,7 @@ The public Go API also uses `INGESTION_ADDR`. See
 
 PostgreSQL migrations are embedded in the server image. The server's
 `-migrate` flag waits up to five minutes for the database, applies pending
-migrations, and exits:
+migrations, and exits.
 
 ```sh
 ./server -migrate

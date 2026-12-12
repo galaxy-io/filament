@@ -5,6 +5,7 @@ import typing
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .ingestion_v1alchemy_function import IngestionV1AlchemyFunction
+from .ingestion_v1alchemy_runtime import IngestionV1AlchemyRuntime
 from .ingestion_v1pagination_response import IngestionV1PaginationResponse
 
 
@@ -16,6 +17,10 @@ class IngestionV1ListAlchemyFunctionsResponse(UniversalBaseModel):
     enabled: typing.Optional[bool] = None
     functions: typing.Optional[typing.List[IngestionV1AlchemyFunction]] = None
     pagination: typing.Optional[IngestionV1PaginationResponse] = None
+    runtimes: typing.Optional[typing.List[IngestionV1AlchemyRuntime]] = pydantic.Field(default=None)
+    """
+    runtimes is every runtime alchemy offers, in its order, from the last lookup that succeeded and empty before one has.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

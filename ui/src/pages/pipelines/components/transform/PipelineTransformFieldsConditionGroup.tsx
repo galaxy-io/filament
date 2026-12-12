@@ -5,7 +5,6 @@ import { PlusIcon } from "@phosphor-icons/react";
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Flex, { AlignItems, FlexWrap } from "@galaxy-io/dls/layout/Flex";
 
-import { TRANSFORM_CONDITION_JOIN_TO_OPPOSITE_MAP } from "@/pages/pipelines/components/transform/constants";
 import { TRANSFORM_EMPTY_EXPR } from "@/pages/pipelines/components/transform/grammar/chain";
 import {
   createTransformConditionExpr,
@@ -16,6 +15,7 @@ import {
   type TransformConditionGroup,
 } from "@/pages/pipelines/components/transform/grammar/groups";
 import PipelineTransformFieldsBox from "@/pages/pipelines/components/transform/PipelineTransformFieldsBox";
+import PipelineTransformFieldsConditionJoin from "@/pages/pipelines/components/transform/PipelineTransformFieldsConditionJoin";
 import PipelineTransformFieldsConditionRow from "@/pages/pipelines/components/transform/PipelineTransformFieldsConditionRow";
 import PipelineTransformFieldsNested from "@/pages/pipelines/components/transform/PipelineTransformFieldsNested";
 import {
@@ -77,15 +77,9 @@ const PipelineTransformFieldsConditionGroup: FC<PipelineTransformFieldsCondition
     index === 0 ? (
       "where"
     ) : index === 1 ? (
-      <Button
-        label={group.join}
-        tooltip={`Switch to ${TRANSFORM_CONDITION_JOIN_TO_OPPOSITE_MAP[group.join]}`}
-        variant={ButtonVariant.TERTIARY}
-        size={ButtonSize.X_SMALL}
-        isDisabled={isDisabled}
-        onClick={() =>
-          commit({ ...group, join: TRANSFORM_CONDITION_JOIN_TO_OPPOSITE_MAP[group.join] })
-        }
+      <PipelineTransformFieldsConditionJoin
+        join={group.join}
+        onChange={(join) => commit({ ...group, join })}
       />
     ) : (
       group.join
@@ -127,11 +121,11 @@ const PipelineTransformFieldsConditionGroup: FC<PipelineTransformFieldsCondition
         gutter={null}
         isAddRow
       >
-        <Flex alignItems={AlignItems.START} gap={8} wrap={FlexWrap.WRAP}>
+        <Flex alignItems={AlignItems.CENTER} gap={8} wrap={FlexWrap.WRAP}>
           <Button
             label="Add condition"
             icon={PlusIcon}
-            variant={ButtonVariant.TERTIARY}
+            variant={ButtonVariant.SECONDARY}
             size={ButtonSize.SMALL}
             onClick={() => append(TRANSFORM_EMPTY_EXPR)}
             isDisabled={isDisabled}
@@ -139,7 +133,7 @@ const PipelineTransformFieldsConditionGroup: FC<PipelineTransformFieldsCondition
           <Button
             label="Add group"
             icon={PlusIcon}
-            variant={ButtonVariant.TERTIARY}
+            variant={ButtonVariant.SECONDARY}
             size={ButtonSize.SMALL}
             onClick={() => append(createTransformConditionGroupExpr(group.join))}
             isDisabled={isDisabled}

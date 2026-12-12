@@ -158,6 +158,48 @@ func TestRuntimeEpochProgressAndMembershipGuards(t *testing.T) {
 	}
 }
 
+// A baseline can span epochs: a member waiting on one may carry rows before
+// the epoch that activates it, and stays pending until then. A failed member
+// may not.
+func TestRuntimeEpochAcceptsRowsForBaseliningMember(t *testing.T) {
+	f := newRuntimeFixture(t)
+	a := f.start(t)
+	ctx := context.Background()
+	setStatus := func(status filament.ReplicationStreamResourceStatus) {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(ctx, "UPDATE replication_stream_resources SET status=$2 WHERE replication_stream_id=$1", f.request.Stream.ID, int16(status)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statusOf := func() filament.ReplicationStreamResourceStatus {
+		t.Helper()
+		var status int16
+		if err := f.store.Pool().QueryRow(ctx, "SELECT status FROM replication_stream_resources WHERE replication_stream_id=$1 AND resource_name='events'", f.request.Stream.ID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		return filament.ReplicationStreamResourceStatus(status)
+	}
+
+	setStatus(filament.ReplicationStreamResourcePending)
+	position := func(v string) rowmodel.Position { return rowmodel.Position{Codec: "counter", Value: []byte(v)} }
+	if _, err := f.store.CommitEpoch(ctx, f.epochPosition(t, a, 1, position("10"), "source", 3)); err != nil {
+		t.Fatalf("pending member rows: %v", err)
+	}
+	if got := statusOf(); got != filament.ReplicationStreamResourcePending {
+		t.Fatalf("status after unactivated epoch = %d, want pending", got)
+	}
+
+	setStatus(filament.ReplicationStreamResourceBootstrapping)
+	if _, err := f.store.CommitEpoch(ctx, f.epochPosition(t, a, 2, position("11"), "source", 3)); err != nil {
+		t.Fatalf("bootstrapping member rows: %v", err)
+	}
+
+	setStatus(filament.ReplicationStreamResourceError)
+	if _, err := f.store.CommitEpoch(ctx, f.epochPosition(t, a, 3, position("12"), "source", 3)); !errors.Is(err, filament.ErrMembershipChanged) {
+		t.Fatalf("failed member rows: %v", err)
+	}
+}
+
 func TestRuntimeEpochConcurrentConflict(t *testing.T) {
 	f := newRuntimeFixture(t)
 	a := f.start(t)

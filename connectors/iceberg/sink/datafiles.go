@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -105,6 +106,94 @@ type streamedFiles struct {
 	// groupBytes is this resource's share of the writer budget, the Arrow
 	// size its data files cut row groups at.
 	groupBytes int64
+	// landing names the baseline rows the files hold, if they hold any. The
+	// commit that adds them records it.
+	landing string
+}
+
+// landingProperty records a landing, in the summary of the snapshot that added
+// it and, for the latest one, in the table's properties. There
+// landingBaseProperty names the snapshot it was added to, and
+// landingFileProperty one of the data files it added.
+const (
+	landingProperty     = "filament.baseline.landing"
+	landingBaseProperty = "filament.baseline.landing-base"
+	landingFileProperty = "filament.baseline.landing-file"
+)
+
+// landed reports whether the table's current snapshot or one it descends from
+// added landing. An epoch that committed and was never certified is read again,
+// and its rows must not be appended twice. A snapshot that was rolled back does
+// not count, since its rows are gone.
+//
+// Once the landing's snapshot has expired, the table's properties stand in for
+// it. What is left of the history may pass by the landing: it reaches the
+// snapshot the landing was added to, or that snapshot's child. Otherwise the
+// landing counts while the current snapshot holds a data file it added. Without
+// that file a rollback cannot be told from a compaction, which keeps the rows
+// in other files, so landed fails with errLandingUnknown rather than guess.
+func landed(ctx context.Context, tbl *icetable.Table, landing string) (bool, error) {
+	if landing == "" {
+		return false, nil
+	}
+	props := tbl.Properties()
+	base := ""
+	if props[landingProperty] == landing {
+		base = props[landingBaseProperty]
+	}
+	for s := tbl.CurrentSnapshot(); s != nil; {
+		if s.Summary != nil && s.Summary.Properties[landingProperty] == landing {
+			return true, nil
+		}
+		if base != "" && strconv.FormatInt(s.SnapshotID, 10) == base {
+			return false, nil
+		}
+		if s.ParentSnapshotID == nil {
+			return false, nil
+		}
+		parent := *s.ParentSnapshotID
+		if s = tbl.SnapshotByID(parent); s == nil {
+			if props[landingProperty] != landing || props[landingBaseProperty] == strconv.FormatInt(parent, 10) {
+				return false, nil
+			}
+			held, err := holds(ctx, tbl, props[landingFileProperty])
+			if err != nil || held {
+				return held, err
+			}
+			return false, fmt.Errorf("%w: %s", errLandingUnknown, landing)
+		}
+	}
+	return false, nil
+}
+
+// errLandingUnknown is a landing whose rows the table may or may not hold. The
+// stream stops until the table is resynced.
+var errLandingUnknown = errors.New("cannot tell whether the table holds a baseline window whose snapshots have expired; resync the table")
+
+// holds reports whether the table's current snapshot has the data file.
+func holds(ctx context.Context, tbl *icetable.Table, file string) (bool, error) {
+	fs, err := tbl.FS(ctx)
+	if err != nil {
+		return false, err
+	}
+	manifests, err := tbl.CurrentSnapshot().Manifests(fs)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range manifests {
+		if m.ManifestContent() != iceberg.ManifestContentData {
+			continue
+		}
+		for e, err := range m.Entries(fs, true) {
+			if err != nil {
+				return false, err
+			}
+			if e.DataFile().FilePath() == file {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func newStreamedFiles(cat icecatalog.Catalog, ident icetable.Identifier, groupBytes int64) *streamedFiles {
@@ -176,11 +265,11 @@ func (a *streamedFiles) finishCurrent(ctx context.Context) error {
 // addFiles stages written data files as an append. AddDataFiles demands a
 // first_row_id on format v3 that written files do not carry, so a v3 table
 // takes them as a row delta and its snapshot assigns row lineage.
-func addFiles(ctx context.Context, txn *icetable.Transaction, tbl *icetable.Table, files []iceberg.DataFile) error {
+func addFiles(ctx context.Context, txn *icetable.Transaction, tbl *icetable.Table, files []iceberg.DataFile, props iceberg.Properties) error {
 	if tbl.Metadata().Version() < 3 {
-		return txn.AddDataFiles(ctx, files, nil)
+		return txn.AddDataFiles(ctx, files, props)
 	}
-	return txn.NewRowDelta(nil).AddRows(files...).Commit(ctx)
+	return txn.NewRowDelta(props).AddRows(files...).Commit(ctx)
 }
 
 // commitAppend finishes writing and adds every file to the table in one
@@ -193,11 +282,33 @@ func (a *streamedFiles) commitAppend(ctx context.Context, tbl *icetable.Table) (
 		return tbl, nil
 	}
 	txn := tbl.NewTransaction()
-	if err := addFiles(ctx, txn, tbl, a.files); err != nil {
+	props, err := a.pinLanding(txn, tbl)
+	if err != nil {
+		return nil, err
+	}
+	if err := addFiles(ctx, txn, tbl, a.files, props); err != nil {
 		return nil, fmt.Errorf("add data files: %w", err)
 	}
 	a.attempted = true
 	return commitTransaction(ctx, txn)
+}
+
+// pinLanding records the files' landing in the table's properties and returns
+// the summary properties that record it in the snapshot. It pins the branch head, because a commit that arrives first may be the same
+// landing from a worker this one replaced. The append then fails, and its
+// retry looks for the landing again.
+func (a *streamedFiles) pinLanding(txn *icetable.Transaction, tbl *icetable.Table) (iceberg.Properties, error) {
+	if a.landing == "" {
+		return nil, nil
+	}
+	if err := txn.AssertRefSnapshotID(""); err != nil {
+		return nil, err
+	}
+	base := ""
+	if s := tbl.CurrentSnapshot(); s != nil {
+		base = strconv.FormatInt(s.SnapshotID, 10)
+	}
+	return iceberg.Properties{landingProperty: a.landing}, txn.SetProperties(iceberg.Properties{landingProperty: a.landing, landingBaseProperty: base, landingFileProperty: a.files[0].FilePath()})
 }
 
 // commitReplace finishes writing and, in one overwrite snapshot, removes every
@@ -251,7 +362,7 @@ func replacePinned(ctx context.Context, txn *icetable.Transaction, tbl *icetable
 	if len(written) == 0 {
 		return nil
 	}
-	return addFiles(ctx, txn, tbl, written)
+	return addFiles(ctx, txn, tbl, written, nil)
 }
 
 // currentDataFiles lists the live data files of the table's current snapshot

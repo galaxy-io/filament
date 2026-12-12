@@ -167,6 +167,7 @@ const PipelineTransformFieldsSubject: FC<PipelineTransformFieldsSubjectProps> = 
               : undefined
           }
           isColumnOnly={isColumnOnly}
+          isClearable={false}
           isLiteralOnly={literalKind !== undefined}
           isError={isRootError}
         />
