@@ -11,16 +11,25 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/galaxy-io/filament"
+	alchemysource "github.com/galaxy-io/filament/connectors/alchemy"
 	"github.com/galaxy-io/filament/integrations/alchemy"
 	"github.com/galaxy-io/filament/pipeline"
 	"github.com/galaxy-io/filament/transform"
 )
 
-// Config is what a binary needs for alchemy steps; Functions is nil, not a nil client, when disabled.
+// Config is what a binary needs for the alchemy source and steps; Functions is nil, not a nil client, when disabled.
 type Config struct {
 	Client        *alchemy.Client
 	Functions     transform.FunctionService
 	FunctionBatch pipeline.FunctionBatch
+}
+
+// Worker answers live questions about alchemy sources in this process; disabled leaves next as it is.
+func (c Config) Worker(next filament.Worker) filament.Worker {
+	if c.Client == nil {
+		return next
+	}
+	return alchemysource.Worker(next, c.Client)
 }
 
 // FromEnv reads GALAXY_ALCHEMY_SERVER_URL, else GALAXY_ALCHEMY_URL (neither disables alchemy), ALCHEMY_BATCH_MAX_BYTES and ALCHEMY_MAX_IN_FLIGHT; only AUTH_PROVIDER=proxy forwards the tenant.

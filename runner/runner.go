@@ -123,6 +123,12 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSourceAuth, err), nil, false)
 		return nil
 	}
+	if scoped, ok := src.(filament.TenantScoped); ok {
+		scoped.UseTenant(spec.Tenant)
+	}
+	if user, ok := src.(transform.FunctionUser); ok {
+		user.UseFunctions(deps.Functions)
+	}
 	if err := bindReplicationStream(extractCtx, deps.DataStore, src, &spec); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSourceConfig, err), nil, false)
 		return nil
@@ -184,18 +190,6 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			return nil
 		}
 	}
-	// A resynced resource forgets its progress here, so the reads below start
-	// it from the beginning like a resource the route has never read.
-	for _, resource := range spec.Resync {
-		key, ok := spec.ResourceCheckpointKey(resource)
-		if !ok {
-			continue
-		}
-		if err := deps.DataStore.DeleteResourceCheckpoint(extractCtx, spec.Tenant, key); err != nil && !errors.Is(err, filament.ErrNotFound) {
-			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, fmt.Errorf("resync %q: %w", resource, err)), nil, false)
-			return nil
-		}
-	}
 	// Ordered reads (incremental cursors, CDC streams, checkpointed resume)
 	// cannot shard: parallel writers apply batches out of order, so a keyset
 	// cursor could persist behind rows already written.
@@ -214,7 +208,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(fmt.Errorf("prepare sink resources: %w", err), nil, false)
+		em.failed(fmt.Errorf("prepare sink resources: %w", err), spec.Resources, false)
 		return nil
 	}
 	defer func() {
@@ -228,7 +222,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("open sink %q: %w", spec.Sink.Connector, err)), nil, false)
+		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("open sink %q: %w", spec.Sink.Connector, err)), spec.Resources, false)
 		return nil
 	}
 
@@ -236,7 +230,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("begin sink: %w", err)), nil, false)
+		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("begin sink: %w", err)), spec.Resources, false)
 		return nil
 	}
 
@@ -272,6 +266,16 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			return nil
 		}
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("ensure schema: %w", err)), spec.Resources, false)
+		return nil
+	}
+
+	// Wait until the sink is ready before resetting an existing cursor.
+	if err := resetResyncCheckpoints(extractCtx, deps.DataStore, spec); err != nil {
+		abortSink(ctx, deps, snk)
+		if emitControlledIfStopped(extractCtx, err, control, em) {
+			return nil
+		}
+		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), spec.Resources, false)
 		return nil
 	}
 
