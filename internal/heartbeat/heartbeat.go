@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/galaxy-io/filament"
@@ -19,20 +20,27 @@ import (
 
 const defaultHeartbeatSeconds = 30
 
+var (
+	sharedProcessCPUMu  sync.Mutex
+	sharedLastCPU       float64
+	sharedLastCPUSeeded bool
+)
+
 // Emitter publishes periodic run.heartbeat facts for one active run.
 type Emitter struct {
-	bus      eventbus.Bus
-	mx       *telemetry.Set
-	log      filament.Logger
-	tenant   filament.TenantID
-	run      filament.RunID
-	pipeline string
+	bus           eventbus.Bus
+	mx            *telemetry.Set
+	log           filament.Logger
+	tenant        filament.TenantID
+	run           filament.RunID
+	pipeline      string
+	sharedProcess bool
 
 	readUsage func() (usage.Sample, bool)
 	lastCPU   float64
 }
 
-// New constructs a heartbeat emitter for the given run.
+// New constructs a heartbeat emitter for a dedicated one-run worker process.
 func New(
 	bus eventbus.Bus,
 	mx *telemetry.Set,
@@ -41,7 +49,23 @@ func New(
 	run filament.RunID,
 	pipeline string,
 ) *Emitter {
-	return newEmitter(bus, mx, log, tenant, run, pipeline, usage.Read)
+	return newEmitter(bus, mx, log, tenant, run, pipeline, false, usage.Read)
+}
+
+// NewSharedProcess constructs a heartbeat emitter for an in-process dispatched
+// run sharing its cgroup with other runs. Because cgroup CPU counters are
+// process-wide rather than run-scoped, emitted HeartbeatEvents leave
+// CPUSeconds unset (0) so RunState.CPUSeconds does not overstate or merge
+// overlapping runs.
+func NewSharedProcess(
+	bus eventbus.Bus,
+	mx *telemetry.Set,
+	log filament.Logger,
+	tenant filament.TenantID,
+	run filament.RunID,
+	pipeline string,
+) *Emitter {
+	return newEmitter(bus, mx, log, tenant, run, pipeline, true, usage.Read)
 }
 
 func newEmitter(
@@ -51,24 +75,36 @@ func newEmitter(
 	tenant filament.TenantID,
 	run filament.RunID,
 	pipeline string,
+	sharedProcess bool,
 	readUsage func() (usage.Sample, bool),
 ) *Emitter {
 	if readUsage == nil {
 		readUsage = usage.Read
 	}
 	var baselineCPU float64
-	if s, ok := readUsage(); ok {
+	if sharedProcess {
+		sharedProcessCPUMu.Lock()
+		if !sharedLastCPUSeeded {
+			if s, ok := readUsage(); ok {
+				sharedLastCPU = s.CPUSeconds
+				sharedLastCPUSeeded = true
+			}
+		}
+		baselineCPU = sharedLastCPU
+		sharedProcessCPUMu.Unlock()
+	} else if s, ok := readUsage(); ok {
 		baselineCPU = s.CPUSeconds
 	}
 	return &Emitter{
-		bus:       bus,
-		mx:        mx,
-		log:       log,
-		tenant:    tenant,
-		run:       run,
-		pipeline:  pipeline,
-		readUsage: readUsage,
-		lastCPU:   baselineCPU,
+		bus:           bus,
+		mx:            mx,
+		log:           log,
+		tenant:        tenant,
+		run:           run,
+		pipeline:      pipeline,
+		sharedProcess: sharedProcess,
+		readUsage:     readUsage,
+		lastCPU:       baselineCPU,
 	}
 }
 
@@ -128,9 +164,11 @@ func (h *Emitter) beat(ctx context.Context, livenessTick bool) {
 	var ev events.HeartbeatEvent
 	if ok {
 		ev = events.HeartbeatEvent{
-			CPUSeconds:      s.CPUSeconds,
 			MemoryBytes:     s.MemoryBytes,
 			MemoryPeakBytes: s.MemoryPeakBytes,
+		}
+		if !h.sharedProcess {
+			ev.CPUSeconds = s.CPUSeconds
 		}
 	}
 	err := events.Emit(ctx, h.bus, events.Heartbeat,
@@ -150,6 +188,20 @@ func (h *Emitter) beat(ctx context.Context, livenessTick bool) {
 	if !ok {
 		return
 	}
-	h.mx.WorkerUsage(ctx, h.pipeline, s.CPUSeconds-h.lastCPU, s.MemoryBytes)
+	if h.sharedProcess {
+		sharedProcessCPUMu.Lock()
+		if !sharedLastCPUSeeded {
+			sharedLastCPU = s.CPUSeconds
+			sharedLastCPUSeeded = true
+		}
+		delta := max(0, s.CPUSeconds-sharedLastCPU)
+		if s.CPUSeconds > sharedLastCPU {
+			sharedLastCPU = s.CPUSeconds
+		}
+		sharedProcessCPUMu.Unlock()
+		h.mx.WorkerUsage(ctx, h.pipeline, delta, s.MemoryBytes)
+		return
+	}
+	h.mx.WorkerUsage(ctx, h.pipeline, max(0, s.CPUSeconds-h.lastCPU), s.MemoryBytes)
 	h.lastCPU = s.CPUSeconds
 }

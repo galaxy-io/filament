@@ -70,7 +70,7 @@ func TestEmitterPublishesLivenessBeatsWithoutCgroupUsage(t *testing.T) {
 	}
 	defer func() { _ = sub.Close() }()
 
-	em := newEmitter(bus, nil, nil, "tenant-1", "run-1", "pipe-1", func() (usage.Sample, bool) {
+	em := newEmitter(bus, nil, nil, "tenant-1", "run-1", "pipe-1", false, func() (usage.Sample, bool) {
 		return usage.Sample{}, false
 	})
 
@@ -101,7 +101,7 @@ func TestEmitterSeedsInitialCPUBaselineOnConstruction(t *testing.T) {
 		{CPUSeconds: 45.0, MemoryBytes: 4096},
 	}
 	idx := 0
-	em := newEmitter(bus, mx, nil, "tenant-1", "run-1", "pipe-1", func() (usage.Sample, bool) {
+	em := newEmitter(bus, mx, nil, "tenant-1", "run-1", "pipe-1", false, func() (usage.Sample, bool) {
 		s := samples[idx]
 		if idx+1 < len(samples) {
 			idx++
@@ -115,5 +115,68 @@ func TestEmitterSeedsInitialCPUBaselineOnConstruction(t *testing.T) {
 	got := backend.counters["filament.worker.cpu.time"]
 	if math.Abs(got-3.0) > 1e-9 {
 		t.Fatalf("cpu counter delta = %v, want 3.0 (seeded from initial 42.0 baseline)", got)
+	}
+}
+
+func TestSharedProcessEmitterLeavesRunCPUSecondsUnset(t *testing.T) {
+	sharedProcessCPUMu.Lock()
+	sharedLastCPU = 0
+	sharedLastCPUSeeded = false
+	sharedProcessCPUMu.Unlock()
+
+	bus := inproc.New()
+	sub, err := bus.Subscribe(events.SubjectPattern(events.Heartbeat), eventbus.SubOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+
+	backend := newRecordingBackend()
+	mx := telemetry.New(backend)
+
+	var mu sync.Mutex
+	currentCPU := 10.0
+	read := func() (usage.Sample, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return usage.Sample{CPUSeconds: currentCPU, MemoryBytes: 2048, MemoryPeakBytes: 4096}, true
+	}
+
+	em1 := newEmitter(bus, mx, nil, "tenant-1", "run-1", "pipe-1", true, read)
+	em2 := newEmitter(bus, mx, nil, "tenant-1", "run-2", "pipe-2", true, read)
+
+	mu.Lock()
+	currentCPU = 12.5
+	mu.Unlock()
+
+	em1.beat(context.Background(), true)
+	em2.beat(context.Background(), true)
+
+	for i := 0; i < 2; i++ {
+		select {
+		case msg := <-sub.C():
+			fact, decErr := events.Decode(msg)
+			_ = msg.Ack()
+			if decErr != nil || fact.Name != events.Heartbeat.Name() {
+				t.Fatalf("fact = %#v, err = %v; want run.heartbeat", fact, decErr)
+			}
+			d, ok := fact.Data.(events.HeartbeatEvent)
+			if !ok {
+				t.Fatalf("fact.Data = %T, want events.HeartbeatEvent", fact.Data)
+			}
+			if d.CPUSeconds != 0 {
+				t.Fatalf("shared-process HeartbeatEvent.CPUSeconds = %v, want 0 (unset)", d.CPUSeconds)
+			}
+			if d.MemoryBytes != 2048 || d.MemoryPeakBytes != 4096 {
+				t.Fatalf("memory fields = (%d, %d), want (2048, 4096)", d.MemoryBytes, d.MemoryPeakBytes)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for shared-process heartbeat event")
+		}
+	}
+
+	got := backend.counters["filament.worker.cpu.time"]
+	if math.Abs(got-2.5) > 1e-9 {
+		t.Fatalf("shared process cpu counter delta = %v, want 2.5 (no double-count across overlapping runs)", got)
 	}
 }

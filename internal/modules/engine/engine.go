@@ -112,7 +112,7 @@ func (m *Module) onRunRequested(ctx context.Context, ev events.Event[events.RunR
 			filament.Field{Key: "run_id", Value: string(state.Run)},
 		)
 	}
-	hb := heartbeat.New(m.deps.Bus, m.mx, hbLog, state.Tenant, state.Run, state.Request.PipelineID)
+	hb := heartbeat.NewSharedProcess(m.deps.Bus, m.mx, hbLog, state.Tenant, state.Run, state.Request.PipelineID)
 	stopHB := hb.Start(ctx, freq)
 	defer stopHB()
 	return runner.RunOne(ctx, m.deps, spec)
