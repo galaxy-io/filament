@@ -1,0 +1,107 @@
+---
+title: "Amplitude source connector"
+sidebarTitle: "Amplitude"
+description: "Read raw events and the event catalog from Amplitude with Filament."
+icon: "https://amplitude.com/nextjs-public/favicon/android-chrome-512x512.png"
+---
+
+Connector ID `amplitude`
+
+The Amplitude source reads raw events through the Export API and the tracked
+event catalog through the Taxonomy API. It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+This connector is in preview. It targets Amplitude API version `2`.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_key` | Connection | | Required. Secret. Project API key from Settings → Projects. |
+| `secret_key` | Connection | | Required. Secret. Project secret key shown next to the API key. |
+| `region` | Connection | `us` | `us` or `eu`, matching the project's data residency. |
+
+Amplitude shows the API key and secret key together under **Settings →
+Projects**. Both are sent as HTTP Basic auth on every request. See the
+[Export API](https://amplitude.com/docs/apis/analytics/export) and
+[Taxonomy API](https://amplitude.com/docs/apis/analytics/taxonomy) references.
+
+Events are read from `amplitude.com`, or from `analytics.eu.amplitude.com` for
+EU projects. Connection testing calls `GET /api/2/taxonomy/event`.
+
+## Resources
+
+| Resource | Endpoint |
+|---|---|
+| `event_types` | `GET /api/2/taxonomy/event` |
+| `events` | `GET /api/2/export` |
+
+Only `events` is selected for a new pipeline. Add `event_types` to read the
+tracked event catalog.
+
+Each `event_types` row is one tracked event type keyed by `event_type`, with
+its category, description, display name, active flag, and tags as columns.
+
+Each `events` row is one exported event keyed by `uuid`. Timing, identity,
+platform, and location fields are columns, the property dictionaries are JSON
+columns, and any further fields remain in `raw`. `user_creation_time` stays a
+string because Amplitude spells it `YYYY-MM-DD HH:mm:ss` and leaves it null or
+empty for some users.
+
+### Coverage limits
+
+- **Other endpoints**. Cohorts, annotations, user lookup, funnel, and chart
+  data are not read.
+- **Large projects**. The Export API rejects an export above 6 GB and one
+  hour above 6 GB cannot be exported through it. Amplitude's
+  [Amazon S3 destination](https://amplitude.com/docs/data/destination-catalog/amazon-s3)
+  suits projects at that scale.
+- **Deleted events**. The Taxonomy read omits deleted and hidden event types
+  unless `showDeleted` is set, which this connector does not send.
+
+## Modes
+
+`events` supports incremental reads on `server_upload_time`. Each run requests
+a UTC window with both bounds inclusive of their hour, formatted `YYYYMMDDTHH`.
+The end bound trails the run start by 3 hours because Amplitude makes data
+exportable 2 hours after upload. The end bound is frozen for the whole run, so
+retries and restarts request the same range.
+
+The start bound is the last event read, floored to its hour, so each run
+rereads part of the checkpoint hour and picks up uploads that arrived during
+the last read. The first run starts 90 days before it runs, from a relative
+initial value, so every new connection begins inside the 365 day range limit.
+A saved checkpoint always wins over the configured initial value. The start
+bound only advances on observed events, so a project that stops receiving
+events rereads the same window until it passes 365 days and the run fails on
+the API range limit.
+
+The export is not deduplicated, and the reread hour returns events again. Use
+a mode that upserts on `uuid` to avoid duplicate events.
+
+A full refresh of `events` still requests a window, from the initial value to
+the end lag, because the Export API needs both bounds on every request.
+
+`event_types` performs full reads. Use **full upsert** to refresh the catalog,
+or **full replace** to remove event types no longer returned.
+
+## Behavior
+
+- **Auth**. Requests use HTTP Basic auth with the project API key and secret
+  key. Authentication and permission errors fail the read.
+- **Empty windows**. A requested window with no export files answers `404`,
+  which completes the run with zero rows and keeps the start bound, so the
+  next schedule rereads the same window. A window whose start hour already
+  falls after its frozen end hour makes no request and completes with zero
+  rows.
+- **Availability**. Recent hours may not be exportable yet. The 3 hour end lag
+  covers the 2 hour export delay, and a `404` for a recent hour resolves on a
+  later run once its export files appear.
+- **Rate limiting**. The Export API allows 4 concurrent requests and 360 per
+  hour per project key. Requests are paced to stay under that limit, and
+  `429` and `5xx` responses retry with backoff before failing the run.
+- **Archive layout**. The response is a ZIP archive whose gzip-compressed
+  files sit under a project ID directory, one JSON event per line, and several
+  files per hour when volume is high. A corrupt or truncated archive fails the
+  read without advancing the checkpoint.
+- **Range limits**. A window wider than `max_range_seconds`, set to 365 days,
+  fails before the request with the window bounds in the error.

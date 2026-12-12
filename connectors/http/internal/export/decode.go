@@ -81,7 +81,7 @@ func decodeExport(ctx context.Context, body io.Reader, spec manifest.ExportResul
 	input := &exportLimitedReader{ctx: ctx, r: body, remaining: downloadLimit}
 	consume := func(r io.Reader) error { return decodeExportRecords(ctx, r, spec, emit) }
 	if spec.Archive == "zip" {
-		return decodeExportZIP(ctx, input, expandedLimit, spec.Files, consume)
+		return decodeExportZIP(ctx, input, expandedLimit, spec, consume)
 	}
 	var decoded io.Reader = input
 	if spec.Compression == "gzip" {
@@ -138,7 +138,13 @@ func decodeExport(ctx context.Context, body io.Reader, spec manifest.ExportResul
 
 func safeExportMember(name string) bool { return fs.ValidPath(name) && !strings.Contains(name, "\\") }
 
-func decodeExportZIP(ctx context.Context, input io.Reader, budget int64, pattern string, consume func(io.Reader) error) error {
+// decodeExportZIP streams a ZIP archive member by member. With compression
+// gzip every matched member is itself a gzip stream, which is how the
+// Amplitude Export API packages NDJSON. The byte budget counts decompressed
+// member bytes, so a zip bomb cannot outspend the expanded limit. A corrupt
+// or truncated member fails the whole operation: partially decoded archives
+// are never checkpointed.
+func decodeExportZIP(ctx context.Context, input io.Reader, budget int64, spec manifest.ExportResult, consume func(io.Reader) error) error {
 	f, err := os.CreateTemp("", "filament-export-*.zip")
 	if err != nil {
 		return err
@@ -167,7 +173,7 @@ func decodeExportZIP(ctx context.Context, input io.Reader, budget int64, pattern
 		if !file.Mode().IsRegular() || !safeExportMember(file.Name) {
 			return fmt.Errorf("export archive contains an unsupported member")
 		}
-		match, _ := path.Match(pattern, file.Name)
+		match, _ := path.Match(spec.Files, file.Name)
 		if !match {
 			continue
 		}
@@ -176,14 +182,25 @@ func decodeExportZIP(ctx context.Context, input io.Reader, budget int64, pattern
 		if err != nil {
 			return fmt.Errorf("open ZIP member: %w", err)
 		}
-		limited := &exportLimitedReader{ctx: ctx, r: r, remaining: budget}
+		var member io.Reader = r
+		if spec.Compression == "gzip" {
+			gz, err := gzip.NewReader(r)
+			if err != nil {
+				_ = r.Close()
+				return fmt.Errorf("open gzip member %s: %w", file.Name, err)
+			}
+			member = gz
+		}
+		limited := &exportLimitedReader{ctx: ctx, r: member, remaining: budget}
 		err = consume(limited)
 		if err == nil {
+			// Drain to EOF so gzip checksums and the byte budget are validated
+			// even when the parser stopped at the last record.
 			_, err = io.Copy(io.Discard, limited)
 		}
 		_ = r.Close()
 		if err != nil {
-			return err
+			return fmt.Errorf("ZIP member %s: %w", file.Name, err)
 		}
 		budget = limited.remaining
 	}

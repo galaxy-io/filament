@@ -38,6 +38,7 @@
 package incremental
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -59,6 +60,14 @@ type Tracker struct {
 	// watermark advances as records arrive, but changing the request filter
 	// between pages can invalidate a server cursor and skip records.
 	start string
+	// end is the extraction's upper bound when the spec declares end_param:
+	// the RFC3339 time the tracker was created less end_lag_seconds, fixed
+	// for the whole run.
+	end string
+	now func() time.Time
+	// windowOnly trackers send the request window on a full refresh but
+	// never observe records, so they report no watermark and filter nothing.
+	windowOnly bool
 
 	wm     *atomicwatermark.Watermark
 	cmp    atomicwatermark.Comparator
@@ -72,6 +81,26 @@ type Option func(*Tracker)
 // and other non-fatal anomalies. Defaults to slog.Default().
 func WithLogger(l *slog.Logger) Option {
 	return func(t *Tracker) { t.logger = obs.Logger(l) }
+}
+
+// WithClock replaces the clock that fixes the end_param upper bound. Tests use
+// it to pin the window end.
+func WithClock(now func() time.Time) Option {
+	return func(t *Tracker) { t.now = now }
+}
+
+// WindowOnly makes the tracker send only its request window: start_param
+// from the initial value and end_param. Records are not observed, so the run
+// reports no watermark. Full refreshes of resources with end_param use it,
+// since APIs that need an end date need it on every read.
+func WindowOnly() Option {
+	return func(t *Tracker) { t.windowOnly = true }
+}
+
+// WithEnd pins the extraction's upper bound instead of deriving it from the
+// clock, so a resumed run re-plans the window it started with.
+func WithEnd(end string) Option {
+	return func(t *Tracker) { t.end = end }
 }
 
 // New builds a Tracker. initialWatermark seeds from a stored checkpoint;
@@ -104,9 +133,32 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	if err := manifest.ValidateValueDateFormat(spec.ValueDateFormat); err != nil {
 		return nil, fmt.Errorf("incremental: %w", err)
 	}
+	if spec.EndParam != "" && spec.Comparator != "time" {
+		return nil, fmt.Errorf("incremental: end_param requires comparator: time")
+	}
+	if spec.EndLagSeconds < 0 || (spec.EndLagSeconds > 0 && spec.EndParam == "") {
+		return nil, fmt.Errorf("incremental: end_lag_seconds must be 0 or greater and requires end_param")
+	}
+	t := &Tracker{
+		spec:     spec,
+		resource: resource,
+		now:      time.Now,
+		cmp:      cmp,
+	}
+	for _, opt := range opts {
+		opt(t)
+	}
+
 	start := initialWatermark
 	if start == "" {
 		start = spec.Initial
+		if spec.Comparator == "time" {
+			resolved, err := timestamps.ResolveInitial(spec.Initial, t.now())
+			if err != nil {
+				return nil, fmt.Errorf("incremental: initial watermark %q is invalid: %w", spec.Initial, err)
+			}
+			start = resolved
+		}
 	}
 	// Normalize a time-comparator start to RFC3339 before anything else
 	// sees it, so a checkpoint written before this fix (or an initial in a
@@ -131,15 +183,21 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	if err != nil {
 		return nil, fmt.Errorf("incremental: %w", err)
 	}
-	t := &Tracker{
+	t = &Tracker{
 		spec:     spec,
 		resource: resource,
 		start:    start,
+		now:      time.Now,
 		wm:       wm,
 		cmp:      cmp,
 	}
 	for _, opt := range opts {
 		opt(t)
+	}
+	// WithEnd pins a persisted bound; derive one only when the run has none.
+	if spec.EndParam != "" && t.end == "" {
+		lag := time.Duration(spec.EndLagSeconds) * time.Second
+		t.end = t.now().UTC().Add(-lag).Truncate(time.Second).Format(time.RFC3339)
 	}
 	// Apply default after opts so an explicit WithLogger(nil) still lands on
 	// slog.Default() rather than nil-panicking on the first Warn call.
@@ -164,28 +222,12 @@ func (t *Tracker) Observe(record map[string]any) bool {
 // A durable incremental run must not report success when its configured cursor
 // is missing or unorderable on a returned record.
 func (t *Tracker) ObserveChecked(record map[string]any) (bool, error) {
-	cursorPath := t.spec.CursorPath
-	if cursorPath == "" {
-		cursorPath = t.spec.CursorField
+	if t.windowOnly {
+		return false, nil
 	}
-	v, _, err := paths.AsString(record, cursorPath)
+	v, err := t.Cursor(record)
 	if err != nil {
-		return false, fmt.Errorf("cursor field %q: %w", t.spec.CursorField, err)
-	}
-	if v == "" {
-		return false, fmt.Errorf("cursor field %q is empty", t.spec.CursorField)
-	}
-	// Normalize a time cursor to RFC3339 before the tracker sees it, so
-	// the stored checkpoint, the overlap window, and the wire format all
-	// see one form. Without this, an API spelling like Jira's colon-less
-	// offset fails the comparator and the first incremental run dies on
-	// its first record.
-	if t.spec.Comparator == "time" {
-		normalized, err := timestamps.Normalize(v)
-		if err != nil {
-			return false, fmt.Errorf("cursor field %q value %q is not a timestamp: %w", t.spec.CursorField, v, err)
-		}
-		v = normalized
+		return false, err
 	}
 	advanced, err := t.wm.Observe(v)
 	if err != nil {
@@ -194,18 +236,84 @@ func (t *Tracker) ObserveChecked(record map[string]any) (bool, error) {
 	return advanced, nil
 }
 
-// Current returns the running watermark (max observed or initial).
-func (t *Tracker) Current() string { return t.wm.Current() }
+// Cursor reads a record's cursor value in the form the tracker compares and
+// stores. A time cursor is normalized to RFC3339 so the stored checkpoint,
+// the overlap window, and the wire format all see one form, and a JSON
+// number is read as a Unix epoch with the rule timestamptz columns use
+// (seconds, or milliseconds above 1e12). Strings, including digit strings,
+// parse only as timestamps.
+func (t *Tracker) Cursor(record map[string]any) (string, error) {
+	cursorPath := t.spec.CursorPath
+	if cursorPath == "" {
+		cursorPath = t.spec.CursorField
+	}
+	if t.spec.Comparator == "time" {
+		if raw, err := paths.Value(record, cursorPath); err == nil {
+			if f, ok := epochNumber(raw); ok {
+				return timestamps.NormalizeEpoch(f), nil
+			}
+		}
+	}
+	v, _, err := paths.AsString(record, cursorPath)
+	if err != nil {
+		return "", fmt.Errorf("cursor field %q: %w", t.spec.CursorField, err)
+	}
+	if v == "" {
+		return "", fmt.Errorf("cursor field %q is empty", t.spec.CursorField)
+	}
+	// Without normalization, an API spelling like Jira's colon-less offset
+	// fails the comparator and the first incremental run dies on its first
+	// record.
+	if t.spec.Comparator == "time" {
+		normalized, err := timestamps.Normalize(v)
+		if err != nil {
+			return "", fmt.Errorf("cursor field %q value %q is not a timestamp: %w", t.spec.CursorField, v, err)
+		}
+		v = normalized
+	}
+	return v, nil
+}
+
+// epochNumber reports the value of a decoded JSON number.
+func epochNumber(raw any) (float64, bool) {
+	switch n := raw.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// Current returns the running watermark (max observed or initial). A
+// window-only tracker has none.
+func (t *Tracker) Current() string {
+	if t.windowOnly {
+		return ""
+	}
+	return t.wm.Current()
+}
 
 // Start returns the extraction's effective lower bound: the seeded watermark
 // minus overlap. Empty when the run has no starting point.
 func (t *Tracker) Start() string { return t.effective() }
 
+// End returns the extraction's upper bound as RFC3339: the value WithEnd
+// pins, or the clock minus end_lag_seconds when the run derives it.
+func (t *Tracker) End() string { return t.end }
+
 // Below reports whether v sorts before Start under the tracker's comparator.
 // An empty Start admits every value.
 func (t *Tracker) Below(v string) (bool, error) {
 	start := t.effective()
-	if start == "" {
+	if start == "" || t.windowOnly {
 		return false, nil
 	}
 	if t.spec.Comparator == "time" {
@@ -218,16 +326,111 @@ func (t *Tracker) Below(v string) (bool, error) {
 	return t.cmp.Less(v, start)
 }
 
-// Scope returns a {start_param: effective_start} pair suitable for merging
-// into a template scope's State map. The lower bound is fixed for the entire
-// extraction so paginated requests all scan the same result set. The value
-// carries the configured value prefix, matching what Apply injects.
-func (t *Tracker) Scope() map[string]string {
-	v := t.injectedValue()
-	if v == "" {
-		return nil
+// RecordBelow reports whether a record's cursor sorts before Start. It reads
+// the cursor like ObserveChecked, so a numeric epoch cursor compares as time.
+// A window-only tracker, or one without a Start, admits every record without
+// reading its cursor.
+func (t *Tracker) RecordBelow(record map[string]any) (bool, error) {
+	if t.windowOnly || t.effective() == "" {
+		return false, nil
 	}
-	return map[string]string{t.spec.StartParam: v}
+	v, err := t.Cursor(record)
+	if err != nil {
+		return false, err
+	}
+	return t.Below(v)
+}
+
+// Scope returns the {start_param: effective_start} pair, plus
+// {end_param: upper_bound} when the spec declares one, suitable for merging
+// into a template scope's State map. Both bounds are fixed for the entire
+// extraction so paginated requests all scan the same result set. The values
+// match what Apply injects. Scope is nil when there is no bound to send.
+func (t *Tracker) Scope() map[string]string {
+	var out map[string]string
+	if v := t.injectedValue(); v != "" {
+		out = map[string]string{t.spec.StartParam: v}
+	}
+	if end := t.endValue(); end != "" {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[t.spec.EndParam] = end
+	}
+	return out
+}
+
+// WindowEmpty reports whether the fixed extraction window has no mature data
+// left to request. Both bounds are RFC3339 instants, but the wire carries them
+// at value_date_format precision, so each instant is projected onto that
+// precision before the comparison: a cursor of 09:45 with an end of 09:30
+// still rereads hour 09 when both bounds render as T09. Only a start past the
+// end's own request value leaves nothing to ask for. A tracker without an end
+// bound, or one whose start cannot be parsed, reports false so the request is
+// still made and the server decides.
+func (t *Tracker) WindowEmpty() bool {
+	if t.end == "" {
+		return false
+	}
+	start := t.effective()
+	if start == "" {
+		return false
+	}
+	startAt, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return false
+	}
+	endAt, err := time.Parse(time.RFC3339, t.end)
+	if err != nil {
+		return false
+	}
+	return t.atRequestPrecision(startAt).After(t.atRequestPrecision(endAt))
+}
+
+// atRequestPrecision projects an instant onto the precision the request can
+// express: a value_date_format layout round-trips through its own rendering,
+// and the epoch formats truncate to their unit. The empty format carries the
+// full RFC3339 value, so the instant passes through unchanged, as does a
+// layout that will not round-trip.
+func (t *Tracker) atRequestPrecision(at time.Time) time.Time {
+	switch layout := t.spec.ValueDateFormat; layout {
+	case "":
+		return at
+	case "epoch_millis":
+		return time.UnixMilli(at.UnixMilli()).UTC()
+	case "epoch_seconds":
+		return time.Unix(at.Unix(), 0).UTC()
+	default:
+		rounded, err := time.Parse(layout, at.Format(layout))
+		if err != nil {
+			return at
+		}
+		return rounded
+	}
+}
+
+// WindowSpan reports the distance from the effective start to the frozen end
+// bound, the window max_range_seconds caps. Both bounds are RFC3339 instants.
+// A tracker without an end bound, or without a start, has no span to check and
+// reports zero. A bound that cannot be parsed is an error rather than a zero
+// span: a configured cap must not pass silently over unknown bounds.
+func (t *Tracker) WindowSpan() (time.Duration, error) {
+	if t.end == "" {
+		return 0, nil
+	}
+	start := t.effective()
+	if start == "" {
+		return 0, nil
+	}
+	startAt, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return 0, fmt.Errorf("incremental: start bound %q is not a timestamp: %w", start, err)
+	}
+	endAt, err := time.Parse(time.RFC3339, t.end)
+	if err != nil {
+		return 0, fmt.Errorf("incremental: end bound %q is not a timestamp: %w", t.end, err)
+	}
+	return endAt.Sub(startAt), nil
 }
 
 // effective returns the extraction's fixed starting watermark minus overlap
@@ -266,26 +469,50 @@ func (t *Tracker) effective() string {
 	return effective.Format(time.RFC3339)
 }
 
-// Apply injects the extraction's fixed starting watermark into a request. For
-// body-injection, returns a body overrides map to be merged before encoding.
+// Apply injects the extraction's fixed starting watermark, and the end bound
+// when end_param is set, into a request. For body-injection, returns a body
+// overrides map to be merged before encoding.
 // Returns nil overrides for query/header strategies. The injected value
 // carries the configured value prefix; the checkpoint keeps the raw value.
 func (t *Tracker) Apply(req *http.Request) (map[string]any, error) {
-	v := t.injectedValue()
-	if v == "" {
+	values := t.Scope()
+	if len(values) == 0 {
 		return nil, nil
 	}
 	switch t.spec.InjectInto {
 	case "query":
 		q := req.URL.Query()
-		q.Set(t.spec.StartParam, v)
+		for param, v := range values {
+			q.Set(param, v)
+		}
 		req.URL.RawQuery = q.Encode()
 	case "header":
-		req.Header.Set(t.spec.StartParam, v)
+		for param, v := range values {
+			req.Header.Set(param, v)
+		}
 	case "body":
-		return map[string]any{t.spec.StartParam: v}, nil
+		out := make(map[string]any, len(values))
+		for param, v := range values {
+			out[param] = v
+		}
+		return out, nil
 	}
 	return nil, nil
+}
+
+// endValue returns the upper bound as it must appear on the wire, reformatted
+// when value_date_format is set. Empty when the spec declares no end_param.
+func (t *Tracker) endValue() string {
+	if t.end == "" || t.spec.ValueDateFormat == "" {
+		return t.end
+	}
+	formatted, err := formatWatermark(t.end, t.spec.ValueDateFormat)
+	if err != nil {
+		t.logger.Warn("incremental: cannot format end bound",
+			"resource", t.resource, "value", t.end, "format", t.spec.ValueDateFormat, "error", err)
+		return t.end
+	}
+	return formatted
 }
 
 // injectedValue returns the watermark as it must appear on the wire: the
