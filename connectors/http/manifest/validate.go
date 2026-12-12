@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
 	"net/textproto"
 	"regexp"
 	"slices"
@@ -250,6 +251,8 @@ func (m *Manifest) validateSemantics() error {
 		validateTemplate(&agg, path+".emit_as", r.EmitAs)
 		validateTemplate(&agg, path+".path", r.Path)
 		validateExport(&agg, path, *r)
+		validateResourceWrites(&agg, m, path, r)
+
 		if r.Response.Unwrap != nil && r.Response.Unwrap.Tag == r.Response.Unwrap.Remainder {
 			_ = agg.Addf(path+".response.unwrap", "tag and remainder must name distinct fields")
 		}
@@ -996,6 +999,156 @@ func (m *Manifest) normalizeResourceFields(r *Resource) {
 		r.Fields = fields
 	}
 }
+
+// validateResourceWrites checks a resource's writes block: operation and
+// method keys are enum-checked the same way the read side is, primary_key is
+// required and resolves against the writes block's own field set
+// (use_fields, falling back to the resource's read-side fields when
+// use_fields is omitted, minus exclude_fields), and every {{row.x}}
+// reference in the path/query/headers/body resolves against that same set.
+func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, r *Resource) {
+	if r.Writes == nil {
+		return
+	}
+	writesPath := path + ".writes"
+
+	var fields FieldList
+	if len(r.Writes.UseFields) == 0 {
+		fields = append(fields, r.Fields...)
+	}
+	for j, fieldSet := range r.Writes.UseFields {
+		set, ok := m.FieldSets[fieldSet]
+		if !ok {
+			_ = agg.Addf(fmt.Sprintf("%s.use_fields[%d]", writesPath, j), "unknown field set %q", fieldSet)
+			continue
+		}
+		fields = append(fields, set...)
+	}
+	hasFields := len(fields) > 0
+
+	declared := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		declared[field.Name] = struct{}{}
+	}
+	excluded := make(map[string]struct{}, len(r.Writes.ExcludeFields))
+	for _, name := range r.Writes.ExcludeFields {
+		excluded[name] = struct{}{}
+	}
+	known := make(map[string]struct{}, len(declared))
+	for name := range declared {
+		if _, skip := excluded[name]; !skip {
+			known[name] = struct{}{}
+		}
+	}
+
+	for j, key := range r.Writes.PrimaryKey {
+		if msg := fieldStatus(key, declared, known); hasFields && msg != "" {
+			_ = agg.Addf(fmt.Sprintf("%s.primary_key[%d]", writesPath, j), "%s", msg)
+		}
+	}
+	if len(r.Writes.PrimaryKey) == 0 {
+		_ = agg.Addf(writesPath+".primary_key", "is required")
+	}
+
+	if len(r.Writes.Ops) == 0 {
+		_ = agg.Addf(writesPath, "must declare at least one write operation")
+	}
+	for op, write := range r.Writes.Ops {
+		opPath := fmt.Sprintf("%s.%s", writesPath, op)
+		if err := checkEnum(op, ValidWriteOps); err != nil {
+			_ = agg.Addf(opPath, "%v", err)
+		}
+		if err := checkEnum(write.Method, ValidWriteMethods); err != nil {
+			_ = agg.Addf(opPath+".method", "%v", err)
+		}
+		validateWriteString(agg, opPath+".path", write.Path, declared, known, hasFields)
+		for _, key := range slices.Sorted(maps.Keys(write.Query)) {
+			validateWriteString(agg, opPath+".query."+key, write.Query[key], declared, known, hasFields)
+		}
+		for _, key := range slices.Sorted(maps.Keys(write.Headers)) {
+			validateWriteString(agg, opPath+".headers."+key, write.Headers[key], declared, known, hasFields)
+		}
+		if write.Body.Encoding == "none" && write.Body.Template != nil {
+			_ = agg.Addf(opPath+".body.template", "is set but body.encoding is \"none\"")
+		}
+		validateWriteBodyFields(agg, opPath+".body", normalizeForJSONSchema(write.Body.Template), declared, known, hasFields)
+	}
+}
+
+// fieldStatus returns a human error fragment for a field reference that
+// isn't currently writable, or "" when it's fine. Distinguishes a field
+// excluded via exclude_fields (declared, then deliberately removed) from one
+// that was never declared at all — the two call for a different fix in the
+// manifest, so they get different messages.
+func fieldStatus(name string, declared, known map[string]struct{}) string {
+	if _, ok := known[name]; ok {
+		return ""
+	}
+	if _, ok := declared[name]; ok {
+		return fmt.Sprintf("field %q is excluded by exclude_fields", name)
+	}
+	return fmt.Sprintf("unknown field %q", name)
+}
+
+// writeTemplateScopes lists the scopes a write operation's templates may
+// reference: config/env as usual, plus row for the incoming record.
+var writeTemplateScopes = []string{"config", "env", "row"}
+
+// validateWriteString validates one templated string in a write operation:
+// syntax/scopes always, and (when the resource has a resolved field set)
+// that every {{row.x}} reference names a declared, non-excluded field.
+func validateWriteString(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}, hasFields bool) {
+	validateTemplateScopes(agg, path, s, writeTemplateScopes)
+	if !hasFields {
+		return
+	}
+	validateRowReferences(agg, path, s, declared, known)
+}
+
+// validateRowReferences finds every {{row.x}} placeholder in s (including
+// ones with a default filter) and checks x against the resolved field set.
+// A multi-segment reference like {{row.a.b}} is rejected outright: the
+// writes grammar only supports a single flat segment per row reference.
+func validateRowReferences(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}) {
+	for _, match := range rowReferencePattern.FindAllStringSubmatch(s, -1) {
+		ref := match[1]
+		if strings.Contains(ref, ".") {
+			_ = agg.Addf(path, "nested row reference %q is not supported, row fields must be a single segment", ref)
+			continue
+		}
+		if msg := fieldStatus(ref, declared, known); msg != "" {
+			_ = agg.Addf(path, "%s", msg)
+		}
+	}
+}
+
+// validateWriteBodyFields walks a write op's body template (already passed
+// through normalizeForJSONSchema, so map[any]any keys from yaml.v3 are
+// already map[string]any) and validates every string leaf the same way
+// validateWriteString does.
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, declared, known map[string]struct{}, hasFields bool) {
+	switch v := node.(type) {
+	case string:
+		validateWriteString(agg, path, v, declared, known, hasFields)
+	case map[string]any:
+		for key, value := range v {
+			validateWriteBodyFields(agg, path+"."+key, value, declared, known, hasFields)
+		}
+	case []any:
+		for i, value := range v {
+			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, declared, known, hasFields)
+		}
+	}
+}
+
+// rowReferencePattern matches {{row.field}}, {{row.field | default "..."}},
+// and multi-segment/hyphenated references like {{row.a-b.c}} — mirroring
+// the template parser's own key grammar ([A-Za-z0-9_-]+ joined by "."), so
+// anything the parser would accept gets checked here too. A matched
+// reference containing "." is then rejected explicitly in
+// validateRowReferences, since the writes grammar doesn't support nested
+// row paths.
+var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*(?:\|[^}]*)?\}\}`)
 
 func validateManagedAuth(agg *errs.ManifestErrors, m *Manifest, spec AuthSpec) {
 	if spec.Type == "select" {

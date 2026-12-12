@@ -370,6 +370,9 @@ type Resource struct {
 	After  []string    `yaml:"after,omitempty"`
 	Stream *StreamSpec `yaml:"stream,omitempty"`
 	Export *ExportSpec `yaml:"export,omitempty"`
+	// Writes declares this resource's write operations, making it selectable as a sink destination.
+	// Nil for read-only resources.
+	Writes *ResourceWrites `yaml:"writes,omitempty"`
 }
 
 // FieldSpec maps a response path to a typed output field.
