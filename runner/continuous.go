@@ -45,6 +45,8 @@ type ContinuousConfig struct {
 	Schemas                map[string]rowmodel.Schema
 	Boundary               filament.Boundary
 	LeaseTTL, DrainTimeout time.Duration
+	// truncates says the sink empties a table when a baseline starts over.
+	truncates bool
 	// MaxEpochs bounds integration runs; zero runs until stopped or canceled.
 	MaxEpochs int
 }
@@ -128,17 +130,24 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 		defer done()
 		stop.closing.Store(true)
 		result = closeContinuousPipeline(p, result)
-		var closeErr error
+		// Only the sink says whether the destination is quiet. A source that
+		// fails to close cannot leave a write in flight.
+		var closeErr, sourceErr error
 		if activeEpoch != nil {
 			closeErr = cfg.Sink.Abort(c)
 		}
 		if session != nil {
-			closeErr = errors.Join(closeErr, session.Close(c))
+			sourceErr = session.Close(c)
 		}
 		if opened {
 			closeErr = errors.Join(closeErr, cfg.Sink.Close(c))
 		}
-		closeErr = errors.Join(closeErr, cfg.Source.Teardown(c))
+		if sourceErr = errors.Join(sourceErr, cfg.Source.Teardown(c)); sourceErr != nil && cfg.Log != nil {
+			cfg.Log.Warn("continuous source close failed",
+				filament.Field{Key: "event.name", Value: "stream.source.close_failed"},
+				filament.Field{Key: "run_id", Value: string(spec.Run)},
+				filament.Field{Key: "error", Value: sourceErr.Error()})
+		}
 		result = finishContinuousAttempt(c, cfg, lease, result, closeErr, hb.Stop(c), &stop)
 	}()
 	cleanupInstalled = true
@@ -152,7 +161,7 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	if err := prepareContinuousSchemas(readCtx, &cfg, state); err != nil {
 		return stop.interrupted(runCtx, err)
 	}
-	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt})
+	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg)})
 	if err != nil {
 		return stop.interrupted(runCtx, err)
 	}
@@ -294,6 +303,19 @@ func publishCertified(cfg ContinuousConfig, dst filament.Sink, receipts []filame
 	}
 }
 
+// reloadMembership reads the membership revision a certified baseline moved
+// the stream to, which the next epoch must carry, and tells the session.
+func reloadMembership(ctx context.Context, cfg ContinuousConfig, lease filament.LeaseToken, session filament.StreamSession) (filament.StreamState, error) {
+	state, err := cfg.Store.LoadStreamState(ctx, filament.StreamStateRequest{Tenant: cfg.Spec.Tenant, Stream: filament.StreamRef{ID: lease.Attempt.StreamID, Generation: lease.Attempt.Generation}})
+	if err != nil {
+		return state, err
+	}
+	if observer, ok := session.(filament.StreamMembershipObserver); ok {
+		observer.MembershipChanged(state.MembershipRevision)
+	}
+	return state, nil
+}
+
 func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipeline.Pipeline, session filament.StreamSession, dst filament.Sink, state filament.StreamState, lease filament.LeaseToken, stop *continuousStop, activeEpoch **filament.EpochRef) error {
 	spec := cfg.Spec
 	var err error
@@ -370,11 +392,8 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := session.Acknowledge(runCtx, coverage); err != nil {
 			return err
 		}
-		// Certifying a baseline admits its members and moves the membership
-		// revision, which the next epoch must carry.
 		if len(coverage.Activated) > 0 {
-			state, err = cfg.Store.LoadStreamState(runCtx, filament.StreamStateRequest{Tenant: spec.Tenant, Stream: filament.StreamRef{ID: lease.Attempt.StreamID, Generation: lease.Attempt.Generation}})
-			if err != nil {
+			if state, err = reloadMembership(runCtx, cfg, lease, session); err != nil {
 				return err
 			}
 		}
@@ -401,6 +420,41 @@ func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) erro
 		}
 	}
 	return nil
+}
+
+// retainedResources names the merged resources whose destination keeps its
+// rows when a baseline starts over.
+func retainedResources(cfg ContinuousConfig) map[string]bool {
+	if cfg.truncates {
+		return nil
+	}
+	retained := map[string]bool{}
+	for _, resource := range cfg.Spec.Resources {
+		policy, ok := cfg.Spec.WritePolicies[resource]
+		if !ok {
+			policy = cfg.Spec.WritePolicies[""]
+		}
+		if policy.Capability.Mode != filament.WriteMerge {
+			continue
+		}
+		retained[resource] = true
+	}
+	return retained
+}
+
+// appendedResources names the resources written to an append destination.
+func appendedResources(cfg ContinuousConfig) map[string]bool {
+	appended := map[string]bool{}
+	for _, resource := range cfg.Spec.Resources {
+		policy, ok := cfg.Spec.WritePolicies[resource]
+		if !ok {
+			policy = cfg.Spec.WritePolicies[""]
+		}
+		if policy.Capability.Mode == filament.WriteAppend {
+			appended[resource] = true
+		}
+	}
+	return appended
 }
 
 func continuousReason(err error) string {
@@ -433,6 +487,7 @@ func prepareContinuousConnectors(ctx context.Context, cfg *ContinuousConfig) (fi
 		return filament.IngestionPlan{}, err
 	}
 	cfg.Schemas = schemas
+	_, cfg.truncates = cfg.Sink.(filament.BaselineSink)
 	cfg.Sink = newBoundarySink(cfg.Sink, cfg.NewSink)
 	if err := cfg.Sink.Open(ctx, sinkSpec); err != nil {
 		return filament.IngestionPlan{}, err
@@ -532,12 +587,17 @@ func finishContinuousAttempt(ctx context.Context, cfg ContinuousConfig, lease fi
 	reason := continuousReason(result)
 	switch {
 	case reason != "":
+	case cleanupErr != nil:
+		reason = cleanupErr.Error()
 	case stop.yielded.Load():
 		reason = filament.AttemptReasonUpgrade
 	case stop.shutdown.Load():
 		reason = filament.AttemptReasonShutdown
 	}
 	endErr := cfg.Store.EndAttempt(ctx, filament.EndAttemptRequest{Lease: lease, Termination: termination, Reason: reason})
+	if cleanupErr != nil {
+		cleanupErr = fmt.Errorf("%w: %w", ErrCleanupUnproven, cleanupErr)
+	}
 	err := errors.Join(result, cleanupErr, endErr)
 	if err == nil {
 		return nil

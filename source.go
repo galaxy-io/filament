@@ -19,6 +19,12 @@ type Source interface {
 	Teardown(ctx context.Context) error
 }
 
+// TenantScoped is implemented by a source that calls another service as the
+// run's tenant. The runner hands it the tenant before Configure.
+type TenantScoped interface {
+	UseTenant(tenant TenantID)
+}
+
 // DestinationResourceNamer optionally supplies a default output name without
 // schema discovery. Implementations must be deterministic and perform no I/O.
 // An empty result leaves the resource name unchanged. Pipeline labels override it.
@@ -94,6 +100,13 @@ type IncrementalPlanner interface {
 	PlanIncremental(ctx context.Context, resources []string, prev map[string]Checkpoint, cursors map[string]ResourceCursorConfig) (map[string]Checkpoint, error)
 }
 
+// CursorStartSource is an IncrementalPlanner that accepts a start value in
+// ResourceCursorConfig.
+type CursorStartSource interface {
+	IncrementalPlanner
+	CursorStart() bool
+}
+
 // IncrementalResumePlanner restores source job state from the current run without
 // promoting it to a cross-run watermark. Opt-in plans carry replay_on_resume
 // metadata; their rows must be replayed after interruption, even for completed
@@ -119,6 +132,31 @@ type CursorColumn struct {
 	Configurable     bool
 	SupportsLookback bool
 	Warning          string
+}
+
+// RecommendCursorColumn marks the column an incremental read follows when no
+// cursor is configured and returns its index, or -1 when there is none. It is
+// the eligible column with the lowest positive Rank, or else a table's only
+// eligible column. Connectors rank the configured cursor 1 and conventional
+// names after it, so a configured cursor always wins.
+func RecommendCursorColumn(cols []CursorColumn) int {
+	best, eligible, only := -1, 0, -1
+	for i, c := range cols {
+		if !c.Eligible {
+			continue
+		}
+		eligible, only = eligible+1, i
+		if c.Rank > 0 && (best < 0 || c.Rank < cols[best].Rank) {
+			best = i
+		}
+	}
+	if best < 0 && eligible == 1 {
+		best = only
+	}
+	if best >= 0 {
+		cols[best].Recommended = true
+	}
+	return best
 }
 
 // ManagedIncrementalSource uses source-owned state rather than a row column.
@@ -169,8 +207,8 @@ func ResolveCursorVersionPolicy(ctx context.Context, src Source, resource string
 		return VersionPolicy{}, fmt.Errorf("incremental %q cursor column %q is not eligible for durable versioning", resource, selected.Name)
 	}
 	if selected.Logical != rowmodel.LogicalTimestamp && selected.Logical != rowmodel.LogicalTimestampTZ {
-		// A rowversion cursor orders the read but is no portable row version,
-		// so the sink keeps insertion order.
+		// A numeric or rowversion cursor orders the read but is no portable
+		// row version, so the sink keeps insertion order.
 		return VersionPolicy{}, nil
 	}
 	return VersionPolicy{

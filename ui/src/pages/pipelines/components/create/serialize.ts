@@ -78,6 +78,7 @@ const createCursors = (
       create(ResourceCursorConfigSchema, {
         resource: row.name,
         field: row.cursorField,
+        start: row.cursorStart,
         lookbackSeconds: 0n,
       }),
     );

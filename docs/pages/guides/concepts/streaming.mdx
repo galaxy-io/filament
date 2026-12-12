@@ -162,8 +162,9 @@ The run history shows the handover as one run ending and the next starting.
 Until the live run has drained, the successor waits in the `scheduled` state.
 Stopping the pipeline while a successor waits cancels the successor.
 
-Each baseline is certified with the epoch that carries it, so a worker that
-fails during one reads it again on the next attempt. Append destinations
+A baseline is read in parts, each certified with the epoch that carries it, so
+a worker that fails during one continues after the last certified part. A table
+counts as carried once its whole baseline is certified. Append destinations
 receive the baseline rows again after a resync, the same way they do after any
 replay.
 
@@ -184,12 +185,32 @@ must stop, even if it still has buffered messages.
 
 Lease expiry alone cannot prove that an old worker has stopped affecting the
 destination. If shutdown cannot be confirmed, the execution becomes `blocked`
-and automatic replacement is refused. This prevents a new worker from writing
-alongside an old worker whose requests may still be in flight. Cleanly ended
-attempts can retry with backoff. Repeated failures without progress eventually
-pause the execution. A write error alone does not make cleanup unproven. Local
-validation failures and confirmed rollbacks can end cleanly. Schema blocks and
-other admission errors still require their own corrective action.
+and replacement waits. This prevents a new worker from writing alongside an
+old worker whose requests may still be in flight. Cleanly ended attempts can
+retry with backoff. Repeated failures without progress eventually pause the
+execution. A write error alone does not make cleanup unproven, and neither
+does a source that fails to close. Local validation failures and confirmed
+rollbacks can end cleanly. Schema blocks and other admission errors still
+require their own corrective action.
+
+A blocked execution recovers once the worker is proven gone. Under Kubernetes
+dispatch the control plane waits for the lease to expire, then checks the
+worker's Job and pods. When the Job has finished or been removed and no pod of
+the run is still running, the attempt is recorded as reaped and the stream
+restarts from the last committed position with the usual backoff. This covers a worker that was killed for memory, lost
+with its node, or unable to confirm that it closed its sink. An attempt whose
+worker never reported carries the reason `worker lost`. The restart can replay
+the epoch that was in progress, as any recovery can.
+
+Kubernetes confirms that a pod has stopped before it removes the pod. A force
+deletion skips that confirmation, and so does deleting a node whose machine is
+still running. Recovery treats a removed pod as stopped, so force delete a
+worker pod only when its worker is known to be dead.
+
+The long-lived worker of a deployment without Kubernetes has no Job to check.
+It recovers an attempt that returned inside the running process with its sink
+closed. If the sink could not confirm that it closed, or the process itself is
+killed, the execution stays `blocked`.
 
 An upgrade restarts running streams the same way. Each attempt records the
 release that dispatched it. When the control plane comes up on a newer

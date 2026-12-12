@@ -5,7 +5,7 @@ import { XIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonSize, ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
-import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
+import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Text, { TextSize, TextVariant, TextWeight } from "@galaxy-io/dls/text/Text";
 import type { FontFamily, Space } from "@galaxy-io/dls/theme/enums";
@@ -34,13 +34,19 @@ const BASE_HEADER_SIZE_TO_TITLE_SIZE_MAP: Record<BaseHeaderSize, TextSize> = {
 
 const BASE_HEADER_SIZE_TO_ICON_SIZE_MAP: Record<BaseHeaderSize, number> = {
   [BaseHeaderSize.SMALL]: 14,
+  [BaseHeaderSize.MEDIUM]: 15,
+  [BaseHeaderSize.LARGE]: 20,
+};
+
+const BASE_HEADER_SIZE_TO_ICON_SLOT_MAP: Record<BaseHeaderSize, number> = {
+  [BaseHeaderSize.SMALL]: 14,
   [BaseHeaderSize.MEDIUM]: 16,
   [BaseHeaderSize.LARGE]: 20,
 };
 
 const BASE_HEADER_SIZE_TO_GAP_MAP: Record<BaseHeaderSize, Space> = {
   [BaseHeaderSize.SMALL]: 8,
-  [BaseHeaderSize.MEDIUM]: 12,
+  [BaseHeaderSize.MEDIUM]: 8,
   [BaseHeaderSize.LARGE]: 16,
 };
 
@@ -71,13 +77,17 @@ const BaseHeader: FC<BaseHeaderProps> = ({
           fillWidth
         >
           {icon && (
-            <FlexItem shrink={0}>
+            <Flex
+              justifyContent={JustifyContent.CENTER}
+              width={BASE_HEADER_SIZE_TO_ICON_SLOT_MAP[size]}
+              shrink={0}
+            >
               <Icon
                 component={icon}
                 size={BASE_HEADER_SIZE_TO_ICON_SIZE_MAP[size]}
                 variant={IconVariant.SECONDARY}
               />
-            </FlexItem>
+            </Flex>
           )}
           <FlexItem grow={1} minWidth={0}>
             <Text
@@ -102,7 +112,6 @@ const BaseHeader: FC<BaseHeaderProps> = ({
           <Button
             icon={XIcon}
             ariaLabel="Close"
-            tooltip="Close"
             variant={ButtonVariant.TERTIARY}
             size={ButtonSize.SMALL}
             onClick={onClose}

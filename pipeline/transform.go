@@ -12,22 +12,33 @@ import (
 	"github.com/galaxy-io/filament/transform"
 )
 
+// transforms reports whether the run's transform names resource.
+func (p *Pipeline) transforms(resource string) bool {
+	if p.transform == nil {
+		return false
+	}
+	_, ok := p.transform.Resources[resource]
+	return ok
+}
+
 // planFor compiles the run's transform for one resource against the layout the
 // builder emits, before audit fields are appended. A resource the definition
 // does not name gets no plan and bypasses the transformer pool. Called with
 // registryMu held.
 func (p *Pipeline) planFor(resource string, supplied rowmodel.Schema) (*transform.Plan, error) {
-	if p.transform == nil {
-		return nil, nil
-	}
-	if _, ok := p.transform.Resources[resource]; !ok {
+	if !p.transforms(resource) {
 		return nil, nil
 	}
 	// The source has already narrowed supplied to the selection.
-	schema := rowmodel.InputFor(supplied, nil, p.audit != nil && p.audit.CDC)
+	cdc := p.audit != nil && p.audit.CDC
+	schema := rowmodel.InputFor(supplied, nil, cdc)
 	schema.Resource = resource
-	plan, err := transform.Compile(p.transform, schema,
-		transform.WithContracts(p.contracts), transform.WithInvoker(p.invoker(resource)))
+	opts := []transform.Option{transform.WithContracts(p.contracts), transform.WithInvoker(p.invoker(resource))}
+	if !cdc {
+		// Only a change stream carries an operation per row, which a function must not reorder or drop.
+		opts = append(opts, transform.WithFreeRows())
+	}
+	plan, err := transform.Compile(p.transform, schema, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("pipeline: %w", err)
 	}

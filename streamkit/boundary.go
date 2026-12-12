@@ -195,6 +195,10 @@ func (b *BoundaryTracker) validateControl(c rowmodel.Control) error {
 		if txn != "" {
 			return errors.New("streamkit: progress inside transaction")
 		}
+	case rowmodel.KnownNewKeys, rowmodel.Truncate:
+		if txn == "" {
+			return errors.New("streamkit: baseline control outside transaction")
+		}
 	}
 	return nil
 }

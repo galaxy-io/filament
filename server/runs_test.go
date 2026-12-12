@@ -200,3 +200,27 @@ func TestLoadRunSnapshotOnlySuppressesNotFound(t *testing.T) {
 		t.Fatalf("loadRunSnapshot() = (_, %v, %v), want (_, false, nil)", ok, err)
 	}
 }
+
+func TestExecutionStatusBlocksOnlyUntilTheWorkerIsReaped(t *testing.T) {
+	now := time.Now()
+	ended := now.Add(-time.Minute)
+	for _, tt := range []struct {
+		name    string
+		attempt filament.Attempt
+		want    ingestionv1.ExecutionObservedState
+	}{
+		{name: "lost", attempt: filament.Attempt{Claimed: true, ExpiresAt: ended}, want: ingestionv1.ExecutionObservedState_EXECUTION_OBSERVED_STATE_BLOCKED},
+		{name: "unproven", attempt: filament.Attempt{Claimed: true, ExpiresAt: ended, EndedAt: &ended, Termination: filament.AttemptUnproven}, want: ingestionv1.ExecutionObservedState_EXECUTION_OBSERVED_STATE_BLOCKED},
+		{name: "reaped", attempt: filament.Attempt{Claimed: true, ExpiresAt: ended, EndedAt: &ended, Termination: filament.AttemptReaped, Reason: filament.AttemptReasonWorkerLost}, want: ingestionv1.ExecutionObservedState_EXECUTION_OBSERVED_STATE_RETRYING},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := executionStatusToProto(filament.StreamState{Desired: filament.StreamEnabled, Attempt: &tt.attempt}, now)
+			if got.ObservedState != tt.want {
+				t.Fatalf("observed %s, want %s", got.ObservedState, tt.want)
+			}
+			if tt.want == ingestionv1.ExecutionObservedState_EXECUTION_OBSERVED_STATE_RETRYING && got.Reason != filament.AttemptReasonWorkerLost {
+				t.Fatalf("reason %q", got.Reason)
+			}
+		})
+	}
+}

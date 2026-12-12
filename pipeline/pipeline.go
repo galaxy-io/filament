@@ -35,6 +35,10 @@ import (
 // defaultBatchRows is used when Config.Options.BatchMaxRows is unset.
 const defaultBatchRows = 8_192
 
+// defaultBatchBytes is used when neither Config.Options.BatchMaxBytes nor the
+// sink states a limit, so wide rows cannot grow a batch without bound.
+const defaultBatchBytes = 64 << 20
+
 // defaultFlushInterval bounds how long a partial batch waits before flushing.
 const defaultFlushInterval = time.Second
 
@@ -107,6 +111,10 @@ type Pipeline struct {
 	batchCh     chan queuedBatch
 	transformCh chan queuedBatch
 	stream      *streamInlet
+	// knownNew maps the resources whose rows a KnownNewKeys control marked in
+	// the open source transaction to its landing. Only the stream's single
+	// writer touches it.
+	knownNew map[string]string
 
 	registryMu    sync.Mutex
 	schemas       map[string]registeredSchema
@@ -152,6 +160,9 @@ func New(cfg Config) *Pipeline {
 	bytes := cfg.Options.BatchMaxBytes
 	if bytes <= 0 {
 		bytes = sinkCapabilities.PreferredBatchBytes
+	}
+	if bytes <= 0 {
+		bytes = defaultBatchBytes
 	}
 	ivl := cfg.FlushInterval
 	if ivl <= 0 {

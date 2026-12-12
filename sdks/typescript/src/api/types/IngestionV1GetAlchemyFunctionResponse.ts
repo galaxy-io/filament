@@ -7,4 +7,8 @@ export interface IngestionV1GetAlchemyFunctionResponse {
     /** version_status is the requested version's build, unspecified when no version was requested. */
     versionStatus?: Filament.IngestionV1AlchemyVersionStatus | undefined;
     versionStatusMessage?: string | undefined;
+    /** input is the current version's Arrow input, one field per scalar column. It is empty for any other contract. */
+    input?: Filament.IngestionV1ConfigField[] | undefined;
+    /** key_columns are the current version's non-nullable Arrow output columns, the ones a source's primary key may name. */
+    keyColumns?: string[] | undefined;
 }

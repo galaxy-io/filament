@@ -1,22 +1,22 @@
 import { DataType, DateUnit, Precision, type Schema, TimeUnit, tableFromIPC } from "apache-arrow";
 import { match } from "ts-pattern";
 
-import { type AlchemyFlowContract, createAlchemyFunctionHref } from "@galaxy-io/alchemy-ui/links";
+import type { AlchemyFlowContract } from "@galaxy-io/alchemy-ui/links";
 import type { SelectOption } from "@galaxy-io/dls/inputs/SelectInput";
 
-import { AlchemyContractKind, type AlchemyFunction } from "@/gen/ingestion/v1/alchemy_pb";
 import type { ResourceColumn } from "@/gen/ingestion/v1/connectors_pb";
 import type { TransformFunction } from "@/gen/ingestion/v1/transformations_pb";
 
 import {
   TRANSFORM_ALCHEMY_FUNCTIONS_PATH,
-  TRANSFORM_ALCHEMY_REQUEST_PARAM,
-  TRANSFORM_ALCHEMY_RETURN_LABEL,
   TRANSFORM_ALCHEMY_WORKBENCH_FILE_PARAM,
   TRANSFORM_ALCHEMY_WORKBENCH_PATH,
   TRANSFORM_ALCHEMY_WORKBENCH_SOURCE_PREFIX,
   TRANSFORM_FUNCTION_TO_ICON_MAP,
   TRANSFORM_LITERAL_KIND_TO_ICON_MAP,
+  TRANSFORM_PLACEHOLDER_COLUMN,
+  TRANSFORM_PLACEHOLDER_FUNCTION,
+  TRANSFORM_PLACEHOLDER_VALUE,
 } from "@/pages/pipelines/components/transform/constants";
 import {
   getTransformAcceptedColumns,
@@ -43,7 +43,6 @@ import {
   type PipelineTransformFieldsEditor,
   type TransformAction,
   TransformActionKind,
-  type TransformAlchemyReturnMessage,
   type TransformChain,
   type TransformChainCall,
   type TransformComputeStep,
@@ -337,17 +336,6 @@ export const createTransformBooleanOptions = (): SelectOption[] =>
     icon: TRANSFORM_LITERAL_KIND_TO_ICON_MAP[TransformLiteralKind.BOOLEAN],
   }));
 
-export const getAlchemyFunctionDisabledReason = (fn: AlchemyFunction): string | undefined => {
-  if (fn.contractKind !== AlchemyContractKind.ARROW) return "Needs an Arrow contract";
-  if (fn.currentVersion === 0n) return "No version is ready yet";
-  return undefined;
-};
-
-export const hasAlchemyRuntimeIcon = (fn: {
-  runtimeDarkIconUrl: string;
-  runtimeLightIconUrl: string;
-}): boolean => fn.runtimeDarkIconUrl !== "" && fn.runtimeLightIconUrl !== "";
-
 const createAlchemyUrl = (alchemyUrl: string, path: string): URL =>
   new URL(path, alchemyUrl.endsWith("/") ? alchemyUrl : `${alchemyUrl}/`);
 
@@ -425,35 +413,35 @@ export const getAlchemyArrowContract = (
   }
 };
 
-export const getAlchemyCreateFunctionHref = (
-  alchemyUrl: string,
-  returnTo: string,
-  request: string,
-  contract: AlchemyFlowContract | undefined,
-): string => {
-  const url = new URL(returnTo);
-  url.searchParams.set(TRANSFORM_ALCHEMY_REQUEST_PARAM, request);
-  return createAlchemyFunctionHref(alchemyUrl, url.toString(), {
-    contract,
-    returnLabel: TRANSFORM_ALCHEMY_RETURN_LABEL,
-  });
-};
-
-export const parseAlchemyReturnMessage = (
-  data: unknown,
-): TransformAlchemyReturnMessage | undefined => {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { request, functionId, version } = data as Record<string, unknown>;
-  return typeof request === "string" &&
-    typeof functionId === "string" &&
-    typeof version === "number"
-    ? { request, functionId, version }
-    : undefined;
-};
-
 export const createTransformSelectModel = <T>(
   entries: TransformSelectEntry<T>[],
 ): TransformSelectModel<T> => ({
   options: entries.map((entry) => entry.option),
   payloadById: new Map(entries.map((entry) => [entry.option.id, entry.payload])),
 });
+
+export const getTransformStepPlaceholderNoun = (step: TransformStep): string | null =>
+  match(step)
+    .with({ kind: TransformStepKind.RENAME }, ({ pairs }) =>
+      pairs[0]?.from ? null : TRANSFORM_PLACEHOLDER_COLUMN,
+    )
+    .with({ kind: TransformStepKind.DROP }, ({ names }) =>
+      names[0] ? null : TRANSFORM_PLACEHOLDER_COLUMN,
+    )
+    .with({ kind: TransformStepKind.ALCHEMY }, ({ function: fn }) =>
+      fn ? null : TRANSFORM_PLACEHOLDER_FUNCTION,
+    )
+    .with({ kind: TransformStepKind.COMPUTE }, ({ outputs }) => {
+      const root = getTransformChain(outputs[0]?.expr ?? TRANSFORM_EMPTY_EXPR).root;
+      if (root.kind === TransformExprKind.EMPTY) return TRANSFORM_PLACEHOLDER_COLUMN;
+      if (root.kind === TransformExprKind.LITERAL && !root.value)
+        return TRANSFORM_PLACEHOLDER_VALUE;
+      return null;
+    })
+    .with({ kind: TransformStepKind.RAW }, () => null)
+    .exhaustive();
+
+export const hasTransformCallArguments = (
+  fn: TransformFunction | undefined,
+  call: TransformChainCall,
+): boolean => call.args.length > 0 || (fn !== undefined && getTransformCallSlotCount(fn) > 0);

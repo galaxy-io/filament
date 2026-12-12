@@ -23,13 +23,19 @@ import (
 
 const (
 	defaultStageBufLimitBytes = 256 << 20 // 256 MiB
-	defaultCommitInterval     = time.Minute
-	defaultNamespace          = "default"
-	writeMergeModeKey         = "write.merge.mode"
-	defaultCommitConcurrency  = 8
-	maxCommitConcurrency      = 64
-	commitRetries             = 4
-	commitRetryWait           = 100 * time.Millisecond
+	// preferredBatchBytes sizes each Apply. A data file's writer queues about
+	// 16 MiB ahead of it (streamQueueBytes), so batches that fit let Apply
+	// return while the writer encodes, and the tables of a run encode in
+	// parallel. Batches as large as the stage buffer made each Apply wait for
+	// most of its batch to encode, one table at a time.
+	preferredBatchBytes      = 16 << 20
+	defaultCommitInterval    = time.Minute
+	defaultNamespace         = "default"
+	writeMergeModeKey        = "write.merge.mode"
+	defaultCommitConcurrency = 8
+	maxCommitConcurrency     = 64
+	commitRetries            = 4
+	commitRetryWait          = 100 * time.Millisecond
 )
 
 type writeMode string
@@ -61,10 +67,13 @@ type Sink struct {
 	partitions         map[string][]partitionField
 	namespace          string
 	stageBufLimitBytes int64
-	commitConcurrency  int
-	ingestionTypes     map[string]filament.IngestionType
-	writeModes         map[string]writeMode
-	run                filament.RunID
+	// fileGroupBytes is each append or replace table's row group size: the
+	// stage_buffer_limit_mb budget split between those tables' open files.
+	fileGroupBytes    int64
+	commitConcurrency int
+	ingestionTypes    map[string]filament.IngestionType
+	writeModes        map[string]writeMode
+	run               filament.RunID
 
 	cat icecatalog.Catalog
 
@@ -78,11 +87,13 @@ type iceTable struct {
 	primaryKey []string
 }
 
-// stage holds per-resource row buffers for one pending commit.
+// stage holds per-resource row buffers for one pending commit, which share
+// one in-memory budget.
 type stage struct {
 	mu        sync.Mutex
 	buf       map[string]*recordBuf
 	committed map[string]bool
+	budget    *stageBudget
 }
 
 // New returns an unconfigured iceberg sink.
@@ -185,6 +196,13 @@ func (s *Sink) open(ctx context.Context, run filament.RunSpec) error {
 	s.partitions = partitions
 	s.ingestionTypes = maps.Clone(run.IngestionTypes)
 	s.policies = maps.Clone(run.WritePolicies)
+	files := 0
+	for _, resource := range run.Resources {
+		if mode := s.writeModeForResource(resource); mode == writeModeAppend || mode == writeModeReplace {
+			files++
+		}
+	}
+	s.fileGroupBytes = fileRowGroupBytes(s.stageBufLimitBytes, files)
 	s.writeModes = map[string]writeMode{}
 	s.tables = map[string]*iceTable{}
 	s.active = nil
@@ -224,7 +242,6 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 		if mode == "" {
 			mode = writeModeReplace
 		}
-		limit := s.stageBufLimitBytes
 		s.mu.Unlock()
 		if it == nil {
 			return fmt.Errorf("iceberg sink: promote %s: no schema", resource)
@@ -234,10 +251,10 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 			if mode != writeModeReplace {
 				continue
 			}
-			rb = newRecordBuf(limit)
+			rb = newRecordBuf(st.budget)
 			st.buf[resource] = rb
 		}
-		mode = rb.writeMode(mode)
+		mode = rb.commitMode(mode)
 		if mode == writeModeAppend && rb.count == 0 {
 			continue
 		}
@@ -263,8 +280,9 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 		}
 		return err
 	}
-	// Every resource committed, so close deletes no data files; it only frees
-	// buffers and temp files, and a failure there does not undo the commit.
+	// Every resource committed, so close deletes no data files but those of a
+	// baseline landing the table already held. Otherwise it only frees buffers
+	// and temp files. A failure there does not undo the commit.
 	for _, rb := range st.buf {
 		_ = rb.close(ctx)
 	}
@@ -318,10 +336,10 @@ func (s *Sink) commitJobs(ctx context.Context, st *stage, jobs []commitJob, work
 
 // commitTable commits one job. A commit that loses a race to another writer
 // landed nothing, so it is rebuilt from a fresh load and tried again. Replace
-// is not retried: that would discard the other writer's rows.
+// and truncate are not retried: that would discard the other writer's rows.
 func (s *Sink) commitTable(ctx context.Context, job commitJob) error {
 	retries := commitRetries
-	if job.mode == writeModeReplace {
+	if job.mode == writeModeReplace || job.rb.truncate {
 		retries = 0
 	}
 	for attempt := 0; ; attempt++ {
