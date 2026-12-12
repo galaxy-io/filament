@@ -246,7 +246,15 @@
       "properties": {
         "use_fields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "exclude_fields": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "primary_key": { "type": "array", "items": { "type": "string" } }
+        "primary_key": { "type": "array", "items": { "type": "string" } },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_rows": { "type": "integer", "minimum": 1 },
+            "concurrency": { "type": "integer", "minimum": 1 }
+          }
+        }
       },
       "additionalProperties": { "$ref": "#/$defs/write_op" }
     },
@@ -508,15 +516,7 @@
             "max_element_bytes": { "type": "integer", "minimum": 0 }
           }
         },
-        "writes": { "$ref": "#/$defs/resource_writes" },
-        "batch": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "max_rows": { "type": "integer", "minimum": 1 },
-            "concurrency": { "type": "integer", "minimum": 1 }
-          }
-        }
+        "writes": { "$ref": "#/$defs/resource_writes" }
       }
     },
     "fields": {

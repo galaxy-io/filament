@@ -7,6 +7,7 @@ type ResourceWrites struct {
 	UseFields     []string           `yaml:"use_fields,omitempty"`
 	ExcludeFields []string           `yaml:"exclude_fields,omitempty"`
 	PrimaryKey    []string           `yaml:"primary_key"`
+	Batch         WriteBatch         `yaml:"batch,omitempty"`
 	Ops           map[string]WriteOp `yaml:",inline"`
 }
 
@@ -31,12 +32,4 @@ type WriteBatch struct {
 // WriteResponse configures what to read back from a write's response.
 type WriteResponse struct {
 	ID string `yaml:"id,omitempty"`
-}
-
-// knownWriteOps restricts the operation keys a writes block may declare.
-var knownWriteOps = map[string]bool{
-	"upsert": true,
-	"insert": true,
-	"update": true,
-	"delete": true,
 }

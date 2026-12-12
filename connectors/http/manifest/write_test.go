@@ -237,3 +237,132 @@ func TestResourceWritesFallsBackToResourceFields(t *testing.T) {
 		t.Fatalf("expected writes to fall back to the resource fields, got: %v", err)
 	}
 }
+
+func TestResourceWritesRejectsNestedRowReference(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people
+        body:
+          encoding: json
+          template:
+            nickname: "{{row.a.b}}"`
+
+	if _, err := Parse([]byte(validWritesManifest(writes))); err == nil {
+		t.Fatal("expected a nested {{row.a.b}} reference to be rejected")
+	}
+}
+
+func TestResourceWritesAcceptsHyphenatedRowReference(t *testing.T) {
+	const manifestYAML = `version: 1
+name: fixture
+display_name: Fixture
+description: Write fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+field_sets:
+  person:
+    email: string
+    "first-name": string?
+resources:
+  - name: people
+    path: /people
+    use_fields: [person]
+    primary_key: [email]
+    writes:
+      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people
+        body:
+          encoding: json
+          template:
+            nickname: "{{row.first-name}}"
+`
+
+	m, err := Parse([]byte(manifestYAML))
+	if err != nil {
+		t.Fatalf("expected a hyphenated row reference to a declared field to be valid, got: %v", err)
+	}
+	if m == nil {
+		t.Fatal("expected a parsed manifest")
+	}
+}
+
+func TestResourceWritesDistinguishesExcludedFromUnknownField(t *testing.T) {
+	const writesExcluded = `      use_fields: [person]
+      exclude_fields: [first_name]
+      primary_key: [first_name]
+      upsert:
+        method: PUT
+        path: /people`
+
+	_, err := Parse([]byte(validWritesManifest(writesExcluded)))
+	if err == nil {
+		t.Fatal("expected an excluded primary_key field to be rejected")
+	}
+	if !strings.Contains(err.Error(), "excluded by exclude_fields") {
+		t.Fatalf("expected an 'excluded by exclude_fields' message, got: %v", err)
+	}
+
+	const writesUnknown = `      use_fields: [person]
+      primary_key: [does_not_exist]
+      upsert:
+        method: PUT
+        path: /people`
+
+	_, err = Parse([]byte(validWritesManifest(writesUnknown)))
+	if err == nil {
+		t.Fatal("expected an unknown primary_key field to be rejected")
+	}
+	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected an 'unknown field' message, got: %v", err)
+	}
+}
+
+func TestResourceWritesRejectsBodyTemplateWithEncodingNone(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people
+        body:
+          encoding: none
+          template:
+            email: "{{row.email}}"`
+
+	if _, err := Parse([]byte(validWritesManifest(writes))); err == nil {
+		t.Fatal("expected a template with encoding: none to be rejected")
+	}
+}
+
+func TestResourceWritesHandlesNonStringMapKeyInBodyTemplate(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: PUT
+        path: /people
+        body:
+          encoding: json
+          template:
+            1: "{{row.does_not_exist}}"`
+
+	if _, err := Parse([]byte(validWritesManifest(writes))); err == nil {
+		t.Fatal("expected an unknown row reference under a non-string YAML key to be rejected")
+	}
+}
+
+func TestResourceWritesMethodMustBeWriteCapable(t *testing.T) {
+	const writes = `      use_fields: [person]
+      primary_key: [email]
+      upsert:
+        method: GET
+        path: /people`
+
+	if _, err := Parse([]byte(validWritesManifest(writes))); err == nil {
+		t.Fatal("expected GET to be rejected as a write method")
+	}
+}

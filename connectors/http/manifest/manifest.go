@@ -373,7 +373,6 @@ type Resource struct {
 	// Writes declares this resource's write operations, making it selectable as a sink destination.
 	// Nil for read-only resources.
 	Writes *ResourceWrites `yaml:"writes,omitempty"`
-	Batch  WriteBatch      `yaml:"batch,omitempty"`
 }
 
 // FieldSpec maps a response path to a typed output field.
