@@ -193,3 +193,28 @@ func TestRunnerPreservesWatermarkOnPauseOrFailure(t *testing.T) {
 		})
 	}
 }
+
+// A cursor config that names the field but leaves the lookback unset carries
+// zero, which is what the UI sends. That must keep the default overlap; only
+// a positive lookback overrides it.
+func TestPlanIncrementalLookbackDefaultsWhenUnset(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cursors map[string]filament.ResourceCursorConfig
+		want    time.Duration
+	}{
+		{name: "no cursor config", want: defaultLookback},
+		{name: "field named, lookback unset", cursors: map[string]filament.ResourceCursorConfig{"contacts": {Field: "modified_at"}}, want: defaultLookback},
+		{name: "explicit lookback", cursors: map[string]filament.ResourceCursorConfig{"contacts": {Field: "modified_at", LookbackSeconds: 600}}, want: 10 * time.Minute},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := &Source{}
+			if _, err := s.PlanIncremental(t.Context(), []string{"contacts"}, nil, test.cursors); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.lookbacks["contacts"]; got != test.want {
+				t.Fatalf("lookback = %v, want %v", got, test.want)
+			}
+		})
+	}
+}

@@ -63,7 +63,11 @@ func (s *Source) PlanIncremental(_ context.Context, names []string, previous map
 			if config.LookbackSeconds < 0 || config.LookbackSeconds > math.MaxInt64/int64(time.Second) {
 				return nil, fmt.Errorf("hubspot source: %s lookback is out of range", name)
 			}
-			lookback = time.Duration(config.LookbackSeconds) * time.Second
+			// Zero is the unset value every client sends when no lookback was
+			// chosen, so it keeps the default overlap, as in the SQL sources.
+			if config.LookbackSeconds > 0 {
+				lookback = time.Duration(config.LookbackSeconds) * time.Second
+			}
 		}
 		s.lookbacks[name] = lookback
 		mark := initialWatermark
