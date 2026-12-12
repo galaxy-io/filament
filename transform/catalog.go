@@ -556,11 +556,15 @@ func templateGroup(s string) (group string, num int, rest string, ok bool) {
 // groupHint points a reference Expand read as one name toward the braced
 // form, splitting off the longest group name it starts with, or else a
 // leading group number. Names come first because they may start with a
-// digit. A leading number past the pattern's groups gets no braced hint,
-// since that form would fail too.
+// digit. A name made only of digits is skipped, since ${4} means group 4
+// and not a group named "4". A leading number past the pattern's groups
+// gets no braced hint, since that form would fail too.
 func groupHint(re *regexp.Regexp, group string) string {
 	var prefix, tail string
 	for _, n := range re.SubexpNames() {
+		if _, num, _, _ := templateGroup(n); num >= 0 {
+			continue
+		}
 		if len(n) > len(prefix) && strings.HasPrefix(group, n) {
 			prefix, tail = n, group[len(n):]
 		}
