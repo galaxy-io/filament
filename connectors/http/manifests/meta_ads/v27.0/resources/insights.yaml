@@ -4,11 +4,13 @@ resources:
     for_each: accessible_ad_accounts
     params:
       account: parent.account
+    omit_empty_query: true
     query:
       fields: "account_id,account_name,account_currency,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
       level: "account"
       time_increment: "1"
       date_preset: "{{ config.insights_date_preset }}"
+      time_range: '{{ config.insights_time_range | default "" }}'
     primary_key: [account_id, date_start]
     fields:
       account_id: string
@@ -60,11 +62,13 @@ resources:
     for_each: accessible_ad_accounts
     params:
       account: parent.account
+    omit_empty_query: true
     query:
       fields: "account_id,account_name,account_currency,campaign_id,campaign_name,objective,buying_type,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
       level: "campaign"
       time_increment: "1"
       date_preset: "{{ config.insights_date_preset }}"
+      time_range: '{{ config.insights_time_range | default "" }}'
       filtering: "[{\"field\":\"campaign.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"DELETED\"]}]"
     primary_key: [campaign_id, date_start]
     fields:
@@ -121,11 +125,13 @@ resources:
     for_each: accessible_ad_accounts
     params:
       account: parent.account
+    omit_empty_query: true
     query:
       fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,objective,buying_type,optimization_goal,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
       level: "adset"
       time_increment: "1"
       date_preset: "{{ config.insights_date_preset }}"
+      time_range: '{{ config.insights_time_range | default "" }}'
       filtering: "[{\"field\":\"adset.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"DELETED\"]}]"
     primary_key: [adset_id, date_start]
     fields:
@@ -185,11 +191,13 @@ resources:
     for_each: accessible_ad_accounts
     params:
       account: parent.account
+    omit_empty_query: true
     query:
       fields: "account_id,account_name,account_currency,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,objective,buying_type,optimization_goal,date_start,date_stop,impressions,clicks,spend,cpc,cpm,ctr,inline_link_clicks,inline_link_click_ctr,inline_post_engagement,cost_per_inline_link_click,cost_per_inline_post_engagement,outbound_clicks,outbound_clicks_ctr,cost_per_outbound_click,actions,action_values,cost_per_action_type,reach,frequency,cpp,conversions,conversion_values,cost_per_conversion,purchase_roas,website_purchase_roas,mobile_app_purchase_roas,website_ctr,social_spend,attribution_setting,video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p95_watched_actions,video_p100_watched_actions,video_30_sec_watched_actions,video_continuous_2_sec_watched_actions,video_avg_time_watched_actions,cost_per_thruplay"
       level: "ad"
       time_increment: "1"
       date_preset: "{{ config.insights_date_preset }}"
+      time_range: '{{ config.insights_time_range | default "" }}'
       filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
     primary_key: [ad_id, date_start]
     fields:
@@ -251,11 +259,13 @@ resources:
     for_each: accessible_ad_accounts
     params:
       account: parent.account
+    omit_empty_query: true
     query:
       fields: "account_id,account_name,account_currency,ad_id,ad_name,date_start,date_stop,impressions,quality_ranking,engagement_rate_ranking,conversion_rate_ranking"
       level: "ad"
       time_increment: "1"
       date_preset: "{{ config.insights_date_preset }}"
+      time_range: '{{ config.insights_time_range | default "" }}'
       filtering: "[{\"field\":\"ad.effective_status\",\"operator\":\"IN\",\"value\":[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\",\"DELETED\"]}]"
     primary_key: [ad_id, date_start]
     fields:

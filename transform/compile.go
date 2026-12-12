@@ -71,6 +71,7 @@ type compiler struct {
 	typeIndex map[string]int
 	contracts Contracts
 	invoker   Invoker
+	freeRows  bool
 }
 
 // recordType notes the type at path, replacing an earlier note for the same

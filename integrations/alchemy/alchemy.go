@@ -131,6 +131,18 @@ func (c *Client) Resolve(ctx context.Context, tenant filament.TenantID, refs []t
 	return r
 }
 
+// Describe reports function id's name and latest ready version as tenant.
+func (c *Client) Describe(ctx context.Context, tenant filament.TenantID, id string) (transform.Function, error) {
+	ctx, cancel := context.WithTimeout(WithTenant(ctx, tenant), min(c.timeout, lookupTimeout))
+	defer cancel()
+	resp, err := c.fns.GetFunction(ctx, connect.NewRequest(&functionsv1.GetFunctionRequest{Id: id}))
+	if err != nil {
+		return transform.Function{}, err
+	}
+	fn := resp.Msg.GetFunction()
+	return transform.Function{ID: fn.GetId(), Name: fn.GetName(), Version: fn.GetCurrentVersion().GetVersion()}, nil
+}
+
 func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (transform.Contract, error) {
 	ctx, cancel := context.WithTimeout(ctx, min(c.timeout, lookupTimeout))
 	defer cancel()
@@ -151,7 +163,7 @@ func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (trans
 	}
 	arrowContract := v.GetSpec().GetContract().GetArrow()
 	if arrowContract == nil {
-		return transform.Contract{}, errors.New("function has no Arrow contract; alchemy steps need one")
+		return transform.Contract{}, errors.New("function has no Arrow contract")
 	}
 	in, err := decodeSchema(arrowContract.GetInputSchema())
 	if err != nil {
@@ -164,7 +176,8 @@ func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (trans
 	return transform.Contract{Input: in, Output: outSchema}, nil
 }
 
-// Invoke runs call.Function over in as tenant, splitting an input over the payload cap across calls.
+// Invoke runs call.Function over in as tenant, splitting an input over the payload cap across calls. The output is one batch
+// of however many rows the function returned; a caller that needs it row-aligned checks that.
 func (c *Client) Invoke(ctx context.Context, tenant filament.TenantID, call transform.Call, in arrow.RecordBatch) (transform.Result, error) {
 	ctx, cancel := context.WithTimeout(WithTenant(ctx, tenant), c.timeout)
 	defer cancel()
@@ -251,10 +264,6 @@ func (c *Client) invokeOnce(ctx context.Context, ref transform.FunctionRef, inpu
 	rec, err := decodeBatch(msg.GetOutput(), c.mem)
 	if err != nil {
 		return transform.Invocation{}, nil, fmt.Errorf("decode output of invocation %s: %w", msg.GetInvocationId(), err)
-	}
-	if rec.NumRows() != rows {
-		rec.Release()
-		return transform.Invocation{}, nil, fmt.Errorf("invocation %s returned %d rows, want %d", msg.GetInvocationId(), rec.NumRows(), rows)
 	}
 	return transform.Invocation{
 		ID:       msg.GetInvocationId(),

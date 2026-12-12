@@ -53,7 +53,7 @@ type Call struct {
 	Function FunctionRef
 }
 
-// Invoker runs a function over a batch and returns a row-aligned batch the caller owns.
+// Invoker runs a function over a batch and returns its output as one batch the caller owns.
 type Invoker interface {
 	Invoke(ctx context.Context, call Call, in arrow.RecordBatch) (arrow.RecordBatch, error)
 }
@@ -64,9 +64,23 @@ type FunctionService interface {
 	Resolve(ctx context.Context, tenant filament.TenantID, refs []FunctionRef) Contracts
 	// Invoke runs call over in; the caller releases Result.Record. On error, Result.Invocations still lists the calls that succeeded.
 	Invoke(ctx context.Context, tenant filament.TenantID, call Call, in arrow.RecordBatch) (Result, error)
+	// Describe reports function id's name and latest ready version.
+	Describe(ctx context.Context, tenant filament.TenantID, id string) (Function, error)
 }
 
-// Result is a function's row-aligned output and every remote call that produced it.
+// Function is a function by name. Version is its latest ready version, zero until one is ready.
+type Function struct {
+	ID      string
+	Name    string
+	Version int64
+}
+
+// FunctionUser is a source that calls functions. The runner hands it the run's service before Configure.
+type FunctionUser interface {
+	UseFunctions(fns FunctionService)
+}
+
+// Result is a function's output and every remote call that produced it.
 type Result struct {
 	Record      arrow.RecordBatch
 	Invocations []Invocation
@@ -101,6 +115,10 @@ func WithContracts(c Contracts) Option { return func(cc *compiler) { cc.contract
 // WithInvoker binds the invoker alchemy steps call at run time.
 func WithInvoker(inv Invoker) Option { return func(cc *compiler) { cc.invoker = inv } }
 
+// WithFreeRows honors alchemy steps that reshape, which return any number of rows with any keys. Only a caller
+// that holds no per-row state beside the columns may set it; without it such a step is held to row alignment.
+func WithFreeRows() Option { return func(cc *compiler) { cc.freeRows = true } }
+
 // Functions lists the distinct function versions the alchemy steps of resources reference, or of all of them when none are named.
 func (d *Definition) Functions(resources ...string) []FunctionRef {
 	var refs []FunctionRef
@@ -120,7 +138,8 @@ func (d *Definition) Functions(resources ...string) []FunctionRef {
 	return slices.Compact(refs)
 }
 
-// alchemy checks input against the layout and makes the output the new layout; keys must pass through unchanged.
+// alchemy checks input against the layout and makes the output the new layout; keys must pass through unchanged
+// unless rows are free.
 func (c *compiler) alchemy(path string, st *AlchemyStep) {
 	ref := FunctionRef{ID: st.Function, Version: st.Version}
 	if c.contracts == nil {
@@ -147,6 +166,7 @@ func (c *compiler) alchemy(path string, st *AlchemyStep) {
 		out:     out,
 		outIdx:  outIdx,
 		outKeys: outKeys,
+		free:    c.freeRows && st.Reshapes,
 	})
 }
 
@@ -260,6 +280,8 @@ type alchemyOp struct {
 	out     *arrow.Schema
 	outIdx  []int
 	outKeys []bool
+	// free lets the output replace the frame's rows outright, in number and in keys.
+	free bool
 }
 
 func (o alchemyOp) apply(ctx context.Context, f *frame) error {
@@ -285,22 +307,22 @@ func (o alchemyOp) apply(ctx context.Context, f *frame) error {
 	if err := o.checkOutput(out, f.rows); err != nil {
 		return fmt.Errorf("%s: %w", o.call.Function, err)
 	}
-	for i, idx := range o.outIdx {
-		if o.outKeys[i] && !array.Equal(f.cols[idx], out.Column(i)) {
-			return fmt.Errorf("%s: changed primary key column %q", o.call.Function, o.out.Field(i).Name)
-		}
-	}
 	next := make([]arrow.Array, len(o.outIdx))
 	for i, idx := range o.outIdx {
 		col := out.Column(i)
-		if o.outKeys[i] {
+		if o.outKeys[i] && !o.free {
+			if !array.Equal(f.cols[idx], col) {
+				return fmt.Errorf("%s: changed primary key column %q", o.call.Function, o.out.Field(i).Name)
+			}
 			col = f.cols[idx]
 		}
-		col.Retain()
 		next[i] = col
 	}
+	for _, col := range next {
+		col.Retain()
+	}
 	f.release()
-	f.cols = next
+	f.cols, f.rows = next, int(out.NumRows())
 	return nil
 }
 
@@ -321,7 +343,7 @@ func (o alchemyOp) empty(ctx context.Context, f *frame) {
 
 // checkOutput holds the result to the contract the step compiled against, whatever the invoker returned.
 func (o alchemyOp) checkOutput(out arrow.RecordBatch, rows int) error {
-	if out.NumRows() != int64(rows) {
+	if !o.free && out.NumRows() != int64(rows) {
 		return fmt.Errorf("returned %d rows, want %d", out.NumRows(), rows)
 	}
 	got := out.Schema()
