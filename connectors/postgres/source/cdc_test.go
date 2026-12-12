@@ -13,18 +13,18 @@ import (
 func TestPostgresCDCBootstrapFloorIncludesBoundaryRecord(t *testing.T) {
 	const resource = "customers"
 	floor := pglogrepl.LSN(100)
-	run := pgCDCRun{floors: map[string]pglogrepl.LSN{resource: floor}}
+	run := pgCDCRun{floors: map[string]cdcPosition{resource: {commit: floor}}}
 
-	if run.pastFloor(resource, floor-1) {
-		t.Fatal("record before bootstrap floor must be filtered")
+	if run.pastFloor(resource, cdcPosition{commit: floor - 1, change: floor - 2}) {
+		t.Fatal("record of a transaction committed before bootstrap floor must be filtered")
 	}
-	if !run.pastFloor(resource, floor) {
-		t.Fatal("record at bootstrap floor must be replayed")
+	if !run.pastFloor(resource, cdcPosition{commit: floor, change: floor - 1}) {
+		t.Fatal("record of a transaction committed at bootstrap floor must be replayed")
 	}
-	if !run.pastFloor(resource, floor+1) {
-		t.Fatal("record after bootstrap floor must be replayed")
+	if !run.pastFloor(resource, cdcPosition{commit: floor + 1, change: floor - 1}) {
+		t.Fatal("record written before bootstrap floor by a transaction committed after it must be replayed")
 	}
-	if !run.pastFloor("orders", floor-1) {
+	if !run.pastFloor("orders", cdcPosition{commit: floor - 1, change: floor - 2}) {
 		t.Fatal("resource without a floor must not be filtered")
 	}
 }
@@ -40,7 +40,7 @@ func pgoutputBegin(final pglogrepl.LSN, xid uint32) []byte {
 
 func TestPostgresCDCFloorComparesTransactionCommit(t *testing.T) {
 	const resource = "customers"
-	run := pgCDCRun{floors: map[string]pglogrepl.LSN{resource: 100}}
+	run := pgCDCRun{floors: map[string]cdcPosition{resource: {commit: 100}}}
 
 	// Wrote at 90, commits at 150: outside the floor's commit prefix.
 	if _, err := run.process(pgoutputBegin(150, 7), 80); err != nil {
@@ -64,7 +64,7 @@ func TestPostgresCDCFloorComparesTransactionCommit(t *testing.T) {
 func TestMissingKeyColumnStopsTheStream(t *testing.T) {
 	const table = "t"
 	run := pgCDCRun{
-		schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{},
+		schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{}, anchors: map[string]pgSnapshot{},
 		tracked: map[string]*cdcTable{table: {pks: []string{"tenant", "uid"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
 			{Name: "tenant", Logical: rowmodel.LogicalInt64, Native: "int8"}, {Name: "uid", Logical: rowmodel.LogicalInt64, Native: "int8"},
 		}}}},
@@ -91,5 +91,51 @@ func TestMissingKeyColumnStopsTheStream(t *testing.T) {
 		if _, err := run.process([]byte(change), 0x10); err != nil {
 			t.Errorf("%s before the baseline = %v", name, err)
 		}
+	}
+}
+
+func TestPostgresCDCRowCursorResumesInsideItsTransaction(t *testing.T) {
+	const resource = "customers"
+	cursor := cdcPosition{commit: 200, change: 150}
+	parsed, err := parseCDCPosition(cursor.String())
+	if err != nil || parsed != cursor {
+		t.Fatalf("parse(%q) = %v, %v; want %v", cursor.String(), parsed, err, cursor)
+	}
+	run := pgCDCRun{floors: map[string]cdcPosition{resource: parsed}}
+
+	if run.pastFloor(resource, cdcPosition{commit: 200, change: 149}) {
+		t.Fatal("earlier record of the cursor's transaction must be filtered")
+	}
+	if !run.pastFloor(resource, cdcPosition{commit: 200, change: 150}) {
+		t.Fatal("record at the cursor must be replayed")
+	}
+	if !run.pastFloor(resource, cdcPosition{commit: 300, change: 100}) {
+		t.Fatal("record of a later transaction must be replayed even below the cursor's change")
+	}
+	if run.pastFloor(resource, cdcPosition{commit: 199, change: 180}) {
+		t.Fatal("record of an earlier transaction must be filtered")
+	}
+}
+
+func TestTruncateAfterRowCursorInItsTransactionStopsTheRun(t *testing.T) {
+	const table = "t"
+	run := pgCDCRun{
+		schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{table: {commit: 200, change: 150}},
+		tracked: map[string]*cdcTable{table: {pks: []string{"id"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64, Native: "int8"},
+		}}}},
+	}
+	run.rememberRelation(&pglogrepl.RelationMessage{RelationID: 1, Namespace: "public", RelationName: table, Columns: []*pglogrepl.RelationMessageColumn{
+		{Name: "id", DataType: 20, Flags: 1},
+	}})
+	if _, err := run.process(pgoutputBegin(200, 7), 100); err != nil {
+		t.Fatal(err)
+	}
+	truncate := "T\x00\x00\x00\x01\x00\x00\x00\x00\x01"
+	if _, err := run.process([]byte(truncate), 140); err != nil {
+		t.Fatalf("truncate before the cursor = %v, want it skipped", err)
+	}
+	if _, err := run.process([]byte(truncate), 160); err == nil || !strings.Contains(err.Error(), "TRUNCATE") {
+		t.Fatalf("truncate after the cursor = %v, want the truncate error", err)
 	}
 }
