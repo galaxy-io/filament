@@ -228,6 +228,7 @@ func TestCompileChecksRegexReplaceGroups(t *testing.T) {
 		{pattern: date, with: "$1st", wantErr: `write ${1}st for group 1 followed by "st"`},
 		{pattern: date, with: "$4", wantErr: "regex_replace pattern has 3 groups, replacement refers to $4"},
 		{pattern: date, with: "${4}", wantErr: "regex_replace pattern has 3 groups, replacement refers to ${4}"},
+		{pattern: date, with: "$4_", wantErr: `regex_replace replacement refers to $4_, a group named "4_" the pattern does not have; the pattern has 3 groups`},
 		{pattern: date, with: "$01", wantErr: `regex_replace replacement refers to $01, a group named "01" the pattern does not have; write ${1} for group 1`},
 		{pattern: named, with: "$day", wantErr: `regex_replace replacement refers to $day, a group named "day" the pattern does not have; write ${1} or ${name} to end a group before a letter, digit or _`},
 		{pattern: named, with: "$year_$month", wantErr: `write ${year}_ for group year followed by "_"`},
