@@ -250,16 +250,18 @@ The write becomes valid only when `_SUCCESS.json` is uploaded last.
 `Commit` fails after some resources complete, those objects remain in their
 resource partitions, but no `_SUCCESS.json` is published, so the write is not
 valid. Query engines still read those objects. If partial data matters, remove
-them by their run ID for bounded output or write ID for continuous output
-before retrying. Multipart uploads do not resume across worker attempts.
-Resource progress is saved only after commit succeeds.
+them by their run ID for bounded output that was never paused, or by write ID
+for continuous output and resumed parts, before retrying. Multipart uploads do
+not resume across worker attempts. Resource progress is saved only after commit succeeds.
 
 A resumed part of a bounded CDC run names its objects with a new write ID, not
 the run ID, so removing by run ID would miss the failed objects and delete the
-files committed before the first pause. To clean up a failed resumed part, list
-the objects written after the resume started in the run's resource partitions,
-and remove only those whose key no manifest under `_runs/` lists. Every object
-an earlier manifest of the run lists is committed data and must stay.
+files committed before the first pause. The write ID is the part of the object
+name before the file number. To clean up a failed resumed part, find the write
+ID in the run's resource partitions that has no
+`_runs/<run-id>/<write-id>/_SUCCESS.json`, and remove only the objects with that
+write ID. Every object a manifest of the run lists is committed data and must
+stay.
 
 ### Incomplete multipart uploads
 

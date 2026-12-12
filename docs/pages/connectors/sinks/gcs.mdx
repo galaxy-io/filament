@@ -88,9 +88,10 @@ per active resource and flushes the last group at commit.
 resource objects have finalized, those objects can remain without a success
 manifest, matching the S3 sink's resource-level atomicity. A failed resumed
 part of a bounded CDC run names its objects with a new write ID, not the run
-ID. To clean it up, remove only objects written after the resume started whose
-key no manifest under `_runs/` lists, and keep every object an earlier manifest
-of the run lists.
+ID, the part of the object name before the file number. To clean it up, find
+the write ID in the run's resource partitions that has no
+`_runs/<run-id>/<write-id>/_SUCCESS.json`, remove only the objects with that
+write ID, and keep every object a manifest of the run lists.
 
 See [Continuous streaming runs](/pages/guides/concepts/streaming) for boundary
 defaults, setup costs, and checkpoint recovery. A replay after publication can
