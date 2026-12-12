@@ -39,6 +39,41 @@ resources:
 	}
 }
 
+func TestTimestampUnitDeclaration(t *testing.T) {
+	const base = `version: 1
+name: unit
+display_name: Unit
+description: Timestamp unit fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: rows
+    path: /rows
+    fields:
+      value: %s
+`
+	for _, tc := range []struct {
+		declaration string
+		valid       bool
+	}{
+		{`{type: timestamptz, unit: milliseconds}`, true},
+		{`{type: timestamp, unit: seconds}`, true},
+		{`{type: timestamptz, unit: microseconds}`, true},
+		{`{type: timestamptz, unit: nanoseconds}`, false},
+		{`{type: string, unit: milliseconds}`, false},
+		{`{type: int64, unit: seconds}`, false},
+	} {
+		m, err := Parse([]byte(fmt.Sprintf(base, tc.declaration)))
+		if (err == nil) != tc.valid {
+			t.Fatalf("declaration=%s, err=%v, valid=%t", tc.declaration, err, tc.valid)
+		}
+		if tc.valid && m.Resources[0].Fields[0].Unit == "" {
+			t.Fatalf("unit was lost: %#v", m.Resources[0].Fields[0])
+		}
+	}
+}
+
 func TestOAuthClientAuthentication(t *testing.T) {
 	const base = `
 version: 1
@@ -689,6 +724,41 @@ resources:
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// A time-comparator initial that is a bare epoch number is valid when the
+// cursor field declares the epoch unit, because the tracker reads it in
+// that unit; without a declared unit it is still not a timestamp, and an
+// ISO initial stays valid either way.
+func TestParseAcceptsEpochInitialWithDeclaredUnit(t *testing.T) {
+	const head = "version: 1\nname: test\ndisplay_name: Test\ndescription: Test epoch initial manifest.\ndark_logo_url: https://cdn.example.com/test-dark.svg\nlight_logo_url: https://cdn.example.com/test-light.svg\nconnection:\n  base_url: https://example.com\nresources:\n  - name: items\n    path: /items\n    fields:\n      "
+	tests := []struct {
+		name, field, initial string
+		wantErr              string
+	}{
+		{name: "milliseconds initial", field: "updated_at: {type: timestamptz, unit: milliseconds}", initial: "946684800000"},
+		{name: "seconds initial", field: "updated_at: {type: timestamptz, unit: seconds}", initial: "946684800"},
+		{name: "microseconds initial", field: "updated_at: {type: timestamptz, unit: microseconds}", initial: "946684800000000"},
+		{name: "ISO initial with unit", field: "updated_at: {type: timestamptz, unit: milliseconds}", initial: "2000-01-01T00:00:00Z"},
+		{name: "ISO initial without unit", field: "updated_at: timestamptz", initial: "2000-01-01T00:00:00Z"},
+		{name: "bare epoch without unit", field: "updated_at: timestamptz", initial: "946684800000", wantErr: "must be a timestamp"},
+		{name: "not a timestamp", field: "updated_at: {type: timestamptz, unit: milliseconds}", initial: "not-a-time", wantErr: "must be a timestamp"},
+		{name: "epoch out of range", field: "updated_at: {type: timestamptz, unit: seconds}", initial: "99999999999999999999", wantErr: "must be a timestamp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse([]byte(head + tt.field + "\n    incremental:\n      cursor_field: updated_at\n      start_param: since\n      inject_into: query\n      comparator: time\n      initial: \"" + tt.initial + "\"\n"))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Parse error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Parse error = %v, want %q", err, tt.wantErr)
 			}
 		})
 	}

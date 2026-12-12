@@ -24,7 +24,7 @@ import (
 type valueParser func(w arrowbatch.RowWriter, raw json.RawMessage) error
 
 // typeFor picks a field's parser from its logical type.
-func typeFor(f rowmodel.Field, rounding string) valueParser {
+func typeFor(f rowmodel.Field, rounding, unit string) valueParser {
 	switch f.Logical {
 	case rowmodel.LogicalBool:
 		return parseBool
@@ -50,7 +50,7 @@ func typeFor(f rowmodel.Field, rounding string) valueParser {
 	case rowmodel.LogicalTime:
 		return parseTime
 	case rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ:
-		return parseTimestamp
+		return parseTimestampUnit(unit)
 	default: // string, uuid, unknown
 		return parseString
 	}
@@ -325,18 +325,49 @@ func parseTime(w arrowbatch.RowWriter, raw json.RawMessage) error {
 }
 
 // parseTimestamp reads an ISO 8601 / RFC 3339 instant (or a Unix epoch number,
-// seconds or milliseconds, integer or fractional) as microseconds since the
-// epoch, UTC.
+// seconds, milliseconds or microseconds, integer or fractional) as
+// microseconds since the epoch, UTC. The epoch unit is guessed from the
+// value's magnitude; a field that declares a unit uses parseTimestampUnit.
 func parseTimestamp(w arrowbatch.RowWriter, raw json.RawMessage) error {
+	return parseTimestampUnit("")(w, raw)
+}
+
+// parseTimestampUnit is parseTimestamp with the epoch unit fixed by the
+// field's declared unit: a declared unit is used exactly, with no guessing.
+// An empty unit keeps the magnitude guessing, so existing manifests behave
+// the same. String values are unaffected either way.
+func parseTimestampUnit(unit string) valueParser {
+	return func(w arrowbatch.RowWriter, raw json.RawMessage) error {
+		return parseTimestampValue(w, raw, unit)
+	}
+}
+
+func parseTimestampValue(w arrowbatch.RowWriter, raw json.RawMessage, unit string) error {
 	if len(raw) > 0 && raw[0] != '"' {
 		f, err := strconv.ParseFloat(string(raw), 64)
 		if err != nil {
 			return fmt.Errorf("%s is not a timestamp", raw)
 		}
-		if f > 1e12 { // milliseconds
-			f *= 1000
-		} else {
+		switch unit {
+		case "seconds":
 			f *= 1_000_000
+		case "milliseconds":
+			f *= 1000
+		case "microseconds":
+		default:
+			// The number carries no declared unit, so guess it from the
+			// magnitude. Each band ends where the next finer unit's values
+			// for any plausible date begin: seconds reach 1e10 in November
+			// 2286, while milliseconds reach it in April 1970. A single
+			// threshold at 1e12 instead reads every millisecond value
+			// before September 2001 as seconds.
+			switch mag := math.Abs(f); {
+			case mag >= 1e13: // microseconds
+			case mag >= 1e10: // milliseconds
+				f *= 1000
+			default: // seconds
+				f *= 1_000_000
+			}
 		}
 		w.Timestamp(int64(math.Round(f)))
 		return nil
