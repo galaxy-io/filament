@@ -138,7 +138,7 @@ The three DLS state layouts fill their region. Each has its own size enum (`Empt
 | | Use |
 |---|---|
 | `PendingLayout` | Whole-view loading. The route pending component, a drawer or modal body before its entity arrives, a form body before its schema arrives. |
-| `EmptyLayout` | Nothing to show. `icon` for a plain state, `graphic` for a first-run illustration built from `components/EmptyGraphic` and faded with `EmptyGraphicVeil` (`fade` `BOTTOM`). |
+| `EmptyLayout` | Nothing to show. `icon` for a plain state, `graphic` for a first-run illustration inside `components/EmptyGraphic`, a fixed 560 by 200 frame that fades and clips. The drawing fills the frame so every first-run page reads the same size. |
 | `ErrorLayout` | Something failed, including not found. Always red. `detail={IS_DEBUG ? error.message : undefined}`. |
 
 - Content-shaped loading is a DLS `Skeleton` in a sized `Box`, for table cells, KPI numbers and inline names.
