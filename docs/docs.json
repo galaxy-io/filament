@@ -168,6 +168,7 @@
               "pages/connectors/sources/apollo",
               "pages/connectors/sources/asana",
               "pages/connectors/sources/attio",
+              "pages/connectors/sources/chargebee",
               "pages/connectors/sources/claude",
               "pages/connectors/sources/clickup",
               "pages/connectors/sources/fhir",
