@@ -554,23 +554,23 @@ func templateGroup(s string) (group string, num int, rest string, ok bool) {
 }
 
 // groupHint points a reference Expand read as one name toward the braced
-// form, splitting off a leading group number or the longest group name it
-// starts with. A leading number past the pattern's groups gets no braced
-// hint, since that form would fail too.
+// form, splitting off the longest group name it starts with, or else a
+// leading group number. Names come first because they may start with a
+// digit. A leading number past the pattern's groups gets no braced hint,
+// since that form would fail too.
 func groupHint(re *regexp.Regexp, group string) string {
 	var prefix, tail string
+	for _, n := range re.SubexpNames() {
+		if len(n) > len(prefix) && strings.HasPrefix(group, n) {
+			prefix, tail = n, group[len(n):]
+		}
+	}
 	afterDigits := strings.TrimLeft(group, "0123456789")
-	if n, err := strconv.Atoi(group[:len(group)-len(afterDigits)]); err == nil {
+	if n, err := strconv.Atoi(group[:len(group)-len(afterDigits)]); prefix == "" && err == nil {
 		if n > re.NumSubexp() {
 			return fmt.Sprintf("the pattern has %d groups", re.NumSubexp())
 		}
 		prefix, tail = strconv.Itoa(n), afterDigits
-	} else {
-		for _, n := range re.SubexpNames() {
-			if len(n) > len(prefix) && strings.HasPrefix(group, n) {
-				prefix, tail = n, group[len(n):]
-			}
-		}
 	}
 	switch {
 	case prefix == "":

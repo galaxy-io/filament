@@ -232,6 +232,8 @@ func TestCompileChecksRegexReplaceGroups(t *testing.T) {
 		{pattern: date, with: "$01", wantErr: `regex_replace replacement refers to $01, a group named "01" the pattern does not have; write ${1} for group 1`},
 		{pattern: named, with: "$day", wantErr: `regex_replace replacement refers to $day, a group named "day" the pattern does not have; write ${1} or ${name} to end a group before a letter, digit or _`},
 		{pattern: named, with: "$year_$month", wantErr: `write ${year}_ for group year followed by "_"`},
+		{pattern: `(b)(?P<1x>a)`, with: "$1x_suffix", wantErr: `write ${1x}_suffix for group 1x followed by "_suffix"`},
+		{pattern: `(?P<4x>a)`, with: "$4x_suffix", wantErr: `write ${4x}_suffix for group 4x followed by "_suffix"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.with, func(t *testing.T) {
