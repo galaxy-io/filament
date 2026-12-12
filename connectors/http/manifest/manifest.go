@@ -379,6 +379,7 @@ type FieldSpec struct {
 	Precision int      `yaml:"precision,omitempty"`
 	Scale     int      `yaml:"scale,omitempty"`
 	Rounding  string   `yaml:"rounding,omitempty"`
+	Unit      string   `yaml:"unit,omitempty"`
 
 	MaxString string            `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
 	Name      string            `yaml:"name"`
@@ -414,6 +415,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				Precision int      `yaml:"precision,omitempty"`
 				Scale     int      `yaml:"scale,omitempty"`
 				Rounding  string   `yaml:"rounding,omitempty"`
+				Unit      string   `yaml:"unit,omitempty"`
 
 				MaxString string            `yaml:"max_string,omitempty"`
 				Path      string            `yaml:"path"`
@@ -426,7 +428,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 			if err := value.Decode(&spec); err != nil {
 				return fmt.Errorf("field %q: %w", name, err)
 			}
-			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding
+			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding, field.Unit = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding, spec.Unit
 			field.MaxString = spec.MaxString
 			field.Path, field.Type, field.Shape, field.Mode, field.Nullable = spec.Path, spec.Type, spec.Shape, spec.Mode, spec.Nullable
 			if field.Path == "" && len(field.Shape) == 0 {
@@ -698,11 +700,14 @@ type IncrementalSpec struct {
 	CursorField    string `yaml:"cursor_field"`
 	// CursorPath is resolved from the projected field declaration after parsing.
 	// It is runtime-only; manifests continue to name the output cursor field.
-	CursorPath    string `yaml:"-"`
-	StartParam    string `yaml:"start_param"`
-	InjectInto    string `yaml:"inject_into"` // query | body | header
-	Initial       string `yaml:"initial,omitempty"`
-	CheckpointKey string `yaml:"checkpoint_key,omitempty"`
+	CursorPath string `yaml:"-"`
+	// CursorEpochUnit is the cursor field's declared epoch unit, resolved
+	// with CursorPath. Runtime-only; manifests declare it on the field.
+	CursorEpochUnit string `yaml:"-"`
+	StartParam      string `yaml:"start_param"`
+	InjectInto      string `yaml:"inject_into"` // query | body | header
+	Initial         string `yaml:"initial,omitempty"`
+	CheckpointKey   string `yaml:"checkpoint_key,omitempty"`
 	// Comparator selects watermark-advance ordering. lex (default) compares as
 	// strings; numeric parses both sides as float64; time parses timestamps
 	// with the layouts APIs commonly emit, and cursor values are normalized
