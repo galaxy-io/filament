@@ -199,6 +199,7 @@
               "pages/connectors/sources/splunk",
               "pages/connectors/sources/stripe",
               "pages/connectors/sources/tiktok_ads",
+              "pages/connectors/sources/twilio",
               "pages/connectors/sources/typeform",
               "pages/connectors/sources/zoho",
               "pages/connectors/sources/zendesk",
