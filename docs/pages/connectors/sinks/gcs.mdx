@@ -86,7 +86,11 @@ per active resource and flushes the last group at commit.
 
 `Abort` cancels unfinished resumable writers. If `Commit` fails after some
 resource objects have finalized, those objects can remain without a success
-manifest, matching the S3 sink's resource-level atomicity.
+manifest, matching the S3 sink's resource-level atomicity. A failed resumed
+part of a bounded CDC run names its objects with a new write ID, not the run
+ID. To clean it up, remove only objects written after the resume started whose
+key no manifest under `_runs/` lists, and keep every object an earlier manifest
+of the run lists.
 
 See [Continuous streaming runs](/pages/guides/concepts/streaming) for boundary
 defaults, setup costs, and checkpoint recovery. A replay after publication can

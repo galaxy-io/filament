@@ -254,6 +254,13 @@ them by their run ID for bounded output or write ID for continuous output
 before retrying. Multipart uploads do not resume across worker attempts.
 Resource progress is saved only after commit succeeds.
 
+A resumed part of a bounded CDC run names its objects with a new write ID, not
+the run ID, so removing by run ID would miss the failed objects and delete the
+files committed before the first pause. To clean up a failed resumed part, list
+the objects written after the resume started in the run's resource partitions,
+and remove only those whose key no manifest under `_runs/` lists. Every object
+an earlier manifest of the run lists is committed data and must stay.
+
 ### Incomplete multipart uploads
 
 A worker that stops without running `Abort`, such as a killed pod or a node
