@@ -90,6 +90,55 @@ type EpochBounded interface {
 	EpochBoundary(cfg Config) (Boundary, error)
 }
 
+// EvidenceSink is the optional sink contract for destination-owned state that
+// a continuous epoch certifies together with its source positions, such as a
+// destination stream's identity and the last offset a commit made durable.
+// Both methods key evidence by the destination resource names the sink sees in
+// Apply. Before each epoch's Begin, ResumeEvidence receives the latest
+// certified evidence of each of the run's resources that has any, and whether
+// a replay repeats that resource's rows. After the
+// epoch's last Apply and before Commit, Evidence reports what that Commit makes
+// durable, with exactly one entry for each resource the epoch wrote. A missing
+// or extra entry, an invalid value, or a payload over 4 KiB fails the epoch
+// before Commit.
+//
+// The store keeps evidence in the same transaction as the epoch's positions.
+// When an attempt ends after Commit and before certification, the next attempt
+// replays the epoch from the previous certified positions and resumes the sink
+// with the evidence certified with them. When ResumedEvidence.Repeats is set,
+// the sink can tell which replayed rows it already landed and skip them.
+// Otherwise it lands them all again. A resync, a destination change, or a resource that
+// rejoins the stream restarts the resource's baseline. Whether that baseline
+// empties the destination depends on the sink and the write policy: an append
+// policy, or a sink that is not a BaselineSink, keeps what it holds. The store
+// cannot tell which applies, so it drops the resource's evidence in the same
+// transaction as its baseline progress and the restarted baseline resumes with
+// none. A replay of its first epoch then behaves as it would for a sink
+// without evidence. Certified evidence is otherwise kept by source resource,
+// so put what identifies the destination in the payload and ignore evidence
+// that names another. A retried certification compares certificate bytes, so
+// the sink must report the same evidence for the same writes. Bounded runs
+// never call either method.
+type EvidenceSink interface {
+	ResumeEvidence(ctx context.Context, certified map[string]ResumedEvidence) error
+	Evidence() (map[string]ReceiptEvidence, error)
+}
+
+// ResumedEvidence is one resource's certified evidence as ResumeEvidence
+// hands it over.
+type ResumedEvidence struct {
+	Evidence ReceiptEvidence
+	// Repeats reports that a replay delivers the resource's rows again, in the
+	// same order, from the certified positions, so the sink may skip the
+	// leading rows it already landed after Evidence. The runner sets it once
+	// per attempt, when the source promises strict global order and the
+	// resource was an active member with no unfinished baseline as the attempt
+	// started. A replayed baseline window can hold fewer rows than the one it
+	// replays, and a source without strict order can interleave its domains
+	// differently, so without Repeats the sink lands every replayed row.
+	Repeats bool
+}
+
 // SinkSpec is a sink's self-description: identity, config schema, and
 // capabilities. It powers the catalog.
 type SinkSpec struct {

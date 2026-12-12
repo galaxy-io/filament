@@ -61,6 +61,7 @@ func (s *continuousTestStore) CommitEpoch(_ context.Context, r filament.EpochCom
 	}
 	c := filament.CommittedEpoch{Certificate: r.Certificate.Clone(), CommittedAt: time.Now()}
 	s.cert = &c
+	s.state.CommittedEvidence = filament.MergeEvidence(s.state.CommittedEvidence, r.Certificate.Receipts)
 	s.revisions = append(s.revisions, r.Certificate.Ref.MembershipRevision)
 	if len(r.Certificate.Coverage.Activated) > 0 {
 		s.state.MembershipRevision++
@@ -105,14 +106,16 @@ type continuousTestSource struct {
 	ack    int
 	block  bool
 	opened chan struct{}
+	// ordering is the ordering the source's stream capabilities promise.
+	ordering []filament.Ordering
 }
 
 func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error) {
 	return streamkit.OpaqueCodec{}, nil
 }
 
-func (*continuousTestSource) Spec() filament.ConnectorSpec {
-	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Delivery: filament.DeliveryReplayableAtLeastOnce}}
+func (s *continuousTestSource) Spec() filament.ConnectorSpec {
+	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Ordering: s.ordering, Delivery: filament.DeliveryReplayableAtLeastOnce}}
 }
 
 func (*continuousTestSource) Configure(context.Context, filament.Config) error { return nil }
