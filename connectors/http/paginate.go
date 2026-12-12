@@ -86,16 +86,21 @@ func (c *Connector) paginate(
 		if !strictCursor && resp.StatusCode == http.StatusNoContent {
 			return totalRecords, pageCount + 1, nil
 		}
+		records, err := extractor.Records(raw)
+		if err != nil {
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
+		}
 		token, more := "", false
 		if strictCursor {
+			// An empty final page may repeat or drop the cursor, so stop_on_empty
+			// ends the walk before the cursor envelope is validated.
+			if stopsOnEmptyStrictPage(res, raw, records) {
+				return totalRecords, pageCount + 1, finishStrictEmptyPage(sink, progressResource, tokenMode, state.Cursor)
+			}
 			token, more, err = responseCursor(res, raw, seen)
 			if err != nil {
 				return totalRecords, pageCount, err
 			}
-		}
-		records, err := extractor.Records(raw)
-		if err != nil {
-			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
 		}
 
 		checkpointValue := ""
@@ -200,6 +205,24 @@ func responseCursor(res manifest.Resource, raw []byte, seen map[string]bool) (st
 	}
 	seen[token] = true
 	return token, more, nil
+}
+
+// stopsOnEmptyStrictPage is stopsOnEmptyPage for strict cursor pages. Only an
+// empty records array counts: missing or null records are a malformed envelope
+// and must still fail the strict cursor check, and a non-empty array whose
+// items decode to no records (such as [null]) is not the end of the walk.
+func stopsOnEmptyStrictPage(res manifest.Resource, raw []byte, records []map[string]any) bool {
+	arr := gjson.GetBytes(raw, strings.TrimPrefix(res.Response.RecordsPath, "$."))
+	return stopsOnEmptyPage(res, records) && arr.IsArray() && len(arr.Array()) == 0
+}
+
+// finishStrictEmptyPage ends a strict cursor walk on an empty page. In token
+// mode it checkpoints the cursor that fetched the page, the last one validated.
+func finishStrictEmptyPage(sink recordSink, resource string, tokenMode bool, cursor string) error {
+	if !tokenMode || cursor == "" {
+		return nil
+	}
+	return checkpointResponseCursor(sink, resource, cursor)
 }
 
 func checkpointResponseCursor(sink recordSink, resource, token string) error {
@@ -637,4 +660,11 @@ func extractKey(record map[string]any, primaryKey []string) map[string]any {
 		key[pk] = record[pk]
 	}
 	return key
+}
+
+// stopsOnEmptyPage reports whether cursor stop_on_empty ends the walk on this
+// page. Strict cursor pagination reads the cursor envelope itself, so it checks
+// this before following the cursor, the same as the cursor paginator does.
+func stopsOnEmptyPage(res manifest.Resource, records []map[string]any) bool {
+	return res.Pagination.StopOnEmpty && len(records) == 0
 }
