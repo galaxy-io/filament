@@ -19,7 +19,7 @@ The shells Filament has and the rules a screen inside one follows. Reuse a shell
 
 `MainLayoutSidebar` is a DLS `SidebarNav` with `hasDividers={false}`, `ariaLabel` "Filament", one item per `FilamentNavItem` (`module/nav.ts` maps each to a label, icon, path and keywords), and a footer with the host's `sidebarFooter` above DLS `PoweredBy`. A new top-level destination is one `FilamentNavItem` member with an entry in each map, a `FilamentPath`, a `*RouteOptions` and its route files.
 
-Every page renders DLS `PageLayout`. The one exception is the Observability setup checklist, a full-page onboarding screen with no header row that renders its own `main` and `h1`. A string `header` renders the `h1`. The 64px header row holds `header` on the left and `actions` on the right, then a divider, then `banner`, `tabs` and the `toolbar` row, then `main` (`BASE`, `overflow: hidden`). A page that scrolls wraps its body in `ScrollArea`.
+Every page renders DLS `PageLayout`. A string `header` renders the `h1`. The 64px header row holds `header` on the left and `actions` on the right, then a divider, then `banner`, `tabs` and the `toolbar` row, then `main` (`BASE`, `overflow: hidden`). A page that scrolls wraps its body in `ScrollArea`.
 
 ## List page
 
@@ -138,7 +138,7 @@ The three DLS state layouts fill their region. Each has its own size enum (`Empt
 | | Use |
 |---|---|
 | `PendingLayout` | Whole-view loading. The route pending component, a drawer or modal body before its entity arrives, a form body before its schema arrives. |
-| `EmptyLayout` | Nothing to show. `icon` for a plain state, `graphic` for a first-run illustration built from `components/EmptyGraphic`. |
+| `EmptyLayout` | Nothing to show. `icon` for a plain state, `graphic` for a first-run illustration built from `components/EmptyGraphic` and faded with `EmptyGraphicVeil` (`fade` `BOTTOM`). |
 | `ErrorLayout` | Something failed, including not found. Always red. `detail={IS_DEBUG ? error.message : undefined}`. |
 
 - Content-shaped loading is a DLS `Skeleton` in a sized `Box`, for table cells, KPI numbers and inline names.

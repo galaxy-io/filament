@@ -13,6 +13,7 @@ import ConnectorTile from "@/components/connections/ConnectorTile";
 import { useConnectorFamilies } from "@/components/connections/hooks/useConnectorFamilies";
 import EmptyGraphic from "@/components/EmptyGraphic";
 import EmptyGraphicGhostTile from "@/components/EmptyGraphicGhostTile";
+import EmptyGraphicVeil, { EmptyGraphicVeilFade } from "@/components/EmptyGraphicVeil";
 
 const SOURCES_EMPTY_SLOT_COLUMN_COUNT = 9;
 const SOURCES_EMPTY_SLOT_COUNT = 27;
@@ -22,13 +23,10 @@ const SOURCES_EMPTY_SLOT_PULSE_DURATION = "3s";
 
 const SOURCES_EMPTY_SLOTS = Array.from({ length: SOURCES_EMPTY_SLOT_COUNT }, (_, index) => index);
 
-const SlotsWrapper = styled.div`
+const SlotsWrapper = styled(EmptyGraphicVeil)`
   display: grid;
   grid-template-columns: repeat(${SOURCES_EMPTY_SLOT_COLUMN_COUNT}, ${SOURCES_EMPTY_SLOT_SIZE}px);
   gap: ${t.space[12]};
-
-  mask-image: linear-gradient(180deg, black 55%, transparent 110%);
-  -webkit-mask-image: linear-gradient(180deg, black 55%, transparent 110%);
 `;
 
 const Slot = styled.div<{ $isLive: boolean; $isFilled: boolean }>`
@@ -67,7 +65,7 @@ const ConnectionsPageSourcesEmptyGraphic: FC = () => {
 
   return (
     <EmptyGraphic>
-      <SlotsWrapper>
+      <SlotsWrapper fade={EmptyGraphicVeilFade.BOTTOM}>
         {SOURCES_EMPTY_SLOTS.map((slot) => {
           if (slot === SOURCES_EMPTY_SLOT_LIVE_INDEX) {
             return (

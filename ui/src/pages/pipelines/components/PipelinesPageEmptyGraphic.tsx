@@ -17,6 +17,7 @@ import { useConnectorFamilies } from "@/components/connections/hooks/useConnecto
 import EmptyGraphic from "@/components/EmptyGraphic";
 import EmptyGraphicGhostBar from "@/components/EmptyGraphicGhostBar";
 import EmptyGraphicGhostTileFallback from "@/components/EmptyGraphicGhostTileFallback";
+import EmptyGraphicVeil, { EmptyGraphicVeilFade } from "@/components/EmptyGraphicVeil";
 
 const PIPELINES_PAGE_EMPTY_GRAPHIC_ROW_HEIGHT = 44;
 
@@ -38,15 +39,12 @@ const PIPELINES_EMPTY_SINK_START_INDEXES = PIPELINES_EMPTY_ROWS.map((_, rowIndex
   PIPELINES_EMPTY_ROWS.slice(0, rowIndex).reduce((total, row) => total + row.sinkCount, 0),
 );
 
-const VeilWrapper = styled.div`
+const VeilWrapper = styled(EmptyGraphicVeil)`
   width: 100%;
 
   display: flex;
   flex-direction: column;
   gap: ${t.space[8]};
-
-  mask-image: linear-gradient(180deg, black 55%, transparent 110%);
-  -webkit-mask-image: linear-gradient(180deg, black 55%, transparent 110%);
 `;
 
 const GhostRow = styled.div`
@@ -89,7 +87,7 @@ const PipelinesPageEmptyGraphic: FC<PipelinesPageEmptyGraphicProps> = ({ actions
       gap={16}
     >
       <EmptyGraphic>
-        <VeilWrapper>
+        <VeilWrapper fade={EmptyGraphicVeilFade.BOTTOM}>
           {PIPELINES_EMPTY_ROWS.map((row, rowIndex) => {
             const sourceSpec = sourceSpecs[rowIndex];
 
