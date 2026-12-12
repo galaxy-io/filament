@@ -1,7 +1,9 @@
 package transform
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/galaxy-io/filament/rowmodel"
@@ -204,5 +206,70 @@ func TestCompileRejectsNegativeRegexExtractGroup(t *testing.T) {
 
 	if _, err := Compile(definition, schema); err == nil {
 		t.Fatal("Compile regex_extract with negative group succeeded, want an error")
+	}
+}
+
+func TestCompileChecksRegexReplaceGroups(t *testing.T) {
+	const (
+		date  = `(\d{4})-(\d{2})-(\d{2})`
+		named = `(?P<year>\d{4})-(?P<month>\d{2})`
+	)
+	tests := []struct {
+		pattern, with string
+		wantErr       string
+	}{
+		{pattern: date, with: "$3/$2/$1"},
+		{pattern: date, with: "${3}_${2}_${1}"},
+		{pattern: date, with: "$0 costs $$5"},
+		{pattern: date, with: "$ and ${ and ${1 stay text"},
+		{pattern: named, with: "$month/$year"},
+		{pattern: named, with: "${month}_${year} $1"},
+		{pattern: date, with: "$3_$2_$1", wantErr: `regex_replace replacement refers to $3_, a group named "3_" the pattern does not have; write ${3}_ for group 3 followed by "_"`},
+		{pattern: date, with: "$1st", wantErr: `write ${1}st for group 1 followed by "st"`},
+		{pattern: date, with: "$4", wantErr: "regex_replace pattern has 3 groups, replacement refers to $4"},
+		{pattern: date, with: "${4}", wantErr: "regex_replace pattern has 3 groups, replacement refers to ${4}"},
+		{pattern: date, with: "$4_", wantErr: `regex_replace replacement refers to $4_, a group named "4_" the pattern does not have; the pattern has 3 groups`},
+		{pattern: date, with: "$01", wantErr: `regex_replace replacement refers to $01, a group named "01" the pattern does not have; write ${1} for group 1`},
+		{pattern: named, with: "$day", wantErr: `regex_replace replacement refers to $day, a group named "day" the pattern does not have; write ${1} or ${name} to end a group before a letter, digit or _`},
+		{pattern: named, with: "$year_$month", wantErr: `write ${year}_ for group year followed by "_"`},
+		{pattern: `(b)(?P<1x>a)`, with: "$1x_suffix", wantErr: `write ${1x}_suffix for group 1x followed by "_suffix"`},
+		{pattern: `(?P<4x>a)`, with: "$4x_suffix", wantErr: `write ${4x}_suffix for group 4x followed by "_suffix"`},
+		{pattern: `(?P<4>a)`, with: "$4_suffix", wantErr: `a group named "4_suffix" the pattern does not have; the pattern has 1 groups`},
+		{pattern: `(?P<1>a)`, with: "$1_suffix", wantErr: `write ${1}_suffix for group 1 followed by "_suffix"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.with, func(t *testing.T) {
+			definition := &Definition{
+				Version: 1,
+				Resources: map[string]Resource{
+					"items": {Steps: []Step{{Compute: map[string]Expr{
+						"out": {Fn: "regex_replace", Args: []Expr{{Col: "value"}, {Lit: tt.pattern}, {Lit: tt.with}}},
+					}}}},
+				},
+			}
+			schema := rowmodel.Schema{
+				Resource: "items",
+				Fields:   []rowmodel.Field{{Name: "value", Logical: rowmodel.LogicalString}},
+			}
+
+			_, err := Compile(definition, schema)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Compile(%q) = %v, want success", tt.with, err)
+				}
+				return
+			}
+			var errs *Errors
+			if !errors.As(err, &errs) || len(errs.Issues) != 1 {
+				t.Fatalf("Compile(%q) = %v, want one issue", tt.with, err)
+			}
+			issue := errs.Issues[0]
+			if !strings.HasSuffix(issue.Path, ".regex_replace[2]") {
+				t.Errorf("issue path = %q, want the with argument", issue.Path)
+			}
+			if !strings.Contains(issue.Message, tt.wantErr) {
+				t.Errorf("issue message = %q, want it to contain %q", issue.Message, tt.wantErr)
+			}
+		})
 	}
 }
