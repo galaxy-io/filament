@@ -22,7 +22,7 @@ api_version: "v1"     # upstream API version; omit when the vendor does not vers
 config: {}            # user-facing connector settings
 defaults: {}          # inherited by every resource
 field_sets: {}        # reusable field bundles
-connection: {}        # required
+connection: {}        # required unless every resource is a webhook
 resources: []         # required, at least one
 includes: []          # optional fragment files that add resources and field_sets
 discovery: {}         # static or dynamic
@@ -616,6 +616,11 @@ a placeholder that names no webhook resource.
   `config` field, skips their validation and the connection probe, and offers
   no API resources. Connection-scoped fields therefore cannot declare
   `visible_when` in a manifest with a webhook block.
+- A manifest whose resources are all `mode: webhook` is a webhook-only source,
+  for a provider with no read API. Omit `connection` and `discovery`. The
+  source adds no `ingestion` field, every connection receives webhooks, and
+  there is no connection probe. A resource with a request still needs
+  `connection.base_url`.
 - A delivery whose body does not decode as its resource, or fails a field type,
   is skipped whole and counted in `filament.webhook.rejections`.
   It stays in the inbox until retention purges it.

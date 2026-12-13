@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/http/manifest"
 	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/webhooks/inbox"
 	"github.com/galaxy-io/filament/webhooks/stream"
@@ -204,16 +205,17 @@ type discarded struct{}
 func (discarded) Observe(context.Context, float64, ...string) {}
 func (discarded) Set(context.Context, float64, ...string)     {}
 
-// A manifest that only receives webhooks makes no requests, so testing its
-// connection succeeds without a probe. The base URL is unreachable on purpose.
-func TestWebhookOnlyManifestPassesConnectionTest(t *testing.T) {
+// A manifest that only receives webhooks makes no requests. It needs no
+// connection block, offers no ingestion choice, and every connection of its
+// source receives webhooks, whatever its config says.
+func TestWebhookOnlyManifest(t *testing.T) {
+	ctx := context.Background()
 	src := NewManifest([]byte(`version: 1
 name: hooks_only
 display_name: Hooks only
 description: Webhook-only fixture.
 dark_logo_url: https://example.com/dark.svg
 light_logo_url: https://example.com/light.svg
-connection: {base_url: "http://127.0.0.1:1"}
 webhook:
   verifier: {profile: standard_webhooks}
 resources:
@@ -225,8 +227,40 @@ resources:
 	if src.manifestErr != nil {
 		t.Fatal(src.manifestErr)
 	}
-	if err := src.TestConnection(context.Background(), filament.NewConfig(map[string]any{"ingestion": filament.IngestionBoth})); err != nil {
-		t.Fatalf("webhook-only connection test: %v", err)
+	spec := src.Spec()
+	if spec.Webhook == nil || spec.Webhook.IngestionField != "" || !spec.Webhook.Enabled(filament.NewConfig(nil)) {
+		t.Fatalf("webhook spec = %+v, want webhooks for every connection", spec.Webhook)
+	}
+	for _, field := range spec.Config.Fields {
+		if field.Name == manifest.IngestionField {
+			t.Fatal("webhook-only source offers an ingestion choice")
+		}
+	}
+	// A stale ingestion value cannot turn the connection into an API reader.
+	for _, cfg := range []filament.Config{
+		filament.NewConfig(map[string]any{}),
+		filament.NewConfig(map[string]any{"ingestion": filament.IngestionAPI}),
+	} {
+		if err := src.Validate(cfg); err != nil {
+			t.Fatalf("validate: %v", err)
+		}
+		if err := src.TestConnection(ctx, cfg); err != nil {
+			t.Fatalf("connection test: %v", err)
+		}
+		if err := src.Configure(ctx, cfg); err != nil {
+			t.Fatalf("configure: %v", err)
+		}
+		res, err := src.Discover(ctx, filament.DiscoverOpts{})
+		if err != nil || len(res.Resources) != 1 || res.Resources[0].Name != "events_webhook" {
+			t.Fatalf("discover = %+v, %v", res.Resources, err)
+		}
+		if _, err := src.PlanReplicationStream(filament.ReplicationStreamPlanningRequest{Config: cfg, Resources: []string{"nope"}}); err == nil || strings.Contains(err.Error(), "reads only the API") {
+			t.Fatalf("plan stream: %v, want the connection treated as webhooks", err)
+		}
+		err = src.Extract(ctx, &collectSink{}, filament.ExtractOpts{})
+		if err == nil || !strings.Contains(err.Error(), "reads only webhooks") || strings.Contains(err.Error(), "ingestion") {
+			t.Fatalf("extract: %v", err)
+		}
 	}
 }
 

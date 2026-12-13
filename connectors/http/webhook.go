@@ -54,9 +54,15 @@ func webhookSpec(m *manifest.Manifest) *filament.WebhookSpec {
 			resources = append(resources, r.Name)
 		}
 	}
+	// With no API resources there is nothing to choose, and an empty field
+	// means every connection of the source receives webhooks.
+	ingestion := manifest.IngestionField
+	if m.OnlyWebhooks() {
+		ingestion = ""
+	}
 	return &filament.WebhookSpec{
 		Verifier: m.Webhook.Verifier.Profile, VerifierParams: params, Ingress: m.IngressJSON(),
-		IngestionField: manifest.IngestionField, Setup: m.Webhook.Setup, Resources: resources,
+		IngestionField: ingestion, Setup: m.Webhook.Setup, Resources: resources,
 		SecretIssuer: m.Webhook.Secret,
 	}
 }
@@ -93,10 +99,15 @@ var apiVisibleWhen = filament.FieldCondition{
 }
 
 // ingestion returns how a connection with cfg reads the source. A source
-// without webhooks reads only the API.
+// without webhooks reads only the API, and one with nothing but webhook
+// resources reads only webhooks, whatever cfg says.
 func (s *Source) ingestion(cfg filament.Config) string {
-	if s.webhookManifest() == nil {
+	m := s.webhookManifest()
+	switch {
+	case m == nil:
 		return filament.IngestionAPI
+	case m.OnlyWebhooks():
+		return filament.IngestionWebhooks
 	}
 	return filament.IngestionOf(cfg.String(manifest.IngestionField))
 }

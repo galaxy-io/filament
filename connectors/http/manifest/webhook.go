@@ -20,8 +20,9 @@ const ModeWebhook = "webhook"
 
 // IngestionField is the connection config field that chooses whether a
 // connection reads the API, webhook deliveries or both. The source adds it
-// when the manifest declares a webhook block, and shows the manifest's own
-// config fields only when the connection reads the API.
+// when the manifest declares a webhook block next to API resources, and shows
+// the manifest's own config fields only when the connection reads the API. A
+// manifest with only webhook resources has no such choice and no field.
 const IngestionField = "ingestion"
 
 // WebhookSpec declares that the provider can push records to Filament. A
@@ -104,6 +105,18 @@ func (m *Manifest) IngressJSON() json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+// OnlyWebhooks reports whether every resource is read from webhook
+// deliveries. Such a manifest makes no request, so it needs no base URL, and
+// every connection of its source receives webhooks.
+func (m *Manifest) OnlyWebhooks() bool {
+	for _, r := range m.Resources {
+		if !r.IsWebhook() {
+			return false
+		}
+	}
+	return len(m.Resources) > 0
 }
 
 // IsWebhook reports whether the resource is read from webhook deliveries.

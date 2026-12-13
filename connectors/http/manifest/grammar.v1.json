@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "HTTP Connector Manifest v1",
   "type": "object",
-  "required": ["version", "name", "display_name", "description", "dark_logo_url", "light_logo_url", "connection"],
+  "required": ["version", "name", "display_name", "description", "dark_logo_url", "light_logo_url"],
   "anyOf": [{ "required": ["resources"] }, { "required": ["includes"] }],
   "additionalProperties": false,
   "properties": {
@@ -81,7 +81,6 @@
     },
     "connection": {
       "type": "object",
-      "required": ["base_url"],
       "additionalProperties": false,
       "properties": {
         "base_url": { "type": "string", "format": "uri" },

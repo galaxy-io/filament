@@ -166,7 +166,8 @@ func (m *Manifest) validateSemantics() error {
 	if m.Name == "" {
 		_ = agg.Addf("name", "is required")
 	}
-	if m.Connection.BaseURL == "" {
+	// A manifest that only receives webhooks makes no request.
+	if m.Connection.BaseURL == "" && !m.OnlyWebhooks() {
 		_ = agg.Addf("connection.base_url", "is required")
 	}
 

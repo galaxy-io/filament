@@ -49,6 +49,42 @@ func TestParseWebhookResource(t *testing.T) {
 	}
 }
 
+// A manifest with only webhook resources makes no request, so it needs no
+// connection block. One with an API resource still needs a base URL.
+func TestParseWebhookOnlyManifest(t *testing.T) {
+	const head = `version: 1
+name: hooks
+display_name: Hooks
+description: Webhook fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+webhook:
+  verifier: {profile: standard_webhooks}
+resources:
+  - name: live
+    mode: webhook
+    fields: {id: string}
+`
+	m, err := Parse([]byte(head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.OnlyWebhooks() {
+		t.Fatal("OnlyWebhooks = false")
+	}
+	mixed := head + `  - name: events
+    path: /events
+    fields: {id: string}
+`
+	if _, err := Parse([]byte(mixed)); err == nil || !strings.Contains(err.Error(), "connection.base_url") {
+		t.Fatalf("API resource without a base URL: %v", err)
+	}
+	withBase, err := Parse([]byte(strings.Replace(mixed, "webhook:", "connection: {base_url: https://example.com}\nwebhook:", 1)))
+	if err != nil || withBase.OnlyWebhooks() {
+		t.Fatalf("mixed manifest: OnlyWebhooks = %v, err %v", withBase != nil && withBase.OnlyWebhooks(), err)
+	}
+}
+
 func TestParseRejectsInvalidWebhooks(t *testing.T) {
 	for name, tc := range map[string]struct{ block, resource string }{
 		"no webhook block": {"", `

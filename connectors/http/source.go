@@ -331,7 +331,7 @@ func configSchemaFromManifest(m *manifest.Manifest) filament.ConfigSchema {
 		switch {
 		case spec.VisibleWhen != nil:
 			visibleWhen = &filament.FieldCondition{Field: spec.VisibleWhen.Field, Values: append([]string(nil), spec.VisibleWhen.Values...)}
-		case m.Webhook != nil && scope == filament.ScopeConnection:
+		case m.Webhook != nil && !m.OnlyWebhooks() && scope == filament.ScopeConnection:
 			// A pipeline-scoped field cannot see the connection's ingestion
 			// choice. It configures API resources, which a webhook-only
 			// connection does not offer.
@@ -344,7 +344,7 @@ func configSchemaFromManifest(m *manifest.Manifest) filament.ConfigSchema {
 			Enum: options, Help: spec.Help, Scope: scope, Secret: spec.Type == "secret", VisibleWhen: visibleWhen,
 		})
 	}
-	if m.Webhook != nil {
+	if m.Webhook != nil && !m.OnlyWebhooks() {
 		// The ingestion field controls every other field, so it comes first.
 		fields = append([]filament.ConfigField{ingestionField(m)}, fields...)
 	}
@@ -686,6 +686,9 @@ func listableResources(resources []manifest.Resource) []manifest.Resource {
 func (s *Source) extract(ctx context.Context, sink arrowbatch.Inlet, opts filament.ExtractOpts, resumeStates map[string]pagination.State, resumeWatermarks map[string]map[string]string, resumeExports map[string]string) error {
 	if s.connector == nil || s.connector.manifest == nil {
 		return fmt.Errorf("httpapi source: extract before configure")
+	}
+	if s.connector.manifest.OnlyWebhooks() {
+		return fmt.Errorf("%s source: this source reads only webhooks and runs continuously", s.name)
 	}
 	if s.ingestionMode == filament.IngestionWebhooks {
 		return fmt.Errorf("%s source: this connection reads only webhooks; set %s to %q or %q to read the API", s.name, manifest.IngestionField, filament.IngestionAPI, filament.IngestionBoth)
