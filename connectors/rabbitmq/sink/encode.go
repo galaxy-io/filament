@@ -48,10 +48,15 @@ func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error
 		return out, err
 	}
 	out.dest = d
-	queried, err := d.producer.GetLastPublishingId()
-	watermark, err := watermarkFromQuery(queried, err)
-	if err != nil {
-		return out, fmt.Errorf("rabbitmq sink: last publishing id: %w", err)
+	// Sequenced batches resend their own ids. The broker compares them with its
+	// watermark, so the sink queries the watermark only when it must assign ids.
+	watermark := int64(-1)
+	if sequences == nil {
+		queried, queryErr := d.producer.GetLastPublishingId()
+		watermark, queryErr = watermarkFromQuery(queried, queryErr)
+		if queryErr != nil {
+			return out, fmt.Errorf("rabbitmq sink: last publishing id: %w", queryErr)
+		}
 	}
 	ids, err := assignPublishingIDs(sequences, watermark, b.NumRows())
 	if err != nil {
@@ -101,6 +106,17 @@ func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error
 		out.sizes = append(out.sizes, size)
 	}
 	return out, nil
+}
+
+// messagesCRC recomputes the CRC32C of the bodies that will be published.
+func messagesCRC(messages []*amqp.AMQP10) uint32 {
+	var crc uint32
+	for _, msg := range messages {
+		for _, part := range msg.GetData() {
+			crc = crc32.Update(crc, crcTable, part)
+		}
+	}
+	return crc
 }
 
 func sequenceColumn(rows arrow.RecordBatch) ([]int64, error) {
