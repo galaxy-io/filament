@@ -6,7 +6,7 @@ import type { RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
 import { getPipelineRunStatusHue, isPipelineRunStatusLive } from "@/components/runs/utils";
 
-interface PipelineRunStatusSwatchProps {
+interface PipelineRunStatusBeaconProps {
   status: RunStatus;
   failedResources?: RunInfo["failedResources"];
   executionStatus?: RunInfo["executionStatus"];
@@ -14,7 +14,7 @@ interface PipelineRunStatusSwatchProps {
   isStatic?: boolean;
 }
 
-const PipelineRunStatusSwatch: FC<PipelineRunStatusSwatchProps> = ({
+const PipelineRunStatusBeacon: FC<PipelineRunStatusBeaconProps> = ({
   status,
   failedResources,
   executionStatus,
@@ -37,4 +37,4 @@ const PipelineRunStatusSwatch: FC<PipelineRunStatusSwatchProps> = ({
   );
 };
 
-export default PipelineRunStatusSwatch;
+export default PipelineRunStatusBeacon;

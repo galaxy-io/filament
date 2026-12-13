@@ -19,7 +19,7 @@ import {
   PIPELINE_RUN_STATUS_TO_HUE_MAP,
   PIPELINE_RUN_STATUS_TO_LABEL_MAP,
 } from "@/components/runs/constants";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 
 import {
   OBSERVABILITY_BAND_COUNTS_HEIGHT,
@@ -109,7 +109,7 @@ const ObservabilityBandRunsPastTile: FC = () => {
           <ObservabilityBandRunsCounts>
             {featured.map(({ status, count }) => (
               <Flex key={status} alignItems={AlignItems.CENTER} gap={4}>
-                <PipelineRunStatusSwatch status={status} size={BeaconSize.SMALL} isStatic />
+                <PipelineRunStatusBeacon status={status} size={BeaconSize.SMALL} isStatic />
                 <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY} lineClamp={1}>
                   {`${formatObservabilityBandCount(count)} ${PIPELINE_RUN_STATUS_TO_LABEL_MAP[status].toLowerCase()}`}
                 </Text>
@@ -136,7 +136,7 @@ const ObservabilityBandRunsPastTile: FC = () => {
                           fillWidth
                         >
                           <Flex alignItems={AlignItems.CENTER} gap={8}>
-                            <PipelineRunStatusSwatch status={status} isStatic />
+                            <PipelineRunStatusBeacon status={status} isStatic />
                             <Text size={TextSize.BODY_SM}>
                               {PIPELINE_RUN_STATUS_TO_LABEL_MAP[status]}
                             </Text>

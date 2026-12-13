@@ -18,7 +18,7 @@ import { ListRunsRequestSchema, type RunInfo, RunStatus } from "@/gen/ingestion/
 
 import { getPipelineNextFireAt } from "@/components/pipelines/utils";
 import { PIPELINE_RUN_EXECUTED_STATUSES } from "@/components/runs/constants";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 import { getPipelineRunStatusLabel } from "@/components/runs/utils";
 
 import PipelinesTableColumnRecentRunsTooltip from "@/pages/pipelines/components/table/columns/PipelinesTableColumnRecentRunsTooltip";
@@ -111,7 +111,7 @@ const PipelinesTableColumnRecentRuns: FC<PipelinesTableColumnRecentRunsProps> = 
                 aria-label={`View ${getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus).toLowerCase()} run`}
                 onClick={(event) => handleRunClick(event, run.id)}
               >
-                <PipelineRunStatusSwatch
+                <PipelineRunStatusBeacon
                   status={run.status}
                   failedResources={run.failedResources}
                   executionStatus={run.executionStatus}
@@ -125,7 +125,7 @@ const PipelinesTableColumnRecentRuns: FC<PipelinesTableColumnRecentRunsProps> = 
           return (
             <Tooltip key="scheduled" body={`Scheduled for ${formatTimestamp(nextFireAt)}`}>
               <Flex>
-                <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} size={BeaconSize.MEDIUM} />
+                <PipelineRunStatusBeacon status={RunStatus.SCHEDULED} size={BeaconSize.MEDIUM} />
               </Flex>
             </Tooltip>
           );

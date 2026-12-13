@@ -11,7 +11,7 @@ import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
 
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 import { getPipelineRunStatusLabel } from "@/components/runs/utils";
 
 import { usePipelineCanvasActiveRuns } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasActiveRuns";
@@ -64,7 +64,7 @@ const PipelineCanvasPanelActivityHeader: FC<PipelineCanvasPanelActivityHeaderPro
           actions={[
             activeRun && (
               <Flex key="running" alignItems={AlignItems.CENTER} gap={8} shrink={0}>
-                <PipelineRunStatusSwatch
+                <PipelineRunStatusBeacon
                   status={activeRun.status}
                   failedResources={activeRun.failedResources}
                   executionStatus={activeRun.executionStatus}

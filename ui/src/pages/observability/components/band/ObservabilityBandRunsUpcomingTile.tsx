@@ -8,7 +8,7 @@ import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
 import { PIPELINE_RUN_STATUS_TO_HUE_MAP } from "@/components/runs/constants";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 
 import ObservabilityBandList from "@/pages/observability/components/band/ObservabilityBandList";
 import ObservabilityBandRunsChart from "@/pages/observability/components/band/ObservabilityBandRunsChart";
@@ -36,7 +36,7 @@ const ObservabilityBandRunsUpcomingTile: FC = () => {
             {formatObservabilityBandCount(count)}
           </Text>
           <Flex alignItems={AlignItems.CENTER} gap={4}>
-            <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} size={BeaconSize.SMALL} />
+            <PipelineRunStatusBeacon status={RunStatus.SCHEDULED} size={BeaconSize.SMALL} />
             <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY} lineClamp={1}>
               scheduled
             </Text>
