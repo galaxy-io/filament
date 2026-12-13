@@ -89,6 +89,7 @@ func TestEndParamValidation(t *testing.T) {
 		{"lag without end", "      end_param: to_date\n", "      end_lag_seconds: 86400\n", "requires end_param"},
 		{"max range without end", "      end_param: to_date\n", "      max_range_seconds: 31536000\n", "requires end_param"},
 		{"max range outside export", "      end_param: to_date\n", "      end_param: to_date\n      max_range_seconds: 31536000\n", "requires mode export"},
+		{"relative initial outside export", "initial: '2026-11-01T00:00:00Z'", "initial: '-90d'", "requires mode export"},
 		{"negative lag", "      end_param: to_date\n", "      end_param: to_date\n      end_lag_seconds: -1\n", "end_lag_seconds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

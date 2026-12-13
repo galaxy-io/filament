@@ -39,6 +39,7 @@ type exportScopedJob struct {
 	Phase     string            `json:"phase"`
 	Deadline  time.Time         `json:"deadline"`
 	Seed      string            `json:"seed,omitempty"`
+	Start     string            `json:"start,omitempty"`
 	Overlap   int               `json:"overlap,omitempty"`
 	Captures  map[string]string `json:"captures,omitempty"`
 	Candidate string            `json:"candidate,omitempty"`

@@ -86,10 +86,15 @@ func windowedGzipMember(t *testing.T, rows ...string) string {
 	return string(gzipExport(t, strings.Join(rows, "\n")+"\n"))
 }
 
-// windowEnd is the wire value of the end bound: the UTC run start minus three
-// hours, rendered to the hour.
-func windowEnd() string {
-	return time.Now().UTC().Add(-3 * time.Hour).Format("20060102T15")
+// wireEnd renders a persisted end bound the way value_date_format sends it on
+// the wire: the hour the bound was frozen in, never a fresh truncation.
+func wireEnd(t *testing.T, end string) string {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339, end)
+	if err != nil {
+		t.Fatalf("persisted end %q is not RFC3339: %v", end, err)
+	}
+	return parsed.Format("20060102T15")
 }
 
 // windowedState decodes the resource checkpoint into its export run state.
@@ -162,12 +167,10 @@ func TestWindowedDirectExportReadsAndAdvances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endBefore := windowEnd()
 	var first collectSink
 	if err := src.ExtractFrom(t.Context(), &first, filament.ExtractOpts{Resources: []string{"items"}}, plan); err != nil {
 		t.Fatal(err)
 	}
-	endAfter := windowEnd()
 	if len(first.records) != 3 {
 		t.Fatalf("records = %d, want 3", len(first.records))
 	}
@@ -188,15 +191,16 @@ func TestWindowedDirectExportReadsAndAdvances(t *testing.T) {
 	if got := query.Get("start"); got != "20260101T00" {
 		t.Fatalf("start = %q, want 20260101T00", got)
 	}
-	if got := query.Get("end"); got != endBefore && got != endAfter {
-		t.Fatalf("end = %q, want %q or %q", got, endBefore, endAfter)
-	}
 
 	// The done candidate becomes the committed watermark on the next plan.
 	committed := exportAttempt(t, plan, &first)
 	entry := windowedState(t, src, committed).Parents["$"]
 	if entry.Job == nil || entry.Job.Phase != "done" || entry.Job.Candidate != "2026-01-10T05:30:00Z" || entry.Committed != "" {
 		t.Fatalf("run state = %#v", entry)
+	}
+	// The request's end bound is that job's frozen window, hour for hour.
+	if got, want := query.Get("end"), wireEnd(t, entry.Job.End); got != want {
+		t.Fatalf("end = %q, want the persisted %q", got, want)
 	}
 	next, err := src.PlanIncremental(t.Context(), []string{"items"}, committed, nil)
 	if err != nil {
@@ -207,12 +211,10 @@ func TestWindowedDirectExportReadsAndAdvances(t *testing.T) {
 		t.Fatalf("committed state = %#v", entry)
 	}
 
-	endBefore = windowEnd()
 	var second collectSink
 	if err := src.ExtractFrom(t.Context(), &second, filament.ExtractOpts{Resources: []string{"items"}}, next); err != nil {
 		t.Fatal(err)
 	}
-	endAfter = windowEnd()
 	if len(second.records) != 3 {
 		t.Fatalf("replayed records = %d, want 3", len(second.records))
 	}
@@ -226,8 +228,12 @@ func TestWindowedDirectExportReadsAndAdvances(t *testing.T) {
 	if got := query.Get("start"); got != "20260110T05" {
 		t.Fatalf("start = %q, want 20260110T05", got)
 	}
-	if got := query.Get("end"); got != endBefore && got != endAfter {
-		t.Fatalf("end = %q, want %q or %q", got, endBefore, endAfter)
+	secondEntry := windowedState(t, src, exportAttempt(t, next, &second)).Parents["$"]
+	if secondEntry.Job == nil {
+		t.Fatal("second plan has no job")
+	}
+	if got, want := query.Get("end"), wireEnd(t, secondEntry.Job.End); got != want {
+		t.Fatalf("end = %q, want the persisted %q", got, want)
 	}
 }
 
@@ -721,12 +727,10 @@ func TestWindowedDirectExportResumesAfterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endBefore := windowEnd()
 	var second collectSink
 	if err := src.ExtractFrom(t.Context(), &second, filament.ExtractOpts{Resources: []string{"items"}}, resumed); err != nil {
 		t.Fatal(err)
 	}
-	endAfter := windowEnd()
 	if len(second.records) != 3 {
 		t.Fatalf("replayed records = %d, want 3", len(second.records))
 	}
@@ -743,8 +747,8 @@ func TestWindowedDirectExportResumesAfterFailure(t *testing.T) {
 	if got, want := retryQuery.Get("end"), firstQuery.Get("end"); got != want {
 		t.Fatalf("retry end = %q, want the first attempt's %q", got, want)
 	}
-	if got := firstQuery.Get("end"); got != endBefore && got != endAfter {
-		t.Fatalf("first end = %q, want %q or %q", got, endBefore, endAfter)
+	if got, want := firstQuery.Get("end"), wireEnd(t, entry.Job.End); got != want {
+		t.Fatalf("first end = %q, want the persisted %q", got, want)
 	}
 
 	committed := exportAttempt(t, resumed, &second)

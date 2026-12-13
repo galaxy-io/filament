@@ -445,7 +445,7 @@ func (m *Manifest) validateSemantics() error {
 			if err := ValidateValueDateFormat(r.Incremental.ValueDateFormat); err != nil {
 				_ = agg.Addf(path+".incremental.value_date_format", "%v", err)
 			}
-			if err := validateIncrementalInitial(*r.Incremental); err != nil {
+			if err := validateIncrementalInitial(*r.Incremental, r.Mode); err != nil {
 				_ = agg.Addf(path+".incremental.initial", "%v", err)
 			}
 			cursor, found := IncrementalCursorField(*r)
@@ -688,7 +688,7 @@ func incrementalTypeCompatible(comparator, fieldType string) bool {
 	return false
 }
 
-func validateIncrementalInitial(spec IncrementalSpec) error {
+func validateIncrementalInitial(spec IncrementalSpec, mode string) error {
 	if spec.Initial == "" {
 		return nil
 	}
@@ -699,6 +699,12 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 		}
 	case "time":
 		if strings.HasPrefix(spec.Initial, "-") {
+			// Only export downloads resolve a relative initial once and
+			// freeze it into the window; anywhere else the literal would be
+			// stored as the seed and re-read as a cursor value.
+			if mode != "export" {
+				return fmt.Errorf("relative initial requires mode export")
+			}
 			if _, err := timestamps.ResolveInitial(spec.Initial, time.Unix(0, 0)); err != nil {
 				return fmt.Errorf("must be a timestamp or runtime-relative duration")
 			}

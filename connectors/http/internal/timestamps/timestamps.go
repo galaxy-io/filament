@@ -10,6 +10,7 @@ package timestamps
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -79,21 +80,22 @@ func ResolveInitial(value string, now time.Time) (string, error) {
 	if strings.HasPrefix(value, "-") {
 		raw := strings.TrimPrefix(value, "-")
 		var duration time.Duration
-		if strings.HasSuffix(raw, "d") {
-			var days float64
-			if _, err := fmt.Sscanf(raw, "%fd", &days); err != nil || days < 0 {
+		switch {
+		case strings.HasSuffix(raw, "d"):
+			days, err := strconv.ParseFloat(strings.TrimSuffix(raw, "d"), 64)
+			if err != nil || math.IsNaN(days) || math.IsInf(days, 0) || days < 0 {
 				return "", fmt.Errorf("invalid relative initial %q", value)
 			}
 			duration = time.Duration(days * 24 * float64(time.Hour))
-		} else if strings.HasSuffix(raw, "h") {
-			var hours float64
-			if _, err := fmt.Sscanf(raw, "%fh", &hours); err != nil || hours < 0 {
+		case strings.HasSuffix(raw, "h"):
+			hours, err := strconv.ParseFloat(strings.TrimSuffix(raw, "h"), 64)
+			if err != nil || math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 0 {
 				return "", fmt.Errorf("invalid relative initial %q", value)
 			}
 			duration = time.Duration(hours * float64(time.Hour))
-		} else {
+		default:
 			parsed, err := time.ParseDuration(raw)
-			if err != nil {
+			if err != nil || parsed < 0 {
 				return "", fmt.Errorf("invalid relative initial %q", value)
 			}
 			duration = parsed

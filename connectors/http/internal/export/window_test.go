@@ -54,7 +54,7 @@ func windowResource(direct bool) manifest.Resource {
 // after the run has already started.
 func TestFullRefreshDirectExportRendersWindow(t *testing.T) {
 	res := windowResource(true)
-	tracker, err := exportTracker(res, false, "", 0, "")
+	tracker, err := exportTracker(res, false, "", 0, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestFullRefreshDirectExportRendersWindow(t *testing.T) {
 // A full read of a job-creating export builds no tracker: its start request
 // must keep the bounds it was validated with.
 func TestFullRefreshJobExportBuildsNoTracker(t *testing.T) {
-	tracker, err := exportTracker(windowResource(false), false, "", 0, "")
+	tracker, err := exportTracker(windowResource(false), false, "", 0, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestFullRefreshJobExportBuildsNoTracker(t *testing.T) {
 // The incremental run of the same job-creating export still tracks its
 // committed watermark: the gate covers only the full-refresh path.
 func TestIncrementalJobExportKeepsTracker(t *testing.T) {
-	tracker, err := exportTracker(windowResource(false), true, "2026-01-01T00:00:00Z", 0, "")
+	tracker, err := exportTracker(windowResource(false), true, "2026-01-01T00:00:00Z", 0, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestResumeReplansFromPersistedEnd(t *testing.T) {
 	// Re-plan from persisted job state: a bound frozen at the last second of
 	// a UTC hour survives a real clock that sits in a different hour.
 	frozen := "2026-06-15T09:59:59Z"
-	tracker, err := exportTracker(res, true, state.Parents[key].Job.Seed, state.Parents[key].Job.Overlap, frozen)
+	tracker, err := exportTracker(res, true, state.Parents[key].Job.Seed, state.Parents[key].Job.Overlap, frozen, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,5 +411,129 @@ func TestResumeRequestsPersistedEndWindow(t *testing.T) {
 	}
 	if requestedEnd != "20260615T09" {
 		t.Fatalf("requested end = %q, want the persisted window %q", requestedEnd, "20260615T09")
+	}
+}
+
+// wireEnd renders a persisted end bound the way value_date_format sends it on
+// the wire: the hour the bound was frozen in, never a fresh truncation.
+func wireEnd(t *testing.T, end string) string {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339, end)
+	if err != nil {
+		t.Fatalf("persisted end %q is not RFC3339: %v", end, err)
+	}
+	return parsed.Format("20060102T15")
+}
+
+// A full refresh freezes its window when the plan is built. The resume runs a
+// day later and on either side of an hour boundary: it must re-request the
+// window it planned, keep the end bound it persisted, and still report no
+// watermark, because a window-only read observes nothing to seed from.
+func TestFullRefreshResumeKeepsPlannedWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		clock time.Time
+	}{
+		{"last second of the hour", time.Date(2026, 6, 15, 13, 59, 59, 0, time.UTC)},
+		{"first seconds after the hour", time.Date(2026, 6, 15, 14, 0, 1, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var starts, ends []string
+			hits := 0
+			api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits++
+				starts = append(starts, r.URL.Query().Get("start"))
+				ends = append(ends, r.URL.Query().Get("end"))
+				if hits == 1 {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			t.Cleanup(api.Close)
+
+			clock := tc.clock
+			restore := now
+			now = func() time.Time { return clock }
+			t.Cleanup(func() { now = restore })
+
+			res := windowResource(true)
+			res.Export.Result.URL = api.URL + "/api/2/export?start={{ state.start }}&end={{ state.end }}"
+			res.Export.Result.AllowedHosts = []string{"127.0.0.1"}
+			c := &Runtime{Transport: api.Client().Transport}
+			state := c.emptyExportRun(res, false)
+			if err := c.initializeExportParents(res, &state, []map[string]string{{}}); err != nil {
+				t.Fatal(err)
+			}
+			key := state.Selected[0]
+			planned := state.Parents[key].Job
+			if planned.Start == "" {
+				t.Errorf("plan did not persist the window start")
+			}
+			if planned.Seed != "" {
+				t.Errorf("full refresh seeded a watermark %q, want none", planned.Seed)
+			}
+			sink := &snapshotSink{}
+			var err error
+			c.ResumeToken, err = state.token()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Run(t.Context(), res, sink, nil); err == nil {
+				t.Fatal("first attempt succeeded, want a failure to resume from")
+			}
+
+			// The resume happens a day later: only the persisted bounds may
+			// survive the clock move.
+			clock = clock.Add(24 * time.Hour)
+			var first RunState
+			if err := json.Unmarshal([]byte(sink.tokens[len(sink.tokens)-1]), &first); err != nil {
+				t.Fatal(err)
+			}
+			c.ResumeToken, err = first.token()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Run(t.Context(), res, sink, nil); err != nil {
+				t.Fatalf("resume failed: %v", err)
+			}
+			if len(starts) != 2 || len(ends) != 2 {
+				t.Fatalf("download requests = %d starts and %d ends, want 2 each", len(starts), len(ends))
+			}
+			if starts[1] != starts[0] {
+				t.Errorf("resumed start = %q, want the planned %q", starts[1], starts[0])
+			}
+			if got, want := ends[1], wireEnd(t, first.Parents[key].Job.End); got != want {
+				t.Errorf("resumed end = %q, want the persisted %q", got, want)
+			}
+			var final RunState
+			if err := json.Unmarshal([]byte(sink.tokens[len(sink.tokens)-1]), &final); err != nil {
+				t.Fatal(err)
+			}
+			if seed := final.Parents[key].Job.Seed; seed != "" {
+				t.Errorf("seed = %q, want no watermark on a window-only read", seed)
+			}
+		})
+	}
+}
+
+// The first incremental plan resolves the relative initial against the clock
+// and stores the resolved watermark, never the literal the manifest declares.
+func TestIncrementalFirstRunSeedIsResolved(t *testing.T) {
+	clock := time.Date(2026, 6, 15, 13, 59, 59, 0, time.UTC)
+	restore := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = restore })
+
+	res := windowResource(true)
+	c := &Runtime{}
+	state := c.emptyExportRun(res, true)
+	if err := c.initializeExportParents(res, &state, []map[string]string{{}}); err != nil {
+		t.Fatal(err)
+	}
+	seed := state.Parents[state.Selected[0]].Job.Seed
+	want := clock.Add(-90 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	if seed != want {
+		t.Fatalf("seed = %q, want the resolved initial %q", seed, want)
 	}
 }

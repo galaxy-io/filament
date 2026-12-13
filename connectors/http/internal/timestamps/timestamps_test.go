@@ -21,6 +21,12 @@ func TestResolveInitial(t *testing.T) {
 		{"days", "-90d", "2026-09-13T16:30:45Z"},
 		{"hours", "-36h", "2026-12-11T04:30:45Z"},
 		{"go duration", "-90m", "2026-12-12T15:00:45Z"},
+		{"single hour", "-1h", "2026-12-12T15:30:45Z"},
+		{"fractional hours", "-1.5h", "2026-12-12T15:00:45Z"},
+		{"two days", "-2d", "2026-12-10T16:30:45Z"},
+		{"zero days", "-0d", "2026-12-12T16:30:45Z"},
+		{"minutes", "-1m", "2026-12-12T16:29:45Z"},
+		{"hours and minutes", "-1h30m", "2026-12-12T15:00:45Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := ResolveInitial(tc.value, now)
@@ -73,8 +79,15 @@ func TestResolveInitialReturnsUTC(t *testing.T) {
 }
 
 // A malformed initial is a manifest error at plan time, not a silent epoch.
+// The relative forms parse one number: trailing text after it (-1h30m0h), a
+// combined d+h spelling (-1d12h, which has no unambiguous parse), a bare
+// sign, a second sign left by a doubled prefix (- --1m), and non-finite
+// numbers are all rejected.
 func TestResolveInitialRejectsInvalidValues(t *testing.T) {
-	for _, value := range []string{"90d", "--90d", "not-a-duration", "-abc", "2026-13-45T00:00:00Z"} {
+	for _, value := range []string{
+		"90d", "--90d", "not-a-duration", "-abc", "2026-13-45T00:00:00Z",
+		"-1h30m0h", "-1d12h", "-", "--1m", "-NaNd", "-Infd",
+	} {
 		if _, err := ResolveInitial(value, time.Unix(0, 0)); err == nil {
 			t.Errorf("ResolveInitial(%q) = no error, want an error", value)
 		}

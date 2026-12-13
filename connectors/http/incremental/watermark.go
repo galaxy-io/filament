@@ -139,26 +139,9 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	if spec.EndLagSeconds < 0 || (spec.EndLagSeconds > 0 && spec.EndParam == "") {
 		return nil, fmt.Errorf("incremental: end_lag_seconds must be 0 or greater and requires end_param")
 	}
-	t := &Tracker{
-		spec:     spec,
-		resource: resource,
-		now:      time.Now,
-		cmp:      cmp,
-	}
-	for _, opt := range opts {
-		opt(t)
-	}
-
-	start := initialWatermark
-	if start == "" {
-		start = spec.Initial
-		if spec.Comparator == "time" {
-			resolved, err := timestamps.ResolveInitial(spec.Initial, t.now())
-			if err != nil {
-				return nil, fmt.Errorf("incremental: initial watermark %q is invalid: %w", spec.Initial, err)
-			}
-			start = resolved
-		}
+	start, err := resolveStart(spec, resource, cmp, initialWatermark, opts)
+	if err != nil {
+		return nil, err
 	}
 	// Normalize a time-comparator start to RFC3339 before anything else
 	// sees it, so a checkpoint written before this fix (or an initial in a
@@ -183,7 +166,7 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	if err != nil {
 		return nil, fmt.Errorf("incremental: %w", err)
 	}
-	t = &Tracker{
+	t := &Tracker{
 		spec:     spec,
 		resource: resource,
 		start:    start,
@@ -203,6 +186,33 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	// slog.Default() rather than nil-panicking on the first Warn call.
 	t.logger = obs.Logger(t.logger)
 	return t, nil
+}
+
+// resolveStart applies the options to a provisional tracker and returns the
+// starting watermark: the run's own when it carries one, otherwise the spec's
+// initial value, resolved against the clock for a time comparator.
+func resolveStart(spec manifest.IncrementalSpec, resource string, cmp atomicwatermark.Comparator, initialWatermark string, opts []Option) (string, error) {
+	t := &Tracker{
+		spec:     spec,
+		resource: resource,
+		now:      time.Now,
+		cmp:      cmp,
+	}
+	for _, opt := range opts {
+		opt(t)
+	}
+	start := initialWatermark
+	if start == "" {
+		start = spec.Initial
+		if spec.Comparator == "time" {
+			resolved, err := timestamps.ResolveInitial(spec.Initial, t.now())
+			if err != nil {
+				return "", fmt.Errorf("incremental: initial watermark %q is invalid: %w", spec.Initial, err)
+			}
+			start = resolved
+		}
+	}
+	return start, nil
 }
 
 // Observe inspects one record's cursor field and advances the watermark. It is
