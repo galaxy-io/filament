@@ -1,5 +1,4 @@
-// Package connection holds the RabbitMQ Streams URI settings shared by the sink
-// and the source in https://github.com/galaxy-io/filament/pull/477.
+// Package connection holds the RabbitMQ Streams URI settings shared by the source and the sink.
 package connection
 
 import (

@@ -195,6 +195,9 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		if d == nil {
 			return empty, s.fail(errors.New("rabbitmq sink: destination missing"))
 		}
+		if messagesCRC(prepared.messages) != prepared.encoded.crc {
+			return empty, s.fail(errors.New("rabbitmq sink: encoded checksum changed before publish"))
+		}
 		if err := s.publishMessages(ctx, d, prepared.messages, prepared.sizes); err != nil {
 			return empty, s.fail(err)
 		}

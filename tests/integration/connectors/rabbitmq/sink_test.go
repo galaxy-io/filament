@@ -38,7 +38,22 @@ func TestRabbitMQSink(t *testing.T) {
 			t.Fatalf("operations: %#v", got)
 		}
 		if got[0]["event"] != "evt-a" {
-			t.Fatalf("event id was not copied: %#v", got[0])
+			t.Fatalf("Filament-Event-Id was not set: %#v", got[0])
+		}
+	})
+	t.Run("two resources", func(t *testing.T) {
+		name := "filament_" + uuid.NewString()
+		env := declare(t, uri, name)
+		defer env.Close()
+		orders := batch(t, []row{{id: "o1", seq: 1, event: "o"}, {id: "o2", seq: 2, event: "o"}})
+		orders.Resource = "orders"
+		customers := batch(t, []row{{id: "c1", seq: 1, event: "c"}, {id: "c2", seq: 2, event: "c"}})
+		customers.Resource = "customers"
+		apply(t, uri, name, orders, false)
+		apply(t, uri, name, customers, false)
+		got := consume(t, env, name, 4)
+		if got[0]["id"] != "o1" || got[1]["id"] != "o2" || got[2]["id"] != "c1" || got[3]["id"] != "c2" {
+			t.Fatalf("two resources stored %#v, want o1, o2, c1, c2", got)
 		}
 	})
 	t.Run("replay", func(t *testing.T) {
@@ -211,7 +226,7 @@ func consume(t *testing.T, env *stream.Environment, name string, want int) []map
 			row["id"] = id
 		}
 		if event, ok := body[rowmodel.EventIDField].(string); ok {
-			row["event"] = event
+			row["body_event"] = event
 		}
 		if props := msg.ApplicationProperties; props != nil {
 			if op, ok := props["Filament-Operation"].(string); ok {
