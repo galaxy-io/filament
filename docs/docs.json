@@ -27,9 +27,7 @@
   "fonts": {
     "heading": {
       "family": "Newsreader",
-      "weight": 300,
-      "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Medium.woff2",
-      "format": "woff2"
+      "weight": 300
     },
     "body": {
       "family": "ABC Diatype",
