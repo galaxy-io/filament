@@ -1,7 +1,7 @@
 import type { FC } from "react";
 
+import { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
-import { SquareSize } from "@galaxy-io/dls/shapes/Square";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 
@@ -36,7 +36,7 @@ const ObservabilityBandRunsUpcomingTile: FC = () => {
             {formatObservabilityBandCount(count)}
           </Text>
           <Flex alignItems={AlignItems.CENTER} gap={4}>
-            <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} size={SquareSize.SMALL} />
+            <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} size={BeaconSize.SMALL} />
             <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY} lineClamp={1}>
               scheduled
             </Text>

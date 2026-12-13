@@ -1,16 +1,17 @@
 import type { FC } from "react";
 
-import Square, { type SquareSize } from "@galaxy-io/dls/shapes/Square";
+import Beacon, { BeaconShape, type BeaconSize, BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
 
 import type { RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
-import { getPipelineRunStatusHue } from "@/components/runs/utils";
+import { getPipelineRunStatusHue, isPipelineRunStatusLive } from "@/components/runs/utils";
 
 interface PipelineRunStatusSwatchProps {
   status: RunStatus;
   failedResources?: RunInfo["failedResources"];
   executionStatus?: RunInfo["executionStatus"];
-  size?: SquareSize;
+  size?: BeaconSize;
+  isStatic?: boolean;
 }
 
 const PipelineRunStatusSwatch: FC<PipelineRunStatusSwatchProps> = ({
@@ -18,8 +19,22 @@ const PipelineRunStatusSwatch: FC<PipelineRunStatusSwatchProps> = ({
   failedResources,
   executionStatus,
   size,
-}) => (
-  <Square size={size} color={getPipelineRunStatusHue(status, failedResources, executionStatus)} />
-);
+  isStatic = false,
+}) => {
+  const hue = getPipelineRunStatusHue(status, failedResources, executionStatus);
+
+  if (!hue) {
+    return <Beacon shape={BeaconShape.SQUARE} variant={BeaconVariant.TERTIARY} size={size} />;
+  }
+
+  return (
+    <Beacon
+      shape={BeaconShape.SQUARE}
+      color={hue}
+      size={size}
+      isPulse={!isStatic && isPipelineRunStatusLive(status, executionStatus)}
+    />
+  );
+};
 
 export default PipelineRunStatusSwatch;

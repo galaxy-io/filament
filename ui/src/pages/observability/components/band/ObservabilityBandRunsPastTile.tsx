@@ -3,10 +3,10 @@ import { type FC, useMemo } from "react";
 import { styled } from "@linaria/react";
 import { InfoIcon } from "@phosphor-icons/react";
 
+import { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
-import { SquareSize } from "@galaxy-io/dls/shapes/Square";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
@@ -109,7 +109,7 @@ const ObservabilityBandRunsPastTile: FC = () => {
           <ObservabilityBandRunsCounts>
             {featured.map(({ status, count }) => (
               <Flex key={status} alignItems={AlignItems.CENTER} gap={4}>
-                <PipelineRunStatusSwatch status={status} size={SquareSize.SMALL} />
+                <PipelineRunStatusSwatch status={status} size={BeaconSize.SMALL} isStatic />
                 <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY} lineClamp={1}>
                   {`${formatObservabilityBandCount(count)} ${PIPELINE_RUN_STATUS_TO_LABEL_MAP[status].toLowerCase()}`}
                 </Text>
@@ -136,7 +136,7 @@ const ObservabilityBandRunsPastTile: FC = () => {
                           fillWidth
                         >
                           <Flex alignItems={AlignItems.CENTER} gap={8}>
-                            <PipelineRunStatusSwatch status={status} />
+                            <PipelineRunStatusSwatch status={status} isStatic />
                             <Text size={TextSize.BODY_SM}>
                               {PIPELINE_RUN_STATUS_TO_LABEL_MAP[status]}
                             </Text>

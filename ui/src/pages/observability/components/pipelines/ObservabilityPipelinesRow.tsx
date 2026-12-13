@@ -2,7 +2,7 @@ import type { FC } from "react";
 
 import { styled } from "@linaria/react";
 
-import Beacon, { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
 import { FOCUS_RING, TRUNCATE } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
@@ -83,7 +83,15 @@ const ObservabilityPipelinesRow: FC<ObservabilityPipelinesRowProps> = ({
 
   const renderLastRun = () => {
     if (health === ObservabilityPipelineHealth.RUNNING) {
-      return <Beacon color="blue" size={BeaconSize.SMALL} label="Running" isPulse />;
+      return (
+        <Beacon
+          shape={BeaconShape.SQUARE}
+          color="blue"
+          size={BeaconSize.SMALL}
+          label="Running"
+          isPulse
+        />
+      );
     }
     if (!lastRun) {
       return (

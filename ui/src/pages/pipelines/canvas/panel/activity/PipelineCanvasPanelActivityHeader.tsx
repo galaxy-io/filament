@@ -3,10 +3,10 @@ import type { FC } from "react";
 import { styled } from "@linaria/react";
 import { CaretDownIcon, CaretUpIcon, PulseIcon } from "@phosphor-icons/react";
 
+import { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import Box from "@galaxy-io/dls/layout/Box";
 import Flex, { AlignItems, JustifyContent } from "@galaxy-io/dls/layout/Flex";
-import { SquareSize } from "@galaxy-io/dls/shapes/Square";
 import { FOCUS_RING, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
@@ -68,7 +68,7 @@ const PipelineCanvasPanelActivityHeader: FC<PipelineCanvasPanelActivityHeaderPro
                   status={activeRun.status}
                   failedResources={activeRun.failedResources}
                   executionStatus={activeRun.executionStatus}
-                  size={SquareSize.SMALL}
+                  size={BeaconSize.SMALL}
                 />
                 <Text as="span" size={TextSize.BODY_SM} variant={TextVariant.SECONDARY}>
                   {getPipelineRunStatusLabel(

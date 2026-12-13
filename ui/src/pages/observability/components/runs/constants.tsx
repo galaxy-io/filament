@@ -42,7 +42,7 @@ export const OBSERVABILITY_RUNS_STATUS_OPTIONS: SelectOption[] = PIPELINE_RUN_EX
   (status) => ({
     id: String(status),
     label: PIPELINE_RUN_STATUS_TO_LABEL_MAP[status],
-    leading: <PipelineRunStatusSwatch status={status} />,
+    leading: <PipelineRunStatusSwatch status={status} isStatic />,
   }),
 );
 
