@@ -113,6 +113,11 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			filament.IngestionIncrementalUpsert,
 		)
 	}
+	// A source that only receives webhooks has nothing to read on request,
+	// so it advertises no bounded modes and the server offers only a stream.
+	if m := s.webhookManifest(); m != nil && m.OnlyWebhooks() {
+		modes, policies = nil, nil
+	}
 	version := s.registeredAPIVersion
 	if version == "" {
 		version = "1"
@@ -414,6 +419,11 @@ func (s *Source) connectorForConfig(cfg filament.Config) (*Connector, error) {
 		parsed, err = manifest.Load(path)
 		if err != nil {
 			return nil, fmt.Errorf("%s source: load manifest: %w", s.name, err)
+		}
+		// Only a catalog manifest receives webhooks, so this one could
+		// neither read nor stream anything.
+		if parsed.OnlyWebhooks() {
+			return nil, fmt.Errorf("%s source: %s has only webhook resources, which only a catalog manifest can receive", s.name, path)
 		}
 		c.SetManifestPath(path)
 	}

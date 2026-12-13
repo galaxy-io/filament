@@ -103,7 +103,7 @@ pipeline settings or either resource field.
 
 ```yaml
 connection:
-  base_url: https://api.example.com     # required; templatable (see below)
+  base_url: https://api.example.com     # required with any request resource; templatable (see below)
   auth: ...                             # one strategy, see below
   headers: { Accept: application/json } # sent on every request
   timeout_seconds: 60
@@ -609,7 +609,7 @@ a placeholder that names no webhook resource.
   Filament never generates one. The default, `filament`, generates a key for
   the user to copy into the sender, which suits providers that accept any
   secret, such as PostHog's HTTP Webhook destination.
-- The source adds an `ingestion` connection field, `api` by default, with
+- With API resources too, the source adds an `ingestion` connection field, `api` by default, with
   `webhooks` and `both`, so do not declare that name in `config`. Webhook
   resources are discovered only with `webhooks` or `both`, and bounded runs
   never read them. A `webhooks` connection hides every connection-scoped
@@ -617,10 +617,16 @@ a placeholder that names no webhook resource.
   no API resources. Connection-scoped fields therefore cannot declare
   `visible_when` in a manifest with a webhook block.
 - A manifest whose resources are all `mode: webhook` is a webhook-only source,
-  for a provider with no read API. Omit `connection` and `discovery`. The
-  source adds no `ingestion` field, every connection receives webhooks, and
-  there is no connection probe. A resource with a request still needs
-  `connection.base_url`.
+  for a provider with no read API. Omit `connection` and `discovery`.
+  Validation rejects a `connection` block there. The source adds no
+  `ingestion` field, advertises no bounded modes, has no connection probe, and
+  every connection receives webhooks in a continuous pipeline. A resource with
+  a request still needs `connection.base_url`.
+- Do not add the first API resource to a shipped webhook-only manifest without
+  a migration plan. The source then gains the `ingestion` field with its `api`
+  default, existing connections have no stored value, and they stop receiving
+  webhooks until someone sets it. Its stream route key also changes, which
+  orphans stream checkpoints.
 - A delivery whose body does not decode as its resource, or fails a field type,
   is skipped whole and counted in `filament.webhook.rejections`.
   It stays in the inbox until retention purges it.

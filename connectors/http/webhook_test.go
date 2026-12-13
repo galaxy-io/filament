@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -236,6 +238,13 @@ resources:
 			t.Fatal("webhook-only source offers an ingestion choice")
 		}
 	}
+	// With no bounded policies the server offers only a stream.
+	if len(spec.Modes) != 0 || len(spec.SourcePolicies) != 0 || spec.Stream == nil {
+		t.Fatalf("webhook-only spec modes %v policies %v stream %v, want a stream only", spec.Modes, spec.SourcePolicies, spec.Stream)
+	}
+	if mixed := NewManifest([]byte(webhookManifest)).Spec(); len(mixed.SourcePolicies) == 0 || mixed.Stream == nil {
+		t.Fatalf("mixed manifest policies %v stream %v, want bounded and stream", mixed.SourcePolicies, mixed.Stream)
+	}
 	// A stale ingestion value cannot turn the connection into an API reader.
 	for _, cfg := range []filament.Config{
 		filament.NewConfig(map[string]any{}),
@@ -254,8 +263,12 @@ resources:
 		if err != nil || len(res.Resources) != 1 || res.Resources[0].Name != "events_webhook" {
 			t.Fatalf("discover = %+v, %v", res.Resources, err)
 		}
-		if _, err := src.PlanReplicationStream(filament.ReplicationStreamPlanningRequest{Config: cfg, Resources: []string{"nope"}}); err == nil || strings.Contains(err.Error(), "reads only the API") {
-			t.Fatalf("plan stream: %v, want the connection treated as webhooks", err)
+		plan, err := src.PlanReplicationStream(filament.ReplicationStreamPlanningRequest{
+			Execution: filament.ExecutionContinuous, ReplicationStreamID: "stream-1", SourceConnectionID: "source-1",
+			Config: cfg, Resources: []string{"events_webhook"},
+		})
+		if err != nil || plan.ConsumerName != "webhook-stream-1" {
+			t.Fatalf("plan stream = %#v, %v", plan, err)
 		}
 		err = src.Extract(ctx, &collectSink{}, filament.ExtractOpts{})
 		if err == nil || !strings.Contains(err.Error(), "reads only webhooks") || strings.Contains(err.Error(), "ingestion") {
@@ -266,6 +279,31 @@ resources:
 
 // A connection that reads only webhooks needs none of the manifest's API
 // config, makes no probe request, and cannot run API resources.
+// The manifest-path source cannot receive webhooks, so a manifest with only
+// webhook resources would leave it with nothing to read.
+func TestManifestPathSourceRejectsWebhookOnlyManifest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.yaml")
+	if err := os.WriteFile(path, []byte(`version: 1
+name: hooks_only
+display_name: Hooks only
+description: Webhook-only fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+webhook:
+  verifier: {profile: standard_webhooks}
+resources:
+  - name: events_webhook
+    mode: webhook
+    fields: {id: string}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := New().Configure(context.Background(), filament.NewConfig(map[string]any{"manifest_path": path}))
+	if err == nil || !strings.Contains(err.Error(), "only webhook resources") {
+		t.Fatalf("configure: %v", err)
+	}
+}
+
 func TestWebhookOnlyConnectionNeedsNoAPIConfig(t *testing.T) {
 	ctx := context.Background()
 	src := catalogSource(t, "posthog@unversioned")

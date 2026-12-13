@@ -166,9 +166,17 @@ func (m *Manifest) validateSemantics() error {
 	if m.Name == "" {
 		_ = agg.Addf("name", "is required")
 	}
-	// A manifest that only receives webhooks makes no request.
-	if m.Connection.BaseURL == "" && !m.OnlyWebhooks() {
-		_ = agg.Addf("connection.base_url", "is required")
+	// A manifest that only receives webhooks makes no request, so a
+	// connection block would configure nothing and its auth could demand
+	// credentials no request sends.
+	c := m.Connection
+	switch {
+	case !m.OnlyWebhooks():
+		if c.BaseURL == "" {
+			_ = agg.Addf("connection.base_url", "is required")
+		}
+	case c.BaseURL != "" || c.BaseURLField != "" || len(c.BaseURLs) > 0 || len(c.Headers) > 0 || (c.Auth.Type != "" && c.Auth.Type != "none"):
+		_ = agg.Addf("connection", "a manifest with only webhook resources makes no request: omit connection")
 	}
 
 	// Connection-level templated fields. Headers run per-request (full scope

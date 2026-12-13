@@ -100,7 +100,7 @@ generated artifacts, and stale claims about coverage or preview status.
 ## Live verification and completion
 
 When authorized credentials and account features are available, run a bounded
-read-only smoke test. Confirm the connection probe, a known record or period,
+read-only smoke test. Confirm the connection probe (a webhook-only source has none; send it one real delivery instead), a known record or period,
 pagination, empty results, and selected optional resources. Compare IDs and
 counts where the upstream view supports it. Avoid a large account backfill just
 to prove connectivity, and never put credentials or customer data into fixtures.

@@ -79,6 +79,15 @@ resources:
 	if _, err := Parse([]byte(mixed)); err == nil || !strings.Contains(err.Error(), "connection.base_url") {
 		t.Fatalf("API resource without a base URL: %v", err)
 	}
+	for name, connection := range map[string]string{
+		"base URL": "connection: {base_url: https://example.com}",
+		"auth":     "connection: {auth: {bearer: config.token}}",
+		"headers":  "connection: {headers: {Accept: application/json}}",
+	} {
+		if _, err := Parse([]byte(strings.Replace(head, "webhook:", connection+"\nwebhook:", 1))); err == nil || !strings.Contains(err.Error(), "omit connection") {
+			t.Errorf("webhook-only manifest with %s: %v", name, err)
+		}
+	}
 	withBase, err := Parse([]byte(strings.Replace(mixed, "webhook:", "connection: {base_url: https://example.com}\nwebhook:", 1)))
 	if err != nil || withBase.OnlyWebhooks() {
 		t.Fatalf("mixed manifest: OnlyWebhooks = %v, err %v", withBase != nil && withBase.OnlyWebhooks(), err)
