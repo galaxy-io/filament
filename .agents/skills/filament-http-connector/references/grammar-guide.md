@@ -618,7 +618,8 @@ a placeholder that names no webhook resource.
   `visible_when` in a manifest with a webhook block.
 - A manifest whose resources are all `mode: webhook` is a webhook-only source,
   for a provider with no read API. Omit `connection` and `discovery`.
-  Validation rejects a `connection` block there. The source adds no
+  Validation rejects a `connection` that sets a base URL, auth or headers
+  there. The source adds no
   `ingestion` field, advertises no bounded modes, has no connection probe, and
   every connection receives webhooks in a continuous pipeline. A resource with
   a request still needs `connection.base_url`.
