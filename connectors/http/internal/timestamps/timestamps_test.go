@@ -19,6 +19,8 @@ func TestResolveInitial(t *testing.T) {
 		// A connection created pointing at a future date keeps that start.
 		{"future initial", "2099-06-15T12:00:00Z", "2099-06-15T12:00:00Z"},
 		{"days", "-90d", "2026-09-13T16:30:45Z"},
+		{"year of days", "-365d", "2025-12-12T16:30:45Z"},
+		{"full day", "-24h", "2026-12-11T16:30:45Z"},
 		{"hours", "-36h", "2026-12-11T04:30:45Z"},
 		{"go duration", "-90m", "2026-12-12T15:00:45Z"},
 		{"single hour", "-1h", "2026-12-12T15:30:45Z"},
@@ -87,10 +89,28 @@ func TestResolveInitialRejectsInvalidValues(t *testing.T) {
 	for _, value := range []string{
 		"90d", "--90d", "not-a-duration", "-abc", "2026-13-45T00:00:00Z",
 		"-1h30m0h", "-1d12h", "-", "--1m", "-NaNd", "-Infd",
+		// Scaled past int64 nanoseconds, so the conversion would wrap.
+		"-1e10d", "-1e10h", "-9999999999999d", "-1e308d",
+		// One nanosecond over the largest time.Duration: ParseDuration
+		// rejects the overflow itself.
+		"-2562047h47m16.854775808s",
 	} {
 		if _, err := ResolveInitial(value, time.Unix(0, 0)); err == nil {
 			t.Errorf("ResolveInitial(%q) = no error, want an error", value)
 		}
+	}
+}
+
+// A relative bound that would land before year 1 is out of range instead of
+// a time.Time nothing downstream can represent.
+func TestResolveInitialRejectsBeforeYearOne(t *testing.T) {
+	yearOne := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := ResolveInitial("-100d", yearOne); err == nil {
+		t.Errorf("ResolveInitial(-100d at year 1) = no error, want an error")
+	}
+	// The same value from a normal now is unaffected.
+	if _, err := ResolveInitial("-100d", time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Errorf("ResolveInitial(-100d) = %v, want no error", err)
 	}
 }
 
