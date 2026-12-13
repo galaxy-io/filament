@@ -103,6 +103,14 @@ func TestParseDeliveryFields(t *testing.T) {
   - name: live
     mode: webhook
     fields: {id: {path: parent.id, type: string}}`,
+		"parent path in a webhook tuple": `
+  - name: live
+    mode: webhook
+    fields: {key: {type: string, tuple: [parent.id, id]}}`,
+		"parent path in a webhook shape": `
+  - name: live
+    mode: webhook
+    fields: {meta: {type: json, shape: {id: parent.id}}}`,
 	} {
 		data := strings.Replace(strings.Replace(webhookBase, "%s", validWebhookBlock, 1), "%s", resource, 1)
 		if _, err := Parse([]byte(data)); err == nil {

@@ -132,8 +132,8 @@ var deliveryFieldTypes = map[string][]string{
 func validateFieldSources(agg *errs.ManifestErrors, at string, r *Resource) {
 	for _, field := range r.Fields {
 		fieldAt := fmt.Sprintf("%s.fields[%q]", at, field.Name)
-		if r.IsWebhook() && strings.HasPrefix(field.Path, "parent.") {
-			_ = agg.Addf(fieldAt+".path", "a webhook resource has no parent")
+		if r.IsWebhook() && readsParent(field) {
+			_ = agg.Addf(fieldAt, "a webhook resource has no parent")
 		}
 		if field.Delivery == "" {
 			continue
@@ -152,6 +152,25 @@ func validateFieldSources(agg *errs.ManifestErrors, at string, r *Resource) {
 			_ = agg.Addf(fieldAt+".type", "delivery %s must be %s", field.Delivery, strings.Join(types, " or "))
 		}
 	}
+}
+
+// readsParent reports whether a field's path, tuple or shape reads a parent
+// capture. A tuple's literal: and query: entries read no path.
+func readsParent(field FieldSpec) bool {
+	if strings.HasPrefix(field.Path, "parent.") {
+		return true
+	}
+	for _, path := range field.Tuple {
+		if strings.HasPrefix(path, "parent.") {
+			return true
+		}
+	}
+	for _, path := range field.Shape {
+		if strings.HasPrefix(path, "parent.") {
+			return true
+		}
+	}
+	return false
 }
 
 // IsWebhook reports whether the resource is read from webhook deliveries.
