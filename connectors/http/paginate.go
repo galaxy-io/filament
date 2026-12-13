@@ -56,8 +56,7 @@ func (c *Connector) paginate(
 	tokenMode := res.Incremental != nil && res.Incremental.ResponseCursor != "" && c.incrementalEnabled(res.Name, res.Name)
 	strictCursor := tokenMode || res.Pagination.Strict
 	state, seen := c.initialPaginationState(res, pag, resumeState, tokenMode)
-	var totalRecords, pageCount int
-	var prevRecords []map[string]any
+	totalRecords, pageCount, prevRecords := 0, 0, []map[string]any(nil)
 	progressResource, err := emittedResourceName(res, parent, c.env)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resource name: %w", err)
@@ -102,21 +101,15 @@ func (c *Connector) paginate(
 		}
 
 		// A page identical to the one before it means the walk is not
-		// progressing: the API ignored the pagination parameter, or the
-		// manifest reads its records from a part of the response that never
-		// changes. Continuing would refetch the same page forever. The
-		// snapshot is taken before sendRecords filters records in place.
-		snapshot := slices.Clone(records)
-		repeated := sameRecords(snapshot, prevRecords)
-		prevRecords = snapshot
-
-		checkpointValue := pageCheckpoint(res, pag, tokenMode, state)
-		n, captured, err := c.sendRecords(res, records, sink, parent, checkpointValue, extractor, tracker)
+		// progressing and would refetch that page forever. The clone is
+		// taken before sendRecords filters records in place.
+		repeated := sameRecords(records, prevRecords)
+		prevRecords = slices.Clone(records)
+		n, captured, err := c.sendRecords(res, records, sink, parent, pageCheckpoint(res, pag, tokenMode, state), extractor, tracker)
 		if err != nil {
 			return totalRecords, pageCount, err
 		}
-		totalRecords += n
-		pageCount++
+		totalRecords, pageCount = totalRecords+n, pageCount+1
 
 		c.appendCaptures(res.Name, captured)
 		c.observe.Report(filament.SourceProgress{
@@ -126,72 +119,38 @@ func (c *Connector) paginate(
 			Bytes:    int64(len(raw)),
 		})
 
-		next, done, err := advancePage(pageAdvance{
-			res: res, pag: pag, resp: resp, raw: raw, records: records,
-			strictCursor: strictCursor, tokenMode: tokenMode, token: token, more: more,
-			repeated: repeated, snapshot: snapshot, sink: sink, progressResource: progressResource,
-		})
-		if err != nil {
-			return totalRecords, pageCount, err
+		if strictCursor {
+			if !more {
+				if !tokenMode {
+					return totalRecords, pageCount, nil
+				}
+				return totalRecords, pageCount, checkpointResponseCursor(sink, progressResource, token)
+			}
+			if repeated {
+				return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+			}
+			state = pagination.State{Cursor: token}
+			continue
 		}
-		if done {
+		if pag == nil {
+			// Single-request resource: we're done.
 			return totalRecords, pageCount, nil
 		}
-		state = next
-	}
-}
 
-// pageAdvance carries one fetched page into the advance decision.
-type pageAdvance struct {
-	res              manifest.Resource
-	pag              pagination.Paginator
-	resp             *http.Response
-	raw              []byte
-	records          []map[string]any
-	strictCursor     bool
-	tokenMode        bool
-	token            string
-	more             bool
-	repeated         bool
-	snapshot         []map[string]any
-	sink             recordSink
-	progressResource string
-}
-
-// advancePage decides the next pagination state after a page is sent.
-// done reports the walk is finished; a repeated page that would continue
-// the walk is an error, since it would refetch the same page forever.
-func advancePage(a pageAdvance) (pagination.State, bool, error) {
-	if a.strictCursor {
-		if !a.more {
-			if !a.tokenMode {
-				return pagination.State{}, true, nil
-			}
-			return pagination.State{}, true, checkpointResponseCursor(a.sink, a.progressResource, a.token)
+		// Decode body for paginators that consume response paths (cursor, next_url).
+		// Root-array bodies decode as nil - ok, those pagers don't use body.
+		state, err = pagination.Advance(pag, resp, decodeBody(raw), records)
+		if err != nil {
+			return totalRecords, pageCount, fmt.Errorf("paginator next on %s: %w", res.Name, err)
 		}
-		if a.repeated {
-			return pagination.State{}, false, repeatedPageError(a.res.Name, len(a.snapshot))
-		}
-		return pagination.State{Cursor: a.token}, false, nil
-	}
-	if a.pag == nil {
-		// Single-request resource: we're done.
-		return pagination.State{}, true, nil
-	}
 
-	// Decode body for paginators that consume response paths (cursor, next_url).
-	// Root-array bodies decode as nil - ok, those pagers don't use body.
-	state, err := pagination.Advance(a.pag, a.resp, decodeBody(a.raw), a.records)
-	if err != nil {
-		return pagination.State{}, false, fmt.Errorf("paginator next on %s: %w", a.res.Name, err)
+		if state.Done {
+			return totalRecords, pageCount, nil
+		}
+		if repeated {
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+		}
 	}
-	if state.Done {
-		return state, true, nil
-	}
-	if a.repeated {
-		return state, false, repeatedPageError(a.res.Name, len(a.snapshot))
-	}
-	return state, false, nil
 }
 
 // sameRecords reports whether a page carries exactly the previous page's
@@ -200,10 +159,6 @@ func sameRecords(page, prev []map[string]any) bool {
 	return len(page) > 0 && slices.EqualFunc(page, prev, func(a, b map[string]any) bool {
 		return reflect.DeepEqual(a, b)
 	})
-}
-
-func repeatedPageError(resource string, records int) error {
-	return fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", resource, records)
 }
 
 // pageCheckpoint is the resume value stamped on a page's records, empty
