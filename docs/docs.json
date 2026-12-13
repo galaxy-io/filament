@@ -4,19 +4,19 @@
   "name": "Filament",
   "description": "Open-source (Apache 2.0) data movement engine by Galaxy. Replication, ingestion, and change data capture as a single binary or an embeddable Go library.",
   "colors": {
-    "primary": "#005EFF",
-    "light": "#005EFF",
-    "dark": "#005EFF"
+    "primary": "#015FFF",
+    "light": "#9CC0FF",
+    "dark": "#0149C7"
   },
   "background": {
     "color": {
-      "light": "#FFFFFF",
-      "dark": "#0A0A0A"
+      "light": "#F3F4F0",
+      "dark": "#1F2421"
     }
   },
   "appearance": {
-    "default": "dark",
-    "strict": false
+    "default": "light",
+    "strict": true
   },
   "logo": {
     "light": "/assets/filament-light.svg",
@@ -25,14 +25,16 @@
   },
   "favicon": "/assets/favicon.svg",
   "fonts": {
-    "family": "ABC Diatype",
-    "weight": 400,
-    "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Regular.woff2",
-    "format": "woff2",
     "heading": {
-      "family": "ABC Diatype",
-      "weight": 500,
+      "family": "Newsreader",
+      "weight": 300,
       "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Medium.woff2",
+      "format": "woff2"
+    },
+    "body": {
+      "family": "ABC Diatype",
+      "weight": 400,
+      "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Regular.woff2",
       "format": "woff2"
     }
   },
@@ -43,8 +45,8 @@
     "eyebrows": "section",
     "codeblocks": {
       "theme": {
-        "light": "github-light-default",
-        "dark": "github-dark-default"
+        "light": "min-light",
+        "dark": "min-dark"
       }
     }
   },
@@ -93,7 +95,7 @@
     "indexing": "navigable"
   },
   "thumbnails": {
-    "appearance": "dark"
+    "appearance": "light"
   },
   "errors": {
     "404": {
