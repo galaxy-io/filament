@@ -106,6 +106,41 @@ func (m *Manifest) IngressJSON() json.RawMessage {
 	return raw
 }
 
+// A webhook resource's field can read what Filament recorded about the
+// delivery instead of the body, for a value the provider sends only in a
+// header or does not send at all. The names match the generic webhook
+// source's columns.
+const (
+	// DeliveryPathPrefix starts a field path that reads delivery metadata.
+	DeliveryPathPrefix = "delivery."
+	// DeliveryPathID is Filament's own ID for the accepted delivery.
+	DeliveryPathID = DeliveryPathPrefix + "id"
+	// DeliveryPathProviderID is the delivery ID the verifier returned: the
+	// provider's ID, or the body hash for a sender that sends none.
+	DeliveryPathProviderID = DeliveryPathPrefix + "provider_id"
+	// DeliveryPathReceivedAt is when the inbox accepted the delivery.
+	DeliveryPathReceivedAt = DeliveryPathPrefix + "received_at"
+)
+
+var deliveryPaths = []string{DeliveryPathID, DeliveryPathProviderID, DeliveryPathReceivedAt}
+
+// validateDeliveryPaths rejects a delivery path that names no metadata. On a
+// webhook resource the prefix is reserved, so a typo cannot silently read a
+// body key instead.
+func validateDeliveryPaths(agg *errs.ManifestErrors, at string, r *Resource) {
+	check := func(field, path string) {
+		if strings.HasPrefix(path, DeliveryPathPrefix) && !slices.Contains(deliveryPaths, path) {
+			_ = agg.Addf(fmt.Sprintf("%s.fields[%q]", at, field), "unknown delivery path %q: use one of %s", path, strings.Join(deliveryPaths, ", "))
+		}
+	}
+	for _, field := range r.Fields {
+		check(field.Name, field.Path)
+		for _, path := range field.Shape {
+			check(field.Name, path)
+		}
+	}
+}
+
 // IsWebhook reports whether the resource is read from webhook deliveries.
 func (r Resource) IsWebhook() bool { return r.Mode == ModeWebhook }
 
@@ -167,6 +202,7 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 		if !webhooks.ValidResourceName(r.Name) {
 			_ = agg.Addf(at+".name", "webhook resource names may use only letters, digits, _ and -, up to 64 characters")
 		}
+		validateDeliveryPaths(agg, at, r)
 		if !reflect.DeepEqual(webhookResourceShape(*r), *r) {
 			_ = agg.Addf(at, "a webhook resource makes no request: declare only name, records, events, primary_key and fields")
 		}

@@ -601,6 +601,15 @@ a placeholder that names no webhook resource.
 
 ### Notes
 
+- A webhook field can read what Filament recorded about the delivery instead
+  of the body, with the path `delivery.provider_id` (the delivery ID the
+  verifier returned), `delivery.id` (Filament's own ID) or
+  `delivery.received_at`. Use `delivery.provider_id` as the primary key when
+  the provider sends its ID only in a header, as in
+  `submission_id: {path: delivery.provider_id, type: string}`. On a webhook
+  resource the `delivery.` prefix is reserved and an unknown name fails
+  validation. A body's own `delivery` object stays readable through the
+  remainder or as a whole `json` field.
 - Give a webhook resource its own name, such as `orders_webhook`. When it mirrors
   an API resource, match that resource's field names and types so a pipeline can
   write both to one table.

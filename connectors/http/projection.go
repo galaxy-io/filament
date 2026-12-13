@@ -81,7 +81,7 @@ func projectRecord(res manifest.Resource, record map[string]any, parent Capture,
 		}
 		if field.Mode == "remainder" {
 			if remainder == nil {
-				remainder = recordRemainder(record, res.Fields)
+				remainder = recordRemainder(record, res.Fields, parent)
 			}
 			out[field.Name] = remainder
 			continue
@@ -176,28 +176,58 @@ func projectTuple(field manifest.FieldSpec, res manifest.Resource, record map[st
 	return string(encoded), nil
 }
 
-func recordRemainder(record map[string]any, fields manifest.FieldList) map[string]any {
+func recordRemainder(record map[string]any, fields manifest.FieldList, captured Capture) map[string]any {
 	out := deepCopyMap(record)
 	for _, field := range fields {
-		if field.Value != nil || len(field.Tuple) > 0 || field.MaxString != "" || field.Mode == "remainder" || strings.HasPrefix(field.Path, "parent.") {
+		if field.Value != nil || len(field.Tuple) > 0 || field.MaxString != "" || field.Mode == "remainder" {
 			continue
 		}
 		if len(field.Shape) > 0 {
 			for _, path := range field.Shape {
-				deleteProjectedPath(out, path)
+				deleteProjectedPath(out, path, captured)
 			}
 		} else {
-			deleteProjectedPath(out, field.Path)
+			deleteProjectedPath(out, field.Path, captured)
 		}
 	}
 	return out
 }
 
-func deleteProjectedPath(out map[string]any, path string) {
-	if path == "" || path == "$" || strings.HasPrefix(path, "parent.") {
+func deleteProjectedPath(out map[string]any, path string, captured Capture) {
+	if path == "" || path == "$" {
+		return
+	}
+	if _, ok := capturedKey(path, captured); ok {
 		return
 	}
 	deletePath(out, paths.Split(path))
+}
+
+// capturedKey returns the capture key a path reads, when it reads a captured
+// value rather than the record: a parent capture (parent.<key>) or, for a
+// webhook resource, delivery metadata (delivery.<name>). Only a delivery
+// carries delivery keys, so an API record's own delivery object is still read
+// from the record.
+func capturedKey(path string, captured Capture) (string, bool) {
+	if key, ok := strings.CutPrefix(path, "parent."); ok {
+		return key, true
+	}
+	if strings.HasPrefix(path, manifest.DeliveryPathPrefix) {
+		if _, ok := captured[path]; ok {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// capturedValue returns the captured value a path names. A missing or empty
+// capture is a missing path, as it is for a parent that captured nothing.
+func capturedValue(path, key string, captured Capture) (string, error) {
+	value, ok := captured[key]
+	if !ok || value == "" {
+		return "", fmt.Errorf("%w: %s", errs.ErrPathMissing, path)
+	}
+	return value, nil
 }
 
 func deepCopyMap(in map[string]any) map[string]any {
@@ -242,11 +272,10 @@ func deletePath(node map[string]any, segs []string) {
 }
 
 func projectedValue(field manifest.FieldSpec, record map[string]any, parent Capture) (any, error) {
-	if strings.HasPrefix(field.Path, "parent.") {
-		key := strings.TrimPrefix(field.Path, "parent.")
-		value, ok := parent[key]
-		if !ok || value == "" {
-			return nil, fmt.Errorf("%w: %s", errs.ErrPathMissing, field.Path)
+	if key, ok := capturedKey(field.Path, parent); ok {
+		value, err := capturedValue(field.Path, key, parent)
+		if err != nil {
+			return nil, err
 		}
 		return coerceValue(field.Type, value)
 	}
@@ -277,13 +306,8 @@ func shapedValue(field manifest.FieldSpec, record map[string]any, parent Capture
 }
 
 func projectedPathValue(path string, record map[string]any, parent Capture) (any, error) {
-	if strings.HasPrefix(path, "parent.") {
-		key := strings.TrimPrefix(path, "parent.")
-		value, ok := parent[key]
-		if !ok || value == "" {
-			return nil, fmt.Errorf("%w: %s", errs.ErrPathMissing, path)
-		}
-		return value, nil
+	if key, ok := capturedKey(path, parent); ok {
+		return capturedValue(path, key, parent)
 	}
 	if path == "$" {
 		path = ""

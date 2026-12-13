@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
@@ -190,7 +191,7 @@ func (s *Source) writeDeliveries(ctx context.Context, rows *rowSink, batch []str
 			s.Reject(ctx, d, fmt.Errorf("names unknown webhook resource %q", d.Resource))
 			continue
 		}
-		records, err := decodeDelivery(rows, res, d.Body, s.connector.creds)
+		records, err := decodeDelivery(rows, res, d, s.connector.creds)
 		if err != nil {
 			s.Reject(ctx, d, err)
 			continue
@@ -210,15 +211,21 @@ func (s *Source) writeDeliveries(ctx context.Context, rows *rowSink, batch []str
 
 // decodeDelivery turns one delivery body into its resource's records and
 // checks each against the resource schema. Every record decodes before any is
-// written, so a delivery is written whole or rejected whole.
-func decodeDelivery(rows *rowSink, res manifest.Resource, body []byte, creds map[string]string) ([]record, error) {
-	raw, err := response.New(res.Response).Records(body)
+// written, so a delivery is written whole or rejected whole. Fields with a
+// delivery path read the delivery's metadata, the same for every record.
+func decodeDelivery(rows *rowSink, res manifest.Resource, d stream.Delivery, creds map[string]string) ([]record, error) {
+	raw, err := response.New(res.Response).Records(d.Body)
 	if err != nil {
 		return nil, err
 	}
+	metadata := Capture{
+		manifest.DeliveryPathID:         d.ID,
+		manifest.DeliveryPathProviderID: d.ProviderDeliveryID,
+		manifest.DeliveryPathReceivedAt: d.AcceptedAt.UTC().Format(time.RFC3339Nano),
+	}
 	out := make([]record, 0, len(raw))
 	for _, rec := range raw {
-		data, projected, err := projectRecord(res, rec, nil, creds)
+		data, projected, err := projectRecord(res, rec, metadata, creds)
 		if err != nil {
 			return nil, err
 		}

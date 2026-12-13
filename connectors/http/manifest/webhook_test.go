@@ -123,6 +123,14 @@ discovery:
   setup: Send to {{delivery_url:events}}.`, `
   - name: live
     mode: webhook`},
+		"unknown delivery path": {validWebhookBlock, `
+  - name: live
+    mode: webhook
+    fields: {id: {path: delivery.uuid, type: string}}`},
+		"unknown delivery path in shape": {validWebhookBlock, `
+  - name: live
+    mode: webhook
+    fields: {meta: {type: json, shape: {id: delivery.uuid}}}`},
 		"unknown secret issuer": {validWebhookBlock + `
   secret: sender`, `
   - name: live

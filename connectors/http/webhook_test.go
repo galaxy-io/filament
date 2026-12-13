@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/telemetry"
@@ -144,6 +145,90 @@ func TestWebhookDeliveriesProjectLikeResponses(t *testing.T) {
 		if got[key] != event {
 			t.Fatalf("rows = %v, want %v", got, want)
 		}
+	}
+}
+
+// A webhook field with a delivery path reads what Filament recorded about the
+// delivery, so a header-only provider ID can key the row and a body's own
+// delivery object stays in the remainder. An API resource's delivery.* path
+// still reads the record.
+func TestWebhookFieldsReadDeliveryMetadata(t *testing.T) {
+	ctx := context.Background()
+	src := NewManifest([]byte(`version: 1
+name: forms
+display_name: Forms
+description: Delivery metadata fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+webhook:
+  verifier: {profile: standard_webhooks}
+resources:
+  - name: orders
+    path: /orders
+    primary_key: [id]
+    fields:
+      id: string
+      carrier: {path: delivery.carrier, type: string}
+  - name: submissions_webhook
+    mode: webhook
+    primary_key: [submission_id]
+    fields:
+      submission_id: {path: delivery.provider_id, type: string}
+      delivery_id: {path: delivery.id, type: string}
+      received_at: {path: delivery.received_at, type: timestamptz}
+      meta: {type: json, shape: {id: delivery.id, email: email}}
+      raw: {path: $, type: json, mode: remainder}
+`))
+	if src.manifestErr != nil {
+		t.Fatal(src.manifestErr)
+	}
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"ingestion": filament.IngestionBoth})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(ctx) })
+
+	sink := &collectSink{}
+	accepted := time.Date(2026, 12, 13, 10, 30, 0, 123000000, time.UTC)
+	err := src.writeDeliveries(ctx, newRowSink(ctx, src, sink), []stream.Delivery{{Delivery: inbox.Delivery{
+		ID: "d1", ProviderDeliveryID: "sub_42", AcceptedAt: accepted, Resource: "submissions_webhook",
+		Body: []byte(`{"email":"ada@example.com","delivery":{"id":"from-body"}}`),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.records) != 1 {
+		t.Fatalf("rows = %d, want 1", len(sink.records))
+	}
+	var row struct {
+		SubmissionID string `json:"submission_id"`
+		DeliveryID   string `json:"delivery_id"`
+		ReceivedAt   string `json:"received_at"`
+		Meta         map[string]string
+		Raw          map[string]any
+	}
+	if err := json.Unmarshal(sink.records[0].Data, &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.SubmissionID != "sub_42" || row.DeliveryID != "d1" || sink.records[0].ID != "sub_42" {
+		t.Fatalf("row = %s, key %q", sink.records[0].Data, sink.records[0].ID)
+	}
+	if got, err := time.Parse(time.RFC3339Nano, row.ReceivedAt); err != nil || !got.Equal(accepted) {
+		t.Fatalf("received_at = %q, want %s", row.ReceivedAt, accepted)
+	}
+	if row.Meta["id"] != "d1" || row.Meta["email"] != "ada@example.com" {
+		t.Fatalf("shaped metadata = %v", row.Meta)
+	}
+	// The body's own delivery object is not what the paths read, so it stays.
+	if body, _ := row.Raw["delivery"].(map[string]any); body["id"] != "from-body" {
+		t.Fatalf("remainder = %v, want the body's delivery object kept", row.Raw)
+	}
+
+	data, _, err := projectRecord(src.connector.manifest.Resources[0], map[string]any{
+		"id": "o1", "delivery": map[string]any{"carrier": "ups"},
+	}, nil)
+	if err != nil || data["carrier"] != "ups" {
+		t.Fatalf("API resource delivery.carrier = %v, err %v", data, err)
 	}
 }
 
