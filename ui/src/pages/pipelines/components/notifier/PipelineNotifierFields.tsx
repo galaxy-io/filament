@@ -12,7 +12,7 @@ import Text from "@galaxy-io/dls/text/Text";
 
 import { NotificationType, NotifierEvent } from "@/gen/ingestion/v1/notifiers_pb";
 
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 
 import {
   PIPELINE_NOTIFIER_ALL_EVENTS_LABEL,
@@ -38,10 +38,11 @@ import { mapOptionIdToEnum } from "@/utils/select";
 const EVENT_OPTIONS: SelectOption[] = PIPELINE_NOTIFIER_EVENT_OPTIONS.map((option) => ({
   ...option,
   leading: (
-    <PipelineRunStatusSwatch
+    <PipelineRunStatusBeacon
       status={
         PIPELINE_NOTIFIER_EVENT_TO_RUN_STATUS_MAP[mapOptionIdToEnum(NotifierEvent, option.id)]
       }
+      isStatic
     />
   ),
 }));

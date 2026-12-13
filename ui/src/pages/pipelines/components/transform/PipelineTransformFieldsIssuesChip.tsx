@@ -2,7 +2,7 @@ import type { FC } from "react";
 
 import { WarningIcon } from "@phosphor-icons/react";
 
-import Beacon, { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import Text, { TextSize } from "@galaxy-io/dls/text/Text";
@@ -26,7 +26,9 @@ const PipelineTransformFieldsIssuesChip: FC<PipelineTransformFieldsIssuesChipPro
         label={pending}
         color="blue"
         size={ChipSize.SMALL}
-        leading={<Beacon color="blue" size={BeaconSize.X_SMALL} isPulse />}
+        leading={
+          <Beacon shape={BeaconShape.SQUARE} color="blue" size={BeaconSize.X_SMALL} isPulse />
+        }
       />
     );
   }
