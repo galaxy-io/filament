@@ -1,0 +1,77 @@
+---
+title: "Salesforce source connector"
+sidebarTitle: "Salesforce"
+description: "Read accounts, contacts, leads, opportunities, cases, and users from Salesforce"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-salesforce-dark.svg"
+---
+
+Connector ID `salesforce`
+
+The Salesforce source reads core CRM records through the
+[REST API query endpoint](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_query.htm).
+It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+It targets API version `v68.0`. Every resource supports full and incremental
+reads. Custom objects and the Bulk API are not included yet. It is a preview and
+has been validated against a Salesforce Developer Edition org.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `my_domain` | Connection | | Required. Your org's My Domain URL, such as `https://yourname-dev-ed.my.salesforce.com`. |
+| `client_id` | Connection | | Required. Consumer key of the External Client App. |
+| `client_secret` | Connection | | Required. Secret. Consumer secret of the same app. |
+
+Create an External Client App in **Setup → App Manager**. Turn on OAuth, enable
+the **Client Credentials Flow**, and add the `api` scope. In the app's policies,
+set a **Run As** user for the flow. Token requests fail without one. The
+connector sees the records that user can see, so give it a profile with read
+access to the objects below.
+
+Connection testing requests a token and reads the user table.
+
+## Resources
+
+| Resource | Endpoint | Modes |
+|---|---|---|
+| `users` | `GET /services/data/v68.0/query` (`User`) | Full, incremental |
+| `accounts` | `GET /services/data/v68.0/query` (`Account`) | Full, incremental |
+| `contacts` | `GET /services/data/v68.0/query` (`Contact`) | Full, incremental |
+| `leads` | `GET /services/data/v68.0/query` (`Lead`) | Full, incremental |
+| `opportunities` | `GET /services/data/v68.0/query` (`Opportunity`) | Full, incremental |
+| `cases` | `GET /services/data/v68.0/query` (`Case`) | Full, incremental |
+
+All six are selected by default. No resource depends on another.
+
+Each row is one Salesforce record. Columns keep Salesforce's API names, such as
+`StageName`. `Id` is the primary key, an 18-character string. Each query selects
+`FIELDS(STANDARD)`, so every standard field the Run As user can read is
+returned. Common fields have typed columns, and the `raw` column keeps the full
+record, including the `attributes` object. Custom fields end in `__c` and are
+not selected by this connector yet.
+
+The query endpoint does not return deleted or archived records.
+
+## Modes
+
+All six resources support incremental reads on `SystemModstamp`. Each run sends
+the saved timestamp in the SOQL `WHERE` clause, with a one-minute lookback, and
+reads records in ascending order. The first run reads everything. Checkpoint
+keys are `<resource>_system_modstamp` and use the `time` comparator. The
+checkpoint advances only when a read completes.
+
+Incremental reads cannot detect deletions, because the query endpoint does not
+return deleted records. Use **full replace** to remove rows that no longer exist
+in Salesforce, or **full upsert** to refresh rows in place.
+
+## Behavior
+
+- **Auth**: OAuth 2.0 client credentials against `<my_domain>/services/oauth2/token`.
+  The access token is requested and refreshed automatically.
+- **Pagination**: each response includes `nextRecordsUrl` until `done` is true.
+  Filament follows it, and Salesforce returns up to 2,000 records per page.
+- **Rate limiting**: five requests per second. Salesforce also enforces a daily
+  API request limit per org. Filament retries throttled requests but does not
+  track the daily limit. See
+  [API request limits](https://developer.salesforce.com/docs/atlas.en-us.salesforce_app_limits_cheatsheet.meta/salesforce_app_limits_cheatsheet/salesforce_app_limits_platform_api.htm).
