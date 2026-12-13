@@ -49,6 +49,68 @@ func TestParseWebhookResource(t *testing.T) {
 	}
 }
 
+// A webhook field reads delivery metadata with a delivery key. It names no
+// path, so a body's own delivery object is still projected by path.
+func TestParseDeliveryFields(t *testing.T) {
+	m, err := Parse([]byte(strings.Replace(strings.Replace(webhookBase, "%s", validWebhookBlock, 1), "%s", `
+  - name: live
+    mode: webhook
+    primary_key: [id]
+    fields:
+      id: {delivery: provider_id, type: string}
+      seen: {delivery: received_at, type: timestamptz}
+      seen_text: {delivery: received_at, type: string}
+      carrier: {path: delivery.carrier, type: string}`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := m.Resources[1].Fields
+	if fields[0].Delivery != DeliveryProviderID || fields[0].Path != "" || fields[3].Delivery != "" || fields[3].Path != "delivery.carrier" {
+		t.Fatalf("fields = %#v", fields)
+	}
+	for name, resource := range map[string]string{
+		"unknown delivery value": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: uuid, type: string}}`,
+		"delivery on an API resource": `
+  - name: live
+    mode: webhook
+  - name: more
+    path: /more
+    fields: {id: {delivery: id, type: string}}`,
+		"delivery with a path": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: id, path: id, type: string}}`,
+		"delivery with a tuple": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: id, tuple: [id], type: string}}`,
+		"delivery ID typed as a number": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: provider_id, type: int64}}`,
+		"received_at typed as a number": `
+  - name: live
+    mode: webhook
+    fields: {seen: {delivery: received_at, type: int64}}`,
+		"nullable delivery field": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: id, type: string, nullable: true}}`,
+		"parent path on a webhook resource": `
+  - name: live
+    mode: webhook
+    fields: {id: {path: parent.id, type: string}}`,
+	} {
+		data := strings.Replace(strings.Replace(webhookBase, "%s", validWebhookBlock, 1), "%s", resource, 1)
+		if _, err := Parse([]byte(data)); err == nil {
+			t.Errorf("%s: manifest parsed", name)
+		}
+	}
+}
+
 func TestParseRejectsInvalidWebhooks(t *testing.T) {
 	for name, tc := range map[string]struct{ block, resource string }{
 		"no webhook block": {"", `
@@ -123,14 +185,6 @@ discovery:
   setup: Send to {{delivery_url:events}}.`, `
   - name: live
     mode: webhook`},
-		"unknown delivery path": {validWebhookBlock, `
-  - name: live
-    mode: webhook
-    fields: {id: {path: delivery.uuid, type: string}}`},
-		"unknown delivery path in shape": {validWebhookBlock, `
-  - name: live
-    mode: webhook
-    fields: {meta: {type: json, shape: {id: delivery.uuid}}}`},
 		"unknown secret issuer": {validWebhookBlock + `
   secret: sender`, `
   - name: live

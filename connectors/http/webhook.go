@@ -211,23 +211,31 @@ func (s *Source) writeDeliveries(ctx context.Context, rows *rowSink, batch []str
 
 // decodeDelivery turns one delivery body into its resource's records and
 // checks each against the resource schema. Every record decodes before any is
-// written, so a delivery is written whole or rejected whole. Fields with a
-// delivery path read the delivery's metadata, the same for every record.
+// written, so a delivery is written whole or rejected whole. Fields that read
+// delivery metadata get the same values on every record of the delivery.
 func decodeDelivery(rows *rowSink, res manifest.Resource, d stream.Delivery, creds map[string]string) ([]record, error) {
 	raw, err := response.New(res.Response).Records(d.Body)
 	if err != nil {
 		return nil, err
 	}
-	metadata := Capture{
-		manifest.DeliveryPathID:         d.ID,
-		manifest.DeliveryPathProviderID: d.ProviderDeliveryID,
-		manifest.DeliveryPathReceivedAt: d.AcceptedAt.UTC().Format(time.RFC3339Nano),
+	metadata := map[string]string{
+		manifest.DeliveryID:         d.ID,
+		manifest.DeliveryProviderID: d.ProviderDeliveryID,
+		manifest.DeliveryReceivedAt: d.AcceptedAt.UTC().Format(time.RFC3339Nano),
 	}
 	out := make([]record, 0, len(raw))
 	for _, rec := range raw {
-		data, projected, err := projectRecord(res, rec, metadata, creds)
+		data, projected, err := projectRecord(res, rec, nil, creds)
 		if err != nil {
 			return nil, err
+		}
+		for _, field := range res.Fields {
+			if field.Delivery == "" {
+				continue
+			}
+			if data[field.Name], err = coerceValue(field.Type, metadata[field.Delivery]); err != nil {
+				return nil, err
+			}
 		}
 		keyJSON, err := json.Marshal(extractKey(data, res.PrimaryKey))
 		if err != nil {
