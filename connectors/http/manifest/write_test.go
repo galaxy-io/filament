@@ -366,3 +366,31 @@ func TestResourceWritesMethodMustBeWriteCapable(t *testing.T) {
 		t.Fatal("expected GET to be rejected as a write method")
 	}
 }
+func TestResourceWritesRejectsMissingFieldSet(t *testing.T) {
+	const manifestYAML = `version: 1
+name: fixture
+display_name: Fixture
+description: Write fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: people
+    path: /people
+    writes:
+      primary_key: [id]
+      upsert:
+        method: PUT
+        path: /people/{{row.a.b}}
+`
+
+	_, err := Parse([]byte(manifestYAML))
+	if err == nil {
+		t.Fatal("expected a writes block with no resolved field set to be rejected")
+	}
+	for _, want := range []string{"needs a field set", "nested row reference"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected the error to mention %q, got: %v", want, err)
+		}
+	}
+}

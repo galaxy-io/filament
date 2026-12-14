@@ -1024,7 +1024,9 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 		}
 		fields = append(fields, set...)
 	}
-	hasFields := len(fields) > 0
+	if len(fields) == 0 {
+		_ = agg.Addf(writesPath, "needs a field set: declare fields or use_fields on the resource, or use_fields inside writes")
+	}
 
 	declared := make(map[string]struct{}, len(fields))
 	for _, field := range fields {
@@ -1042,7 +1044,7 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 	}
 
 	for j, key := range r.Writes.PrimaryKey {
-		if msg := fieldStatus(key, declared, known); hasFields && msg != "" {
+		if msg := fieldStatus(key, declared, known); msg != "" {
 			_ = agg.Addf(fmt.Sprintf("%s.primary_key[%d]", writesPath, j), "%s", msg)
 		}
 	}
@@ -1061,17 +1063,17 @@ func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, 
 		if err := checkEnum(write.Method, ValidWriteMethods); err != nil {
 			_ = agg.Addf(opPath+".method", "%v", err)
 		}
-		validateWriteString(agg, opPath+".path", write.Path, declared, known, hasFields)
+		validateWriteString(agg, opPath+".path", write.Path, declared, known)
 		for _, key := range slices.Sorted(maps.Keys(write.Query)) {
-			validateWriteString(agg, opPath+".query."+key, write.Query[key], declared, known, hasFields)
+			validateWriteString(agg, opPath+".query."+key, write.Query[key], declared, known)
 		}
 		for _, key := range slices.Sorted(maps.Keys(write.Headers)) {
-			validateWriteString(agg, opPath+".headers."+key, write.Headers[key], declared, known, hasFields)
+			validateWriteString(agg, opPath+".headers."+key, write.Headers[key], declared, known)
 		}
 		if write.Body.Encoding == "none" && write.Body.Template != nil {
 			_ = agg.Addf(opPath+".body.template", "is set but body.encoding is \"none\"")
 		}
-		validateWriteBodyFields(agg, opPath+".body", normalizeForJSONSchema(write.Body.Template), declared, known, hasFields)
+		validateWriteBodyFields(agg, opPath+".body", normalizeForJSONSchema(write.Body.Template), declared, known)
 	}
 }
 
@@ -1095,13 +1097,10 @@ func fieldStatus(name string, declared, known map[string]struct{}) string {
 var writeTemplateScopes = []string{"config", "env", "row"}
 
 // validateWriteString validates one templated string in a write operation:
-// syntax/scopes always, and (when the resource has a resolved field set)
-// that every {{row.x}} reference names a declared, non-excluded field.
-func validateWriteString(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}, hasFields bool) {
+// syntax/scopes, and that every {{row.x}} reference names a declared,
+// non-excluded field.
+func validateWriteString(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}) {
 	validateTemplateScopes(agg, path, s, writeTemplateScopes)
-	if !hasFields {
-		return
-	}
 	validateRowReferences(agg, path, s, declared, known)
 }
 
@@ -1126,17 +1125,17 @@ func validateRowReferences(agg *errs.ManifestErrors, path, s string, declared, k
 // through normalizeForJSONSchema, so map[any]any keys from yaml.v3 are
 // already map[string]any) and validates every string leaf the same way
 // validateWriteString does.
-func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, declared, known map[string]struct{}, hasFields bool) {
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, declared, known map[string]struct{}) {
 	switch v := node.(type) {
 	case string:
-		validateWriteString(agg, path, v, declared, known, hasFields)
+		validateWriteString(agg, path, v, declared, known)
 	case map[string]any:
 		for key, value := range v {
-			validateWriteBodyFields(agg, path+"."+key, value, declared, known, hasFields)
+			validateWriteBodyFields(agg, path+"."+key, value, declared, known)
 		}
 	case []any:
 		for i, value := range v {
-			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, declared, known, hasFields)
+			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, declared, known)
 		}
 	}
 }
