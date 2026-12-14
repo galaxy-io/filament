@@ -1,0 +1,224 @@
+version: 1
+name: alpaca
+display_name: Alpaca
+description: Brokerage and market data API platform for algorithmic trading, account management, and automated execution across stocks, options, and crypto.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-alpaca-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-alpaca-light.svg
+api_version: "v2"
+
+config:
+  api_key_id:
+    type: secret
+    required: true
+    help: Alpaca API Key ID (APCA-API-KEY-ID) generated from your Alpaca dashboard.
+  api_secret_key:
+    type: secret
+    required: true
+    help: Alpaca API Secret Key (APCA-API-SECRET-KEY) paired with your API Key ID.
+  host:
+    type: string
+    default: https://api.alpaca.markets
+    help: Alpaca Trading API base URL — use https://api.alpaca.markets for live trading or https://paper-api.alpaca.markets for paper trading.
+
+connection:
+  base_url: "{{ config.host }}"
+  auth:
+    header:
+      name: APCA-API-KEY-ID
+      value: config.api_key_id
+  headers:
+    Accept: application/json
+    APCA-API-SECRET-KEY: "{{ config.api_secret_key }}"
+  timeout_seconds: 60
+  rate_limit:
+    requests_per_second: 3
+
+defaults:
+  method: GET
+  response:
+    records: $
+
+resources:
+  # First resource declared, so it doubles as the TestConnection probe.
+  - name: account
+    path: /v2/account
+    primary_key: [id]
+    response:
+      records: $
+      cardinality: one
+      pagination: none
+    fields:
+      id: uuid
+      account_number: string?
+      status: string?
+      crypto_status: string?
+      currency: string?
+      buying_power: string?
+      regt_buying_power: string?
+      daytrading_buying_power: string?
+      non_marginable_buying_power: string?
+      cash: string?
+      accrued_fees: string?
+      portfolio_value: string?
+      equity: string?
+      last_equity: string?
+      multiplier: string?
+      initial_margin: string?
+      maintenance_margin: string?
+      last_maintenance_margin: string?
+      sma: string?
+      daytrade_count: int64?
+      pattern_day_trader: bool?
+      trading_blocked: bool?
+      transfers_blocked: bool?
+      account_blocked: bool?
+      trade_suspended_by_user: bool?
+      shorting_enabled: bool?
+      created_at: timestamptz?
+      raw: { path: $, type: json, mode: remainder }
+
+  - name: orders
+    path: /v2/orders
+    query:
+      status: all
+      limit: "500"
+      direction: asc
+    primary_key: [id]
+    pagination:
+      last_record:
+        field: submitted_at
+        request: query.after
+        page_size: 500
+    fields:
+      id: uuid
+      client_order_id: string?
+      created_at: timestamptz?
+      updated_at: timestamptz?
+      submitted_at: timestamptz
+      filled_at: timestamptz?
+      expired_at: timestamptz?
+      canceled_at: timestamptz?
+      failed_at: timestamptz?
+      replaced_at: timestamptz?
+      replaced_by: uuid?
+      replaces: uuid?
+      asset_id: uuid?
+      symbol: string?
+      asset_class: string?
+      notional: string?
+      qty: string?
+      filled_qty: string?
+      filled_avg_price: string?
+      order_class: string?
+      order_type: string?
+      type: string?
+      side: string?
+      position_intent: string?
+      time_in_force: string?
+      limit_price: string?
+      stop_price: string?
+      status: string?
+      extended_hours: bool?
+      legs: json?
+      trail_percent: string?
+      trail_price: string?
+      hwm: string?
+      raw: { path: $, type: json, mode: remainder }
+
+  - name: positions
+    path: /v2/positions
+    primary_key: [asset_id]
+    pagination: none
+    fields:
+      asset_id: uuid
+      symbol: string?
+      exchange: string?
+      asset_class: string?
+      asset_marginable: bool?
+      qty: string?
+      qty_available: string?
+      avg_entry_price: string?
+      side: string?
+      market_value: string?
+      cost_basis: string?
+      unrealized_pl: string?
+      unrealized_plpc: string?
+      unrealized_intraday_pl: string?
+      unrealized_intraday_plpc: string?
+      current_price: string?
+      lastday_price: string?
+      change_today: string?
+      raw: { path: $, type: json, mode: remainder }
+
+  - name: activities
+    path: /v2/account/activities
+    query:
+      direction: asc
+      page_size: "100"
+    primary_key: [id]
+    pagination:
+      last_record:
+        field: id
+        request: query.page_token
+        page_size: 100
+    fields:
+      id: string
+      activity_type: string?
+      transaction_time: timestamptz?
+      date: string?
+      symbol: string?
+      side: string?
+      qty: string?
+      cum_qty: string?
+      leaves_qty: string?
+      price: string?
+      order_id: uuid?
+      order_status: string?
+      type: string?
+      net_amount: string?
+      per_share_amount: string?
+      description: string?
+      status: string?
+      raw: { path: $, type: json, mode: remainder }
+
+  - name: assets
+    path: /v2/assets
+    primary_key: [id]
+    pagination: none
+    fields:
+      id: uuid
+      class: string?
+      exchange: string?
+      symbol: string?
+      name: string?
+      status: string?
+      tradable: bool?
+      marginable: bool?
+      maintenance_margin_requirement: float64?
+      shortable: bool?
+      easy_to_borrow: bool?
+      fractionable: bool?
+      attributes: json?
+      raw: { path: $, type: json, mode: remainder }
+
+  - name: watchlists
+    path: /v2/watchlists
+    primary_key: [id]
+    pagination: none
+    fields:
+      id: uuid
+      account_id: uuid?
+      created_at: timestamptz?
+      updated_at: timestamptz?
+      name: string?
+      assets: json?
+      raw: { path: $, type: json, mode: remainder }
+
+discovery:
+  mode: static
+  default_resources:
+    - account
+    - orders
+    - positions
+    - activities
+    - watchlists

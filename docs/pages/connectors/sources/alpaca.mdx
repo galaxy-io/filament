@@ -1,0 +1,77 @@
+---
+title: "Alpaca source connector"
+sidebarTitle: "Alpaca"
+description: "Read trading accounts, orders, positions, activities, assets, and watchlists from Alpaca with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-alpaca-dark.svg"
+---
+
+Connector ID `alpaca`
+
+The Alpaca source reads trading account details, orders, positions, account
+activities, tradable assets, and watchlists from Alpaca's Trading API. It uses
+an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). It
+has been checked against Alpaca's API documentation and validated against the
+manifest schema, and is currently in preview. It targets API version `v2`.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_key_id` | Connection | | Required. Secret. Alpaca API Key ID (`APCA-API-KEY-ID`). |
+| `api_secret_key` | Connection | | Required. Secret. Alpaca API Secret Key (`APCA-API-SECRET-KEY`). |
+| `host` | Connection | `https://api.alpaca.markets` | Alpaca Trading API base URL. Use `https://paper-api.alpaca.markets` for paper trading. |
+
+Generate an API Key ID and Secret Key from your
+[Alpaca dashboard](https://app.alpaca.markets/) under **API Keys**. Both live
+trading keys (`https://api.alpaca.markets`) and paper trading keys
+(`https://paper-api.alpaca.markets`) are supported. See
+[Alpaca's Trading API authentication guide](https://docs.alpaca.markets/docs/authentication)
+for credential setup.
+
+Connection testing sends a read request to `/v2/account`.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `account` | `GET /v2/account` | |
+| `orders` | `GET /v2/orders` | |
+| `positions` | `GET /v2/positions` | |
+| `activities` | `GET /v2/account/activities` | |
+| `assets` | `GET /v2/assets` | |
+| `watchlists` | `GET /v2/watchlists` | |
+
+`account`, `orders`, `positions`, `activities`, and `watchlists` are selected
+by default. `assets` is optional because it lists the full catalog of
+tradable symbols. Filament only syncs the resources you select.
+
+Monetary quantities, prices, and balances are stored as strings to preserve
+exact decimal precision. Timestamps include time zones, and the `raw` column
+retains unmapped JSON fields from each response.
+
+## Modes
+
+All resources support full reads. Use **full upsert** to update existing rows
+by primary key, or **full replace** to mirror current snapshots such as open
+`positions` or active `watchlists`.
+
+Incremental reads are not enabled. Order statuses and filled quantities can
+change after `submitted_at`, so full reads ensure status transitions are
+captured accurately.
+
+## Behavior
+
+- **Auth**: every request sends `APCA-API-KEY-ID` and `APCA-API-SECRET-KEY`
+  headers against your configured `host`.
+- **Pagination**: `orders` paginates chronologically (`direction=asc`, `status=all`)
+  in pages of 500 using `submitted_at` via the `after` query parameter.
+  `activities` paginates chronologically (`direction=asc`) in pages of 100 using
+  the activity `id` via `page_token`. The other endpoints return unpaginated
+  responses.
+- **Rate limiting**: three requests per second, shared across resources in
+  this connection to stay within Alpaca's standard 200 requests per minute
+  Trading API limit. Filament honors `Retry-After` responses on HTTP 429.
+
+This version covers Alpaca's Trading API (`v2`). Market Data API endpoints
+(`data.alpaca.markets`) and Broker API endpoints (`broker-api.alpaca.markets`)
+are outside its scope.
