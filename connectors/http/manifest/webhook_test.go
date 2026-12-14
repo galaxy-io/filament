@@ -117,12 +117,83 @@ func TestParseWebhookVerificationAndDeduplication(t *testing.T) {
 		"no ID source":            {verify + deduplicate, resource, "requires a delivery_id source"},
 		"two ID sources":          {verify + "\n  delivery_id: {header: X-Delivery, body: id}" + deduplicate, resource, "/webhook/delivery_id"},
 		"mixed declarations":      {validWebhookBlock + identity + deduplicate, resource, "require verify"},
+		"missing provider ID":     {verify + "\n  deduplicate: {by: none}", strings.Replace(resource, "id: string", "id: {delivery: provider_id, type: string}", 1), "provider_id requires a delivery ID source"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parse(tc.block, tc.resource); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("parse = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A webhook field reads delivery metadata with a delivery key. It names no
+// path, so a body's own delivery object is still projected by path.
+func TestParseDeliveryFields(t *testing.T) {
+	m, err := Parse([]byte(strings.Replace(strings.Replace(webhookBase, "%s", validWebhookBlock, 1), "%s", `
+  - name: live
+    mode: webhook
+    primary_key: [id]
+    fields:
+      id: {delivery: provider_id, type: string}
+      seen: {delivery: received_at, type: timestamptz}
+      seen_text: {delivery: received_at, type: string}
+      carrier: {path: delivery.carrier, type: string}`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := m.Resources[1].Fields
+	if fields[0].Delivery != DeliveryProviderID || fields[0].Path != "" || fields[3].Delivery != "" || fields[3].Path != "delivery.carrier" {
+		t.Fatalf("fields = %#v", fields)
+	}
+	for name, resource := range map[string]string{
+		"unknown delivery value": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: uuid, type: string}}`,
+		"delivery on an API resource": `
+  - name: live
+    mode: webhook
+  - name: more
+    path: /more
+    fields: {id: {delivery: id, type: string}}`,
+		"delivery with a path": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: id, path: id, type: string}}`,
+		"delivery with a tuple": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: id, tuple: [id], type: string}}`,
+		"delivery ID typed as a number": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: provider_id, type: int64}}`,
+		"received_at typed as a number": `
+  - name: live
+    mode: webhook
+    fields: {seen: {delivery: received_at, type: int64}}`,
+		"nullable delivery field": `
+  - name: live
+    mode: webhook
+    fields: {id: {delivery: id, type: string, nullable: true}}`,
+		"parent path on a webhook resource": `
+  - name: live
+    mode: webhook
+    fields: {id: {path: parent.id, type: string}}`,
+		"parent path in a webhook tuple": `
+  - name: live
+    mode: webhook
+    fields: {key: {type: string, tuple: [parent.id, id]}}`,
+		"parent path in a webhook shape": `
+  - name: live
+    mode: webhook
+    fields: {meta: {type: json, shape: {id: parent.id}}}`,
+	} {
+		data := strings.Replace(strings.Replace(webhookBase, "%s", validWebhookBlock, 1), "%s", resource, 1)
+		if _, err := Parse([]byte(data)); err == nil {
+			t.Errorf("%s: manifest parsed", name)
+		}
 	}
 }
 

@@ -141,6 +141,72 @@ func (m *Manifest) OnlyWebhooks() bool {
 	return len(m.Resources) > 0
 }
 
+// Values of FieldSpec.Delivery. A webhook resource's field reads what Filament
+// recorded about the delivery instead of the body, for a value the provider
+// sends only in a header or does not send at all. The names match the generic
+// webhook source's columns.
+const (
+	// DeliveryID is Filament's own ID for the accepted delivery.
+	DeliveryID = "id"
+	// DeliveryProviderID is an identifier provided by the sender.
+	DeliveryProviderID = "provider_id"
+	// DeliveryReceivedAt is when the inbox accepted the delivery.
+	DeliveryReceivedAt = "received_at"
+)
+
+// deliveryFieldTypes lists the column types each delivery value can take.
+var deliveryFieldTypes = map[string][]string{
+	DeliveryID:         {"string"},
+	DeliveryProviderID: {"string"},
+	DeliveryReceivedAt: {"timestamptz", "string"},
+}
+
+// validateFieldSources checks where a resource's fields read from. Only a
+// webhook resource has a delivery, and it has no parent to read.
+func validateFieldSources(agg *errs.ManifestErrors, at string, r *Resource) {
+	for _, field := range r.Fields {
+		fieldAt := fmt.Sprintf("%s.fields[%q]", at, field.Name)
+		if r.IsWebhook() && readsParent(field) {
+			_ = agg.Addf(fieldAt, "a webhook resource has no parent")
+		}
+		if field.Delivery == "" {
+			continue
+		}
+		types, known := deliveryFieldTypes[field.Delivery]
+		switch {
+		case !r.IsWebhook():
+			_ = agg.Addf(fieldAt+".delivery", "requires mode: webhook")
+		case !known:
+			_ = agg.Addf(fieldAt+".delivery", "unknown value %q: use id, provider_id or received_at", field.Delivery)
+		case field.Path != "" || field.Value != nil || len(field.Tuple) > 0 || len(field.Shape) > 0 || field.MaxString != "" || field.Mode != "":
+			_ = agg.Addf(fieldAt+".delivery", "cannot be combined with path, value, tuple, shape, max_string or mode")
+		case field.Nullable:
+			_ = agg.Addf(fieldAt+".nullable", "delivery values are always present")
+		case !slices.Contains(types, field.Type):
+			_ = agg.Addf(fieldAt+".type", "delivery %s must be %s", field.Delivery, strings.Join(types, " or "))
+		}
+	}
+}
+
+// readsParent reports whether a field's path, tuple or shape reads a parent
+// capture. A tuple's literal: and query: entries read no path.
+func readsParent(field FieldSpec) bool {
+	if strings.HasPrefix(field.Path, "parent.") {
+		return true
+	}
+	for _, path := range field.Tuple {
+		if strings.HasPrefix(path, "parent.") {
+			return true
+		}
+	}
+	for _, path := range field.Shape {
+		if strings.HasPrefix(path, "parent.") {
+			return true
+		}
+	}
+	return false
+}
+
 // IsWebhook reports whether the resource is read from webhook deliveries.
 func (r Resource) IsWebhook() bool { return r.Mode == ModeWebhook }
 
@@ -189,6 +255,7 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 	for i := range m.Resources {
 		r := &m.Resources[i]
 		at := fmt.Sprintf("resources[%q]", r.Name)
+		validateFieldSources(agg, at, r)
 		if !r.IsWebhook() {
 			if len(r.Events) > 0 {
 				_ = agg.Addf(at+".events", "requires mode: webhook")
@@ -237,6 +304,19 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 	}
 	if err := validateWebhookVerification(m, ingress); err != nil {
 		_ = agg.Addf("webhook", "%v", err)
+	}
+	if ingress.Deduplicate == webhooks.DeduplicateNone && ingress.DeliveryID == nil {
+		switch m.Webhook.Verify.Profile {
+		case webhooks.HMAC, webhooks.SharedSecretHeader:
+			for _, r := range m.Resources {
+				for _, field := range r.Fields {
+					if field.Delivery == DeliveryProviderID {
+						_ = agg.Addf(fmt.Sprintf("resources[%q].fields[%q].delivery", r.Name, field.Name),
+							"provider_id requires a delivery ID source")
+					}
+				}
+			}
+		}
 	}
 	for _, match := range SetupDeliveryURL.FindAllStringSubmatch(m.Webhook.Setup, -1) {
 		switch resource := match[1]; {

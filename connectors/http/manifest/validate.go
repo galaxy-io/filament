@@ -314,7 +314,7 @@ func (m *Manifest) validateSemantics() error {
 			if f.Type == "" {
 				_ = agg.Addf(fieldPath+".type", "is required")
 			}
-			if f.Path == "" && len(f.Shape) == 0 {
+			if f.Path == "" && len(f.Shape) == 0 && f.Delivery == "" {
 				_ = agg.Addf(fieldPath+".path", "either path or shape is required")
 			}
 			if f.Mode != "" && f.Mode != "raw" && f.Mode != "remainder" {

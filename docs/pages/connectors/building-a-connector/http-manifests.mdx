@@ -406,6 +406,14 @@ webhook:
   deduplicate: {by: delivery_id}
   setup: Set the form's webhook URL to {{delivery_url:submissions}}.
 
+resources:
+  - name: submissions
+    mode: webhook
+    primary_key: [submission_id]
+    fields:
+      submission_id: {delivery: provider_id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
 ```
 
 - `verify` selects a verification profile. With `hmac` or
@@ -416,6 +424,12 @@ webhook:
   original is in the inbox. For a sender without a retry-stable ID, use
   `deduplicate: {by: none}`. Each accepted request gets a new receipt, so a
   retry can produce duplicate rows.
+- `delivery: id` projects Filament's receipt ID. `delivery: provider_id`
+  projects the sender's ID when the endpoint has one. `delivery: received_at`
+  projects when Filament accepted the request.
+- A delivery may contain several rows. Every row receives the same delivery
+  metadata, so use a per-record key or a composite key for a batch.
+
 Existing manifests can keep using `webhook.verifier` with the delivery ID
 defined by the profile. That form retains its existing deduplication behavior.
 

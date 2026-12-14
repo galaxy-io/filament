@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
@@ -147,6 +148,93 @@ func TestWebhookDeliveriesProjectLikeResponses(t *testing.T) {
 		if got[key] != event {
 			t.Fatalf("rows = %v, want %v", got, want)
 		}
+	}
+}
+
+// A webhook field with a delivery key reads what Filament recorded about the
+// delivery, so a header-only provider ID can key the row. The body is left
+// alone: its own delivery object stays readable by path and in the remainder.
+func TestWebhookFieldsReadDeliveryMetadata(t *testing.T) {
+	ctx := context.Background()
+	src := NewManifest([]byte(`version: 1
+name: forms
+display_name: Forms
+description: Delivery metadata fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+webhook:
+  verifier: {profile: standard_webhooks}
+resources:
+  - name: orders
+    path: /orders
+    primary_key: [id]
+    fields: {id: string}
+  - name: submissions_webhook
+    mode: webhook
+    records: $.items
+    primary_key: [event_id]
+    fields:
+      submission_id: {delivery: provider_id, type: string}
+      delivery_id: {delivery: id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      event_id: string
+      email: string
+      carrier: {path: delivery.carrier, type: string}
+      raw: {path: $, type: json, mode: remainder}
+`))
+	if src.manifestErr != nil {
+		t.Fatal(src.manifestErr)
+	}
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"ingestion": filament.IngestionBoth})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(ctx) })
+
+	sink := &collectSink{}
+	accepted := time.Date(2026, 12, 13, 10, 30, 0, 123000000, time.UTC)
+	err := src.writeDeliveries(ctx, newRowSink(ctx, src, sink), []stream.Delivery{{Delivery: inbox.Delivery{
+		ID: "d1", ProviderDeliveryID: "sub_42", AcceptedAt: accepted, Resource: "submissions_webhook",
+		Body: []byte(`{"items":[
+			{"event_id":"event-1","email":"ada@example.com","delivery":{"carrier":"ups","id":"from-body"}},
+			{"event_id":"event-2","email":"bob@example.com","delivery":{"carrier":"dhl"},"extra":1}]}`),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.records) != 2 {
+		t.Fatalf("rows = %d, want 2", len(sink.records))
+	}
+	for i, want := range []struct{ id, email, carrier string }{{"event-1", "ada@example.com", "ups"}, {"event-2", "bob@example.com", "dhl"}} {
+		var row struct {
+			SubmissionID string         `json:"submission_id"`
+			DeliveryID   string         `json:"delivery_id"`
+			ReceivedAt   string         `json:"received_at"`
+			Email        string         `json:"email"`
+			Carrier      string         `json:"carrier"`
+			Raw          map[string]any `json:"raw"`
+		}
+		if err := json.Unmarshal(sink.records[i].Data, &row); err != nil {
+			t.Fatal(err)
+		}
+		// Every record of one delivery carries the same metadata.
+		if row.SubmissionID != "sub_42" || row.DeliveryID != "d1" || row.Email != want.email || row.Carrier != want.carrier {
+			t.Fatalf("row %d = %s", i, sink.records[i].Data)
+		}
+		if got, err := time.Parse(time.RFC3339Nano, row.ReceivedAt); err != nil || !got.Equal(accepted) {
+			t.Fatalf("row %d received_at = %q, want %s", i, row.ReceivedAt, accepted)
+		}
+		if sink.records[i].ID != want.id {
+			t.Fatalf("row %d key = %q, want %q", i, sink.records[i].ID, want.id)
+		}
+	}
+	var first struct {
+		Raw map[string]any `json:"raw"`
+	}
+	_ = json.Unmarshal(sink.records[0].Data, &first)
+	// The remainder drops only what a path projected, never delivery metadata.
+	if body, _ := first.Raw["delivery"].(map[string]any); body["id"] != "from-body" || body["carrier"] != nil {
+		t.Fatalf("remainder = %v, want the unprojected delivery.id kept", first.Raw)
 	}
 }
 
