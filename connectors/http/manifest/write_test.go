@@ -366,6 +366,7 @@ func TestResourceWritesMethodMustBeWriteCapable(t *testing.T) {
 		t.Fatal("expected GET to be rejected as a write method")
 	}
 }
+
 func TestResourceWritesRejectsMissingFieldSet(t *testing.T) {
 	const manifestYAML = `version: 1
 name: fixture
