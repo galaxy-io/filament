@@ -19,12 +19,12 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("databrickszerobus sink: %w", err)
 	}
-	if s.persistent != nil {
+	if s.exactlyOnce() != nil {
 		return s.applyPersistent(ctx, b)
 	}
-	stream, ok := s.streams[b.Resource]
-	if !ok {
-		return filament.WriteReceipt{}, fmt.Errorf("databrickszerobus sink: no schema ensured for resource %q", b.Resource)
+	stream, err := s.arrowStream(ctx, b.Resource)
+	if err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	rec := conformRecord(s.schemas[b.Resource], b.Rows())
 	defer rec.Release()

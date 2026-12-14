@@ -60,8 +60,9 @@ type Sink struct {
 	schemas     map[string]*arrow.Schema
 	schemaReady bool
 	setupErrs   []error
-	// persistent is set for exactly_once delivery in a continuous run, which
-	// writes JSON records to persistent streams instead of Arrow batches.
+	// persistent is set for exactly_once delivery. Once a continuous run
+	// resumes it, the write sends JSON records to persistent streams instead
+	// of Arrow batches.
 	persistent *persistentState
 }
 
@@ -160,9 +161,10 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.schemaReady = false
 	s.setupErrs = nil
 	s.persistent = nil
-	// Only a continuous run certifies evidence, so a bounded run keeps the
-	// Arrow Flight path whatever the delivery.
-	if delivery == deliveryExactlyOnce && run.Options.Execution == filament.ExecutionContinuous {
+	// The runner opens each write of a continuous run as a bounded one, so the
+	// run's execution is not known here. ResumeEvidence, which only a
+	// continuous run calls, switches the write to persistent streams.
+	if delivery == deliveryExactlyOnce {
 		s.persistent = newPersistentState()
 	}
 	return nil
@@ -174,7 +176,7 @@ func (s *Sink) Commit(ctx context.Context) error {
 	if s.client == nil {
 		return nil
 	}
-	if s.persistent != nil {
+	if s.exactlyOnce() != nil {
 		return s.finishPersistent(true)
 	}
 	var first error

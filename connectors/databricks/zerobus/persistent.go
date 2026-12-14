@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/galaxy-io/filament"
@@ -81,8 +82,13 @@ type persistentWrite struct {
 	writes bool
 }
 
-// persistentState holds the exactly-once side of the sink for one write.
+// persistentState holds the exactly-once side of the sink for one write. Open
+// sets it for exactly_once delivery. It takes over the writes only once
+// ResumeEvidence runs, which only a continuous run does, so a bounded run
+// keeps the Arrow Flight path whatever the delivery.
 type persistentState struct {
+	// active records that ResumeEvidence ran for this write.
+	active   atomic.Bool
 	mu       sync.Mutex
 	evidence map[string]resumed
 	writes   map[string]*persistentWrite
@@ -107,6 +113,19 @@ func validateDelivery(s string) error {
 
 var _ filament.EvidenceSink = (*Sink)(nil)
 
+// KeepsEvidence reports exactly_once delivery. With at_least_once the runner
+// treats the sink as one without the evidence contract.
+func (s *Sink) KeepsEvidence() bool { return s.persistent != nil }
+
+// exactlyOnce returns the persistent side of the sink once a continuous run
+// resumed it, and nil while the write goes through Arrow Flight.
+func (s *Sink) exactlyOnce() *persistentState {
+	if s.persistent == nil || !s.persistent.active.Load() {
+		return nil
+	}
+	return s.persistent
+}
+
 // ResumeEvidence keeps the certified state of each destination's persistent
 // stream for the epoch about to begin. Evidence for another table, which a
 // pipeline change can hand over, is dropped, so that destination starts a new
@@ -118,6 +137,7 @@ func (s *Sink) ResumeEvidence(_ context.Context, certified map[string]filament.R
 	p := s.persistent
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.active.Store(true)
 	clear(p.evidence)
 	for destination, r := range certified {
 		if r.Evidence.Format != evidenceFormat {
@@ -141,10 +161,10 @@ func (s *Sink) ResumeEvidence(_ context.Context, certified map[string]filament.R
 // Evidence reports, for each destination this write sent to, its stream and
 // the last offset the coming Commit makes durable.
 func (s *Sink) Evidence() (map[string]filament.ReceiptEvidence, error) {
-	if s.persistent == nil {
+	p := s.exactlyOnce()
+	if p == nil {
 		return nil, nil
 	}
-	p := s.persistent
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make(map[string]filament.ReceiptEvidence, len(p.writes))
@@ -283,10 +303,10 @@ func (s *Sink) resumePersistent(ctx context.Context, table, id string) (persiste
 // With flush unset it only closes them, which still delivers what the SDK
 // queued.
 func (s *Sink) finishPersistent(flush bool) error {
-	if s.persistent == nil {
+	p := s.exactlyOnce()
+	if p == nil {
 		return nil
 	}
-	p := s.persistent
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer clear(p.writes)

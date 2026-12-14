@@ -105,7 +105,8 @@ func (s *fakePersistent) Close() error {
 }
 
 // eosWrite is one exactly_once boundary of the sink against the fake server:
-// a fresh instance, as a continuous run gets for each epoch.
+// a fresh instance, as a continuous run gets for each epoch. The runner opens
+// each write as a bounded one, so only ResumeEvidence says it is continuous.
 type eosWrite struct {
 	t    *testing.T
 	sink *Sink
@@ -119,7 +120,7 @@ func openEOS(t *testing.T, server *fakePersistentServer, certified map[string]fi
 		Run:           "run-1",
 		Sink:          filament.Ref{Connector: sinkName, Config: map[string]any{"workspace_url": "https://dbc-test.cloud.databricks.com", "zerobus_endpoint": "1234.zerobus.us-west-2.cloud.databricks.com", "client_id": "app-id", "client_secret": "secret", "catalog": "main", "schema": "sales", "delivery": "exactly_once"}},
 		WritePolicies: map[string]filament.WritePolicy{"": filament.WritePolicyForIngestion(filament.IngestionFullAppend)},
-		Options:       filament.RunOptions{Execution: filament.ExecutionContinuous},
+		Options:       filament.RunOptions{Execution: filament.ExecutionBounded},
 	}
 	ctx := context.Background()
 	if err := s.Open(ctx, run); err != nil {
@@ -374,15 +375,58 @@ func TestExactlyOnceRejectsOutOfOrderBatches(t *testing.T) {
 	}
 }
 
-// A bounded run keeps the Arrow Flight path, since nothing certifies evidence.
+// A bounded run never calls ResumeEvidence, so with exactly_once delivery it
+// still lands through Arrow Flight, opening the stream at the first Apply.
 func TestExactlyOnceBoundedRunUsesArrow(t *testing.T) {
-	fc := &fakeClient{}
+	ctx := context.Background()
+	fc := &fakeClient{persistent: &fakePersistentServer{}}
 	s := openTestSink(t, fc, map[string]any{"delivery": "exactly_once"})
-	if s.persistent != nil {
-		t.Fatal("bounded run took the persistent path")
+	if !s.KeepsEvidence() {
+		t.Fatal("exactly_once delivery keeps no evidence")
+	}
+	rs := testSchema()
+	if err := s.EnsureSchema(ctx, "users", rs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := testBatch(t, rs)
+	defer b.Release()
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	if _, err := s.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := fc.streams["main.sales.users"]
+	if st == nil || len(st.ingested) != 1 || st.flushed != 1 {
+		t.Fatalf("arrow stream = %+v, want one batch ingested and flushed", st)
+	}
+	if n := len(fc.persistent.streams); n != 0 {
+		t.Fatalf("bounded run opened %d persistent streams", n)
+	}
+	if evidence, err := s.Evidence(); err != nil || len(evidence) != 0 {
+		t.Fatalf("bounded run evidence = %v, %v", evidence, err)
 	}
 	if err := s.Validate(filament.NewConfig(map[string]any{"workspace_url": "https://x.cloud.databricks.com", "zerobus_endpoint": "e", "client_id": "a", "client_secret": "b", "catalog": "c", "delivery": "twice"})); err == nil {
 		t.Fatal("unknown delivery accepted")
+	}
+}
+
+// With the default at_least_once delivery the sink keeps no evidence, so a
+// continuous run treats it as a sink without the contract.
+func TestAtLeastOnceKeepsNoEvidence(t *testing.T) {
+	for _, delivery := range []any{nil, "at_least_once"} {
+		extra := map[string]any{}
+		if delivery != nil {
+			extra["delivery"] = delivery
+		}
+		if s := openTestSink(t, &fakeClient{}, extra); s.KeepsEvidence() {
+			t.Fatalf("delivery %v keeps evidence", delivery)
+		}
 	}
 }
 
