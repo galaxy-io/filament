@@ -49,6 +49,38 @@ func TestParseWebhookResource(t *testing.T) {
 	}
 }
 
+func TestParseWebhookVerificationAndDeduplication(t *testing.T) {
+	const resource = `
+  - name: live
+    mode: webhook
+    fields: {id: string}`
+	const verify = "webhook:\n  verify: {profile: shared_secret_header}"
+	const deduplicate = "\n  deduplicate: {by: delivery_id}"
+	const identity = "\n  delivery_id: {header: X-Delivery}"
+	parse := func(block, fields string) (*Manifest, error) {
+		input := strings.Replace(strings.Replace(webhookBase, "%s", block, 1), "%s", fields, 1)
+		return Parse([]byte(input))
+	}
+	for _, block := range []string{verify + "\n  deduplicate: {by: none}", verify + identity + deduplicate} {
+		m, err := parse(block, resource)
+		if err != nil || m.Webhook.Verification().Profile != "shared_secret_header" || len(m.IngressJSON()) == 0 {
+			t.Fatalf("parse %q = %v, %v", block, m, err)
+		}
+	}
+	for name, tc := range map[string]struct{ block, resource, want string }{
+		"no deduplication policy": {verify, resource, "requires deduplicate.by"},
+		"no ID source":            {verify + deduplicate, resource, "requires a delivery_id source"},
+		"two ID sources":          {verify + "\n  delivery_id: {header: X-Delivery, body: id}" + deduplicate, resource, "/webhook/delivery_id"},
+		"mixed declarations":      {validWebhookBlock + identity + deduplicate, resource, "require verify"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parse(tc.block, tc.resource); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("parse = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseRejectsInvalidWebhooks(t *testing.T) {
 	for name, tc := range map[string]struct{ block, resource string }{
 		"no webhook block": {"", `

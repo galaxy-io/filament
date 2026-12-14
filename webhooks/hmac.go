@@ -106,6 +106,10 @@ type hmacVerifier struct {
 var _ KeyFormat = hmacVerifier{}
 
 func newHMAC(params json.RawMessage) (Verifier, error) {
+	return buildHMAC(params, nil)
+}
+
+func buildHMAC(params json.RawMessage, ingressID *ValueSource) (Verifier, error) {
 	var p HMACParams
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
@@ -121,7 +125,7 @@ func newHMAC(params json.RawMessage) (Verifier, error) {
 	if err := v.normalizeKey(); err != nil {
 		return nil, err
 	}
-	if err := v.id.validate("hmac: delivery_id"); err != nil {
+	if v.id, err = verifierID(p.DeliveryID, ingressID); err != nil {
 		return nil, err
 	}
 	signed := p.Signed
@@ -130,6 +134,9 @@ func newHMAC(params json.RawMessage) (Verifier, error) {
 	}
 	if v.signed, err = parseSigned(signed); err != nil {
 		return nil, err
+	}
+	if slices.Contains(v.signed, placeholderDeliveryID) && v.id == (ValueSource{}) {
+		return nil, errors.New("hmac: signed uses {delivery_id} but no delivery ID source is configured")
 	}
 	if err := v.normalizeTimestamp(strings.Contains(signed, placeholderTimestamp)); err != nil {
 		return nil, err
@@ -255,7 +262,7 @@ func parseSigned(template string) ([]string, error) {
 }
 
 func (v hmacVerifier) Verify(header http.Header, body []byte, keys [][]byte, now time.Time) (string, error) {
-	id, err := deliveryID(v.id, header, body)
+	id, err := optionalDeliveryID(v.id, header, body)
 	if err != nil {
 		return "", err
 	}

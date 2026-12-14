@@ -117,6 +117,60 @@ func TestReceiverSingleURLNeedsRoute(t *testing.T) {
 	}
 }
 
+func TestReceiverVerificationAndDeduplication(t *testing.T) {
+	path := "/hooks/" + receiverSource + "/submissions"
+	for _, tc := range []struct {
+		name, profile, params, body, header, value, wantID string
+		ingress                                            Ingress
+	}{
+		{
+			name: "signed submission ID", profile: HMAC,
+			params: `{"signature":{"header":"Framer-Signature","prefix":"sha256="},"signed":"{body}{delivery_id}"}`,
+			body:   `{"name":"Ada"}`, header: "Framer-Webhook-Submission-Id", value: "submission-1", wantID: "submission-1",
+			ingress: Ingress{Deduplicate: DeduplicateDeliveryID, DeliveryID: &ValueSource{Header: "framer-webhook-submission-id"}},
+		},
+		{
+			name: "no sender ID", profile: SharedSecretHeader,
+			params: `{"prefix":"Bearer "}`, body: `{"name":"Ada"}`, header: "Authorization", value: "Bearer k",
+			ingress: Ingress{Deduplicate: DeduplicateNone},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ingress, err := ParseIngress(StoredIngress(tc.ingress))
+			if err != nil {
+				t.Fatal(err)
+			}
+			box := &stubInbox{}
+			h := &Receiver{Inbox: box, Endpoints: stubResolver{Resolved{
+				Endpoint: Endpoint{
+					Tenant: filament.DefaultTenantID, SourceID: receiverSource, Verifier: tc.profile,
+					VerifierParams: json.RawMessage(tc.params), Ingress: ingress,
+					Enabled: true, Accepting: true, Resources: []string{"submissions"},
+				},
+				Keys: [][]byte{[]byte("k")},
+			}}}
+			request := func(value string) *http.Request {
+				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+				r.Header.Set(tc.header, value)
+				if tc.profile == HMAC {
+					r.Header.Set("Framer-Signature", "sha256="+hex.EncodeToString(sign(sha256.New, []byte("k"), []byte(tc.body+tc.value))))
+				}
+				return r
+			}
+			if w := serve(h, request("changed")); w.Code != http.StatusUnauthorized || len(box.accepted) != 0 {
+				t.Fatalf("changed request: status %d, accepted %d", w.Code, len(box.accepted))
+			}
+			if w := serve(h, request(tc.value)); w.Code != http.StatusAccepted || len(box.accepted) != 1 {
+				t.Fatalf("verified request: status %d, accepted %d", w.Code, len(box.accepted))
+			}
+			if got := box.accepted[0]; got.ProviderDeliveryID != tc.wantID ||
+				got.SkipDeduplication != (tc.ingress.Deduplicate == DeduplicateNone) {
+				t.Fatalf("delivery: %+v", got)
+			}
+		})
+	}
+}
+
 func TestIngressValidate(t *testing.T) {
 	for name, ingress := range map[string]Ingress{
 		"route without events": {Route: &Route{Event: ValueSource{Header: "X-Event"}}},

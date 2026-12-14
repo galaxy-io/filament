@@ -143,16 +143,21 @@
     },
     "webhook": {
       "type": "object",
-      "required": ["verifier"],
+      "oneOf": [
+        { "required": ["verifier"] },
+        { "required": ["verify"] }
+      ],
       "additionalProperties": false,
       "properties": {
-        "verifier": {
+        "verifier": { "$ref": "#/$defs/webhook_verifier" },
+        "verify": { "$ref": "#/$defs/webhook_verifier" },
+        "delivery_id": { "$ref": "#/$defs/webhook_value" },
+        "deduplicate": {
           "type": "object",
-          "required": ["profile"],
+          "required": ["by"],
           "additionalProperties": false,
           "properties": {
-            "profile": { "type": "string", "minLength": 1 },
-            "params": { "type": "object" }
+            "by": { "enum": ["delivery_id", "none"] }
           }
         },
         "route": {
@@ -365,6 +370,15 @@
             }
           }
         }
+      }
+    },
+    "webhook_verifier": {
+      "type": "object",
+      "required": ["profile"],
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "type": "string", "minLength": 1 },
+        "params": { "type": "object" }
       }
     },
     "webhook_value": {

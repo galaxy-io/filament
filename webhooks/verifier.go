@@ -21,7 +21,7 @@ const GenericHMAC = "generic_hmac_sha256"
 var ErrUnauthorized = errors.New("webhook delivery is not authenticated")
 
 // Verifier authenticates one provider's delivery format. It returns the
-// provider's delivery ID, which deduplicates retries, or ErrUnauthorized.
+// sender's delivery ID when configured, or ErrUnauthorized on failure.
 // keys holds every currently valid signing key, primary first.
 type Verifier interface {
 	Verify(header http.Header, body []byte, keys [][]byte, now time.Time) (deliveryID string, err error)
@@ -66,6 +66,35 @@ func BuildVerifier(name string, params json.RawMessage) (Verifier, error) {
 		return nil, fmt.Errorf("unknown verifier %q", name)
 	}
 	return p.(Profile)(params)
+}
+
+// BuildIngressVerifier binds a manifest's delivery ID source to profiles that
+// read configurable IDs. Other profiles supply an ID as part of their protocol.
+func BuildIngressVerifier(name string, params json.RawMessage, ingress Ingress) (Verifier, error) {
+	if err := ingress.Validate(); err != nil {
+		return nil, err
+	}
+	if ingress.Deduplicate == "" {
+		return BuildVerifier(name, params)
+	}
+	switch name {
+	case HMAC, SharedSecretHeader:
+		var id ValueSource
+		if ingress.DeliveryID != nil {
+			id = ingress.DeliveryID.canonical()
+		} else if ingress.Deduplicate == DeduplicateDeliveryID {
+			return nil, errors.New("deduplicating by delivery ID requires a delivery_id source")
+		}
+		if name == HMAC {
+			return buildHMAC(params, &id)
+		}
+		return buildSharedSecretHeader(params, &id)
+	default:
+		if ingress.DeliveryID != nil {
+			return nil, fmt.Errorf("verifier %q does not accept a configurable delivery_id", name)
+		}
+		return BuildVerifier(name, params)
+	}
 }
 
 func emptyParams(params json.RawMessage) bool {

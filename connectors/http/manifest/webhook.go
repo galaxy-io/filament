@@ -27,9 +27,12 @@ const IngestionField = "ingestion"
 // WebhookSpec declares that the provider can push records to Filament. A
 // connection receives them when its IngestionField includes webhooks.
 type WebhookSpec struct {
-	// Verifier selects a webhooks verifier profile and its parameters. The
-	// server authenticates deliveries with it, without the manifest.
-	Verifier WebhookVerifier `yaml:"verifier"`
+	// Verify selects a profile that authenticates the sender's request.
+	Verify WebhookVerifier `yaml:"verify,omitempty"`
+	// Verifier is the legacy form with identity defined in the profile.
+	Verifier    WebhookVerifier       `yaml:"verifier,omitempty"`
+	DeliveryID  *WebhookValue         `yaml:"delivery_id,omitempty"`
+	Deduplicate *WebhookDeduplication `yaml:"deduplicate,omitempty"`
 	// Route, when set, accepts every delivery at the endpoint's single URL
 	// and routes it to the webhook resource whose events name its type.
 	Route *WebhookRoute `yaml:"route,omitempty"`
@@ -41,6 +44,18 @@ type WebhookSpec struct {
 	// or "provider" when the provider generates it and the user copies it
 	// into the connection.
 	Secret string `yaml:"secret,omitempty"`
+}
+
+type WebhookDeduplication struct {
+	By webhooks.Deduplication `yaml:"by"`
+}
+
+// Verification returns the profile declaration the manifest uses.
+func (s WebhookSpec) Verification() WebhookVerifier {
+	if s.Verify.Profile != "" {
+		return s.Verify
+	}
+	return s.Verifier
 }
 
 // WebhookVerifier names a verifier profile and its parameters.
@@ -78,6 +93,13 @@ func (m *Manifest) Ingress() webhooks.Ingress {
 	var out webhooks.Ingress
 	if m.Webhook == nil {
 		return out
+	}
+	if id := m.Webhook.DeliveryID; id != nil {
+		source := id.source()
+		out.DeliveryID = &source
+	}
+	if deduplication := m.Webhook.Deduplicate; deduplication != nil {
+		out.Deduplicate = deduplication.By
 	}
 	if route := m.Webhook.Route; route != nil {
 		events := map[string]string{}
@@ -192,13 +214,6 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 		_ = agg.Addf("webhook", "declares no resources with mode: webhook")
 	}
 	validateWebhookConfig(agg, m)
-	params, err := m.Webhook.Verifier.ParamsJSON()
-	if err == nil {
-		_, err = webhooks.BuildVerifier(m.Webhook.Verifier.Profile, params)
-	}
-	if err != nil {
-		_ = agg.Addf("webhook.verifier", "%v", err)
-	}
 	if m.Webhook.Route != nil && len(events) == 0 {
 		_ = agg.Addf("webhook.route", "no webhook resource lists events")
 	}
@@ -207,7 +222,7 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 	if ingress.Route != nil && len(ingress.Route.Events) == 0 {
 		ingress.Route = nil
 	}
-	if err := ingress.Validate(); err != nil {
+	if err := validateWebhookVerification(m, ingress); err != nil {
 		_ = agg.Addf("webhook", "%v", err)
 	}
 	for _, match := range SetupDeliveryURL.FindAllStringSubmatch(m.Webhook.Setup, -1) {
@@ -218,6 +233,26 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 			_ = agg.Addf("webhook.setup", "%s names %q, which is not a webhook resource", match[0], resource)
 		}
 	}
+}
+
+func validateWebhookVerification(m *Manifest, ingress webhooks.Ingress) error {
+	v := m.Webhook.Verification()
+	if m.Webhook.Verify.Profile != "" {
+		if ingress.Deduplicate == "" {
+			return fmt.Errorf("verify requires deduplicate.by")
+		}
+		if _, ok := v.Params["delivery_id"]; ok {
+			return fmt.Errorf("declare delivery_id next to verify")
+		}
+	} else if m.Webhook.DeliveryID != nil || m.Webhook.Deduplicate != nil {
+		return fmt.Errorf("delivery_id and deduplicate require verify")
+	}
+	params, err := v.ParamsJSON()
+	if err != nil {
+		return err
+	}
+	_, err = webhooks.BuildIngressVerifier(v.Profile, params, ingress)
+	return err
 }
 
 // validateWebhookConfig checks the config of a manifest with a webhook block.

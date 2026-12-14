@@ -47,7 +47,8 @@ func webhookSpec(m *manifest.Manifest) *filament.WebhookSpec {
 		return nil
 	}
 	// Validation built the verifier from these params, so they encode.
-	params, _ := m.Webhook.Verifier.ParamsJSON()
+	verification := m.Webhook.Verification()
+	params, _ := verification.ParamsJSON()
 	var resources []string
 	for _, r := range m.Resources {
 		if r.IsWebhook() {
@@ -55,7 +56,7 @@ func webhookSpec(m *manifest.Manifest) *filament.WebhookSpec {
 		}
 	}
 	return &filament.WebhookSpec{
-		Verifier: m.Webhook.Verifier.Profile, VerifierParams: params, Ingress: m.IngressJSON(),
+		Verifier: verification.Profile, VerifierParams: params, Ingress: m.IngressJSON(),
 		IngestionField: manifest.IngestionField, Setup: m.Webhook.Setup, Resources: resources,
 		SecretIssuer: m.Webhook.Secret,
 	}

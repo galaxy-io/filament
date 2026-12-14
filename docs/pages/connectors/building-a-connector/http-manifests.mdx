@@ -389,6 +389,36 @@ For static discovery, `default_resources: [issues, comments]` sets the initial
 selection when creating a pipeline. All resources remain listed and selectable.
 Omit it to select all by default, or use `[]` to select none by default.
 
+### Receive webhooks
+
+Use the top-level `webhook` block to describe how Filament verifies a request
+and recognizes a retry. Declare the row shape and primary key on each
+`mode: webhook` resource.
+
+```yaml
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Framer-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+  delivery_id: {header: Framer-Webhook-Submission-Id}
+  deduplicate: {by: delivery_id}
+  setup: Set the form's webhook URL to {{delivery_url:submissions}}.
+
+```
+
+- `verify` selects a verification profile. With `hmac` or
+  `shared_secret_header`, configure a sender ID with `delivery_id: {header: ...}`
+  or `delivery_id: {body: ...}`. Profiles such as `standard_webhooks` read the
+  ID specified by their protocol.
+- `deduplicate: {by: delivery_id}` uses that ID to recognize retries while the
+  original is in the inbox. For a sender without a retry-stable ID, use
+  `deduplicate: {by: none}`. Each accepted request gets a new receipt, so a
+  retry can produce duplicate rows.
+Existing manifests can keep using `webhook.verifier` with the delivery ID
+defined by the profile. That form retains its existing deduplication behavior.
+
 ### Asynchronous exports
 
 Use `mode: export` for a finite read that creates a job, waits for readiness,
