@@ -24,7 +24,7 @@ import ObservabilityPageActions from "@/pages/observability/components/Observabi
 import ObservabilityPipelinesWidget from "@/pages/observability/components/pipelines/ObservabilityPipelinesWidget";
 import ObservabilityRunsTableWidget from "@/pages/observability/components/runs/ObservabilityRunsTableWidget";
 import ObservabilityScheduledWidget from "@/pages/observability/components/scheduled/ObservabilityScheduledWidget";
-import ObservabilitySetupChecklist from "@/pages/observability/components/setup/ObservabilitySetupChecklist";
+import ObservabilitySetup from "@/pages/observability/components/setup/ObservabilitySetup";
 import {
   OBSERVABILITY_BLOCK_CONNECTIONS_HEIGHT,
   OBSERVABILITY_BLOCK_MIN_HEIGHT,
@@ -88,10 +88,6 @@ const ObservabilityPage: FC = () => {
     openFlow(Flow.CREATE_PIPELINE);
   };
 
-  if (!isComplete) {
-    return <ObservabilitySetupChecklist />;
-  }
-
   return (
     <PageLayout
       header={<GalaxyFilamentWordmark size={OBSERVABILITY_WORDMARK_SIZE} ariaLabel="Filament" />}
@@ -106,32 +102,36 @@ const ObservabilityPage: FC = () => {
           />
         </>
       }
-      banner={<ObservabilityFailuresBanner />}
+      banner={isComplete ? <ObservabilityFailuresBanner /> : undefined}
     >
-      <ChartGroupProvider shouldShareTooltip>
-        <ScrollArea ref={scrollRef} className={OBSERVABILITY_PAGE_SCROLL_CSS}>
-          <ObservabilityLayout>
-            <Flex direction={FlexDirection.COLUMN} gap={12} padding={16} fillWidth>
-              <ObservabilityBand />
-              <ObservabilityBlock>
-                <ObservabilityPipelinesWidget />
-                <ObservabilityBlockSide>
-                  <ObservabilityScheduledWidget />
-                  <ObservabilityConnectionsWidget kind={ConnectorKind.SOURCE} />
-                  <ObservabilityConnectionsWidget kind={ConnectorKind.SINK} />
-                </ObservabilityBlockSide>
-              </ObservabilityBlock>
+      {isComplete ? (
+        <ChartGroupProvider shouldShareTooltip>
+          <ScrollArea ref={scrollRef} className={OBSERVABILITY_PAGE_SCROLL_CSS}>
+            <ObservabilityLayout>
+              <Flex direction={FlexDirection.COLUMN} gap={12} padding={16} fillWidth>
+                <ObservabilityBand />
+                <ObservabilityBlock>
+                  <ObservabilityPipelinesWidget />
+                  <ObservabilityBlockSide>
+                    <ObservabilityScheduledWidget />
+                    <ObservabilityConnectionsWidget kind={ConnectorKind.SOURCE} />
+                    <ObservabilityConnectionsWidget kind={ConnectorKind.SINK} />
+                  </ObservabilityBlockSide>
+                </ObservabilityBlock>
+              </Flex>
+            </ObservabilityLayout>
+            <Flex
+              ref={takeoverRef}
+              direction={FlexDirection.COLUMN}
+              height={OBSERVABILITY_RUNS_TAKEOVER_HEIGHT}
+            >
+              <ObservabilityRunsTableWidget />
             </Flex>
-          </ObservabilityLayout>
-          <Flex
-            ref={takeoverRef}
-            direction={FlexDirection.COLUMN}
-            height={OBSERVABILITY_RUNS_TAKEOVER_HEIGHT}
-          >
-            <ObservabilityRunsTableWidget />
-          </Flex>
-        </ScrollArea>
-      </ChartGroupProvider>
+          </ScrollArea>
+        </ChartGroupProvider>
+      ) : (
+        <ObservabilitySetup />
+      )}
     </PageLayout>
   );
 };
