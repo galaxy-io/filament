@@ -193,7 +193,7 @@ Never write an absolute path (`to: "/pipelines"`) or a route id (`from: "/_app/â
 - `_app` `beforeLoad` returns `DEFAULT_SESSION` when `authConfig.issuer` is empty, otherwise fetches `GetSession` and redirects to `/login?returnTo=` **only** on `Code.Unauthenticated`. Any other error propagates, so an identity-provider outage renders the root error instead of a login page that blames the user.
 - Host code reads the session with `useRouteContext({ from: "/_app" })`. Seed avatars from `session.userId`, never from email or name.
 - `useSignOut` (`host/auth/hooks/useSignOut.ts`) calls the Logout RPC, navigates to `/login` with `replace`, then clears the query client.
-- Library code never reads the session. A library surface that depends on permissions asks the API (`useCanManageTeam`), and gates its query with `enabled` so a signed-out view sends nothing.
+- Library code never reads the session. A library surface that depends on permissions asks the API (the `api/queries/access.ts` hooks). `useTeamAccess` takes `enabled`, so a signed-out view sends nothing.
 
 ## URL-driven overlays
 

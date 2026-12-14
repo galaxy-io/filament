@@ -21,6 +21,7 @@ export enum FilamentNavItem {
 export enum GalaxyProduct {
   ALCHEMY = "alchemy",
   FILAMENT = "filament",
+  LATCHKEY = "latchkey",
 }
 
 export type GalaxyProductUrls = Partial<Record<GalaxyProduct, string>>;

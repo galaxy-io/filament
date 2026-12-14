@@ -25,6 +25,8 @@ import {
 } from "@/pages/connections/components/form/types";
 import { useConnectionWebhookKeyMint } from "@/pages/connections/hooks/useConnectionWebhookKeyMint";
 
+import { useConnectionAccess, usePipelineAccess } from "@/api/queries/access";
+
 import { type UseConfirmCallbacks, useConfirm } from "@/hooks/useConfirm";
 
 import { getErrorMessage } from "@/utils/errors";
@@ -45,6 +47,10 @@ const ConnectionDrawerWebhookSigningKey: FC<ConnectionDrawerWebhookSigningKeyPro
   const [webhookSetup, setWebhookSetup] = useState<ConnectionFormWebhookSetup | undefined>();
   const isProviderIssued = isWebhookProviderIssued(webhook);
   const { mintKey, isPending } = useConnectionWebhookKeyMint();
+  const canUpdateConnection =
+    useConnectionAccess({ connectionId: connection.id }).canUpdate !== false;
+  const canUpdatePipeline =
+    usePipelineAccess({ pipelineId: endpoint?.pipelineId }).canUpdate !== false;
 
   const hasKey = !!endpoint?.hasSigningSecret;
   const isPreviousKeyActive = isWebhookPreviousKeyActive(endpoint);
@@ -81,6 +87,10 @@ const ConnectionDrawerWebhookSigningKey: FC<ConnectionDrawerWebhookSigningKeyPro
     });
 
   const renderKeyAction = () => {
+    if (!canUpdateConnection || !canUpdatePipeline) {
+      return null;
+    }
+
     if (isProviderIssued) {
       return (
         <Button

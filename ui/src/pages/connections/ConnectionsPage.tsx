@@ -36,6 +36,7 @@ import { useConnectionsSearch, useFilamentFlowOpen, useFilamentSearchUpdate } fr
 import type { FilamentLayoutSearch } from "@/module/schemas";
 import { Flow } from "@/module/types";
 
+import { usePrefetchConnectionAccess, useSuspenseConnectionAccess } from "@/api/queries/access";
 import {
   createListConnectionsInput,
   useSuspenseListConnectionsInfiniteQuery,
@@ -54,6 +55,7 @@ const ConnectionsPage: FC<ConnectionsPageProps> = ({ kind }) => {
   const updateSearch = useFilamentSearchUpdate<FilamentLayoutSearch>();
   const openFlow = useFilamentFlowOpen();
   const { q = "" } = useConnectionsSearch();
+  usePrefetchConnectionAccess();
 
   const kindPlural = CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[kind];
   const createTitle = CONNECTOR_KIND_TO_CREATE_TITLE_MAP[kind];
@@ -68,6 +70,7 @@ const ConnectionsPage: FC<ConnectionsPageProps> = ({ kind }) => {
     () => data.pages.flatMap((page) => page.connections),
     [data.pages],
   );
+  const canCreateConnection = useSuspenseConnectionAccess().canCreate !== false;
   const endRef = useEndReached({
     onEndReached: hasNextPage ? () => void fetchNextPage() : undefined,
     isEnabled: !isFetchingNextPage,
@@ -105,13 +108,15 @@ const ConnectionsPage: FC<ConnectionsPageProps> = ({ kind }) => {
           description={CONNECTOR_KIND_TO_EMPTY_MESSAGE_MAP[kind]}
           actions={
             <Flex alignItems={AlignItems.CENTER} gap={16}>
-              <Button
-                label={createTitle}
-                icon={PlusIcon}
-                variant={ButtonVariant.PRIMARY}
-                size={ButtonSize.LARGE}
-                onClick={handleOpenCreateConnectorModal}
-              />
+              {canCreateConnection && (
+                <Button
+                  label={createTitle}
+                  icon={PlusIcon}
+                  variant={ButtonVariant.PRIMARY}
+                  size={ButtonSize.LARGE}
+                  onClick={handleOpenCreateConnectorModal}
+                />
+              )}
               <DocsLink
                 label={`Learn about ${kindPlural}`}
                 path={CONNECTOR_KIND_TO_DOCS_PATH_MAP[kind]}
@@ -158,12 +163,14 @@ const ConnectionsPage: FC<ConnectionsPageProps> = ({ kind }) => {
     <PageLayout
       header={CONNECTOR_KIND_TO_PLURAL_LABEL_MAP[kind]}
       actions={
-        <Button
-          label={createTitle}
-          icon={PlusIcon}
-          variant={ButtonVariant.PRIMARY}
-          onClick={handleOpenCreateConnectorModal}
-        />
+        canCreateConnection && (
+          <Button
+            label={createTitle}
+            icon={PlusIcon}
+            variant={ButtonVariant.PRIMARY}
+            onClick={handleOpenCreateConnectorModal}
+          />
+        )
       }
       toolbar={<ListSearch placeholder={`Search ${kindPlural}`} />}
     >

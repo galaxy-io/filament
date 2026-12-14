@@ -23,6 +23,7 @@ import {
   PipelineCanvasValidationIssueKind,
 } from "@/pages/pipelines/canvas/types";
 import { groupTransformIssuesByStep } from "@/pages/pipelines/components/transform/grammar/paths";
+import { usePipelineCanEdit } from "@/pages/pipelines/hooks/usePipelineCanEdit";
 import { getEdgeBlockingRequirements, getEdgeValidationErrors } from "@/pages/pipelines/utils";
 
 import { usePipelineParams } from "@/module/hooks";
@@ -98,6 +99,7 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
   const currentVersion = pipelineData.pipeline?.currentVersion;
   const executionMode = pipelineData.pipeline?.executionMode;
   const state = usePipelineCanvasState();
+  const canEdit = usePipelineCanEdit();
 
   const requestJson = useMemo(
     () =>
@@ -117,7 +119,7 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
   );
   const { data, isPending, isError, isPlaceholderData } = useValidatePipelineQuery({
     input,
-    options: { placeholderData: keepPreviousData },
+    options: { placeholderData: keepPreviousData, enabled: canEdit },
   });
   const isSettled = debouncedJson === requestJson && !isPlaceholderData;
 
@@ -136,8 +138,8 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
       invalidEdgeIds,
       edgeValidationByEdgeId,
       issues: getCanvasValidationIssues(data, edgeIdsByKey),
-      isPending: isPending || !isSettled,
+      isPending: canEdit && (isPending || !isSettled),
       isError,
     };
-  }, [data, isPending, isError, isSettled, state.edges]);
+  }, [data, canEdit, isPending, isError, isSettled, state.edges]);
 };

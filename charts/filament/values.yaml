@@ -30,6 +30,7 @@ galaxy:
   productUrls:
     alchemy: ""
     filament: ""
+    latchkey: ""
 
 server:
   webhooks:

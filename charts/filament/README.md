@@ -89,7 +89,7 @@ encryption to protect resolved connection credentials in transit.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| galaxy.productUrls | object | `{"alchemy":"","filament":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
+| galaxy.productUrls | object | `{"alchemy":"","filament":"","latchkey":""}` | Where each Galaxy product's UI is served, e.g. `alchemy: https://alchemy.example.com` (`GALAXY_<PRODUCT>_URL`). Products link to each other through these and send people back only to them. Set the same block on every product. |
 
 ## Server parameters
 

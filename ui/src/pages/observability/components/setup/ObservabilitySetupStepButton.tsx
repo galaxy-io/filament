@@ -17,12 +17,15 @@ import {
   OBSERVABILITY_SETUP_STEP_TO_LABEL_MAP,
 } from "@/pages/observability/components/setup/constants";
 import {
+  ObservabilitySetupStep,
   type ObservabilitySetupStepState,
   ObservabilitySetupStepStatus,
 } from "@/pages/observability/components/setup/types";
 
 import { useFilamentFlowOpen, useFilamentSearchUpdate } from "@/module/hooks";
 import type { FilamentFlowSeed, FilamentLayoutSearch } from "@/module/schemas";
+
+import { useSuspenseConnectionAccess, useSuspensePipelineAccess } from "@/api/queries/access";
 
 interface ObservabilitySetupStepButtonProps {
   state: ObservabilitySetupStepState;
@@ -31,6 +34,11 @@ interface ObservabilitySetupStepButtonProps {
 const ObservabilitySetupStepButton: FC<ObservabilitySetupStepButtonProps> = ({ state }) => {
   const openFlow = useFilamentFlowOpen();
   const updateSearch = useFilamentSearchUpdate<FilamentLayoutSearch>();
+
+  const canCreatePipeline = useSuspensePipelineAccess().canCreate !== false;
+  const canCreateConnection = useSuspenseConnectionAccess().canCreate !== false;
+  const canStart =
+    state.step === ObservabilitySetupStep.PIPELINE ? canCreatePipeline : canCreateConnection;
 
   const label = OBSERVABILITY_SETUP_STEP_TO_LABEL_MAP[state.step];
   const icon = OBSERVABILITY_SETUP_STEP_TO_ICON_MAP[state.step];
@@ -70,6 +78,7 @@ const ObservabilitySetupStepButton: FC<ObservabilitySetupStepButtonProps> = ({ s
         icon={icon}
         leading={<Icon component={CircleIcon} variant={IconVariant.INHERIT} />}
         onClick={() => handleOpenFlow(seed)}
+        isDisabled={!canStart}
       />
     ))
     .with({ status: ObservabilitySetupStepStatus.UPCOMING }, () => (

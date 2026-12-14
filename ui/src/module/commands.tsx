@@ -41,6 +41,7 @@ import { createFilamentFlowSearch, FilamentPath } from "@/module/paths";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 import { FilamentNavItem, Flow } from "@/module/types";
 
+import { useConnectionAccess, usePipelineAccess } from "@/api/queries/access";
 import { useListConnectionsQuery } from "@/api/queries/connections";
 import { useListPipelinesQuery } from "@/api/queries/pipelines";
 
@@ -68,6 +69,8 @@ export const useFilamentCommandItems = ({
   const { data: connectionsData } = useListConnectionsQuery({
     options: { refetchInterval: false, transport },
   });
+  const canCreatePipeline = usePipelineAccess({ transport }).canCreate !== false;
+  const canCreateConnection = useConnectionAccess({ transport }).canCreate !== false;
 
   return useMemo(() => {
     const from = mountedBase ?? base ?? ROOT_PATH;
@@ -102,14 +105,18 @@ export const useFilamentCommandItems = ({
         keywords: FILAMENT_NAV_ITEM_TO_KEYWORDS_MAP[item],
         onSelect: () => navigateFromBase(FILAMENT_NAV_ITEM_TO_PATH_MAP[item]),
       })),
-      {
-        id: "new-pipeline",
-        label: PIPELINE_CREATE_TITLE,
-        icon: PlusIcon,
-        group: FILAMENT_COMMAND_GROUP_CREATE,
-        onSelect: () => openCreateFlow(FilamentPath.PIPELINES, Flow.CREATE_PIPELINE),
-      },
-      ...CREATE_CONNECTOR_KINDS.map((kind) => ({
+      ...(canCreatePipeline
+        ? [
+            {
+              id: "new-pipeline",
+              label: PIPELINE_CREATE_TITLE,
+              icon: PlusIcon,
+              group: FILAMENT_COMMAND_GROUP_CREATE,
+              onSelect: () => openCreateFlow(FilamentPath.PIPELINES, Flow.CREATE_PIPELINE),
+            },
+          ]
+        : []),
+      ...(canCreateConnection ? CREATE_CONNECTOR_KINDS : []).map((kind) => ({
         id: FILAMENT_CONNECTOR_KIND_TO_CREATE_COMMAND_ID_MAP[kind],
         label: CONNECTOR_KIND_TO_CREATE_TITLE_MAP[kind],
         icon: PlusIcon,
@@ -152,6 +159,8 @@ export const useFilamentCommandItems = ({
     navigate,
     openFlow,
     updateSearch,
+    canCreatePipeline,
+    canCreateConnection,
     pipelinesData?.pipelines,
     connectionsData?.connections,
   ]);

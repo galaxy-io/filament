@@ -9,6 +9,7 @@ import Text, { TextVariant } from "@galaxy-io/dls/text/Text";
 
 import { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
+import { IngestionService } from "@/gen/ingestion/v1/service_pb";
 
 import ConnectorTile from "@/components/connections/ConnectorTile";
 import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
@@ -20,6 +21,8 @@ import {
 } from "@/pages/pipelines/components/create/CreatePipelineModalProvider";
 import CreatePipelineModalConnectionRowFrame from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalConnectionRowFrame";
 import { isCreatePipelineModalConnectionSelectable } from "@/pages/pipelines/components/create/utils";
+
+import { call, useCallsAllowed, useNewPipelineAccess } from "@/api/queries/access";
 
 const RowControlWrapper = styled.div`
   display: flex;
@@ -42,7 +45,19 @@ const CreatePipelineModalConnectionRow: FC<CreatePipelineModalConnectionRowProps
   const { webhook } = useConnectionWebhookSpec(connection);
 
   const isSource = kind === ConnectorKind.SOURCE;
-  const isDisabled = !isCreatePipelineModalConnectionSelectable(connection, executionMode);
+  // A webhook source's endpoint is bound to the new pipeline, which updates
+  // the connection and the pipeline.
+  const isWebhookSource = isSource && !!webhook;
+  const canUpdateConnection = useCallsAllowed(
+    isWebhookSource
+      ? [call(IngestionService.method.updateConnection, { connection: { id: connection.id } })]
+      : [],
+  )?.[0];
+  const { canUpdate: canUpdateNewPipeline } = useNewPipelineAccess();
+  const cannotRouteWebhook =
+    isWebhookSource && (canUpdateConnection === false || canUpdateNewPipeline === false);
+  const isDisabled =
+    !isCreatePipelineModalConnectionSelectable(connection, executionMode) || cannotRouteWebhook;
 
   const handleClick = () => {
     if (isSource) {

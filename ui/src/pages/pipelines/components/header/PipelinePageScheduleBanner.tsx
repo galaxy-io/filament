@@ -15,6 +15,7 @@ import { formatPipelineScheduleSummary } from "@/pages/pipelines/components/sche
 import { usePipelineParams } from "@/module/hooks";
 import { createFilamentHref, FilamentPath } from "@/module/paths";
 
+import { usePipelineAccess } from "@/api/queries/access";
 import { createGetPipelineInput, useGetPipelineQuery } from "@/api/queries/pipelines";
 
 const PipelinePageScheduleBanner: FC = () => {
@@ -23,6 +24,8 @@ const PipelinePageScheduleBanner: FC = () => {
   const { data } = useGetPipelineQuery({
     input: createGetPipelineInput(id),
   });
+  const { canUpdate, canInvoke } = usePipelineAccess({ pipelineId: id });
+  const canEditSchedule = canUpdate !== false && canInvoke !== false;
   const pipeline = data?.pipeline;
   const nextFireAt = getPipelineNextFireAt(pipeline);
   const config = pipeline?.schedule?.config;
@@ -38,13 +41,15 @@ const PipelinePageScheduleBanner: FC = () => {
       icon={CalendarIcon}
       header={`Next run ${formatRelativeTime(nextFireAt)}`}
       actions={
-        <Button
-          label="Edit schedule"
-          size={ButtonSize.SMALL}
-          variant={ButtonVariant.SECONDARY}
-          href={createFilamentHref(FilamentPath.PIPELINE_SETTINGS, { id })}
-          as={RouterLink}
-        />
+        canEditSchedule && (
+          <Button
+            label="Edit schedule"
+            size={ButtonSize.SMALL}
+            variant={ButtonVariant.SECONDARY}
+            href={createFilamentHref(FilamentPath.PIPELINE_SETTINGS, { id })}
+            as={RouterLink}
+          />
+        )
       }
     >
       {formatPipelineScheduleSummary({

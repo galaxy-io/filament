@@ -14,6 +14,7 @@ import PipelineCard from "@/components/pipelines/PipelineCard";
 
 import ConnectionDrawerSection from "@/pages/connections/components/drawer/ConnectionDrawerSection";
 import { CONNECTOR_KIND_TO_PIPELINE_SEED_MAP } from "@/pages/connections/constants";
+import { useConnectionCanCreatePipeline } from "@/pages/connections/hooks/useConnectionCanCreatePipeline";
 import { useConnectionPipelines } from "@/pages/connections/hooks/useConnectionPipelines";
 
 import { useFilamentFlowOpen } from "@/module/hooks";
@@ -25,6 +26,7 @@ interface ConnectionDrawerPipelinesProps {
 
 const ConnectionDrawerPipelines: FC<ConnectionDrawerPipelinesProps> = ({ connection }) => {
   const openFlow = useFilamentFlowOpen();
+  const canCreatePipeline = useConnectionCanCreatePipeline(connection);
   const { pipelines, connectionIdsByPipelineId, isError, isLoading } = useConnectionPipelines();
 
   const connectedPipelines = useMemo(
@@ -79,25 +81,29 @@ const ConnectionDrawerPipelines: FC<ConnectionDrawerPipelinesProps> = ({ connect
       emptyHeader="No pipelines"
       emptyMessage="This connection is not used in any pipelines."
       actions={
-        <Button
-          icon={PlusIcon}
-          ariaLabel="Create pipeline"
-          tooltip="Create pipeline"
-          variant={ButtonVariant.TERTIARY}
-          size={ButtonSize.SMALL}
-          isDisabled={!!connection.deletedAt}
-          onClick={handleCreatePipeline}
-        />
+        canCreatePipeline && (
+          <Button
+            icon={PlusIcon}
+            ariaLabel="Create pipeline"
+            tooltip="Create pipeline"
+            variant={ButtonVariant.TERTIARY}
+            size={ButtonSize.SMALL}
+            isDisabled={!!connection.deletedAt}
+            onClick={handleCreatePipeline}
+          />
+        )
       }
       emptyActions={
-        <Button
-          label="Create pipeline"
-          icon={PlusIcon}
-          variant={ButtonVariant.SECONDARY}
-          size={ButtonSize.SMALL}
-          isDisabled={!!connection.deletedAt}
-          onClick={handleCreatePipeline}
-        />
+        canCreatePipeline && (
+          <Button
+            label="Create pipeline"
+            icon={PlusIcon}
+            variant={ButtonVariant.SECONDARY}
+            size={ButtonSize.SMALL}
+            isDisabled={!!connection.deletedAt}
+            onClick={handleCreatePipeline}
+          />
+        )
       }
       isOpenInitial
       isFlush
