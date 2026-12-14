@@ -68,8 +68,10 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 
 // copierFor returns the batch's COPY renderer over all columns, built once per
 // Arrow schema (one per source builder). Column order is the schema's; the
-// destination column list is the same order.
-func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
+// destination column list is the same order. A direct COPY lands in the
+// destination table, so it renders for the destination column types; a
+// temp-table COPY renders for the staged types.
+func (tbl *table) copierFor(rows arrow.RecordBatch, direct bool) (*copier, error) {
 	schema := rows.Schema()
 	if tbl.input != nil && !tbl.input.Equal(schema) {
 		return nil, blocked(tbl.model.Resource, "batch schema differs from the schema prepared for writing")
@@ -84,22 +86,30 @@ func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
 	}
 	tbl.mu.Lock()
 	defer tbl.mu.Unlock()
-	if c := tbl.copier[schema]; c != nil {
+	cache := tbl.copier
+	if direct {
+		cache = tbl.direct
+	}
+	if c := cache[schema]; c != nil {
 		return c, nil
 	}
 	idx := make([]int, schema.NumFields())
 	for i := range idx {
 		idx[i] = i
 	}
-	c := newCopier(schema, idx, tbl.types)
-	tbl.copier[schema] = c
+	types := tbl.types
+	if direct && tbl.destTypes != nil {
+		types = tbl.destTypes
+	}
+	c := newCopier(schema, idx, types)
+	cache[schema] = c
 	return c, nil
 }
 
 // write COPYs the whole batch into the table.
 func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows)
+	c, err := tbl.copierFor(rows, true)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
@@ -171,7 +181,7 @@ func (t *Sink) upsertRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowb
 		return 0, 0, copyError("temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows)
+	c, err := tbl.copierFor(rows, false)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -231,7 +241,7 @@ func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b 
 		return filament.WriteReceipt{}, copyError("merge temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows)
+	c, err := tbl.copierFor(rows, false)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
