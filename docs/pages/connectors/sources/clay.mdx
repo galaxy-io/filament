@@ -1,0 +1,140 @@
+---
+title: "Clay source connector"
+sidebarTitle: "Clay"
+description: "Read Clay routines, credit balances and audit logs, and receive rows that Clay tables send to Filament"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-clay-dark.svg"
+---
+
+Connector ID `clay`
+
+The Clay source reads routines, credit balances and audit logs from the
+[Clay Public API](https://developers.clay.com), and receives the rows a Clay
+table sends through an HTTP API column. It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests) against
+API version `v0`. Use `clay@v0` to pin it. The connector is in preview and has
+not yet been validated against a live Clay account.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `ingestion` | Connection | `api` | `api` reads the Clay API. `webhooks` receives table rows and needs no API key. `both` does both. See [Webhooks](#webhooks). |
+| `api_key` | Connection | | Required secret. Clay API key with the Public API scope. |
+
+Create a key in Clay under **API and CLI → API keys**. A key belongs to one user
+and one workspace and sees what that user can see. Audit logs need a key that a
+workspace admin created, in a workspace with audit logs enabled. See
+[authentication](https://developers.clay.com/public-api/authentication).
+Connection testing reads `GET /me`, which every key can read.
+
+## Resources
+
+The default selection is `me`, `routines` and `credit_balance`.
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `me` | `GET /public/v0/me` | |
+| `routines` | `GET /public/v0/routines` | |
+| `credit_balance` | `GET /public/v0/credits/balance` | |
+| `audit_logs` | `POST /public/v0/audit-logs/query` | |
+
+`me` is one row naming the key's user, their role and the workspace.
+`routines` lists the Clay-managed functions, custom functions and Workflows the
+key can run, with each one's input schema as JSON. Clay marks this endpoint
+beta. `credit_balance` is one row with the workspace's remaining data credits
+and actions, and the key owner's monthly limit when one is set. `audit_logs`
+holds workspace audit events with their actor, auth, origin, outcome and
+affected resources as JSON. Every resource carries a `raw` remainder for fields
+the manifest does not project.
+
+### Coverage boundaries
+
+Clay table rows are not read through the API. Table queries need an Enterprise
+plan and a table ID, and the API has no endpoint that lists tables. Use
+[webhooks](#webhooks) to receive table rows on any plan.
+
+Workflow runs are not read yet. Their query endpoint takes a query whose grammar
+Clay serves only to an authenticated key, so the resource waits for a live
+check. Routine run results and routine input options need IDs the API cannot
+list. Search, routine runs, batch runs and privacy deletion are actions that
+spend credits or change data, so they are outside this source. Audiences and
+signals are only available through the Clay CLI. Clay's signed routine-run
+webhooks carry only a run ID, so they are not read either.
+
+## Modes
+
+`me`, `routines` and `credit_balance` support full reads. `credit_balance` has
+no key, so write it with full replace to keep one current row.
+
+`audit_logs` also reads incrementally.
+
+| Resource | Cursor field | Request parameter | Checkpoint key | Overlap |
+|---|---|---|---|---|
+| `audit_logs` | `occurred_at` | `filter.occurred_at.gte` (body) | `audit_logs_occurred_at` | 300 s |
+
+Clay returns audit events in order of `occurred_at` and `event_id`, and the
+lower bound is inclusive. The five minute overlap re-reads recent events, so
+write `audit_logs` in upsert mode on `event_id`. A first run reads every event
+in Clay's access window. Clay answers a query that runs past its deadline with
+`504`, which a very large workspace may hit on that first run.
+
+## Webhooks
+
+With `ingestion` set to `webhooks` or `both`, the connection offers
+`table_rows_webhook`, which holds the rows Clay tables send to Filament. A
+`webhooks` connection needs no API key and offers only this resource. With
+`both`, one pipeline can hold it and API resources together. Its schedule and
+**Run** read the API resources, and **Start stream** reads `table_rows_webhook`
+continuously. Webhooks also need the server settings described in the
+[webhook source](/pages/connectors/sources/webhook#setup).
+
+Open the connection and generate its signing key. In a Clay table, add an
+[HTTP API](https://university.clay.com/docs/http-api-integration-overview)
+column.
+
+| HTTP API setting | Value |
+|---|---|
+| Method | `POST` |
+| Endpoint | The connection's delivery URL followed by `/table_rows_webhook` |
+| Header | `Authorization` set to `Bearer ` and the signing key |
+| Body | A JSON object of the columns to send, with a `table` key that names the table |
+
+Save the header as an **HTTP API (Headers)** account so Clay encrypts it. A body
+for a leads table could be `{"table": "leads", "email": "/Email", "domain": "/Domain"}`.
+Every table sends to the same URL, and the `table` key tells their rows apart.
+
+The HTTP API column does not sign its requests. Filament accepts a request
+only when its `Authorization` header carries the signing key, and rejects any
+other with `401`. Clay sends no delivery ID either, so Filament identifies a
+delivery by a SHA-256 of its body. An unchanged row sent again within the
+inbox retention period, 7 days by default, is stored once. A row whose values
+changed lands as a new row. Two rows with identical bodies also count as one,
+so include a column that identifies the row, such as an email or a record ID.
+
+| Column | Type | Source |
+|---|---|---|
+| `delivery_id` | string | The body hash, the primary key |
+| `received_at` | timestamptz | When Filament accepted the row |
+| `table` | string | The body's `table` key |
+| `raw` | json | Every other key in the body |
+
+Each table defines its own columns, so the row stays JSON. Write in upsert mode
+on `delivery_id`, which also absorbs an unchanged row sent again after the
+retention period. Each distinct version of a row is its own row, so pick the
+latest downstream by `received_at` and the column that identifies the row. A
+body that is not a JSON object is rejected and counted in
+`filament.webhook.rejections`.
+
+## Behavior
+
+- **Auth**. The `clay-api-key` header carries the API key on every request.
+- **Pagination**. `routines` and `audit_logs` follow Clay's opaque `cursor`
+  and stop when a response omits it. Requests ask for 100 records a page.
+  The audit log filter is sent again on every page because the cursor does not
+  carry it.
+- **Rate limiting**. Clay allows 300 requests a minute per workspace, shared by
+  every key. The connection sends at most four requests a second and waits out
+  `Retry-After` on `429`.
+- **Delivery timing**. Until a pipeline that reads `table_rows_webhook` exists
+  and has run once, Filament refuses deliveries. Clay does not document
+  whether the column retries, so start the stream before running the column.
