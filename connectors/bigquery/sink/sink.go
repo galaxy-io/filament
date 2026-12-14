@@ -30,6 +30,8 @@ const (
 	setupConcurrency  = 8
 	queuedBytes       = 64 << 20
 	stageLifetime     = 7 * 24 * time.Hour
+	// settlePollInterval spaces the status checks of a job being stopped.
+	settlePollInterval = 500 * time.Millisecond
 )
 
 // Sink streams Arrow batches into isolated pending streams. Only Commit makes
@@ -125,6 +127,10 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	}
 	s.location = metadata.Location
 	s.client.Location = metadata.Location
+	if err := s.settlePredecessors(ctx); err != nil {
+		s.release()
+		return fmt.Errorf("bigquery sink: settle earlier publications: %w", err)
+	}
 	slog.InfoContext(ctx, "BigQuery Storage Write API ready", "component", "bigquery", "event.name", "bigquery.write.ready", "run_id", s.run, "transport", "storage_write_arrow", "compression", "gzip", "upload_concurrency", uploadConcurrency, "inflight_per_stream", streamInflightRequests, "setup_concurrency", setupConcurrency, "flush_interval_ms", s.Spec().Capabilities.PreferredFlushInterval.Milliseconds(), "queue_bytes", queuedBytes, "location", s.location)
 	return nil
 }

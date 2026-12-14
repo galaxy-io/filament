@@ -123,6 +123,12 @@ A failure before publication leaves destination rows unchanged. A failure during
 publication can leave some tables updated while others retain their previous
 contents. Additive schema changes can remain after either kind of failure.
 
+A worker that dies while publishing leaves its query running in BigQuery. When
+the sink opens, it cancels the publication jobs that an earlier execution of
+the run left pending or running, then waits for each to end before it writes.
+A job that finishes in spite of the cancel has landed before the new write
+starts. The job user role covers listing and cancelling these jobs.
+
 Publication job IDs include the run, dispatch execution, destination, and write
 mode. Resuming a paused run creates a new execution and publishes a new segment.
 Redelivery of the same execution can reuse its job only when a persisted SHA-256
