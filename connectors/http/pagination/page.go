@@ -11,13 +11,15 @@ import (
 	"github.com/galaxy-io/filament/connectors/http/manifest"
 )
 
-// pagePaginator increments a 1-based page number. Stops on a short page or
+// pagePaginator increments a page number that starts at 1, or at 0 when the
+// manifest sets start: 0. Stops on a short page or
 // when total_pages is reached (if total_pages_path is configured). An explicit
 // has_more_path takes precedence over page length and total_pages.
 type pagePaginator struct {
 	pageParam      string
 	sizeParam      string
 	pageSize       int
+	firstPage      int
 	totalPagesPath string
 	lastPage       int
 	injectInto     string
@@ -31,7 +33,12 @@ func newPage(spec manifest.PaginationSpec) (*pagePaginator, error) {
 	if spec.PageSize <= 0 {
 		return nil, fmt.Errorf("page pagination: page_size > 0 is required")
 	}
+	firstPage := 1
+	if spec.ZeroBasedPages {
+		firstPage = 0
+	}
 	return &pagePaginator{
+		firstPage:      firstPage,
 		pageParam:      spec.PageParam,
 		injectInto:     spec.InjectInto,
 		hasMorePath:    spec.HasMorePath,
@@ -41,7 +48,7 @@ func newPage(spec manifest.PaginationSpec) (*pagePaginator, error) {
 	}, nil
 }
 
-func (p *pagePaginator) Initial() State { return State{Page: 1} }
+func (p *pagePaginator) Initial() State { return State{Page: p.firstPage} }
 
 func (p *pagePaginator) Apply(req *http.Request, s State) (map[string]any, error) {
 	p.lastPage = s.Page
@@ -88,7 +95,7 @@ func (p *pagePaginator) Next(_ *http.Response, body map[string]any, recordCount 
 		case err != nil:
 			return State{}, fmt.Errorf("page pagination: total_pages_path %q: %w", p.totalPagesPath, err)
 		}
-		if int64(p.lastPage) >= total {
+		if int64(p.lastPage-p.firstPage+1) >= total {
 			return State{Done: true}, nil
 		}
 	}

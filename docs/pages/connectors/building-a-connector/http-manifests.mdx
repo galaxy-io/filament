@@ -268,7 +268,8 @@ Choose the pagination style that matches the API:
 - `next_url: <path>` (whole-URL envelopes like Django REST Framework)
 - `cursor {response, request: query.X|body.X|header.X, more, null_terminates}`
 - `offset {offset, limit, page_size}` (stops on a short page)
-- `page {number, size, page_size, total_pages, more}`. For JSON bodies, use
+- `page {number, size, page_size, total_pages, more, start}`. Pages count from
+  1. Set `start: 0` for an API whose first page is 0. For JSON bodies, use
   `body.<path>` for both `number` and `size`. Only `query.`, `body.`, and
   `header.` act as prefixes, so a dotted parameter name like `pagination.page`
   stays a query parameter as written.
