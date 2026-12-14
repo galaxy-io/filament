@@ -111,9 +111,10 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 	return s.current.Begin(ctx)
 }
 
-// ResumeEvidence hands certified evidence to the open sink. Between writes
-// there is no live sink, so the next Begin hands it to the fresh one.
-func (s *boundarySink) ResumeEvidence(ctx context.Context, certified map[string]filament.ResumedEvidence) error {
+// holdEvidence keeps certified evidence for the sinks this boundary opens and
+// hands it to the open one. Between writes there is no live sink, so the next
+// Begin hands it to the fresh one.
+func (s *boundarySink) holdEvidence(ctx context.Context, certified map[string]filament.ResumedEvidence) error {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
 	s.evidence = cloneResumed(certified)
@@ -123,20 +124,10 @@ func (s *boundarySink) ResumeEvidence(ctx context.Context, certified map[string]
 	return resumeEvidence(ctx, s.current, s.evidence)
 }
 
-// Evidence reports what the current sink's coming Commit makes durable. A
-// sink without the evidence contract reports none.
-func (s *boundarySink) Evidence() (map[string]filament.ReceiptEvidence, error) {
-	sink, ok := s.evidenceContract()
-	if !ok {
-		return nil, nil
-	}
-	return sink.Evidence()
-}
-
-// evidenceContract reports whether the current sink has the evidence contract.
+// evidenceContract returns the current sink's evidence contract when it keeps
+// evidence for this write.
 func (s *boundarySink) evidenceContract() (filament.EvidenceSink, bool) {
-	sink, ok := s.current.(filament.EvidenceSink)
-	return sink, ok
+	return keepsEvidence(s.current)
 }
 
 // Apply passes KnownNewKeys only to a sink with the baseline contract. The
@@ -195,10 +186,7 @@ func (s *boundarySink) Close(ctx context.Context) error {
 	return s.closeErr
 }
 
-var (
-	_ filament.BaselineSink = (*boundarySink)(nil)
-	_ filament.EvidenceSink = (*boundarySink)(nil)
-)
+var _ filament.BaselineSink = (*boundarySink)(nil)
 
 type boundarySchemaSink struct{ *boundarySink }
 

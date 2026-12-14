@@ -78,34 +78,51 @@ func cloneResumed(resumed map[string]filament.ResumedEvidence) map[string]filame
 	return out
 }
 
-// resumeEvidence hands certified evidence to a sink with the evidence contract.
+// resumeEvidence hands certified evidence to a sink that keeps evidence. The
+// boundary sink holds it for every instance it opens, whatever the current one
+// keeps.
 func resumeEvidence(ctx context.Context, sink filament.Sink, resumed map[string]filament.ResumedEvidence) error {
-	evidenceSink, ok := sink.(filament.EvidenceSink)
+	if boundary, ok := sink.(interface {
+		holdEvidence(context.Context, map[string]filament.ResumedEvidence) error
+	}); ok {
+		return boundary.holdEvidence(ctx, resumed)
+	}
+	evidenceSink, ok := keepsEvidence(sink)
 	if !ok {
 		return nil
 	}
 	return evidenceSink.ResumeEvidence(ctx, cloneResumed(resumed))
 }
 
+// keepsEvidence returns the evidence contract of an open sink that keeps
+// evidence for this write.
+func keepsEvidence(sink filament.Sink) (filament.EvidenceSink, bool) {
+	evidenceSink, ok := sink.(filament.EvidenceSink)
+	if !ok || !evidenceSink.KeepsEvidence() {
+		return nil, false
+	}
+	return evidenceSink, true
+}
+
 // maxEvidenceBytes bounds one resource's evidence payload. Every epoch row
 // keeps the latest evidence of each resource, so the payload must stay small.
 const maxEvidenceBytes = 4 << 10
 
-// evidenceContract returns the sink's evidence contract. The boundary sink
-// answers for the instance it holds, which may not have one.
+// evidenceContract returns the evidence contract of a sink that keeps
+// evidence for this write. The boundary sink answers for the instance it
+// holds, which may not keep any.
 func evidenceContract(sink filament.Sink) (filament.EvidenceSink, bool) {
 	if boundary, ok := sink.(interface {
 		evidenceContract() (filament.EvidenceSink, bool)
 	}); ok {
 		return boundary.evidenceContract()
 	}
-	evidenceSink, ok := sink.(filament.EvidenceSink)
-	return evidenceSink, ok
+	return keepsEvidence(sink)
 }
 
 // attachEvidence asks the sink what the coming Commit makes durable and binds
-// it to the receipts of the resources the epoch wrote. A sink with the contract
-// must report one entry for each of them and nothing else, so certified
+// it to the receipts of the resources the epoch wrote. A sink that keeps
+// evidence must report one entry for each of them and nothing else, so certified
 // evidence never lags a destination the epoch moved.
 func attachEvidence(spec filament.RunSpec, sink filament.Sink, receipts []filament.EpochReceipt) error {
 	evidenceSink, ok := evidenceContract(sink)

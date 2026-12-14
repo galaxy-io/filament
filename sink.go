@@ -119,7 +119,13 @@ type EpochBounded interface {
 // that names another. A retried certification compares certificate bytes, so
 // the sink must report the same evidence for the same writes. Bounded runs
 // never call either method.
+//
+// The contract is fixed by the sink's type, while its config can turn it off.
+// After Open, KeepsEvidence reports whether this write keeps evidence. A sink
+// that reports false is treated as one without the contract, and the runner
+// calls neither method on it.
 type EvidenceSink interface {
+	KeepsEvidence() bool
 	ResumeEvidence(ctx context.Context, certified map[string]ResumedEvidence) error
 	Evidence() (map[string]ReceiptEvidence, error)
 }

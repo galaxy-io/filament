@@ -22,6 +22,8 @@ type evidenceRecorder struct {
 	label    string
 	format   string
 	err      error
+	// off keeps no evidence, as a sink whose config turns the contract off.
+	off bool
 	// none reports no entries, extra adds one for a resource the epoch did not
 	// write, and size replaces the payload with that many bytes.
 	none     bool
@@ -32,6 +34,8 @@ type evidenceRecorder struct {
 }
 
 var _ filament.EvidenceSink = (*evidenceRecorder)(nil)
+
+func (r *evidenceRecorder) KeepsEvidence() bool { return !r.off }
 
 func (r *evidenceRecorder) ResumeEvidence(_ context.Context, certified map[string]filament.ResumedEvidence) error {
 	r.resumed = append(r.resumed, certified)
@@ -185,6 +189,51 @@ func TestContinuousEvidenceFailureStopsBeforeCommit(t *testing.T) {
 			}
 			if sink.commits != 0 || store.cert != nil || src.ack != 0 {
 				t.Fatalf("commits=%d cert=%v acks=%d", sink.commits, store.cert, src.ack)
+			}
+		})
+	}
+}
+
+// A sink whose config keeps no evidence runs as a sink without the contract.
+// Its epochs commit and certify without evidence, and neither method is
+// called, on a reusable sink or on the fresh instances of a single-write one.
+func TestContinuousSkipsSinkThatKeepsNoEvidence(t *testing.T) {
+	recorder := evidenceRecorder{resource: "events", off: true, none: true}
+	for name, sinks := range map[string]func() (filament.Sink, []*evidenceRecorder){
+		"reusable": func() (filament.Sink, []*evidenceRecorder) {
+			sink := &evidenceContinuousSink{evidenceRecorder: recorder}
+			return sink, []*evidenceRecorder{&sink.evidenceRecorder}
+		},
+		"single write": func() (filament.Sink, []*evidenceRecorder) {
+			sink := &evidenceFiniteSink{evidenceRecorder: recorder}
+			return sink, []*evidenceRecorder{&sink.evidenceRecorder}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, store, src, _ := continuousFixture(t)
+			store.state.CommittedEvidence = map[string]filament.ReceiptEvidence{"events": evidenceOf("stored")}
+			sink, recorders := sinks()
+			cfg.Sink = sink
+			if name == "single write" {
+				fresh := &evidenceFiniteSink{evidenceRecorder: recorder}
+				recorders = append(recorders, &fresh.evidenceRecorder)
+				cfg.NewSink = func() (filament.Sink, error) { return fresh, nil }
+			}
+			if err := RunContinuous(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if src.ack != 2 {
+				t.Fatalf("acks = %d, want 2", src.ack)
+			}
+			for i, r := range recorders {
+				if len(r.resumed) != 0 || r.reported != 0 {
+					t.Fatalf("sink %d: resumes=%d reports=%d, want none", i, len(r.resumed), r.reported)
+				}
+			}
+			for _, receipt := range store.cert.Certificate.Receipts {
+				if receipt.Evidence != nil {
+					t.Fatalf("certified receipt %s carries evidence %+v", receipt.Resource, receipt.Evidence)
+				}
 			}
 		})
 	}

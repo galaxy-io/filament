@@ -165,6 +165,11 @@ certification, the next attempt replays the epoch from the previous positions
 with the evidence certified alongside them. Fresh single-write instances
 receive the same evidence before their `Begin`.
 
+The contract belongs to the sink's type, and its config can turn it off. After
+`Open`, `KeepsEvidence` reports whether the write keeps evidence. A sink that
+returns `false`, such as one configured for at-least-once delivery, runs as a
+sink without the contract, and the runner calls neither method on it.
+
 Each resource's evidence comes with `Repeats`. It reports that the replay
 delivers the same rows in the same order, so the sink may skip the leading rows
 it already landed. The runner sets it once per attempt. The source must promise
