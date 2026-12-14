@@ -143,10 +143,16 @@ func validateExport(agg *errs.ManifestErrors, at string, r Resource) {
 		if e.Start.Path != "" || e.Start.Method != "" || len(e.Start.Capture) > 0 {
 			_ = agg.Addf(at+".start", "cannot combine direct downloads with job creation")
 		}
-		if r.Parent != nil || r.Incremental != nil || e.Next != nil || e.Wait.Type != "download" {
-			_ = agg.Addf(at+".direct", "requires a top-level full export with download waiting")
+		if r.Parent != nil || e.Next != nil || e.Wait.Type != "download" {
+			_ = agg.Addf(at+".direct", "requires a top-level export with download waiting")
 		}
-		validateTemplateScopes(agg, at+".result.url", e.Result.URL, []string{"config", "env"})
+		// An incremental direct export renders its window bounds into the
+		// download URL, so the result URL may read the tracker's state scope.
+		scopes := []string{"config", "env"}
+		if r.Incremental != nil {
+			scopes = append(scopes, "state")
+		}
+		validateTemplateScopes(agg, at+".result.url", e.Result.URL, scopes)
 	} else {
 		validateExportRequest(agg, at+".start", e.Start.ExportRequest, false)
 		if len(e.Start.Capture) == 0 {
@@ -233,9 +239,9 @@ func validateExportResult(agg *errs.ManifestErrors, at string, result ExportResu
 }
 
 func validateExportFiles(agg *errs.ManifestErrors, at string, result ExportResult) {
-	if result.Archive == "zip" && result.Compression == "gzip" {
-		_ = agg.Addf(at+".result", "ZIP cannot be combined with gzip")
-	}
+	// archive: zip with compression: gzip means every ZIP member is itself a
+	// gzip stream, which is how the Amplitude Export API packages NDJSON.
+	// decodeExport applies the compression to each member before parsing.
 	if result.Archive == "zip" || result.Archive == "tar" {
 		if result.Files == "" {
 			_ = agg.Addf(at+".result.files", "required for archives")

@@ -336,8 +336,16 @@ type Resource struct {
 	Name            string   `yaml:"name"`
 	EmitAs          string   `yaml:"emit_as,omitempty"`
 	Path            string   `yaml:"path"`
-	Method          string   `yaml:"method"`
-	Mode            string   `yaml:"mode"` // paginated | stream | export | webhook (default paginated)
+	// BaseURL replaces connection.base_url for this resource, for APIs that
+	// serve some endpoints from a separate host. BaseURLs instead picks the
+	// host with the connection's base_url_field selection, so a regional
+	// connection can route this resource to the matching regional host.
+	// Both render once at configuration from config and env, and requests
+	// to that host carry the connection's authentication.
+	BaseURL  string            `yaml:"base_url,omitempty"`
+	BaseURLs map[string]string `yaml:"base_urls,omitempty"`
+	Method   string            `yaml:"method"`
+	Mode     string            `yaml:"mode"` // paginated | stream | export | webhook (default paginated)
 	// Events lists the event types a webhook resource reads when the
 	// manifest routes deliveries by type. See WebhookSpec.Route.
 	Events         []string  `yaml:"events,omitempty"`
@@ -518,6 +526,16 @@ type PaginationSpec struct {
 	PageParam      string `yaml:"page_param,omitempty"`
 	SizeParam      string `yaml:"size_param,omitempty"`
 	TotalPagesPath string `yaml:"total_pages_path,omitempty"`
+	// FirstPage overrides the first page number, 1 by default, for APIs
+	// whose pages start at 0.
+	FirstPage *int `yaml:"first_page,omitempty"`
+	// SessionPath reads a token from each page's response, and SessionParam
+	// sends it with the next page request at SessionInjectInto
+	// (query | body | header). APIs such as Mixpanel Engage require the
+	// session_id from the first page on every later page.
+	SessionPath       string `yaml:"session_path,omitempty"`
+	SessionParam      string `yaml:"session_param,omitempty"`
+	SessionInjectInto string `yaml:"session_inject_into,omitempty"`
 
 	// link_header
 	Rel string `yaml:"rel,omitempty"`
@@ -648,6 +666,7 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	return nil
 }
 
+// decodePage compiles the concise page strategy.
 func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 	var spec struct {
 		Number     string `yaml:"number"`
@@ -655,6 +674,11 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		PageSize   int    `yaml:"page_size"`
 		TotalPages string `yaml:"total_pages"`
 		More       string `yaml:"more"`
+		Start      *int   `yaml:"start"`
+		Session    *struct {
+			Response string `yaml:"response"`
+			Request  string `yaml:"request"`
+		} `yaml:"session"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
@@ -665,7 +689,14 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		return fmt.Errorf("page pagination fields must share a query or body target")
 	}
 	p.Type, p.PageParam, p.SizeParam, p.PageSize, p.TotalPagesPath = "page", numberParam, sizeParam, spec.PageSize, spec.TotalPages
-	p.InjectInto, p.HasMorePath = numberTarget, spec.More
+	p.InjectInto, p.HasMorePath, p.FirstPage = numberTarget, spec.More, spec.Start
+	if spec.Session != nil {
+		target, param, ok := strings.Cut(spec.Session.Request, ".")
+		if !ok || (target != "query" && target != "body" && target != "header") {
+			return fmt.Errorf("page.session.request must be query.<name>, body.<path>, or header.<name>")
+		}
+		p.SessionPath, p.SessionParam, p.SessionInjectInto = spec.Session.Response, param, target
+	}
 	return nil
 }
 
@@ -698,11 +729,29 @@ type IncrementalSpec struct {
 	CursorField    string `yaml:"cursor_field"`
 	// CursorPath is resolved from the projected field declaration after parsing.
 	// It is runtime-only; manifests continue to name the output cursor field.
-	CursorPath    string `yaml:"-"`
-	StartParam    string `yaml:"start_param"`
-	InjectInto    string `yaml:"inject_into"` // query | body | header
-	Initial       string `yaml:"initial,omitempty"`
-	CheckpointKey string `yaml:"checkpoint_key,omitempty"`
+	CursorPath string `yaml:"-"`
+	StartParam string `yaml:"start_param"`
+	// EndParam names the request parameter that receives the extraction's
+	// upper bound, the time the extraction started. It goes to the same
+	// target as start_param, rendered with value_date_format and without the
+	// value prefix or suffix. Mixpanel's raw export, for example, rejects a
+	// window without an end date and one that ends after today.
+	EndParam string `yaml:"end_param,omitempty"`
+	// EndLagSeconds moves the end_param bound back from the run start. APIs
+	// that reject an end date after "today" in an account time zone, such as
+	// Mixpanel, take 86400 so a run just after midnight UTC never asks for
+	// tomorrow in a zone behind UTC.
+	EndLagSeconds int `yaml:"end_lag_seconds,omitempty"`
+	// MaxRangeSeconds rejects a run whose frozen window from the effective
+	// start to the end bound is wider than this, before any request is sent.
+	// APIs that cap the range they will export (Amplitude allows 365 days)
+	// answer such a request with an opaque error; failing at setup names the
+	// window instead. Requires end_param, since without one there is no upper
+	// bound to measure.
+	MaxRangeSeconds int    `yaml:"max_range_seconds,omitempty"`
+	InjectInto      string `yaml:"inject_into"` // query | body | header
+	Initial         string `yaml:"initial,omitempty"`
+	CheckpointKey   string `yaml:"checkpoint_key,omitempty"`
 	// Comparator selects watermark-advance ordering. lex (default) compares as
 	// strings; numeric parses both sides as float64; time parses timestamps
 	// with the layouts APIs commonly emit, and cursor values are normalized

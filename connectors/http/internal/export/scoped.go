@@ -21,6 +21,11 @@ import (
 	"github.com/galaxy-io/filament/connectors/http/template"
 )
 
+// now is the clock every export window is planned from. Production leaves it
+// at the wall clock; tests replace it to hold a run at one instant or to
+// advance it across a resume.
+var now = time.Now
+
 // The coordinator is the only publisher of a resource's combined job map.
 // Rows carry no cursor: an interleaved row must not overwrite a newer job snapshot.
 type exportCoordinator struct {
@@ -158,15 +163,19 @@ func (c *Runtime) initializeExportParents(res manifest.Resource, state *RunState
 				overlap = *c.Lookback
 			}
 		}
-		tracker, err := exportTracker(res, state.Incremental, entry.Committed, overlap)
+		tracker, err := exportTracker(res, state.Incremental, entry.Committed, overlap, "", "")
 		if err != nil {
 			return err
 		}
 		seed := ""
+		end := ""
+		start := ""
 		if tracker != nil {
 			seed = tracker.Current()
+			end = tracker.End()
+			start = tracker.Start()
 		}
-		entry.Job = &exportScopedJob{Phase: "planned", Seed: seed, Overlap: overlap}
+		entry.Job = &exportScopedJob{Phase: "planned", Seed: seed, Start: start, Overlap: overlap, End: end}
 		state.Parents[key] = entry
 		state.Selected = append(state.Selected, key)
 	}
@@ -193,9 +202,34 @@ func exportParentKey(res manifest.Resource, parent map[string]string) (string, e
 	return string(raw), nil
 }
 
-func exportTracker(res manifest.Resource, enabled bool, seed string, overlap int) (*incremental.Tracker, error) {
-	if !enabled {
+// endOption pins a persisted end bound so a resume re-plans the window the
+// run started with instead of deriving a fresh one from the clock.
+func endOption(end string) []incremental.Option {
+	if end == "" {
+		return nil
+	}
+	return []incremental.Option{incremental.WithEnd(end)}
+}
+
+func exportTracker(res manifest.Resource, enabled bool, seed string, overlap int, end, start string) (*incremental.Tracker, error) {
+	if res.Incremental == nil {
 		return nil, nil
+	}
+	if !enabled {
+		// Only a direct artifact renders the window into its download URL.
+		// A job-creating start request keeps the bounds it was validated
+		// with, so a full read of that export builds no tracker.
+		if !res.Export.Direct {
+			return nil, nil
+		}
+		spec := *res.Incremental
+		field, ok := manifest.IncrementalCursorField(res)
+		if !ok {
+			return nil, fmt.Errorf("export incremental cursor field is missing")
+		}
+		spec.CursorPath = field.Path
+		spec.OverlapSeconds = 0
+		return incremental.New(spec, res.Name, start, append(endOption(end), incremental.WithClock(now), incremental.WindowOnly())...)
 	}
 	spec := *res.Incremental
 	field, ok := manifest.IncrementalCursorField(res)
@@ -204,7 +238,7 @@ func exportTracker(res manifest.Resource, enabled bool, seed string, overlap int
 	}
 	spec.CursorPath = field.Path
 	spec.OverlapSeconds = overlap
-	return incremental.New(spec, res.Name, seed)
+	return incremental.New(spec, res.Name, seed, append(endOption(end), incremental.WithClock(now))...)
 }
 
 // scopedExportStart builds a send-time request from the validated manifest and
@@ -243,14 +277,30 @@ func (c *Runtime) runScopedExport(ctx context.Context, res manifest.Resource, si
 	job := *entry.Job
 	job.Captures = maps.Clone(job.Captures)
 	progress := c.jobProgress(res.Name, job.Phase == "waiting")
-	tracker, err := exportTracker(res, group.state.Incremental, job.Seed, job.Overlap)
+	tracker, err := exportTracker(res, group.state.Incremental, job.Seed, job.Overlap, job.End, job.Start)
 	if err != nil {
 		return err
 	}
 	scope := c.scopeFor(entry.Parent, tracker)
-	if job.Phase == "planned" {
-		job.Phase = "creating"
+	// A mature window with nothing left to read completes without a request:
+	// the start bound already sorts after the frozen end bound, so no event
+	// with server_upload_time at or before the end bound can be missing.
+	// The candidate stays at the committed seed, so the watermark does not
+	// move. Only a direct artifact takes this shortcut: a job-creating
+	// export must publish its creation intent, because a done job carrying
+	// no captures fails validation on the next resume.
+	if tracker != nil && res.Export.Direct && tracker.WindowEmpty() {
+		job.Phase = "done"
 		job.Deadline = time.Now().Add(time.Duration(res.Export.Wait.TimeoutSeconds) * time.Second)
+		job.Candidate = tracker.Current()
+		if err := group.update(key, job); err != nil {
+			return err
+		}
+		sink.Completed(0, 0)
+		return nil
+	}
+	if err := armScopedJob(res, tracker, scope, &job, group, key); err != nil {
+		return err
 	}
 	// Renew an expired waiting budget only at a new execution boundary. A
 	// completed job converted to waiting for replay needs the same treatment.
@@ -311,6 +361,45 @@ func (c *Runtime) runScopedExport(ctx context.Context, res manifest.Resource, si
 	return nil
 }
 
+// armScopedJob caps the frozen window against the API's range and publishes
+// the first phase transition of a planned job.
+func armScopedJob(res manifest.Resource, tracker *incremental.Tracker, scope template.Scope, job *exportScopedJob, group *exportCoordinator, key string) error {
+	// A frozen window wider than the API accepts fails before any request.
+	// The server would answer with an error that names neither the bounds
+	// nor the cap, and a checkpoint stuck behind a growing window must not
+	// keep silently re-requesting a range upstream rejects.
+	if tracker != nil && res.Incremental.MaxRangeSeconds > 0 {
+		span, err := tracker.WindowSpan()
+		if err != nil {
+			return fmt.Errorf("export %s: %w", res.Name, err)
+		}
+		if limit := time.Duration(res.Incremental.MaxRangeSeconds) * time.Second; span > limit {
+			return fmt.Errorf("export %s: window %s to %s spans %s, over max_range_seconds %d; let the end bound catch up or widen the cap",
+				res.Name, scope.State[res.Incremental.StartParam], scope.State[res.Incremental.EndParam],
+				span.Round(time.Hour), res.Incremental.MaxRangeSeconds)
+		}
+	}
+	if job.Phase == "planned" {
+		if res.Export.Direct {
+			// A direct artifact has no upstream job to create: the download
+			// request is both the start and the completion of the export.
+			// Publish the phase before any network work so a crash resumes at
+			// the same boundary with the same time budget.
+			job.Phase = "waiting"
+			job.Deadline = time.Now().Add(time.Duration(res.Export.Wait.TimeoutSeconds) * time.Second)
+			if err := group.update(key, *job); err != nil {
+				return err
+			}
+		} else {
+			// The creating intent is published only after the start request
+			// renders, so a render failure never blocks a later resume.
+			job.Phase = "creating"
+			job.Deadline = time.Now().Add(time.Duration(res.Export.Wait.TimeoutSeconds) * time.Second)
+		}
+	}
+	return nil
+}
+
 func (c *Runtime) consumeScopedExport(ctx context.Context, res manifest.Resource, sink Sink, parent map[string]string, scope template.Scope, tracker *incremental.Tracker, progress *jobProgress) (int, int64, error) {
 	location, err := template.Render(res.Export.Result.URL, scope)
 	if err != nil {
@@ -318,6 +407,12 @@ func (c *Runtime) consumeScopedExport(ctx context.Context, res manifest.Resource
 	}
 	resp, err := c.downloadExport(ctx, res, location, scope, progress)
 	if err != nil {
+		if errors.Is(err, errExportNoFiles) {
+			// The range holds no files: complete with no records through the
+			// same path as an artifact that decodes to zero rows, leaving the
+			// candidate at the seed so a later reread still sees the window.
+			return 0, 0, nil
+		}
 		return 0, 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()

@@ -17,6 +17,48 @@ func prefixSpec() manifest.IncrementalSpec {
 	}
 }
 
+// A stored checkpoint wins over the configured initial: the seed fixes the
+// window start even when initial points elsewhere — an older date, or the
+// future date a connection can be created with.
+func TestSeedWinsOverConfiguredInitial(t *testing.T) {
+	seed := "2026-01-01T00:00:00Z"
+	for _, tc := range []struct{ name, initial string }{
+		{"future initial", "2099-01-01T00:00:00Z"},
+		{"older absolute initial", "2025-06-01T00:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := endSpec("query")
+			spec.Initial = tc.initial
+			spec.OverlapSeconds = 0
+			tr, err := New(spec, "events", seed, fixedClock(t, "2026-12-12T00:00:00Z"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tr.Start(); got != seed {
+				t.Fatalf("start = %q, want the stored checkpoint %q", got, seed)
+			}
+		})
+	}
+}
+
+// An old checkpoint must not ride forward when the relative initial would
+// resolve past it: every re-plan keeps the stored start byte-identical.
+func TestOldCheckpointNotAdvanced(t *testing.T) {
+	spec := endSpec("query")
+	spec.Initial = "-90d"
+	spec.OverlapSeconds = 0
+	seed := "2026-01-01T00:00:00Z"
+	for _, at := range []string{"2026-12-12T00:00:00Z", "2027-06-01T12:34:56Z"} {
+		tr, err := New(spec, "events", seed, fixedClock(t, at))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tr.Start(); got != seed {
+			t.Fatalf("clock %s: start = %q, want the stored checkpoint %q", at, got, seed)
+		}
+	}
+}
+
 // FHIR search prefixes the _lastUpdated comparator onto the value itself
 // (`_lastUpdated=ge<ts>`); a bare timestamp carries `eq` semantics and would
 // silently return the wrong result set. The prefix applies to the injected

@@ -336,7 +336,8 @@ func TestExportManifestValidation(t *testing.T) {
 		{"empty-ready", "ready: [finished]", "ready: []"},
 		{"wildcard-host", "allowed_hosts: [127.0.0.1]", "allowed_hosts: ['*.example.com']"},
 		{"unsupported-auth", "format: json", "format: json\n        auth: inherited"},
-		{"double-compression", "format: json", "format: json\n        archive: zip\n        files: '*.json'"},
+		// archive: zip with compression: gzip is valid: each ZIP member is a
+		// gzip stream. Its decode behavior is covered in decode_test.go.
 		{"missing-archive-pattern", "format: json", "format: json\n        archive: tar"},
 		{"bad-archive-pattern", "format: json", "format: json\n        archive: tar\n        files: '['"},
 		{"parent", "primary_key: [id]", "for_each: parent\n    primary_key: [id]"},
