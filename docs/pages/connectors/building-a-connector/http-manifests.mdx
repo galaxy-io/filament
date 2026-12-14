@@ -393,7 +393,7 @@ Omit it to select all by default, or use `[]` to select none by default.
 
 Use the top-level `webhook` block to describe how Filament verifies a request
 and recognizes a retry. Declare the row shape and primary key on each
-`mode: webhook` resource.
+`mode: webhook` resource. Omit `connection` when every resource reads webhooks.
 
 ```yaml
 webhook:
