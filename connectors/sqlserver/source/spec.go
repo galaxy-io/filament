@@ -54,6 +54,11 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			},
 			{Name: "schema", Type: filament.FieldString, Default: defaultSchema, Scope: filament.ScopePipeline, Help: "Schema to read tables from"},
 			{Name: "shard_rows", Type: filament.FieldInt, Default: defaultShardRows, Scope: filament.ScopePipeline, Help: "Rows per shard when splitting a table across connections; 0 reads each table on one connection"},
+			{
+				Name: "window_mib", Type: filament.FieldInt, Default: defaultWindowMiB, Scope: filament.ScopePipeline,
+				VisibleWhen: &filament.FieldCondition{Field: "replication", Values: []string{replicationCDC}},
+				Help:        "MiB of rows a continuous stream's copy holds in memory per window. Larger windows copy faster and take more memory",
+			},
 			{Name: "max_conns", Type: filament.FieldInt, Scope: filament.ScopePipeline, Help: "Maximum source database connections. With CDC, also how many shards the initial snapshot reads at once (4 when unset)"},
 			{Name: "isolation", Type: filament.FieldEnum, Default: isolationAuto, Enum: []filament.EnumOption{
 				{Value: isolationAuto, Label: "Snapshot when allowed"},

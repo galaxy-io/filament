@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -70,9 +71,14 @@ import (
 // windowPages is how many pages of rows a window reads.
 const windowPages = 100
 
-// windowBytes is how many bytes of rows a held window may plan to read. A
-// window still reads a page of rows, however wide.
-const windowBytes = 64 << 20
+// defaultWindowMiB is how many MiB of rows a held window plans to read unless
+// window_mib says otherwise. A window still reads a page of rows, however wide.
+const defaultWindowMiB = 64
+
+// windowBytes is how many bytes of rows a held window plans to read.
+func (s *Source) windowBytes() int64 {
+	return int64(cmp.Or(s.windowMiB, defaultWindowMiB)) << 20
+}
 
 // heldRowBytes is what a held column costs beyond its value.
 const heldRowBytes = 24
@@ -481,7 +487,7 @@ func (s *Source) heldRows(t *baselineTable) int {
 	if t.rowBytes <= 0 {
 		return rows
 	}
-	return int(max(min(int64(rows), windowBytes/t.rowBytes), int64(max(s.pageSize, 1))))
+	return int(max(min(int64(rows), s.windowBytes()/t.rowBytes), int64(max(s.pageSize, 1))))
 }
 
 // estimateRowBytes reads the server's estimate of t's row size, which a held

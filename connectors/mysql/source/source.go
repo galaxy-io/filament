@@ -52,6 +52,8 @@ type Source struct {
 	database          string
 	pageSize          int
 	shardPages        int
+	// windowMiB sizes a continuous baseline's held windows, 0 for the default.
+	windowMiB int
 
 	// Per-resource incremental settings populated by PlanIncremental.
 	cursorColumns   map[string]string
@@ -102,6 +104,9 @@ func (s *Source) Validate(cfg filament.Config) error {
 	}
 	if cfg.String("database") == "" && resolved.DriverConfig.DBName == "" {
 		return fmt.Errorf("mysql source: connection has no database and \"database\" is unset")
+	}
+	if cfg.Has("window_mib") && cfg.Int("window_mib") <= 0 {
+		return fmt.Errorf("mysql source: window_mib must be positive")
 	}
 	return nil
 }
@@ -158,6 +163,9 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	if cfg.Has("shard_pages") {
 		// 0 is a valid value here (disable sharding), so honor it as-is.
 		s.shardPages = cfg.Int("shard_pages")
+	}
+	if cfg.Has("window_mib") {
+		s.windowMiB = cfg.Int("window_mib")
 	}
 	s.serverID = configuredServerID(cfg)
 	s.snapshotMode = filament.SnapshotInitial

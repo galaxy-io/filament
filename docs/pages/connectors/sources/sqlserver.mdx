@@ -36,6 +36,7 @@ with connection settings for Azure and Microsoft Entra sign-in.
 | `snapshot_mode` | Pipeline | `initial` | With `cdc`, `initial` reads a table in full before streaming its changes. `none` streams from the current position only. |
 | `schema` | Pipeline | `dbo` | Schema to read tables from. |
 | `shard_rows` | Pipeline | `1000000` | Rows per parallel shard. `0` reads each table on one connection. |
+| `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
 | `max_conns` | Pipeline | | Maximum source connections. Set it to at least the run's parallelism. With `cdc` it is also how many shards the initial snapshot reads at once, 4 when unset. |
 | `isolation` | Pipeline | `auto` | `auto` uses snapshot isolation when the database allows it and read committed otherwise. `snapshot` requires it. `read_committed` never uses it. |
 
@@ -289,8 +290,11 @@ streaming it. Under snapshot isolation, which `isolation` picks when the
 database allows it, the copy takes no locks that writers wait for. Under read
 committed it can wait for a writer's open transaction. Tables are read one at a time, in windows
 of primary-key ranges `shard_rows` rows long. A window of a table with wide
-rows holds fewer, about 64 MiB of them, since a window stays in memory until
-it lands. Rows inserted into a window's range after it is planned add to what
+rows holds fewer, about `window_mib` of them, since a window stays in memory
+until it lands. Each window waits for capture, which on a quiet database takes
+about two of the capture job's polling intervals, so fewer and larger windows
+copy a large table faster. A worker's memory grows about four times as fast as
+`window_mib`. Rows inserted into a window's range after it is planned add to what
 it holds. Each window is its own write boundary, and streamed changes are read
 between windows. A restart resumes the copy at its last certified window. The
 destination shows a table partly loaded until its last window lands. A table

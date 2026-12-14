@@ -26,6 +26,7 @@ timestamp-watermark incremental reads, and binlog CDC.
 | `database` | Pipeline | DSN database | Database to read tables from. Error when neither this nor the DSN sets one. |
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
 | `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
+| `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
 | `max_conns` | Pipeline | | Maximum source connections. |
 | `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. A continuous pipeline derives its own from the stream unless this is set. |
 | `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
@@ -223,8 +224,9 @@ a stream can stop.
 The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it, with no table locks. Tables are read one at a time, in windows
 of primary-key ranges about 100 times `page_size` rows long. A window of a
-table with wide rows holds fewer, about 64 MiB of them, since a window stays in
-memory until it lands. Each window is its own write boundary, and streamed
+table with wide rows holds fewer, about `window_mib` of them, since a window
+stays in memory until it lands. Larger windows mean fewer of them, and a
+worker's memory grows about four times as fast as `window_mib`. Each window is its own write boundary, and streamed
 changes are read between windows. A
 restart resumes the copy at its last certified window. Rebuilding a table, with
 `OPTIMIZE TABLE` or `ALTER TABLE ... FORCE` for example, does not restart its

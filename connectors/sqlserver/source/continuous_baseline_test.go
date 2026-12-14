@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -149,5 +150,26 @@ func TestPollerWait(t *testing.T) {
 	p.position = at
 	if got := p.wait(); got != pollInterval {
 		t.Fatalf("the window's position was reached: %v, want %v", got, pollInterval)
+	}
+}
+
+// window_mib raises what a window of wide rows holds, past the fewest rows a
+// window reads.
+func TestHeldRowsFollowWindowMiB(t *testing.T) {
+	wide := &baselineTable{rowBytes: 1 << 20}
+	if got := (&Source{shardRows: 1000}).heldRows(wide); got != minHeldRows {
+		t.Errorf("rows of a MiB in default windows: %d, want %d", got, minHeldRows)
+	}
+	if got := (&Source{shardRows: 1000, windowMiB: 256}).heldRows(wide); got != 256 {
+		t.Errorf("rows of a MiB in 256 MiB windows: %d, want 256", got)
+	}
+}
+
+func TestValidateWindowMiB(t *testing.T) {
+	for mib, ok := range map[int]bool{-1: false, 0: false, 1: true, 256: true} {
+		cfg := filament.NewConfig(map[string]any{"connection_method": "url", "dsn": "sqlserver://u:p@localhost/db", "window_mib": mib})
+		if err := New().Validate(cfg); (err == nil) != ok {
+			t.Errorf("window_mib %d: %v", mib, err)
+		}
 	}
 }

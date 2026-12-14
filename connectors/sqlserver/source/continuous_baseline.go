@@ -2,6 +2,7 @@ package sqlserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -61,11 +62,16 @@ import (
 // destination that cannot be emptied takes merged windows too, and the
 // deletes that precede its first window.
 
-// windowBytes is how many bytes of rows a held window may plan to read. A
-// window still reads minHeldRows rows, however wide. It holds every row of its
-// range, rows loaded since it was planned too, so that a window read again
-// after a restart lands under the same name.
-const windowBytes = 64 << 20
+// defaultWindowMiB is how many MiB of rows a held window plans to read unless
+// window_mib says otherwise. A window still reads minHeldRows rows, however
+// wide. It holds every row of its range, rows loaded since it was planned too,
+// so that a window read again after a restart lands under the same name.
+const defaultWindowMiB = 64
+
+// windowBytes is how many bytes of rows a held window plans to read.
+func (s *Source) windowBytes() int64 {
+	return int64(cmp.Or(s.windowMiB, defaultWindowMiB)) << 20
+}
 
 // minHeldRows is the fewest rows a held window plans to read.
 const minHeldRows = 100
@@ -416,7 +422,7 @@ func (s *Source) heldRows(t *baselineTable) int64 {
 	if t.rowBytes <= 0 {
 		return rows
 	}
-	return min(rows, max(windowBytes/t.rowBytes, minHeldRows))
+	return min(rows, max(s.windowBytes()/t.rowBytes, minHeldRows))
 }
 
 // estimateRowBytes reads the server's count of t's pages and rows, which a
@@ -428,7 +434,7 @@ FROM sys.dm_db_partition_stats WHERE object_id = OBJECT_ID(@p1) AND index_id IN 
 	if isPermissionError(err) {
 		// Without the grant the first window reads the fewest rows, and the
 		// next ones are sized by the rows it held.
-		t.rowBytes = windowBytes / minHeldRows
+		t.rowBytes = s.windowBytes() / minHeldRows
 		return nil
 	}
 	if err != nil {

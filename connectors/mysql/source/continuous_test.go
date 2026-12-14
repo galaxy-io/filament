@@ -170,14 +170,22 @@ func TestHeldRowsCapsWindowBytes(t *testing.T) {
 		rowBytes int64
 		want     int
 	}{
-		{0, 1000},                // unknown: a window's rows
-		{200, 1000},              // narrow rows fit
-		{windowBytes / 500, 500}, // wide rows: fewer
-		{windowBytes, 10},        // a page at least
+		{0, 1000},                    // unknown: a window's rows
+		{200, 1000},                  // narrow rows fit
+		{s.windowBytes() / 500, 500}, // wide rows: fewer
+		{s.windowBytes(), 10},        // a page at least
 	} {
 		if got := s.heldRows(&baselineTable{rowBytes: c.rowBytes}); got != c.want {
 			t.Errorf("rows of %d bytes: %d, want %d", c.rowBytes, got, c.want)
 		}
+	}
+}
+
+// window_mib raises what a window of wide rows holds.
+func TestHeldRowsFollowWindowMiB(t *testing.T) {
+	s := &Source{pageSize: 10, windowMiB: 256}
+	if got := s.heldRows(&baselineTable{rowBytes: 1 << 20}); got != 256 {
+		t.Errorf("rows of a MiB in 256 MiB windows: %d, want 256", got)
 	}
 }
 
@@ -276,5 +284,14 @@ func TestUnsignCorrectsNarrowUnsignedIntegers(t *testing.T) {
 	}
 	if _, err := orderKey([]keyKind{keyUnsigned}, [][]byte{[]byte("-1")}); err == nil {
 		t.Fatal("a negative unsigned key was ordered")
+	}
+}
+
+func TestValidateWindowMiB(t *testing.T) {
+	for mib, ok := range map[int]bool{-1: false, 0: false, 1: true, 256: true} {
+		cfg := filament.NewConfig(map[string]any{"dsn": "u:p@tcp(localhost:3306)/db", "window_mib": mib})
+		if err := New().Validate(cfg); (err == nil) != ok {
+			t.Errorf("window_mib %d: %v", mib, err)
+		}
 	}
 }

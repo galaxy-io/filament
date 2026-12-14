@@ -13,7 +13,7 @@ import (
 
 // A window holds its rows until the session reads the change tables past it,
 // so wide rows make windows of fewer rows: 300 rows of half a MiB do not fit
-// one window of a thousand.
+// one window of a thousand. A larger window_mib makes fewer windows.
 func TestSQLServerContinuousWideRowsMakeSmallerWindows(t *testing.T) {
 	t.Parallel()
 	ms := cdcServer(t)
@@ -23,22 +23,8 @@ func TestSQLServerContinuousWideRowsMakeSmallerWindows(t *testing.T) {
 		`WITH n AS (SELECT TOP (300) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns)
 INSERT INTO dbo.wide_rows SELECT n, REPLICATE(CAST('w' AS varchar(max)), 512 * 1024) FROM n`)
 	enableCapture(t, ctx, ms.DB, "wide_rows")
-	src := newSource(t, ctx, ms.DSN, map[string]any{"shard_rows": 1000})
-	session, err := src.OpenStream(ctx, streamOpts("wide-rows", "wide_rows"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = session.Close(context.Background()) }()
-	out := &collector{}
+	windows, out := copyWideRows(t, ctx, ms.DSN, "wide-rows", map[string]any{"shard_rows": 1000})
 	defer out.Release()
-	windows := 0
-	for done := false; !done; {
-		coverage := readEpoch(t, ctx, session, out)
-		if cursor, ok := baselineCursor(t, coverage.Positions); ok && !cursor.Planned() {
-			windows = max(windows, cursor.Seq)
-			done = cursor.Done
-		}
-	}
 	// Every seeded row arrives once, and nothing else does.
 	seen := map[string]int{}
 	for _, record := range testutil.DataRecords(out.Records) {
@@ -58,4 +44,33 @@ INSERT INTO dbo.wide_rows SELECT n, REPLICATE(CAST('w' AS varchar(max)), 512 * 1
 		t.Fatalf("baseline took %d epochs, want the anchor and at least three windows", windows)
 	}
 	t.Logf("%d baseline epochs", windows)
+
+	// window_mib of 256 holds every row in one window.
+	bigger, again := copyWideRows(t, ctx, ms.DSN, "wide-rows-256", map[string]any{"shard_rows": 1000, "window_mib": 256})
+	defer again.Release()
+	if bigger >= windows {
+		t.Fatalf("256 MiB windows took %d epochs, the default %d", bigger, windows)
+	}
+}
+
+// copyWideRows copies wide_rows on a new stream and returns the last baseline
+// epoch's sequence with what it delivered.
+func copyWideRows(t *testing.T, ctx context.Context, dsn, stream string, config map[string]any) (int, *collector) {
+	t.Helper()
+	src := newSource(t, ctx, dsn, config)
+	session, err := src.OpenStream(ctx, streamOpts(stream, "wide_rows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close(context.Background()) }()
+	out := &collector{}
+	windows := 0
+	for done := false; !done; {
+		coverage := readEpoch(t, ctx, session, out)
+		if cursor, ok := baselineCursor(t, coverage.Positions); ok && !cursor.Planned() {
+			windows = max(windows, cursor.Seq)
+			done = cursor.Done
+		}
+	}
+	return windows, out
 }
