@@ -18,7 +18,8 @@ config:
   host:
     type: string
     default: https://api.alpaca.markets
-    help: Alpaca Trading API base URL — use https://api.alpaca.markets for live trading or https://paper-api.alpaca.markets for paper trading.
+    pattern: '^https://[A-Za-z0-9.-]+\z'
+    help: Alpaca Trading API base URL Ã¢â‚¬â€ use https://api.alpaca.markets for live trading or https://paper-api.alpaca.markets for paper trading.
 
 connection:
   base_url: "{{ config.host }}"
@@ -75,7 +76,7 @@ resources:
       trade_suspended_by_user: bool?
       shorting_enabled: bool?
       created_at: timestamptz?
-      raw: { path: $, type: json, mode: remainder }
+      raw: {path: $, type: json, mode: remainder}
 
   - name: orders
     path: /v2/orders
@@ -102,7 +103,7 @@ resources:
       replaced_at: timestamptz?
       replaced_by: uuid?
       replaces: uuid?
-      asset_id: uuid?
+      asset_id: string?
       symbol: string?
       asset_class: string?
       notional: string?
@@ -123,7 +124,7 @@ resources:
       trail_percent: string?
       trail_price: string?
       hwm: string?
-      raw: { path: $, type: json, mode: remainder }
+      raw: {path: $, type: json, mode: remainder}
 
   - name: positions
     path: /v2/positions
@@ -148,7 +149,7 @@ resources:
       current_price: string?
       lastday_price: string?
       change_today: string?
-      raw: { path: $, type: json, mode: remainder }
+      raw: {path: $, type: json, mode: remainder}
 
   - name: activities
     path: /v2/account/activities
@@ -179,7 +180,7 @@ resources:
       per_share_amount: string?
       description: string?
       status: string?
-      raw: { path: $, type: json, mode: remainder }
+      raw: {path: $, type: json, mode: remainder}
 
   - name: assets
     path: /v2/assets
@@ -199,7 +200,7 @@ resources:
       easy_to_borrow: bool?
       fractionable: bool?
       attributes: json?
-      raw: { path: $, type: json, mode: remainder }
+      raw: {path: $, type: json, mode: remainder}
 
   - name: watchlists
     path: /v2/watchlists
@@ -212,7 +213,7 @@ resources:
       updated_at: timestamptz?
       name: string?
       assets: json?
-      raw: { path: $, type: json, mode: remainder }
+      raw: {path: $, type: json, mode: remainder}
 
 discovery:
   mode: static
