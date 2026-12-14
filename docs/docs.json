@@ -187,6 +187,7 @@
               "pages/connectors/sources/metronome",
               "pages/connectors/sources/monday",
               "pages/connectors/sources/notion",
+              "pages/connectors/sources/paylocity",
               "pages/connectors/sources/pipedrive",
               "pages/connectors/sources/posthog",
               "pages/connectors/sources/pylon",
