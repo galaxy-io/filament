@@ -129,7 +129,7 @@ match(state.phase)
   .with(ConnectionFormPhase.VALIDATING, () => <Button label="Validate" isLoading />)
   .with(ConnectionFormPhase.VALIDATED, () => (
     <Flex alignItems={AlignItems.CENTER} gap={16}>
-      <Beacon variant={BeaconVariant.SUCCESS} label="Connected" />
+      <Beacon shape={BeaconShape.SQUARE} variant={BeaconVariant.SUCCESS} label="Connected" />
       <Button label={submitLabel} icon={CheckIcon} onClick={onSubmit} />
     </Flex>
   ))
