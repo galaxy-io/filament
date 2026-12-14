@@ -17,8 +17,8 @@ import (
 )
 
 // Some statements change rows the binlog does not carry as rows. An XA
-// transaction logs its changes apart from its outcome, and TRUNCATE logs no
-// deleted rows. A streamed table changed either way is refused rather than
+// transaction logs its changes apart from its outcome, and TRUNCATE and
+// partition statements that drop, empty or swap partitions log no rows. A streamed table changed either way is refused rather than
 // left out of step with the source. XA on other tables reads as before.
 func TestMySQLStatementsWithoutRows(t *testing.T) {
 	db := testcontainers.MySQLContainer(t)
@@ -43,6 +43,10 @@ func TestMySQLStatementsWithoutRows(t *testing.T) {
 		}
 		return []string{"XA START '" + id + "'", statement, "XA END '" + id + "'", "XA PREPARE '" + id + "'", "XA COMMIT '" + id + "'"}
 	}
+	// partition splits a table in two by key, keeping its columns.
+	partition := func(table string) string {
+		return "ALTER TABLE " + table + " PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (5), PARTITION p1 VALUES LESS THAN MAXVALUE)"
+	}
 	cases := []struct {
 		name string
 		// change runs on the streamed table t and the other table o.
@@ -56,6 +60,12 @@ func TestMySQLStatementsWithoutRows(t *testing.T) {
 		{"xa prepared", func(n int) []string { return xa(fmt.Sprintf("t%d", n), "INSERT INTO %t VALUES (5, 'x')", false) }, "XA transaction"},
 		{"xa one phase", func(n int) []string { return xa(fmt.Sprintf("u%d", n), "INSERT INTO %t VALUES (5, 'x')", true) }, "XA transaction"},
 		{"truncate", func(int) []string { return []string{"TRUNCATE TABLE %t"} }, "truncated"},
+		{"drop partition", func(int) []string { return []string{partition("%t"), "ALTER TABLE %t DROP PARTITION p0"} }, "partition statement"},
+		{"truncate partition", func(int) []string { return []string{partition("%t"), "ALTER TABLE %t TRUNCATE PARTITION p0"} }, "partition statement"},
+		{"exchange partition", func(int) []string {
+			return []string{partition("%o"), "ALTER TABLE %o EXCHANGE PARTITION p0 WITH TABLE %t"}
+		}, "partition statement"},
+		{"partition elsewhere", func(int) []string { return []string{partition("%o"), "ALTER TABLE %o DROP PARTITION p0"} }, ""},
 	}
 	n := 0
 	for _, path := range []string{"bounded", "continuous"} {

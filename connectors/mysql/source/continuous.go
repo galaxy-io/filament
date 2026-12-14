@@ -410,7 +410,7 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 		return step, nil
 	case q == "COMMIT", s.replaying, xa == xaOnePhase, xa == xaOutcome:
 	default:
-		if err := s.refuseTruncate(ctx, string(e.Query), string(e.Schema)); err != nil {
+		if err := s.refuseRowless(ctx, string(e.Query), string(e.Schema)); err != nil {
 			return step, err
 		}
 		if err := s.checkLayouts(ctx); err != nil {
@@ -422,13 +422,13 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 	return step, err
 }
 
-// refuseTruncate fails the session at a TRUNCATE of a streamed table, whose
-// deleted rows the binlog does not carry. The binlog keeps the statement as it
-// was written, so on a server whose table names ignore case it may name the
-// table in another case.
-func (s *binlogSession) refuseTruncate(ctx context.Context, query, schema string) error {
-	db, table, ok := truncated(query, schema)
-	if !ok {
+// refuseRowless fails the session at a TRUNCATE or partition statement that
+// moves a streamed table's rows, which the binlog does not carry. The binlog
+// keeps the statement as it was written, so on a server whose table names
+// ignore case it may name the table in another case.
+func (s *binlogSession) refuseRowless(ctx context.Context, query, schema string) error {
+	tables := rowlessTables(query, schema)
+	if len(tables) == 0 {
 		return nil
 	}
 	var lowerCase int
@@ -436,12 +436,14 @@ func (s *binlogSession) refuseTruncate(ctx context.Context, query, schema string
 		return fmt.Errorf("mysql continuous: read lower_case_table_names: %w", err)
 	}
 	same := func(a, b string) bool { return a == b || (lowerCase != 0 && strings.EqualFold(a, b)) }
-	if !same(db, s.source.database) {
-		return nil
-	}
-	for name := range s.tables {
-		if same(name, table) {
-			return errTruncate(name)
+	for _, t := range tables {
+		if !same(t.db, s.source.database) {
+			continue
+		}
+		for name := range s.tables {
+			if same(name, t.table) {
+				return t.err(name)
+			}
 		}
 	}
 	return nil

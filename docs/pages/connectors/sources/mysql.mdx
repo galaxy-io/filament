@@ -185,6 +185,11 @@ Behavior worth knowing:
   to `FULL` in that session, then re-snapshot the table.
 - `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
   run fails at a truncate of a CDC table. Re-snapshot the table.
+- `ALTER TABLE` with `DROP`, `TRUNCATE`, `EXCHANGE`, `DISCARD` or `IMPORT
+  PARTITION` moves rows without logging them, so a run fails at one that
+  changes a CDC table, including the table an exchange swaps rows with.
+  Re-snapshot the table. Other partition statements keep the rows and are read
+  past.
 - An XA transaction logs its changes apart from its outcome, so a run fails at
   a change to a CDC table inside one. XA transactions on other tables are read
   past.
@@ -270,8 +275,9 @@ repeat after a failure between destination success and checkpoint persistence.
 <Warning>
   A few events stop a continuous worker until someone acts.
 
-  - A truncate of a streamed table, a change to one inside an XA transaction,
-    or a change logged without all its columns stops the worker. Fix the
+  - A truncate of a streamed table, a partition statement that drops, empties
+    or swaps its rows, a change to one inside an XA transaction, or a change
+    logged without all its columns stops the worker. Fix the
     cause and resync the table.
   - A column change to a streamed table stops the worker, and so does a
     change a resumed worker reads in the columns the table had before. Review

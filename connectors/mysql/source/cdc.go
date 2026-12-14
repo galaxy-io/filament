@@ -222,8 +222,8 @@ func (r *cdcRun) clearSchema() {
 }
 
 // statement reads a statement event. An XA transaction's changes are marked
-// so a streamed table's among them are refused, a TRUNCATE of a streamed table
-// is refused, and any other statement may be DDL: the schema cache is dropped
+// so a streamed table's among them are refused, a TRUNCATE or partition
+// statement that moves a streamed table's rows is refused, and any other statement may be DDL: the schema cache is dropped
 // so the next row event reads column lists that may have changed.
 func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
 	switch xaKindOf(string(e.Query)) {
@@ -239,8 +239,10 @@ func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
 	if txnControl(string(e.Query)) {
 		return nil
 	}
-	if db, table, ok := truncated(string(e.Query), string(e.Schema)); ok && db == s.database && r.tracked[table] && !r.skip(table) {
-		return errTruncate(table)
+	for _, t := range rowlessTables(string(e.Query), string(e.Schema)) {
+		if t.db == s.database && r.tracked[t.table] && !r.skip(t.table) {
+			return t.err(t.table)
+		}
 	}
 	r.clearSchema()
 	return nil
@@ -455,23 +457,58 @@ func errXA(table string) error {
 	return fmt.Errorf("mysql: %s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync it", table)
 }
 
-var truncatePattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*TRUNCATE\\s+(?:TABLE\\s+)?(?:`([^`]+)`|([^\\s.`;]+))(?:\\.(?:`([^`]+)`|([^\\s.`;]+)))?")
+// tableName matches a table name, quoted or not, with its schema or without.
+const tableName = "(?:`([^`]+)`|([^\\s.`;]+))(?:\\.(?:`([^`]+)`|([^\\s.`;]+)))?"
 
-// truncated returns the table a TRUNCATE statement empties, in the schema it
-// names or else the statement's default schema.
-func truncated(query, schema string) (string, string, bool) {
-	m := truncatePattern.FindStringSubmatch(query)
-	if m == nil {
-		return "", "", false
-	}
-	first, second := m[1]+m[2], m[3]+m[4]
-	if second == "" {
-		return schema, first, true
-	}
-	return first, second, true
+var (
+	truncatePattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*TRUNCATE\\s+(?:TABLE\\s+)?" + tableName)
+	// partitionPattern matches an ALTER TABLE that drops, empties, swaps,
+	// discards or imports partitions, which move rows without row events.
+	partitionPattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*ALTER\\s+(?:ONLINE\\s+|IGNORE\\s+)*TABLE\\s+" + tableName + "\\s.*?\\b(?:DROP|TRUNCATE|EXCHANGE|DISCARD|IMPORT)\\s+PARTITION\\b")
+	// exchangePattern matches the table an EXCHANGE PARTITION swaps rows with.
+	exchangePattern = regexp.MustCompile("(?is)\\bEXCHANGE\\s+PARTITION\\b.*?\\bWITH\\s+TABLE\\s+" + tableName)
+)
+
+// rowless is a table whose rows a statement removed or replaced without row
+// events, in the schema the statement names or else its default schema.
+type rowless struct {
+	db, table string
+	// partition says a partition statement moved the rows, not a TRUNCATE.
+	partition bool
 }
 
-func errTruncate(table string) error {
+// rowlessTables returns the tables whose rows query removes or replaces
+// without row events: the table a TRUNCATE empties, or the table a partition
+// statement changes and the table an EXCHANGE PARTITION swaps rows with.
+func rowlessTables(query, schema string) []rowless {
+	name := func(m []string) (string, string) {
+		first, second := m[1]+m[2], m[3]+m[4]
+		if second == "" {
+			return schema, first
+		}
+		return first, second
+	}
+	if m := truncatePattern.FindStringSubmatch(query); m != nil {
+		db, table := name(m)
+		return []rowless{{db: db, table: table}}
+	}
+	m := partitionPattern.FindStringSubmatch(query)
+	if m == nil {
+		return nil
+	}
+	db, table := name(m)
+	tables := []rowless{{db: db, table: table, partition: true}}
+	if m := exchangePattern.FindStringSubmatch(query); m != nil {
+		db, table := name(m)
+		tables = append(tables, rowless{db: db, table: table, partition: true})
+	}
+	return tables
+}
+
+func (r rowless) err(table string) error {
+	if r.partition {
+		return fmt.Errorf("mysql: a partition statement moved rows of %s, which the binlog logs without the rows; resync the table", table)
+	}
 	return fmt.Errorf("mysql: %s was truncated, which the binlog logs as a statement without the rows it deleted; resync the table", table)
 }
 

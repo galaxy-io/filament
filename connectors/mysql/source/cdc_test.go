@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -99,19 +100,32 @@ func TestStatementKinds(t *testing.T) {
 			t.Errorf("xaKindOf(%q) = %v, want %v", query, got, want)
 		}
 	}
-	for _, c := range []struct{ query, schema, db, table string }{
-		{"TRUNCATE TABLE orders", "app", "app", "orders"},
-		{"truncate `orders`", "app", "app", "orders"},
-		{"TRUNCATE app.orders", "admin", "app", "orders"},
-		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", "app", "order items"},
+	for _, c := range []struct {
+		query, schema string
+		want          []rowless
+	}{
+		{"TRUNCATE TABLE orders", "app", []rowless{{"app", "orders", false}}},
+		{"truncate `orders`", "app", []rowless{{"app", "orders", false}}},
+		{"TRUNCATE app.orders", "admin", []rowless{{"app", "orders", false}}},
+		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", []rowless{{"app", "order items", false}}},
+		{"ALTER TABLE orders DROP PARTITION p2023", "app", []rowless{{"app", "orders", true}}},
+		{"alter table `app`.`orders` truncate partition p1, p2", "admin", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders TRUNCATE PARTITION ALL", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders DISCARD PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true}, {"archive", "orders_old", true}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true}, {"app", "staging", true}}},
+		// Statements that keep the rows, or name a column like a partition.
+		{"DELETE FROM orders", "app", nil},
+		{"ALTER TABLE orders REORGANIZE PARTITION p1 INTO (PARTITION p1a VALUES LESS THAN (10), PARTITION p1b VALUES LESS THAN (20))", "app", nil},
+		{"ALTER TABLE orders ADD PARTITION (PARTITION p9 VALUES LESS THAN (90))", "app", nil},
+		{"ALTER TABLE orders DROP COLUMN partition_key", "app", nil},
+		{"ALTER TABLE orders DROP `partition`", "app", nil},
+		{"ALTER TABLE orders REMOVE PARTITIONING", "app", nil},
 	} {
-		db, table, ok := truncated(c.query, c.schema)
-		if !ok || db != c.db || table != c.table {
-			t.Errorf("truncated(%q) = %q %q %v, want %q %q", c.query, db, table, ok, c.db, c.table)
+		if got := rowlessTables(c.query, c.schema); !slices.Equal(got, c.want) {
+			t.Errorf("rowlessTables(%q) = %v, want %v", c.query, got, c.want)
 		}
-	}
-	if _, _, ok := truncated("DELETE FROM orders", "app"); ok {
-		t.Error("a DELETE read as a TRUNCATE")
 	}
 }
 
