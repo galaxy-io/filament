@@ -51,6 +51,9 @@ type Sink struct {
 	run         filament.RunID
 	policies    map[string]filament.WritePolicy
 	written     atomic.Int64
+	// ord stamps upsert stage rows in insertion order so the commit merge
+	// can fold repeated keys to their last row.
+	ord atomic.Int64
 
 	tablesMu sync.RWMutex
 	tables   map[string]*table
@@ -145,6 +148,7 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.run = run.SinkWriteIdentity()
 	s.policies = run.WritePolicies
 	s.written.Store(0)
+	s.ord.Store(0)
 	s.tablesMu.Lock()
 	s.tables = make(map[string]*table)
 	s.tablesMu.Unlock()

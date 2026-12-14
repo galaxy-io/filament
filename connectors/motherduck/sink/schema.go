@@ -101,10 +101,18 @@ func addColumnDDLs(name string, schema rowmodel.Schema) ([]string, error) {
 	return statements, nil
 }
 
-// upsertSQL merges the stage into the target by primary key. Columns are named
-// on both sides because the live table may carry columns the stage lacks or
-// hold them in a different order.
-func upsertSQL(target, stage string, columns, keys []string) string {
+// ordColumn stamps each upsert stage row with its insertion order, so the
+// merge can fold a key staged more than once to its last row. DuckDB's
+// ON CONFLICT merge otherwise keeps the first staged row and silently drops
+// later updates in the same run.
+const ordColumn = "_filament_ord"
+
+// upsertSQL merges the stage into the target by primary key, folding repeated
+// keys to the row the version policy picks: the highest cursor value when the
+// policy names one, then the last inserted. Columns are named on both sides
+// because the live table may carry columns the stage lacks or hold them in a
+// different order.
+func upsertSQL(target, stage string, columns, keys []string, version filament.VersionPolicy) string {
 	keySet := make(map[string]struct{}, len(keys))
 	keyIdentifiers := make([]string, len(keys))
 	for i, key := range keys {
@@ -121,7 +129,13 @@ func upsertSQL(target, stage string, columns, keys []string) string {
 		sets = append(sets, identifiers[i]+" = excluded."+identifiers[i])
 	}
 	list := strings.Join(identifiers, ", ")
+	order := quoteIdent(ordColumn) + " DESC"
+	if version.Strategy == filament.VersionCursor && version.Field != "" {
+		order = quoteIdent(version.Field) + " DESC NULLS LAST, " + order
+	}
 	statement := "INSERT INTO " + target + " (" + list + ") SELECT " + list + " FROM " + stage +
+		" QUALIFY ROW_NUMBER() OVER (PARTITION BY " + strings.Join(keyIdentifiers, ", ") +
+		" ORDER BY " + order + ") = 1" +
 		" ON CONFLICT (" + strings.Join(keyIdentifiers, ", ") + ") DO "
 	if len(sets) == 0 {
 		return statement + "NOTHING"
@@ -153,7 +167,7 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	case filament.WriteReplace:
 		tbl, err = s.ensureReplaceTable(ctx, conn, resource, schema)
 	case filament.WriteUpsert:
-		tbl, err = s.ensureUpsertTable(ctx, conn, resource, schema, policy.Keys)
+		tbl, err = s.ensureUpsertTable(ctx, conn, resource, schema, policy)
 	default:
 		return fmt.Errorf("%s sink: write policy %q is not implemented", s.Name(), policy.Capability.Mode)
 	}
@@ -211,7 +225,7 @@ func (s *Sink) destinationColumns(ctx context.Context, conn *pooledConnection, r
 
 func (s *Sink) ensureReplaceTable(ctx context.Context, conn *pooledConnection, resource string, schema rowmodel.Schema) (*table, error) {
 	target := qualified(s.database, s.schema, resource)
-	stage, writeTo, err := s.createStageTable(ctx, conn, resource, schema)
+	stage, writeTo, err := s.createStageTable(ctx, conn, resource, schema, false)
 	if err != nil {
 		return nil, err
 	}
@@ -226,9 +240,23 @@ func (s *Sink) ensureUpsertTable(
 	conn *pooledConnection,
 	resource string,
 	schema rowmodel.Schema,
-	policyKeys []string,
+	policy filament.WritePolicy,
 ) (*table, error) {
-	keys := append([]string(nil), policyKeys...)
+	keys := append([]string(nil), policy.Keys...)
+	for _, field := range schema.Fields {
+		if field.Name == ordColumn {
+			return nil, fmt.Errorf("%s sink: upsert stage for resource %q cannot carry a source field named %q", s.Name(), resource, ordColumn)
+		}
+	}
+	if policy.Version.Strategy == filament.VersionCursor {
+		found := false
+		for _, field := range schema.Fields {
+			found = found || field.Name == policy.Version.Field
+		}
+		if !found {
+			return nil, fmt.Errorf("%s sink: version cursor field %q is absent from schema for resource %q", s.Name(), policy.Version.Field, resource)
+		}
+	}
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("%s sink: upsert requires a primary key for resource %q", s.Name(), resource)
 	}
@@ -239,14 +267,14 @@ func (s *Sink) ensureUpsertTable(
 	if err := s.verifyPrimaryKey(ctx, conn, resource, keys); err != nil {
 		return nil, err
 	}
-	stage, writeTo, err := s.createStageTable(ctx, conn, resource, schema)
+	stage, writeTo, err := s.createStageTable(ctx, conn, resource, schema, true)
 	if err != nil {
 		return nil, err
 	}
 	return &table{
 		name: resource, qualified: target, writeName: stage, writeTo: writeTo,
 		stage: stage, mode: filament.WriteUpsert,
-		mergeSQL: upsertSQL(target, writeTo, unquoteColumns(schema), keys),
+		mergeSQL: upsertSQL(target, writeTo, unquoteColumns(schema), keys, policy.Version),
 	}, nil
 }
 
@@ -275,10 +303,14 @@ func (s *Sink) createStageTable(
 	conn *pooledConnection,
 	resource string,
 	schema rowmodel.Schema,
+	ord bool,
 ) (string, string, error) {
 	stage := stageTableName(resource, s.run)
 	writeTo := qualified(s.database, s.schema, stage)
 	ddl, err := createTableDDL(writeTo, schema, nil)
+	if err == nil && ord {
+		ddl = strings.TrimSuffix(ddl, ")") + ",\n\t" + quoteIdent(ordColumn) + " BIGINT NOT NULL\n)"
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("%s sink: stage schema for %q: %w", s.Name(), resource, err)
 	}
