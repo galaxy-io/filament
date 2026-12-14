@@ -31,6 +31,7 @@ import {
   CREATE_CONNECTION_SELECTOR_ALCHEMY_DESCRIPTION_MAX_WIDTH,
   CREATE_CONNECTION_SELECTOR_ALCHEMY_OFF_DESCRIPTION,
   CREATE_CONNECTION_SELECTOR_ALCHEMY_STATUS_ICON_SIZE,
+  CREATE_CONNECTION_SELECTOR_ALCHEMY_WORDMARK_SIZE,
   CREATE_CONNECTION_SELECTOR_CARD_MIN_HEIGHT,
 } from "@/pages/connections/constants";
 
@@ -158,7 +159,7 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
           gap={8}
           minHeight={CONNECTOR_TILE_SIZE_TO_SIZE_MAP[ConnectorTileSize.LARGE]}
         >
-          <GalaxyAlchemyWordmark />
+          <GalaxyAlchemyWordmark size={CREATE_CONNECTION_SELECTOR_ALCHEMY_WORDMARK_SIZE} />
           <Flex alignItems={AlignItems.CENTER} gap={4}>
             <ConnectorPreviewChip isPreview={connector.isPreview} />
             <ConnectionKindChip kind={connector.kind} size={ChipSize.SMALL} />
