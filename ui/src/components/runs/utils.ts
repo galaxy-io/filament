@@ -3,8 +3,10 @@ import type { RoleColor } from "@galaxy-io/dls/theme/tokens/types";
 import { ExecutionObservedState, type RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
 import {
+  PIPELINE_EXECUTION_LIVE_OBSERVED_STATES,
   PIPELINE_EXECUTION_OBSERVED_STATE_TO_HUE_MAP,
   PIPELINE_EXECUTION_OBSERVED_STATE_TO_LABEL_MAP,
+  PIPELINE_RUN_LIVE_STATUSES,
   PIPELINE_RUN_STATUS_TO_HUE_MAP,
   PIPELINE_RUN_STATUS_TO_LABEL_MAP,
 } from "@/components/runs/constants";
@@ -51,6 +53,17 @@ export const getPipelineRunStatusHue = (
   return isPipelineRunCompletedWithFailures(status, failedResources)
     ? PIPELINE_RUN_STATUS_TO_HUE_MAP[RunStatus.PARTIAL]
     : PIPELINE_RUN_STATUS_TO_HUE_MAP[status];
+};
+
+export const isPipelineRunStatusLive = (
+  status: RunStatus,
+  executionStatus?: RunInfo["executionStatus"],
+): boolean => {
+  const observedState = getPipelineRunObservedState(status, executionStatus);
+  if (observedState !== undefined) {
+    return PIPELINE_EXECUTION_LIVE_OBSERVED_STATES.has(observedState);
+  }
+  return PIPELINE_RUN_LIVE_STATUSES.has(status);
 };
 
 export const formatPipelineRunFailedResources = (

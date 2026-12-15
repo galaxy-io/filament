@@ -40,6 +40,7 @@ if typing.TYPE_CHECKING:
     from .google_protobuf_value import GoogleProtobufValue
     from .ingestion_v1alchemy_contract_kind import IngestionV1AlchemyContractKind
     from .ingestion_v1alchemy_function import IngestionV1AlchemyFunction
+    from .ingestion_v1alchemy_runtime import IngestionV1AlchemyRuntime
     from .ingestion_v1alchemy_version_status import IngestionV1AlchemyVersionStatus
     from .ingestion_v1candidate_status import IngestionV1CandidateStatus
     from .ingestion_v1candidate_value import IngestionV1CandidateValue
@@ -191,6 +192,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GoogleProtobufValue": ".google_protobuf_value",
     "IngestionV1AlchemyContractKind": ".ingestion_v1alchemy_contract_kind",
     "IngestionV1AlchemyFunction": ".ingestion_v1alchemy_function",
+    "IngestionV1AlchemyRuntime": ".ingestion_v1alchemy_runtime",
     "IngestionV1AlchemyVersionStatus": ".ingestion_v1alchemy_version_status",
     "IngestionV1CandidateStatus": ".ingestion_v1candidate_status",
     "IngestionV1CandidateValue": ".ingestion_v1candidate_value",
@@ -366,6 +368,7 @@ __all__ = [
     "GoogleProtobufValue",
     "IngestionV1AlchemyContractKind",
     "IngestionV1AlchemyFunction",
+    "IngestionV1AlchemyRuntime",
     "IngestionV1AlchemyVersionStatus",
     "IngestionV1CandidateStatus",
     "IngestionV1CandidateValue",
