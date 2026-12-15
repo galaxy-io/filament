@@ -553,3 +553,50 @@ func TestDiscardKeepsTheResumeCursorOfAnUnroutedRun(t *testing.T) {
 		t.Fatalf("an unrouted run's resume cursor was overwritten: %#v", got.Raw())
 	}
 }
+
+func TestRetriedAttemptDoesNotInheritTheLostAttemptsPosition(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "no_restart"
+		if restart {
+			name = "restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newStreamFixture(t, true)
+			// Attempt 1 saves a position, then its worker crashes with no terminal fact.
+			f.batch("0/200", 50)
+			if restart {
+				f.restart()
+			}
+			// Attempt 2 starts under the same run and resumes from the route checkpoint.
+			deliver(t, f.m, f.next(), events.RunStarted, f.env(""), events.RunStartedEvent{})
+			f.batch("0/150", 11)
+			deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+			if got := f.promoted(); got != "0/150" {
+				t.Fatalf("stored position = %q, want 0/150 (attempt 1's uncommitted 0/200 must not be promoted)", got)
+			}
+		})
+	}
+}
+
+func TestOnlyRoutedCDCRunsMayHoldStreams(t *testing.T) {
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		request filament.RunRequest
+		want    bool
+	}{
+		"routed cdc":   {filament.RunRequest{PipelineID: "p", PipelineVersionID: "v", CheckpointRoute: "r", IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionCDCAppend}}, true},
+		"unrouted cdc": {filament.RunRequest{PipelineID: "p", PipelineVersionID: "v", IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionCDCAppend}}, false},
+		"routed full":  {filament.RunRequest{PipelineID: "p", PipelineVersionID: "v", CheckpointRoute: "r", IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionFullUpsert}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, ds := mounted(t)
+			if err := ds.SaveRun(ctx, filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunRunning, Request: tt.request}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := m.mayHoldStreams(ctx, "t1", "r1")
+			if err != nil || got != tt.want {
+				t.Fatalf("mayHoldStreams = %v, %v, want %v", got, err, tt.want)
+			}
+		})
+	}
+}

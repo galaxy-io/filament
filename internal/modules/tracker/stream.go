@@ -70,6 +70,19 @@ func (m *Module) holdsStream(ctx context.Context, tenant filament.TenantID, run 
 	return holdsStreamPosition(info.route, resource), nil
 }
 
+// mayHoldStreams reports whether the run can hold a stream position at all: it
+// replicates a change stream on a versioned route. It reads the cached run
+// info, so a run with no such resource costs its terminal fact no extra store
+// read.
+func (m *Module) mayHoldStreams(ctx context.Context, tenant filament.TenantID, run filament.RunID) (bool, error) {
+	info, known, err := m.runInfo(ctx, tenant, run)
+	if err != nil || !known {
+		return false, err
+	}
+	_, routed := info.route.ResourceCheckpointKey("-")
+	return routed && filament.IsCDC(info.route.IngestionTypes), nil
+}
+
 // isStreamDelta reports whether a batch's checkpoint delta is a stream position.
 func isStreamDelta(cp *filament.CheckpointData) bool {
 	return cp != nil && checkpoint.DecodeDelta(cp).Kind == checkpoint.DeltaStream
@@ -279,8 +292,13 @@ func (m *Module) savedStream(ctx context.Context, env events.Envelope, resource 
 // commit-gated progress, the stream positions this run saved but the tracker no
 // longer holds in memory because it restarted after folding them. The
 // resources in skip, and resources the run recorded as failed, keep the
-// pipeline checkpoint they already have: their writes were not committed.
+// pipeline checkpoint they already have: their writes were not committed. A
+// restart makes this conservative for a failed resource that was durable on
+// apply, which is read again and never skipped.
 func (m *Module) adoptTentativeStreams(ctx context.Context, env events.Envelope, skip map[string]bool) error {
+	if may, err := m.mayHoldStreams(ctx, env.Tenant, env.Run); err != nil || !may {
+		return err
+	}
 	state, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
 	if errors.Is(err, filament.ErrNotFound) {
 		return nil
@@ -326,6 +344,9 @@ func (m *Module) adoptTentativeStreams(ctx context.Context, env events.Envelope,
 // tracker reads a routed run's run-scoped stream checkpoint, and it ignores
 // anything ParseStream rejects.
 func (m *Module) clearTentativeStreams(ctx context.Context, env events.Envelope) error {
+	if may, err := m.mayHoldStreams(ctx, env.Tenant, env.Run); err != nil || !may {
+		return err
+	}
 	state, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
 	if errors.Is(err, filament.ErrNotFound) {
 		return nil
@@ -335,6 +356,36 @@ func (m *Module) clearTentativeStreams(ctx context.Context, env events.Envelope)
 	}
 	resources, _ := heldStreams(state)
 	for _, resource := range resources {
+		if err := m.clearSavedStream(ctx, env, resource); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resetStreams drops the positions an earlier attempt of the run left behind,
+// when a worker starts. A crashed worker is retried under the same run, and no
+// terminal fact settles the attempt it lost, so its uncommitted positions are
+// still saved and held. The new attempt resumes from the pipeline checkpoint,
+// so those positions would outrank its own batches.
+func (m *Module) resetStreams(ctx context.Context, env events.Envelope) error {
+	if may, err := m.mayHoldStreams(ctx, env.Tenant, env.Run); err != nil || !may {
+		return err
+	}
+	state, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	resources, _ := heldStreams(state)
+	for _, resource := range resources {
+		m.mu.Lock()
+		key := ckKey{env.Run, resource}
+		delete(m.cp, key)
+		delete(m.since, key)
+		m.mu.Unlock()
 		if err := m.clearSavedStream(ctx, env, resource); err != nil {
 			return err
 		}
