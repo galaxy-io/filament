@@ -46,9 +46,9 @@ type persistentStream interface {
 	Close() error
 }
 
-// errStreamBusy reports a persistent stream that another session still holds.
-// The SDK marks it retryable.
-var errStreamBusy = errors.New("persistent stream is still open in another session")
+// errResumeRetryable reports a resume the SDK marks retryable, such as one of
+// a stream another session still holds, or a timeout.
+var errResumeRetryable = errors.New("retryable resume error")
 
 // streamEvidence is the certified state of one destination's persistent
 // stream: the table it writes, its id, and the last offset a commit made
@@ -138,6 +138,7 @@ func (s *Sink) ResumeEvidence(_ context.Context, certified map[string]filament.R
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.active.Store(true)
+	s.closeArrowStreams()
 	clear(p.evidence)
 	for destination, r := range certified {
 		if r.Evidence.Format != evidenceFormat {
@@ -287,7 +288,7 @@ func (s *Sink) resumePersistent(ctx context.Context, table, id string) (persiste
 		if err == nil {
 			return stream, nil
 		}
-		if !errors.Is(err, errStreamBusy) || attempt == p.attempts {
+		if !errors.Is(err, errResumeRetryable) || attempt == p.attempts {
 			break
 		}
 		select {

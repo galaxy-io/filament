@@ -4,7 +4,9 @@ package zerobus_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -153,6 +155,7 @@ func TestZerobusExactlyOnceIntegration(t *testing.T) {
 		{Name: "day", Logical: rowmodel.LogicalDate, Nullable: true},
 		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
 		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2, Nullable: true},
+		{Name: "ratio", Logical: rowmodel.LogicalFloat64, Nullable: true},
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -206,13 +209,30 @@ func TestZerobusExactlyOnceIntegration(t *testing.T) {
 		}
 		return out
 	}
-	certified := epoch(nil, 1, 3) // ids 1-3, certified
-	_ = epoch(certified, 4, 3)    // ids 4-6 land, certification lost
-	_ = epoch(certified, 4, 1, 4) // replay ids 4-8 in other batches
+	stream := func(evidence map[string]filament.ResumedEvidence) (id string, offset int64) {
+		t.Helper()
+		var e struct {
+			Stream string `json:"stream"`
+			Offset int64  `json:"offset"`
+		}
+		if err := json.Unmarshal(evidence[resource].Evidence.Payload, &e); err != nil {
+			t.Fatalf("evidence: %v", err)
+		}
+		return e.Stream, e.Offset
+	}
+	certified := epoch(nil, 1, 3)       // ids 1-3, certified
+	_ = epoch(certified, 4, 3)          // ids 4-6 land, certification lost
+	replay := epoch(certified, 4, 1, 4) // replay ids 4-8 in other batches
+	first, _ := stream(certified)
+	// Offsets count from 0, so ids 1-8 end at offset 7 on the same stream.
+	if id, offset := stream(replay); id != first || offset != 7 {
+		t.Fatalf("replay evidence = stream %s offset %d, want stream %s offset 7", id, offset, first)
+	}
 	t.Logf("expect ids 1-8 once each in %s.%s.%s", env("DBZ_CATALOG"), env("DBZ_SCHEMA"), resource)
 }
 
-// eosBatch builds n rows with ids from first on.
+// eosBatch builds n rows with ids from first on. Every third ratio is NaN or
+// infinity, which JSON records carry as strings.
 func eosBatch(t *testing.T, rs rowmodel.Schema, first int64, n int) *arrowbatch.Batch {
 	t.Helper()
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(rs))
@@ -222,6 +242,7 @@ func eosBatch(t *testing.T, rs rowmodel.Schema, first int64, n int) *arrowbatch.
 		rb.Field(1).(*array.Date32Builder).Append(arrow.Date32(20432))
 		rb.Field(2).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
 		rb.Field(3).(*array.Decimal128Builder).Append(decimal128.FromI64(1234 + first + i))
+		rb.Field(4).(*array.Float64Builder).Append([]float64{0.5, math.NaN(), math.Inf(-1)}[(first+i)%3])
 	}
 	b := arrowbatch.NewBatch(rb.NewRecord(), arrowbatch.Operations{})
 	b.Resource = rs.Resource

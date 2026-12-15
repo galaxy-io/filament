@@ -107,7 +107,7 @@ func (c *sdkClient) OpenPersistent(ctx context.Context, table, id string) (persi
 	if err != nil {
 		var zerr *zb.ZerobusError
 		if id != "" && errors.As(err, &zerr) && zerr.IsRetryable {
-			return nil, fmt.Errorf("%w: %v", errStreamBusy, err)
+			return nil, fmt.Errorf("%w: %v", errResumeRetryable, err)
 		}
 		return nil, err
 	}

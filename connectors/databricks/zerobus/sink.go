@@ -31,8 +31,9 @@ type ingestStream interface {
 type ingestClient interface {
 	OpenStream(ctx context.Context, table string, schemaIPC []byte) (ingestStream, error)
 	// OpenPersistent creates a persistent stream of JSON records for table, or
-	// resumes stream id when it is not empty. A stream another session still
-	// holds fails with errStreamBusy.
+	// resumes stream id when it is not empty. A resume the SDK marks
+	// retryable, such as one of a stream another session still holds, fails
+	// with errResumeRetryable.
 	OpenPersistent(ctx context.Context, table, id string) (persistentStream, error)
 	Close() error
 }
@@ -57,9 +58,8 @@ type Sink struct {
 	compression string
 	run         filament.RunID
 	policies    map[string]filament.WritePolicy
-	// arrowMu guards streams and schemas. With parallel writers the pipeline
-	// calls Apply concurrently and prepares each resource's schema at its first
-	// batch, so one resource's EnsureSchema can run beside another's Apply.
+	// arrowMu guards streams and schemas. Parallel writers call Apply
+	// concurrently, and the runner lets EnsureSchema calls run side by side.
 	arrowMu     sync.Mutex
 	streams     map[string]ingestStream
 	schemas     map[string]*arrow.Schema

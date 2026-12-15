@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -30,6 +31,10 @@ type fakePersistentServer struct {
 	created int
 	// busy refuses that many resumes as if another session held the stream.
 	busy int
+	// skew shifts every offset the server assigns, and flushErr fails every
+	// flush.
+	skew     int64
+	flushErr error
 }
 
 type fakeServerStream struct {
@@ -56,7 +61,7 @@ func (f *fakePersistentServer) open(table, id string) (persistentStream, error) 
 		if f.busy > 0 {
 			f.busy--
 		}
-		return nil, fmt.Errorf("%w: code 14006", errStreamBusy)
+		return nil, fmt.Errorf("%w: code 14006", errResumeRetryable)
 	}
 	st.open = true
 	return &fakePersistent{server: f, id: id, resumed: true}, nil
@@ -89,10 +94,13 @@ func (s *fakePersistent) Watermark() (int64, bool) {
 
 func (s *fakePersistent) IngestJSON(record string) (int64, error) {
 	s.pending = append(s.pending, record)
-	return int64(len(s.stream().committed) + len(s.pending) - 1), nil
+	return int64(len(s.stream().committed)+len(s.pending)-1) + s.server.skew, nil
 }
 
 func (s *fakePersistent) Flush() error {
+	if s.server.flushErr != nil {
+		return s.server.flushErr
+	}
 	st := s.stream()
 	st.committed = append(st.committed, s.pending...)
 	s.pending = nil
@@ -355,7 +363,7 @@ func TestExactlyOnceResumeRetriesABusyStream(t *testing.T) {
 	_ = w.commit(true)
 	server.busy = resumeAttempts
 	stuck := openEOS(t, server, certified)
-	if err := stuck.apply(ids(3, 3), 1); err == nil || !errors.Is(err, errStreamBusy) {
+	if err := stuck.apply(ids(3, 3), 1); err == nil || !errors.Is(err, errResumeRetryable) {
 		t.Fatalf("resume of a held stream = %v", err)
 	}
 }
@@ -377,7 +385,7 @@ func TestExactlyOnceRejectsOutOfOrderBatches(t *testing.T) {
 }
 
 // A bounded run never calls ResumeEvidence, so with exactly_once delivery it
-// still lands through Arrow Flight, opening the stream at the first Apply.
+// still lands through the Arrow Flight stream EnsureSchema opened.
 func TestExactlyOnceBoundedRunUsesArrow(t *testing.T) {
 	ctx := context.Background()
 	fc := &fakeClient{persistent: &fakePersistentServer{}}
@@ -417,11 +425,9 @@ func TestExactlyOnceBoundedRunUsesArrow(t *testing.T) {
 	}
 }
 
-// With parallel writers the pipeline calls Apply concurrently and prepares a
-// resource's schema at its first batch. Concurrent first batches of a bounded
-// exactly_once write share one lazily opened Arrow stream, and another
-// resource's EnsureSchema can run beside them.
-func TestExactlyOnceBoundedRunSharesLazyArrowStream(t *testing.T) {
+// Parallel writers of a bounded exactly_once write share the resource's one
+// Arrow stream, and another resource's EnsureSchema can run beside them.
+func TestExactlyOnceBoundedRunSharesOneArrowStream(t *testing.T) {
 	ctx := context.Background()
 	fc := &fakeClient{persistent: &fakePersistentServer{}}
 	s := openTestSink(t, fc, map[string]any{"delivery": "exactly_once"})
@@ -475,6 +481,75 @@ func TestExactlyOnceBoundedRunSharesLazyArrowStream(t *testing.T) {
 	}
 }
 
+// Opening the Arrow stream is what checks a schema against the Delta table, so
+// exactly_once opens it too and fails on a mismatch. Once a continuous run
+// resumes, the stream has done its job and closes, also for a schema ensured
+// later in the write.
+func TestExactlyOnceChecksTheSchemaWithArrow(t *testing.T) {
+	ctx := context.Background()
+	fc := &fakeClient{persistent: &fakePersistentServer{}}
+	s := openTestSink(t, fc, map[string]any{"delivery": "exactly_once"})
+	if err := s.EnsureSchema(ctx, "users", testSchema()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumeEvidence(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	orders := testSchema()
+	orders.Resource = "orders"
+	if err := s.EnsureSchema(ctx, "orders", orders); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"main.sales.users", "main.sales.orders"} {
+		if st := fc.streams[table]; st == nil || st.closed != 1 || len(st.ingested) != 0 {
+			t.Fatalf("arrow stream for %s = %+v, want opened and closed without data", table, st)
+		}
+	}
+	fc.openErr = errors.New("Schema comparison failed")
+	mismatched := openTestSink(t, fc, map[string]any{"delivery": "exactly_once"})
+	if err := mismatched.EnsureSchema(ctx, "users", testSchema()); err == nil || !strings.Contains(err.Error(), "Schema comparison failed") {
+		t.Fatalf("mismatched schema = %v", err)
+	}
+}
+
+// The guards that keep a replay from skipping or misnumbering rows fail the
+// epoch: a stream whose committed offset is behind the certified one, a
+// server that assigns another offset than the sink counts, and a failed flush.
+func TestExactlyOnceGuardsFailTheEpoch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		behind bool
+		skew   int64
+		flush  error
+		want   string
+	}{
+		{name: "watermark behind", behind: true, want: "behind the certified"},
+		{name: "offset skew", skew: 1, want: "got offset 4, want 3"},
+		{name: "flush error", flush: errors.New("flush failed"), want: "flush failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &fakePersistentServer{}
+			first := openEOS(t, server, nil)
+			if err := first.apply(ids(1, 3), 3); err != nil {
+				t.Fatal(err)
+			}
+			certified := first.commit(true)
+			if tc.behind {
+				certified["users"] = filament.ResumedEvidence{Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":5}`)}, Repeats: true}
+			}
+			server.skew, server.flushErr = tc.skew, tc.flush
+			w := openEOS(t, server, certified)
+			err := w.apply(ids(4, 4), 1)
+			if err == nil {
+				err = w.sink.Commit(context.Background())
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // With the default at_least_once delivery the sink keeps no evidence, so a
 // continuous run treats it as a sink without the contract.
 func TestAtLeastOnceKeepsNoEvidence(t *testing.T) {
@@ -490,7 +565,7 @@ func TestAtLeastOnceKeepsNoEvidence(t *testing.T) {
 }
 
 // Zerobus reads JSON records against the Delta table, so temporal values are
-// integers and decimals, binaries and JSON are strings.
+// integers and decimals, binaries, JSON and non-finite floats are strings.
 func TestRowEncoderUsesZerobusForms(t *testing.T) {
 	model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{
 		{Name: "flag", Logical: rowmodel.LogicalBool},
@@ -533,5 +608,21 @@ func TestRowEncoderUsesZerobusForms(t *testing.T) {
 	}
 	if _, err := newRowEncoder(arrowbatch.Schema(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "t", Logical: rowmodel.LogicalTime}}})); err == nil {
 		t.Fatal("time of day accepted")
+	}
+	floats := arrowbatch.Schema(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "d", Logical: rowmodel.LogicalFloat64}, {Name: "f", Logical: rowmodel.LogicalFloat32}}})
+	fb := array.NewRecordBuilder(memory.DefaultAllocator, floats)
+	defer fb.Release()
+	fb.Field(0).(*array.Float64Builder).AppendValues([]float64{math.NaN(), math.Inf(-1)}, nil)
+	fb.Field(1).(*array.Float32Builder).AppendValues([]float32{float32(math.Inf(1)), 2.5}, nil)
+	frec := fb.NewRecord()
+	defer frec.Release()
+	fenc, err := newRowEncoder(floats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{`{"d":"NaN","f":"Infinity"}`, `{"d":"-Infinity","f":2.5}`} {
+		if got, err := fenc.appendRow(nil, frec, i); err != nil || string(got) != want {
+			t.Fatalf("float row %d = %s, %v, want %s", i, got, err, want)
+		}
 	}
 }

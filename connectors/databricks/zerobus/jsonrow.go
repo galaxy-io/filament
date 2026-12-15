@@ -81,11 +81,11 @@ func jsonValueFor(f arrow.Field) (jsonValue, error) {
 		}, nil
 	case arrow.FLOAT32:
 		return func(dst []byte, col arrow.Array, i int) ([]byte, error) {
-			return appendFinite(dst, float64(col.(*array.Float32).Value(i)), 32)
+			return appendFloat(dst, float64(col.(*array.Float32).Value(i)), 32), nil
 		}, nil
 	case arrow.FLOAT64:
 		return func(dst []byte, col arrow.Array, i int) ([]byte, error) {
-			return appendFinite(dst, col.(*array.Float64).Value(i), 64)
+			return appendFloat(dst, col.(*array.Float64).Value(i), 64), nil
 		}, nil
 	case arrow.DECIMAL128:
 		scale := int(f.Type.(*arrow.Decimal128Type).Scale)
@@ -124,10 +124,16 @@ func jsonValueFor(f arrow.Field) (jsonValue, error) {
 	}
 }
 
-// appendFinite appends a float as a JSON number. JSON has no NaN or infinity.
-func appendFinite(dst []byte, v float64, bits int) ([]byte, error) {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return nil, fmt.Errorf("%v cannot be sent as a JSON record", v)
+// appendFloat appends a float as a JSON number. JSON has no NaN or infinity,
+// so those go as the strings Zerobus reads into DOUBLE and FLOAT columns.
+func appendFloat(dst []byte, v float64, bits int) []byte {
+	switch {
+	case math.IsNaN(v):
+		return append(dst, `"NaN"`...)
+	case math.IsInf(v, 1):
+		return append(dst, `"Infinity"`...)
+	case math.IsInf(v, -1):
+		return append(dst, `"-Infinity"`...)
 	}
-	return strconv.AppendFloat(dst, v, 'g', -1, bits), nil
+	return strconv.AppendFloat(dst, v, 'g', -1, bits)
 }

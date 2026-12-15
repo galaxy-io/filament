@@ -22,7 +22,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if s.exactlyOnce() != nil {
 		return s.applyPersistent(ctx, b)
 	}
-	stream, schema, err := s.arrowStream(ctx, b.Resource)
+	stream, schema, err := s.arrowStream(b.Resource)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}

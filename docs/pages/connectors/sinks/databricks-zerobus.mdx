@@ -270,6 +270,15 @@ committed an epoch and before Filament certified it, the next attempt replays
 the epoch, resumes the stream and skips the rows Zerobus had already committed.
 Bounded runs keep the Arrow Flight path and deliver at least once.
 
+Each write still opens an Arrow Flight stream per table and closes it before
+the first record, because that open is where Zerobus checks the schema against
+the Delta table. Without it a `DECIMAL` value with more scale than its column
+would be rounded instead of refused.
+
+Changing `delivery` on a running pipeline starts a new stream generation with
+no certified positions, so the baseline lands every table again. Set it before
+the first run.
+
 The skip applies only when the replay repeats the same rows in the same order.
 That takes a source that promises strict global order, such as the
 [PostgreSQL CDC source](/pages/connectors/sources/postgres), and a table whose
@@ -291,12 +300,12 @@ The mode has costs.
   retries later.
 - Rows must reach the sink in order, so run with a single writer. A batch that
   arrives out of order fails the epoch.
-- JSON has no NaN or infinity, so those floating point values fail the epoch.
 
 Records follow the Zerobus JSON forms. `DATE` is days since the epoch,
 `TIMESTAMP` and `TIMESTAMP_NTZ` are microseconds since the epoch, `DECIMAL` is
 decimal text, `BINARY` is base64, and columns that land as `STRING`, JSON
-included, are JSON strings.
+included, are JSON strings. JSON has no NaN or infinity, so those `DOUBLE` and
+`FLOAT` values are the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
 Persistent streams are in development in the Zerobus SDK, and their API can
 change in a minor release.
