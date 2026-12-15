@@ -374,7 +374,7 @@ pagination:
 pagination:
   offset: { offset: body.offset, limit: body.limit, page_size: 500 }  # both must share query.* or body.*
 pagination:
-  page: { number: query.page, size: query.per_page, page_size: 100, total_pages: meta.total_pages }
+  page: { number: query.page, size: query.per_page, page_size: 100, total_pages: meta.total_pages }  # start: 0 for 0-based pages
 pagination:
   last_record: { field: id, request: query.before, page_size: 1000 }  # page_size must match the requested limit
 pagination: none
@@ -389,7 +389,7 @@ a has-more field. Cursor pagination does not stop merely because a page is short
 Body injection changes the cursor field while preserving rendered filters and
 selectors. Offset targets must both be in query or both in body. Verify page
 number conventions and termination against the actual paginator before using it.
-The current page strategy starts at 1 and injects into query parameters. Offset
+The page strategy starts at 1, or at 0 with `start: 0`, and injects into query or body parameters. Offset
 starts at 0. By default, both stop on a short page. Offset and page pagination
 can instead use `more: info.more_records` when the endpoint documents that signal.
 Page pagination also supports `total_pages`. Last-record pagination is for
