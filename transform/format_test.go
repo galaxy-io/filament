@@ -13,11 +13,15 @@ func TestFormatRoundTrips(t *testing.T) {
 		{"compute":{"name_clean":{"trim":{"upper":{"col":"name"}}}}},
 		{"compute":{"resource":{"replace":[{"col":"resource"},"a","b"]}}},
 		{"compute":{"status":"archived","count":14,"ratio":0.5,"whole":2.0,"large":1e21,"active":true},"where":{"and":[{"not":{"is_null":{"col":"deleted_at"}}},{"eq":[{"col":"plan"},"free"]}]}},
-		{"alchemy":{"function":"fn_1","version":3}}
+		{"alchemy":{"function":"fn_1","version":3}},
+		{"alchemy":{"function":"fn_2","version":1,"reshapes":true}}
 	]}}}`
 	want, err := Parse([]byte(doc))
 	if err != nil {
 		t.Fatalf("parse input: %v", err)
+	}
+	if steps := want.Resources["orders"].Steps; steps[5].Alchemy.Reshapes || !steps[6].Alchemy.Reshapes {
+		t.Fatal("reshapes was not read from the step that sets it")
 	}
 	formatted, err := Format(want)
 	if err != nil {

@@ -31,6 +31,10 @@ func (f functionsFunc) Resolve(context.Context, filament.TenantID, []transform.F
 	return transform.ContractMap{}
 }
 
+func (f functionsFunc) Describe(context.Context, filament.TenantID, string) (transform.Function, error) {
+	return transform.Function{}, nil
+}
+
 func (f functionsFunc) Invoke(_ context.Context, _ filament.TenantID, _ transform.Call, in arrow.RecordBatch) (transform.Result, error) {
 	return f(in)
 }
