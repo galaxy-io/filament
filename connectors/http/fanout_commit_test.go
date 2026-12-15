@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/arrowbatch"
 )
 
 // fanoutCommitManifest is a parent resource fanned out over two boards with
@@ -342,6 +343,126 @@ func TestFanOutCommitOnCompletePromotesWhenParentCompletes(t *testing.T) {
 	}
 	if got := sink.checkpoints["actions"]; len(got) != 1 || got[0] != "2026-01-03T00:00:00Z" {
 		t.Fatalf("checkpoints = %v, want [2026-01-03T00:00:00Z]", got)
+	}
+}
+
+// fanoutIsolatedTestSource is fanoutTestSource with a sink that reports
+// resource failures, so extraction takes the isolated path the engine uses
+// when a run does not fail on the first resource error.
+func fanoutIsolatedTestSource(t *testing.T, manifestYAML string, handler http.HandlerFunc) (*Source, *isolatingSink) {
+	t.Helper()
+	api := httptest.NewServer(handler)
+	t.Cleanup(api.Close)
+	src := NewManifest([]byte(fmt.Sprintf(manifestYAML, api.URL)))
+	if err := src.Configure(t.Context(), filament.NewConfig(nil)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
+	return src, &isolatingSink{}
+}
+
+func fanoutExtractIncrementalSink(t *testing.T, src *Source, sink arrowbatch.Inlet, resources []string, limit int) error {
+	t.Helper()
+	plan, err := src.PlanIncremental(t.Context(), []string{"actions"}, nil, nil)
+	if err != nil {
+		t.Fatalf("plan incremental: %v", err)
+	}
+	return src.ExtractFrom(t.Context(), sink, filament.ExtractOpts{Resources: resources, Limit: limit}, plan)
+}
+
+// fanoutSequentialManifest is the Trello actions shape read one board at a
+// time: boards fan out to an actions child, newest first, incremental on
+// date via since with a 300 second overlap and commit_on_complete, and no
+// emit_as, so every board shares the one actions watermark.
+func fanoutSequentialManifest() string {
+	return strings.Replace(fanoutCommitManifest,
+		"    for_each: boards\n",
+		"    for_each: boards\n    parent: {concurrency: 1}\n", 1)
+}
+
+func TestFanOutCommitOnCompleteIsolatedPromotesMaxOnCompletion(t *testing.T) {
+	src, sink := fanoutIsolatedTestSource(t, fanoutSequentialManifest(), fanoutBoardsHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("board") {
+		case "B1":
+			fmt.Fprint(w, `[{"id":"a1","date":"2026-01-02T00:00:00Z"},{"id":"a2","date":"2026-01-03T00:00:00Z"}]`)
+		case "B2":
+			fmt.Fprint(w, `[{"id":"b1","date":"2026-01-04T00:00:00Z"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	if err := fanoutExtractIncrementalSink(t, src, sink, []string{"actions"}, 0); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if len(sink.failed) != 0 {
+		t.Fatalf("failed = %v, want no resource failures", sink.failed)
+	}
+	if got := sink.checkpoints["actions"]; len(got) != 1 || got[0] != "2026-01-04T00:00:00Z" {
+		t.Fatalf("checkpoints = %v, want [2026-01-04T00:00:00Z]", got)
+	}
+}
+
+func TestFanOutCommitOnCompleteIsolatedSkipsPromotionOnLimitedChild(t *testing.T) {
+	src, sink := fanoutIsolatedTestSource(t, fanoutSequentialManifest(), fanoutBoardsHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("board") {
+		case "B1":
+			// Newest first, days apart, so the 300 second overlap cannot
+			// recover the third action if the watermark jumps past it.
+			fmt.Fprint(w, `[{"id":"a1","date":"2026-01-04T00:00:00Z"},{"id":"a2","date":"2026-01-03T00:00:00Z"},{"id":"a3","date":"2026-01-02T00:00:00Z"}]`)
+		case "B2":
+			fmt.Fprint(w, `[{"id":"b1","date":"2026-01-05T00:00:00Z"}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	// Limit 2 stops B1 after its second action. B2 then reads cleanly, but
+	// its newer action must not promote the shared watermark past the
+	// unread B1 action.
+	if err := fanoutExtractIncrementalSink(t, src, sink, []string{"actions"}, 2); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if got := sink.checkpoints["actions"]; len(got) != 0 {
+		t.Fatalf("checkpoints = %v, want nothing promoted after a limited board", got)
+	}
+}
+
+func TestFanOutCommitOnCompleteIsolatedSkipsPromotionOnParentFailure(t *testing.T) {
+	src, sink := fanoutIsolatedTestSource(t, fanoutSequentialManifest(), fanoutBoardsHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("board") {
+		case "B1":
+			fmt.Fprint(w, `[{"id":"a1","date":"2026-01-03T00:00:00Z"}]`)
+		case "B2":
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"no access"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	// B1 reads cleanly, then B2 is denied and contained under isolation.
+	// The shared watermark must stay put so the next run replays B2.
+	if err := fanoutExtractIncrementalSink(t, src, sink, []string{"actions"}, 0); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if len(sink.failed["actions"]) != 1 {
+		t.Fatalf("failed = %v, want actions reported once", sink.failed)
+	}
+	if got := sink.checkpoints["actions"]; len(got) != 0 {
+		t.Fatalf("checkpoints = %v, want nothing promoted after a denied board", got)
+	}
+}
+
+func TestFanOutCommitOnCompleteIsolatedSkipsPromotionOnLimitedParent(t *testing.T) {
+	src, sink := fanoutIsolatedTestSource(t, fanoutLimitedParentManifest, fanoutLimitedBoardsHandler(t))
+	// As in the strict-mode limited-parent test, limit 3 truncates the
+	// boards read after B1 and B2, so the fan-out never sees B3 to B5.
+	if err := fanoutExtractIncrementalSink(t, src, sink, []string{"boards", "actions"}, 3); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if got := fanoutActionRecords(t, &sink.collectSink); got != 2 {
+		t.Fatalf("action records = %d, want 2 (fan-out ran on the partial parent set)", got)
+	}
+	if got := sink.checkpoints["actions"]; len(got) != 0 {
+		t.Fatalf("checkpoints = %v, want nothing promoted after a truncated parent read", got)
 	}
 }
 

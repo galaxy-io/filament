@@ -241,6 +241,26 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 		return nil, nil
 	}
 
+	// A fan-out child with commit_on_complete shares one guard across all
+	// parents, as in strict mode, so the watermark only advances once every
+	// parent finished. A fresh guard per parent would let a clean parent
+	// promote the shared watermark past a limited or denied parent's unread
+	// records. An emit_as child is a separate resource per parent, so it
+	// keeps a guard per parent.
+	var guard *readGuard
+	if res.EmitAs == "" && res.Incremental != nil && res.Incremental.CommitOnComplete && c.incrementalEnabled(res.Name, res.Name) {
+		var err error
+		guard, err = newReadGuard(sink, c.limit, res, true)
+		if err != nil {
+			return whole(err)
+		}
+		// A truncated ancestor read leaves a partial parent set, so the
+		// watermark must not advance from the captured parents alone.
+		if c.ancestorLimited(res) {
+			guard.markLimited()
+		}
+	}
+
 	concurrency := res.Parent.Concurrency
 	if concurrency <= 0 {
 		concurrency = defaultChildConcurrency
@@ -266,7 +286,7 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 			if fanCtx.Err() != nil {
 				return nil
 			}
-			err := c.extractResource(fanCtx, res, sink, parent)
+			err := c.extractResourceWithGuard(fanCtx, res, sink, parent, guard)
 			if err == nil {
 				return nil
 			}
@@ -311,6 +331,14 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
+	}
+	// Drain only a complete fan-out: a contained failure leaves the old
+	// watermark in place so the next run replays the unfinished parents.
+	// A limited read is recorded on the guard itself and drains nothing.
+	if guard != nil && halted == nil {
+		if err := guard.drain(res.Name); err != nil {
+			return nil, err
+		}
 	}
 	return halted, nil
 }
