@@ -98,7 +98,7 @@ func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
 	endpoint := resolved.Endpoint
 	verifier := resolved.Verifier
 	if verifier == nil {
-		if verifier, err = BuildVerifier(endpoint.Verifier, endpoint.VerifierParams); err != nil {
+		if verifier, err = BuildIngressVerifier(endpoint.Verifier, endpoint.VerifierParams, endpoint.Ingress); err != nil {
 			http.Error(w, "endpoint unavailable", http.StatusServiceUnavailable)
 			return "unavailable"
 		}
@@ -117,7 +117,8 @@ func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
 		return "too_large"
 	}
 	deliveryID, err := verifier.Verify(r.Header, body, resolved.Keys, h.now())
-	if err != nil {
+	skipDeduplication := endpoint.Ingress.Deduplicate == DeduplicateNone
+	if err != nil || (deliveryID == "" && !skipDeduplication) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return "unauthorized"
 	}
@@ -138,7 +139,10 @@ func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
 	}
 	tenant := string(endpoint.Tenant)
 	if !endpoint.Accepts(resource) || !endpoint.Accepting {
-		_, err := h.Inbox.Resolve(r.Context(), tenant, endpoint.SourceID, deliveryID, body)
+		err := inbox.ErrNotFound
+		if !skipDeduplication {
+			_, err = h.Inbox.Resolve(r.Context(), tenant, endpoint.SourceID, deliveryID, body)
+		}
 		if errors.Is(err, inbox.ErrNotFound) && endpoint.Accepts(resource) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "no pipeline is reading this endpoint", http.StatusServiceUnavailable)
@@ -148,7 +152,8 @@ func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
 	}
 	_, err = h.Inbox.Accept(r.Context(), inbox.Delivery{
 		Tenant: tenant, Endpoint: endpoint.SourceID,
-		ProviderDeliveryID: deliveryID, Resource: resource, Body: body,
+		ProviderDeliveryID: deliveryID, SkipDeduplication: skipDeduplication,
+		Resource: resource, Body: body,
 	})
 	return h.answer(w, r, endpoint, err, false)
 }
