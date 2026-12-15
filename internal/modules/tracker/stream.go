@@ -402,8 +402,17 @@ func (m *Module) clearSavedStream(ctx context.Context, env events.Envelope, reso
 		return err
 	}
 	saved, err := m.savedStream(ctx, env, resource)
-	if err != nil || saved == nil {
+	if err != nil {
 		return err
+	}
+	if saved == nil {
+		// Nothing is saved, so the remembered position is stale. A clear that
+		// committed its marker but reported a failure leaves it behind, and it
+		// would make the next batch at that position skip its save.
+		m.mu.Lock()
+		delete(m.saved, ckKey{env.Run, resource})
+		m.mu.Unlock()
+		return nil
 	}
 	cleared := filament.NewCheckpoint(resource).Set("mode", clearedMode)
 	if err := m.ds.SaveCheckpoint(ctx, env.Tenant, env.Run, cleared); err != nil {

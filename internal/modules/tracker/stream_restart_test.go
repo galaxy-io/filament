@@ -600,3 +600,43 @@ func TestOnlyRoutedCDCRunsMayHoldStreams(t *testing.T) {
 		})
 	}
 }
+
+// commitThenFailClearStore commits the first cleared marker it is given and
+// still reports a failure, as a store can when its reply is lost.
+type commitThenFailClearStore struct {
+	filament.DataStore
+	armed bool
+}
+
+func (s *commitThenFailClearStore) SaveCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, cp filament.Checkpoint) error {
+	err := s.DataStore.SaveCheckpoint(ctx, tenant, run, cp)
+	if err == nil && s.armed && cp.Raw()["mode"] == clearedMode {
+		s.armed = false
+		return errors.New("reply lost")
+	}
+	return err
+}
+
+func TestFailedClearDoesNotSuppressTheNextSave(t *testing.T) {
+	f := newStreamFixture(t, true)
+	clears := &commitThenFailClearStore{DataStore: f.store}
+	f.store = clears
+	f.restart()
+	f.batch("0/200", 5)
+	// A retried attempt starts. Its reset commits the cleared marker but reports a failure.
+	started := fakeMsg{seq: f.next(), fact: events.NewFact(events.RunStarted, f.env(""), events.RunStartedEvent{})}
+	clears.armed = true
+	if err := f.m.onFact(context.Background(), started); err == nil {
+		t.Fatal("run.started was acked although its reset failed")
+	}
+	if err := f.m.onFact(context.Background(), started); err != nil {
+		t.Fatalf("redelivery: %v", err)
+	}
+	// The new attempt reaches the same position again and must save it.
+	f.batch("0/200", 5)
+	f.restart()
+	deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+	if got := f.promoted(); got != "0/200" {
+		t.Fatalf("stored position = %q, want 0/200 (the position was not saved again)", got)
+	}
+}
