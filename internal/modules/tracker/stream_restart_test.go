@@ -333,3 +333,157 @@ func TestRecoveredStreamPositionNeverMovesTheRouteBack(t *testing.T) {
 		t.Fatalf("stored position = %q, want 0/500", got)
 	}
 }
+
+func TestSavedPositionOfAResourceWithNoRecordedStatePromotes(t *testing.T) {
+	f := newStreamFixture(t, true)
+	now := time.Now()
+	f.m.now = func() time.Time { return now }
+	// Another resource's batch takes the totals flush. The orders batch folds
+	// into pending totals, so no resource row reaches the store for it, and the
+	// request names no resources.
+	other := fakeMsg{seq: f.next(), fact: events.NewFact(events.BatchWritten, f.env("customers"), events.BatchWrittenEvent{Records: 1})}
+	if err := f.m.onFact(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
+	f.batch("0/200", 2)
+	f.restart()
+	deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 11})
+	if got := f.promoted(); got != "0/200" {
+		t.Fatalf("stored position = %q, want 0/200", got)
+	}
+	saved, err := f.store.LoadCheckpoint(context.Background(), streamTenant, streamRun, streamResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := checkpoint.ParseStream(saved); ok {
+		t.Fatalf("saved position was not cleared: %#v", saved.Raw())
+	}
+}
+
+// failRouteReadStore fails route checkpoint reads while armed.
+type failRouteReadStore struct {
+	filament.DataStore
+	armed bool
+}
+
+func (s *failRouteReadStore) LoadResourceCheckpoint(ctx context.Context, tenant filament.TenantID, key filament.ResourceCheckpointKey) (filament.ResourceCheckpointState, error) {
+	if s.armed {
+		return filament.ResourceCheckpointState{}, errors.New("route read unavailable")
+	}
+	return s.DataStore.LoadResourceCheckpoint(ctx, tenant, key)
+}
+
+func (f *streamFixture) commitOnAnotherRun(lsn string, seq uint64) {
+	f.t.Helper()
+	key, _ := f.request.ResourceCheckpointKey(streamResource)
+	cp := checkpoint.NewStreamDelta(streamResource, lsn, seq)
+	if err := f.store.SaveResourceCheckpoint(context.Background(), streamTenant, filament.ResourceCheckpointState{Key: key, Run: "run-b", Checkpoint: cp}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestRouteReadFailureAtTerminalDoesNotMoveTheRouteBack(t *testing.T) {
+	f := newStreamFixture(t, true)
+	f.batch("0/200", 2)
+	f.commitOnAnotherRun("0/500", 9)
+	reads := &failRouteReadStore{DataStore: f.store}
+	f.store = reads
+	f.restart()
+	terminal := fakeMsg{seq: f.next(), fact: events.NewFact(events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})}
+	reads.armed = true
+	if err := f.m.onFact(context.Background(), terminal); err == nil {
+		t.Fatal("terminal fact was acked although the route checkpoint could not be read")
+	}
+	reads.armed = false
+	if got := f.promoted(); got != "0/500" {
+		t.Fatalf("stored position after the failed read = %q, want 0/500", got)
+	}
+	saved, err := f.store.LoadCheckpoint(context.Background(), streamTenant, streamRun, streamResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lsn, _, ok := checkpoint.ParseStream(saved); !ok || lsn != "0/200" {
+		t.Fatalf("saved position was cleared before promotion settled: %#v", saved.Raw())
+	}
+	if err := f.m.onFact(context.Background(), terminal); err != nil {
+		t.Fatalf("redelivery: %v", err)
+	}
+	if got := f.promoted(); got != "0/500" {
+		t.Fatalf("stored position after the redelivery = %q, want 0/500", got)
+	}
+}
+
+func TestRouteReadFailureWhileSeedingNaksTheBatchFact(t *testing.T) {
+	f := newStreamFixture(t, true)
+	reads := &failRouteReadStore{DataStore: f.store}
+	f.store = reads
+	f.restart()
+	reads.armed = true
+	msg := f.batchMessage("0/200", 2)
+	if err := f.m.onFact(context.Background(), msg); err == nil {
+		t.Fatal("batch fact was acked although the route checkpoint could not be read")
+	}
+	reads.armed = false
+	if err := f.m.onFact(context.Background(), msg); err != nil {
+		t.Fatalf("redelivery: %v", err)
+	}
+	deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+	if got := f.promoted(); got != "0/200" {
+		t.Fatalf("stored position = %q, want 0/200", got)
+	}
+}
+
+// failRunSaveStore fails run saves while armed.
+type failRunSaveStore struct {
+	filament.DataStore
+	armed bool
+}
+
+func (s *failRunSaveStore) SaveRun(ctx context.Context, state filament.RunState) error {
+	if s.armed {
+		return errors.New("run save unavailable")
+	}
+	return s.DataStore.SaveRun(ctx, state)
+}
+
+func TestBitmapCompletionPersistsAfterATotalsSaveRetry(t *testing.T) {
+	ctx := context.Background()
+	base := sqlite.NewMemory()
+	store := &failRunSaveStore{DataStore: base}
+	request := filament.RunRequest{IngestionTypes: map[string]filament.IngestionType{"users": filament.IngestionFullUpsert}}
+	if err := base.SaveRun(ctx, filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	plan := checkpoint.KeysetCheckpoint{Mode: checkpoint.ModeBitmap, Cols: []string{"id"}, Types: []string{"bigint"}, Shards: []checkpoint.KeysetShard{{}}}.ToCheckpoint("users")
+	if err := base.SaveCheckpoint(ctx, "t1", "r1", plan); err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	if err := m.Mount(ctx, module.Deps{DataStore: store}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	env := events.Envelope{Tenant: "t1", Run: "r1", Resource: "users", At: now}
+	deliver(t, m, 1, events.BatchWritten, env, events.BatchWrittenEvent{Records: 5, Checkpoint: checkpoint.NewCoarseAck("users", 0, 5)})
+
+	// The completion marker lands when the totals flush is due, and that save fails.
+	now = now.Add(2 * totalsFlushInterval)
+	done := fakeMsg{seq: 2, fact: events.NewFact(events.BatchWritten, env, events.BatchWrittenEvent{Checkpoint: checkpoint.NewCoarseDone("users", 0, 5)})}
+	store.armed = true
+	if err := m.onFact(ctx, done); err == nil {
+		t.Fatal("completion marker was acked although its totals did not save")
+	}
+	store.armed = false
+	if err := m.onFact(ctx, done); err != nil {
+		t.Fatalf("redelivery: %v", err)
+	}
+	stored, err := base.LoadCheckpoint(ctx, "t1", "r1", "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, ok := checkpoint.ParseKeyset(stored)
+	if !ok || !ks.Shards[0].Done {
+		t.Fatalf("completed shard was not persisted: %#v", stored.Raw())
+	}
+}

@@ -70,13 +70,20 @@ func (m *Module) holdsStream(ctx context.Context, tenant filament.TenantID, run 
 	return holdsStreamPosition(info.route, resource), nil
 }
 
-// foldCursorDurably folds a batch's checkpoint delta like foldCursor and, for a
-// stream position held until the run commits, saves the folded position under
-// the run before the caller acks the fact. An error naks the fact. Folding is
-// idempotent for a redelivery, since a stream delta that ties the folded
-// position replaces it with itself.
-func (m *Module) foldCursorDurably(ctx context.Context, env events.Envelope, cp *filament.CheckpointData) (filament.Checkpoint, bool, error) {
-	if err := m.seedStream(ctx, env, cp); err != nil {
+// isStreamDelta reports whether a batch's checkpoint delta is a stream position.
+func isStreamDelta(cp *filament.CheckpointData) bool {
+	return cp != nil && checkpoint.DecodeDelta(cp).Kind == checkpoint.DeltaStream
+}
+
+// foldStreamDurably folds a stream delta like foldCursor and, for a position
+// held until the run commits, saves the folded position under the run before
+// the caller acks the fact. An error naks the fact. Folding is idempotent for a
+// redelivery, since a stream delta that ties the folded position replaces it
+// with itself. Other cursor kinds are not folded here: a bitmap fold consumes
+// its completion when it runs, so it must wait until the fact's totals are
+// saved, as foldBatch orders it.
+func (m *Module) foldStreamDurably(ctx context.Context, env events.Envelope, cp *filament.CheckpointData) (filament.Checkpoint, bool, error) {
+	if err := m.seedStream(ctx, env); err != nil {
 		return nil, false, err
 	}
 	merged, persist := m.foldCursor(ctx, env, cp)
@@ -86,14 +93,47 @@ func (m *Module) foldCursorDurably(ctx context.Context, env events.Envelope, cp 
 	return merged, persist, nil
 }
 
+// routeStreamCheckpoint reads the pipeline checkpoint a routed CDC resource
+// resumes from. Only a missing checkpoint reads as nil. Any other failure is
+// returned, because treating it as missing would let a saved position be
+// promoted over a newer one another run committed.
+func (m *Module) routeStreamCheckpoint(ctx context.Context, tenant filament.TenantID, req filament.RunRequest, resource string) (filament.Checkpoint, error) {
+	key, ok := req.ResourceCheckpointKey(resource)
+	if !ok {
+		return nil, nil
+	}
+	state, err := m.ds.LoadResourceCheckpoint(ctx, tenant, key)
+	if errors.Is(err, filament.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load route checkpoint for resource %q: %w", resource, err)
+	}
+	return state.Checkpoint, nil
+}
+
+// newestStream returns the newest of the resource's pipeline checkpoint and the
+// position this run saved, or nil when it has neither.
+func (m *Module) newestStream(ctx context.Context, env events.Envelope, req filament.RunRequest, resource string) (filament.Checkpoint, error) {
+	saved, err := m.savedStream(ctx, env, resource)
+	if err != nil {
+		return nil, err
+	}
+	route, err := m.routeStreamCheckpoint(ctx, env.Tenant, req, resource)
+	if err != nil {
+		return nil, err
+	}
+	if saved == nil {
+		return route, nil
+	}
+	return checkpoint.MergeStream(route, saved), nil
+}
+
 // seedStream starts the resource's accumulated position from the newest of the
 // pipeline checkpoint and the position this run saved before a restart. Folding
 // from the pipeline checkpoint alone would let a late, older batch overwrite a
 // newer position that was acked before the restart.
-func (m *Module) seedStream(ctx context.Context, env events.Envelope, delta *filament.CheckpointData) error {
-	if delta == nil || checkpoint.DecodeDelta(delta).Kind != checkpoint.DeltaStream {
-		return nil
-	}
+func (m *Module) seedStream(ctx context.Context, env events.Envelope) error {
 	key := ckKey{env.Run, env.Resource}
 	m.mu.Lock()
 	seeded := m.cp[key] != nil
@@ -101,15 +141,14 @@ func (m *Module) seedStream(ctx context.Context, env events.Envelope, delta *fil
 	if seeded {
 		return nil
 	}
-	held, err := m.holdsStream(ctx, env.Tenant, env.Run, env.Resource)
-	if err != nil || !held {
+	info, known, err := m.runInfo(ctx, env.Tenant, env.Run)
+	if err != nil || !known || !holdsStreamPosition(info.route, env.Resource) {
 		return err
 	}
-	saved, err := m.savedStream(ctx, env, env.Resource)
-	if err != nil || saved == nil {
+	base, err := m.newestStream(ctx, env, info.route, env.Resource)
+	if err != nil || base == nil {
 		return err
 	}
-	base := checkpoint.MergeStream(m.loadCheckpoint(ctx, env.Tenant, env.Run, env.Resource), saved)
 	m.mu.Lock()
 	if m.cp[key] == nil {
 		m.cp[key] = base
@@ -140,6 +179,9 @@ func (m *Module) saveTentativeStream(ctx context.Context, env events.Envelope, c
 	if err != nil || !held {
 		return err
 	}
+	if err := m.recordResource(ctx, env, cp.Resource()); err != nil {
+		return err
+	}
 	if err := m.ds.SaveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
 		m.observeCheckpointFailure(ctx)
 		if m.log != nil {
@@ -156,6 +198,17 @@ func (m *Module) saveTentativeStream(ctx context.Context, env events.Envelope, c
 	}
 	m.saved[key] = pos
 	m.mu.Unlock()
+	return nil
+}
+
+// recordResource stores the resource on the run before its position is saved,
+// so the terminal fact can find the position even when no resource fact or
+// totals flush reached the store, and an all-resource request has no resource
+// list to name it. It is idempotent.
+func (m *Module) recordResource(ctx context.Context, env events.Envelope, resource string) error {
+	if err := m.mutate(ctx, env, func(r *filament.RunState) { resourceRef(r, resource) }); err != nil {
+		return fmt.Errorf("record resource %q on run: %w", resource, err)
+	}
 	return nil
 }
 
@@ -228,8 +281,12 @@ func (m *Module) adoptTentativeStreams(ctx context.Context, env events.Envelope,
 			continue
 		}
 		// Promote the newest of the two, as seedStream folds them, so a
-		// position another run already committed is never moved back.
-		newest := checkpoint.MergeStream(m.loadCheckpoint(ctx, env.Tenant, env.Run, resource), saved)
+		// position another run already committed is never moved back. A
+		// failed read stops here, before any position is promoted or cleared.
+		newest, err := m.newestStream(ctx, env, state.Request, resource)
+		if err != nil {
+			return err
+		}
 		m.mu.Lock()
 		if m.cp[key] == nil {
 			m.cp[key] = newest

@@ -370,9 +370,18 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 
 func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
 	m.rememberBoundary(env, d.CheckpointPolicy)
-	cp, persist, err := m.foldCursorDurably(ctx, env, d.Checkpoint)
-	if err != nil {
-		return err
+	// A stream position is saved before the fact is acked. Every other cursor
+	// folds after the run state is saved, as foldBatch orders it.
+	var (
+		cp      filament.Checkpoint
+		persist bool
+	)
+	stream := isStreamDelta(d.Checkpoint)
+	if stream {
+		var err error
+		if cp, persist, err = m.foldStreamDurably(ctx, env, d.Checkpoint); err != nil {
+			return err
+		}
 	}
 	// Incremental progress: accumulate per-resource and run totals as chunks
 	// land, so observers see counts climb before the run finishes.
@@ -391,6 +400,9 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 		return err
 	}
 	m.observeBatch(ctx, env, pipeline, d.Records, d.Bytes)
+	if !stream {
+		cp, persist = m.foldCursor(ctx, env, d.Checkpoint)
+	}
 	if cp != nil && persist {
 		if err := m.saveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
 			m.observeCheckpointFailure(ctx)
