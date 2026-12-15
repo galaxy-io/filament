@@ -208,6 +208,40 @@ func TestBuilderSmallChunkHoldsLittleMemory(t *testing.T) {
 	alloc.AssertSize(t, 0)
 }
 
+// A stream flushes at every source transaction, and a sink may hold those
+// chunks until it commits. They must not each hold a full reservation.
+func TestBuilderSmallChunksStaySmall(t *testing.T) {
+	const cols, chunks = 16, 1000
+	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
+	c := &collect{}
+	b := NewBuilder(Schema(wideSchema(cols)), alloc, Options{MaxRows: 100_000}, c)
+	for range chunks {
+		for i := range cols {
+			if i%2 == 1 {
+				b.String("x")
+				continue
+			}
+			b.Int64(1)
+		}
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, most := alloc.CurrentAlloc(), 2*reserveBytes+chunks*cols*2048; got > most {
+		t.Fatalf("%d one-row chunks hold %d bytes, want at most %d", chunks, got, most)
+	}
+	for _, ch := range c.chunks {
+		ch.Release()
+	}
+	alloc.AssertSize(t, 0)
+}
+
 // Nulls take storage, so a wide and mostly empty row still reaches MaxBytes.
 func TestBuilderNullsCountTowardMaxBytes(t *testing.T) {
 	const cols = 2000

@@ -31,6 +31,7 @@ export * from "./GoogleProtobufStruct.js";
 export * from "./GoogleProtobufValue.js";
 export * from "./IngestionV1AlchemyContractKind.js";
 export * from "./IngestionV1AlchemyFunction.js";
+export * from "./IngestionV1AlchemyRuntime.js";
 export * from "./IngestionV1AlchemyVersionStatus.js";
 export * from "./IngestionV1CandidateStatus.js";
 export * from "./IngestionV1CandidateValue.js";

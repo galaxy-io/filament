@@ -66,6 +66,7 @@ const PipelineTransformFieldsStepRename: FC<PipelineTransformFieldsStepRenamePro
               }
               placeholder="Choose a column..."
               isColumnOnly
+              isClearable={false}
             />
           </PipelineTransformFieldsRow>
         ),
@@ -81,7 +82,7 @@ const PipelineTransformFieldsStepRename: FC<PipelineTransformFieldsStepRenamePro
             onChange={(to) => setPair(index, { ...pair, to })}
             placeholder={pair.from ? `${pair.from}${TRANSFORM_NEW_COLUMN_SUFFIX}` : "New name"}
             isError={errors.has(getTransformRenamePath(pair.from))}
-            variant={InputVariant.TERTIARY}
+            variant={InputVariant.SECONDARY}
             size={InputSize.MEDIUM}
             isDisabled={isDisabled}
             fillWidth
