@@ -70,8 +70,7 @@ import (
 // windowPages is how many pages of rows a window reads.
 const windowPages = 100
 
-// windowBytes is how many bytes of rows a held window may plan to read. A
-// window still reads a page of rows, however wide.
+// windowBytes bounds the rows held at once. A single larger row lands alone.
 const windowBytes = 64 << 20
 
 // heldRowBytes is what a held column costs beyond its value.
@@ -203,6 +202,7 @@ type baselineTable struct {
 	// kinds orders the key in Go. Nil means windows merge.
 	kinds   []keyKind
 	retains bool
+	appends bool
 	// cursor is nil until the baseline is anchored.
 	cursor *baselineCursor
 	// next is the order key of the last key landed, nil before any, and hi
@@ -243,6 +243,7 @@ func (t *baselineTable) plan(c baselineCursor) error {
 type heldWindow struct {
 	rows [][][]byte
 	keys []string
+	more bool // only a prefix of the planned range fit
 	// bytes is what the rows take.
 	bytes int64
 	// end is where the binlog ended once the window's snapshot was open:
@@ -280,13 +281,20 @@ func (t *baselineTable) owns(op rowmodel.Operation, row []any, txn *gomysql.Mysq
 	return true, nil
 }
 
+func errAppendRestart(name string) error {
+	return fmt.Errorf("mysql continuous: the schema of %s changed during its baseline; restarting the copy would duplicate appended rows; start a new copy into an empty destination", name)
+}
+
 // replay records the keys a transaction read again changes. A table whose
-// columns no longer fit it cannot tell, and starts its baseline over.
+// columns no longer fit it can start over only if it can replace rows.
 func (s *binlogSession) replay(t *baselineTable, typ replication.EventType, e *replication.RowsEvent) error {
 	if t == nil || t.cursor == nil || t.kinds == nil {
 		return nil
 	}
 	if loggedOther(t.dec, e) {
+		if t.appends {
+			return errAppendRestart(t.name)
+		}
 		t.cursor = nil
 		return nil
 	}
@@ -363,8 +371,8 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		if err != nil {
 			return nil, nil, err
 		}
-		t := &baselineTable{name: p.Name, dec: dec, pks: dec.pks, keyIdx: keyIdx, retains: opts.Retains[p.Name]}
-		if t.collations, err = s.keyCollations(ctx, p.Name); err != nil {
+		t := &baselineTable{name: p.Name, dec: dec, pks: dec.pks, keyIdx: keyIdx, retains: opts.Retains[p.Name], appends: opts.Appends[p.Name]}
+		if t.collations, err = s.keyCollations(ctx, s.db, p.Name); err != nil {
 			return nil, nil, err
 		}
 		if !t.retains {
@@ -372,7 +380,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 				return nil, nil, err
 			}
 		}
-		if t.kinds == nil && opts.Appends[p.Name] {
+		if t.kinds == nil && t.appends {
 			return nil, nil, fmt.Errorf("mysql continuous: %s has a primary key MySQL orders by its collation, so its baseline merges rows the binlog may send again, which a destination that appends every change would keep twice; give the table a key that orders by its bytes, such as an integer or a utf8mb4_0900_bin string, or write it to a destination that merges", p.Name)
 		}
 		work.tables[p.Name] = t
@@ -384,6 +392,9 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 			return nil, nil, err
 		}
 		if !slices.Equal(c.Keys, pkNames(t.pks)) || !slices.Equal(c.Types, pkTypes(t.pks)) || !slices.Equal(c.Collations, t.collations) || c.Merge != (t.kinds == nil) {
+			if t.appends {
+				return nil, nil, errAppendRestart(t.name)
+			}
 			planned[i].Cursor = nil
 			continue
 		}
@@ -397,8 +408,9 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 
 // keyCollations returns the collation of each primary-key column, in key
 // order, empty for a column without one.
-func (s *Source) keyCollations(ctx context.Context, table string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(c.COLLATION_NAME, '')
+func (s *Source) keyCollations(ctx context.Context, q querier, table string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT COALESCE(c.COLLATION_NAME, ''),
+			@@character_set_client, COALESCE(@@character_set_results, '')
 		FROM information_schema.STATISTICS s
 		JOIN information_schema.COLUMNS c
 			ON c.TABLE_SCHEMA = s.TABLE_SCHEMA AND c.TABLE_NAME = s.TABLE_NAME AND c.COLUMN_NAME = s.COLUMN_NAME
@@ -410,9 +422,14 @@ func (s *Source) keyCollations(ctx context.Context, table string) ([]string, err
 	defer func() { _ = rows.Close() }()
 	var collations []string
 	for rows.Next() {
-		var collation string
-		if err := rows.Scan(&collation); err != nil {
+		var collation, client, results string
+		if err := rows.Scan(&collation, &client, &results); err != nil {
 			return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+		}
+		// Text cursor values round-trip through the client. A character set
+		// conversion can collapse distinct keys or change their binlog bytes.
+		if collation != "" && (client != "utf8mb4" || results != "utf8mb4") {
+			return nil, fmt.Errorf("mysql continuous: text key of %s requires charset=utf8mb4 for the connection and results", table)
 		}
 		collations = append(collations, collation)
 	}
@@ -539,12 +556,12 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 	h := &heldWindow{}
 	err := s.inSnapshot(ctx, func(q querier) error {
 		where, args := rangeWhere(t.pks, c.Next, c.Hi)
-		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks)), args...)
+		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), s.source.windowRows()+1), args...)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-		return h.read(rows, t)
+		return h.read(rows, t, s.source.windowRows())
 	})
 	if err != nil {
 		return fmt.Errorf("mysql continuous: baseline %s: %w", t.name, err)
@@ -561,7 +578,7 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 	return nil
 }
 
-func (h *heldWindow) read(rows *sql.Rows, t *baselineTable) error {
+func (h *heldWindow) read(rows *sql.Rows, t *baselineTable, limit int) error {
 	raw := make([]sql.RawBytes, len(t.dec.types))
 	dest := make([]any, len(raw))
 	for i := range raw {
@@ -571,20 +588,26 @@ func (h *heldWindow) read(rows *sql.Rows, t *baselineTable) error {
 		if err := rows.Scan(dest...); err != nil {
 			return err
 		}
-		row := make([][]byte, len(raw))
-		for i, v := range raw {
-			if v != nil {
-				row[i] = bytes.Clone(v)
-			}
-			h.bytes += int64(len(v)) + heldRowBytes
-		}
 		values := make([][]byte, len(t.keyIdx))
 		for i, c := range t.keyIdx {
-			values[i] = row[c]
+			values[i] = raw[c]
 		}
 		key, err := orderKey(t.kinds, values)
 		if err != nil {
 			return err
+		}
+		size := int64(len(key) + 40) // key string and row slice headers
+		for _, v := range raw {
+			size += int64(len(v)) + heldRowBytes
+		}
+		if len(h.rows) >= limit || (len(h.rows) > 0 && h.bytes+size > windowBytes) {
+			h.more = true
+			break
+		}
+		h.bytes += size
+		row := make([][]byte, len(raw))
+		for i, v := range raw {
+			row[i] = bytes.Clone(v)
 		}
 		h.keys = append(h.keys, string(key))
 		h.rows = append(h.rows, row)
@@ -749,6 +772,18 @@ func (s *binlogSession) landWindow(ctx context.Context, w *streamkit.BaselineWin
 			return c, err
 		}
 	}
+	if h.more {
+		// The binlog already owns the full planned range. Preserve Hi, Since
+		// and the changed keys for its unread suffix, including across restarts.
+		last := h.rows[len(h.rows)-1]
+		c.Next = make([]string, len(t.keyIdx))
+		for i, idx := range t.keyIdx {
+			c.Next[i] = t.pks[i].checkpointValue(last[idx])
+		}
+		t.next = []byte(h.keys[len(h.keys)-1])
+		t.held = nil
+		return c, nil
+	}
 	if len(c.Hi) == 0 {
 		c.Done = true
 		return c, nil
@@ -775,22 +810,27 @@ func (s *binlogSession) mergeWindow(ctx context.Context, t *baselineTable, c bas
 		if err != nil {
 			return err
 		}
-		defer func() { _ = rows.Close() }()
 		n, last, err = t.dec.appendRows(rows, wr, t.keyIdx, t.pks, 0)
-		return err
+		closeErr := rows.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		// The snapshot still holds the table metadata lock. Check the order
+		// on this connection before a second ALTER can restore the old one.
+		collations, err := s.source.keyCollations(ctx, q, t.name)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(collations, t.collations) {
+			return fmt.Errorf("mysql continuous: %s changed during the session", t.name)
+		}
+		return nil
 	})
 	if err != nil {
 		return c, err
-	}
-	// The window does not wait for the binlog, so it may read before the
-	// session learns the key's collation changed. Read after the window, an
-	// unchanged collation is the one the window paged in.
-	collations, err := s.source.keyCollations(ctx, t.name)
-	if err != nil {
-		return c, err
-	}
-	if !slices.Equal(collations, t.collations) {
-		return c, fmt.Errorf("mysql continuous: %s changed during the session", t.name)
 	}
 	if n > 0 {
 		c.Next = last

@@ -278,3 +278,16 @@ func TestUnsignCorrectsNarrowUnsignedIntegers(t *testing.T) {
 		t.Fatal("a negative unsigned key was ordered")
 	}
 }
+
+func TestReplaySchemaChangeProtectsAppend(t *testing.T) {
+	s := &binlogSession{}
+	table := &baselineTable{name: "orders", appends: true, cursor: &baselineCursor{}, kinds: []keyKind{keySigned}, dec: &rowDecoder{}}
+	event := &replication.RowsEvent{Table: &replication.TableMapEvent{ColumnType: []byte{gomysql.MYSQL_TYPE_LONG}}}
+	if err := s.replay(table, replication.WRITE_ROWS_EVENTv2, event); err == nil || table.cursor == nil {
+		t.Fatalf("append replay lost its cursor or accepted a schema change: %v", err)
+	}
+	table.appends = false
+	if err := s.replay(table, replication.WRITE_ROWS_EVENTv2, event); err != nil || table.cursor != nil {
+		t.Fatalf("replaceable baseline did not restart: %v", err)
+	}
+}

@@ -445,7 +445,7 @@ func (s *binlogSession) checkLayouts(ctx context.Context) error {
 		if owner == nil {
 			continue
 		}
-		collations, err := s.source.keyCollations(ctx, name)
+		collations, err := s.source.keyCollations(ctx, s.source.db, name)
 		if err != nil {
 			return err
 		}

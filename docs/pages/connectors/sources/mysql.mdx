@@ -210,6 +210,11 @@ binlog name each change's columns, so a worker that resumes can tell a change
 logged before a column change from one after it. A server without GTIDs keeps
 using bounded runs.
 
+Keep every writer session on `ROW`. A statement-based write can affect several
+tables, so the reader stops even when the statement names another database.
+For an initial copy with a text primary key, use `charset=utf8mb4` for the
+connection and results so cursor values round-trip without conversion.
+
 The stream's position is a GTID set, so it names the same transactions on every
 server of a topology and survives a failover to a replica that has them. The
 binlog must still hold every transaction after the certified position, or the
@@ -224,9 +229,9 @@ The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it, with no table locks. Tables are read one at a time, in windows
 of primary-key ranges about 100 times `page_size` rows long. A window of a
 table with wide rows holds fewer, about 64 MiB of them, since a window stays in
-memory until it lands. Each window is its own write boundary, and streamed
-changes are read between windows. A
-restart resumes the copy at its last certified window. Rebuilding a table, with
+memory until it lands. A single row larger than 64 MiB lands alone.
+Each window is its own write boundary, and streamed changes are read between
+windows. A restart resumes the copy at its last certified window. Rebuilding a table, with
 `OPTIMIZE TABLE` or `ALTER TABLE ... FORCE` for example, does not restart its
 copy. The destination shows a table partly loaded until its last window lands.
 A table added to a running stream is read the same way and joins the stream
@@ -277,14 +282,19 @@ repeat after a failure between destination success and checkpoint persistence.
 
   - A truncate of a streamed table, a partition statement that drops, empties
     or swaps its rows, a change to one inside an XA transaction, or a change
-    logged without all its columns stops the worker. Fix the
-    cause and resync the table.
+    logged without all its columns stops the worker. Fix the cause and
+    start a fresh stream with an initial copy. A table resync keeps the
+    stream position and reads the same event again.
   - A column change to a streamed table stops the worker, and so does a
     change a resumed worker reads in the columns the table had before. Review
     the schema and resync the table. A destination that keeps its rows through
     the resync takes the deletes and moved keys logged before the change.
   - A change logged without column names, after `binlog_row_metadata` was set
-    back from `FULL`, stops the worker. Set it to `FULL` and resync the table.
+    back from `FULL`, stops the worker. Restore `FULL` and start a fresh stream
+    with an initial copy.
+  - If a schema change prevents replay during an append copy, the worker
+    stops before it can duplicate earlier windows. Restart the copy into an
+    empty destination.
   - Two binlog readers with the same `server_id` disconnect each other. Leave
     `server_id` unset on continuous pipelines unless the topology reserves an
     id for each.
