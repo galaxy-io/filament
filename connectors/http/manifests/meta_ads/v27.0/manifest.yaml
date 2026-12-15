@@ -41,6 +41,11 @@ config:
       data_maximum: Data maximum
     default: last_28d
     help: Relative date range that every daily insights resource reads, one row per day. Meta keeps revising a day for 28 days, so a range shorter than 28 days leaves older days stale. Long ranges can time out on large accounts.
+  insights_time_range:
+    order: 5
+    type: string
+    scope: pipeline
+    help: Explicit daily Insights date range as a JSON object with since and until (YYYY-MM-DD). Takes precedence over the daily preset.
   hourly_insights_date_preset:
     order: 3
     type: enum

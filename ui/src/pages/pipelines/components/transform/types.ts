@@ -90,12 +90,6 @@ export type TransformEditableStep = Exclude<TransformStep, { kind: TransformStep
 export type TransformRenameStep = Extract<TransformStep, { kind: TransformStepKind.RENAME }>;
 export type TransformDropStep = Extract<TransformStep, { kind: TransformStepKind.DROP }>;
 export type TransformComputeStep = Extract<TransformStep, { kind: TransformStepKind.COMPUTE }>;
-export interface TransformAlchemyReturnMessage {
-  request: string;
-  functionId: string;
-  version: number;
-}
-
 export type TransformAlchemyStep = Extract<TransformStep, { kind: TransformStepKind.ALCHEMY }>;
 
 export enum TransformActionKind {
