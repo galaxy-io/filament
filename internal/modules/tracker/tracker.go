@@ -20,6 +20,7 @@ import (
 // Module consumes every ingestion fact and persists the derived run state.
 type Module struct {
 	ds  filament.DataStore
+	bus eventbus.Bus
 	log filament.Logger
 	mx  *telemetry.Set
 
@@ -94,6 +95,7 @@ func (m *Module) Subscriptions() []host.Subscription {
 // Mount captures the providers this module uses. Cheap, no I/O.
 func (m *Module) Mount(ctx context.Context, d module.Deps) error {
 	m.ds = d.DataStore
+	m.bus = d.Bus
 	if d.Log != nil {
 		m.log = d.Log.With(filament.Field{Key: "component", Value: "tracker"})
 	}
@@ -166,7 +168,7 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	// Terminal folds promote checkpoints and are idempotent. Apply them before
 	// advancing the dedup high-water mark so a failed promotion can be retried.
 	if status, terminal := terminalFactStatus(f.Data); terminal {
-		if err := m.apply(ctx, f); err != nil {
+		if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 			return err
 		}
 		seen, err := m.advance(ctx, f.Tenant, f.Run, msg.Seq())
@@ -202,7 +204,7 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 		m.logDuplicate(f, msg.Seq())
 		return nil // already applied — idempotent no-op
 	}
-	if err := m.apply(ctx, f); err != nil {
+	if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 		return err
 	}
 	// The mark advances in memory before the store write, so a failed write
@@ -238,11 +240,19 @@ func terminalFactStatus(data any) (string, bool) {
 	}
 }
 
-// apply folds one fact into persisted run/resource/checkpoint state. Facts not
-// listed here (page-fetched, batch-buffered, integrity-verified, rate-limited,
+// apply folds one fact into persisted run/resource/checkpoint state. Pause,
+// resume, and cancel commands fold in commands.go. Other facts not listed here
+// (page-fetched, batch-buffered, integrity-verified, rate-limited,
 // schedule-fired) carry no durable state change and are ignored.
 func (m *Module) apply(ctx context.Context, f events.Fact) error {
+	return m.applyWithSeq(ctx, f, 0)
+}
+
+func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) error {
 	env := f.Envelope
+	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
+		return err
+	}
 	switch d := f.Data.(type) {
 	case events.RunStartedEvent:
 		return m.applyStarted(ctx, env)
@@ -351,27 +361,8 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 		return nil
 
 	default:
-		return nil // facts this module doesn't fold are acked and ignored
+		return m.applyCommand(ctx, env, seq, f.Data) // commands.go, or ignored
 	}
-}
-
-// applyStarted marks the run running and, on its first start, records how
-// long it waited since it was requested.
-func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
-	var pipeline string
-	var queued time.Duration
-	if err := m.mutate(ctx, env, func(r *filament.RunState) {
-		if r.StartedAt.IsZero() && !r.RequestedAt.IsZero() {
-			pipeline, queued = r.Request.PipelineID, env.At.Sub(r.RequestedAt)
-		}
-		r.Status = filament.RunRunning
-		// The store keeps the first stamp, so a redelivered fact cannot move it.
-		r.StartedAt = env.At
-	}); err != nil {
-		return err
-	}
-	m.observeQueue(ctx, pipeline, queued)
-	return nil
 }
 
 func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
