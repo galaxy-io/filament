@@ -11,9 +11,9 @@ The Snapchat Ads source reads organizations, ad accounts, the campaign hierarchy
 creatives, media, audience segments, and delivery stats from the
 [Snap Marketing API](https://developers.snap.com/api/marketing-api/Ads-API/introduction).
 It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
-and targets API version `v1`. The connector is in preview. It has been checked
-against Snap's API docs and tested with mock responses, but has not yet been
-tested against a live account.
+and targets API version `v1`. The connector is in preview. Live testing on
+Filament 0.65.0 verified account discovery and compared daily campaign, ad squad,
+and ad delivery totals with Snap's API for a three-day window.
 
 ## Configuration
 
@@ -32,6 +32,25 @@ approve access, then exchange the returned code for tokens. See
 [Snap's authentication guide](https://developers.snap.com/api/marketing-api/Ads-API/authentication)
 for the full flow. Filament exchanges the refresh token for a new access token
 whenever it needs one.
+
+For a local YAML connection, enter the OAuth client ID as a literal string.
+The CLI resolves `env:` references for secret fields only, so use them for
+`client_secret` and `refresh_token`.
+
+```yaml
+version: 1
+sources:
+  snapchat:
+    type: snapchat_ads
+    config:
+      client_id: "YOUR_SNAP_CLIENT_ID"
+      client_secret: env:SNAP_CLIENT_SECRET
+      refresh_token: env:SNAP_REFRESH_TOKEN
+```
+
+Set both environment variables before starting the local engine. To inspect
+rows from a local test, see where the
+[stdout sink writes its output](/pages/connectors/sinks/standard-output#where-to-find-local-output).
 
 Tokens carry the authorizing member's permissions. That member needs access to
 every ad account in each organization it can see, because a forbidden ad account
