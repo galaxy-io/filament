@@ -17,7 +17,7 @@ import (
 // below it. A table keyed by each width reads in windows while the binlog
 // changes its highest keys, and ends equal to its source.
 func TestMySQLContinuousUnsignedKeys(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	widths := []struct {

@@ -62,16 +62,13 @@ func init() { serverIDs.Store(1000) }
 
 // No MySQL window owes a merge. gtid_executed, the binlog's head, admits a
 // semi-synchronous commit once readers see it, so windows read on during a
-// stall. The suites take most of the package's time, and each runs on a
-// server of its own, so they run alongside each other.
+// stall.
 func TestMySQLContinuousCDCSuite(t *testing.T) {
-	t.Parallel()
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "bigint"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
 }
 
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
-	t.Parallel()
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
 }
 
@@ -79,7 +76,7 @@ func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
 // for the deletes logged before a column was added.
 func suiteServer(t *testing.T) *testcontainers.MySQL {
 	t.Helper()
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	if _, err := db.RootDB.ExecContext(t.Context(), "SET GLOBAL binlog_row_metadata = FULL"); err != nil {
 		t.Fatal(err)
 	}

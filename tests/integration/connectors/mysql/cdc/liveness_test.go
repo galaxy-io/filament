@@ -23,7 +23,7 @@ import (
 // in a few epochs a window when the worker lives, and a window per worker
 // when every worker dies after landing one.
 func TestMySQLContinuousBaselineFinishesUnderWrites(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	for _, c := range []struct {
 		name string
 		// restart closes the session after every certified window and opens

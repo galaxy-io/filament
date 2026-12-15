@@ -28,7 +28,7 @@ func (c *collector) Control(_ context.Context, control filament.Control) error {
 // A stream with no baseline reads committed transactions whole, replays what
 // was not certified, and refuses a position the binlog no longer holds.
 func TestMySQLContinuousTransactionsAndResume(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	exec := func(conn *sql.DB, statements ...string) {

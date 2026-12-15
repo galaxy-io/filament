@@ -19,7 +19,7 @@ import (
 // windows of fewer rows: 300 rows of half a MiB do not fit one window of a
 // thousand.
 func TestMySQLContinuousWideRowsMakeSmallerWindows(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	for _, statement := range []string{

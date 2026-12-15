@@ -21,7 +21,7 @@ import (
 // partition statements that drop, empty or swap partitions log no rows. A streamed table changed either way is refused rather than
 // left out of step with the source. XA on other tables reads as before.
 func TestMySQLStatementsWithoutRows(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(t *testing.T, statements ...string) {
@@ -203,7 +203,7 @@ func (s *statementStream) until(t *testing.T, ctx context.Context, id string) er
 // change's column count, so only the layout check can tell. Statements that
 // leave the streamed tables alone are read past.
 func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	root, err := db.RootDB.Conn(ctx)
@@ -236,7 +236,7 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 // A server whose table names ignore case takes a TRUNCATE that names a
 // streamed table in another case, and logs it as written.
 func TestMySQLContinuousTruncateInAnotherCase(t *testing.T) {
-	db := testcontainers.MySQLContainer(t, "--lower-case-table-names=1")
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	for _, statement := range []string{"CREATE TABLE orders (id bigint PRIMARY KEY, v text NOT NULL)", "INSERT INTO orders VALUES (1, 'a')"} {
@@ -259,7 +259,7 @@ func TestMySQLContinuousTruncateInAnotherCase(t *testing.T) {
 // CREATE TABLE ... SELECT logs the new table's rows in its own transaction,
 // which ends at their XID, not at the statement.
 func TestMySQLContinuousCreateTableSelect(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {
@@ -293,7 +293,7 @@ func TestMySQLContinuousCreateTableSelect(t *testing.T) {
 // like any other, on a streamed table or elsewhere, and its tagged GTID is
 // certified, so a restart resumes past it.
 func TestMySQLContinuousTaggedTransactions(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	root := rootConn(t, ctx, db)
@@ -346,7 +346,7 @@ func TestMySQLContinuousTaggedTransactions(t *testing.T) {
 // of one type has as many columns, so only the names a binlog with
 // binlog_row_metadata=FULL logs tell it was logged in the old order.
 func TestMySQLContinuousResumeAcrossReorder(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {
@@ -382,7 +382,7 @@ func TestMySQLContinuousResumeAcrossReorder(t *testing.T) {
 // one type. A stream refuses to open without it, and refuses a change logged
 // after the server was set back.
 func TestMySQLContinuousRequiresRowMetadata(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {

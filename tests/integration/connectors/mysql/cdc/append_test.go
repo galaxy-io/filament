@@ -19,7 +19,7 @@ import (
 // the baseline or from the log, never both, whichever window holds it when it
 // changes.
 func TestMySQLContinuousAppendSendsEachRowOnce(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {
@@ -124,7 +124,7 @@ func TestMySQLContinuousAppendSendsEachRowOnce(t *testing.T) {
 // may also come from the binlog. An append destination would keep both, so
 // such a table is refused before anything is sent.
 func TestMySQLContinuousAppendRefusesMergedBaselines(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for _, statement := range []string{

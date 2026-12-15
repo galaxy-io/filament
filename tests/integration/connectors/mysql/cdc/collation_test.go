@@ -21,7 +21,7 @@ import (
 // An insert that sorts before the landed keys under the new collation, and
 // after them by bytes, reaches the destination.
 func TestMySQLContinuousKeyCollationChange(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	const table = "collation_change"
@@ -111,7 +111,7 @@ func TestMySQLContinuousMergedKeyCollationChange(t *testing.T) {
 		down bool
 	}{{"running", false}, {"down", true}} {
 		t.Run(c.name, func(t *testing.T) {
-			db := testcontainers.MySQLContainer(t)
+			db := testcontainers.SharedMySQL(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			const table = "merged_collation"
