@@ -466,6 +466,51 @@ func TestFanOutCommitOnCompleteIsolatedSkipsPromotionOnLimitedParent(t *testing.
 	}
 }
 
+// TestFanOutCommitOnCompleteIsolatedDrainQuarantineStaysContained covers a
+// sink that quarantines actions after its last row was queued, so only the
+// final guard drain sees ErrResourceQuarantined. That stops actions alone:
+// the run succeeds, actions is not reported again, its watermark stays put,
+// and the cards child after it still reads.
+func TestFanOutCommitOnCompleteIsolatedDrainQuarantineStaysContained(t *testing.T) {
+	manifestYAML := fanoutSequentialManifest() + `  - name: cards
+    path: /cards
+    query:
+      board: "{{ parent.board_id }}"
+    for_each: boards
+    primary_key: [board_id, id]
+    fields:
+      board_id: {path: parent.board_id, type: string}
+      id: string
+    response:
+      records: $
+`
+	src, sink := fanoutIsolatedTestSource(t, manifestYAML, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/boards":
+			fmt.Fprint(w, `[{"id":"B1","name":"one"},{"id":"B2","name":"two"}]`)
+		case "/actions":
+			fmt.Fprintf(w, `[{"id":"a-%s","date":"2026-01-03T00:00:00Z"}]`, r.URL.Query().Get("board"))
+		case "/cards":
+			fmt.Fprintf(w, `[{"id":"c-%s"}]`, r.URL.Query().Get("board"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	sink.quarantineDrain = "actions"
+	if err := fanoutExtractIncrementalSink(t, src, sink, []string{"actions", "cards"}, 0); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if len(sink.failed) != 0 {
+		t.Fatalf("failed = %v, want the quarantined drain contained without a report", sink.failed)
+	}
+	if got := sink.checkpoints["actions"]; len(got) != 0 {
+		t.Fatalf("checkpoints = %v, want nothing promoted past a quarantined drain", got)
+	}
+	if got := sink.recordsFor("cards"); len(got) != 2 {
+		t.Fatalf("cards records = %v, want both boards read after actions stopped", got)
+	}
+}
+
 func TestTopLevelCommitOnCompleteUnchanged(t *testing.T) {
 	pages := map[string]string{
 		"":   `{"items":[{"id":"i1","updated_at":"2026-01-02T00:00:00Z"}],"next_cursor":"p2","has_more":true}`,
