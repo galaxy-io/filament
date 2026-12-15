@@ -47,6 +47,7 @@ type WebhookSpec struct {
 	Secret string `yaml:"secret,omitempty"`
 }
 
+// WebhookDeduplication names how the inbox recognizes a repeated delivery.
 type WebhookDeduplication struct {
 	By webhooks.Deduplication `yaml:"by"`
 }
@@ -305,25 +306,30 @@ func validateWebhook(agg *errs.ManifestErrors, m *Manifest) {
 	if err := validateWebhookVerification(m, ingress); err != nil {
 		_ = agg.Addf("webhook", "%v", err)
 	}
-	if ingress.Deduplicate == webhooks.DeduplicateNone && ingress.DeliveryID == nil {
-		switch m.Webhook.Verify.Profile {
-		case webhooks.HMAC, webhooks.SharedSecretHeader:
-			for _, r := range m.Resources {
-				for _, field := range r.Fields {
-					if field.Delivery == DeliveryProviderID {
-						_ = agg.Addf(fmt.Sprintf("resources[%q].fields[%q].delivery", r.Name, field.Name),
-							"provider_id requires a delivery ID source")
-					}
-				}
-			}
-		}
-	}
+	validateProviderIDs(agg, m, ingress)
 	for _, match := range SetupDeliveryURL.FindAllStringSubmatch(m.Webhook.Setup, -1) {
 		switch resource := match[1]; {
 		case resource == "" && m.Webhook.Route == nil:
 			_ = agg.Addf("webhook.setup", "%s needs webhook.route; name a resource with {{delivery_url:<resource>}}", match[0])
 		case resource != "" && !slices.Contains(webhookResources, resource):
 			_ = agg.Addf("webhook.setup", "%s names %q, which is not a webhook resource", match[0], resource)
+		}
+	}
+}
+
+func validateProviderIDs(agg *errs.ManifestErrors, m *Manifest, ingress webhooks.Ingress) {
+	if ingress.Deduplicate != webhooks.DeduplicateNone || ingress.DeliveryID != nil {
+		return
+	}
+	switch m.Webhook.Verify.Profile {
+	case webhooks.HMAC, webhooks.SharedSecretHeader:
+		for _, r := range m.Resources {
+			for _, field := range r.Fields {
+				if field.Delivery == DeliveryProviderID {
+					_ = agg.Addf(fmt.Sprintf("resources[%q].fields[%q].delivery", r.Name, field.Name),
+						"provider_id requires a delivery ID source")
+				}
+			}
 		}
 	}
 }

@@ -20,6 +20,7 @@ type Ingress struct {
 // preserves the delivery ID returned by a legacy verifier.
 type Deduplication string
 
+// Deduplication modes: by the delivery ID, or not at all.
 const (
 	DeduplicateDeliveryID Deduplication = "delivery_id"
 	DeduplicateNone       Deduplication = "none"
