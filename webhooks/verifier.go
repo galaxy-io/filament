@@ -93,6 +93,9 @@ func BuildIngressVerifier(name string, params json.RawMessage, ingress Ingress) 
 		if ingress.DeliveryID != nil {
 			return nil, fmt.Errorf("verifier %q does not accept a configurable delivery_id", name)
 		}
+		if ingress.Deduplicate == DeduplicateBody {
+			return nil, fmt.Errorf("verifier %q supplies its own delivery ID: deduplicate by delivery_id", name)
+		}
 		return BuildVerifier(name, params)
 	}
 }

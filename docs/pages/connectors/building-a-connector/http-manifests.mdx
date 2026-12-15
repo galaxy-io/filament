@@ -425,8 +425,14 @@ resources:
   original is in the inbox. For a sender without a retry-stable ID, use
   `deduplicate: {by: none}`. Each accepted request gets a new receipt, so a
   retry can produce duplicate rows.
+- `deduplicate: {by: body}` suits a sender that has no ID but resends the same
+  bytes. The delivery ID is a SHA-256 of the resource and the body. An
+  identical body sent again while the original is in the inbox is stored once,
+  and a changed body is a new delivery. It takes no `delivery_id` and needs a
+  profile that reads a configurable ID, `hmac` or `shared_secret_header`.
 - `delivery: id` projects Filament's receipt ID. `delivery: provider_id`
-  projects the sender's ID when the endpoint has one. `delivery: received_at`
+  projects the sender's ID when the endpoint has one, or the body hash with
+  `deduplicate: {by: body}`. `delivery: received_at`
   projects when Filament accepted the request.
 - A delivery may contain several rows. Every row receives the same delivery
   metadata, so use a per-record key or a composite key for a batch.
