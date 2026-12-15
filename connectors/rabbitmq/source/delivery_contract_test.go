@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -101,8 +102,26 @@ func TestDeliveryContractJSON(t *testing.T) {
 		t.Fatalf("unexpected coverage: %+v", cov)
 	}
 
+	if got := s.streams["orders"].next; got != 10 {
+		t.Fatalf("checkpoint advanced before acknowledgement: got %d, want 10", got)
+	}
+
 	if len(sink.controls) != 1 {
 		t.Fatal("expected one progress control")
+	}
+
+	control := sink.controls[0]
+
+	if control.Kind != filament.ProgressBoundary {
+		t.Fatalf("unexpected control kind: %v", control.Kind)
+	}
+
+	if control.Domain != domain {
+		t.Fatalf("unexpected control domain: %v", control.Domain)
+	}
+
+	if !reflect.DeepEqual(control.Position, position(11)) {
+		t.Fatalf("unexpected control position: got %+v, want %+v", control.Position, position(11))
 	}
 
 	for _, b := range sink.builders {
