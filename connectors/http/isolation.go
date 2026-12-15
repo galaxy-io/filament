@@ -246,15 +246,7 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 		return whole(err)
 	}
 
-	concurrency := res.Parent.Concurrency
-	if concurrency <= 0 {
-		concurrency = defaultChildConcurrency
-	}
-	c.observe.Report(filament.SourceProgress{
-		Kind:         filament.SourceProgressFanOutStarted,
-		Resource:     res.Name,
-		ParentsTotal: int64(len(parents)),
-	})
+	concurrency := c.fanOutConcurrency(res, len(parents))
 
 	// A plain group: one child's contained failure must not cancel the
 	// others. fanCtx stops only this child's remaining parents.
@@ -329,6 +321,21 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 		}
 	}
 	return halted, nil
+}
+
+// fanOutConcurrency reports the fan-out start and returns how many parents
+// may read at once.
+func (c *Connector) fanOutConcurrency(res manifest.Resource, parents int) int {
+	concurrency := res.Parent.Concurrency
+	if concurrency <= 0 {
+		concurrency = defaultChildConcurrency
+	}
+	c.observe.Report(filament.SourceProgress{
+		Kind:         filament.SourceProgressFanOutStarted,
+		Resource:     res.Name,
+		ParentsTotal: int64(parents),
+	})
+	return concurrency
 }
 
 // sharedFanOutGuard builds the one guard a fan-out child with
