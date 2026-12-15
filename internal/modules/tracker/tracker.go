@@ -327,26 +327,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		return nil
 
 	case events.ResourceFailedEvent:
-		if err := m.mutate(ctx, env, func(r *filament.RunState) {
-			rs := resourceRef(r, env.Resource)
-			// Aborted writes never landed: take them out of the totals once,
-			// so a redelivered fact cannot subtract twice.
-			if d.Discarded && rs.Status != filament.RunFailed {
-				r.Records -= rs.Records
-				r.Bytes -= rs.Bytes
-				rs.Records, rs.Bytes = 0, 0
-			}
-			rs.Status = filament.RunFailed
-			rs.Error = d.Error
-		}); err != nil {
-			return err
-		}
-		if d.Discarded {
-			m.discardResource(env.Run, env.Resource)
-			// The rolled-back position must not seed this resource again.
-			return m.clearSavedStream(ctx, env, env.Resource)
-		}
-		return nil
+		return m.applyResourceFailed(ctx, env, d)
 
 	case events.BatchWrittenEvent:
 		return m.applyBatchWritten(ctx, env, d)
@@ -371,6 +352,31 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 	default:
 		return m.applyCommand(ctx, env, seq, f.Data) // commands.go, or ignored
 	}
+}
+
+// applyResourceFailed folds resource.failed. A discarded resource's writes were
+// aborted, so its progress goes with them.
+func (m *Module) applyResourceFailed(ctx context.Context, env events.Envelope, d events.ResourceFailedEvent) error {
+	if err := m.mutate(ctx, env, func(r *filament.RunState) {
+		rs := resourceRef(r, env.Resource)
+		// Aborted writes never landed: take them out of the totals once,
+		// so a redelivered fact cannot subtract twice.
+		if d.Discarded && rs.Status != filament.RunFailed {
+			r.Records -= rs.Records
+			r.Bytes -= rs.Bytes
+			rs.Records, rs.Bytes = 0, 0
+		}
+		rs.Status = filament.RunFailed
+		rs.Error = d.Error
+	}); err != nil {
+		return err
+	}
+	if d.Discarded {
+		m.discardResource(env.Run, env.Resource)
+		// The rolled-back position must not seed this resource again.
+		return m.clearSavedStream(ctx, env, env.Resource)
+	}
+	return nil
 }
 
 func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
