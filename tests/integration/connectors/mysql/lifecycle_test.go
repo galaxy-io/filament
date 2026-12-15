@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
@@ -610,6 +611,214 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		want := []string{"snapshot:insert:1", "snapshot:insert:2", "stream:update:1", "stream:insert:3"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("records = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("CDC decodes text stored in a non-UTF-8 character set", func(t *testing.T) {
+		cases := []struct {
+			table, charset, value string
+		}{
+			{"cdc_latin1", "latin1", "café “quoted” €5"},
+			{"cdc_gbk", "gbk", "你好 café"},
+		}
+		for i, tc := range cases {
+			t.Run(tc.charset, func(t *testing.T) {
+				if _, err := db.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE %s (id int PRIMARY KEY, name varchar(40), note text) CHARSET=%s`, tc.table, tc.charset)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.DB.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s VALUES (1, 'plain', NULL), (2, ?, ?)`, tc.table), tc.value, tc.value); err != nil {
+					t.Fatal(err)
+				}
+				src := mysqlsource.New()
+				if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": 62360 + i})); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = src.Teardown(ctx) }()
+
+				// values returns the name and note columns of the row with the id.
+				values := func(sink *testutil.CollectSink, id string) (string, string) {
+					t.Helper()
+					for _, batch := range sink.BatchesFor(tc.table) {
+						rows := batch.Rows()
+						for r := range int(rows.NumRows()) {
+							if rows.Column(0).ValueStr(r) == id {
+								return rows.Column(1).ValueStr(r), rows.Column(2).ValueStr(r)
+							}
+						}
+					}
+					t.Fatalf("no %s row %s", tc.table, id)
+					return "", ""
+				}
+
+				snapshot := &testutil.CollectSink{}
+				defer snapshot.Release()
+				if err := src.ExtractChanges(ctx, snapshot, filament.ChangeExtractOpts{Resources: []string{tc.table}}); err != nil {
+					t.Fatal(err)
+				}
+				name, note := values(snapshot, "2")
+				if name != tc.value || note != tc.value {
+					t.Fatalf("snapshot = %q, %q, want %q", name, note, tc.value)
+				}
+
+				if _, err := db.DB.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s VALUES (3, ?, ?)`, tc.table), tc.value, tc.value); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.DB.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET name = ? WHERE id = 1`, tc.table), tc.value); err != nil {
+					t.Fatal(err)
+				}
+				changes := &testutil.CollectSink{}
+				defer changes.Release()
+				if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
+					Resources: []string{tc.table}, Checkpoints: map[string]filament.Checkpoint{tc.table: testutil.StreamCheckpoint(t, snapshot.Records, tc.table)},
+				}); err != nil {
+					t.Fatalf("CDC failed on %s text: %v", tc.charset, err)
+				}
+				// The stream emits the same UTF-8 the snapshot did.
+				if name, note := values(changes, "3"); name != tc.value || note != tc.value {
+					t.Errorf("inserted row = %q, %q, want %q", name, note, tc.value)
+				}
+				if name, _ := values(changes, "1"); name != tc.value {
+					t.Errorf("updated row name = %q, want %q", name, tc.value)
+				}
+			})
+		}
+	})
+	// Each probe holds bytes the server converts differently from a naive
+	// decoder: undefined bytes it maps to C1 controls, and characters where its
+	// tables depart from the Unicode ones. The stream must emit what the
+	// snapshot's SELECT converts them to.
+	t.Run("CDC decodes every supported character set like the snapshot", func(t *testing.T) {
+		probes := []struct{ charset, hex string }{
+			{"latin1", "636166e9818d8f909d809394"},
+			{"latin2", "b1e680"},
+			{"latin5", "fdf0"},
+			{"latin7", "e09f"},
+			{"greek", "e1a1a290"},
+			{"hebrew", "f9af"},
+			{"cp850", "82"},
+			{"cp852", "d8"},
+			{"cp866", "affcfd"},
+			{"cp1250", "e8"},
+			{"cp1251", "cff0e8e2e5f2"},
+			{"cp1256", "c7"},
+			{"cp1257", "e0"},
+			{"koi8r", "f0d2c9d7c5d4"},
+			{"koi8u", "95aebea4"},
+			{"macroman", "8e"},
+			{"tis620", "a1df85"},
+			{"gbk", "c4e3bac3a1a4a1aa"},
+			{"gb2312", "c4e3bac3a1a4a1aa"},
+			{"euckr", "c7d1b1db"},
+			{"utf16", "006300e9"},
+			{"utf16le", "6300e900"},
+			{"ucs2", "4f60597d"},
+			{"utf32", "00000063000000e9"},
+		}
+		for i, p := range probes {
+			t.Run(p.charset, func(t *testing.T) {
+				table := "cdc_cs_" + p.charset
+				if _, err := db.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE %s (id int PRIMARY KEY, v varchar(40)) CHARSET=%s`, table, p.charset)); err != nil {
+					t.Fatal(err)
+				}
+				insert := func(id int) {
+					t.Helper()
+					if _, err := db.DB.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %s VALUES (?, CAST(UNHEX(?) AS CHAR CHARACTER SET %s))`, table, p.charset), id, p.hex); err != nil {
+						t.Fatal(err)
+					}
+				}
+				insert(1)
+				src := mysqlsource.New()
+				if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": 62400 + i})); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = src.Teardown(ctx) }()
+				snapshot := &testutil.CollectSink{}
+				defer snapshot.Release()
+				if err := src.ExtractChanges(ctx, snapshot, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+					t.Fatal(err)
+				}
+				insert(2)
+				changes := &testutil.CollectSink{}
+				defer changes.Release()
+				if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
+					Resources: []string{table}, Checkpoints: map[string]filament.Checkpoint{table: testutil.StreamCheckpoint(t, snapshot.Records, table)},
+				}); err != nil {
+					t.Fatalf("CDC failed on a %s value: %v", p.charset, err)
+				}
+				value := func(sink *testutil.CollectSink, id string) string {
+					t.Helper()
+					for _, batch := range sink.BatchesFor(table) {
+						rows := batch.Rows()
+						for r := range int(rows.NumRows()) {
+							if rows.Column(0).ValueStr(r) == id {
+								return rows.Column(1).ValueStr(r)
+							}
+						}
+					}
+					t.Fatalf("no %s row %s", table, id)
+					return ""
+				}
+				want, got := value(snapshot, "1"), value(changes, "2")
+				if want == "" || !utf8.ValidString(want) {
+					t.Fatalf("snapshot value %q is empty or not UTF-8", want)
+				}
+				if got != want {
+					t.Errorf("CDC value = %q (%U), snapshot value = %q (%U)", got, []rune(got), want, []rune(want))
+				}
+			})
+		}
+	})
+
+	t.Run("CDC streams ASCII and fails other text in a character set it cannot decode", func(t *testing.T) {
+		if _, err := db.DB.ExecContext(ctx, `CREATE TABLE cdc_cp932 (id int PRIMARY KEY, name varchar(20)) CHARSET=cp932`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.DB.ExecContext(ctx, `INSERT INTO cdc_cp932 VALUES (1, 'abc')`); err != nil {
+			t.Fatal(err)
+		}
+		src := mysqlsource.New()
+		if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": 62450})); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = src.Teardown(ctx) }()
+		// The snapshot reads any character set.
+		snapshot := &testutil.CollectSink{}
+		defer snapshot.Release()
+		if err := src.ExtractChanges(ctx, snapshot, filament.ChangeExtractOpts{Resources: []string{"cdc_cp932"}}); err != nil {
+			t.Fatal(err)
+		}
+		cp := testutil.StreamCheckpoint(t, snapshot.Records, "cdc_cp932")
+
+		if _, err := db.DB.ExecContext(ctx, `INSERT INTO cdc_cp932 VALUES (2, 'abc')`); err != nil {
+			t.Fatal(err)
+		}
+		ascii := &testutil.CollectSink{}
+		defer ascii.Release()
+		if err := src.ExtractChanges(ctx, ascii, filament.ChangeExtractOpts{
+			Resources: []string{"cdc_cp932"}, Checkpoints: map[string]filament.Checkpoint{"cdc_cp932": cp},
+		}); err != nil {
+			t.Fatalf("CDC failed on an ASCII value: %v", err)
+		}
+		if got := testutil.DataRecords(ascii.Records); len(got) != 1 || got[0].ID != "2" {
+			t.Fatalf("ASCII records = %v, want the row with id 2", got)
+		}
+		cp = testutil.StreamCheckpoint(t, ascii.Records, "cdc_cp932")
+
+		if _, err := db.DB.ExecContext(ctx, `INSERT INTO cdc_cp932 VALUES (3, CAST(UNHEX('93fa967b') AS CHAR CHARACTER SET cp932))`); err != nil {
+			t.Fatal(err)
+		}
+		failed := &testutil.CollectSink{}
+		defer failed.Release()
+		err := src.ExtractChanges(ctx, failed, filament.ChangeExtractOpts{
+			Resources: []string{"cdc_cp932"}, Checkpoints: map[string]filament.Checkpoint{"cdc_cp932": cp},
+		})
+		if err == nil {
+			t.Fatal("CDC streamed a cp932 value it cannot decode")
+		}
+		for _, want := range []string{`column "name"`, `"cp932"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q lacks %s", err, want)
+			}
 		}
 	})
 }
