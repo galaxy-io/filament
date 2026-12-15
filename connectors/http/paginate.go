@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +56,7 @@ func (c *Connector) paginate(
 	tokenMode := res.Incremental != nil && res.Incremental.ResponseCursor != "" && c.incrementalEnabled(res.Name, res.Name)
 	strictCursor := tokenMode || res.Pagination.Strict
 	state, seen := c.initialPaginationState(res, pag, resumeState, tokenMode)
-	var totalRecords, pageCount int
+	totalRecords, pageCount, prevRecords := 0, 0, []map[string]any(nil)
 	progressResource, err := emittedResourceName(res, parent, c.env)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resource name: %w", err)
@@ -98,16 +100,16 @@ func (c *Connector) paginate(
 			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
 		}
 
-		checkpointValue := ""
-		if pag != nil && !tokenMode && !res.RestartOnResume {
-			checkpointValue = state.Checkpoint()
-		}
-		n, captured, err := c.sendRecords(res, records, sink, parent, checkpointValue, extractor, tracker)
+		// A page identical to the one before it means the walk is not
+		// progressing and would refetch that page forever. The clone is
+		// taken before sendRecords filters records in place.
+		repeated := sameRecords(records, prevRecords)
+		prevRecords = slices.Clone(records)
+		n, captured, err := c.sendRecords(res, records, sink, parent, pageCheckpoint(res, pag, tokenMode, state), extractor, tracker)
 		if err != nil {
 			return totalRecords, pageCount, err
 		}
-		totalRecords += n
-		pageCount++
+		totalRecords, pageCount = totalRecords+n, pageCount+1
 
 		c.appendCaptures(res.Name, captured)
 		c.observe.Report(filament.SourceProgress{
@@ -123,6 +125,9 @@ func (c *Connector) paginate(
 					return totalRecords, pageCount, nil
 				}
 				return totalRecords, pageCount, checkpointResponseCursor(sink, progressResource, token)
+			}
+			if repeated {
+				return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
 			}
 			state = pagination.State{Cursor: token}
 			continue
@@ -142,7 +147,27 @@ func (c *Connector) paginate(
 		if state.Done {
 			return totalRecords, pageCount, nil
 		}
+		if repeated {
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+		}
 	}
+}
+
+// sameRecords reports whether a page carries exactly the previous page's
+// records, in order. An empty page never counts as a repeat.
+func sameRecords(page, prev []map[string]any) bool {
+	return len(page) > 0 && slices.EqualFunc(page, prev, func(a, b map[string]any) bool {
+		return reflect.DeepEqual(a, b)
+	})
+}
+
+// pageCheckpoint is the resume value stamped on a page's records, empty
+// when the walk cannot resume mid-resource.
+func pageCheckpoint(res manifest.Resource, pag pagination.Paginator, tokenMode bool, state pagination.State) string {
+	if pag == nil || tokenMode || res.RestartOnResume {
+		return ""
+	}
+	return state.Checkpoint()
 }
 
 // decodeBody is the paginators' view of a response body. Numbers stay
