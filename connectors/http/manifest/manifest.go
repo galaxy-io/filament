@@ -526,6 +526,8 @@ type PaginationSpec struct {
 	PageParam      string `yaml:"page_param,omitempty"`
 	SizeParam      string `yaml:"size_param,omitempty"`
 	TotalPagesPath string `yaml:"total_pages_path,omitempty"`
+	// ZeroBasedPages numbers the first page 0 instead of 1.
+	ZeroBasedPages bool `yaml:"zero_based_pages,omitempty"`
 
 	// link_header
 	Rel string `yaml:"rel,omitempty"`
@@ -663,6 +665,7 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		PageSize   int    `yaml:"page_size"`
 		TotalPages string `yaml:"total_pages"`
 		More       string `yaml:"more"`
+		Start      *int   `yaml:"start"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
@@ -674,6 +677,12 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 	}
 	p.Type, p.PageParam, p.SizeParam, p.PageSize, p.TotalPagesPath = "page", numberParam, sizeParam, spec.PageSize, spec.TotalPages
 	p.InjectInto, p.HasMorePath = numberTarget, spec.More
+	if spec.Start != nil {
+		if *spec.Start != 0 && *spec.Start != 1 {
+			return fmt.Errorf("page pagination start must be 0 or 1")
+		}
+		p.ZeroBasedPages = *spec.Start == 0
+	}
 	return nil
 }
 

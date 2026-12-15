@@ -648,7 +648,8 @@
                 "size": { "type": "string" },
                 "page_size": { "type": "integer", "minimum": 1 },
                 "total_pages": { "type": "string" },
-                "more": { "type": "string", "minLength": 1 }
+                "more": { "type": "string", "minLength": 1 },
+                "start": { "type": "integer", "enum": [0, 1] }
               }
             },
             "last_record": {
