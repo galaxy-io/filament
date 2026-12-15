@@ -6,11 +6,12 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"os"
+	"testing"
+	"time"
 
 	"github.com/rabbitmq/rabbitmq-stream-go-client/pkg/amqp"
 	rmq "github.com/rabbitmq/rabbitmq-stream-go-client/pkg/stream"
-	"testing"
-	"time"
 
 	"github.com/galaxy-io/filament"
 	rabbitmqsource "github.com/galaxy-io/filament/connectors/rabbitmq/source"
@@ -69,31 +70,6 @@ func TestRabbitMQSourceConnection(t *testing.T) {
 		t.Fatal("unexpected resources without configured streams")
 	}
 
-	streamConfig := filament.NewConfig(map[string]any{
-		"uri":     endpoint.String(),
-		"streams": []string{name},
-	})
-
-	configured := rabbitmqsource.New()
-
-	if err := configured.Configure(ctx, streamConfig); err != nil {
-		t.Fatal("configure discovery source:", err)
-	}
-
-	t.Cleanup(func() {
-		if err := configured.Teardown(context.Background()); err != nil {
-			t.Error("teardown:", err)
-		}
-	})
-
-	exitCode, _, err := ctr.Exec(ctx, []string{
-		"rabbitmq-streams", "add_super_stream", name,
-		"--partitions", "1",
-	})
-	if err != nil || exitCode != 0 {
-		t.Fatalf("create test stream: exit=%d err=%v", exitCode, err)
-	}
-
 	partition := name + "-0"
 
 	discoveryConfig := filament.NewConfig(map[string]any{
@@ -107,7 +83,25 @@ func TestRabbitMQSourceConnection(t *testing.T) {
 		t.Fatal("configure stream:", err)
 	}
 
-	defer discovered.Teardown(context.Background())
+	defer func() {
+		if err := discovered.Teardown(context.Background()); err != nil {
+			t.Error("teardown discovery source:", err)
+		}
+	}()
+
+	if _, err := discovered.Discover(ctx, filament.DiscoverOpts{}); err == nil {
+		t.Fatal("expected discovery failure for nonexistent stream")
+	}
+
+	t.Log("MISSING STREAM DISCOVERY VERIFIED")
+
+	exitCode, _, err := ctr.Exec(ctx, []string{
+		"rabbitmq-streams", "add_super_stream", name,
+		"--partitions", "1",
+	})
+	if err != nil || exitCode != 0 {
+		t.Fatalf("create test stream: exit=%d err=%v", exitCode, err)
+	}
 
 	result, err := discovered.Discover(ctx, filament.DiscoverOpts{})
 	if err != nil {
@@ -125,8 +119,44 @@ func TestRabbitMQSourceConnection(t *testing.T) {
 
 	t.Log("RabbitMQ stream discovery verified")
 
+	output, err := runRabbitMQTestProcess(
+		ctx,
+		"TestRabbitMQProducerProcess",
+		[]string{
+			"FILAMENT_RMQ_PRODUCER_ENDPOINT=" + endpoint.String(),
+			"FILAMENT_RMQ_PRODUCER_STREAM=" + partition,
+		},
+	)
+
+	t.Logf("RabbitMQ producer process output:\n%s", output)
+
+	if err != nil {
+		t.Fatalf("RabbitMQ producer process: %v", err)
+	}
+
+	t.Log("SOURCE PRODUCER DEADLINE INTEGRATED")
+}
+
+func TestRabbitMQProducerProcess(t *testing.T) {
+	uri := os.Getenv("FILAMENT_RMQ_PRODUCER_ENDPOINT")
+	partition := os.Getenv("FILAMENT_RMQ_PRODUCER_STREAM")
+
+	if uri == "" && partition == "" {
+		t.Skip("producer subprocess only")
+	}
+
+	if uri == "" || partition == "" {
+		t.Fatal("incomplete producer subprocess configuration")
+	}
+
+	ctx, cancel := context.WithTimeout(
+		t.Context(),
+		60*time.Second,
+	)
+	defer cancel()
+
 	env, err := rmq.NewEnvironment(
-		rmq.NewEnvironmentOptions().SetUri(endpoint.String()),
+		rmq.NewEnvironmentOptions().SetUri(uri),
 	)
 	if err != nil {
 		t.Fatal("producer environment:", err)

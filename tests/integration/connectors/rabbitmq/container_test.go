@@ -1,11 +1,15 @@
 //go:build integration
 
-package testcontainers
+package rabbitmq_test
 
-import "testing"
+import (
+	"testing"
+
+	tc "github.com/galaxy-io/filament/tests/testcontainers"
+)
 
 func TestRabbitMQContainerStartup(t *testing.T) {
-	ctr := RabbitMQContainer(t)
+	ctr := tc.RabbitMQContainer(t)
 
 	if ctr.GetContainerID() == "" {
 		t.Fatal("missing container ID")
@@ -15,7 +19,6 @@ func TestRabbitMQContainerStartup(t *testing.T) {
 		t.Context(),
 		[]string{"rabbitmq-diagnostics", "-q", "ping"},
 	)
-
 	if err != nil {
 		t.Fatalf("broker health: %v", err)
 	}
@@ -28,7 +31,6 @@ func TestRabbitMQContainerStartup(t *testing.T) {
 		t.Context(),
 		[]string{"rabbitmq-diagnostics", "-q", "check_port_listener", "5552"},
 	)
-
 	if err != nil {
 		t.Fatalf("stream listener: %v", err)
 	}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -95,7 +97,6 @@ func readRabbitMQCoverage(
 				MaxWait: 2 * time.Second,
 			},
 		)
-
 		if err != nil {
 			t.Fatal("read:", err)
 		}
@@ -129,20 +130,56 @@ func assertRabbitMQPosition(
 	}
 }
 
+func assertRabbitMQControl(
+	t *testing.T,
+	sink *deliverySink,
+	index int,
+	domain filament.DomainKey,
+	coverage filament.Coverage,
+) {
+	t.Helper()
+
+	if len(sink.controls) != index+1 {
+		t.Fatalf(
+			"expected %d progress controls, got %d",
+			index+1,
+			len(sink.controls),
+		)
+	}
+
+	control := sink.controls[index]
+
+	if control.Kind != filament.ProgressBoundary {
+		t.Fatalf("unexpected control kind: %v", control.Kind)
+	}
+
+	if control.Domain != domain {
+		t.Fatalf("unexpected control domain: %v", control.Domain)
+	}
+
+	expected, ok := coverage.Positions[domain]
+	if !ok {
+		t.Fatal("missing coverage position")
+	}
+
+	if !reflect.DeepEqual(control.Position, expected) {
+		t.Fatalf(
+			"control position mismatch: got %+v, want %+v",
+			control.Position,
+			expected,
+		)
+	}
+}
+
 func assertRabbitMQRow(
 	t *testing.T,
 	sink *deliverySink,
 	expectedStream string,
 	expectedName string,
 	expectedOffset int64,
+	expectedActive bool,
 ) string {
 	t.Helper()
-
-	for _, b := range sink.builders {
-		if err := b.Flush(); err != nil {
-			t.Fatal("flush:", err)
-		}
-	}
 
 	if len(sink.batches) != 1 {
 		t.Fatalf("expected one batch, got %d", len(sink.batches))
@@ -184,7 +221,7 @@ func assertRabbitMQRow(
 	}
 
 	active, ok := rows.Column(field("active")).(*array.Boolean)
-	if !ok || !active.Value(0) {
+	if !ok || active.Value(0) != expectedActive {
 		t.Fatal("boolean payload mismatch")
 	}
 
@@ -200,6 +237,11 @@ func assertRabbitMQRow(
 }
 
 func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
+	if uri := os.Getenv("FILAMENT_RMQ_TEST_ENDPOINT"); uri != "" {
+		runTestRabbitMQSourceDeliveryAndResumeScenario(t, uri)
+		return
+	}
+
 	ctr := tc.RabbitMQContainer(t)
 
 	ctx, cancel := context.WithTimeout(
@@ -224,6 +266,35 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 		Host:    net.JoinHostPort(host, port.Port()),
 		Path:    "//",
 		RawPath: "/%2f",
+	}
+
+	output, err := runRabbitMQTestProcess(
+		ctx,
+		"TestRabbitMQSourceDeliveryAndResume",
+		[]string{
+			"FILAMENT_RMQ_TEST_ENDPOINT=" + endpoint.String(),
+		},
+	)
+
+	t.Logf("RabbitMQ child process output:\n%s", output)
+
+	if err != nil {
+		t.Fatalf("RabbitMQ child process: %v", err)
+	}
+
+	t.Log("DELIVERY PROCESS DEADLINE INTEGRATED")
+}
+
+func runTestRabbitMQSourceDeliveryAndResumeScenario(t *testing.T, uri string) {
+	ctx, cancel := context.WithTimeout(
+		t.Context(),
+		90*time.Second,
+	)
+	defer cancel()
+
+	endpoint, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal("parse endpoint:", err)
 	}
 
 	env, err := rmq.NewEnvironment(
@@ -336,6 +407,7 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 	}
 
 	assertRabbitMQPosition(t, initial, domain, "0")
+	assertRabbitMQControl(t, sink, 0, domain, initial)
 
 	if len(sink.batches) != 0 || len(sink.controls) != 1 {
 		t.Fatal("invalid initial progress boundary")
@@ -352,9 +424,10 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 	)
 
 	assertRabbitMQPosition(t, received, domain, "1")
+	assertRabbitMQControl(t, sink, 1, domain, received)
 
 	firstEvent := assertRabbitMQRow(
-		t, sink, name, "integration-sample", 0,
+		t, sink, name, "integration-sample", 0, true,
 	)
 
 	if len(sink.controls) != 2 {
@@ -379,7 +452,7 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 		t.Fatal("teardown first source:", err)
 	}
 
-	publish(`{"name":"resume-sample","active":true}`)
+	publish(`{"name":"resume-sample","active":false}`)
 
 	resumedSource := rabbitmqsource.New()
 
@@ -412,9 +485,10 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 	)
 
 	assertRabbitMQPosition(t, resumedCoverage, domain, "2")
+	assertRabbitMQControl(t, resumeSink, 0, domain, resumedCoverage)
 
 	secondEvent := assertRabbitMQRow(
-		t, resumeSink, name, "resume-sample", 1,
+		t, resumeSink, name, "resume-sample", 1, false,
 	)
 
 	if firstEvent == secondEvent {
@@ -478,8 +552,9 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 		t, replayCoverage, domain, "2",
 	)
 
+	assertRabbitMQControl(t, replaySink, 0, domain, replayCoverage)
 	replayedEvent := assertRabbitMQRow(
-		t, replaySink, name, "resume-sample", 1,
+		t, replaySink, name, "resume-sample", 1, false,
 	)
 
 	if replayedEvent != secondEvent {
@@ -501,4 +576,67 @@ func TestRabbitMQSourceDeliveryAndResume(t *testing.T) {
 	t.Log("REPLAY OFFSET VERIFIED: 1")
 	t.Log("REPLAY CHECKPOINT VERIFIED: 2")
 	t.Log("REPLAY EVENT ID STABILITY VERIFIED")
+
+	if err := replay.Close(ctx); err != nil {
+		t.Fatal("close replay session:", err)
+	}
+
+	if err := replaySource.Teardown(ctx); err != nil {
+		t.Fatal("teardown replay source:", err)
+	}
+
+	// Identical payload at a new offset must have a distinct identity.
+	publish(`{"name":"resume-sample","active":false}`)
+
+	thirdSource := rabbitmqsource.New()
+
+	if err := thirdSource.Configure(ctx, cfg); err != nil {
+		t.Fatal("configure third source:", err)
+	}
+
+	defer func() {
+		if err := thirdSource.Teardown(context.Background()); err != nil {
+			t.Error("third source teardown:", err)
+		}
+	}()
+
+	thirdOpts := opts
+	thirdOpts.CommittedPositions = resumedCoverage.Clone().Positions
+	thirdOpts.Attempt.ExecutionID = "integration-third-execution"
+	thirdOpts.Attempt.Generation = 4
+	thirdOpts.Attempt.Token = 4
+
+	thirdSession, err := thirdSource.OpenStream(ctx, thirdOpts)
+	if err != nil {
+		t.Fatal("open third session:", err)
+	}
+
+	thirdSink := &deliverySink{}
+	defer thirdSink.cleanup(t)
+	defer thirdSession.Close(context.Background())
+
+	thirdCoverage := readRabbitMQCoverage(
+		t, ctx, thirdSession, thirdSink,
+	)
+
+	assertRabbitMQPosition(t, thirdCoverage, domain, "3")
+	assertRabbitMQControl(t, thirdSink, 0, domain, thirdCoverage)
+
+	thirdEvent := assertRabbitMQRow(
+		t, thirdSink, name, "resume-sample", 2, false,
+	)
+
+	if thirdEvent == secondEvent || thirdEvent == firstEvent {
+		t.Fatal("event identity collision across different offsets")
+	}
+
+	if err := thirdSession.Acknowledge(ctx, thirdCoverage); err != nil {
+		t.Fatal("acknowledge third message:", err)
+	}
+
+	t.Log("BOOLEAN TRUE AND FALSE VERIFIED")
+	t.Log("IDENTICAL PAYLOAD DISTINCT EVENT IDS VERIFIED")
+	t.Log("SECOND COMMITTED POSITION VERIFIED: 2")
+	t.Log("THIRD OFFSET VERIFIED: 2")
+	t.Log("THIRD CHECKPOINT VERIFIED: 3")
 }
