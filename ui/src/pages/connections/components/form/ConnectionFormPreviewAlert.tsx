@@ -13,8 +13,7 @@ import type { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
 import ConnectionKindChip from "@/components/connections/ConnectionKindChip";
-import { CONNECTOR_KIND_TO_PLURAL_NOUN_MAP } from "@/components/connections/constants";
-import { getConnectorFamilyName } from "@/components/connections/utils";
+import { getConnectorDocsPath } from "@/components/connections/utils";
 
 import { DOCUMENTATION_URL } from "@/constants";
 
@@ -23,11 +22,6 @@ interface ConnectionFormPreviewAlertProps {
   connectorKind: ConnectorKind;
   connectorApiVersion: ConnectorSpec["apiVersion"];
 }
-
-const createDocsPath = (connectorName: ConnectorSpec["name"], connectorKind: ConnectorKind) => {
-  const kindSegment = CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[connectorKind];
-  return `/pages/connectors/${kindSegment}/${getConnectorFamilyName(connectorName).toLowerCase()}`;
-};
 
 const ConnectionFormPreviewAlert: FC<ConnectionFormPreviewAlertProps> = ({
   connectorName,
@@ -65,7 +59,7 @@ const ConnectionFormPreviewAlert: FC<ConnectionFormPreviewAlertProps> = ({
             </Span>
           </Flex>
           <Link
-            href={`${DOCUMENTATION_URL}${createDocsPath(connectorName, connectorKind)}`}
+            href={`${DOCUMENTATION_URL}${getConnectorDocsPath(connectorName, connectorKind)}`}
             underline={LinkUnderline.HOVER}
             isExternal
           >

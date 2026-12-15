@@ -6,11 +6,10 @@ import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 
 import type { AlchemyFunction } from "@/gen/ingestion/v1/alchemy_pb";
 
-import PipelineTransformFieldsAlchemyRuntimeIcon from "@/pages/pipelines/components/transform/PipelineTransformFieldsAlchemyRuntimeIcon";
-import {
-  getAlchemyWorkbenchUrl,
-  hasAlchemyRuntimeIcon,
-} from "@/pages/pipelines/components/transform/utils";
+import AlchemyRuntimeIcon from "@/components/alchemy/AlchemyRuntimeIcon";
+import { formatAlchemyFunctionName, hasAlchemyRuntimeIcon } from "@/components/alchemy/utils";
+
+import { getAlchemyWorkbenchUrl } from "@/pages/pipelines/components/transform/utils";
 
 import { useGalaxyProductUrl } from "@/module/GalaxyProductsProvider";
 import { GalaxyProduct } from "@/module/types";
@@ -33,7 +32,7 @@ const PipelineTransformFieldsAlchemyFunctionChip: FC<
     : undefined;
   return (
     <Chip
-      label={`${fn?.name || functionId}@v${version}`}
+      label={formatAlchemyFunctionName(fn?.name ?? "", functionId, version)}
       variant={ChipVariant.TERTIARY}
       size={ChipSize.SMALL}
       hasBorder
@@ -45,7 +44,15 @@ const PipelineTransformFieldsAlchemyFunctionChip: FC<
         },
       })}
       {...(fn && hasAlchemyRuntimeIcon(fn)
-        ? { leading: <PipelineTransformFieldsAlchemyRuntimeIcon alchemyFunction={fn} /> }
+        ? {
+            leading: (
+              <AlchemyRuntimeIcon
+                label={fn.runtime}
+                darkIconUrl={fn.runtimeDarkIconUrl}
+                lightIconUrl={fn.runtimeLightIconUrl}
+              />
+            ),
+          }
         : { icon: CubeIcon })}
     />
   );

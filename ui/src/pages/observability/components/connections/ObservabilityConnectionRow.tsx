@@ -3,7 +3,7 @@ import type { FC } from "react";
 import { styled } from "@linaria/react";
 import pluralize from "pluralize";
 
-import Beacon, { BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import { FOCUS_RING, HAIRLINE_WIDTH, INTERACTIVE_RESET } from "@galaxy-io/dls/styles/mixins";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
@@ -60,7 +60,15 @@ const ObservabilityConnectionRow: FC<ObservabilityConnectionRowProps> = ({ conne
           {connection.name}
         </Text>
       </FlexItem>
-      {stats?.isLive && <Beacon color="blue" size={BeaconSize.SMALL} isPulse ariaLabel="Running" />}
+      {stats?.isLive && (
+        <Beacon
+          shape={BeaconShape.SQUARE}
+          color="blue"
+          size={BeaconSize.SMALL}
+          isPulse
+          ariaLabel="Running"
+        />
+      )}
       <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY}>
         {pluralize("pipeline", pipelineCount, true)}
       </Text>
