@@ -537,3 +537,19 @@ func (s *countingRunSaveStore) SaveRun(ctx context.Context, state filament.RunSt
 	s.saves++
 	return s.DataStore.SaveRun(ctx, state)
 }
+
+func TestDiscardKeepsTheResumeCursorOfAnUnroutedRun(t *testing.T) {
+	f := newStreamFixture(t, false)
+	own := checkpoint.NewStreamDelta(streamResource, "0/200", 5)
+	if err := f.store.SaveCheckpoint(context.Background(), streamTenant, streamRun, own); err != nil {
+		t.Fatal(err)
+	}
+	deliver(t, f.m, f.next(), events.ResourceFailed, f.env(streamResource), events.ResourceFailedEvent{Error: "sink", Discarded: true})
+	got, err := f.store.LoadCheckpoint(context.Background(), streamTenant, streamRun, streamResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lsn, _, ok := checkpoint.ParseStream(got); !ok || lsn != "0/200" {
+		t.Fatalf("an unrouted run's resume cursor was overwritten: %#v", got.Raw())
+	}
+}

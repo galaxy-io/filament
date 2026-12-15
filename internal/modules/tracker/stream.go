@@ -342,8 +342,14 @@ func (m *Module) clearTentativeStreams(ctx context.Context, env events.Envelope)
 	return nil
 }
 
-// clearSavedStream discards the position the run saved for one resource.
+// clearSavedStream discards the position the run saved for one resource. It
+// touches only a resource whose position the tracker holds. For any other run
+// the run-scoped row is the resource's own resume cursor.
 func (m *Module) clearSavedStream(ctx context.Context, env events.Envelope, resource string) error {
+	held, err := m.holdsStream(ctx, env.Tenant, env.Run, resource)
+	if err != nil || !held {
+		return err
+	}
 	saved, err := m.savedStream(ctx, env, resource)
 	if err != nil || saved == nil {
 		return err
