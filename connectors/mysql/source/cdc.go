@@ -70,7 +70,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	if len(opts.Resources) == 0 {
 		return nil
 	}
-	run := newCDCRun(sink, opts.Resources, opts.Limit)
+	run := newCDCRun(sink, opts.Resources, opts.Limit, opts.Checkpoints)
 	bootstrap := resourcesWithoutCheckpoints(opts.Resources, opts.Checkpoints)
 	if err := run.prepare(ctx, s, bootstrap); err != nil {
 		return err
@@ -198,7 +198,7 @@ type cdcTable struct {
 	writer arrowbatch.RowWriter
 }
 
-func newCDCRun(sink arrowbatch.Inlet, resources []string, limit int) *cdcRun {
+func newCDCRun(sink arrowbatch.Inlet, resources []string, limit int, cps map[string]filament.Checkpoint) *cdcRun {
 	tracked := make(map[string]bool, len(resources))
 	for _, r := range resources {
 		tracked[r] = true
@@ -208,8 +208,26 @@ func newCDCRun(sink arrowbatch.Inlet, resources []string, limit int) *cdcRun {
 		resources: resources,
 		tracked:   tracked,
 		tables:    map[string]*cdcTable{},
+		seq:       streamSeqFloor(cps),
 		limit:     limit,
 	}
+}
+
+// streamSeqFloor is the highest stream sequence the resume checkpoints
+// carry. The tracker folds stream deltas by sequence across runs, so a
+// run that restarted its sequence at zero would fold every delta behind
+// the stored checkpoint: the cursor would never advance and each later
+// run would re-read the same changes. Seeding the run sequence from the
+// checkpoints keeps it monotonic, as the Postgres and SQL Server CDC
+// sources do.
+func streamSeqFloor(cps map[string]filament.Checkpoint) uint64 {
+	var floor uint64
+	for _, cp := range cps {
+		if _, seq, ok := checkpoint.ParseStream(cp); ok && seq > floor {
+			floor = seq
+		}
+	}
+	return floor
 }
 
 // clearSchema drops the cached decoders after a DDL event; the writers stay,

@@ -5,7 +5,9 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -80,5 +82,46 @@ func TestAppendBinlogRowBit(t *testing.T) {
 	}
 	if got := rows.Column(1).(*array.Binary).Value(0); string(got) != "\x0a\x05" {
 		t.Errorf("mask = %x, want 0a05", got)
+	}
+}
+
+// TestStreamSeqFloor pins the resume seed: the run sequence starts at
+// the highest stream sequence any resume checkpoint carries, so the
+// tracker's cross-run fold keeps advancing instead of stranding the
+// cursor behind the previous run's sequence.
+func TestStreamSeqFloor(t *testing.T) {
+	cps := map[string]filament.Checkpoint{
+		"orders": checkpoint.NewStreamDelta("orders", "mysql-bin.000001:1000", 5000),
+		"users":  checkpoint.NewStreamDelta("users", "mysql-bin.000001:900", 4200),
+		"fresh":  nil,
+		"plain":  checkpoint.NewShardDelta("plain", 0, []string{"7"}),
+	}
+	if got := streamSeqFloor(cps); got != 5000 {
+		t.Fatalf("streamSeqFloor = %d, want 5000 (highest stream seq, non-stream ignored)", got)
+	}
+	if got := streamSeqFloor(nil); got != 0 {
+		t.Fatalf("streamSeqFloor(nil) = %d, want 0", got)
+	}
+
+	run := newCDCRun(nil, []string{"orders"}, 0, cps)
+	if run.seq != 5000 {
+		t.Fatalf("run.seq = %d, want 5000 seeded from checkpoints", run.seq)
+	}
+	run.seq++
+	if run.seq != 5001 {
+		t.Fatalf("first emitted seq = %d, want 5001 (outranks the stored checkpoint)", run.seq)
+	}
+
+	// The seed only matters through the cross-run fold: the first
+	// seeded delta must outrank the stored checkpoint, and an
+	// unseeded delta must not. Pin both sides of that contract.
+	base := cps["orders"]
+	seeded := checkpoint.MergeStream(base, checkpoint.NewStreamDelta("orders", "mysql-bin.000001:1100", run.seq))
+	if _, seq, ok := checkpoint.ParseStream(seeded); !ok || seq != 5001 {
+		t.Fatalf("fold of seeded delta = seq %d ok %v, want 5001", seq, ok)
+	}
+	unseeded := checkpoint.MergeStream(base, checkpoint.NewStreamDelta("orders", "mysql-bin.000001:1100", 1))
+	if _, seq, ok := checkpoint.ParseStream(unseeded); !ok || seq != 5000 {
+		t.Fatalf("fold of unseeded delta = seq %d ok %v, want 5000 (stored checkpoint stands)", seq, ok)
 	}
 }
