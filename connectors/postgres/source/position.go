@@ -58,12 +58,16 @@ func (c LSNCodec) Compare(a, b filament.Position) (filament.PositionOrder, error
 	return filament.PositionEqual, nil
 }
 
-// Lookup resolves the PostgreSQL WAL codec without opening a connection.
+// Lookup resolves the PostgreSQL WAL and baseline cursor codecs without
+// opening a connection.
 func (*Source) Lookup(name string, version int) (filament.PositionCodec, error) {
-	if name != PositionCodec || version != 0 {
-		return nil, fmt.Errorf("%w: %s v%d", streamkit.ErrUnknownCodec, name, version)
+	switch {
+	case name == PositionCodec && version == 0:
+		return LSNCodec{}, nil
+	case name == BaselineCodec && version == 0:
+		return streamkit.BaselineCursorCodec{Name: BaselineCodec}, nil
 	}
-	return LSNCodec{}, nil
+	return nil, fmt.Errorf("%w: %s v%d", streamkit.ErrUnknownCodec, name, version)
 }
 
 func walPosition(lsn pglogrepl.LSN) filament.Position {

@@ -83,6 +83,14 @@ type cdcRelation struct {
 	cols    []int
 	parsers []func(arrowbatch.RowWriter, []byte) error
 	keys    []int
+	// drift says why the table's schema cannot be read from this layout. It
+	// fails the first change that needs it, not one a baseline replaces.
+	drift error
+	// keyDrift says a key column changed, so not even a delete decodes.
+	keyDrift bool
+	// provisional marks a layout that no applied change was read from, so the
+	// one that follows may differ.
+	provisional bool
 }
 
 // cdcTable is one tracked resource: its primary key, catalog schema, and the row
@@ -105,7 +113,21 @@ type pgCDCRun struct {
 	limited   bool
 	inTxn     bool
 	lastLSN   pglogrepl.LSN
-	floors    map[string]pglogrepl.LSN
+	floors    map[string]cdcPosition
+	// retains names the tables whose destination keeps its rows when a
+	// baseline starts over. Before such a table's anchor its deletes still
+	// apply, and nothing else does.
+	retains map[string]bool
+	// appends names the tables whose destination appends every change.
+	appends map[string]bool
+	// anchors are the snapshots continuous baselines start from. Below a
+	// table's floor, what its snapshot does not see still applies.
+	anchors map[string]pgSnapshot
+	// xid is the open transaction's id.
+	xid uint32
+	// commitLSN is the open transaction's commit record position, from its
+	// BEGIN. Floors compare it before a row's own position.
+	commitLSN pglogrepl.LSN
 }
 
 // writer returns the resource's row writer, opening it on first use.
@@ -164,7 +186,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	}
 	defer func() { _ = repl.Close(context.WithoutCancel(ctx)) }()
 
-	slot, err := s.ensureReplicationSlot(ctx, repl)
+	slot, err := s.ensureReplicationSlot(ctx, repl, "EXPORT_SNAPSHOT")
 	if err != nil {
 		return err
 	}
@@ -206,7 +228,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			}
 		}
 		for _, resource := range bootstrapResources {
-			run.floors[resource] = bootstrapFloor
+			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
 		}
 	default:
 		bootstrapShards, err = s.planShards(ctx, bootstrapResources, 1)
@@ -234,7 +256,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 			}
 		}()
 		for _, resource := range bootstrapResources {
-			run.floors[resource] = bootstrapFloor
+			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
 		}
 	}
 
@@ -720,7 +742,9 @@ func (s *Source) replicationConn(ctx context.Context) (*pgconn.PgConn, error) {
 	return conn, nil
 }
 
-func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn) (replicationSlotState, error) {
+// ensureReplicationSlot returns the pipeline's slot, created if it is missing.
+// snapshot says what a new slot does with its snapshot.
+func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn, snapshot string) (replicationSlotState, error) {
 	var plugin, database string
 	var confirmed, restart *string
 	err := untilSlotReleased(ctx, func() error {
@@ -742,7 +766,7 @@ func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn)
 		return replicationSlotState{}, fmt.Errorf("postgres cdc: inspect slot %q: %w", s.slotName, err)
 	}
 	if err == pgx.ErrNoRows {
-		created, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput", pglogrepl.CreateReplicationSlotOptions{SnapshotAction: "EXPORT_SNAPSHOT"})
+		created, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput", pglogrepl.CreateReplicationSlotOptions{SnapshotAction: snapshot})
 		if err != nil {
 			return replicationSlotState{}, fmt.Errorf("postgres cdc: create slot %q: %w", s.slotName, err)
 		}
@@ -883,12 +907,12 @@ func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64
 		if !ok {
 			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
 		}
-		lsn, err := pglogrepl.ParseLSN(raw)
+		pos, err := parseCDCPosition(raw)
 		if err != nil {
 			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
 		}
-		if !found || lsn < start {
-			start = lsn
+		if !found || pos.commit < start {
+			start = pos.commit
 			found = true
 		}
 		if seq > maxSeq {
@@ -898,8 +922,8 @@ func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64
 	return start, maxSeq, found, nil
 }
 
-func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]pglogrepl.LSN, error) {
-	floors := make(map[string]pglogrepl.LSN, len(cps))
+func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]cdcPosition, error) {
+	floors := make(map[string]cdcPosition, len(cps))
 	for resource, cp := range cps {
 		if cp == nil {
 			continue
@@ -908,13 +932,47 @@ func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]pglo
 		if !ok {
 			return nil, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
 		}
-		lsn, err := pglogrepl.ParseLSN(raw)
+		pos, err := parseCDCPosition(raw)
 		if err != nil {
 			return nil, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
 		}
-		floors[resource] = lsn
+		floors[resource] = pos
 	}
 	return floors, nil
+}
+
+// cdcPosition places a change in the order pgoutput sends it: by the commit
+// LSN of its transaction, then by its own LSN. A transaction arrives whole
+// once it commits, so a change's own LSN can sit below a position an earlier
+// cycle already passed, while its commit LSN cannot. A plain LSN (a stream
+// mark, a bootstrap floor, or a row cursor from before this format) has no
+// change part, so it comes before every change of a transaction that commits
+// at or after it.
+type cdcPosition struct {
+	commit, change pglogrepl.LSN
+}
+
+func (p cdcPosition) String() string { return p.change.String() + "@" + p.commit.String() }
+
+func (p cdcPosition) before(q cdcPosition) bool {
+	return p.commit < q.commit || p.commit == q.commit && p.change < q.change
+}
+
+func parseCDCPosition(raw string) (cdcPosition, error) {
+	change, commit, ok := strings.Cut(raw, "@")
+	if !ok {
+		lsn, err := pglogrepl.ParseLSN(raw)
+		return cdcPosition{commit: lsn}, err
+	}
+	var p cdcPosition
+	var err error
+	if p.commit, err = pglogrepl.ParseLSN(commit); err != nil {
+		return cdcPosition{}, err
+	}
+	if p.change, err = pglogrepl.ParseLSN(change); err != nil {
+		return cdcPosition{}, err
+	}
+	return p, nil
 }
 
 func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
@@ -925,8 +983,11 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 	switch msg := msg.(type) {
 	case *pglogrepl.BeginMessage:
 		r.inTxn = true
+		r.commitLSN = msg.FinalLSN
+		r.xid = msg.Xid
 	case *pglogrepl.CommitMessage:
 		r.inTxn = false
+		r.commitLSN = 0
 		return msg.TransactionEndLSN, nil
 	case *pglogrepl.RelationMessage:
 		r.rememberRelation(msg)
@@ -973,8 +1034,11 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 			return 0, err
 		}
 	case *pglogrepl.TruncateMessage:
+		// A truncate below a table's floor is skipped, even when the destination
+		// keeps its rows. The resync that recovers from a truncate has to read
+		// past it, after the operator emptied the destination.
 		for _, id := range msg.RelationIDs {
-			if rel, ok := r.relations[id]; ok && rel.tracked {
+			if rel, ok := r.relations[id]; ok && rel.tracked && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
 				return 0, fmt.Errorf("postgres cdc: TRUNCATE of %s.%s cannot be represented as row deletes", rel.message.Namespace, rel.message.RelationName)
 			}
 		}
@@ -988,6 +1052,11 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 	rel.tracked = tracked && msg.Namespace == r.schema
 	if rel.tracked {
 		rel.schema = t.schema
+		// A bounded run reads a column its WAL lacks as null.
+		if r.anchors != nil {
+			rel.keyDrift, rel.drift = layoutDrift(msg, t)
+			rel.provisional = rel.drift != nil || r.unanchored(msg.RelationName)
+		}
 		rel.cols = make([]int, len(t.schema.Fields))
 		rel.parsers = make([]func(arrowbatch.RowWriter, []byte) error, len(t.schema.Fields))
 		for i, f := range t.schema.Fields {
@@ -1005,8 +1074,10 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 				}
 			}
 		}
+		// A continuous stream stays on the table, so that the first change to
+		// apply fails on the drift instead of being skipped and acknowledged.
 		if len(rel.keys) != len(t.pks) {
-			rel.tracked = false
+			rel.keys, rel.tracked = nil, rel.drift != nil
 		}
 	}
 	r.relations[msg.RelationID] = rel
@@ -1021,9 +1092,28 @@ func (r *pgCDCRun) relation(id uint32) (*cdcRelation, bool) {
 // carries only its key columns, the rest null), stamped with its operation and
 // stream position.
 func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, lsn pglogrepl.LSN) error {
-	if !r.pastFloor(rel.message.RelationName, lsn) {
+	pos := r.floorPosition(lsn)
+	if !r.pastFloor(rel.message.RelationName, pos) {
+		return r.pushUnanchored(rel, tuple, op, pos)
+	}
+	if rel.drift != nil {
+		return rel.drift
+	}
+	return r.append(rel, tuple, fallback, op, pos)
+}
+
+// pushUnanchored takes what a table needs of a change below its floor. The
+// baseline that follows an unanchored table's changes lands every row that
+// still exists, so all a destination that keeps its rows needs is the deletes.
+func (r *pgCDCRun) pushUnanchored(rel *cdcRelation, tuple *pglogrepl.TupleData, op rowmodel.Operation, pos cdcPosition) error {
+	table := rel.message.RelationName
+	if op != rowmodel.OpDelete || !r.unanchored(table) || !r.retains[table] || rel.keyDrift {
 		return nil
 	}
+	return r.append(rel, tuple, nil, op, pos)
+}
+
+func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, pos cdcPosition) error {
 	w, err := r.writer(rel.message.RelationName)
 	if err != nil {
 		return err
@@ -1032,7 +1122,7 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 		return err
 	}
 	r.seq++
-	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: lsn.String(), Seq: r.seq}); err != nil {
+	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq}); err != nil {
 		return err
 	}
 	r.emitted++
@@ -1042,9 +1132,32 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 	return nil
 }
 
-func (r *pgCDCRun) pastFloor(resource string, lsn pglogrepl.LSN) bool {
+// floorPosition is the position a row is compared against a floor at: its
+// transaction's commit, then its own position. A floor marks a prefix of
+// commits, as a snapshot's consistent point or a resumed checkpoint does. A
+// transaction that wrote before the floor but committed after it is outside
+// that prefix, so all of its rows replay. This is PostgreSQL's own rule for
+// skipping transactions below a slot's start. A row outside a transaction
+// keeps its own position.
+func (r *pgCDCRun) floorPosition(lsn pglogrepl.LSN) cdcPosition {
+	if r.inTxn && r.commitLSN != 0 {
+		return cdcPosition{commit: r.commitLSN, change: lsn}
+	}
+	return cdcPosition{commit: lsn, change: lsn}
+}
+
+// unanchored reports a table whose baseline has yet to start, or start over.
+func (r *pgCDCRun) unanchored(resource string) bool {
+	return r.floors[resource].commit == unanchoredFloor
+}
+
+func (r *pgCDCRun) pastFloor(resource string, pos cdcPosition) bool {
 	floor, ok := r.floors[resource]
-	return !ok || lsn >= floor
+	if !ok || !pos.before(floor) {
+		return true
+	}
+	anchor, ok := r.anchors[resource]
+	return ok && !anchor.sees(r.xid)
 }
 
 // pushStreamMarks drains every resource's writer at the cycle's final position,

@@ -2,6 +2,8 @@ import { type FC, type ReactNode, useCallback } from "react";
 
 import { Outlet } from "@tanstack/react-router";
 
+import { useAlchemyReturnRelay } from "@/components/alchemy/hooks/useAlchemyReturnRelay";
+
 import MainLayout from "@/layouts/main/MainLayout";
 
 import CreateConnectionModal from "@/pages/connections/components/create/CreateConnectionModal";
@@ -39,6 +41,7 @@ const FilamentLayout: FC<FilamentLayoutProps> = ({
     resources,
     resyncResources,
   } = useFilamentLayoutSearch();
+  useAlchemyReturnRelay();
 
   const handleCloseDrawer = useCallback(() => {
     void updateSearch(

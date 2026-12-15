@@ -19,10 +19,12 @@ see [Failure behavior](#failure-behavior).
 
 ## Before you start
 
-Zerobus is in preview and is available only in some regions. Check the
-[Zerobus documentation](https://docs.databricks.com/aws/en/ingestion/zerobus-overview) for the
-regions your cloud supports. Service principals in Databricks Free Edition cannot
-authenticate to Zerobus, so use a workspace on a paid plan.
+Zerobus Ingest and the Arrow record format the sink sends are
+[generally available](https://docs.databricks.com/aws/en/ingestion/zerobus-release-stages),
+but only in some regions. Check
+[ingestion availability](https://docs.databricks.com/aws/en/resources/feature-region-support#ingestion)
+for the regions your cloud supports. Service principals in Databricks Free Edition
+cannot authenticate to Zerobus, so use a workspace on a paid plan.
 
 ## Databricks setup
 
@@ -37,7 +39,8 @@ tables someone else manages, see [Use existing tables](#use-existing-tables).
 - **Region** does not appear in the URL. It is shown under the workspace name in
   the workspace switcher and in the account console.
 - **Zerobus endpoint** is `<workspace-id>.zerobus.<region>.cloud.databricks.com` on
-  AWS or `<workspace-id>.zerobus.<region>.azuredatabricks.net` on Azure. It becomes
+  AWS, `<workspace-id>.zerobus.<region>.azuredatabricks.net` on Azure or
+  `<workspace-id>.zerobus.<region>.gcp.databricks.com` on Google Cloud. It becomes
   `zerobus_endpoint`.
 
 ### 2. Create the service principal
@@ -84,11 +87,19 @@ the statements are idempotent, so later runs repeat them safely.
 
 With `create_table` off, the sink writes into tables you create and grant.
 
-The table must be a managed Delta table in Unity Catalog, in the workspace's
-region, without Change Data Feed or column mapping. Column names may use ASCII
-letters, digits and underscores. The columns must match the source resource (see
+The table must be a managed Delta table or a streaming table in Unity Catalog, and
+the workspace and the table must both be in a supported region. Table names may
+use ASCII letters, digits and underscores. Column names must stay unique when each
+underscore is removed and the letter after it is capitalized, so a table cannot
+hold both `order_id` and `orderId`. The columns must match the source resource (see
 [Type mapping](#type-mapping)) and must include Filament's lineage columns after
 the source fields.
+
+> **Protect streaming tables from a full refresh.** A full refresh rebuilds a
+> streaming table from its defining query and deletes the rows the sink wrote.
+> Filament does not send them again, because its checkpoint has already moved past
+> them. Create the table with `TBLPROPERTIES ('pipelines.reset.allowed' = 'false')`
+> to keep those rows through a full refresh.
 
 ```sql
 CREATE TABLE main.sales.customers (
