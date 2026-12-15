@@ -82,3 +82,30 @@ func TestExplicitContinuation(t *testing.T) {
 		}
 	}
 }
+
+func TestPageZeroBased(t *testing.T) {
+	p, err := newPage(manifest.PaginationSpec{PageParam: "pagenumber", SizeParam: "pagesize", PageSize: 2, ZeroBasedPages: true, TotalPagesPath: "total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := p.Initial()
+	if state.Page != 0 {
+		t.Fatalf("first page = %d, want 0", state.Page)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	if _, err := p.Apply(req, state); err != nil {
+		t.Fatal(err)
+	}
+	if got := req.URL.Query().Get("pagenumber"); got != "0" {
+		t.Fatalf("pagenumber = %q, want 0", got)
+	}
+	next, err := p.Next(nil, map[string]any{"total": 2}, 2)
+	if err != nil || next.Done || next.Page != 1 {
+		t.Fatalf("after page 0: next=%+v err=%v", next, err)
+	}
+	_, _ = p.Apply(req, next)
+	next, err = p.Next(nil, map[string]any{"total": 2}, 2)
+	if err != nil || !next.Done {
+		t.Fatalf("after the last of two pages: next=%+v err=%v", next, err)
+	}
+}
