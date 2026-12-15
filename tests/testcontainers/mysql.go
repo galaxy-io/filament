@@ -92,9 +92,6 @@ func startMySQL(t testing.TB) *MySQL {
 	if err := db.open(ctx, 2*time.Minute); err != nil {
 		t.Fatalf("mysql: %v", err)
 	}
-	if _, err := db.RootDB.ExecContext(ctx, "GRANT ALL PRIVILEGES ON *.* TO 'test'@'%'"); err != nil {
-		t.Fatalf("grant mysql test privileges: %v", err)
-	}
 	return db
 }
 
@@ -114,6 +111,10 @@ func (m *MySQL) open(ctx context.Context, patience time.Duration) error {
 			return fmt.Errorf("readiness: %w", err)
 		}
 		time.Sleep(250 * time.Millisecond)
+	}
+	if _, err := rootDB.ExecContext(ctx, "GRANT ALL PRIVILEGES ON *.* TO 'test'@'%'"); err != nil {
+		_ = rootDB.Close()
+		return fmt.Errorf("grant test privileges: %w", err)
 	}
 	db, err := sql.Open("mysql", m.DSN)
 	if err != nil {
