@@ -126,7 +126,17 @@ func (m *Module) newestStream(ctx context.Context, env events.Envelope, req fila
 	if saved == nil {
 		return route, nil
 	}
-	return checkpoint.MergeStream(route, saved), nil
+	newest := checkpoint.MergeStream(route, saved)
+	if m.log != nil {
+		savedLSN, savedSeq, _ := checkpoint.ParseStream(saved)
+		if lsn, seq, _ := checkpoint.ParseStream(newest); lsn != savedLSN || seq != savedSeq {
+			m.log.Debug("saved stream position is behind the route checkpoint and was not used",
+				filament.Field{Key: "event.name", Value: "tracker.checkpoint.saved_position_superseded"},
+				filament.Field{Key: "run_id", Value: string(env.Run)},
+				filament.Field{Key: "resource_name", Value: resource})
+		}
+	}
+	return newest, nil
 }
 
 // seedStream starts the resource's accumulated position from the newest of the
@@ -204,11 +214,25 @@ func (m *Module) saveTentativeStream(ctx context.Context, env events.Envelope, c
 // recordResource stores the resource on the run before its position is saved,
 // so the terminal fact can find the position even when no resource fact or
 // totals flush reached the store, and an all-resource request has no resource
-// list to name it. It is idempotent.
+// list to name it. It is idempotent, and it writes once per resource per run in
+// this process.
 func (m *Module) recordResource(ctx context.Context, env events.Envelope, resource string) error {
+	key := ckKey{env.Run, resource}
+	m.mu.Lock()
+	done := m.recorded[key]
+	m.mu.Unlock()
+	if done {
+		return nil
+	}
 	if err := m.mutate(ctx, env, func(r *filament.RunState) { resourceRef(r, resource) }); err != nil {
 		return fmt.Errorf("record resource %q on run: %w", resource, err)
 	}
+	m.mu.Lock()
+	if m.recorded == nil {
+		m.recorded = make(map[ckKey]bool)
+	}
+	m.recorded[key] = true
+	m.mu.Unlock()
 	return nil
 }
 
@@ -311,17 +335,25 @@ func (m *Module) clearTentativeStreams(ctx context.Context, env events.Envelope)
 	}
 	resources, _ := heldStreams(state)
 	for _, resource := range resources {
-		saved, err := m.savedStream(ctx, env, resource)
-		if err != nil {
+		if err := m.clearSavedStream(ctx, env, resource); err != nil {
 			return err
 		}
-		if saved == nil {
-			continue
-		}
-		cleared := filament.NewCheckpoint(resource).Set("mode", clearedMode)
-		if err := m.ds.SaveCheckpoint(ctx, env.Tenant, env.Run, cleared); err != nil {
-			return fmt.Errorf("clear saved stream position for resource %q: %w", resource, err)
-		}
 	}
+	return nil
+}
+
+// clearSavedStream discards the position the run saved for one resource.
+func (m *Module) clearSavedStream(ctx context.Context, env events.Envelope, resource string) error {
+	saved, err := m.savedStream(ctx, env, resource)
+	if err != nil || saved == nil {
+		return err
+	}
+	cleared := filament.NewCheckpoint(resource).Set("mode", clearedMode)
+	if err := m.ds.SaveCheckpoint(ctx, env.Tenant, env.Run, cleared); err != nil {
+		return fmt.Errorf("clear saved stream position for resource %q: %w", resource, err)
+	}
+	m.mu.Lock()
+	delete(m.saved, ckKey{env.Run, resource})
+	m.mu.Unlock()
 	return nil
 }

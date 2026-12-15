@@ -42,7 +42,10 @@ type Module struct {
 	// saved is the stream position last saved under each run (see stream.go),
 	// so a fold that left the position unchanged costs no write.
 	saved map[ckKey]streamPosition
-	now   func() time.Time // the clock, replaced in tests
+	// recorded marks the resources already stored on their run for a held
+	// stream position, so the run is rewritten once per resource, not per batch.
+	recorded map[ckKey]bool
+	now      func() time.Time // the clock, replaced in tests
 }
 
 // bmAccount counts written rows per bitmap shard against the shard's expected total. A
@@ -340,6 +343,8 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		}
 		if d.Discarded {
 			m.discardResource(env.Run, env.Resource)
+			// The rolled-back position must not seed this resource again.
+			return m.clearSavedStream(ctx, env, env.Resource)
 		}
 		return nil
 
@@ -450,6 +455,8 @@ func (m *Module) terminalExcept(
 	if err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status)); err != nil {
 		return err
 	}
+	// A saved position that is not cleared could seed a resumed attempt with
+	// rows an uncommitted pause or failure rolled back, so a failed clear naks.
 	if err := m.clearTentativeStreams(ctx, env); err != nil {
 		return err
 	}
@@ -507,6 +514,11 @@ func (m *Module) evictRun(run filament.RunID) {
 			delete(m.saved, key)
 		}
 	}
+	for key := range m.recorded {
+		if key.run == run {
+			delete(m.recorded, key)
+		}
+	}
 }
 
 // discardResource drops a resource's tentative progress after its sink writes
@@ -519,6 +531,7 @@ func (m *Module) discardResource(run filament.RunID, resource string) {
 	delete(m.cp, key)
 	delete(m.since, key)
 	delete(m.bm, key)
+	delete(m.saved, key)
 }
 
 // uncommittedFailures returns the failed resources whose progress the run's

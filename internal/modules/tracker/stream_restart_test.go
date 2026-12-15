@@ -487,3 +487,53 @@ func TestBitmapCompletionPersistsAfterATotalsSaveRetry(t *testing.T) {
 		t.Fatalf("completed shard was not persisted: %#v", stored.Raw())
 	}
 }
+
+func TestDiscardedResourceDoesNotSeedItsNextBatches(t *testing.T) {
+	f := newStreamFixture(t, true)
+	f.batch("0/200", 5)
+	deliver(t, f.m, f.next(), events.ResourceFailed, f.env(streamResource), events.ResourceFailedEvent{Error: "sink", Discarded: true})
+	saved, err := f.store.LoadCheckpoint(context.Background(), streamTenant, streamRun, streamResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := checkpoint.ParseStream(saved); ok {
+		t.Fatalf("discarded position was not cleared: %#v", saved.Raw())
+	}
+	// The next batch starts from the route checkpoint, not the rolled-back 0/200.
+	f.restart()
+	f.batch("0/150", 2)
+	saved, err = f.store.LoadCheckpoint(context.Background(), streamTenant, streamRun, streamResource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lsn, _, ok := checkpoint.ParseStream(saved); !ok || lsn != "0/150" {
+		t.Fatalf("saved position = %#v, want 0/150", saved.Raw())
+	}
+}
+
+func TestResourceIsRecordedOncePerRun(t *testing.T) {
+	f := newStreamFixture(t, true)
+	runs := &countingRunSaveStore{DataStore: f.store}
+	f.store = runs
+	f.restart()
+	now := time.Now()
+	f.m.now = func() time.Time { return now }
+	f.batch("0/200", 2)
+	base := runs.saves
+	f.batch("0/300", 3)
+	f.batch("0/400", 4)
+	if runs.saves != base {
+		t.Fatalf("run saves grew from %d to %d across later batches of a recorded resource", base, runs.saves)
+	}
+}
+
+// countingRunSaveStore counts run saves.
+type countingRunSaveStore struct {
+	filament.DataStore
+	saves int
+}
+
+func (s *countingRunSaveStore) SaveRun(ctx context.Context, state filament.RunState) error {
+	s.saves++
+	return s.DataStore.SaveRun(ctx, state)
+}
