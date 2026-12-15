@@ -46,7 +46,7 @@ func newRowDecoder(table string, cols []column, pks []pkColumn) *rowDecoder {
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
-		t := typeFor(c.dataType, c.fullType)
+		t := withCharset(typeFor(c.dataType, c.fullType), c.dataType, c.charset)
 		parts[i], d.types[i] = "t."+quoteIdent(c.name), t
 		if isUnsignedType(c.fullType) {
 			d.unsigned[i] = intBits[strings.ToLower(c.dataType)]
@@ -156,11 +156,14 @@ func (d *rowDecoder) appendRows(rows *sql.Rows, w arrowbatch.RowWriter, keyIdx [
 
 // column is one live column of a table: its name and information_schema DATA_TYPE
 // (the bare type keyword, e.g. "varchar", "bigint"), plus COLUMN_TYPE (the full
-// declaration, e.g. "bigint unsigned", kept in SchemaField.Native).
+// declaration, e.g. "bigint unsigned", kept in SchemaField.Native). charset is the
+// CHARACTER_SET_NAME of a text column, empty for every other column; the binlog
+// carries text undecoded in that character set.
 type column struct {
 	name     string
 	dataType string
 	fullType string
+	charset  string
 	nullable bool
 	pkOrder  int // 1-based position in the primary key; 0 = not a key column
 }
@@ -169,7 +172,7 @@ type column struct {
 // in key order, from one information_schema query.
 func (s *Source) tableMeta(ctx context.Context, table string) ([]column, []pkColumn, error) {
 	const q = `
-SELECT c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE,
+SELECT c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, COALESCE(c.CHARACTER_SET_NAME, ''), c.IS_NULLABLE,
 	COALESCE((
 		SELECT k.ORDINAL_POSITION FROM information_schema.KEY_COLUMN_USAGE k
 		WHERE k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME
@@ -187,7 +190,7 @@ ORDER BY c.ORDINAL_POSITION`
 	for rows.Next() {
 		var c column
 		var isNullable string
-		if err := rows.Scan(&c.name, &c.dataType, &c.fullType, &isNullable, &c.pkOrder); err != nil {
+		if err := rows.Scan(&c.name, &c.dataType, &c.fullType, &c.charset, &isNullable, &c.pkOrder); err != nil {
 			return nil, nil, fmt.Errorf("scan column: %w", err)
 		}
 		c.nullable = isNullable == "YES"
