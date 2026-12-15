@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 )
@@ -25,6 +27,8 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filamen
 		}
 	}
 	arrowSchema := conformSchema(arrowbatch.Schema(schema))
+	s.arrowMu.Lock()
+	defer s.arrowMu.Unlock()
 	s.schemas[resource] = arrowSchema
 	if s.persistent != nil {
 		// EnsureSchema runs before ResumeEvidence, so whether this write is
@@ -44,7 +48,7 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filamen
 }
 
 // openArrowStream opens the Arrow Flight stream of a resource whose schema
-// was ensured.
+// was ensured. The caller holds arrowMu.
 func (s *Sink) openArrowStream(ctx context.Context, resource string) error {
 	table := s.qualify(resource)
 	ipc, err := schemaIPC(s.schemas[resource])
@@ -59,19 +63,24 @@ func (s *Sink) openArrowStream(ctx context.Context, resource string) error {
 	return nil
 }
 
-// arrowStream returns a resource's Arrow Flight stream. With exactly_once
-// delivery in a bounded run it opens on the first Apply.
-func (s *Sink) arrowStream(ctx context.Context, resource string) (ingestStream, error) {
+// arrowStream returns a resource's Arrow Flight stream and conformed schema.
+// With exactly_once delivery in a bounded run the stream opens on the first
+// Apply. Lookup, opening and registration hold arrowMu together, so
+// concurrent first batches of a resource share one stream.
+func (s *Sink) arrowStream(ctx context.Context, resource string) (ingestStream, *arrow.Schema, error) {
+	s.arrowMu.Lock()
+	defer s.arrowMu.Unlock()
+	schema, ensured := s.schemas[resource]
 	if stream, ok := s.streams[resource]; ok {
-		return stream, nil
+		return stream, schema, nil
 	}
-	if _, ok := s.schemas[resource]; !ok || s.persistent == nil {
-		return nil, fmt.Errorf("databrickszerobus sink: no schema ensured for resource %q", resource)
+	if !ensured || s.persistent == nil {
+		return nil, nil, fmt.Errorf("databrickszerobus sink: no schema ensured for resource %q", resource)
 	}
 	if err := s.openArrowStream(ctx, resource); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s.streams[resource], nil
+	return s.streams[resource], schema, nil
 }
 
 // qualify renders the fully qualified Unity Catalog table name for a resource.

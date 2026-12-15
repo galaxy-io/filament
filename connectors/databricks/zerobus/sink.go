@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -56,6 +57,10 @@ type Sink struct {
 	compression string
 	run         filament.RunID
 	policies    map[string]filament.WritePolicy
+	// arrowMu guards streams and schemas. With parallel writers the pipeline
+	// calls Apply concurrently and prepares each resource's schema at its first
+	// batch, so one resource's EnsureSchema can run beside another's Apply.
+	arrowMu     sync.Mutex
 	streams     map[string]ingestStream
 	schemas     map[string]*arrow.Schema
 	schemaReady bool

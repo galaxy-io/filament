@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -413,6 +414,64 @@ func TestExactlyOnceBoundedRunUsesArrow(t *testing.T) {
 	}
 	if err := s.Validate(filament.NewConfig(map[string]any{"workspace_url": "https://x.cloud.databricks.com", "zerobus_endpoint": "e", "client_id": "a", "client_secret": "b", "catalog": "c", "delivery": "twice"})); err == nil {
 		t.Fatal("unknown delivery accepted")
+	}
+}
+
+// With parallel writers the pipeline calls Apply concurrently and prepares a
+// resource's schema at its first batch. Concurrent first batches of a bounded
+// exactly_once write share one lazily opened Arrow stream, and another
+// resource's EnsureSchema can run beside them.
+func TestExactlyOnceBoundedRunSharesLazyArrowStream(t *testing.T) {
+	ctx := context.Background()
+	fc := &fakeClient{persistent: &fakePersistentServer{}}
+	s := openTestSink(t, fc, map[string]any{"delivery": "exactly_once"})
+	rs := testSchema()
+	if err := s.EnsureSchema(ctx, "users", rs); err != nil {
+		t.Fatal(err)
+	}
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	const writers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, writers+1)
+	for range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b := testBatch(t, rs)
+			defer b.Release()
+			if _, err := s.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := s.EnsureSchema(ctx, "orders", rs); err != nil {
+			errs <- err
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	opened := 0
+	for _, table := range fc.opened {
+		if table == "main.sales.users" {
+			opened++
+		}
+	}
+	st := fc.streams["main.sales.users"]
+	if opened != 1 || st == nil {
+		t.Fatalf("opened %d users streams, want one", opened)
+	}
+	if len(st.ingested) != writers || st.flushed != 1 {
+		t.Fatalf("users stream ingested %d batches and flushed %d times, want %d and once", len(st.ingested), st.flushed, writers)
 	}
 }
 

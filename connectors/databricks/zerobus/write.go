@@ -22,13 +22,13 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if s.exactlyOnce() != nil {
 		return s.applyPersistent(ctx, b)
 	}
-	stream, err := s.arrowStream(ctx, b.Resource)
+	stream, schema, err := s.arrowStream(ctx, b.Resource)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
-	rec := conformRecord(s.schemas[b.Resource], b.Rows())
+	rec := conformRecord(schema, b.Rows())
 	defer rec.Release()
-	ipc, err := batchIPC(s.schemas[b.Resource], rec)
+	ipc, err := batchIPC(schema, rec)
 	if err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("databrickszerobus sink: encode %q seq %d: %w", b.Resource, b.Seq, err)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -20,8 +21,10 @@ import (
 
 // --- fakes -------------------------------------------------------------------
 
-// fakeStream is an in-memory ingestStream that records ingested batches.
+// fakeStream is an in-memory ingestStream that records ingested batches. Like
+// the SDK stream, it takes concurrent Ingest calls.
 type fakeStream struct {
+	mu       sync.Mutex
 	ingested [][]byte
 	flushed  int
 	closed   int
@@ -29,6 +32,8 @@ type fakeStream struct {
 
 // Ingest records the batch and returns its 1-based offset.
 func (f *fakeStream) Ingest(ipcBytes []byte) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.ingested = append(f.ingested, ipcBytes)
 	return int64(len(f.ingested)), nil
 }
