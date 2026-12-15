@@ -9,7 +9,7 @@ import { FontFamily } from "@galaxy-io/dls/theme/enums";
 
 import type { RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 import {
   formatPipelineRunFailedResources,
   getPipelineRunStatusLabel,
@@ -36,7 +36,7 @@ const PipelineRunStatus: FC<PipelineRunStatusProps> = ({
 
   return (
     <Flex alignItems={AlignItems.CENTER} gap={8}>
-      <PipelineRunStatusSwatch
+      <PipelineRunStatusBeacon
         status={status}
         failedResources={failedResources}
         executionStatus={executionStatus}

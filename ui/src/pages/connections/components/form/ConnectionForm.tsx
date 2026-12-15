@@ -5,7 +5,7 @@ import { ArrowLeftIcon, CheckIcon } from "@phosphor-icons/react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { match } from "ts-pattern";
 
-import Beacon, { BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Alert, { AlertVariant } from "@galaxy-io/dls/feedback/Alert";
 import SelectInput from "@galaxy-io/dls/inputs/SelectInput";
@@ -301,7 +301,7 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
       ))
       .with(ConnectionFormPhase.VALIDATED, () => (
         <Flex alignItems={AlignItems.CENTER} gap={16}>
-          <Beacon variant={BeaconVariant.SUCCESS} label="Connected" />
+          <Beacon shape={BeaconShape.SQUARE} variant={BeaconVariant.SUCCESS} label="Connected" />
           <Button
             label={submitLabel}
             icon={CheckIcon}
