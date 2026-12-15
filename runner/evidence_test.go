@@ -197,6 +197,8 @@ func TestContinuousEvidenceFailureStopsBeforeCommit(t *testing.T) {
 // A sink whose config keeps no evidence runs as a sink without the contract.
 // Its epochs commit and certify without evidence, and neither method is
 // called, on a reusable sink or on the fresh instances of a single-write one.
+// The evidence stored before them is dropped, so turning evidence back on
+// never resumes from a destination state those epochs moved past.
 func TestContinuousSkipsSinkThatKeepsNoEvidence(t *testing.T) {
 	recorder := evidenceRecorder{resource: "events", off: true, none: true}
 	for name, sinks := range map[string]func() (filament.Sink, []*evidenceRecorder){
@@ -234,6 +236,12 @@ func TestContinuousSkipsSinkThatKeepsNoEvidence(t *testing.T) {
 				if receipt.Evidence != nil {
 					t.Fatalf("certified receipt %s carries evidence %+v", receipt.Resource, receipt.Evidence)
 				}
+			}
+			// The epochs moved events without evidence, so what was stored
+			// before them no longer says where the destination stands. A later
+			// write that keeps evidence must start without it.
+			if evidence, ok := store.state.CommittedEvidence["events"]; ok {
+				t.Fatalf("store kept evidence %+v for events, written without evidence since", evidence)
 			}
 		})
 	}

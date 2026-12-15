@@ -169,7 +169,11 @@ receive the same evidence before their `Begin`.
 The contract belongs to the sink's type, and its config can turn it off. After
 `Open`, `KeepsEvidence` reports whether the write keeps evidence. A sink that
 returns `false`, such as one configured for at-least-once delivery, runs as a
-sink without the contract, and the runner calls neither method on it.
+sink without the contract, and the runner calls neither method on it. Its
+epochs certify no evidence, and each resource they write loses the evidence
+certified before. When the config turns evidence back on, the resource starts
+as it would in its first epoch, so a failure there can duplicate rows but never
+skips one.
 
 Each resource's evidence comes with `Repeats`. It reports that the replay
 delivers the same rows in the same order, so the sink may skip the leading rows

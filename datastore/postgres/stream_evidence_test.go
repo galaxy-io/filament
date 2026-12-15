@@ -20,8 +20,9 @@ func (f runtimeFixture) epochWithEvidence(t *testing.T, a filament.Attempt, epoc
 }
 
 // The store keeps the latest certified evidence of each resource with the
-// epoch's positions. An epoch without evidence for a resource keeps what an
-// earlier epoch certified, and a lost-response retry changes nothing.
+// epoch's positions. An epoch that writes a resource without evidence drops
+// what an earlier epoch certified, since it moved the destination past it, and
+// a lost-response retry changes nothing.
 func TestRuntimeEpochKeepsCumulativeEvidence(t *testing.T) {
 	f := newRuntimeFixture(t)
 	a := f.start(t)
@@ -48,7 +49,13 @@ func TestRuntimeEpochKeepsCumulativeEvidence(t *testing.T) {
 	if _, err := f.store.CommitEpoch(ctx, f.epochWithEvidence(t, a, 2, "11", "")); err != nil {
 		t.Fatal(err)
 	}
-	evidenceAt("stream-a@2")
+	state, err = f.store.LoadStreamState(ctx, f.activation.StreamStateRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := state.CommittedEvidence["events"]; ok {
+		t.Fatalf("evidence after an epoch without any = %+v, want none", got)
+	}
 	third := f.epochWithEvidence(t, a, 3, "12", "stream-a@5")
 	if _, err := f.store.CommitEpoch(ctx, third); err != nil {
 		t.Fatal(err)

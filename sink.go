@@ -107,7 +107,10 @@ type EpochBounded interface {
 // replays the epoch from the previous certified positions and resumes the sink
 // with the evidence certified with them. When ResumedEvidence.Repeats is set,
 // the sink can tell which replayed rows it already landed and skip them.
-// Otherwise it lands them all again. A resync, a destination change, or a resource that
+// Otherwise it lands them all again. An epoch that writes a resource without
+// evidence, such as one whose sink reported false from KeepsEvidence, drops
+// the resource's evidence, so a later write that keeps evidence starts as it
+// would in a first epoch. A resync, a destination change, or a resource that
 // rejoins the stream restarts the resource's baseline. Whether that baseline
 // empties the destination depends on the sink and the write policy: an append
 // policy, or a sink that is not a BaselineSink, keeps what it holds. The store

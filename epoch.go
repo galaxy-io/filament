@@ -173,16 +173,20 @@ func (e *ReceiptEvidence) Clone() *ReceiptEvidence {
 
 // MergeEvidence returns a copy of certified, keyed by source resource, with the
 // evidence of receipts applied. A receipt with evidence replaces its resource's
-// entry, and one without keeps it.
+// entry. A receipt without evidence drops it, since the epoch moved the
+// destination without saying where it left it, and a resource with no receipt
+// keeps its entry.
 func MergeEvidence(certified map[string]ReceiptEvidence, receipts []EpochReceipt) map[string]ReceiptEvidence {
 	merged := make(map[string]ReceiptEvidence, len(certified)+len(receipts))
 	for resource, evidence := range certified {
 		merged[resource] = *evidence.Clone()
 	}
 	for _, receipt := range receipts {
-		if receipt.Evidence != nil {
-			merged[receipt.Resource] = *receipt.Evidence.Clone()
+		if receipt.Evidence == nil {
+			delete(merged, receipt.Resource)
+			continue
 		}
+		merged[receipt.Resource] = *receipt.Evidence.Clone()
 	}
 	return merged
 }
