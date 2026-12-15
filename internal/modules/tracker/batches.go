@@ -127,6 +127,14 @@ func (m *Module) advance(ctx context.Context, tenant filament.TenantID, run fila
 // so a tracker restart can drop them; the run's terminal fact carries the
 // engine's totals and corrects the stored ones.
 func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64, d events.BatchWrittenEvent) error {
+	// The cursor folds first. A stream position is saved under the run before
+	// anything is deduped, so a failed save naks the fact and the redelivery
+	// folds it again with its totals still uncounted.
+	m.rememberBoundary(env, d.CheckpointPolicy)
+	cp, persist, err := m.foldCursorDurably(ctx, env, d.Checkpoint)
+	if err != nil {
+		return err
+	}
 	f := m.fold(runKey{env.Tenant, env.Run})
 	next := f.pending.plus(env, seq, d)
 	var dedupErr error
@@ -143,8 +151,7 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 		f.hw = max(f.hw, seq)
 	}
 
-	m.rememberBoundary(env, d.CheckpointPolicy)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	if cp != nil && persist {
 		// Totals reach the store before the cursor that covers them.
 		if err := m.flushTotals(ctx, env.Tenant, env.Run); err != nil {
 			return err

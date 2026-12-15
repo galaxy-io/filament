@@ -1,0 +1,335 @@
+package tracker
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/datastore/sqlite"
+	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/module"
+)
+
+const (
+	streamTenant   = filament.TenantID("tenant")
+	streamRun      = filament.RunID("run-a")
+	streamResource = "orders"
+)
+
+// failOnceRunCheckpointStore fails the first run-scoped checkpoint save.
+type failOnceRunCheckpointStore struct {
+	filament.DataStore
+	failed bool
+}
+
+func (s *failOnceRunCheckpointStore) SaveCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, cp filament.Checkpoint) error {
+	if !s.failed {
+		s.failed = true
+		return errors.New("checkpoint unavailable")
+	}
+	return s.DataStore.SaveCheckpoint(ctx, tenant, run, cp)
+}
+
+// streamFixture is a cdc_append run on a versioned route whose stored resume
+// position starts at 0/100.
+type streamFixture struct {
+	t       *testing.T
+	store   filament.DataStore
+	request filament.RunRequest
+	m       *Module
+	seq     uint64
+}
+
+func newStreamFixture(t *testing.T, routed bool) *streamFixture {
+	t.Helper()
+	ctx := context.Background()
+	store := sqlite.NewMemory()
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-1",
+		IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionCDCAppend},
+	}
+	if routed {
+		request.CheckpointRoute = "route/source/sink"
+	}
+	if err := store.SaveRun(ctx, filament.RunState{Run: streamRun, Tenant: streamTenant, Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	f := &streamFixture{t: t, store: store, request: request}
+	if routed {
+		key, _ := request.ResourceCheckpointKey(streamResource)
+		prior := checkpoint.NewStreamDelta(streamResource, "0/100", 1)
+		if err := store.SaveResourceCheckpoint(ctx, streamTenant, filament.ResourceCheckpointState{Key: key, Run: "run-0", Checkpoint: prior}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.restart()
+	return f
+}
+
+// restart replaces the tracker with a new process over the same store.
+func (f *streamFixture) restart() {
+	f.t.Helper()
+	m := New()
+	if err := m.Mount(context.Background(), module.Deps{DataStore: f.store}); err != nil {
+		f.t.Fatalf("mount: %v", err)
+	}
+	f.m = m
+}
+
+func (f *streamFixture) env(resource string) events.Envelope {
+	return events.Envelope{Tenant: streamTenant, Run: streamRun, Resource: resource, At: time.Now()}
+}
+
+func (f *streamFixture) next() uint64 {
+	f.seq++
+	return f.seq
+}
+
+func (f *streamFixture) batchMessage(lsn string, seq uint64) fakeMsg {
+	return fakeMsg{seq: f.next(), fact: events.NewFact(events.BatchWritten, f.env(streamResource), events.BatchWrittenEvent{
+		Records: 10, Checkpoint: checkpoint.NewStreamDelta(streamResource, lsn, seq),
+		CheckpointPolicy: filament.CheckpointAfterCommit,
+	})}
+}
+
+func (f *streamFixture) batch(lsn string, seq uint64) {
+	f.t.Helper()
+	if err := f.m.onFact(context.Background(), f.batchMessage(lsn, seq)); err != nil {
+		f.t.Fatalf("batch %s: %v", lsn, err)
+	}
+}
+
+func (f *streamFixture) resourceCompleted() {
+	f.t.Helper()
+	deliver(f.t, f.m, f.next(), events.ResourceCompleted, f.env(streamResource), events.ResourceCompletedEvent{Records: 10})
+}
+
+func (f *streamFixture) promoted() string {
+	f.t.Helper()
+	key, ok := f.request.ResourceCheckpointKey(streamResource)
+	if !ok {
+		f.t.Fatal("run has no checkpoint key")
+	}
+	state, err := f.store.LoadResourceCheckpoint(context.Background(), streamTenant, key)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	lsn, _, ok := checkpoint.ParseStream(state.Checkpoint)
+	if !ok {
+		f.t.Fatalf("stored checkpoint is not a stream cursor: %#v", state.Checkpoint.Raw())
+	}
+	return lsn
+}
+
+func TestCommittedStreamPositionSurvivesTrackerRestart(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "no_restart"
+		if restart {
+			name = "restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newStreamFixture(t, true)
+			f.batch("0/200", 2)
+			if restart {
+				f.restart()
+			}
+			f.resourceCompleted()
+			if got := f.promoted(); got != "0/100" {
+				t.Fatalf("position before the run commits = %q, want 0/100", got)
+			}
+			deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+			if got := f.promoted(); got != "0/200" {
+				t.Fatalf("run completed with 10 committed records but the next run resumes from %q, want 0/200", got)
+			}
+		})
+	}
+}
+
+func TestStreamPositionPromotionAfterRestartFollowsRunOutcome(t *testing.T) {
+	tests := []struct {
+		name     string
+		terminal func(f *streamFixture)
+		want     string
+	}{
+		{"completed", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+		}, "0/200"},
+		{"committed pause", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunPaused, f.env(""), events.RunPausedEvent{Committed: true})
+		}, "0/200"},
+		{"uncommitted pause", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunPaused, f.env(""), events.RunPausedEvent{})
+		}, "0/100"},
+		{"failed", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunFailed, f.env(""), events.RunFailedEvent{Error: "sink"})
+		}, "0/100"},
+		{"canceled", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunCanceled, f.env(""), events.RunCanceledEvent{})
+		}, "0/100"},
+		{"completed with the resource failed", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{FailedResources: []string{streamResource}})
+		}, "0/100"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newStreamFixture(t, true)
+			f.batch("0/200", 2)
+			f.restart()
+			tt.terminal(f)
+			if got := f.promoted(); got != tt.want {
+				t.Fatalf("stored position = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRestartedTrackerKeepsTheNewestStreamPosition(t *testing.T) {
+	f := newStreamFixture(t, true)
+	f.batch("0/200", 5)
+	f.restart()
+	// A writer's earlier batch fact lands after the restart.
+	f.batch("0/150", 3)
+	deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 20})
+	if got := f.promoted(); got != "0/200" {
+		t.Fatalf("stored position = %q, want 0/200", got)
+	}
+}
+
+func TestStreamPositionSaveFailureNaksTheBatchFact(t *testing.T) {
+	f := newStreamFixture(t, true)
+	f.store = &failOnceRunCheckpointStore{DataStore: f.store}
+	f.restart()
+	msg := f.batchMessage("0/200", 2)
+	if err := f.m.onFact(context.Background(), msg); err == nil {
+		t.Fatal("batch fact was acked although its position was not saved")
+	}
+	if err := f.m.onFact(context.Background(), msg); err != nil {
+		t.Fatalf("redelivery: %v", err)
+	}
+	f.restart()
+	deliver(t, f.m, f.next(), events.ResourceStarted, f.env(streamResource), events.ResourceStartedEvent{})
+	state, err := f.store.LoadRun(context.Background(), streamTenant, streamRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Records != 10 {
+		t.Fatalf("records after a redelivered batch = %d, want 10", state.Records)
+	}
+	deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+	if got := f.promoted(); got != "0/200" {
+		t.Fatalf("stored position = %q, want 0/200", got)
+	}
+}
+
+func TestUnroutedStreamRunSavesNoTentativePosition(t *testing.T) {
+	f := newStreamFixture(t, false)
+	f.batch("0/200", 2)
+	_, err := f.store.LoadCheckpoint(context.Background(), streamTenant, streamRun, streamResource)
+	if !errors.Is(err, filament.ErrNotFound) {
+		t.Fatalf("unrouted run saved a tentative position: %v", err)
+	}
+}
+
+func TestRedeliveredTerminalFactDoesNotRewindTheStreamPosition(t *testing.T) {
+	f := newStreamFixture(t, true)
+	f.batch("0/200", 2)
+	f.restart()
+	terminal := fakeMsg{seq: f.next(), fact: events.NewFact(events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})}
+	if err := f.m.onFact(context.Background(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.promoted(); got != "0/200" {
+		t.Fatalf("stored position = %q, want 0/200", got)
+	}
+	// A later run on the route commits further, then the broker redelivers
+	// this run's terminal fact to a tracker that holds nothing in memory.
+	key, _ := f.request.ResourceCheckpointKey(streamResource)
+	later := checkpoint.NewStreamDelta(streamResource, "0/500", 9)
+	if err := f.store.SaveResourceCheckpoint(context.Background(), streamTenant, filament.ResourceCheckpointState{Key: key, Run: "run-b", Checkpoint: later}); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	if err := f.m.onFact(context.Background(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.promoted(); got != "0/500" {
+		t.Fatalf("redelivered terminal fact moved the stored position to %q, want 0/500", got)
+	}
+}
+
+func TestEndedAttemptDoesNotSeedTheNextAttemptOfTheRun(t *testing.T) {
+	endings := []struct {
+		name string
+		fact func(f *streamFixture)
+	}{
+		{"uncommitted pause", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunPaused, f.env(""), events.RunPausedEvent{})
+		}},
+		{"failure", func(f *streamFixture) {
+			deliver(t, f.m, f.next(), events.RunFailed, f.env(""), events.RunFailedEvent{Error: "sink"})
+		}},
+	}
+	for _, ending := range endings {
+		t.Run(ending.name, func(t *testing.T) {
+			f := newStreamFixture(t, true)
+			f.batch("0/200", 5)
+			f.restart()
+			ending.fact(f)
+			// The next attempt resumes from the stored 0/100 and its own
+			// batch numbering starts over. Rows up to 0/200 were rolled back.
+			f.restart()
+			f.batch("0/150", 2)
+			deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+			if got := f.promoted(); got != "0/150" {
+				t.Fatalf("stored position = %q, want 0/150 (the rolled-back 0/200 must not be promoted)", got)
+			}
+		})
+	}
+}
+
+// countingCheckpointStore counts run-scoped checkpoint saves.
+type countingCheckpointStore struct {
+	filament.DataStore
+	saves int
+}
+
+func (s *countingCheckpointStore) SaveCheckpoint(ctx context.Context, tenant filament.TenantID, run filament.RunID, cp filament.Checkpoint) error {
+	s.saves++
+	return s.DataStore.SaveCheckpoint(ctx, tenant, run, cp)
+}
+
+func TestUnchangedStreamPositionIsNotSavedAgain(t *testing.T) {
+	f := newStreamFixture(t, true)
+	counter := &countingCheckpointStore{DataStore: f.store}
+	f.store = counter
+	f.restart()
+	f.batch("0/200", 5)
+	f.batch("0/200", 5) // a batch that moved nothing
+	f.batch("0/150", 3) // a late, older batch
+	if counter.saves != 1 {
+		t.Fatalf("run-scoped saves = %d, want 1", counter.saves)
+	}
+	f.batch("0/300", 6)
+	if counter.saves != 2 {
+		t.Fatalf("run-scoped saves after an advance = %d, want 2", counter.saves)
+	}
+}
+
+func TestRecoveredStreamPositionNeverMovesTheRouteBack(t *testing.T) {
+	f := newStreamFixture(t, true)
+	f.batch("0/200", 2)
+	// Another run on the route commits past this run's saved position.
+	key, _ := f.request.ResourceCheckpointKey(streamResource)
+	later := checkpoint.NewStreamDelta(streamResource, "0/500", 9)
+	if err := f.store.SaveResourceCheckpoint(context.Background(), streamTenant, filament.ResourceCheckpointState{Key: key, Run: "run-b", Checkpoint: later}); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	deliver(t, f.m, f.next(), events.RunCompleted, f.env(""), events.RunCompletedEvent{Records: 10})
+	if got := f.promoted(); got != "0/500" {
+		t.Fatalf("stored position = %q, want 0/500", got)
+	}
+}

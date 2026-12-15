@@ -39,6 +39,9 @@ type Module struct {
 	boundary map[ckKey]filament.CheckpointPolicy
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
+	// saved is the stream position last saved under each run (see stream.go),
+	// so a fold that left the position unchanged costs no write.
+	saved map[ckKey]streamPosition
 	now   func() time.Time // the clock, replaced in tests
 }
 
@@ -367,6 +370,10 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 
 func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
 	m.rememberBoundary(env, d.CheckpointPolicy)
+	cp, persist, err := m.foldCursorDurably(ctx, env, d.Checkpoint)
+	if err != nil {
+		return err
+	}
 	// Incremental progress: accumulate per-resource and run totals as chunks
 	// land, so observers see counts climb before the run finishes.
 	var pipeline string
@@ -384,7 +391,7 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 		return err
 	}
 	m.observeBatch(ctx, env, pipeline, d.Records, d.Bytes)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	if cp != nil && persist {
 		if err := m.saveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
 			m.observeCheckpointFailure(ctx)
 			if m.log != nil {
@@ -423,7 +430,15 @@ func (m *Module) terminalExcept(
 	for resource := range skip {
 		m.discardResource(env.Run, resource)
 	}
+	if promoteCommitGated {
+		if err := m.adoptTentativeStreams(ctx, env, skip); err != nil {
+			return err
+		}
+	}
 	if err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status)); err != nil {
+		return err
+	}
+	if err := m.clearTentativeStreams(ctx, env); err != nil {
 		return err
 	}
 	var labels runLabels
@@ -473,6 +488,11 @@ func (m *Module) evictRun(run filament.RunID) {
 	for key := range m.folds {
 		if key.run == run {
 			delete(m.folds, key)
+		}
+	}
+	for key := range m.saved {
+		if key.run == run {
+			delete(m.saved, key)
 		}
 	}
 }
