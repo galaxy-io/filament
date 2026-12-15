@@ -90,6 +90,18 @@ func typeFor(dataType, fullType string) mysqlType {
 	}
 }
 
+// withCharset gives a text column's type the binlog renderer that decodes its
+// character set to UTF-8. Only the character and text types carry their bytes in
+// the column's character set. An enum or set takes its members from the
+// declaration, which MySQL reports as UTF-8, and the binary types stay raw.
+func withCharset(t mysqlType, dataType, charset string) mysqlType {
+	switch strings.ToLower(dataType) {
+	case "char", "varchar", "tinytext", "text", "mediumtext", "longtext":
+		t.binlog = binlogText(charset)
+	}
+	return t
+}
+
 // members reads the quoted member list of an enum(...) or set(...) declaration.
 // MySQL doubles a quote inside a member and backslash-escapes a backslash, NUL,
 // newline and carriage return.
