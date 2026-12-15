@@ -7,7 +7,7 @@ description: "Read ServiceTitan exports and supporting operational resources wit
 
 Connector ID `servicetitan`
 
-The ServiceTitan source uses the v2 REST APIs. It provides 112 selectable
+The ServiceTitan source uses the v2 REST APIs. It provides 116 selectable
 resources across accounting, jobs, inventory, customers, and other ServiceTitan
 API families. Shared pagination, projection, and checkpoint behavior have
 regression coverage. Live tenant reads have not been validated.
@@ -153,12 +153,16 @@ credentials and tenant. Related resources can share a scope.
 | Service Agreements | [`service_agreements`](https://developer.servicetitan.io/docs/apis/tenant-service-agreements-v2/endpoints/Export_ServiceAgreements) | `tn.sa.serviceagreements:r` |
 | Forms | [`forms`](https://developer.servicetitan.io/docs/apis/tenant-forms-v2/endpoints/Form_GetForms) | `tn.frm.forms:r` |
 | Forms | [`form_submissions`](https://developer.servicetitan.io/docs/apis/tenant-forms-v2/endpoints/FormSubmission_GetFormSubmissions) | `tn.frm.submissions:r` |
+| Task Management | [`tasks`](https://developer.servicetitan.io/docs/apis/tenant-task-management-v2/endpoints/Tasks_GetTasks) | `tn.tsm.tasks:r` |
+| Task Management | [`task_types`](https://developer.servicetitan.io/docs/apis/tenant-task-management-v2/endpoints/ClientSideData_Get) | `tn.tsm.data:r` |
+| Task Management | [`task_sources`](https://developer.servicetitan.io/docs/apis/tenant-task-management-v2/endpoints/ClientSideData_Get) | `tn.tsm.data:r` |
+| Task Management | [`task_resolutions`](https://developer.servicetitan.io/docs/apis/tenant-task-management-v2/endpoints/ClientSideData_Get) | `tn.tsm.data:r` |
 
 The default selection includes jobs, customers, common exports, and reference
 streams. The added export feeds, bank deposits, credit memos, AP transactions,
 expense transactions, inventory bills and receipts, journal summaries, and
 payment and tax reference tables are available to select individually. So are
-forms, job cost parts, and the configuration lookups that name IDs in other
+forms, tasks, job cost parts, and the configuration lookups that name IDs in other
 resources. Grant each selected resource's read scope on the ServiceTitan
 application.
 
@@ -178,6 +182,17 @@ codes and location hourly rates. `location_labor_rates` rows carry
 `locationId` and `laborTypeCode` but no API-provided row ID.
 `intacct_business_units` maps business units to Intacct class, department and
 location.
+
+### Tasks
+
+`tasks` holds one row per task, including closed and inactive tasks. Comments,
+attachments, and subtasks stay as JSON on the task. ServiceTitan gives subtasks
+a number but no ID. Attachments are returned as file names and URLs, and the
+files are not downloaded.
+
+`task_types`, `task_sources`, and `task_resolutions` name the
+`employeeTaskTypeId`, `employeeTaskSourceId`, and `employeeTaskResolutionId` on
+each task. `assignedToId` and `reportedById` refer to employees.
 
 ### Accounting and inventory relationships
 
@@ -207,7 +222,7 @@ not expose.
 
 ## Modes
 
-All 112 resources support full reads. Incremental reads are available for 54
+All 116 resources support full reads. Incremental reads are available for 54
 export and timestamp based resources. ServiceTitan export feeds use the opaque
 `continueFrom` token. `non_job_timesheets` and `payrolls` use
 `modifiedOnOrAfter` and sort by modification time. `form_submissions` uses
@@ -224,6 +239,9 @@ Full reads are the only supported mode for these resources:
 - `job_types`, `campaigns`, `campaign_costs`, `campaign_categories`,
   `technician_shifts`, `non_job_appointments`, and
   `membership_status_changes`.
+- `tasks`, because ServiceTitan can return a null `modifiedOn` and does not
+  document sorting by it. `task_types`, `task_sources`, and `task_resolutions`
+  have no date filter.
 - `forms` and the configuration lookups added for jobs, projects, inventory,
   dispatch, payroll, settings, sales, CRM, job booking, and equipment types.
   These are small tables. Full replace keeps retired rows only while
@@ -254,7 +272,8 @@ Where supported, list requests include inactive records with `active=Any`,
 `activeOnly=false`, or, for `teams`, `includeInactive=true`. `forms` and
 `form_submissions` also send `status=Any`. Paginated lists use `hasMore`.
 `budget_code_segments` returns no `hasMore` and stops on a short page.
-`proposal_types` and `business_hours` are single unpaginated responses, and
+`tasks` also sends `includeSubtasks=true`. The task lookups read one unpaginated
+response each. `proposal_types` and `business_hours` are single unpaginated responses, and
 `business_hours` lands as one row. Export feeds use
 `continueFrom`. Requests share a 45-per-second limiter within each run and
 retry throttling and server errors.
