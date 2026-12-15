@@ -1,0 +1,52 @@
+resources:
+  - name: authorized_advertisers
+    path: /oauth2/advertiser/get/
+    capture_only: true
+    query:
+      app_id: "{{ config.app_id }}"
+      secret: "{{ config.app_secret }}"
+    primary_key: [advertiser_id]
+    fields:
+      advertiser_id: string
+      advertiser_name: string?
+    response:
+      pagination: none
+    capture:
+      advertiser_id: advertiser_id
+  - name: advertisers
+    path: /advertiser/info/
+    for_each: authorized_advertisers
+    query:
+      advertiser_ids: '["{{ parent.advertiser_id }}"]'
+    primary_key: [advertiser_id]
+    fields:
+      advertiser_id: string
+      name: string?
+      company: string?
+      status: string?
+      role: string?
+      rejection_reason: string?
+      advertiser_account_type: string?
+      currency: string?
+      timezone: string?
+      display_timezone: string?
+      country: string?
+      language: string?
+      industry: string?
+      industry_id: string?
+      address: string?
+      contacter: string?
+      email: string?
+      cellphone_number: string?
+      telephone_number: string?
+      license_no: string?
+      description: string?
+      balance: decimal?
+      owner_bc_id: string?
+      create_time: int64?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination: none

@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/galaxy-io/filament"
@@ -82,20 +83,112 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		}
 	}
 	if len(tbl.keyIdx) > 0 {
-		tbl.keys = newLoader(as, tbl.keyIdx)
-		tbl.keysTemp = quoteIdent("_filament_" + resource + "_keys")
-		keyDefs := make([]string, len(tbl.keyIdx))
-		on := make([]string, len(tbl.keyIdx))
-		for n, i := range tbl.keyIdx {
-			tbl.keyIdents = append(tbl.keyIdents, idents[i])
-			keyDefs[n] = idents[i] + " " + types[i]
-			on[n] = "t." + idents[i] + " = k." + idents[i]
+		live, collations, err := t.columnTypes(ctx, resource)
+		if err != nil {
+			return fmt.Errorf("columns %s: %w", qualified, err)
 		}
-		tbl.keysTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.keysTemp + " (" + strings.Join(keyDefs, ", ") + ")"
-		tbl.deleteSQL = "DELETE t FROM " + qualified + " t JOIN " + tbl.keysTemp + " k ON " + strings.Join(on, " AND ")
+		tbl.prepareMerge(resource, schema.Fields, types, collations)
+		tbl.exactKeys = exactKeys(schema.Fields, tbl.keyIdx, live)
 	}
 	t.tables[resource] = tbl
 	return nil
+}
+
+// Bookkeeping columns of the merge temp table: each row's position in its
+// batch and its operation.
+const (
+	mergeOrd = "`_filament_ord`"
+	mergeOp  = "`_filament_op`"
+)
+
+// prepareMerge builds the CDC merge's temp table and fold statements. The
+// temp table repeats the destination's column types, nullable since a delete
+// carries only its key, and each text column's collation, so the window's key
+// equality is the primary key's. Without the collation a temp column takes the
+// database default, which on MySQL 8 ignores case: keys A and a of a
+// utf8mb4_bin table would fold as one.
+// MySQL cannot open a temporary table twice in one statement, so each fold
+// statement reads it once, through the window that picks each key's last row.
+func (tbl *table) prepareMerge(resource string, fields []rowmodel.Field, types []string, collations map[string]string) {
+	tbl.mergeTemp = quoteIdent("_filament_" + resource + "_merge")
+	defs := make([]string, 0, len(tbl.idents)+2)
+	for i, id := range tbl.idents {
+		def := id + " " + types[i]
+		if c := collations[fields[i].Name]; c != "" && textType(types[i]) {
+			def += " COLLATE " + c
+		}
+		defs = append(defs, def+" NULL")
+	}
+	defs = append(defs, mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
+	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
+	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
+	tbl.mergeJSON = append(append([]bool{}, tbl.json...), false, false)
+
+	keys := make([]string, len(tbl.keyIdx))
+	on := make([]string, len(tbl.keyIdx))
+	for n, i := range tbl.keyIdx {
+		keys[n] = tbl.idents[i]
+		on[n] = "t." + tbl.idents[i] + " = s." + tbl.idents[i]
+	}
+	cols := strings.Join(tbl.idents, ", ")
+	del := strconv.Itoa(int(rowmodel.OpDelete))
+	last := func(selected string) string {
+		return "(SELECT " + selected + ", " + mergeOp + " FROM (SELECT " + selected + ", " + mergeOp +
+			", ROW_NUMBER() OVER (PARTITION BY " + strings.Join(keys, ", ") + " ORDER BY " + mergeOrd + " DESC) AS filament_rn FROM " +
+			tbl.mergeTemp + ") AS ranked WHERE filament_rn = 1) AS s"
+	}
+	tbl.mergeDeleteSQL = "DELETE t FROM " + tbl.qualified + " AS t JOIN " + last(strings.Join(keys, ", ")) +
+		" ON " + strings.Join(on, " AND ") + " WHERE s." + mergeOp + " = " + del
+	tbl.mergeUpsertSQL = "REPLACE INTO " + tbl.qualified + " (" + cols + ") SELECT " + cols + " FROM " + last(cols) +
+		" WHERE s." + mergeOp + " <> " + del
+	// mergeDirect stages only the keys to delete, one row each.
+	tbl.directDeleteSQL = "DELETE t FROM " + tbl.qualified + " AS t JOIN " + tbl.mergeTemp + " AS s ON " + strings.Join(on, " AND ")
+}
+
+// columnTypes returns the data type of each live column of the destination
+// table, such as "bigint", and the collation of each text column, by name.
+func (t *Sink) columnTypes(ctx context.Context, resource string) (types, collations map[string]string, err error) {
+	const q = `SELECT COLUMN_NAME, DATA_TYPE, COALESCE(COLLATION_NAME, '') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`
+	rows, err := t.db.QueryContext(ctx, q, t.database, resource)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	types, collations = map[string]string{}, map[string]string{}
+	for rows.Next() {
+		var name, typ, collation string
+		if err := rows.Scan(&name, &typ, &collation); err != nil {
+			return nil, nil, err
+		}
+		types[name] = typ
+		if collation != "" {
+			if !collationName(collation) {
+				return nil, nil, fmt.Errorf("column %q has collation %q, which is not a collation name", name, collation)
+			}
+			collations[name] = collation
+		}
+	}
+	return types, collations, rows.Err()
+}
+
+// collationName reports whether s can be spliced into DDL as a collation.
+func collationName(s string) bool {
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// textType reports whether a column declaration takes a collation.
+func textType(decl string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(decl)), "(")
+	switch strings.TrimSpace(name) {
+	case "char", "varchar", "tinytext", "text", "mediumtext", "longtext":
+		return true
+	}
+	return false
 }
 
 // columnSet returns the live column names of the destination table.

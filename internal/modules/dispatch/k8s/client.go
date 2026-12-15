@@ -2,14 +2,18 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/galaxy-io/filament/telemetry"
 )
 
 type client struct {
@@ -64,4 +68,30 @@ func (c *client) listJobs(ctx context.Context, namespace, selector string) ([]ba
 		return nil, fmt.Errorf("k8sdispatch: list jobs in %q: %w", namespace, err)
 	}
 	return list.Items, nil
+}
+
+func (c *client) listPods(ctx context.Context, namespace, selector string) ([]corev1.Pod, error) {
+	list, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return nil, fmt.Errorf("k8sdispatch: list pods in %q: %w", namespace, err)
+	}
+	return list.Items, nil
+}
+
+// dispatchErrorType classifies a failed Job create for the error.type
+// attribute by the status the Kubernetes API answered with.
+func dispatchErrorType(err error) string {
+	var status apierrors.APIStatus
+	switch {
+	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), telemetry.ErrorType(err) == telemetry.ErrorTypeTimeout:
+		return telemetry.ErrorTypeTimeout
+	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+		return telemetry.ErrorTypeForbidden
+	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
+		return telemetry.ErrorTypeInvalidSpec
+	case errors.As(err, &status):
+		return telemetry.ErrorTypeAPI
+	default:
+		return telemetry.ErrorTypeOther
+	}
 }

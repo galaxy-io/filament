@@ -21,7 +21,7 @@ stop, retry, and ownership rules are covered in
 | `running` | A worker owns the execution | Complete, fail, become partial, pause, or cancel |
 | `partial` | Extraction failed but all progress is safely resumable | Resume the same run |
 | `paused` | Work stopped intentionally | Resume or cancel |
-| `completed` | Sink committed successfully | Terminal, except CDC catch-up can run again |
+| `completed` | Sink committed successfully, possibly with isolated resource failures | Terminal, except CDC catch-up can run again |
 | `failed` | Work cannot safely continue as the same attempt | Terminal |
 | `canceled` | Work was intentionally aborted | Terminal |
 
@@ -60,12 +60,56 @@ attempt is not labeled partial. A later CDC catch-up starts from the last
 committed position. Even a successful cycle with no changes can advance that
 position.
 
+## Resource failure isolation
+
+By default a bounded run isolates a failed resource instead of stopping. Filament
+stops reading that resource, drops its queued batches, and aborts its sink
+writes. The other resources keep flowing and commit as usual. The run ends
+`completed` and lists the failed resources, each with its own error. The UI
+shows this outcome as **Partial** with the failed resources listed. It is not
+the `partial` state, so the run does not resume. The next run retries the failed
+resources.
+
+The run fails instead in these cases.
+
+- Every resource failed, so nothing is left to commit.
+- The sink cannot abort the failed resource's writes cleanly, so the
+  destination would be uncertain.
+- The error is not tied to one resource, such as a lost connection or a failed
+  commit.
+
+A failed resource keeps the progress that was already durable. A resource whose
+checkpoint saves after each batch resumes from its last saved position on the
+next run. A resource that becomes durable only at commit loses this attempt's
+progress and reads again from its previous checkpoint. To retry, start a new
+run with `resources` set to the failed names, or wait for the next schedule.
+
+Isolation needs support from the connector that failed. A sink isolates a
+resource only when it can abort that resource's writes. A source reports a
+resource failure only when it can tell which resource failed. Any other error
+still stops the run.
+
+Change stream routes and continuous runs always stop on the first failure.
+Their shared stream position cannot skip one resource without losing its
+changes.
+
+### fail_on_error
+
+`fail_on_error` is a pipeline setting. False, the default for new pipelines,
+isolates resource failures. True stops the run at the first resource failure,
+which was the only behavior before this setting existed. Pipelines created
+before it are set to true, so they keep stopping until someone changes them. Set
+it in the pipeline creation form or on the pipeline Settings page under
+Resource failures, or through `CreatePipeline` and `UpdatePipeline`. A single
+run can override it with `options.fail_on_error` on `RunPipeline`. Scheduled
+runs use the pipeline setting.
+
 ## Pause, resume, and cancel
 
 `SignalRun` supports all three controls:
 
-- Pausing a requested run changes its state immediately. Pausing a running run
-  sends a worker command and waits for the worker's acknowledgement.
+- Pausing a requested run needs no worker. Pausing a running run sends a worker
+  command and waits for the worker's acknowledgement.
 - A fully checkpointed running route drains accepted rows, commits them, and
   pauses with progress preserved. A checkpoint-free route aborts and later
   restarts. A route with mixed checkpoint coverage rejects pause because neither
@@ -73,11 +117,21 @@ position.
 - Resuming a paused or partial run returns it to requested. Only checkpointed
   progress is retained; restart-only work has its execution totals reset.
 - Canceling a running run stops extraction and aborts the sink before the worker
-  acknowledges cancellation. Requested, paused, and partial runs can be
-  canceled directly.
+  acknowledges cancellation. Requested, paused, and partial runs are canceled
+  without a worker.
 
 Signals are state-aware and idempotent where repeating the same intent is safe.
 Invalid transitions, such as resuming a completed non-CDC run, are rejected.
+
+A pause, resume, or cancel that needs no worker is published as a command event
+such as `run.pause_commanded`. The control plane's tracker applies it in order
+with every other event, so the tracker stays the only writer of run state, and
+`SignalRun` returns once the tracker has applied it. When another event moves
+the run first, such as a worker starting a requested run, the command changes
+nothing. The tracker publishes `run.command_skipped`, and the call returns
+`failed_precondition`. A worker that started just
+before a pause or cancel was applied is sent the same stop request a running
+run gets.
 
 ## Resync
 
@@ -108,5 +162,6 @@ retry events. Examples include `run.pause_requested`, `run.paused`,
 `cursor.checkpoint_saved`.
 
 These events record worker execution and let the tracker update totals and progress.
-The API also persists intake and control transitions directly, as described in
+The API persists a new requested run directly. Pause, resume, and cancel reach
+stored state through the tracker, as described in
 [Architecture](/pages/guides/concepts/architecture).

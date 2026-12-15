@@ -61,6 +61,7 @@ type Pipeline struct {
 	CreatedAt           int64
 	UpdatedAt           int64
 	ExecutionMode       int64
+	FailOnError         int64
 }
 
 type PipelineResourceCheckpoint struct {
@@ -160,6 +161,7 @@ type Run struct {
 	DeletedByUserID   sql.NullString
 	CreatedAt         int64
 	UpdatedAt         int64
+	ResumeCommandSeq  int64
 }
 
 type RunDedupSeen struct {
@@ -286,4 +288,6 @@ type WebhookEndpoint struct {
 	MaxBodyBytes         int64
 	CreatedAt            int64
 	UpdatedAt            int64
+	VerifierParams       string
+	Ingress              string
 }

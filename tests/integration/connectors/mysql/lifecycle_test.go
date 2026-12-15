@@ -176,6 +176,77 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("incremental cursor with start", func(t *testing.T) {
+		if _, err := db.DB.ExecContext(ctx, `
+			CREATE TABLE start_cursor_rows (id bigint unsigned PRIMARY KEY, name varchar(80) NOT NULL, changed_at datetime(6) NOT NULL);
+			INSERT INTO start_cursor_rows (id, name, changed_at)
+			SELECT n, CONCAT('row-', n), TIMESTAMP('2026-08-01 00:00:00') + INTERVAL n SECOND
+			FROM JSON_TABLE('[0,0,0,0,0,0,0,0,0,0]', '$[*]' COLUMNS(n FOR ORDINALITY)) AS seq;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		src := mysqlsource.New()
+		if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "page_size": 2})); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = src.Teardown(ctx) }()
+
+		const table = "start_cursor_rows"
+		cursors := map[string]filament.ResourceCursorConfig{
+			table: {Field: "changed_at", Start: "2026-08-01 00:00:05"},
+		}
+		run := func(prev filament.Checkpoint) (filament.Checkpoint, []string) {
+			t.Helper()
+			plan, err := src.PlanIncremental(ctx, []string{table}, map[string]filament.Checkpoint{table: prev}, cursors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &testutil.CollectSink{}
+			defer sink.Release()
+			if err := src.ExtractFrom(ctx, sink, filament.ExtractOpts{Resources: []string{table}}, plan); err != nil {
+				t.Fatal(err)
+			}
+			next := plan[table]
+			var ids []string
+			for _, record := range testutil.DataRecords(sink.Records) {
+				ids = append(ids, record.ID)
+				next = checkpoint.MergeShardDelta(next, checkpoint.NewShardDelta(table, 0, record.Key))
+			}
+			return next, ids
+		}
+
+		cp, ids := run(nil)
+		if want := []string{"6", "7", "8", "9", "10"}; !slices.Equal(ids, want) {
+			t.Fatalf("first run ids = %v, want %v", ids, want)
+		}
+		if _, err := db.DB.ExecContext(ctx, `
+			UPDATE start_cursor_rows SET changed_at = '2026-08-02 00:00:00' WHERE id = 2;
+			INSERT INTO start_cursor_rows (id, name, changed_at) VALUES (11, 'new', '2026-08-02 00:00:01');
+		`); err != nil {
+			t.Fatal(err)
+		}
+		cp, ids = run(cp)
+		if want := []string{"2", "11"}; !slices.Equal(ids, want) {
+			t.Fatalf("second run ids = %v, want %v", ids, want)
+		}
+
+		cursors[table] = filament.ResourceCursorConfig{Field: "changed_at", Start: "2026-08-01 00:00:09"}
+		if _, ids = run(cp); !slices.Equal(ids, []string{"10", "2", "11"}) {
+			t.Fatalf("restarted ids = %v, want [10 2 11]", ids)
+		}
+
+		// An integer cursor with a start value.
+		cursors[table] = filament.ResourceCursorConfig{Field: "id", Start: "9"}
+		if _, ids = run(nil); !slices.Equal(ids, []string{"10", "11"}) {
+			t.Fatalf("integer cursor ids = %v, want [10 11]", ids)
+		}
+
+		cursors[table] = filament.ResourceCursorConfig{Field: "changed_at", Start: "not a time"}
+		if _, err := src.PlanIncremental(ctx, []string{table}, nil, cursors); err == nil {
+			t.Fatal("a start value that is not a datetime should be rejected")
+		}
+	})
+
 	t.Run("incremental backfill and delta", func(t *testing.T) {
 		if _, err := db.DB.ExecContext(ctx, `
 			CREATE TABLE incremental_rows (id bigint PRIMARY KEY, name varchar(80) NOT NULL, updated_at datetime(6) NOT NULL);

@@ -78,3 +78,22 @@ resources:
       start_param: from
       inject_into: query
       checkpoint_key: equipment_systems_export_token
+  - name: equipment_types
+    path: /equipmentsystems/v2/tenant/{{ config.tenant_id }}/equipment-types
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore

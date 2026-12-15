@@ -1,0 +1,198 @@
+resources:
+  - name: images
+    path: /file/image/ad/search/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, image_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      image_id: string
+      material_id: string?
+      file_name: string?
+      format: string?
+      width: int64?
+      height: int64?
+      size: int64?
+      signature: string?
+      displayable: bool?
+      is_carousel_usable: bool?
+      image_url: string?
+      create_time: timestamptz?
+      modify_time: timestamptz?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 100
+          total_pages: data.page_info.total_page
+  - name: videos
+    path: /file/video/ad/search/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, video_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      video_id: string
+      material_id: string?
+      file_name: string?
+      format: string?
+      duration: float64?
+      width: int64?
+      height: int64?
+      bit_rate: float64?
+      size: int64?
+      signature: string?
+      displayable: bool?
+      allow_download: bool?
+      allowed_placements: json?
+      preview_url: string?
+      preview_url_expire_time: string?
+      video_cover_url: string?
+      create_time: timestamptz?
+      modify_time: timestamptz?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 100
+          total_pages: data.page_info.total_page
+  - name: music
+    path: /file/music/get/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      filtering: '{"sources":["USER"]}'
+    primary_key: [advertiser_id, music_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      music_id: string
+      material_id: string?
+      name: string?
+      file_name: string?
+      sources: json?
+      duration: float64?
+      style: string?
+      signature: string?
+      copyright: string?
+      url: string?
+      create_time: string?
+      modify_time: string?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      records: $.data.musics
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: creative_portfolios
+    path: /creative/portfolio/list/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, creative_portfolio_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      creative_portfolio_id: string
+      creative_portfolio_type: string?
+      creative_portfolio_preview_url: string?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      records: $.data.creative_portfolios
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 100
+          total_pages: data.page_info.total_page
+  - name: spark_ads
+    path: /tt_video/list/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+    primary_key: [advertiser_id, item_id]
+    fields:
+      advertiser_id:
+        path: parent.advertiser_id
+        type: string
+      item_id:
+        path: item_info.item_id
+        type: string
+      item_type:
+        path: item_info.item_type
+        type: string
+        nullable: true
+      status:
+        path: item_info.status
+        type: string
+        nullable: true
+      text:
+        path: item_info.text
+        type: string
+        nullable: true
+      tiktok_name:
+        path: user_info.tiktok_name
+        type: string
+        nullable: true
+      identity_id:
+        path: user_info.identity_id
+        type: string
+        nullable: true
+      identity_type:
+        path: user_info.identity_type
+        type: string
+        nullable: true
+      ad_auth_status:
+        path: auth_info.ad_auth_status
+        type: string
+        nullable: true
+      invite_start_time:
+        path: auth_info.invite_start_time
+        type: timestamp
+        nullable: true
+      auth_start_time:
+        path: auth_info.auth_start_time
+        type: timestamp
+        nullable: true
+      auth_end_time:
+        path: auth_info.auth_end_time
+        type: timestamp
+        nullable: true
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 50
+          total_pages: data.page_info.total_page

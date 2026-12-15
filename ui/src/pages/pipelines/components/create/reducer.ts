@@ -11,13 +11,16 @@ import {
   type SetActiveSinkAction,
   type SetDescriptionAction,
   type SetExecutionModeAction,
+  type SetFailOnErrorAction,
   type SetNameAction,
   type SetNodeConfigAction,
   type SetResourceColumnsAction,
   type SetResourceCursorAction,
+  type SetResourceCursorStartAction,
   type SetResourcePartitionsAction,
   type SetResourceReadModeAction,
   type SetResourceSelectionAction,
+  type SetResourceSinkConfigAction,
   type SetResourceWriteModeAction,
   type SetScheduleAction,
   type SetSinkWriteModeAction,
@@ -45,9 +48,11 @@ function applyExecutionMode(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
+    resourceCursorStarts: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
+    resourceSinkConfigs: {},
     sinkWriteModes: {},
   };
 }
@@ -69,9 +74,11 @@ function selectSource(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
+    resourceCursorStarts: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
+    resourceSinkConfigs: {},
   });
 }
 
@@ -188,11 +195,32 @@ function setResourceCursor(
   action: SetResourceCursorAction,
 ): CreatePipelineModalState {
   const { sinkId, resource, cursorField } = action.payload;
+  const isSameField = state.resourceCursors[sinkId]?.[resource] === cursorField;
   return {
     ...state,
     resourceCursors: {
       ...state.resourceCursors,
       [sinkId]: { ...state.resourceCursors[sinkId], [resource]: cursorField },
+    },
+    resourceCursorStarts: isSameField
+      ? state.resourceCursorStarts
+      : {
+          ...state.resourceCursorStarts,
+          [sinkId]: { ...state.resourceCursorStarts[sinkId], [resource]: "" },
+        },
+  };
+}
+
+function setResourceCursorStart(
+  state: CreatePipelineModalState,
+  action: SetResourceCursorStartAction,
+): CreatePipelineModalState {
+  const { sinkId, resource, start } = action.payload;
+  return {
+    ...state,
+    resourceCursorStarts: {
+      ...state.resourceCursorStarts,
+      [sinkId]: { ...state.resourceCursorStarts[sinkId], [resource]: start },
     },
   };
 }
@@ -207,6 +235,20 @@ function setResourceColumns(
     resourceColumns: {
       ...state.resourceColumns,
       [sinkId]: { ...state.resourceColumns[sinkId], [resource]: columns },
+    },
+  };
+}
+
+function setResourceSinkConfig(
+  state: CreatePipelineModalState,
+  action: SetResourceSinkConfigAction,
+): CreatePipelineModalState {
+  const { sinkId, resource, config } = action.payload;
+  return {
+    ...state,
+    resourceSinkConfigs: {
+      ...state.resourceSinkConfigs,
+      [sinkId]: { ...state.resourceSinkConfigs[sinkId], [resource]: config },
     },
   };
 }
@@ -279,6 +321,13 @@ function setWorkerConfiguration(
   return { ...state, workerConfiguration: action.payload };
 }
 
+function setFailOnError(
+  state: CreatePipelineModalState,
+  action: SetFailOnErrorAction,
+): CreatePipelineModalState {
+  return { ...state, failOnError: action.payload };
+}
+
 function goToStep(
   state: CreatePipelineModalState,
   action: GoToStepAction,
@@ -324,12 +373,16 @@ const createPipelineModalReducer = (
       return setResourceReadMode(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_CURSOR:
       return setResourceCursor(state, action);
+    case CreatePipelineModalActionType.SET_RESOURCE_CURSOR_START:
+      return setResourceCursorStart(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_COLUMNS:
       return setResourceColumns(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_PARTITIONS:
       return setResourcePartitions(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_WRITE_MODE:
       return setResourceWriteMode(state, action);
+    case CreatePipelineModalActionType.SET_RESOURCE_SINK_CONFIG:
+      return setResourceSinkConfig(state, action);
     case CreatePipelineModalActionType.SET_SINK_WRITE_MODE:
       return setSinkWriteMode(state, action);
     case CreatePipelineModalActionType.SET_NODE_CONFIG:
@@ -348,6 +401,8 @@ const createPipelineModalReducer = (
       return removeNotifier(state, action);
     case CreatePipelineModalActionType.SET_WORKER_CONFIGURATION:
       return setWorkerConfiguration(state, action);
+    case CreatePipelineModalActionType.SET_FAIL_ON_ERROR:
+      return setFailOnError(state, action);
     case CreatePipelineModalActionType.GO_TO_STEP:
       return goToStep(state, action);
     case CreatePipelineModalActionType.GO_BACK:

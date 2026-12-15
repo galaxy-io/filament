@@ -782,8 +782,8 @@ func TestSinkBatchingPreferences(t *testing.T) {
 		t.Fatalf("explicit settings not used: %+v interval=%s", p.opts, p.flushIvl)
 	}
 	p = New(Config{Sink: &fakeSink{}})
-	if p.flushIvl != time.Second {
-		t.Fatalf("default flush interval changed: %s", p.flushIvl)
+	if p.flushIvl != time.Second || p.opts.MaxBytes != defaultBatchBytes {
+		t.Fatalf("defaults changed: %+v interval=%s", p.opts, p.flushIvl)
 	}
 }
 

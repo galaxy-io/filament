@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -30,11 +31,15 @@ func NewStream(cfg Config, ordering filament.Ordering) (*Pipeline, error) {
 }
 
 type streamInlet struct {
-	p                     *Pipeline
-	strict                bool
-	writers               []*streamWriter
-	active                *streamWriter
-	transactions          map[rowmodel.DomainKey]string
+	p            *Pipeline
+	strict       bool
+	writers      []*streamWriter
+	active       *streamWriter
+	transactions map[rowmodel.DomainKey]string
+	// baseline says the open transaction carries baseline controls. Rows name
+	// no domain, so no other transaction may be open beside it: its controls
+	// would cover that one's rows too.
+	baseline              bool
 	sequence              uint64
 	closed                bool
 	epoch                 *filament.EpochRef
@@ -115,6 +120,9 @@ func (in *streamInlet) validateControl(c rowmodel.Control) error {
 		if txn != "" {
 			return errors.New("pipeline: transaction already open")
 		}
+		if in.baseline {
+			return errors.New("pipeline: transaction opened beside a baseline")
+		}
 	case rowmodel.TxnEnd:
 		if txn != c.TxnID {
 			return errors.New("pipeline: transaction end does not match begin")
@@ -123,8 +131,24 @@ func (in *streamInlet) validateControl(c rowmodel.Control) error {
 		if txn != "" {
 			return errors.New("pipeline: progress control inside transaction")
 		}
+	case rowmodel.KnownNewKeys, rowmodel.Truncate:
+		if txn == "" {
+			return errors.New("pipeline: baseline control outside transaction")
+		}
+		if len(in.transactions) > 1 {
+			return errors.New("pipeline: baseline control beside another transaction")
+		}
+		if c.Kind == rowmodel.Truncate && in.wrote(c.Resource) {
+			return fmt.Errorf("pipeline: truncate of %s after its rows in the same epoch", c.Resource)
+		}
 	}
 	return nil
+}
+
+// wrote reports whether the epoch holds rows of resource, which a truncate
+// would remove from the destination or race with.
+func (in *streamInlet) wrote(resource string) bool {
+	return slices.ContainsFunc(in.writers, func(w *streamWriter) bool { return w.resource == resource && w.wrote })
 }
 
 func (in *streamInlet) acceptControl(c rowmodel.Control) {
@@ -133,5 +157,8 @@ func (in *streamInlet) acceptControl(c rowmodel.Control) {
 		in.transactions[c.Domain] = c.TxnID
 	case rowmodel.TxnEnd:
 		delete(in.transactions, c.Domain)
+		in.baseline = false
+	case rowmodel.KnownNewKeys, rowmodel.Truncate:
+		in.baseline = true
 	}
 }

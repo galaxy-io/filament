@@ -1,0 +1,45 @@
+resources:
+  - name: creatives
+    path: /adaccounts/{ad_account_id}/creatives
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.creatives
+      unwrap: {variants: [creative], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      type: string?
+      headline: string?
+      brand_name: string?
+      call_to_action: string?
+      review_status: string?
+      top_snap_media_id: string?
+      top_snap_crop_position: string?
+      shareable: bool?
+      ad_product: string?
+      raw: {path: $, type: json, mode: remainder}
+  - name: media
+    path: /adaccounts/{ad_account_id}/media
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.media
+      unwrap: {variants: [media], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      type: string?
+      media_status: string?
+      file_name: string?
+      raw: {path: $, type: json, mode: remainder}

@@ -1,0 +1,21 @@
+resources:
+  - name: call_reasons
+    path: /jbce/v2/tenant/{{ config.tenant_id }}/call-reasons
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      isLead: bool?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore

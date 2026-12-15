@@ -1,0 +1,126 @@
+resources:
+  - name: ad_creatives
+    path: /{account}/adcreatives
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,name,status,title,body,object_type,object_id,object_story_id,effective_object_story_id,effective_instagram_media_id,instagram_permalink_url,actor_id,call_to_action_type,link_url,object_url,template_url,url_tags,image_hash,video_id,product_set_id,applink_treatment,authorization_category,object_story_spec,asset_feed_spec,template_url_spec,degrees_of_freedom_spec,adlabels"
+      limit: "25"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string?
+      name: string?
+      status: string?
+      title: string?
+      body: string?
+      object_type: string?
+      object_id: string?
+      object_story_id: string?
+      effective_object_story_id: string?
+      effective_instagram_media_id: string?
+      instagram_permalink_url: string?
+      actor_id: string?
+      call_to_action_type: string?
+      link_url: string?
+      object_url: string?
+      template_url: string?
+      url_tags: string?
+      image_hash: string?
+      video_id: string?
+      product_set_id: string?
+      applink_treatment: string?
+      authorization_category: string?
+      object_story_spec: json?
+      asset_feed_spec: json?
+      template_url_spec: json?
+      degrees_of_freedom_spec: json?
+      adlabels: json?
+  - name: ad_creatives_by_ad
+    path: /{account}/ads
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,creative{id,account_id,name,status,title,body,object_type,object_id,object_story_id,effective_object_story_id,effective_instagram_media_id,instagram_permalink_url,actor_id,call_to_action_type,link_url,object_url,template_url,url_tags,image_hash,video_id,product_set_id,applink_treatment,authorization_category,object_story_spec,asset_feed_spec,template_url_spec,degrees_of_freedom_spec,adlabels}"
+      effective_status: "[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\"]"
+      limit: "25"
+    primary_key: [ad_id]
+    fields:
+      ad_id: {path: id, type: string}
+      creative_id: {path: creative.id, type: string, nullable: true}
+      creative_account_id: {path: creative.account_id, type: string, nullable: true}
+      creative_name: {path: creative.name, type: string, nullable: true}
+      creative_status: {path: creative.status, type: string, nullable: true}
+      creative_title: {path: creative.title, type: string, nullable: true}
+      creative_body: {path: creative.body, type: string, nullable: true}
+      creative_object_type: {path: creative.object_type, type: string, nullable: true}
+      creative_object_id: {path: creative.object_id, type: string, nullable: true}
+      creative_object_story_id: {path: creative.object_story_id, type: string, nullable: true}
+      creative_effective_object_story_id: {path: creative.effective_object_story_id, type: string, nullable: true}
+      creative_effective_instagram_media_id: {path: creative.effective_instagram_media_id, type: string, nullable: true}
+      creative_instagram_permalink_url: {path: creative.instagram_permalink_url, type: string, nullable: true}
+      creative_actor_id: {path: creative.actor_id, type: string, nullable: true}
+      creative_call_to_action_type: {path: creative.call_to_action_type, type: string, nullable: true}
+      creative_link_url: {path: creative.link_url, type: string, nullable: true}
+      creative_object_url: {path: creative.object_url, type: string, nullable: true}
+      creative_template_url: {path: creative.template_url, type: string, nullable: true}
+      creative_url_tags: {path: creative.url_tags, type: string, nullable: true}
+      creative_image_hash: {path: creative.image_hash, type: string, nullable: true}
+      creative_video_id: {path: creative.video_id, type: string, nullable: true}
+      creative_product_set_id: {path: creative.product_set_id, type: string, nullable: true}
+      creative_applink_treatment: {path: creative.applink_treatment, type: string, nullable: true}
+      creative_authorization_category: {path: creative.authorization_category, type: string, nullable: true}
+      creative_object_story_spec: {path: creative.object_story_spec, type: json, nullable: true}
+      creative_asset_feed_spec: {path: creative.asset_feed_spec, type: json, nullable: true}
+      creative_template_url_spec: {path: creative.template_url_spec, type: json, nullable: true}
+      creative_degrees_of_freedom_spec: {path: creative.degrees_of_freedom_spec, type: json, nullable: true}
+      creative_adlabels: {path: creative.adlabels, type: json, nullable: true}
+  - name: ad_images
+    path: /{account}/adimages
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,hash,name,status,width,height,original_width,original_height,permalink_url,is_associated_creatives_in_adgroups,creatives,created_time,updated_time"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string?
+      hash: string?
+      name: string?
+      status: string?
+      width: int64?
+      height: int64?
+      original_width: int64?
+      original_height: int64?
+      permalink_url: string?
+      is_associated_creatives_in_adgroups: bool?
+      creatives: json?
+      created_time: timestamptz?
+      updated_time: timestamptz?
+  - name: ad_videos
+    path: /{account}/advideos
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,title,description,length,published,status,permalink_url,content_category,custom_labels,embeddable,is_instagram_eligible,universal_video_id,created_time,updated_time"
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      id: string
+      title: string?
+      description: string?
+      length: float64?
+      published: bool?
+      status: json?
+      permalink_url: string?
+      content_category: string?
+      custom_labels: json?
+      embeddable: bool?
+      is_instagram_eligible: bool?
+      universal_video_id: string?
+      created_time: timestamptz?
+      updated_time: timestamptz?

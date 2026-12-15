@@ -1,0 +1,86 @@
+resources:
+  - name: accessible_ad_accounts
+    path: /me/adaccounts
+    capture_only: true
+    query:
+      fields: "id,account_id"
+    primary_key: [id]
+    capture:
+      account: id
+      account_id: account_id
+    fields:
+      id: string
+      account_id: string
+  - name: ad_accounts
+    path: /me/adaccounts
+    query:
+      fields: "id,account_id,name,account_status,disable_reason,currency,timezone_id,timezone_name,timezone_offset_hours_utc,amount_spent,balance,spend_cap,min_campaign_group_spend_cap,min_daily_budget,age,business_name,business_street,business_street2,business_city,business_state,business_zip,business_country_code,end_advertiser,end_advertiser_name,media_agency,partner,io_number,is_personal,is_notifications_enabled,is_attribution_spec_system_default,fb_entity,capabilities,user_tasks,created_time"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string
+      name: string?
+      account_status: int32?
+      disable_reason: int32?
+      currency: string?
+      timezone_id: int32?
+      timezone_name: string?
+      timezone_offset_hours_utc: float64?
+      amount_spent: decimal?
+      balance: decimal?
+      spend_cap: decimal?
+      min_campaign_group_spend_cap: decimal?
+      min_daily_budget: int64?
+      age: float64?
+      business: json?
+      business_name: string?
+      business_street: string?
+      business_street2: string?
+      business_city: string?
+      business_state: string?
+      business_zip: string?
+      business_country_code: string?
+      end_advertiser: string?
+      end_advertiser_name: string?
+      media_agency: string?
+      partner: string?
+      io_number: string?
+      is_personal: int32?
+      is_notifications_enabled: bool?
+      is_attribution_spec_system_default: bool?
+      fb_entity: int32?
+      capabilities: json?
+      user_tasks: json?
+      created_time: timestamptz?
+  - name: activities
+    path: /{account}/activities
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "event_time,event_type,translated_event_type,object_id,object_name,object_type,actor_id,actor_name,application_id,application_name,date_time_in_timezone,extra_data"
+      since: "{{ config.activities_start_date }}"
+    primary_key: []
+    required_config: [activities_start_date]
+    incremental:
+      cursor_field: event_time
+      start_param: since
+      inject_into: query
+      comparator: time
+      value_date_format: epoch_seconds
+      overlap_seconds: 3600
+      checkpoint_key: activities_event_time
+    fields:
+      ad_account_id: {path: parent.account_id, type: string}
+      event_time: timestamptz
+      event_type: string?
+      translated_event_type: string?
+      object_id: string?
+      object_name: string?
+      object_type: string?
+      actor_id: string?
+      actor_name: string?
+      application_id: string?
+      application_name: string?
+      date_time_in_timezone: string?
+      extra_data: string?

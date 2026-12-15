@@ -39,6 +39,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 
+import { TextVariant } from "@galaxy-io/dls/text/Text";
 import type { Space } from "@galaxy-io/dls/theme/enums";
 
 import type { TransformFunction } from "@/gen/ingestion/v1/transformations_pb";
@@ -48,6 +49,7 @@ import {
   TransformActionKind,
   TransformConditionJoin,
   TransformLiteralKind,
+  TransformResultKind,
   TransformStepKind,
 } from "@/pages/pipelines/components/transform/types";
 
@@ -61,12 +63,19 @@ export const TRANSFORM_GAP: Space = 8;
 export const TRANSFORM_BOX_PAD: Space = 8;
 export const TRANSFORM_HEADER_PADDING_X: Space = 12;
 export const TRANSFORM_HEADER_PADDING_Y: Space = 8;
-export const TRANSFORM_BODY_INSET: Space = 48;
-export const TRANSFORM_CONDITION_STACK_WIDTH = 300;
 export const TRANSFORM_SELECT_SEARCH_THRESHOLD = 8;
+export const TRANSFORM_YAML_ASIDE_WIDTH = 360;
+export const TRANSFORM_YAML_ASIDE_MIN_HEIGHT = 200;
+export const TRANSFORM_YAML_ASIDE_INSET = { top: 0, right: 0, bottom: 0, left: 0 };
 export const TRANSFORM_DRAG_DISTANCE = 4;
 export const TRANSFORM_NEW_COLUMN_SUFFIX = "_v2";
 export const TRANSFORM_RAW_STEP_LABEL = "Defined outside the builder";
+export const TRANSFORM_ALCHEMY_FUNCTIONS_PATH = "functions";
+export const TRANSFORM_ALCHEMY_WORKBENCH_PATH = "workbench";
+export const TRANSFORM_ALCHEMY_WORKBENCH_FILE_PARAM = "file";
+export const TRANSFORM_ALCHEMY_WORKBENCH_SOURCE_PREFIX = "source:";
+export const TRANSFORM_ALCHEMY_UPDATE_VERSION_OPTION_ID = "alchemy:update-version";
+export const TRANSFORM_ALCHEMY_LOGO_HEIGHT = 12;
 
 export const TRANSFORM_LITERAL_KINDS = Object.values(TransformLiteralKind);
 
@@ -87,11 +96,12 @@ export const TRANSFORM_LITERAL_KIND_TO_ICON_MAP: Record<TransformLiteralKind, Ph
 };
 
 export const TRANSFORM_STEP_KIND_TO_ACTION_MAP: Record<
-  TransformStepKind.RENAME | TransformStepKind.DROP,
+  TransformStepKind.RENAME | TransformStepKind.DROP | TransformStepKind.ALCHEMY,
   TransformAction
 > = {
   [TransformStepKind.RENAME]: { kind: TransformActionKind.RENAME },
   [TransformStepKind.DROP]: { kind: TransformActionKind.DROP },
+  [TransformStepKind.ALCHEMY]: { kind: TransformActionKind.ALCHEMY },
 };
 
 export const TRANSFORM_CONDITION_JOIN_TO_OPPOSITE_MAP: Record<
@@ -149,3 +159,19 @@ export const TRANSFORM_NUMBER_TYPES = new Set([
   "float64",
   "decimal",
 ]);
+
+export const TRANSFORM_RESULT_KIND_TO_SIGN_MAP: Record<TransformResultKind, string> = {
+  [TransformResultKind.ADD]: "+",
+  [TransformResultKind.REPLACE]: "~",
+  [TransformResultKind.REMOVE]: "−",
+};
+
+export const TRANSFORM_RESULT_KIND_TO_TEXT_VARIANT_MAP: Record<TransformResultKind, TextVariant> = {
+  [TransformResultKind.ADD]: TextVariant.SUCCESS,
+  [TransformResultKind.REPLACE]: TextVariant.WARNING,
+  [TransformResultKind.REMOVE]: TextVariant.ERROR,
+};
+
+export const TRANSFORM_PLACEHOLDER_COLUMN = "a column";
+export const TRANSFORM_PLACEHOLDER_VALUE = "a value";
+export const TRANSFORM_PLACEHOLDER_FUNCTION = "a function";

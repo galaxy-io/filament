@@ -1,0 +1,53 @@
+---
+title: "RabbitMQ Streams source connector"
+sidebarTitle: "RabbitMQ"
+description: "Consume RabbitMQ Streams into Filament, the open-source data movement engine, with certified stream-offset checkpoints."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-dark.svg"
+---
+
+Connector ID `rabbitmq`
+
+The `rabbitmq` source is **alpha**. It reads [RabbitMQ Streams](https://www.rabbitmq.com/docs/streams)
+continuously. Each stream is a resource with its own offset checkpoint. Classic
+and quorum queues are not supported, because their delivery tags are
+channel-local and cannot serve as durable positions. Bounded extraction is
+unsupported.
+
+## Configuration
+
+```json
+{
+  "uri": "rabbitmq-stream://user:password@localhost:5552/%2f",
+  "streams": ["orders", "customers"]
+}
+```
+
+| Field | Description |
+|---|---|
+| `uri` | Required RabbitMQ Stream URI, stored as a secret. Use the `rabbitmq-stream` scheme, or `rabbitmq-stream+tls` for TLS. The URI must include a hostname and no fragment. |
+| `streams` | Streams to consume. Used as the default resources when none are explicitly selected. |
+
+The broker must have the stream plugin enabled (default port `5552`). Connection
+testing opens a temporary environment and verifies that every configured stream
+exists.
+
+## Checkpoints
+
+Filament certificates own durable progress. The source does not use broker-side
+consumer offsets. A message at offset `n` has progress position `n+1`, encoded by
+`rabbitmq.stream.next_offset` version 0.
+
+A stream without a checkpoint starts from its first offset. The initial position
+of every such stream is emitted for certification before records are read.
+Existing certified offsets always win, and the source resumes from them after a
+restart. Delivery is replayable at-least-once, with no ordering guarantee across
+streams.
+
+## Schema
+
+JSON object payloads become source-owned columns, the same as the
+[Kafka](/pages/connectors/sources/kafka#schema-and-checkpoints) and
+[NATS JetStream](/pages/connectors/sources/nats#payload-columns) sources. The
+`stream` and `offset` columns identify the message, alongside Filament's
+`_filament_` event metadata. Non-object payloads are kept as raw bytes in a
+`payload` column. The first message fixes each resource's schema for a run.

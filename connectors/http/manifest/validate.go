@@ -2,6 +2,8 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
+	"net/textproto"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,6 +27,10 @@ func (m *Manifest) Normalize() {
 	for i := range m.Resources {
 		r := &m.Resources[i]
 		m.normalizeResourceFields(r)
+		if r.Mode == ModeWebhook {
+			normalizeWebhookResource(r)
+			continue
+		}
 		// Export requests have their own HTTP and decoding settings. Resource
 		// defaults must not accidentally paginate a job or change its payload.
 		if r.Mode == "export" {
@@ -224,7 +230,7 @@ func (m *Manifest) validateSemantics() error {
 		}
 		names[r.Name] = struct{}{}
 
-		if r.Path == "" && r.Mode != "export" {
+		if r.Path == "" && r.Mode != "export" && r.Mode != ModeWebhook {
 			_ = agg.Addf(path+".path", "is required")
 		}
 		if r.Parent != nil && r.Parent.Resource == "" {
@@ -245,6 +251,8 @@ func (m *Manifest) validateSemantics() error {
 		validateTemplate(&agg, path+".emit_as", r.EmitAs)
 		validateTemplate(&agg, path+".path", r.Path)
 		validateExport(&agg, path, *r)
+		validateResourceWrites(&agg, m, path, r)
+
 		if r.Response.Unwrap != nil && r.Response.Unwrap.Tag == r.Response.Unwrap.Remainder {
 			_ = agg.Addf(path+".response.unwrap", "tag and remainder must name distinct fields")
 		}
@@ -373,6 +381,20 @@ func (m *Manifest) validateSemantics() error {
 		if err := checkEnum(r.Pagination.InjectInto, ValidPaginationInject); err != nil {
 			_ = agg.Addf(path+".pagination.inject_into", "%v", err)
 		}
+		if r.Pagination.Type == "last_record" {
+			if r.Pagination.LastRecordField == "" {
+				_ = agg.Addf(path+".pagination.last_record_field", "is required")
+			}
+			if r.Pagination.InjectInto != "query" && r.Pagination.InjectInto != "body" && r.Pagination.InjectInto != "header" {
+				_ = agg.Addf(path+".pagination.inject_into", "last_record requires query, body, or header")
+			}
+			if r.Pagination.CursorParam == "" {
+				_ = agg.Addf(path+".pagination.cursor_param", "is required")
+			}
+			if r.Pagination.PageSize <= 0 {
+				_ = agg.Addf(path+".pagination.page_size", "must be greater than 0")
+			}
+		}
 		if r.Pagination.Strict && (r.Pagination.Type != "cursor" || r.Pagination.HasMorePath == "" || r.Response.RecordsPath == "") {
 			_ = agg.Addf(path+".pagination", "strict cursor pagination requires more and records paths")
 		}
@@ -453,6 +475,8 @@ func (m *Manifest) validateSemantics() error {
 			_ = agg.Addf(fmt.Sprintf("discovery.include[%d]", i), "unknown resource %q", name)
 		} else if byName[name].CaptureOnly {
 			_ = agg.Addf(fmt.Sprintf("discovery.include[%d]", i), "resource %q is capture_only", name)
+		} else if byName[name].IsWebhook() {
+			_ = agg.Addf(fmt.Sprintf("discovery.include[%d]", i), "resource %q receives webhooks and is discovered from the webhook block", name)
 		}
 	}
 	if m.Discovery.Mode == "dynamic" && len(m.Discovery.Include) > 0 {
@@ -463,11 +487,15 @@ func (m *Manifest) validateSemantics() error {
 	}
 	for i, name := range m.Discovery.DefaultResources {
 		path := fmt.Sprintf("discovery.default_resources[%d]", i)
-		if _, ok := names[name]; !ok {
+		_, known := names[name]
+		switch {
+		case !known:
 			_ = agg.Addf(path, "unknown resource %q", name)
-		} else if byName[name].CaptureOnly {
+		case byName[name].CaptureOnly:
 			_ = agg.Addf(path, "resource %q is capture_only", name)
-		} else if len(m.Discovery.Include) > 0 && !slices.Contains(m.Discovery.Include, name) {
+		case byName[name].IsWebhook():
+			_ = agg.Addf(path, "resource %q receives webhooks and is discovered from the webhook block", name)
+		case len(m.Discovery.Include) > 0 && !slices.Contains(m.Discovery.Include, name):
 			_ = agg.Addf(path, "resource %q is not in discovery.include", name)
 		}
 	}
@@ -550,6 +578,8 @@ func (m *Manifest) validateSemantics() error {
 		}
 	}
 
+	validateAfter(&agg, m.Resources, byName)
+
 	// Cycle detection on parent refs. A two-cycle (A → B → A) would crash
 	// SortResources with a stack overflow; a longer cycle would loop
 	// forever in extract. Catch at load.
@@ -572,6 +602,7 @@ func (m *Manifest) validateSemantics() error {
 		}
 		seen[key] = r.Name
 	}
+	validateWebhook(&agg, m)
 
 	return agg.AsError()
 }
@@ -640,7 +671,7 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 func paginationInjectionCollides(pagination PaginationSpec, incremental IncrementalSpec) bool {
 	target, param := "", ""
 	switch pagination.Type {
-	case "cursor":
+	case "cursor", "last_record":
 		target, param = pagination.InjectInto, pagination.CursorParam
 	case "offset":
 		if pagination.OffsetParam == incremental.StartParam {
@@ -659,7 +690,15 @@ func paginationInjectionCollides(pagination PaginationSpec, incremental Incremen
 			param = pagination.SizeParam
 		}
 	}
-	return target == incremental.InjectInto && param == incremental.StartParam
+	if target != incremental.InjectInto {
+		return false
+	}
+	// Header names are case-insensitive, so canonicalize both sides before
+	// comparing; query and body names stay exact.
+	if target == "header" {
+		return textproto.CanonicalMIMEHeaderKey(param) == textproto.CanonicalMIMEHeaderKey(incremental.StartParam)
+	}
+	return param == incremental.StartParam
 }
 
 // validateTemplate parses s and records any syntax/semantic issue against
@@ -718,6 +757,84 @@ func validateTemplateAny(agg *errs.ManifestErrors, path string, v any) {
 			validateTemplate(agg, fmt.Sprintf("%s.%s", path, k), val)
 		}
 	}
+}
+
+// validateAfter checks read-order dependencies. Both ends must be top-level
+// resources, since children already run after every top-level read, and the
+// awaited resource must finish, so a stream can never be awaited. A cycle would
+// deadlock extraction.
+func validateAfter(agg *errs.ManifestErrors, resources []Resource, byName map[string]*Resource) {
+	edges := make(map[string][]string, len(resources))
+	for _, r := range resources {
+		if len(r.After) == 0 {
+			continue
+		}
+		path := fmt.Sprintf("resources[%q].after", r.Name)
+		if r.Parent != nil {
+			_ = agg.Addf(path, "is only supported on top-level resources")
+		}
+		for i, name := range r.After {
+			at := fmt.Sprintf("%s[%d]", path, i)
+			dep, ok := byName[name]
+			switch {
+			case !ok:
+				_ = agg.Addf(at, "unknown resource %q", name)
+				continue
+			case name == r.Name:
+				_ = agg.Addf(at, "a resource cannot wait on itself")
+				continue
+			case dep.Parent != nil:
+				_ = agg.Addf(at, "resource %q is a child and already runs after every top-level resource", name)
+			case dep.Mode == "stream":
+				_ = agg.Addf(at, "resource %q is a stream and never finishes", name)
+			}
+			edges[r.Name] = append(edges[r.Name], name)
+		}
+	}
+	if cycle := detectAfterCycle(resources, edges); cycle != nil {
+		_ = agg.Addf("resources", "after cycle: %s", formatCycle(cycle))
+	}
+}
+
+// detectAfterCycle returns a cycle in the after graph, or nil.
+func detectAfterCycle(resources []Resource, edges map[string][]string) []string {
+	const (
+		white = iota
+		gray
+		black
+	)
+	color := make(map[string]int, len(resources))
+	var cycle []string
+	var dfs func(name string, path []string) bool
+	dfs = func(name string, path []string) bool {
+		switch color[name] {
+		case gray:
+			for i, p := range path {
+				if p == name {
+					cycle = append(append([]string{}, path[i:]...), name)
+					break
+				}
+			}
+			return true
+		case black:
+			return false
+		}
+		color[name] = gray
+		path = append(path, name)
+		for _, next := range edges[name] {
+			if dfs(next, path) {
+				return true
+			}
+		}
+		color[name] = black
+		return false
+	}
+	for _, r := range resources {
+		if color[r.Name] == white && dfs(r.Name, nil) {
+			return cycle
+		}
+	}
+	return nil
 }
 
 // detectParentCycle returns the cycle path (slice of resource names ending
@@ -882,6 +999,155 @@ func (m *Manifest) normalizeResourceFields(r *Resource) {
 		r.Fields = fields
 	}
 }
+
+// validateResourceWrites checks a resource's writes block: operation and
+// method keys are enum-checked the same way the read side is, primary_key is
+// required and resolves against the writes block's own field set
+// (use_fields, falling back to the resource's read-side fields when
+// use_fields is omitted, minus exclude_fields), and every {{row.x}}
+// reference in the path/query/headers/body resolves against that same set.
+func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, r *Resource) {
+	if r.Writes == nil {
+		return
+	}
+	writesPath := path + ".writes"
+
+	var fields FieldList
+	if len(r.Writes.UseFields) == 0 {
+		fields = append(fields, r.Fields...)
+	}
+	for j, fieldSet := range r.Writes.UseFields {
+		set, ok := m.FieldSets[fieldSet]
+		if !ok {
+			_ = agg.Addf(fmt.Sprintf("%s.use_fields[%d]", writesPath, j), "unknown field set %q", fieldSet)
+			continue
+		}
+		fields = append(fields, set...)
+	}
+	if len(fields) == 0 {
+		_ = agg.Addf(writesPath, "needs a field set: declare fields or use_fields on the resource, or use_fields inside writes")
+	}
+
+	declared := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		declared[field.Name] = struct{}{}
+	}
+	excluded := make(map[string]struct{}, len(r.Writes.ExcludeFields))
+	for _, name := range r.Writes.ExcludeFields {
+		excluded[name] = struct{}{}
+	}
+	known := make(map[string]struct{}, len(declared))
+	for name := range declared {
+		if _, skip := excluded[name]; !skip {
+			known[name] = struct{}{}
+		}
+	}
+
+	for j, key := range r.Writes.PrimaryKey {
+		if msg := fieldStatus(key, declared, known); msg != "" {
+			_ = agg.Addf(fmt.Sprintf("%s.primary_key[%d]", writesPath, j), "%s", msg)
+		}
+	}
+	if len(r.Writes.PrimaryKey) == 0 {
+		_ = agg.Addf(writesPath+".primary_key", "is required")
+	}
+
+	if len(r.Writes.Ops) == 0 {
+		_ = agg.Addf(writesPath, "must declare at least one write operation")
+	}
+	for op, write := range r.Writes.Ops {
+		opPath := fmt.Sprintf("%s.%s", writesPath, op)
+		if err := checkEnum(op, ValidWriteOps); err != nil {
+			_ = agg.Addf(opPath, "%v", err)
+		}
+		if err := checkEnum(write.Method, ValidWriteMethods); err != nil {
+			_ = agg.Addf(opPath+".method", "%v", err)
+		}
+		validateWriteString(agg, opPath+".path", write.Path, declared, known)
+		for _, key := range slices.Sorted(maps.Keys(write.Query)) {
+			validateWriteString(agg, opPath+".query."+key, write.Query[key], declared, known)
+		}
+		for _, key := range slices.Sorted(maps.Keys(write.Headers)) {
+			validateWriteString(agg, opPath+".headers."+key, write.Headers[key], declared, known)
+		}
+		if write.Body.Encoding == "none" && write.Body.Template != nil {
+			_ = agg.Addf(opPath+".body.template", "is set but body.encoding is \"none\"")
+		}
+		validateWriteBodyFields(agg, opPath+".body", normalizeForJSONSchema(write.Body.Template), declared, known)
+	}
+}
+
+// fieldStatus returns a human error fragment for a field reference that
+// isn't currently writable, or "" when it's fine. Distinguishes a field
+// excluded via exclude_fields (declared, then deliberately removed) from one
+// that was never declared at all — the two call for a different fix in the
+// manifest, so they get different messages.
+func fieldStatus(name string, declared, known map[string]struct{}) string {
+	if _, ok := known[name]; ok {
+		return ""
+	}
+	if _, ok := declared[name]; ok {
+		return fmt.Sprintf("field %q is excluded by exclude_fields", name)
+	}
+	return fmt.Sprintf("unknown field %q", name)
+}
+
+// writeTemplateScopes lists the scopes a write operation's templates may
+// reference: config/env as usual, plus row for the incoming record.
+var writeTemplateScopes = []string{"config", "env", "row"}
+
+// validateWriteString validates one templated string in a write operation:
+// syntax/scopes, and that every {{row.x}} reference names a declared,
+// non-excluded field.
+func validateWriteString(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}) {
+	validateTemplateScopes(agg, path, s, writeTemplateScopes)
+	validateRowReferences(agg, path, s, declared, known)
+}
+
+// validateRowReferences finds every {{row.x}} placeholder in s (including
+// ones with a default filter) and checks x against the resolved field set.
+// A multi-segment reference like {{row.a.b}} is rejected outright: the
+// writes grammar only supports a single flat segment per row reference.
+func validateRowReferences(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}) {
+	for _, match := range rowReferencePattern.FindAllStringSubmatch(s, -1) {
+		ref := match[1]
+		if strings.Contains(ref, ".") {
+			_ = agg.Addf(path, "nested row reference %q is not supported, row fields must be a single segment", ref)
+			continue
+		}
+		if msg := fieldStatus(ref, declared, known); msg != "" {
+			_ = agg.Addf(path, "%s", msg)
+		}
+	}
+}
+
+// validateWriteBodyFields walks a write op's body template (already passed
+// through normalizeForJSONSchema, so map[any]any keys from yaml.v3 are
+// already map[string]any) and validates every string leaf the same way
+// validateWriteString does.
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, declared, known map[string]struct{}) {
+	switch v := node.(type) {
+	case string:
+		validateWriteString(agg, path, v, declared, known)
+	case map[string]any:
+		for key, value := range v {
+			validateWriteBodyFields(agg, path+"."+key, value, declared, known)
+		}
+	case []any:
+		for i, value := range v {
+			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, declared, known)
+		}
+	}
+}
+
+// rowReferencePattern matches {{row.field}}, {{row.field | default "..."}},
+// and multi-segment/hyphenated references like {{row.a-b.c}} — mirroring
+// the template parser's own key grammar ([A-Za-z0-9_-]+ joined by "."), so
+// anything the parser would accept gets checked here too. A matched
+// reference containing "." is then rejected explicitly in
+// validateRowReferences, since the writes grammar doesn't support nested
+// row paths.
+var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*(?:\|[^}]*)?\}\}`)
 
 func validateManagedAuth(agg *errs.ManifestErrors, m *Manifest, spec AuthSpec) {
 	if spec.Type == "select" {

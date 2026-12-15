@@ -20,9 +20,9 @@ func executionStatusToProto(s filament.StreamState, now time.Time) *ingestionv1.
 	}
 	a := s.Attempt
 	switch {
-	case a != nil && (a.Termination == filament.AttemptUnproven || a.Termination == filament.AttemptReaped || (a.EndedAt == nil && !a.ExpiresAt.After(now) && a.Claimed)):
+	case a != nil && (a.Termination == filament.AttemptUnproven || (a.EndedAt == nil && !a.ExpiresAt.After(now) && a.Claimed)):
 		out.ObservedState = ingestionv1.ExecutionObservedState_EXECUTION_OBSERVED_STATE_BLOCKED
-		out.Reason = "The previous worker did not confirm safe shutdown; automatic restart is blocked."
+		out.Reason = "The previous worker did not confirm safe shutdown. Restart waits until it is confirmed stopped."
 	case a != nil && a.EndedAt == nil && a.Claimed:
 		out.ObservedState = ingestionv1.ExecutionObservedState_EXECUTION_OBSERVED_STATE_RUNNING
 		if s.Desired != filament.StreamEnabled {

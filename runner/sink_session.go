@@ -30,6 +30,8 @@ type boundarySink struct {
 	schemaMu  sync.Mutex
 	schemas   map[string]rowmodel.Schema
 	policy    schema.Policy
+	// commitBytes is the last committed sink's CommitBytes report.
+	commitBytes map[string]int64
 }
 
 func newBoundarySink(sink filament.Sink, factory func() (filament.Sink, error)) filament.Sink {
@@ -103,7 +105,12 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 	return s.current.Begin(ctx)
 }
 
+// Apply passes KnownNewKeys only to a sink with the baseline contract. The
+// pipeline sees that contract on every boundarySink.
 func (s *boundarySink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	if _, ok := s.current.(filament.BaselineSink); !ok {
+		opts.KnownNewKeys, opts.Landing = false, ""
+	}
 	return s.current.Apply(ctx, b, opts)
 }
 
@@ -111,11 +118,30 @@ func (s *boundarySink) Commit(ctx context.Context) error {
 	if err := s.current.Commit(ctx); err != nil {
 		return err
 	}
+	// A single-write sink is closed below, so take its report now.
+	s.commitBytes = nil
+	if reporter, ok := s.current.(filament.CommitBytesReporter); ok {
+		s.commitBytes = reporter.CommitBytes()
+	}
 	if !s.reusable {
 		return s.Close(ctx)
 	}
 	return nil
 }
+
+// Truncate passes a baseline's truncate to the current sink. A sink without
+// the contract keeps what it holds, as the pipeline does for an unwrapped one.
+func (s *boundarySink) Truncate(ctx context.Context, resource string) error {
+	sink, ok := s.current.(filament.BaselineSink)
+	if !ok {
+		return nil
+	}
+	return sink.Truncate(ctx, resource)
+}
+
+// CommitBytes reports what the last committed boundary's sink wrote outside
+// its receipts.
+func (s *boundarySink) CommitBytes() map[string]int64 { return s.commitBytes }
 
 func (s *boundarySink) Abort(ctx context.Context) error {
 	if s.current == nil {
@@ -134,6 +160,8 @@ func (s *boundarySink) Close(ctx context.Context) error {
 	}
 	return s.closeErr
 }
+
+var _ filament.BaselineSink = (*boundarySink)(nil)
 
 type boundarySchemaSink struct{ *boundarySink }
 

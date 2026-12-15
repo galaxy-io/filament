@@ -27,7 +27,7 @@ func initializeContinuousActivation(ctx context.Context, q *sqlcgen.Queries, r f
 		return err
 	}
 	previous, err := q.GetLatestRouteAttempt(ctx, sqlcgen.GetLatestRouteAttemptParams{PipelineID: r.Request.PipelineID, Route: r.Request.CheckpointRoute, TenantID: string(r.Tenant)})
-	if err == nil && previous.Termination.String != string(filament.AttemptClean) {
+	if err == nil && !filament.AttemptTermination(previous.Termination.String).AllowsTakeover() {
 		return filament.ErrTakeoverBlocked
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

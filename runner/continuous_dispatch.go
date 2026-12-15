@@ -3,11 +3,20 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/galaxy-io/filament"
 	oauthsecrets "github.com/galaxy-io/filament/oauth/secrets"
 )
+
+// ErrAttemptNotClaimed reports that the claim failed, so this process never
+// ran the attempt.
+var ErrAttemptNotClaimed = errors.New("continuous attempt not claimed")
+
+// ErrCleanupUnproven reports that the attempt returned without proof that its
+// sink went quiet, so a destination write may still be in flight.
+var ErrCleanupUnproven = errors.New("continuous cleanup unproven")
 
 // ExecuteContinuousAttempt executes a supervisor-admitted identity exactly once.
 // It never allocates an attempt or falls back to a bounded lifecycle.
@@ -24,7 +33,7 @@ func ExecuteContinuousAttempt(ctx context.Context, deps Deps, spec filament.RunS
 	}
 	lease := filament.LeaseToken{Tenant: spec.Tenant, Attempt: *spec.StreamAttempt}
 	if err := store.ClaimStreamAttempt(ctx, lease); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrAttemptNotClaimed, err)
 	}
 	entered := false
 	defer func() {
@@ -56,7 +65,11 @@ func ExecuteContinuousAttempt(ctx context.Context, deps Deps, spec filament.RunS
 	if !ok {
 		return errors.New("continuous source must resolve position codecs")
 	}
-	cfg := ContinuousConfig{Bus: deps.Bus, Log: deps.Log, Enabled: true, Spec: spec, Store: store, Source: source, Sink: sink, NewSink: func() (filament.Sink, error) { return deps.Sinks.Resolve(spec.Sink.Connector) }, Codecs: codecs, Boundary: continuousBoundary(spec.Options, sink.Spec()), LeaseTTL: DefaultLeaseTTL, DrainTimeout: DefaultDrainTimeout}
+	boundary, err := continuousBoundary(spec.Options, sink, filament.NewConfig(spec.Sink.Config))
+	if err != nil {
+		return err
+	}
+	cfg := ContinuousConfig{Bus: deps.Bus, Log: deps.Log, Metrics: deps.Metrics, Enabled: true, Spec: spec, Store: store, Source: source, Sink: sink, NewSink: func() (filament.Sink, error) { return deps.Sinks.Resolve(spec.Sink.Connector) }, Codecs: codecs, Boundary: boundary, LeaseTTL: DefaultLeaseTTL, DrainTimeout: DefaultDrainTimeout}
 	if err := validateContinuous(cfg); err != nil {
 		return err
 	}
@@ -81,15 +94,22 @@ func LoadContinuousAttempt(ctx context.Context, store filament.StreamRuntimeStor
 	return current.Attempt.Spec, nil
 }
 
-// continuousBoundary uses the persisted run override when present. Defaults
-// amortize certification and, for finite-session sinks, connection and DDL setup.
-func continuousBoundary(options filament.RunOptions, sink filament.SinkSpec) filament.Boundary {
-	b := filament.Boundary{MaxRecords: 1000, MaxWait: time.Second, MaxAge: time.Second}
-	if !sink.Capabilities.ReusableSession {
-		b = filament.Boundary{MaxRecords: 100_000, MaxWait: 30 * time.Second, MaxAge: 30 * time.Second}
-	}
+// continuousBoundary uses the persisted run override when present, then the
+// sink's configured boundary, then its preferred boundary. Defaults amortize
+// certification and, for finite-session sinks, connection and DDL setup.
+func continuousBoundary(options filament.RunOptions, sink filament.Sink, cfg filament.Config) (filament.Boundary, error) {
 	if options.EpochBoundary != nil {
-		b = *options.EpochBoundary
+		return *options.EpochBoundary, nil
 	}
-	return b
+	if bounded, ok := sink.(filament.EpochBounded); ok {
+		return bounded.EpochBoundary(cfg)
+	}
+	caps := sink.Spec().Capabilities
+	if caps.PreferredEpochBoundary != nil {
+		return *caps.PreferredEpochBoundary, nil
+	}
+	if caps.ReusableSession {
+		return filament.Boundary{MaxRecords: 1000, MaxWait: time.Second, MaxAge: time.Second}, nil
+	}
+	return filament.Boundary{MaxRecords: 100_000, MaxWait: 30 * time.Second, MaxAge: 30 * time.Second}, nil
 }

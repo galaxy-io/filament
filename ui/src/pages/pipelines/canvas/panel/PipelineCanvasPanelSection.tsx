@@ -12,6 +12,7 @@ interface PipelineCanvasPanelSectionProps {
   isEmpty: boolean;
   emptyHeader: string;
   emptyMessage: string;
+  emptyActions?: ReactNode;
   hasInset?: boolean;
   isOpenInitial?: boolean;
   trailing?: ReactNode;
@@ -25,6 +26,7 @@ const PipelineCanvasPanelSection: FC<PropsWithChildren<PipelineCanvasPanelSectio
   isEmpty,
   emptyHeader,
   emptyMessage,
+  emptyActions,
   hasInset = false,
   isOpenInitial = true,
   trailing,
@@ -55,6 +57,7 @@ const PipelineCanvasPanelSection: FC<PropsWithChildren<PipelineCanvasPanelSectio
             size={EmptyLayoutSize.SMALL}
             header={emptyHeader}
             description={emptyMessage}
+            actions={emptyActions}
           />
         ) : (
           children

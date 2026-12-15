@@ -1,0 +1,154 @@
+resources:
+  - name: campaigns
+    path: /campaign/get/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      filtering: '{"primary_status":"STATUS_ALL"}'
+    primary_key: [campaign_id]
+    capture:
+      advertiser_id: advertiser_id
+      campaign_id: campaign_id
+    fields:
+      campaign_id: string
+      advertiser_id: string
+      campaign_name: string?
+      objective_type: string?
+      virtual_objective_type: string?
+      sales_destination: string?
+      app_promotion_type: string?
+      campaign_type: string?
+      campaign_automation_type: string?
+      is_smart_performance_campaign: bool?
+      is_search_campaign: bool?
+      is_advanced_dedicated_campaign: bool?
+      special_industries: json?
+      budget_mode: string?
+      budget: decimal?
+      budget_optimize_on: bool?
+      bid_type: string?
+      deep_bid_type: string?
+      roas_bid: decimal?
+      optimization_goal: string?
+      operation_status: string?
+      secondary_status: string?
+      rf_campaign_type: string?
+      is_new_structure: bool?
+      create_time: timestamp?
+      modify_time: timestamp?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ad_groups
+    path: /adgroup/get/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      filtering: '{"primary_status":"STATUS_ALL"}'
+    primary_key: [adgroup_id]
+    fields:
+      adgroup_id: string
+      advertiser_id: string
+      campaign_id: string?
+      campaign_name: string?
+      adgroup_name: string?
+      campaign_automation_type: string?
+      is_smart_performance_campaign: bool?
+      promotion_type: string?
+      placement_type: string?
+      placements: json?
+      optimization_goal: string?
+      optimization_event: string?
+      billing_event: string?
+      bid_type: string?
+      bid_price: decimal?
+      conversion_bid_price: decimal?
+      deep_bid_type: string?
+      roas_bid: decimal?
+      budget_mode: string?
+      budget: decimal?
+      schedule_type: string?
+      schedule_start_time: string?
+      schedule_end_time: string?
+      pacing: string?
+      pixel_id: string?
+      app_id: string?
+      gender: string?
+      age_groups: json?
+      location_ids: json?
+      languages: json?
+      audience_ids: json?
+      excluded_audience_ids: json?
+      operation_status: string?
+      secondary_status: string?
+      is_new_structure: bool?
+      create_time: timestamp?
+      modify_time: timestamp?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page
+  - name: ads
+    path: /ad/get/
+    for_each: authorized_advertisers
+    query:
+      advertiser_id: "{{ parent.advertiser_id }}"
+      filtering: '{"primary_status":"STATUS_ALL"}'
+    primary_key: [ad_id]
+    fields:
+      ad_id: string
+      advertiser_id: string
+      campaign_id: string?
+      adgroup_id: string?
+      campaign_name: string?
+      adgroup_name: string?
+      ad_name: string?
+      ad_id_v2: string?
+      smart_plus_ad_id: string?
+      campaign_automation_type: string?
+      ad_format: string?
+      creative_type: string?
+      ad_text: string?
+      ad_texts: json?
+      call_to_action: string?
+      landing_page_url: string?
+      display_name: string?
+      identity_id: string?
+      identity_type: string?
+      video_id: string?
+      image_ids: json?
+      tiktok_item_id: string?
+      music_id: string?
+      card_id: string?
+      is_aco: bool?
+      operation_status: string?
+      secondary_status: string?
+      is_new_structure: bool?
+      create_time: timestamp?
+      modify_time: timestamp?
+      raw:
+        path: $
+        type: json
+        mode: remainder
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.page_size
+          page_size: 1000
+          total_pages: data.page_info.total_page

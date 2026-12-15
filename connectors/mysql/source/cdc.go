@@ -41,6 +41,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	mysqlconnection "github.com/galaxy-io/filament/connectors/mysql/internal/connection"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -385,17 +386,18 @@ func (d *rowDecoder) appendBinlogRow(w arrowbatch.RowWriter, row []any) error {
 	return nil
 }
 
-// keyOf renders the primary-key tuple, columns joined with 0x1F, to compare an
-// update's before and after images.
+// keyOf renders the primary-key tuple with each value length-prefixed, to
+// compare an update's before and after images. Length prefixes keep the
+// rendering unambiguous whatever bytes a key value contains.
 func (d *rowDecoder) keyOf(row []any) string {
 	var b strings.Builder
-	for i, pk := range d.pks {
-		if i > 0 {
-			b.WriteByte(0x1f)
-		}
+	for _, pk := range d.pks {
 		for c, f := range d.schema.Fields {
 			if f.Name == pk.name && c < len(row) {
-				b.Write(valueBytes(row[c]))
+				v := valueBytes(row[c])
+				b.WriteString(strconv.Itoa(len(v)))
+				b.WriteByte(':')
+				b.Write(v)
 			}
 		}
 	}
@@ -590,7 +592,7 @@ func (s *Source) snapshotBootstrap(ctx context.Context, run *cdcRun, resources [
 // LOCK TABLES cannot share a session with the snapshot: starting a transaction
 // releases table locks held by that session.
 func (s *Source) lockTables(ctx context.Context, tables []string) (func(), error) {
-	lockDB, err := sql.Open("mysql", s.dsn)
+	lockDB, err := mysqlconnection.Open(ctx, s.conn)
 	if err != nil {
 		return nil, fmt.Errorf("mysql cdc: open lock session: %w", err)
 	}
@@ -709,7 +711,7 @@ func posCmp(a, b gomysql.Position) int {
 // binlogConfig builds the replication client config from the connection settings
 // captured at Configure.
 func (s *Source) binlogConfig() replication.BinlogSyncerConfig {
-	return replication.BinlogSyncerConfig{
+	cfg := replication.BinlogSyncerConfig{
 		ServerID:   s.serverID,
 		Flavor:     "mysql",
 		Host:       s.binlogHost,
@@ -721,4 +723,8 @@ func (s *Source) binlogConfig() replication.BinlogSyncerConfig {
 		// Timestamps render in UTC, matching the query path's pinned session zone.
 		TimestampStringLocation: time.UTC,
 	}
+	if s.conn.Tunnel != nil {
+		cfg.Dialer = s.conn.Tunnel.DialContext
+	}
+	return cfg
 }

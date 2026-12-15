@@ -148,6 +148,7 @@ type Pipeline struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	ExecutionMode       int32
+	FailOnError         bool
 }
 
 type PipelineResourceCheckpoint struct {
@@ -252,6 +253,7 @@ type Run struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastCommittedAt   pgtype.Timestamptz
+	ResumeCommandSeq  int64
 }
 
 type RunDedupSeen struct {
@@ -394,4 +396,6 @@ type WebhookEndpoint struct {
 	MaxBodyBytes         int64
 	CreatedAt            pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
+	VerifierParams       []byte
+	Ingress              []byte
 }

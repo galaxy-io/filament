@@ -58,21 +58,28 @@ type execer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// load streams rows [lo, hi) into the table (or, keysOnly, its keys temp table).
+// load streams the rows sel picks, or every row when sel is nil, into the
+// table, or with staged into its merge temp table along with each row's
+// position and operation.
 // LOCAL INFILE implies IGNORE: the server turns duplicate keys and bad values
 // into skipped rows and coerced values with a warning, so the load checks the
 // count of rows landed and the session's warnings and fails on either. Returns
 // the rows loaded and payload bytes.
-func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, lo, hi int, replace, keysOnly bool, integrity *writeIntegrity) (int, int64, error) {
+func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, sel []int, replace, staged bool, integrity *writeIntegrity) (int, int64, error) {
 	rows := b.Rows()
 	if int(rows.NumCols()) != len(tbl.idents) {
 		return 0, 0, fmt.Errorf("mysql sink: %s seq %d has %d columns, table has %d", b.Resource, b.Seq, rows.NumCols(), len(tbl.idents))
 	}
-	l, target, idents, json := tbl.rows, tbl.qualified, tbl.idents, tbl.json
-	if keysOnly {
-		l, target, idents, json = tbl.keys, tbl.keysTemp, tbl.keyIdents, nil
+	target, idents, json := tbl.qualified, tbl.idents, tbl.json
+	var ops func(int) rowmodel.Operation
+	if staged {
+		target, idents, json, ops = tbl.mergeTemp, tbl.mergeIdents, tbl.mergeJSON, b.Op
 	}
-	payload, expectedCRC := l.encode(rows, lo, hi)
+	n := b.NumRows()
+	if sel != nil {
+		n = len(sel)
+	}
+	payload, expectedCRC := tbl.rows.encode(rows, sel, ops)
 	integrity.arrow = b.IntegrityCRC()
 	integrity.encoded = crc32.Update(integrity.encoded, loadCRCTable, payload)
 	name, done := register(payload)
@@ -85,14 +92,14 @@ func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, lo, h
 		return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %w", b.Resource, b.Seq, err)
 	}
 	if !replace { // with REPLACE a duplicate is the point and counts twice
-		if n, err := res.RowsAffected(); err == nil && n != int64(hi-lo) {
-			return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %d of %d rows landed (duplicate keys?)", b.Resource, b.Seq, n, hi-lo)
+		if landed, err := res.RowsAffected(); err == nil && landed != int64(n) {
+			return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %d of %d rows landed (duplicate keys?)", b.Resource, b.Seq, landed, n)
 		}
 	}
 	if err := firstWarning(ctx, x); err != nil {
 		return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %w", b.Resource, b.Seq, err)
 	}
-	return hi - lo, int64(len(payload)), nil
+	return n, int64(len(payload)), nil
 }
 
 // firstWarning returns the session's first warning from the statement just run
@@ -126,7 +133,7 @@ func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, repla
 	}
 	defer func() { _ = conn.Close() }()
 	var integrity writeIntegrity
-	rows, nbytes, err := tbl.load(ctx, conn, b, 0, b.NumRows(), replace, false, &integrity)
+	rows, nbytes, err := tbl.load(ctx, conn, b, nil, replace, false, &integrity)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
@@ -134,13 +141,11 @@ func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, repla
 	return t.receipt(b, rows, nbytes, integrity), nil
 }
 
-// writeMerge applies a CDC batch: rows split into maximal same-kind runs in
-// arrival order — a delete of a key must not jump over its re-insert — and each
-// run lands as one statement: inserts/updates through LOAD DATA REPLACE, deletes
-// through the keys temp table and a join delete. One transaction on one
-// connection (the temp table is per session) makes the batch atomic.
+// writeMerge applies a CDC batch, the last operation per key winning, in one
+// transaction on one connection (the merge temp table is per session), which
+// makes the batch atomic. Applying the rows in order gives the same table.
 func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
-	if tbl.deleteSQL == "" {
+	if tbl.mergeDeleteSQL == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge on keyless resource %q", b.Resource)
 	}
 	conn, err := t.db.Conn(ctx)
@@ -156,58 +161,97 @@ func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) 
 	if err := t.validateTable(ctx, tx, tbl, b); err != nil {
 		return filament.WriteReceipt{}, err
 	}
-
-	var nbytes int64
-	rows := 0
 	var integrity writeIntegrity
-	n := b.NumRows()
-	for lo := 0; lo < n; {
-		deleting := b.Op(lo) == rowmodel.OpDelete
-		hi := lo + 1
-		for hi < n && (b.Op(hi) == rowmodel.OpDelete) == deleting {
-			hi++
-		}
-		var (
-			k   int
-			nb  int64
-			err error
-		)
-		if deleting {
-			k, nb, err = t.deleteRange(ctx, tx, tbl, b, lo, hi, &integrity)
-		} else {
-			k, nb, err = tbl.load(ctx, tx, b, lo, hi, true, false, &integrity)
-		}
-		if err != nil {
-			return filament.WriteReceipt{}, err
-		}
-		rows += k
-		nbytes += nb
-		lo = hi
+	var nbytes int64
+	if tbl.exactKeys {
+		nbytes, err = tbl.mergeDirect(ctx, tx, b, &integrity)
+	} else {
+		nbytes, err = tbl.mergeFold(ctx, tx, b, &integrity)
+	}
+	if err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: commit merge %s seq %d: %w", b.Resource, b.Seq, err)
 	}
+	rows := b.NumRows()
 	t.written.Add(int64(rows))
 	return t.receipt(b, rows, nbytes, integrity), nil
 }
 
-// deleteRange loads the keys of rows [lo, hi) into the session's keys temp table
-// and deletes the matching destination rows.
-func (t *Sink) deleteRange(ctx context.Context, tx *sql.Tx, tbl *table, b *arrowbatch.Batch, lo, hi int, integrity *writeIntegrity) (int, int64, error) {
-	if _, err := tx.ExecContext(ctx, tbl.keysTempSQL); err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: keys temp table %s: %w", b.Resource, err)
+// mergeDirect applies a batch whose key columns compare exactly in Go as they
+// do in MySQL. It finds each key's last row, stages the keys whose last row is
+// a delete and removes them with a join delete, then loads every other key's
+// last row straight into the table with LOAD DATA … REPLACE. The two sets of
+// keys are disjoint, so the order of the steps does not matter. Skipping the
+// fold through the temp table makes this about twice as fast.
+func (tbl *table) mergeDirect(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch, integrity *writeIntegrity) (int64, error) {
+	deletes, upserts := tbl.lastRows(b)
+	var nbytes int64
+	if len(deletes) > 0 {
+		if err := tbl.stage(ctx, tx, b); err != nil {
+			return 0, err
+		}
+		_, n, err := tbl.load(ctx, tx, b, deletes, false, true, integrity)
+		if err != nil {
+			return 0, err
+		}
+		nbytes += n
+		if err := tbl.exec(ctx, tx, b, "delete", tbl.directDeleteSQL); err != nil {
+			return 0, err
+		}
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl.keysTemp); err != nil { //nolint:gosec // identifier backtick-quoted via quoteIdent
-		return 0, 0, fmt.Errorf("mysql sink: clear keys %s: %w", b.Resource, err)
+	if len(upserts) > 0 {
+		_, n, err := tbl.load(ctx, tx, b, upserts, true, false, integrity)
+		if err != nil {
+			return 0, err
+		}
+		nbytes += n
 	}
-	k, nb, err := tbl.load(ctx, tx, b, lo, hi, false, true, integrity)
+	return nbytes, nil
+}
+
+// mergeFold applies a batch by loading it whole into the merge temp table with
+// each row's position and operation, then a join delete removes the keys whose
+// last row is a delete and one REPLACE … SELECT writes the others, both
+// picking each key's last row by the table's own key equality.
+func (tbl *table) mergeFold(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch, integrity *writeIntegrity) (int64, error) {
+	if err := tbl.stage(ctx, tx, b); err != nil {
+		return 0, err
+	}
+	_, nbytes, err := tbl.load(ctx, tx, b, nil, false, true, integrity)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, tbl.deleteSQL); err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: delete %s seq %d: %w", b.Resource, b.Seq, err)
+	if err := tbl.exec(ctx, tx, b, "delete", tbl.mergeDeleteSQL); err != nil {
+		return 0, err
 	}
-	return k, nb, nil
+	if err := tbl.exec(ctx, tx, b, "upsert", tbl.mergeUpsertSQL); err != nil {
+		return 0, err
+	}
+	return nbytes, nil
+}
+
+// stage creates the session's merge temp table when missing and empties it.
+func (tbl *table) stage(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch) error {
+	if _, err := tx.ExecContext(ctx, tbl.mergeTempSQL); err != nil {
+		return fmt.Errorf("mysql sink: merge temp table %s: %w", b.Resource, err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl.mergeTemp); err != nil { //nolint:gosec // identifier backtick-quoted via quoteIdent
+		return fmt.Errorf("mysql sink: clear merge stage %s: %w", b.Resource, err)
+	}
+	return nil
+}
+
+// exec runs one merge statement and fails on any warning it raised.
+func (tbl *table) exec(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch, step, query string) error {
+	if _, err := tx.ExecContext(ctx, query); err != nil {
+		return fmt.Errorf("mysql sink: merge %s %s seq %d: %w", step, b.Resource, b.Seq, err)
+	}
+	if err := firstWarning(ctx, tx); err != nil {
+		return fmt.Errorf("mysql sink: merge %s %s seq %d: %w", step, b.Resource, b.Seq, err)
+	}
+	return nil
 }
 
 type writeIntegrity struct {
@@ -235,7 +279,7 @@ func (t *Sink) writeChecked(ctx context.Context, tbl *table, b *arrowbatch.Batch
 		return filament.WriteReceipt{}, err
 	}
 	var integrity writeIntegrity
-	rows, nbytes, err := tbl.load(ctx, tx, b, 0, b.NumRows(), replace, false, &integrity)
+	rows, nbytes, err := tbl.load(ctx, tx, b, nil, replace, false, &integrity)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}

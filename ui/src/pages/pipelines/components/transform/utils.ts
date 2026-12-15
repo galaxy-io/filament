@@ -1,13 +1,22 @@
+import { DataType, DateUnit, Precision, type Schema, TimeUnit, tableFromIPC } from "apache-arrow";
 import { match } from "ts-pattern";
 
+import type { AlchemyFlowContract } from "@galaxy-io/alchemy-ui/links";
 import type { SelectOption } from "@galaxy-io/dls/inputs/SelectInput";
 
 import type { ResourceColumn } from "@/gen/ingestion/v1/connectors_pb";
 import type { TransformFunction } from "@/gen/ingestion/v1/transformations_pb";
 
 import {
+  TRANSFORM_ALCHEMY_FUNCTIONS_PATH,
+  TRANSFORM_ALCHEMY_WORKBENCH_FILE_PARAM,
+  TRANSFORM_ALCHEMY_WORKBENCH_PATH,
+  TRANSFORM_ALCHEMY_WORKBENCH_SOURCE_PREFIX,
   TRANSFORM_FUNCTION_TO_ICON_MAP,
   TRANSFORM_LITERAL_KIND_TO_ICON_MAP,
+  TRANSFORM_PLACEHOLDER_COLUMN,
+  TRANSFORM_PLACEHOLDER_FUNCTION,
+  TRANSFORM_PLACEHOLDER_VALUE,
 } from "@/pages/pipelines/components/transform/constants";
 import {
   getTransformAcceptedColumns,
@@ -68,6 +77,7 @@ export const createTransformStep = (
     .with(TransformStepKind.RENAME, (kind) => ({ id, kind, pairs: [{ from: column, to: "" }] }))
     .with(TransformStepKind.DROP, (kind) => ({ id, kind, names: [column] }))
     .with(TransformStepKind.COMPUTE, () => createTransformComputeStep(column, id))
+    .with(TransformStepKind.ALCHEMY, (kind) => ({ id, kind, function: "", version: 0 }))
     .exhaustive();
 
 export const getTransformStepColumn = (step: TransformEditableStep): string =>
@@ -78,6 +88,7 @@ export const getTransformStepColumn = (step: TransformEditableStep): string =>
       { kind: TransformStepKind.COMPUTE },
       (compute) => getTransformRootColumn(compute.outputs[0]?.expr ?? TRANSFORM_EMPTY_EXPR) ?? "",
     )
+    .with({ kind: TransformStepKind.ALCHEMY }, () => "")
     .exhaustive();
 
 const convertTransformStep = (
@@ -199,6 +210,9 @@ export const applyTransformAction = (
   }
   if (action.kind === TransformActionKind.DROP) {
     return convertTransformStep(step, TransformStepKind.DROP);
+  }
+  if (action.kind === TransformActionKind.ALCHEMY) {
+    return convertTransformStep(step, TransformStepKind.ALCHEMY);
   }
   const compute = toTransformComputeStep(step);
   const output = compute.outputs[outputIndex];
@@ -322,9 +336,112 @@ export const createTransformBooleanOptions = (): SelectOption[] =>
     icon: TRANSFORM_LITERAL_KIND_TO_ICON_MAP[TransformLiteralKind.BOOLEAN],
   }));
 
+const createAlchemyUrl = (alchemyUrl: string, path: string): URL =>
+  new URL(path, alchemyUrl.endsWith("/") ? alchemyUrl : `${alchemyUrl}/`);
+
+export const getAlchemyWorkbenchUrl = (
+  alchemyUrl: string,
+  functionId: string,
+  handlerPath: string | undefined,
+): string => {
+  const url = createAlchemyUrl(
+    alchemyUrl,
+    `${TRANSFORM_ALCHEMY_FUNCTIONS_PATH}/${encodeURIComponent(functionId)}/${TRANSFORM_ALCHEMY_WORKBENCH_PATH}`,
+  );
+  if (handlerPath) {
+    url.searchParams.set(
+      TRANSFORM_ALCHEMY_WORKBENCH_FILE_PARAM,
+      `${TRANSFORM_ALCHEMY_WORKBENCH_SOURCE_PREFIX}${handlerPath}`,
+    );
+  }
+  return url.toString();
+};
+
+const ALCHEMY_TIME_UNIT_TO_TOKEN_MAP: Record<TimeUnit, string> = {
+  [TimeUnit.SECOND]: "s",
+  [TimeUnit.MILLISECOND]: "ms",
+  [TimeUnit.MICROSECOND]: "us",
+  [TimeUnit.NANOSECOND]: "ns",
+};
+
+const ALCHEMY_PRECISION_TO_BIT_WIDTH_MAP: Record<Precision, number> = {
+  [Precision.HALF]: 16,
+  [Precision.SINGLE]: 32,
+  [Precision.DOUBLE]: 64,
+};
+
+const formatAlchemyArrowType = (type: DataType): string => {
+  if (DataType.isUtf8(type)) return "utf8";
+  if (DataType.isLargeUtf8(type)) return "large_utf8";
+  if (DataType.isBinary(type)) return "binary";
+  if (DataType.isLargeBinary(type)) return "large_binary";
+  if (DataType.isBool(type)) return "bool";
+  if (DataType.isInt(type)) return `${type.isSigned ? "int" : "uint"}${type.bitWidth}`;
+  if (DataType.isFloat(type)) return `float${ALCHEMY_PRECISION_TO_BIT_WIDTH_MAP[type.precision]}`;
+  if (DataType.isDate(type)) return type.unit === DateUnit.DAY ? "date32" : "date64";
+  if (DataType.isTimestamp(type)) {
+    const unit = ALCHEMY_TIME_UNIT_TO_TOKEN_MAP[type.unit];
+    return type.timezone ? `timestamp[${unit}, tz=${type.timezone}]` : `timestamp[${unit}]`;
+  }
+  if (DataType.isTime(type)) {
+    return `time${type.bitWidth}[${ALCHEMY_TIME_UNIT_TO_TOKEN_MAP[type.unit]}]`;
+  }
+  if (DataType.isDecimal(type)) return `decimal${type.bitWidth}(${type.precision}, ${type.scale})`;
+  if (DataType.isList(type)) return `list<${formatAlchemyArrowType(type.valueType)}>`;
+  if (DataType.isFixedSizeList(type)) {
+    return `fixed_size_list<${formatAlchemyArrowType(type.valueType)}>[${type.listSize}]`;
+  }
+  return String(type).toLowerCase();
+};
+
+const getAlchemyArrowFields = (schema: Schema) =>
+  schema.fields.map((field) => ({
+    name: field.name,
+    type: formatAlchemyArrowType(field.type),
+    nullable: field.nullable,
+  }));
+
+export const getAlchemyArrowContract = (
+  arrowSchema: Uint8Array | undefined,
+): AlchemyFlowContract | undefined => {
+  if (!arrowSchema?.length) return undefined;
+  try {
+    const fields = getAlchemyArrowFields(tableFromIPC(arrowSchema).schema);
+    return { kind: "arrow", input: fields, output: fields };
+  } catch {
+    return undefined;
+  }
+};
+
 export const createTransformSelectModel = <T>(
   entries: TransformSelectEntry<T>[],
 ): TransformSelectModel<T> => ({
   options: entries.map((entry) => entry.option),
   payloadById: new Map(entries.map((entry) => [entry.option.id, entry.payload])),
 });
+
+export const getTransformStepPlaceholderNoun = (step: TransformStep): string | null =>
+  match(step)
+    .with({ kind: TransformStepKind.RENAME }, ({ pairs }) =>
+      pairs[0]?.from ? null : TRANSFORM_PLACEHOLDER_COLUMN,
+    )
+    .with({ kind: TransformStepKind.DROP }, ({ names }) =>
+      names[0] ? null : TRANSFORM_PLACEHOLDER_COLUMN,
+    )
+    .with({ kind: TransformStepKind.ALCHEMY }, ({ function: fn }) =>
+      fn ? null : TRANSFORM_PLACEHOLDER_FUNCTION,
+    )
+    .with({ kind: TransformStepKind.COMPUTE }, ({ outputs }) => {
+      const root = getTransformChain(outputs[0]?.expr ?? TRANSFORM_EMPTY_EXPR).root;
+      if (root.kind === TransformExprKind.EMPTY) return TRANSFORM_PLACEHOLDER_COLUMN;
+      if (root.kind === TransformExprKind.LITERAL && !root.value)
+        return TRANSFORM_PLACEHOLDER_VALUE;
+      return null;
+    })
+    .with({ kind: TransformStepKind.RAW }, () => null)
+    .exhaustive();
+
+export const hasTransformCallArguments = (
+  fn: TransformFunction | undefined,
+  call: TransformChainCall,
+): boolean => call.args.length > 0 || (fn !== undefined && getTransformCallSlotCount(fn) > 0);

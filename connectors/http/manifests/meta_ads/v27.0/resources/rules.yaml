@@ -1,0 +1,18 @@
+resources:
+  - name: ad_rules
+    path: /{account}/adrules_library
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,name,status,schedule_spec,disable_error_code,created_time,updated_time"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string?
+      name: string?
+      status: string?
+      schedule_spec: json?
+      disable_error_code: int64?
+      created_time: timestamptz?
+      updated_time: timestamptz?

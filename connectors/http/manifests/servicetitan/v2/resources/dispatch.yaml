@@ -89,3 +89,103 @@ resources:
           size: query.pageSize
           page_size: 5000
           more: hasMore
+  - name: technician_skills
+    path: /dispatch/v2/tenant/{{ config.tenant_id }}/technician-skills
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      technicianId: int64?
+      jobTypeIds: json?
+      active: bool?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: teams
+    path: /dispatch/v2/tenant/{{ config.tenant_id }}/teams
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      createdBy: int64?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      includeInactive: "true"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: zones
+    path: /dispatch/v2/tenant/{{ config.tenant_id }}/zones
+    primary_key: [id]
+    fields:
+      id: int64
+      name: string?
+      active: bool?
+      zips: json?
+      cities: json?
+      territoryNumbers: json?
+      locnNumbers: json?
+      technicians: json?
+      businessUnits: json?
+      serviceDaysEnabled: bool?
+      serviceDays: json?
+      createdBy: int64?
+      createdOn: string?
+      modifiedOn: string?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: arrival_windows
+    path: /dispatch/v2/tenant/{{ config.tenant_id }}/arrival-windows
+    primary_key: [id]
+    fields:
+      id: int64
+      start: string?
+      duration: string?
+      businessUnitIds: json?
+      active: bool?
+      raw: {path: $, type: json, mode: remainder}
+    query:
+      active: "Any"
+    response:
+      pagination:
+        page:
+          number: query.page
+          size: query.pageSize
+          page_size: 1000
+          more: hasMore
+  - name: business_hours
+    path: /dispatch/v2/tenant/{{ config.tenant_id }}/business-hours
+    primary_key: []
+    fields:
+      weekdays: json?
+      saturday: json?
+      sunday: json?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $
+      cardinality: one
+      pagination: none

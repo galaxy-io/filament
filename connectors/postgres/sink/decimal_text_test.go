@@ -49,7 +49,7 @@ func TestCopierDecimalText(t *testing.T) {
 			if copier.binary {
 				t.Fatal("array column must force text COPY")
 			}
-			got, checksum := copier.encode(rows, 0, 4, false)
+			got, checksum := copier.encode(rows, 0, 4, false, nil)
 			want := tt.want + "\t{}\n-" + tt.want + "\t{}\n" + tt.zero + "\t{}\n\\N\t{}\n"
 			if string(got) != want {
 				t.Fatalf("COPY payload = %q, want %q", got, want)

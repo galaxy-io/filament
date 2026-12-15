@@ -1,0 +1,24 @@
+resources:
+  - name: segments
+    path: /adaccounts/{ad_account_id}/segments
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.segments
+      unwrap: {variants: [segment], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      description: string?
+      status: string?
+      source_type: string?
+      retention_in_days: int64?
+      approximate_number_users: int64?
+      targetable_status: string?
+      upload_status: string?
+      raw: {path: $, type: json, mode: remainder}

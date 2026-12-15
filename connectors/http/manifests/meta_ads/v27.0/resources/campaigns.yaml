@@ -1,0 +1,124 @@
+resources:
+  - name: campaigns
+    path: /{account}/campaigns
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,name,objective,status,configured_status,effective_status,buying_type,bid_strategy,daily_budget,lifetime_budget,budget_remaining,spend_cap,special_ad_categories,special_ad_category_country,smart_promotion_type,is_skadnetwork_attribution,is_budget_schedule_enabled,can_use_spend_cap,pacing_type,promoted_object,issues_info,adlabels,source_campaign_id,boosted_object_id,start_time,stop_time,created_time,updated_time"
+      effective_status: "[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\"]"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string?
+      name: string?
+      objective: string?
+      status: string?
+      configured_status: string?
+      effective_status: string?
+      buying_type: string?
+      bid_strategy: string?
+      daily_budget: decimal?
+      lifetime_budget: decimal?
+      budget_remaining: decimal?
+      spend_cap: decimal?
+      special_ad_categories: json?
+      special_ad_category_country: json?
+      smart_promotion_type: string?
+      is_skadnetwork_attribution: bool?
+      is_budget_schedule_enabled: bool?
+      can_use_spend_cap: bool?
+      pacing_type: json?
+      promoted_object: json?
+      issues_info: json?
+      adlabels: json?
+      source_campaign_id: string?
+      boosted_object_id: string?
+      start_time: timestamptz?
+      stop_time: timestamptz?
+      created_time: timestamptz?
+      updated_time: timestamptz?
+  - name: ad_sets
+    path: /{account}/adsets
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,campaign_id,name,status,configured_status,effective_status,optimization_goal,optimization_sub_event,billing_event,bid_strategy,bid_amount,bid_info,bid_constraints,daily_budget,lifetime_budget,budget_remaining,daily_min_spend_target,daily_spend_cap,lifetime_min_spend_target,lifetime_spend_cap,lifetime_imps,destination_type,is_dynamic_creative,attribution_spec,promoted_object,targeting,pacing_type,adset_schedule,frequency_control_specs,learning_stage_info,issues_info,adlabels,dsa_beneficiary,dsa_payor,rf_prediction_id,source_adset_id,start_time,end_time,created_time,updated_time"
+      effective_status: "[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\"]"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string?
+      campaign_id: string?
+      name: string?
+      status: string?
+      configured_status: string?
+      effective_status: string?
+      optimization_goal: string?
+      optimization_sub_event: string?
+      billing_event: string?
+      bid_strategy: string?
+      bid_amount: int64?
+      bid_info: json?
+      bid_constraints: json?
+      daily_budget: decimal?
+      lifetime_budget: decimal?
+      budget_remaining: decimal?
+      daily_min_spend_target: decimal?
+      daily_spend_cap: decimal?
+      lifetime_min_spend_target: decimal?
+      lifetime_spend_cap: decimal?
+      lifetime_imps: int64?
+      destination_type: string?
+      is_dynamic_creative: bool?
+      attribution_spec: json?
+      promoted_object: json?
+      targeting: json?
+      pacing_type: json?
+      adset_schedule: json?
+      frequency_control_specs: json?
+      learning_stage_info: json?
+      issues_info: json?
+      adlabels: json?
+      dsa_beneficiary: string?
+      dsa_payor: string?
+      rf_prediction_id: string?
+      source_adset_id: string?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      created_time: timestamptz?
+      updated_time: timestamptz?
+  - name: ads
+    path: /{account}/ads
+    for_each: accessible_ad_accounts
+    params:
+      account: parent.account
+    query:
+      fields: "id,account_id,campaign_id,adset_id,name,status,configured_status,effective_status,creative,bid_amount,conversion_domain,tracking_specs,conversion_specs,ad_review_feedback,issues_info,adlabels,source_ad_id,last_updated_by_app_id,preview_shareable_link,ad_schedule_start_time,ad_schedule_end_time,created_time,updated_time"
+      effective_status: "[\"ACTIVE\",\"PAUSED\",\"ARCHIVED\",\"IN_PROCESS\",\"WITH_ISSUES\",\"CAMPAIGN_PAUSED\",\"ADSET_PAUSED\",\"DISAPPROVED\",\"PENDING_REVIEW\",\"PREAPPROVED\",\"PENDING_BILLING_INFO\"]"
+    primary_key: [id]
+    fields:
+      id: string
+      account_id: string?
+      campaign_id: string?
+      adset_id: string?
+      name: string?
+      status: string?
+      configured_status: string?
+      effective_status: string?
+      creative_id: {path: creative.id, type: string, nullable: true}
+      bid_amount: int64?
+      conversion_domain: string?
+      tracking_specs: json?
+      conversion_specs: json?
+      ad_review_feedback: json?
+      issues_info: json?
+      adlabels: json?
+      source_ad_id: string?
+      last_updated_by_app_id: string?
+      preview_shareable_link: string?
+      ad_schedule_start_time: timestamptz?
+      ad_schedule_end_time: timestamptz?
+      created_time: timestamptz?
+      updated_time: timestamptz?

@@ -95,7 +95,7 @@ func (c *Connector) paginate(
 		}
 		records, err := extractor.Records(raw)
 		if err != nil {
-			return totalRecords, pageCount, fmt.Errorf("decode %s: %w", res.Name, err)
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
 		}
 
 		checkpointValue := ""
@@ -133,8 +133,8 @@ func (c *Connector) paginate(
 		}
 
 		// Decode body for paginators that consume response paths (cursor, next_url).
-		// Root-array bodies decode as nil — ok, those pagers don't use body.
-		state, err = pag.Next(resp, decodeBody(raw), len(records))
+		// Root-array bodies decode as nil - ok, those pagers don't use body.
+		state, err = pagination.Advance(pag, resp, decodeBody(raw), records)
 		if err != nil {
 			return totalRecords, pageCount, fmt.Errorf("paginator next on %s: %w", res.Name, err)
 		}
@@ -319,7 +319,7 @@ func (c *Connector) doRequest(
 
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, nil, fmt.Errorf("http: %w", err)
+			return nil, nil, fmt.Errorf("http: %w", c.redactTransportError(err))
 		}
 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
@@ -378,17 +378,17 @@ func (c *Connector) doRequest(
 				return nil, nil, err
 			}
 		case resp.StatusCode >= 500:
-			err := fmt.Errorf("%s %s HTTP %d: %s",
-				resourceName, req.URL.Redacted(),
-				resp.StatusCode, formatHTTPErrorBody(body))
+			err := &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
+				resourceName, c.redactURL(req.URL),
+				resp.StatusCode, formatHTTPErrorBody(body))}
 			c.reportRetryExhausted(resourceName, err)
 			return resp, body, err
 		case matchesEmptyResponse(resp, body, res.Response.Empty):
 			return resp, body, nil
 		case resp.StatusCode >= 400:
-			return resp, body, fmt.Errorf("%s %s HTTP %d: %s",
-				resourceName, req.URL.Redacted(),
-				resp.StatusCode, formatHTTPErrorBody(body))
+			return resp, body, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
+				resourceName, c.redactURL(req.URL),
+				resp.StatusCode, formatHTTPErrorBody(body))}
 		default:
 			return resp, body, nil
 		}

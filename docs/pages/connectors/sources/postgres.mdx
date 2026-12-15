@@ -27,7 +27,7 @@ read starts that table again.
 | `replication` | Connection | `standard` | `standard` for snapshot/incremental reads, `cdc` for logical replication. |
 | `schema` | Connection | `public` | Schema to read tables from. |
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
-| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks). `0` disables sharding. |
+| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks), and per window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
 | `max_conns` | Pipeline | pgx default | Maximum source connections. Set to at least the run's parallelism + 1. |
 | `scan_strategy` | Pipeline | `keyset` | One of `auto`, `keyset`, `bitmap`, `ctid`. See below. |
 | `encoding` | Pipeline | `native` | `native` (typed binary columns, JSON assembled client-side) or `jsonb` (server-side `to_jsonb`). |
@@ -83,25 +83,56 @@ The probe itself does not fail the run.
 
 ## Incremental
 
-Incremental mode requires a primary key and a `timestamp`/`timestamptz`
-`NOT NULL` cursor column. Filament auto-ranks conventional names
-(`updated_at`, `modified_at`, `last_modified_at`, `last_updated_at`,
-`updated`, `modified`) and accepts an explicit per-resource override for
-anything else. The application must advance the cursor on every insert and
-update. Static IDs and random UUIDs are not valid watermarks.
+Incremental mode requires a primary key and a `NOT NULL` cursor column of a
+`timestamp`, `timestamptz`, `smallint`, `integer` or `bigint` type. Filament
+suggests a timestamp with a conventional name (`updated_at`, `modified_at`,
+`last_modified_at`, `last_updated_at`, `updated`, `modified`), or a table's only
+eligible column, and uses it when no cursor is set. Any eligible column can be
+chosen per pipeline resource instead. The application must advance a
+timestamp cursor on every insert and update. An integer cursor such as a
+`bigserial` key picks up only rows whose value grows, so use one on an
+append-only table or when every update also raises the value.
+
+An integer cursor also needs values to become visible in order. A sequence
+hands out values when a transaction asks for them, not when it commits. A
+transaction can take `id = 10` and stay open while another commits `id = 11`.
+A run that reads `11` first moves the watermark past `10`, and an integer
+cursor takes no lookback, so `10` is never read. Use an integer cursor only
+when writers commit in value order, such as a single writer, and use CDC when
+concurrent writers cannot promise that.
 
 The watermark is compound, `(cursor, pk...)`, so rows sharing a timestamp are
 never skipped. Each cycle opens a repeatable-read transaction, captures the
 high watermark at the snapshot, and pages `low < key <= high` ordered by
-`(cursor, pk...)`. A default 300-second lookback rewinds the low bound to
-absorb late commits and clock skew. The resulting duplicates are handled by
-upsert.
+`(cursor, pk...)`. A timestamp cursor gets a default 300-second lookback that
+rewinds the low bound to absorb late commits and clock skew. The resulting
+duplicates are handled by upsert. An integer cursor takes no lookback.
 
 The first run captures the high watermark, then performs a keyset backfill in
 `incremental_backfill` mode. On completion it is promoted to steady-state
 incremental, so changes committed during the backfill are replayed rather
 than lost. Hard deletes are not observable through an update watermark. Use
 CDC when deletes must be replicated.
+
+### Start value
+
+A resource can set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that casts to the cursor's type, such as `2026-01-01` or `1500000`. A
+`timestamptz` start without an offset is read as UTC. Relative
+inputs such as `now` or `today` resolve to a new value on every run and are
+rejected. Changing the start value or the column restarts the resource from
+the new setting.
+
+A cursor must be a column. When `updated_at` is `NULL` until a row's first
+update, add a generated column that falls back to `created_at` and use it as
+the cursor. An index on it keeps reads fast.
+
+```sql
+ALTER TABLE users ADD COLUMN changed_at timestamptz NOT NULL
+  GENERATED ALWAYS AS (COALESCE(updated_at, created_at)) STORED;
+CREATE INDEX users_changed_at_idx ON users (changed_at, id);
+```
 
 ## CDC
 
@@ -161,11 +192,34 @@ provides that capability. Each selected table needs a primary key, and the
 source database needs logical replication enabled. No streaming-specific sink
 implementation is required.
 
-The default `snapshot_mode=initial` copies existing rows from a consistent
-snapshot, then streams changes retained from that snapshot's WAL position.
-The entire snapshot completes as one write boundary, even if it exceeds the
-configured boundary limits. A restart before its first checkpoint repeats the
-snapshot and catches up from retained WAL before certifying progress.
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it. Tables are read one at a time, in windows of `shard_pages` heap
+blocks. Each window is its own write boundary. Streamed changes are read between
+windows, about once per commit interval of the sink. The slot is acknowledged as
+those changes land, without waiting for the whole copy. A transaction left open
+on the source can still hold back WAL removal and vacuum.
+
+A restart resumes the copy at its last certified window, once transactions that
+were writing to the table at the restart have finished. Streamed changes continue
+meanwhile. A table starts its
+copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
+example, when a partition it copies is dropped, or when the copy runs past about
+a billion transactions. A partition added meanwhile does not restart it. The
+destination shows a table partly loaded until its last window lands. A table
+added to a running stream is read the same way and joins the stream once its
+copy completes.
+
+Rows that no transaction changed since the table's copy began land as plain
+inserts, without a merge, on sinks that support it. The other rows are collected
+across windows and go through the sink's merge together, before the next
+streamed changes. An append destination gets each row once, with two
+exceptions. A copy that starts over, after a rewrite for example, sends every
+row again. A row written under a savepoint in a transaction that was open when
+the copy began can arrive twice. A row changed during its table's copy arrives
+only as that change, without the version the copy began with. Creating the pipeline's slot waits for transactions already
+open on the source to finish. A table added to a running stream waits only for
+transactions already writing to that table, and the rest of the stream continues
+meanwhile.
 
 Set `snapshot_mode=none` to start with changes only. After a checkpoint is
 certified, restarts resume from that position without repeating the snapshot.
@@ -192,7 +246,17 @@ repeat after a failure between destination success and checkpoint persistence.
   - A "slot is active" error means another client still holds the route's slot.
   - A checkpoint older than the slot's confirmed position is a hard error.
     The WAL was consumed by another client, and the stream cannot be replayed.
-  - `TRUNCATE` of a tracked table fails the run.
+  - `TRUNCATE` of a tracked table is not replicated. A publication Filament
+    creates does not publish it, so the run continues and the destination keeps
+    the old rows. With merge writes, resync the table afterwards. A continuous resync
+    into Iceberg empties the destination table first. For other destinations,
+    empty the table yourself before the resync. An append destination keeps its
+    history and does not record the truncate, so do not empty it.
+  - A publication whose `publish` option includes `truncate` stops the run when
+    a tracked table is truncated after its copy began. Filament keeps that
+    option on a publication that already exists, even one it manages. A
+    truncate before a table's copy starts, or one the copy already read past, is
+    ignored, because the copy reads the emptied table.
   - An update carrying an unchanged TOAST column with no old value is an
     error. Set `REPLICA IDENTITY FULL` on that table.
 </Warning>
@@ -224,7 +288,8 @@ publication whole.
   Partition maintenance bypasses the change stream in these cases.
 
   - `ATTACH PARTITION` of a table that already holds rows adds them without
-    WAL inserts. Resync the resource to read them.
+    WAL inserts, even while the table is being copied. Resync the resource to
+    read them.
   - `DETACH PARTITION` removes rows without WAL deletes.
   - A foreign table partition has no WAL and cannot be read by ctid, so a full
     read or snapshot that includes one fails.

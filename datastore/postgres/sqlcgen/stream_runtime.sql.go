@@ -191,7 +191,7 @@ func (q *Queries) EndStreamAttempt(ctx context.Context, arg EndStreamAttemptPara
 const finishStoppedContinuousRun = `-- name: FinishStoppedContinuousRun :exec
 UPDATE runs r SET status=2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=$1 AND s.tenant_id=$2
-AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination<>'clean'))
+AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination NOT IN ('clean','reaped')))
 `
 
 type FinishStoppedContinuousRunParams struct {
@@ -585,6 +585,27 @@ func (q *Queries) PromoteStreamSuccessor(ctx context.Context, arg PromoteStreamS
 	return result.RowsAffected(), nil
 }
 
+const reapStreamAttempt = `-- name: ReapStreamAttempt :execrows
+UPDATE stream_attempts SET ended_at = coalesce(ended_at, clock_timestamp()), termination = 'reaped',
+ reason = CASE WHEN reason = '' THEN $1::text ELSE reason END
+WHERE token = $2 AND tenant_id = $3 AND claimed_at IS NOT NULL
+AND expires_at <= clock_timestamp() AND (ended_at IS NULL OR termination = 'unproven')
+`
+
+type ReapStreamAttemptParams struct {
+	Reason   string
+	Token    int64
+	TenantID string
+}
+
+func (q *Queries) ReapStreamAttempt(ctx context.Context, arg ReapStreamAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reapStreamAttempt, arg.Reason, arg.Token, arg.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewStreamAttempt = `-- name: RenewStreamAttempt :execrows
 UPDATE stream_attempts SET expires_at = GREATEST(expires_at, clock_timestamp() + $1::bigint * interval '1 microsecond')
 WHERE token = $2 AND tenant_id = $3 AND ended_at IS NULL AND expires_at > clock_timestamp()
@@ -602,6 +623,22 @@ func (q *Queries) RenewStreamAttempt(ctx context.Context, arg RenewStreamAttempt
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const replaceLatestStreamPositions = `-- name: ReplaceLatestStreamPositions :exec
+UPDATE stream_epochs e SET positions = $1 FROM replication_streams s
+WHERE s.id = $2 AND s.tenant_id = $3 AND e.stream_id = s.id AND e.epoch = s.last_epoch
+`
+
+type ReplaceLatestStreamPositionsParams struct {
+	Positions []byte
+	StreamID  string
+	TenantID  string
+}
+
+func (q *Queries) ReplaceLatestStreamPositions(ctx context.Context, arg ReplaceLatestStreamPositionsParams) error {
+	_, err := q.db.Exec(ctx, replaceLatestStreamPositions, arg.Positions, arg.StreamID, arg.TenantID)
+	return err
 }
 
 const replaceStoppedActivation = `-- name: ReplaceStoppedActivation :execrows

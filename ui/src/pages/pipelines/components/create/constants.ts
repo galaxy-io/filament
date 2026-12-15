@@ -1,11 +1,20 @@
 import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
 import { CircleIcon, InfinityIcon, StackIcon } from "@phosphor-icons/react";
 
-import { ExecutionMode, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
+import { ConnectorKind, ExecutionMode, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
 
 import { CreatePipelineModalStep } from "@/pages/pipelines/components/create/types";
 
 export const CREATE_PIPELINE_MODAL_CONNECTION_GHOST_COUNT = 4;
+
+export const CREATE_PIPELINE_MODAL_CONNECTOR_KIND_TO_EMPTY_DESCRIPTION_MAP: Record<
+  ConnectorKind,
+  string
+> = {
+  [ConnectorKind.UNSPECIFIED]: "Create a connection to use in this pipeline.",
+  [ConnectorKind.SOURCE]: "Create a source to read from.",
+  [ConnectorKind.SINK]: "Create a sink to write to.",
+};
 export const CREATE_PIPELINE_MODAL_CONNECTION_ROW_HEIGHT = 40;
 export const CREATE_PIPELINE_MODAL_CONNECTION_CARET_WIDTH = 12;
 
@@ -14,7 +23,7 @@ export const CREATE_PIPELINE_MODAL_COLUMN_WIDTH_CURSOR = 180;
 export const CREATE_PIPELINE_MODAL_COLUMN_WIDTH_WRITE_MODE = 160;
 export const CREATE_PIPELINE_MODAL_COLUMN_WIDTH_OPEN = 36;
 export const CREATE_PIPELINE_MODAL_OPEN_CARET_SIZE = 12;
-export const CREATE_PIPELINE_MODAL_RESOURCES_COLUMNS_PANE_WIDTH = 440;
+export const CREATE_PIPELINE_MODAL_RESOURCES_COLUMNS_PANE_WIDTH = "min(600px, calc(50vw - 32px))";
 export const CREATE_PIPELINE_MODAL_RESOURCES_COLUMNS_PANE_FIELD_HEIGHT = 32;
 export const CREATE_PIPELINE_MODAL_RESOURCES_COLUMNS_PANE_LABEL_WIDTH = 96;
 

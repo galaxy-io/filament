@@ -2,119 +2,74 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
+
+	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/streamkit"
 )
 
-// pump is the sole owner of PgConn. A bounded queue absorbs WAL while the
-// pipeline writes. When the queue fills, status updates and certified acknowledgements
-// still run, without allowing the decoder or sink to advance confirmed_flush_lsn.
-func (s *walSession) pump(ctx context.Context) {
-	defer close(s.done)
-	defer func() {
-		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if s.pumpErr == context.Canceled {
-			s.pumpErr = nil
-		}
-		s.pumpErr = errors.Join(s.pumpErr, s.conn.Close(c))
-	}()
-	tick := time.NewTicker(standbyStatusInterval)
-	defer tick.Stop()
-	status := func(c context.Context, lsn pglogrepl.LSN) error {
-		return pglogrepl.SendStandbyStatusUpdate(c, s.conn, pglogrepl.StandbyStatusUpdate{WALWritePosition: lsn, WALFlushPosition: lsn, WALApplyPosition: lsn})
-	}
-	acknowledge := func(req walAck) error {
-		err := ctx.Err()
-		if err == nil {
-			err = s.checkAuthority(req.ctx)
-		}
-		if err == nil && req.target < s.acknowledged {
-			err = errors.New("postgres continuous: acknowledgement regressed")
-		}
-		if err == nil {
-			err = status(req.ctx, req.target)
-		}
-		if err == nil {
-			s.acknowledged = req.target
-		}
-		req.done <- err
-		return err
-	}
-	if err := status(ctx, s.acknowledged); err != nil {
-		s.pumpErr = err
-		return
-	}
-	var pending *walEvent
-	for {
-		if pending != nil {
-			select {
-			case <-ctx.Done():
-				s.pumpErr = ctx.Err()
-				return
-			case req := <-s.acks:
-				if err := acknowledge(req); err != nil {
-					s.pumpErr = err
-					return
-				}
-			case <-tick.C:
-				if err := status(ctx, s.acknowledged); err != nil {
-					s.pumpErr = err
-					return
-				}
-			case s.events <- *pending:
-				pending = nil
-			}
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			s.pumpErr = ctx.Err()
-			return
-		case req := <-s.acks:
-			if err := acknowledge(req); err != nil {
-				s.pumpErr = err
-				return
-			}
-			continue
-		case <-tick.C:
-			if err := status(ctx, s.acknowledged); err != nil {
-				s.pumpErr = err
-				return
-			}
-			continue
-		default:
-		}
-		// A short receive deadline gives queued acknowledgements bounded service
-		// latency without concurrently using PgConn from another goroutine.
-		receive, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		raw, err := s.conn.ReceiveMessage(receive)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				s.pumpErr = ctx.Err()
-				return
-			}
-			if pgconn.Timeout(err) {
-				continue
-			}
-			s.pumpErr = fmt.Errorf("postgres continuous: receive WAL: %w", err)
-			return
-		}
-		pending, err = s.receiveWAL(ctx, raw)
-		if err != nil {
-			s.pumpErr = err
-			return
-		}
-	}
+// pgTransport is a pgoutput replication connection as a streamkit log
+// transport. The session's pump is its only user, so the connection is never
+// used from two goroutines. acknowledged is what standby status reports, and
+// only Confirm advances it, so confirmed_flush_lsn never passes certified
+// progress however far decoding runs ahead.
+type pgTransport struct {
+	conn         *pgconn.PgConn
+	acknowledged pglogrepl.LSN
 }
 
-func (s *walSession) receiveWAL(ctx context.Context, raw pgproto3.BackendMessage) (*walEvent, error) {
+var _ streamkit.LogTransport[walEvent] = (*pgTransport)(nil)
+
+// Receive waits briefly for the next WAL message. A keepalive is an event
+// with no data.
+func (t *pgTransport) Receive(ctx context.Context) (walEvent, bool, error) {
+	// A short receive deadline gives queued acknowledgements bounded service
+	// latency without using PgConn from another goroutine.
+	receive, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	raw, err := t.conn.ReceiveMessage(receive)
+	cancel()
+	if err != nil {
+		if ctx.Err() == nil && pgconn.Timeout(err) {
+			return walEvent{}, false, nil
+		}
+		return walEvent{}, false, fmt.Errorf("postgres continuous: receive WAL: %w", err)
+	}
+	event, err := t.receiveWAL(ctx, raw)
+	if err != nil || event == nil {
+		return walEvent{}, false, err
+	}
+	return *event, true, nil
+}
+
+// Confirm reports a certified position as written, flushed and applied.
+func (t *pgTransport) Confirm(ctx context.Context, through filament.Position) error {
+	lsn, err := pglogrepl.ParseLSN(string(through.Value))
+	if err != nil {
+		return err
+	}
+	if err := t.status(ctx, lsn); err != nil {
+		return err
+	}
+	t.acknowledged = lsn
+	return nil
+}
+
+// Heartbeat repeats the last confirmed position.
+func (t *pgTransport) Heartbeat(ctx context.Context) error { return t.status(ctx, t.acknowledged) }
+
+// Close ends the replication connection, dropping nothing.
+func (t *pgTransport) Close(ctx context.Context) error { return t.conn.Close(ctx) }
+
+func (t *pgTransport) status(ctx context.Context, lsn pglogrepl.LSN) error {
+	return pglogrepl.SendStandbyStatusUpdate(ctx, t.conn, pglogrepl.StandbyStatusUpdate{WALWritePosition: lsn, WALFlushPosition: lsn, WALApplyPosition: lsn})
+}
+
+func (t *pgTransport) receiveWAL(ctx context.Context, raw pgproto3.BackendMessage) (*walEvent, error) {
 	switch m := raw.(type) {
 	case *pgproto3.ErrorResponse:
 		return nil, pgconn.ErrorResponseToPgError(m)
@@ -129,7 +84,7 @@ func (s *walSession) receiveWAL(ctx context.Context, raw pgproto3.BackendMessage
 				return nil, err
 			}
 			if keepalive.ReplyRequested {
-				if err := pglogrepl.SendStandbyStatusUpdate(ctx, s.conn, pglogrepl.StandbyStatusUpdate{WALWritePosition: s.acknowledged, WALFlushPosition: s.acknowledged, WALApplyPosition: s.acknowledged}); err != nil {
+				if err := t.status(ctx, t.acknowledged); err != nil {
 					return nil, err
 				}
 			}

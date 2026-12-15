@@ -41,10 +41,18 @@ WHERE token = sqlc.arg(token) AND tenant_id = sqlc.arg(tenant_id) AND ended_at I
 -- name: EndStreamAttempt :execrows
 UPDATE stream_attempts SET ended_at = clock_timestamp(), termination = sqlc.arg(termination), reason = sqlc.arg(reason)
 WHERE token = sqlc.arg(token) AND tenant_id = sqlc.arg(tenant_id) AND ended_at IS NULL AND (NOT sqlc.arg(require_live)::boolean OR expires_at > clock_timestamp());
+-- name: ReapStreamAttempt :execrows
+UPDATE stream_attempts SET ended_at = coalesce(ended_at, clock_timestamp()), termination = 'reaped',
+ reason = CASE WHEN reason = '' THEN sqlc.arg(reason)::text ELSE reason END
+WHERE token = sqlc.arg(token) AND tenant_id = sqlc.arg(tenant_id) AND claimed_at IS NOT NULL
+AND expires_at <= clock_timestamp() AND (ended_at IS NULL OR termination = 'unproven');
 -- name: ListReconcilableStreamIDs :many
 SELECT id FROM replication_streams
 WHERE tenant_id = sqlc.arg(tenant_id) AND status = 0 AND current_run_id IS NOT NULL AND id::text > sqlc.arg(after_id)::text
 ORDER BY id::text LIMIT sqlc.arg(page_limit);
+-- name: ReplaceLatestStreamPositions :exec
+UPDATE stream_epochs e SET positions = sqlc.arg(positions) FROM replication_streams s
+WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id) AND e.stream_id = s.id AND e.epoch = s.last_epoch;
 -- name: LatestStreamPositions :one
 SELECT e.positions FROM replication_streams s JOIN stream_epochs e ON e.stream_id = s.id AND e.epoch = s.last_epoch
 WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id);
@@ -81,7 +89,7 @@ WHERE id=sqlc.arg(stream_id) AND tenant_id=sqlc.arg(tenant_id) AND desired_state
 -- name: FinishStoppedContinuousRun :exec
 UPDATE runs r SET status=2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=sqlc.arg(stream_id) AND s.tenant_id=sqlc.arg(tenant_id)
-AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination<>'clean'));
+AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination NOT IN ('clean','reaped')));
 
 -- name: MarkContinuousRunStarted :exec
 UPDATE runs SET status=1,started_at=coalesce(started_at,clock_timestamp()),updated_at=clock_timestamp()

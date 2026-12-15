@@ -15,6 +15,7 @@ import FieldEnum from "@/components/fields/FieldEnum";
 import FieldInt from "@/components/fields/FieldInt";
 import FieldList from "@/components/fields/FieldList";
 import FieldObject from "@/components/fields/FieldObject";
+import FieldReadOnly from "@/components/fields/FieldReadOnly";
 import FieldSecret from "@/components/fields/FieldSecret";
 import FieldString from "@/components/fields/FieldString";
 import type { FieldComponent } from "@/components/fields/types";
@@ -46,6 +47,8 @@ interface FieldProps {
   path?: string;
   getError?: (path: string) => string | undefined;
   storedSecretRefs?: Record<string, string>;
+  component?: FieldComponent;
+  isFlat?: boolean;
 }
 
 const Field: FC<FieldProps> = ({
@@ -57,50 +60,66 @@ const Field: FC<FieldProps> = ({
   path = field.name,
   getError,
   storedSecretRefs,
+  component,
+  isFlat = false,
 }) => {
   const label = useMemo(() => formatFieldName(field.name), [field.name]);
 
   if (field.type === FieldType.OBJECT && field.fields.length > 0) {
     const objectValue = isJsonObject(value) ? value : {};
-    const displayValue = { ...getFieldDefaults(field.fields), ...objectValue };
+    const displayValue = { ...getFieldDefaults(field.fields, objectValue), ...objectValue };
     const error = getError?.(path);
+    const children = (
+      <Flex
+        alignItems={AlignItems.START}
+        direction={FlexDirection.COLUMN}
+        gap={isFlat ? 12 : 16}
+        fillWidth
+      >
+        {field.fields
+          .filter((child) => isFieldVisible(child, displayValue))
+          .map((child) => (
+            <Field
+              key={child.name}
+              field={child}
+              value={displayValue[child.name] ?? null}
+              onChange={(childValue) =>
+                onChange({
+                  ...objectValue,
+                  [child.name]: childValue,
+                })
+              }
+              variant={variant}
+              isDisabled={isDisabled}
+              path={`${path}.${child.name}`}
+              getError={getError}
+              storedSecretRefs={storedSecretRefs}
+              isFlat={isFlat}
+            />
+          ))}
+        {error && (
+          <Text size={TextSize.BODY_SM} variant={TextVariant.ERROR}>
+            {error}
+          </Text>
+        )}
+      </Flex>
+    );
+    if (isFlat) {
+      return children;
+    }
     return (
       <Box fillWidth>
         <Widget isCollapsible variant={WidgetVariant.PRIMARY} header={label} defaultIsOpen>
-          <Flex alignItems={AlignItems.START} direction={FlexDirection.COLUMN} gap={16} fillWidth>
-            {field.fields
-              .filter((child) => isFieldVisible(child, displayValue))
-              .map((child) => (
-                <Field
-                  key={child.name}
-                  field={child}
-                  value={displayValue[child.name] ?? null}
-                  onChange={(childValue) =>
-                    onChange({
-                      ...objectValue,
-                      [child.name]: childValue,
-                    })
-                  }
-                  variant={variant}
-                  isDisabled={isDisabled}
-                  path={`${path}.${child.name}`}
-                  getError={getError}
-                  storedSecretRefs={storedSecretRefs}
-                />
-              ))}
-            {error && (
-              <Text size={TextSize.BODY_SM} variant={TextVariant.ERROR}>
-                {error}
-              </Text>
-            )}
-          </Flex>
+          {children}
         </Widget>
       </Box>
     );
   }
 
-  const Component = FIELD_TYPE_TO_FIELD_COMPONENT_MAP[field.type];
-  if (!Component) return null;
+  const Component = field.readOnly
+    ? FieldReadOnly
+    : (component ?? FIELD_TYPE_TO_FIELD_COMPONENT_MAP[field.type]);
+  if (!Component || (field.readOnly && (value === null || value === ""))) return null;
 
   return (
     <Component

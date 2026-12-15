@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -96,7 +97,6 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		types:     types,
 		resumable: resumable || mode == filament.WriteAppend,
 		copier:    map[*arrow.Schema]*copier{},
-		keys:      map[*arrow.Schema]*copier{},
 	}
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {
@@ -107,12 +107,11 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	if len(tbl.keyIdx) > 0 {
 		tbl.temp = pgx.Identifier{"_filament_" + resource}.Sanitize()
-		tbl.keysTemp = pgx.Identifier{"_filament_" + resource + "_keys"}.Sanitize()
+		tbl.mergeTemp = pgx.Identifier{"_filament_" + resource + "_merge"}.Sanitize()
 		tbl.tempSQL = tempTableSQL(tbl.temp, idents, types, true)
 		tbl.upsertSQL = upsertSQL(tbl)
-		keyIdents, keyTypes := pick(idents, tbl.keyIdx), pick(types, tbl.keyIdx)
-		tbl.keysTempSQL = tempTableSQL(tbl.keysTemp, keyIdents, keyTypes, false)
-		tbl.deleteSQL = deleteSQL(tbl.qualified, tbl.keysTemp, keyIdents)
+		tbl.mergeTempSQL = mergeTempSQL(tbl.mergeTemp, idents, types)
+		tbl.mergeSQL = mergeSQL(tbl)
 	}
 	t.installTable(resource, tbl, schema)
 	return nil
@@ -240,13 +239,52 @@ func upsertSQL(tbl *table) string {
 	return q + "UPDATE SET " + strings.Join(sets, ", ")
 }
 
-// deleteSQL removes every destination row whose key is in the keys temp table.
-func deleteSQL(qualified, keysTemp string, keyIdents []string) string {
-	where := make([]string, len(keyIdents))
-	for i, k := range keyIdents {
-		where[i] = "t." + k + " = k." + k
+// mergeTempSQL creates the merge fold's temp table: the destination's
+// columns, nullable since a delete carries only its key, then each row's
+// position and operation.
+func mergeTempSQL(name string, idents, types []string) string {
+	cols := make([]string, len(idents), len(idents)+2)
+	for i := range idents {
+		cols[i] = idents[i] + " " + types[i]
 	}
-	return fmt.Sprintf("DELETE FROM %s AS t USING %s AS k WHERE %s", qualified, keysTemp, strings.Join(where, " AND "))
+	cols = append(cols, "_ord integer", "_op smallint")
+	return "CREATE TEMP TABLE IF NOT EXISTS " + name + " (" + strings.Join(cols, ", ") + "); TRUNCATE " + name
+}
+
+// mergeSQL folds the merge temp table into the destination. The last row per
+// key decides: a delete removes the key, anything else inserts it or updates
+// it by primary key. The DELETE runs as its own statement before the upsert,
+// so the upsert sees its effect. Inside one statement, as a data-modifying
+// WITH, it would not: a batch that deletes one row and inserts another with
+// the same value of a unique non-key column would fail on the deleted row. The
+// two statements go in one string, one round trip in the caller's transaction.
+func mergeSQL(tbl *table) string {
+	keys := pick(tbl.idents, tbl.keyIdx)
+	keySet := map[string]bool{}
+	match := make([]string, len(keys))
+	for i, k := range keys {
+		keySet[k] = true
+		match[i] = "t." + k + " = s." + k
+	}
+	var sets []string
+	for _, id := range tbl.idents {
+		if !keySet[id] {
+			sets = append(sets, id+" = excluded."+id)
+		}
+	}
+	cols, keyList := strings.Join(tbl.idents, ", "), strings.Join(keys, ", ")
+	del := strconv.Itoa(int(rowmodel.OpDelete))
+	last := func(selected string) string {
+		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, tbl.mergeTemp, keyList)
+	}
+	q := fmt.Sprintf("DELETE FROM %s AS t USING %s WHERE %s AND s._op = %s; "+
+		"INSERT INTO %s (%s) SELECT %s FROM %s WHERE s._op <> %s ON CONFLICT (%s) DO ",
+		tbl.qualified, last(keyList), strings.Join(match, " AND "), del,
+		tbl.qualified, cols, cols, last(cols), del, keyList)
+	if len(sets) == 0 {
+		return q + "NOTHING"
+	}
+	return q + "UPDATE SET " + strings.Join(sets, ", ")
 }
 
 func pick[T any](all []T, idx []int) []T {

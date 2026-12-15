@@ -1,0 +1,30 @@
+resources:
+  # Pixels belong to a business and can be associated with several ad accounts.
+  - name: pixels
+    path: /ad_accounts/{ad_account_id}/pixels
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      id: string
+      business_id: string?
+      name: string?
+      automatic_matching_config: json?
+      enhanced_signal_collection_config: json?
+      created_by: string?
+      modified_by: string?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+  - name: apps
+    path: /ad_accounts/{ad_account_id}/apps
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [ad_account_id, id]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      id: string
+      raw: {path: $, type: json, mode: remainder}

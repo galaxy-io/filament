@@ -1,11 +1,11 @@
 import { type FC, useCallback, useMemo } from "react";
 
 import { create, type JsonValue } from "@bufbuild/protobuf";
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon } from "@phosphor-icons/react";
+import { ArrowLeftIcon, CheckIcon } from "@phosphor-icons/react";
 import { keepPreviousData } from "@tanstack/react-query";
 import { match } from "ts-pattern";
 
-import Beacon, { BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
+import Beacon, { BeaconShape, BeaconVariant } from "@galaxy-io/dls/beacons/Beacon";
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Alert, { AlertVariant } from "@galaxy-io/dls/feedback/Alert";
 import SelectInput from "@galaxy-io/dls/inputs/SelectInput";
@@ -19,19 +19,19 @@ import { useToast } from "@galaxy-io/dls/toast/useToast";
 
 import type { ConfigField, ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
-import {
-  type ConnectorSpec,
-  GetConnectorRequestSchema,
-  ValidateConfigRequestSchema,
-} from "@/gen/ingestion/v1/connectors_pb";
+import { type ConnectorSpec, ValidateConfigRequestSchema } from "@/gen/ingestion/v1/connectors_pb";
 
+import { ALCHEMY_CONNECTOR, ALCHEMY_FUNCTION_FIELD } from "@/components/alchemy/constants";
 import { CONNECTOR_KIND_TO_NOUN_MAP } from "@/components/connections/constants";
 import { formatConnectorName, getConnectorFamily } from "@/components/connections/utils";
 import Field from "@/components/fields/Field";
+import type { FieldComponent } from "@/components/fields/types";
 import { getConnectionScopedFields, isFieldVisible } from "@/components/fields/utils";
 
 import { getConnectorVersions } from "@/pages/connections/components/create/utils";
+import ConnectionFormAlchemyFunction from "@/pages/connections/components/form/ConnectionFormAlchemyFunction";
 import ConnectionFormHeader from "@/pages/connections/components/form/ConnectionFormHeader";
+import ConnectionFormIngestionToggle from "@/pages/connections/components/form/ConnectionFormIngestionToggle";
 import ConnectionFormPreviewAlert from "@/pages/connections/components/form/ConnectionFormPreviewAlert";
 import {
   useConnectionFormActions,
@@ -39,16 +39,19 @@ import {
 } from "@/pages/connections/components/form/ConnectionFormProvider";
 import ConnectionFormWrapper from "@/pages/connections/components/form/ConnectionFormWrapper";
 import {
+  type ConnectionFormIngestion,
   ConnectionFormPhase,
   type ConnectionFormState,
 } from "@/pages/connections/components/form/types";
 import {
   getConnectionFormConfig,
+  getConnectionFormIngestion,
   getUnplacedValidationErrors,
 } from "@/pages/connections/components/form/utils";
 import { createRequiredFieldsValidationErrorMap } from "@/pages/connections/components/form/validation";
 
 import {
+  createGetConnectorInput,
   useGetConnectorQuery,
   useListConnectorsQuery,
   useValidateConfigMutation,
@@ -58,6 +61,10 @@ import { IS_DEBUG } from "@/constants";
 
 import { getErrorMessage, isNotFoundError } from "@/utils/errors";
 import { getNameError, isNameValid } from "@/utils/validation";
+
+const CONNECTION_FORM_FIELD_TO_COMPONENT_MAP: Record<string, FieldComponent | undefined> = {
+  [`${ALCHEMY_CONNECTOR}.${ALCHEMY_FUNCTION_FIELD}`]: ConnectionFormAlchemyFunction,
+};
 
 interface ConnectionFormProps {
   isOpen: boolean;
@@ -94,7 +101,7 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
   const { toast } = useToast();
 
   const { data, error, isError } = useGetConnectorQuery({
-    input: create(GetConnectorRequestSchema, { connector: connectorName, kind: connectorKind }),
+    input: createGetConnectorInput(connectorName, connectorKind),
     options: { retry: false, placeholderData: keepPreviousData },
   });
   const connector = data?.connector;
@@ -219,8 +226,11 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
     return config[fieldName] ?? null;
   };
 
+  const ingestionField = connector?.webhook?.ingestionField || undefined;
   const fieldValues = Object.fromEntries(fields.map((f) => [f.name, getFieldValue(f.name)]));
-  const visibleFields = fields.filter((field) => isFieldVisible(field, fieldValues));
+  const visibleFields = fields.filter(
+    (field) => field.name !== ingestionField && isFieldVisible(field, fieldValues),
+  );
   const unplacedErrors = state.shouldShowErrors
     ? getUnplacedValidationErrors(state.validationErrors, visibleFields)
     : [];
@@ -228,6 +238,16 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
   const renderBody = () => {
     return (
       <>
+        {ingestionField && (
+          <ConnectionFormIngestionToggle
+            value={getConnectionFormIngestion(getFieldValue(ingestionField))}
+            isLocked={!!connectionId}
+            isDisabled={isDisabled}
+            onChange={(ingestion: ConnectionFormIngestion) =>
+              handleFieldChange(ingestionField, ingestion)
+            }
+          />
+        )}
         <TextInput
           value={state.name}
           onChange={handleNameChange}
@@ -239,7 +259,7 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
           fillWidth
           autoFocus
         />
-        {onConnectorChange && versionOptions.length > 0 && (
+        {onConnectorChange && versionOptions.length > 1 && (
           <SelectInput
             label="API version"
             options={versionOptions}
@@ -258,6 +278,7 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
             getError={getFieldError}
             isDisabled={isDisabled}
             storedSecretRefs={secretRefs}
+            component={CONNECTION_FORM_FIELD_TO_COMPONENT_MAP[`${connectorName}.${field.name}`]}
           />
         ))}
       </>
@@ -269,20 +290,30 @@ const ConnectionForm: FC<ConnectionFormProps> = ({
       .with(ConnectionFormPhase.IDLE, ConnectionFormPhase.ERROR, () => (
         <Button
           label="Validate"
-          icon={ArrowRightIcon}
+          hotKeys={["mod", "enter"]}
+          shouldBindHotKey
           onClick={handleTestConnection}
           isDisabled={isDisabled}
-          isIconTrailing
         />
       ))
-      .with(ConnectionFormPhase.VALIDATING, () => <Button label="Validate" isLoading />)
+      .with(ConnectionFormPhase.VALIDATING, () => (
+        <Button label="Validate" hotKeys={["mod", "enter"]} isLoading />
+      ))
       .with(ConnectionFormPhase.VALIDATED, () => (
         <Flex alignItems={AlignItems.CENTER} gap={16}>
-          <Beacon variant={BeaconVariant.SUCCESS} label="Connected" />
-          <Button label={submitLabel} icon={CheckIcon} onClick={handleSubmit} />
+          <Beacon shape={BeaconShape.SQUARE} variant={BeaconVariant.SUCCESS} label="Connected" />
+          <Button
+            label={submitLabel}
+            icon={CheckIcon}
+            hotKeys={["mod", "enter"]}
+            shouldBindHotKey
+            onClick={handleSubmit}
+          />
         </Flex>
       ))
-      .with(ConnectionFormPhase.SUBMITTING, () => <Button label={submitLabel} isLoading />)
+      .with(ConnectionFormPhase.SUBMITTING, () => (
+        <Button label={submitLabel} hotKeys={["mod", "enter"]} isLoading />
+      ))
       .exhaustive();
   };
 
