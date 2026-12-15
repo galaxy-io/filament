@@ -92,7 +92,6 @@ func TestDeliveryContractJSON(t *testing.T) {
 		sink,
 		filament.Boundary{MaxWait: time.Second},
 	)
-
 	if err != nil {
 		t.Fatal(err)
 	}

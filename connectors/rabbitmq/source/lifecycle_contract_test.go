@@ -24,7 +24,6 @@ func newContractSession(t *testing.T) *session {
 			return nil
 		},
 	)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +74,6 @@ func TestLifecycleContractIdleRead(t *testing.T) {
 			MaxWait: 10 * time.Millisecond,
 		},
 	)
-
 	if err != nil {
 		t.Fatal(err)
 	}

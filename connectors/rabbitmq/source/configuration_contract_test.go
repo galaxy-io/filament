@@ -47,12 +47,21 @@ func TestConfigurationContractStreams(t *testing.T) {
 		raw  any
 		want []string
 	}{
-		{"typed slice", []string{"orders", "customers"},
-			[]string{"orders", "customers"}},
-		{"generic slice", []any{"orders", "customers"},
-			[]string{"orders", "customers"}},
-		{"mixed slice", []any{"orders", 42, nil, "customers"},
-			[]string{"orders", "customers"}},
+		{
+			"typed slice",
+			[]string{"orders", "customers"},
+			[]string{"orders", "customers"},
+		},
+		{
+			"generic slice",
+			[]any{"orders", "customers"},
+			[]string{"orders", "customers"},
+		},
+		{
+			"mixed slice",
+			[]any{"orders", 42, nil, "customers"},
+			[]string{"orders", "customers"},
+		},
 		{"unsupported value", 42, nil},
 		{"missing value", nil, nil},
 	}

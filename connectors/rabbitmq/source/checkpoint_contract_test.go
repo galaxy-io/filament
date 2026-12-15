@@ -23,7 +23,6 @@ func TestCheckpointContractInitialAcknowledgement(t *testing.T) {
 		&controlRecorder{},
 		filament.Boundary{MaxWait: time.Second},
 	)
-
 	if err != nil {
 		t.Fatal(err)
 	}
