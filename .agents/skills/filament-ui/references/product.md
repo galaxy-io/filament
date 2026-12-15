@@ -122,7 +122,7 @@ Seven flows carry the product, four to set it up and three to operate it. A new 
 
 **Who and why.** Anyone opens Filament to confirm everything is fine, then leaves.
 
-**The path.** Observability, the default landing page, under the Filament wordmark. Before setup is complete it shows the setup checklist instead.
+**The path.** Observability, the default landing page, under the Filament wordmark. Before setup is complete the same page shows the setup screen, a sentence of buttons for the next step over a static ghost of the dashboard.
 
 **How it should feel.** Answered in seconds, without scrolling. Above the fold, in order of attention.
 
