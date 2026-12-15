@@ -347,10 +347,16 @@ func testReanchor(t *testing.T, a Adapter, r Rewriter, opts Options, open func(*
 				h := scenario(t, a, opts, dst, table)
 				h.open()
 				for round := 1; h.epoch < 3 || h.baseline.Owed != owed; round++ {
+					// Windows read back to back until the log is due, and an
+					// owed cursor clears only at a merge, which waits for
+					// the log or the table's end. Waiting out MaxAge lets the
+					// log take its turn after every window, so a baseline
+					// read faster than that is not owed to its last window.
+					time.Sleep(h.boundary.MaxAge)
 					h.step()
 					churn(h, table, round)
 					if h.baseline.Done {
-						t.Fatal("the baseline finished first")
+						t.Fatalf("the baseline finished first: %s", cursorJSON(h.baseline))
 					}
 				}
 				if down {

@@ -147,8 +147,13 @@ func (s *Store) TransitionRun(
 		return filament.RunState{}, fmt.Errorf("transition run %q from status %d: %w", id, current, filament.ErrVersionConflict)
 	}
 	if opts.ResetExecution {
+		cmdSeq, err := resumeCommandSeqValue(opts.CommandSeq)
+		if err != nil {
+			return filament.RunState{}, err
+		}
 		if err := q.ResetRunExecution(ctx, sqlcgen.ResetRunExecutionParams{
 			TenantID: string(tenant), RunID: string(id), Status: status, PreserveProgress: opts.PreserveProgress,
+			ResumeCommandSeq: cmdSeq,
 		}); err != nil {
 			return filament.RunState{}, fmt.Errorf("datastore/postgres: reset run transition: %w", err)
 		}
@@ -173,6 +178,13 @@ func runStatusValue(status filament.RunStatus) (int16, error) {
 		return 0, fmt.Errorf("datastore/postgres: run status %d is out of range", status)
 	}
 	return int16(status), nil //nolint:gosec // bounds checked above
+}
+
+func resumeCommandSeqValue(seq uint64) (int64, error) {
+	if seq > 1<<63-1 {
+		return 0, fmt.Errorf("datastore/postgres: resume command seq %d is out of range", seq)
+	}
+	return int64(seq), nil //nolint:gosec // bounds checked above
 }
 
 // CreateRun inserts the run or promotes a pre-created RunScheduled row; a row
@@ -315,6 +327,9 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 		}, row.Error, row.CpuSeconds, row.MemoryPeakBytes)
 	if err != nil {
 		return filament.RunState{}, err
+	}
+	if row.ResumeCommandSeq > 0 {
+		r.ResumeCommandSeq = uint64(row.ResumeCommandSeq) //nolint:gosec // positive checked above
 	}
 
 	resources, err := s.ListResources(ctx, tenant, id)
