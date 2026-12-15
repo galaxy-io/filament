@@ -88,4 +88,7 @@ message ValidateTransformResponse {
   repeated TransformExpressionType expression_types = 4;
   // output_arrow_schema is output_columns as an Arrow IPC schema, to seed an alchemy contract.
   bytes output_arrow_schema = 5;
+  // yaml is the transform as the yaml document a definition is written in,
+  // empty when it did not parse.
+  string yaml = 6;
 }

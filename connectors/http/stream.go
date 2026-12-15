@@ -44,14 +44,14 @@ func (c *Connector) streamResource(
 
 	resp, err := c.streamClient.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("stream request: %w", err)
+		return 0, fmt.Errorf("stream request: %w", c.redactTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 		return 0, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("stream %s/%s %s HTTP %d: %s",
-			c.manifest.Name, res.Name, req.URL.Redacted(),
+			c.manifest.Name, res.Name, c.redactURL(req.URL),
 			resp.StatusCode, errs.FormatTruncated(string(body)))}
 	}
 

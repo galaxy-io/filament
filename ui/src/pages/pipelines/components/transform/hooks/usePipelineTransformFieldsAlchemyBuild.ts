@@ -16,7 +16,10 @@ import {
 } from "@/api/queries/alchemy";
 import { createValidateTransformQueryKey } from "@/api/queries/transforms";
 
-export const usePipelineTransformFieldsAlchemyBuild = (step: TransformEditableStep) => {
+export const usePipelineTransformFieldsAlchemyBuild = (
+  step: TransformEditableStep,
+  isEnabled: boolean,
+) => {
   const pinned =
     step.kind === TransformStepKind.ALCHEMY && step.function !== "" && step.version > 0
       ? step
@@ -24,7 +27,7 @@ export const usePipelineTransformFieldsAlchemyBuild = (step: TransformEditableSt
   const queryClient = useQueryClient();
   const { data } = useGetAlchemyFunctionQuery({
     input: createGetAlchemyFunctionInput(pinned?.function ?? "", pinned?.version ?? 0),
-    options: { enabled: pinned !== undefined },
+    options: { enabled: isEnabled && pinned !== undefined },
   });
   const isBuilding = pinned !== undefined && data?.versionStatus === AlchemyVersionStatus.BUILDING;
   const wasBuilding = useRef(isBuilding);

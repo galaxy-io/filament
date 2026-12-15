@@ -23,12 +23,12 @@ This skill lets an engineer who does not usually write frontend ship a Filament 
 | Writing the URL | `navigate({ to: "." })` | `useFilamentSearchUpdate`, `useFilamentNavigate`, `FilamentPath`, `createFilamentHref`. Never an absolute path or a route id |
 | int64 in the URL | a serialization patch in `main.tsx` | no patch. `z.coerce.bigint()` and the router writes primitives with `String` |
 | One record | `DescriptionList` | `KeyValueList` + `KeyValueListRow` |
-| Status marks | `Beacon` for the live state of a row | run status is always a square `PipelineRunStatusSwatch`. `Beacon` only for non-run live state |
+| Status marks | a round `Beacon` for the live state of a row | every status mark is a square `Beacon` (`shape={BeaconShape.SQUARE}`), never a round one. Run status goes through `PipelineRunStatusBeacon`. It pulses only while the thing is happening now |
 | Components | arrow functions, named exports allowed | `const X: FC<XProps>`, one default export per file |
 | Comments | none that restate the code | zero comments. Only `biome-ignore` |
 | `styled` | two or three per file at most | no hard cap, but as few as possible. Props first, always |
 | Gates | typecheck, lint, format, build | `pnpm check`, the [workflow.md](./references/workflow.md) greps and the route-tree diff |
-| Icon-only tooltips | always | not on the canvas panel chrome (open panel, Back, Delete, Close, the activity header), `ariaLabel` only |
+| Icon-only tooltips | always | not on the canvas panel chrome (open panel, Back, Delete, Close, the activity header), the transform step row and modal controls, or the `BaseHeader` Close, `ariaLabel` only |
 
 ## The product in one glance
 
@@ -103,7 +103,7 @@ import { formatTimestamp } from "@/utils/format";
 - One `PRIMARY` button per view. Others `SECONDARY`, low emphasis and icon-only `TERTIARY`, `ERROR` only for delete or irreversible.
 - Cards are `Widget`s. `Box` is for layout. Text goes through `Text` and `Span`, never raw `<p>` or `<span>`.
 - Every field has a visible label. Placeholders are examples ending in three dots. Components never validate, pass `error` as `string | undefined`.
-- Icon-only controls need `ariaLabel` and a `tooltip` with the same words. The canvas panel chrome is the one exception and carries `ariaLabel` only ([product.md](./references/product.md#interaction-rules)).
+- Icon-only controls need `ariaLabel` and a `tooltip` with the same words. The canvas panel chrome, the transform step controls and the `BaseHeader` Close are the exceptions and carry `ariaLabel` only ([product.md](./references/product.md#interaction-rules)).
 - `variant` is meaning, `color` is category, never both. No hex, margins or shadows.
 - Pass `tooltip` on a `Chip`. Wrapping it in `Tooltip` turns it into a button.
 - A missing DLS piece is composed from DLS parts with as little `styled` as possible, then requested as a GitHub issue on `galaxy-io/dls`. Never select a DLS internal class.
@@ -135,7 +135,7 @@ These are Filament's choices. galaxy-ui's component tables cover the rest.
 | Detail of an entity | it has parts: a page with `tabs` · one record beside its list: a `Drawer` opened by a search param through `FilamentLayout` |
 | Blocking task | `Modal` opened by a `Flow` param · multi-step: a provider folder + `Stepper` sidebar |
 | Yes/no before an action | `useConfirm` + DLS `ConfirmDialog` (`confirmValue` + `isMatch` for a danger zone, an `Alert` as `children` for a caveat) |
-| Lasting problem on screen | `Alert` (`variant` for status, `color` for a category such as the schedule banner) · result of an action: `useToast()` · status value: `Chip` · run status: `PipelineRunStatusSwatch` |
+| Lasting problem on screen | `Alert` (`variant` for status, `color` for a category such as the schedule banner) · result of an action: `useToast()` · status value: `Chip` · run status: `PipelineRunStatusBeacon` |
 | Loading | whole view `PendingLayout` · known shape `Skeleton` in a sized `Box` · chart/table `isLoading` |
 | Nothing to show | DLS `EmptyLayout` (`graphic` for a feature first-run graphic) · filtered: `EmptyLayout icon={MagnifyingGlassIcon}` · went wrong: DLS `ErrorLayout` |
 | One record | `KeyValueList` + `KeyValueListRow` · JSON payload: `CodeBlock` · nested table: `InfiniteTable hasHeader={false}` |
@@ -181,7 +181,7 @@ The build prefixes every class with `filament-`, which keeps the module's styles
 - [ ] One primary action. Only deletes and data or credential loss are confirmed, by name.
 - [ ] Loading, empty, filtered-empty, error and permission states designed, and all different. Failures stacked, summary over raw.
 - [ ] Copy is plain, sentence case, verb buttons, specific errors. Times relative with an absolute tooltip in lists.
-- [ ] Every field labelled, every icon-only control has `ariaLabel` + `tooltip` (except the canvas panel chrome), charts and tables have `ariaLabel`.
+- [ ] Every field labelled, every icon-only control has `ariaLabel` + `tooltip` (except the canvas panel chrome, the transform step controls and the `BaseHeader` Close), charts and tables have `ariaLabel`.
 - [ ] Keyboard. `C`, `/` and `⌘↵` bound where they apply, rows open with `↵`, overlays close on Escape and restore focus, palette items added.
 - [ ] Files, names, state, URL params and queries follow the app conventions. `pnpm check` passes, the [workflow.md](./references/workflow.md) greps print nothing, `src/host/routeTree.gen.ts` is committed.
 - [ ] Screenshots of the changed screen in Dark, in Light and at 1024px wide.

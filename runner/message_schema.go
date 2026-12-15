@@ -74,11 +74,23 @@ func messageEpochCommit(cfg ContinuousConfig, ref filament.EpochRef, coverage fi
 	return filament.EpochCommit{Completion: proof, Certificate: cert}
 }
 
+// openContinuousStream opens the source's session. A source that returns a
+// constructor's results fails with a nil pointer in a non-nil interface, which
+// the attempt's cleanup would close, so a failure returns no session at all.
 func openContinuousStream(ctx context.Context, cfg ContinuousConfig, opts filament.StreamOpenOpts) (filament.StreamSession, error) {
-	if opts.MessageSchemaPolicy != "" {
-		return cfg.Source.(filament.MessageSchemaSource).OpenMessageStream(ctx, opts)
+	open := openStream(cfg.Source, opts.MessageSchemaPolicy != "")
+	session, err := open(ctx, opts)
+	if err != nil {
+		return nil, err
 	}
-	return cfg.Source.(filament.StreamSource).OpenStream(ctx, opts)
+	return session, nil
+}
+
+func openStream(src filament.Source, messages bool) func(context.Context, filament.StreamOpenOpts) (filament.StreamSession, error) {
+	if messages {
+		return src.(filament.MessageSchemaSource).OpenMessageStream
+	}
+	return src.(filament.StreamSource).OpenStream
 }
 
 func observeSchemaEvents(ctx context.Context, em *emitter) context.Context {

@@ -9,9 +9,7 @@ import { t } from "@galaxy-io/dls/theme/tokens/t";
 import {
   usePipelineTransformFieldsActions,
   usePipelineTransformFieldsEnvironment,
-  usePipelineTransformFieldsState,
 } from "@/pages/pipelines/components/transform/PipelineTransformFieldsProvider";
-import PipelineTransformFieldsStepCard from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepCard";
 import PipelineTransformFieldsStepRow from "@/pages/pipelines/components/transform/PipelineTransformFieldsStepRow";
 import {
   type TransformStep,
@@ -41,7 +39,6 @@ const PipelineTransformFieldsStepItem: FC<PipelineTransformFieldsStepItemProps> 
   issues,
   hasDivider,
 }) => {
-  const { draft } = usePipelineTransformFieldsState();
   const { openStep } = usePipelineTransformFieldsActions();
   const { isReadOnly } = usePipelineTransformFieldsEnvironment();
   const {
@@ -64,16 +61,12 @@ const PipelineTransformFieldsStepItem: FC<PipelineTransformFieldsStepItemProps> 
       $isDragging={isDragging}
     >
       {hasDivider && <Divider />}
-      {draft?.id === step.id ? (
-        <PipelineTransformFieldsStepCard draft={draft} handle={handle} />
-      ) : (
-        <PipelineTransformFieldsStepRow
-          step={step}
-          issues={issues}
-          handle={handle}
-          onOpen={canOpen ? () => openStep(step.id) : undefined}
-        />
-      )}
+      <PipelineTransformFieldsStepRow
+        step={step}
+        issues={issues}
+        handle={handle}
+        onOpen={canOpen ? () => openStep(step.id) : undefined}
+      />
     </Slot>
   );
 };

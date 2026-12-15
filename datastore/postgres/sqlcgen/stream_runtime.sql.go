@@ -625,6 +625,22 @@ func (q *Queries) RenewStreamAttempt(ctx context.Context, arg RenewStreamAttempt
 	return result.RowsAffected(), nil
 }
 
+const replaceLatestStreamPositions = `-- name: ReplaceLatestStreamPositions :exec
+UPDATE stream_epochs e SET positions = $1 FROM replication_streams s
+WHERE s.id = $2 AND s.tenant_id = $3 AND e.stream_id = s.id AND e.epoch = s.last_epoch
+`
+
+type ReplaceLatestStreamPositionsParams struct {
+	Positions []byte
+	StreamID  string
+	TenantID  string
+}
+
+func (q *Queries) ReplaceLatestStreamPositions(ctx context.Context, arg ReplaceLatestStreamPositionsParams) error {
+	_, err := q.db.Exec(ctx, replaceLatestStreamPositions, arg.Positions, arg.StreamID, arg.TenantID)
+	return err
+}
+
 const replaceStoppedActivation = `-- name: ReplaceStoppedActivation :execrows
 UPDATE replication_streams SET current_run_id=$1,run_spec=$2,desired_state='enabled',
  desired_revision=desired_revision+1,updated_at=clock_timestamp()

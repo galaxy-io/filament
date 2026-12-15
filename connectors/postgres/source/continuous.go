@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,20 +15,21 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/internal/stream"
+	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/streamkit"
 )
 
 var _ filament.StreamSource = (*Source)(nil)
 
-// OpenStream opens one persistent pgoutput session. An uncertified initial
-// snapshot completes before the session returns its first candidate coverage.
+// OpenStream opens one persistent pgoutput session. Baselines are read in
+// windows between WAL reads, each window its own epoch (see baseline.go).
 func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (_ filament.StreamSession, result error) {
 	lifecycle, err := stream.NewSourceLifecycle(opts.Attempt, opts.CheckAuthority)
 	if err != nil {
 		return nil, err
 	}
-	// Continuous workers carry admitted identity directly. Derive the same
-	// consumer name as planning, rather than sharing the bounded default slot.
+	// Workers carry admitted identity directly. Derive the same consumer name
+	// as planning.
 	plan, err := s.PlanReplicationStream(filament.ReplicationStreamPlanningRequest{ReplicationStreamID: opts.Attempt.StreamID, Config: filament.NewConfig(nil)})
 	if err != nil {
 		return nil, err
@@ -44,8 +47,87 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err := lifecycle.CheckAuthority(ctx); err != nil {
 		return nil, err
 	}
+	tracked, err := s.trackedTables(ctx, opts.Resources)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensurePublication(ctx, opts.Resources); err != nil {
+		return nil, err
+	}
+	conn, err := s.replicationConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if result != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = conn.Close(cleanup)
+		}
+	}()
+	system, err := pglogrepl.IdentifySystem(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	domain := filament.DomainKey{Domain: "postgres:" + s.slotName, Incarnation: fmt.Sprintf("%s/%d/%s", system.SystemID, system.Timeline, system.DBName)}
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	if err != nil {
+		return nil, err
+	}
+	start, slot, err := s.resumeStream(ctx, conn, domain, positions)
+	if err != nil {
+		return nil, err
+	}
+	// The changes a baseline table's anchor sees are in its windows, and it has
+	// no use for any before its anchor, so the decoder drops both.
+	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains, appends: opts.Appends}
+	work, planned, err := s.planBaselines(ctx, opts, cursors, len(positions) == 0, decoder)
+	if err != nil {
+		return nil, err
+	}
+	activated := streamkit.PendingMembers(opts)
+	if work != nil {
+		activated = nil
+	}
+	if err := lifecycle.CheckAuthority(ctx); err != nil {
+		return nil, err
+	}
+	if err := pglogrepl.StartReplication(ctx, conn, s.slotName, start, pglogrepl.StartReplicationOptions{PluginArgs: []string{"proto_version '1'", "publication_names '" + s.publication + "'"}}); err != nil {
+		return nil, err
+	}
+	// A table that rejoins the stream waits until the log is read to here.
+	head, err := currentLSNFrom(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	wal := &walSession{domain: domain, start: start, position: start, source: s, baseline: work, decoder: decoder}
+	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: wal, MembershipRevision: opts.MembershipRevision})
+	sessionOpts := streamkit.LogSessionOptions[walEvent]{
+		Fresh: len(positions) == 0,
+		Name:  "postgres continuous", Domain: domain, Codec: LSNCodec{},
+		Start: walPosition(start), Confirmed: walPosition(slot.start),
+		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,
+		Transport: &pgTransport{conn: conn, acknowledged: slot.start}, Decoder: wal,
+		Activated: activated, HeartbeatInterval: standbyStatusInterval,
+		// PostgreSQL sends nothing while it decodes a large transaction, so
+		// silence proves nothing. Its keepalives say how far it has read.
+		Head: walPosition(head), Polled: true,
+		CurrentHead: func(ctx context.Context) (filament.Position, error) {
+			now, err := currentLSNFrom(ctx, s.pool)
+			return walPosition(now), err
+		},
+		OnMembership: baselines.MembershipChanged,
+	}
+	if baselines != nil {
+		sessionOpts.Turn = baselines
+	}
+	return streamkit.NewLogSession(ctx, sessionOpts)
+}
+
+// trackedTables loads each streamed table's schema, which must have a key.
+func (s *Source) trackedTables(ctx context.Context, resources []string) (map[string]*cdcTable, error) {
 	tracked := map[string]*cdcTable{}
-	for _, resource := range opts.Resources {
+	for _, resource := range resources {
 		if _, exists := tracked[resource]; exists {
 			return nil, errors.New("postgres continuous: duplicate resource")
 		}
@@ -58,63 +140,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		}
 		tracked[resource] = &cdcTable{schema: model, pks: model.PrimaryKey}
 	}
-	if err := s.ensurePublication(ctx, opts.Resources); err != nil {
-		return nil, err
-	}
-	bootstrap, err := s.planContinuousSnapshot(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := s.replicationConn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if result != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			bootstrap.close(cleanup)
-			_ = conn.Close(cleanup)
-		}
-	}()
-	system, err := pglogrepl.IdentifySystem(ctx, conn)
-	if err != nil {
-		return nil, err
-	}
-	domain := filament.DomainKey{Domain: "postgres:" + s.slotName, Incarnation: fmt.Sprintf("%s/%d/%s", system.SystemID, system.Timeline, system.DBName)}
-	start, slot, err := s.resumeStream(ctx, conn, domain, opts.CommittedPositions)
-	if err != nil {
-		return nil, err
-	}
-	if err := bootstrap.open(ctx, slot); err != nil {
-		return nil, err
-	}
-	if err := lifecycle.CheckAuthority(ctx); err != nil {
-		return nil, err
-	}
-	if err := pglogrepl.StartReplication(ctx, conn, s.slotName, start, pglogrepl.StartReplicationOptions{PluginArgs: []string{"proto_version '1'", "publication_names '" + s.publication + "'"}}); err != nil {
-		return nil, err
-	}
-	pumpCtx, cancel := context.WithCancel(ctx)
-	session := &walSession{
-		conn: conn, domain: domain, lifecycle: lifecycle, start: start, acknowledged: slot.start, bootstrap: bootstrap, cancel: cancel, events: make(chan walEvent, 64), acks: make(chan walAck), done: make(chan struct{}), checkAuthority: opts.CheckAuthority,
-		decoder: s.walDecoder(opts, tracked, bootstrap), activated: pendingMembers(opts), membershipRevision: opts.MembershipRevision,
-	}
-	go session.pump(pumpCtx)
-	return session, nil
-}
-
-// walDecoder builds the session's decoder. A pending member's changes below
-// the point its baseline was exported at are already in that baseline, so the
-// decoder floors them there.
-func (s *Source) walDecoder(opts filament.StreamOpenOpts, tracked map[string]*cdcTable, bootstrap *continuousSnapshot) *pgCDCRun {
-	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}}
-	if bootstrap != nil {
-		for _, member := range bootstrap.members {
-			decoder.floors[member] = bootstrap.target
-		}
-	}
-	return decoder
+	return tracked, nil
 }
 
 // boundTo copies the source onto an admitted stream's slot and, when managed,
@@ -133,188 +159,86 @@ type walEvent struct {
 	start    pglogrepl.LSN
 	progress pglogrepl.LSN
 }
-type walAck struct {
-	ctx    context.Context
-	target pglogrepl.LSN
-	done   chan error
-}
+
+// walSession decodes pgoutput for a streamkit.LogSession and reads baseline
+// windows for its streamkit.Baselines. Only the session's reader calls it.
 type walSession struct {
-	conn           *pgconn.PgConn
-	domain         filament.DomainKey
-	lifecycle      stream.SourceLifecycle
-	decoder        *pgCDCRun
-	start          pglogrepl.LSN
-	acknowledged   pglogrepl.LSN // owned exclusively by pump
-	checkAuthority func(context.Context) error
-	cancel         context.CancelFunc
-	events         chan walEvent
-	acks           chan walAck
-	done           chan struct{}
-	pumpErr        error // read only after done closes
-	bootstrap      *continuousSnapshot
-	// activated are the pending members this session admits. The first
-	// coverage that returns reports them, after any baseline they needed.
-	activated          []string
-	membershipRevision int64
-	txn                string
-	skip               bool
+	domain  filament.DomainKey
+	decoder *pgCDCRun
+	start   pglogrepl.LSN
+	source  *Source
+	// position is the last complete WAL position the session reported, which
+	// baseline epochs carry unchanged.
+	position pglogrepl.LSN
+	baseline *baselineWork
+	txn      string
+	skip     bool
 }
 
-// Read cuts a batch only after a complete source transaction. Row/byte/age
-// targets are soft: a large transaction is never split across sink commits.
-func (s *walSession) Read(ctx context.Context, out filament.StreamRecordSink, b filament.Boundary) (coverage filament.Coverage, result error) {
-	if err := s.lifecycle.CheckRead(ctx); err != nil {
-		return coverage, err
+var (
+	_ streamkit.LogDecoder[walEvent] = (*walSession)(nil)
+	_ streamkit.BaselineReader       = (*walSession)(nil)
+)
+
+// InTransaction reports a decoded BEGIN without its COMMIT.
+func (s *walSession) InTransaction() bool { return s.txn != "" }
+
+// Decode applies one WAL message. A keepalive carries no data, only the
+// position the server has decoded and sent everything before.
+func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, event walEvent) (streamkit.LogStep, error) {
+	if len(event.data) == 0 {
+		return streamkit.LogStep{Through: walPosition(event.progress)}, nil
 	}
-	if b.MaxRecords <= 0 || b.MaxWait <= 0 || b.MaxAge < 0 || b.MaxBytes < 0 {
-		return coverage, errors.New("postgres continuous: invalid boundary")
-	}
-	defer func() {
-		if result != nil {
-			s.lifecycle.Fail(result)
-		}
-	}()
 	s.decoder.sink = out
-	// Snapshot and WAL use the same session-long inlet and writer cache.
-	tracker, err := streamkit.NewBoundaryTracker(b)
+	before := s.decoder.emitted
+	completed, err := s.decodeEvent(ctx, out, event)
 	if err != nil {
-		return coverage, err
+		return streamkit.LogStep{}, err
 	}
-	defer tracker.Close()
-	var end, bootstrapTarget pglogrepl.LSN
-	if s.bootstrap != nil {
-		bootstrapTarget = s.bootstrap.target
-		if err := s.readSnapshot(ctx, out); err != nil {
-			return coverage, err
-		}
-		end = s.start
+	step := streamkit.LogStep{Rows: s.decoder.emitted - before, Bytes: int64(len(event.data))}
+	if completed != 0 {
+		step.Completed = walPosition(completed)
 	}
-	finish := func() (filament.Coverage, error) {
-		if end == 0 {
-			return filament.Coverage{}, nil
-		}
-		if err := out.Control(ctx, filament.Control{Kind: filament.ProgressBoundary, Domain: s.domain, Position: walPosition(end)}); err != nil {
-			return filament.Coverage{}, err
-		}
-		c := filament.Coverage{Positions: filament.DomainPositions{s.domain: walPosition(end)}, Activated: s.activated}
-		s.activated = nil
-		return c, s.lifecycle.MarkRead(c)
-	}
-	for {
-		if s.txn == "" && (bootstrapTarget != 0 && end >= bootstrapTarget || bootstrapTarget == 0 && tracker.Requested()) {
-			return finish()
-		}
-		select {
-		case <-ctx.Done():
-			return coverage, ctx.Err()
-		case <-tracker.Wake():
-			// A snapshot retry must catch up to its consistent point even after a
-			// soft deadline. Otherwise old WAL could overwrite the new baseline.
-		case <-s.done:
-			return coverage, s.pumpFailure()
-		case event := <-s.events:
-			if len(event.data) == 0 {
-				if bootstrapTarget != 0 && s.txn == "" {
-					end = max(end, event.progress)
-				}
-				continue
-			}
-			before := s.decoder.emitted
-			completed, err := s.decodeEvent(ctx, out, event)
-			if err != nil {
-				return coverage, err
-			}
-			end = max(end, completed)
-			if rows := s.decoder.emitted - before; rows > 0 {
-				if err := tracker.Add(rows, int64(len(event.data))); err != nil {
-					return coverage, err
-				}
-			}
-		}
-	}
+	return step, nil
 }
 
-// checkRelation rejects layout drift rather than silently parsing WAL into an
-// obsolete Arrow schema. Restart with a reviewed schema after such a failure.
+// checkRelation rejects a layout that changes under the session rather than
+// silently parsing WAL into an obsolete Arrow schema. Restart with a reviewed
+// schema after such a failure.
 func (s *walSession) checkRelation(m *pglogrepl.RelationMessage) error {
-	table, ok := s.decoder.tracked[m.RelationName]
-	if !ok || m.Namespace != s.decoder.schema {
+	if _, ok := s.decoder.tracked[m.RelationName]; !ok || m.Namespace != s.decoder.schema {
 		return nil
 	}
-	if previous := s.decoder.relations[m.RelationID]; previous != nil && !reflect.DeepEqual(previous.message, m) {
-		return errors.New("postgres continuous: relation changed during session")
+	previous := s.decoder.relations[m.RelationID]
+	if previous == nil || previous.provisional || reflect.DeepEqual(previous.message, m) {
+		return nil
 	}
+	return errors.New("postgres continuous: relation changed during session")
+}
+
+// layoutDrift compares a WAL layout with the schema its table is read into,
+// and reports separately whether a key column is affected.
+func layoutDrift(m *pglogrepl.RelationMessage, table *cdcTable) (key bool, drift error) {
 	for _, f := range table.schema.Fields {
-		found := false
-		for _, c := range m.Columns {
-			if c.Name == f.Name {
-				typ, _ := typeFor(c.DataType, f)
-				if typ.logical != f.Logical {
-					return fmt.Errorf("postgres continuous: type changed for %s.%s", m.RelationName, f.Name)
-				}
-				found = true
-				break
-			}
+		err := columnDrift(m, f)
+		if err == nil {
+			continue
 		}
-		if !found {
-			return fmt.Errorf("postgres continuous: column %s missing", f.Name)
-		}
+		drift = cmp.Or(drift, err)
+		key = key || slices.Contains(table.pks, f.Name)
+	}
+	return key, drift
+}
+
+func columnDrift(m *pglogrepl.RelationMessage, f rowmodel.Field) error {
+	i := slices.IndexFunc(m.Columns, func(c *pglogrepl.RelationMessageColumn) bool { return c.Name == f.Name })
+	if i < 0 {
+		return fmt.Errorf("postgres continuous: a change to %s lacks column %s, which was added or selected after it; resync the table", m.RelationName, f.Name)
+	}
+	if typ, _ := typeFor(m.Columns[i].DataType, f); typ.logical != f.Logical {
+		return fmt.Errorf("postgres continuous: the type of %s.%s changed after a change was logged; resync the table", m.RelationName, f.Name)
 	}
 	return nil
-}
-
-func (s *walSession) Acknowledge(ctx context.Context, c filament.Coverage) error {
-	if err := s.lifecycle.CheckAcknowledge(ctx, c); err != nil {
-		return err
-	}
-	target, err := pglogrepl.ParseLSN(string(c.Positions[s.domain].Value))
-	if err != nil {
-		return err
-	}
-	request := walAck{ctx: ctx, target: target, done: make(chan error, 1)}
-	select {
-	case s.acks <- request:
-	case <-s.done:
-		return s.pumpFailure()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case err := <-request.done:
-		if err != nil {
-			s.lifecycle.Fail(err)
-			return err
-		}
-		return s.lifecycle.MarkAcknowledged(c)
-	case <-s.done:
-		return s.pumpFailure()
-	case <-ctx.Done():
-		s.lifecycle.Fail(ctx.Err())
-		return ctx.Err()
-	}
-}
-
-func (s *walSession) pumpFailure() error {
-	if s.pumpErr != nil {
-		return s.pumpErr
-	}
-	return errors.New("postgres continuous: replication session closed")
-}
-
-func (s *walSession) Close(ctx context.Context) error {
-	if closed, err := s.lifecycle.Closed(); closed {
-		return err
-	}
-	s.cancel()
-	s.bootstrap.close(ctx)
-	select {
-	case <-s.done:
-		err := s.pumpErr
-		s.lifecycle.MarkClosed(err)
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 // resumeStream checks certified progress against retained WAL before starting I/O.
@@ -342,7 +266,8 @@ func (s *Source) resumeStream(ctx context.Context, conn *pgconn.PgConn, domain f
 			return 0, replicationSlotState{}, errors.New("postgres continuous: certified slot is missing; refusing to skip retained WAL")
 		}
 	}
-	slot, err := s.ensureReplicationSlot(ctx, conn)
+	// Each baseline takes a snapshot of its own.
+	slot, err := s.ensureReplicationSlot(ctx, conn, "NOEXPORT_SNAPSHOT")
 	if err != nil {
 		return 0, replicationSlotState{}, err
 	}
@@ -378,6 +303,12 @@ func (s *walSession) decodeEvent(ctx context.Context, out filament.StreamRecordS
 		}
 		s.txn = strconv.FormatUint(uint64(m.Xid), 10)
 		s.skip = m.FinalLSN < s.start
+		if !s.skip {
+			s.baseline.applied(m.Xid)
+			if err := s.boundRecent(ctx); err != nil {
+				return 0, err
+			}
+		}
 		if !s.skip {
 			if err := out.Control(ctx, filament.Control{Kind: filament.TxnBegin, Domain: s.domain, Position: walPosition(m.FinalLSN), TxnID: s.txn}); err != nil {
 				return 0, err

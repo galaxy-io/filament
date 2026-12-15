@@ -254,7 +254,7 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 			rb = newRecordBuf(st.budget)
 			st.buf[resource] = rb
 		}
-		mode = rb.writeMode(mode)
+		mode = rb.commitMode(mode)
 		if mode == writeModeAppend && rb.count == 0 {
 			continue
 		}
@@ -280,8 +280,9 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 		}
 		return err
 	}
-	// Every resource committed, so close deletes no data files; it only frees
-	// buffers and temp files, and a failure there does not undo the commit.
+	// Every resource committed, so close deletes no data files but those of a
+	// baseline landing the table already held. Otherwise it only frees buffers
+	// and temp files. A failure there does not undo the commit.
 	for _, rb := range st.buf {
 		_ = rb.close(ctx)
 	}
@@ -335,10 +336,10 @@ func (s *Sink) commitJobs(ctx context.Context, st *stage, jobs []commitJob, work
 
 // commitTable commits one job. A commit that loses a race to another writer
 // landed nothing, so it is rebuilt from a fresh load and tried again. Replace
-// is not retried: that would discard the other writer's rows.
+// and truncate are not retried: that would discard the other writer's rows.
 func (s *Sink) commitTable(ctx context.Context, job commitJob) error {
 	retries := commitRetries
-	if job.mode == writeModeReplace {
+	if job.mode == writeModeReplace || job.rb.truncate {
 		retries = 0
 	}
 	for attempt := 0; ; attempt++ {

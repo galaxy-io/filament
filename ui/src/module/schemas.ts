@@ -37,11 +37,17 @@ export const filamentLayoutSearchSchema = z.object({
   resources: z.array(z.string()).optional().catch(undefined),
   resyncResources: z.array(z.string()).optional().catch(undefined),
   returnFlow: z.literal(Flow.CREATE_PIPELINE).optional().catch(undefined),
+  alchemyRequest: z.string().optional().catch(undefined),
+  alchemyFunctionId: z.string().optional().catch(undefined),
+  alchemyFunctionVersion: z.coerce.string().optional().catch(undefined),
 });
 
 export type FilamentLayoutSearch = z.infer<typeof filamentLayoutSearchSchema>;
 
-export type FilamentFlowSeed = Omit<FilamentLayoutSearch, "flow" | "connectionId">;
+export type FilamentFlowSeed = Omit<
+  FilamentLayoutSearch,
+  "flow" | "connectionId" | "alchemyRequest" | "alchemyFunctionId" | "alchemyFunctionVersion"
+>;
 
 export const teamSearchSchema = z.object({
   view: z.enum(SettingsTeamView).optional().catch(undefined),
@@ -87,9 +93,6 @@ export const pipelineCanvasSearchSchema = z.object({
   showActivity: z.boolean().optional().catch(undefined),
   view: z.enum(PipelineCanvasView).optional().catch(undefined),
   sinks: z.array(z.string()).optional().catch(undefined),
-  alchemyRequest: z.string().optional().catch(undefined),
-  alchemyFunctionId: z.string().optional().catch(undefined),
-  alchemyFunctionVersion: z.coerce.string().optional().catch(undefined),
 });
 
 export type PipelineCanvasSearch = z.infer<typeof pipelineCanvasSearchSchema>;

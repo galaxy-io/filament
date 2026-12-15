@@ -115,7 +115,7 @@ const PipelineTransformFieldsActionPicker: FC<PipelineTransformFieldsActionPicke
       isSearchable={!isDisabled && options.length > TRANSFORM_SELECT_SEARCH_THRESHOLD}
       pinnedIds={offersAlchemy ? [ALCHEMY_ENTRY.option.id] : undefined}
       placeholder="Choose an action..."
-      variant={SelectInputVariant.TERTIARY}
+      variant={SelectInputVariant.SECONDARY}
       size={SelectInputSize.MEDIUM}
       isError={isError}
       isDisabled={isDisabled}

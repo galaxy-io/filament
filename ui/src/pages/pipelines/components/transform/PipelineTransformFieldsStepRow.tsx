@@ -27,7 +27,7 @@ const PipelineTransformFieldsStepRow: FC<PipelineTransformFieldsStepRowProps> = 
   onOpen,
 }) => (
   <PipelineTransformFieldsStepSurface $isHoverable={onOpen !== undefined}>
-    <PipelineTransformFieldsStepHeader isOpen={false} onToggle={onOpen} handle={handle}>
+    <PipelineTransformFieldsStepHeader onOpen={onOpen} handle={handle}>
       <Flex alignItems={AlignItems.START} gap={8} fillWidth>
         <FlexItem grow={1} minWidth={0}>
           <PipelineTransformFieldsStepSummary step={step} />

@@ -17,7 +17,7 @@ var (
 	ValidBodyEncodings = []string{"json", "form", "multipart", "raw", "none", ""}
 	ValidResponseRoots = []string{"array", "object", ""}
 
-	ValidPaginationTypes  = []string{"cursor", "offset", "page", "link_header", "next_url", "none", ""}
+	ValidPaginationTypes  = []string{"cursor", "offset", "page", "link_header", "next_url", "last_record", "none", ""}
 	ValidPaginationInject = []string{"body", "query", "header", ""}
 
 	ValidIncrementalInject = []string{"query", "body", "header", "state"}
@@ -26,6 +26,9 @@ var (
 	ValidStreamTypes = []string{"ndjson", "sse", "chunked_array"}
 
 	ValidRateLimitResetFormats = []string{"unix_seconds", "seconds_from_now", "http_date", ""}
+
+	ValidWriteOps     = []string{"upsert", "insert", "update", "delete"}
+	ValidWriteMethods = []string{"POST", "PUT", "PATCH", "DELETE"}
 )
 
 // VersionHeaders are request headers vendors use to pin an API version. A

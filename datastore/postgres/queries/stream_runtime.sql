@@ -50,6 +50,9 @@ AND expires_at <= clock_timestamp() AND (ended_at IS NULL OR termination = 'unpr
 SELECT id FROM replication_streams
 WHERE tenant_id = sqlc.arg(tenant_id) AND status = 0 AND current_run_id IS NOT NULL AND id::text > sqlc.arg(after_id)::text
 ORDER BY id::text LIMIT sqlc.arg(page_limit);
+-- name: ReplaceLatestStreamPositions :exec
+UPDATE stream_epochs e SET positions = sqlc.arg(positions) FROM replication_streams s
+WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id) AND e.stream_id = s.id AND e.epoch = s.last_epoch;
 -- name: LatestStreamPositions :one
 SELECT e.positions FROM replication_streams s JOIN stream_epochs e ON e.stream_id = s.id AND e.epoch = s.last_epoch
 WHERE s.id = sqlc.arg(stream_id) AND s.tenant_id = sqlc.arg(tenant_id);

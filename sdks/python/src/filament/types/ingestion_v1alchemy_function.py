@@ -43,6 +43,17 @@ class IngestionV1AlchemyFunction(UniversalBaseModel):
     runtime_handler_path: typing_extensions.Annotated[
         typing.Optional[str], FieldMetadata(alias="runtimeHandlerPath"), pydantic.Field(alias="runtimeHandlerPath")
     ] = None
+    scalar_input: typing_extensions.Annotated[
+        typing.Optional[bool],
+        FieldMetadata(alias="scalarInput"),
+        pydantic.Field(
+            alias="scalarInput",
+            description="scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs.",
+        ),
+    ] = None
+    """
+    scalar_input is true when every field of the current version's Arrow input is a scalar, which the Alchemy source needs.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

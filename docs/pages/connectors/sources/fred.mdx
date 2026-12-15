@@ -1,0 +1,51 @@
+---
+title: "FRED source connector"
+sidebarTitle: "FRED"
+description: "Read economic data series, observations, releases, and sources from FRED"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-fred-dark.svg"
+---
+
+Connector ID `fred`
+
+The FRED source reads economic time series from FRED (Federal Reserve Economic Data), the database maintained by the Federal Reserve Bank of St. Louis. It reads metadata and observations for the series you choose, plus the release and source catalogs. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and targets [FRED API version 1](https://fred.stlouisfed.org/docs/api/fred/). The connector is in preview.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_key` | Connection | | Required. Secret. FRED API key. |
+| `series_ids` | Connection | | Required. Comma-separated FRED series IDs, such as `GDP,UNRATE,CPIAUCSL`. |
+
+Request a free API key from your [FRED account](https://fredaccount.stlouisfed.org/apikeys). The series ID is shown next to the title of every series page on the FRED website.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `releases` | `GET /fred/releases` | |
+| `sources` | `GET /fred/sources` | |
+| `series` | `GET /fred/series` | |
+| `series_observations` | `GET /fred/series/observations` | |
+
+All resources are selected by default.
+
+`series` has one row per configured series, with its title, frequency, units, seasonal adjustment, observation range, and last update time. `last_updated` is kept as the string FRED returns, such as `2013-08-14 08:36:05-05`, because it is not an RFC 3339 timestamp.
+
+`series_observations` has one row per date for each configured series, keyed on `series_id` and `date`. FRED returns missing observations as `.`, so `value` is a string. Cast it to a number in the destination after filtering out `.`.
+
+`releases` lists every release of economic data, such as the Employment Situation or the Consumer Price Index release. `sources` lists the agencies that publish them.
+
+Every row reflects current values. Earlier vintages from ALFRED are not read. FRED has hundreds of thousands of series, so the connector reads only the series you list rather than the full catalog.
+
+## Modes
+
+All resources use full reads. FRED revises past observations, so an incremental read on the observation date would miss revisions to earlier dates. Use **full replace** write mode to keep `series_observations` in step with the current values.
+
+## Behavior
+
+- **Auth**: FRED API version 1 accepts the key only as the `api_key` query parameter, so every request carries it there. HTTP error messages show it as `REDACTED`.
+- **Connection test**: reads the first page of `releases`, so it checks the key without needing a series ID.
+- **Pagination**: `series_observations` uses offset pagination with up to 100,000 observations per page. `releases` and `sources` use offset pagination with up to 1,000 rows per page. `series` returns one series per request.
+- **Rate limiting**: throttled at 1.5 requests per second. FRED allows 120 requests per minute per API key before returning HTTP 429.
+- **Series fan-out**: `series` and `series_observations` make one request per configured series ID. An unknown series ID fails the read.
+- The `raw` column preserves unmapped response fields as JSON.

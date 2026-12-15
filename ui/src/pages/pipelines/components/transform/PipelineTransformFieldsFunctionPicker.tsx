@@ -51,12 +51,11 @@ const PipelineTransformFieldsFunctionPicker: FC<PipelineTransformFieldsFunctionP
       options={options}
       value={fn || null}
       onChange={(id) => onChange(id ?? "")}
-      isClearable
       isSearchable={
         !isDisabled && !isInputPending && options.length > TRANSFORM_SELECT_SEARCH_THRESHOLD
       }
       placeholder={isInputPending ? "Complete the input first..." : "Choose a function..."}
-      variant={SelectInputVariant.TERTIARY}
+      variant={SelectInputVariant.SECONDARY}
       size={SelectInputSize.MEDIUM}
       isError={isError}
       isDisabled={isDisabled || isInputPending}
