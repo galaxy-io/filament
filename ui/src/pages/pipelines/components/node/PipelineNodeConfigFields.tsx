@@ -38,6 +38,7 @@ const PipelineNodeConfigFields: FC<PipelineNodeConfigFieldsProps> = ({
           onChange(createConfigFieldValues(scopedFields, config, field.name, value))
         }
         isDisabled={isDisabled}
+        isFlat
       />
     ))}
   </Flex>

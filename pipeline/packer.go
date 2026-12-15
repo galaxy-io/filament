@@ -104,7 +104,8 @@ func (p *Pipeline) packer(ctx context.Context) {
 			case b.Control != nil:
 				flushAll(time.Time{})
 				submit([]queuedBatch{item}, nil)
-			case b.Drained || plan == nil || !plan.Invokes():
+			case b.Drained || plan == nil || !plan.Invokes() || plan.Reshapes():
+				// A plan that changes the row count cannot be split back into a pack's batches.
 				flush(b.Resource)
 				submit([]queuedBatch{item}, plan)
 			default:
@@ -194,7 +195,14 @@ func (p *Pipeline) runPack(ctx context.Context, j *packJob) {
 	rows, err = j.plan.Apply(ctx, p.alloc, in)
 	in.Release()
 	in = nil
+	if err == nil {
+		err = operationsAligned(j.items, rows)
+	}
 	if err != nil {
+		if rows != nil {
+			rows.Release()
+			rows = nil
+		}
 		f := Failure{Resource: first.Resource, Scope: ScopeResource, Err: transformError(fmt.Errorf("transform %s seq %d-%d: %w", first.Resource, first.Seq, j.items[len(j.items)-1].batch.Seq, err))}
 		p.rejectItems(owned, f.Err)
 		releaseItems(owned)
@@ -202,14 +210,7 @@ func (p *Pipeline) runPack(ctx context.Context, j *packJob) {
 		return
 	}
 	elapsed := time.Since(started)
-	var offset int64
-	out := make([]queuedBatch, len(j.items))
-	for i, item := range j.items {
-		n := int64(item.batch.NumRows())
-		out[i] = item
-		out[i].batch = item.batch.WithRows(rows.NewSlice(offset, offset+n))
-		offset += n
-	}
+	out, offset := splitRows(j.items, rows)
 	releaseItems(j.items)
 	owned = out
 	rows.Release()
@@ -221,6 +222,37 @@ func (p *Pipeline) runPack(ctx context.Context, j *packJob) {
 			events.BatchTransformedEvent{Records: n, Bytes: item.batch.Bytes(), Duration: elapsed * time.Duration(n) / time.Duration(total)}))
 	}
 	j.out = out
+}
+
+// operationsAligned rejects a changed row count for batches whose rows each carry an operation.
+func operationsAligned(items []queuedBatch, rows arrow.RecordBatch) error {
+	var want int64
+	carried := false
+	for _, item := range items {
+		want += int64(item.batch.NumRows())
+		carried = carried || item.batch.Operations().Len() > 0
+	}
+	if carried && rows.NumRows() != want {
+		return fmt.Errorf("returned %d rows for %d that carry operations", rows.NumRows(), want)
+	}
+	return nil
+}
+
+// splitRows hands rows back to the batches they came from and returns how many it handed out. A lone batch takes
+// them all, whatever their count.
+func splitRows(items []queuedBatch, rows arrow.RecordBatch) ([]queuedBatch, int64) {
+	var offset int64
+	out := make([]queuedBatch, len(items))
+	for i, item := range items {
+		n := int64(item.batch.NumRows())
+		if len(items) == 1 {
+			n = rows.NumRows()
+		}
+		out[i] = item
+		out[i].batch = item.batch.WithRows(rows.NewSlice(offset, offset+n))
+		offset += n
+	}
+	return out, offset
 }
 
 func batchRows(items []queuedBatch) []arrow.RecordBatch {
