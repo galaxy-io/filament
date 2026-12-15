@@ -54,6 +54,19 @@ func TestMySQLStatementsWithoutRows(t *testing.T) {
 		// refused is what the refusal says, empty for none.
 		refused string
 	}{
+		{"spaced", func(int) []string { return []string{"TRUNCATE TABLE test . %t"} }, "truncated"},
+		{"comment", func(int) []string {
+			return []string{partition("%t"), "ALTER TABLE %t DROP /* maintenance */ PARTITION p0"}
+		}, "partition statement"},
+		{"case", func(n int) []string {
+			return []string{partition("%t"), fmt.Sprintf("ALTER TABLE STMT_%d DROP PARTITION p0", n)}
+		}, "partition statement"},
+		{"literal", func(int) []string {
+			return []string{"CREATE TABLE %o_literal (v varchar(64) DEFAULT ') START TRANSACTION')"}
+		}, ""},
+		{"statement", func(int) []string {
+			return []string{"SET SESSION binlog_format='STATEMENT'", "INSERT INTO %t VALUES (6, 'lost')", "SET SESSION binlog_format='ROW'"}
+		}, "statement"},
 		{"xa elsewhere", func(n int) []string {
 			return append(xa(fmt.Sprintf("o%d", n), "INSERT INTO %o VALUES (5, 'x')", false), xa(fmt.Sprintf("p%d", n), "INSERT INTO %o VALUES (6, 'x')", true)...)
 		}, ""},
@@ -415,5 +428,46 @@ func TestMySQLContinuousRequiresRowMetadata(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "binlog_row_metadata is MINIMAL") {
 		t.Fatalf("open = %v, want a refusal without binlog_row_metadata=FULL", err)
+	}
+}
+
+// A lost dump connection after an XID must end the session. Reopening from
+// the certified set skips that transaction and delivers the next one.
+func TestMySQLContinuousDisconnectAfterCommit(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.DB.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE reconnect (id bigint PRIMARY KEY, v text NOT NULL)")
+	first := openStream(t, ctx, db, "reconnect", 62502, nil)
+	exec("INSERT INTO reconnect VALUES (1, 'first')")
+	if err := first.until(t, ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	var id uint64
+	if err := db.RootDB.QueryRowContext(ctx, "SELECT ID FROM information_schema.PROCESSLIST WHERE COMMAND LIKE 'Binlog Dump%'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RootDB.ExecContext(ctx, fmt.Sprintf("KILL CONNECTION %d", id)); err != nil {
+		t.Fatal(err)
+	}
+	exec("INSERT INTO reconnect VALUES (2, 'second')")
+	if err := first.until(t, ctx, "2"); err == nil || ctx.Err() != nil {
+		t.Fatalf("want a disconnect before row 2, got %v", err)
+	}
+	if len(first.positions) == 0 {
+		t.Fatal("missing certified position")
+	}
+	next := openStream(t, ctx, db, "reconnect", 62503, first.positions)
+	if err := next.until(t, ctx, "2"); err != nil {
+		t.Fatal(err)
+	}
+	if rows := testutil.DataRecords(next.out.Records); len(rows) != 1 || rows[0].ID != "2" {
+		t.Fatalf("resumed rows = %+v, want only row 2", rows)
 	}
 }

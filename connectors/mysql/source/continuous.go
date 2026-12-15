@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -78,6 +79,9 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	// waiting window the binlog was read to its end.
 	config := s.binlogConfig()
 	config.HeartbeatPeriod = time.Second
+	// Reopen from certified progress on disconnect. The syncer can retry
+	// from before the last XID, replaying rows within this session.
+	config.DisableRetrySync = true
 	syncer := replication.NewBinlogSyncer(config)
 	defer func() {
 		if result != nil {
@@ -398,19 +402,20 @@ func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) err
 // transaction, and so does a CREATE TABLE ... SELECT, which logs its rows
 // after it and ends at their XID. It is logged with START TRANSACTION after
 // its columns, and any table options after that. COMMIT ends one on a table without
-// transactions. Anything else is DDL, which is a transaction of its own.
+// transactions. Reject statement DML before treating DDL as its own transaction.
 func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *replication.QueryEvent) (streamkit.LogStep, error) {
 	q := strings.ToUpper(strings.TrimSpace(string(e.Query)))
 	xa := xaKindOf(q)
+	tokens := statementTokens(string(e.Query))
 	switch {
-	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), strings.HasPrefix(q, "CREATE TABLE") && strings.Contains(q, ") START TRANSACTION"), xa == xaInside:
+	case q == "BEGIN", strings.HasPrefix(q, "SAVEPOINT "), strings.HasPrefix(q, "ROLLBACK TO "), createSelect(tokens), xa == xaInside:
 		return step, nil
 	case xa == xaOpen:
 		s.xa = true
 		return step, nil
 	case q == "COMMIT", s.replaying, xa == xaOnePhase, xa == xaOutcome:
 	default:
-		if err := s.refuseRowless(ctx, string(e.Query), string(e.Schema)); err != nil {
+		if err := s.source.refuseRowless(ctx, tokens, string(e.Schema), maps.Keys(s.tables)); err != nil {
 			return step, err
 		}
 		if err := s.checkLayouts(ctx); err != nil {
@@ -420,33 +425,6 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 	at, err := s.commit(ctx)
 	step.Completed = at
 	return step, err
-}
-
-// refuseRowless fails the session at a TRUNCATE or partition statement that
-// moves a streamed table's rows, which the binlog does not carry. The binlog
-// keeps the statement as it was written, so on a server whose table names
-// ignore case it may name the table in another case.
-func (s *binlogSession) refuseRowless(ctx context.Context, query, schema string) error {
-	tables := rowlessTables(query, schema)
-	if len(tables) == 0 {
-		return nil
-	}
-	var lowerCase int
-	if err := s.source.db.QueryRowContext(ctx, "SELECT @@lower_case_table_names").Scan(&lowerCase); err != nil {
-		return fmt.Errorf("mysql continuous: read lower_case_table_names: %w", err)
-	}
-	same := func(a, b string) bool { return a == b || (lowerCase != 0 && strings.EqualFold(a, b)) }
-	for _, t := range tables {
-		if !same(t.db, s.source.database) {
-			continue
-		}
-		for name := range s.tables {
-			if same(name, t.table) {
-				return t.err(name)
-			}
-		}
-	}
-	return nil
 }
 
 // checkLayouts fails the session once a statement changed a streamed table's
@@ -552,7 +530,7 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	// A change without column names could be in columns the table had before
 	// a reorder, which no count tells.
 	if len(e.Table.ColumnName) == 0 {
-		return 0, fmt.Errorf("mysql continuous: a change to %s was logged without column names; set binlog_row_metadata to FULL and resync the table", name)
+		return 0, fmt.Errorf("mysql continuous: a change to %s was logged without column names; set binlog_row_metadata to FULL and resync the entire stream from a new position", name)
 	}
 	owner := s.baseline.table(name)
 	if s.replaying {
