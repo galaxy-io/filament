@@ -19,6 +19,12 @@ type Source interface {
 	Teardown(ctx context.Context) error
 }
 
+// TenantScoped is implemented by a source that calls another service as the
+// run's tenant. The runner hands it the tenant before Configure.
+type TenantScoped interface {
+	UseTenant(tenant TenantID)
+}
+
 // DestinationResourceNamer optionally supplies a default output name without
 // schema discovery. Implementations must be deterministic and perform no I/O.
 // An empty result leaves the resource name unchanged. Pipeline labels override it.

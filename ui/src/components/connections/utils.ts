@@ -1,12 +1,17 @@
+import type { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
 import {
+  CONNECTOR_KIND_TO_PLURAL_NOUN_MAP,
   CONNECTOR_TILE_BADGE_GAP,
   CONNECTOR_TILE_SIZE_TO_BADGE_GEOMETRY_MAP,
 } from "@/components/connections/constants";
 import type { ConnectorTileSize } from "@/components/connections/types";
 
 export const getConnectorFamilyName = (name: ConnectorSpec["name"]) => name.split("@")[0];
+
+export const getConnectorDocsPath = (name: ConnectorSpec["name"], kind: ConnectorKind) =>
+  `/pages/connectors/${CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[kind]}/${getConnectorFamilyName(name).toLowerCase()}`;
 
 export const getConnectorVariantName = (name: ConnectorSpec["name"]) => name.split("@")[1];
 
