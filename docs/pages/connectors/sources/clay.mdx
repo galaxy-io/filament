@@ -40,7 +40,8 @@ The default selection is `me`, `routines` and `credit_balance`.
 
 `me` is one row naming the key's user, their role and the workspace.
 `routines` lists the Clay-managed functions, custom functions and Workflows the
-key can run, with each one's input schema as JSON. Clay marks this endpoint
+key can run, with each one's input schema as JSON. Their output schemas are
+not read. Clay marks this endpoint
 beta. `credit_balance` is one row with the workspace's remaining data credits
 and actions, and the key owner's monthly limit when one is set. `audit_logs`
 holds workspace audit events with their actor, auth, origin, outcome and
@@ -51,7 +52,8 @@ the manifest does not project.
 
 Clay table rows are not read through the API. Table queries need an Enterprise
 plan and a table ID, and the API has no endpoint that lists tables. Use
-[webhooks](#webhooks) to receive table rows on any plan.
+[webhooks](#webhooks) to receive table rows instead. The HTTP API column they
+need is on Clay's Growth and Enterprise plans.
 
 Workflow runs are not read yet. Their query endpoint takes a query whose grammar
 Clay serves only to an authenticated key, so the resource waits for a live
@@ -88,7 +90,9 @@ With `ingestion` set to `webhooks` or `both`, the connection offers
 continuously. Webhooks also need the server settings described in the
 [webhook source](/pages/connectors/sources/webhook#setup).
 
-Open the connection and generate its signing key. In a Clay table, add an
+The HTTP API column needs Clay's Growth or Enterprise plan. See
+[Clay pricing](https://www.clay.com/pricing). Open the connection and generate
+its signing key. In a Clay table, add an
 [HTTP API](https://university.clay.com/docs/http-api-integration-overview)
 column.
 
@@ -108,8 +112,11 @@ only when its `Authorization` header carries the signing key, and rejects any
 other with `401`. Clay sends no delivery ID either, so Filament identifies a
 delivery by a SHA-256 of its body. An unchanged row sent again within the
 inbox retention period, 7 days by default, is stored once. A row whose values
-changed lands as a new row. Two rows with identical bodies also count as one,
-so include a column that identifies the row, such as an email or a record ID.
+changed lands as a new row. Two rows with identical bodies also count as one.
+So does a row that changes and then changes back to a body Filament still
+holds, which means the revert is never delivered. Include a column that
+identifies the row, such as an email or a record ID, and one that changes on
+every edit, such as a last-updated time.
 
 | Column | Type | Source |
 |---|---|---|
@@ -120,8 +127,9 @@ so include a column that identifies the row, such as an email or a record ID.
 
 Each table defines its own columns, so the row stays JSON. Write in upsert mode
 on `delivery_id`, which also absorbs an unchanged row sent again after the
-retention period. Each distinct version of a row is its own row, so pick the
-latest downstream by `received_at` and the column that identifies the row. A
+retention period. Each distinct version of a row is its own row. Pick the
+latest downstream by the identifying column and the last-updated column from
+the body. `received_at` alone can pick the wrong version after a revert. A
 body that is not a JSON object is rejected and counted in
 `filament.webhook.rejections`.
 

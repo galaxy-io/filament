@@ -51,14 +51,14 @@ webhook:
       prefix: "Bearer "
   deduplicate: {by: body}
   setup: |
-    In a Clay table, add an **HTTP API** column with these settings.
+    The HTTP API column needs Clay's Growth or Enterprise plan. In a Clay table, add an **HTTP API** column with these settings.
 
     - **Method** to `POST`.
     - **Endpoint** to {{delivery_url:table_rows_webhook}}.
     - A header named `Authorization` with the value `Bearer ` followed by this connection's signing key. Save it as an **HTTP API (Headers)** account so Clay encrypts it.
     - **Body** to a JSON object of the columns to send, with a `table` key that names the table, such as `{"table": "leads", "email": "/Email", "domain": "/Domain"}`.
 
-    Every table sends to the same URL, and the `table` key tells their rows apart. Clay sends no delivery ID, so Filament identifies a delivery by its body. An unchanged row sent again within the inbox retention period, 7 days by default, is ignored. A changed row lands as a new row. Include a column that identifies the row, such as an email or a record ID.
+    Every table sends to the same URL, and the `table` key tells their rows apart. Clay sends no delivery ID, so Filament identifies a delivery by its body. An unchanged row sent again within the inbox retention period, 7 days by default, is ignored. A changed row lands as a new row, but a row changed back to a body Filament still holds is ignored too. Include a column that identifies the row, such as an email or a record ID, and one that changes on every edit, such as a last-updated time.
 
 defaults:
   method: GET
@@ -84,7 +84,8 @@ resources:
   # Beta. Clay-managed and custom functions and Workflows the key can run.
   - name: routines
     path: /routines
-    query: {limit: "100"}
+    # Clay omits each routine's input schema unless it is expanded.
+    query: {limit: "100", expand: input_schema}
     primary_key: [id]
     fields:
       id: string
