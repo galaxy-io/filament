@@ -3536,7 +3536,6 @@ func TestRecordIDKeepsLargeIntegerKeysExact(t *testing.T) {
 }
 
 func TestStructuredFilterAcrossOffsetPages(t *testing.T) {
-	ctx := t.Context()
 	var calls atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -3571,7 +3570,19 @@ func TestStructuredFilterAcrossOffsetPages(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	src := NewManifest([]byte(fmt.Sprintf(`version: 1
+	sink, err := readFilteredPages(t, api.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.records) != 2 || len(sink.records[0].Key) != 0 || !slices.Equal(sink.checkpoints["items"], []string{"2026-01-03T00:00:00Z"}) {
+		t.Fatalf("rows=%v checkpoints=%v", sink.records, sink.checkpoints)
+	}
+}
+
+func readFilteredPages(t *testing.T, url string, verifyBoundary bool) (collectSink, error) {
+	t.Helper()
+	ctx := t.Context()
+	doc := fmt.Sprintf(`version: 1
 name: items
 display_name: Items
 description: Filtered items.
@@ -3584,7 +3595,7 @@ defaults:
     records: $.items
     strict_records: true
     pagination:
-      offset: {offset: body.start, limit: body.size, start: 1, page_size: 100, next: meta.next}
+      offset: {offset: body.start, limit: body.size, start: 1, page_size: 100, next: meta.next, verify_boundary: %t}
 resources:
   - name: items
     path: /query
@@ -3602,7 +3613,8 @@ resources:
       body_value: [{gte: {audit.changed: "{{ state.value }}"}}]
       overlap_seconds: 60
       commit_on_complete: true
-`, api.URL)))
+`, url, verifyBoundary)
+	src := NewManifest([]byte(doc))
 	if err := src.Configure(ctx, filament.NewConfig(nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -3613,10 +3625,85 @@ resources:
 		t.Fatal(err)
 	}
 	var sink collectSink
-	if err := src.ExtractFrom(ctx, &sink, filament.ExtractOpts{Resources: []string{"items"}}, plan); err != nil {
-		t.Fatal(err)
-	}
-	if len(sink.records) != 2 || len(sink.records[0].Key) != 0 || !slices.Equal(sink.checkpoints["items"], []string{"2026-01-03T00:00:00Z"}) {
-		t.Fatalf("rows=%v checkpoints=%v", sink.records, sink.checkpoints)
+	err = src.ExtractFrom(ctx, &sink, filament.ExtractOpts{Resources: []string{"items"}}, plan)
+	return sink, err
+}
+
+func TestOffsetBoundaryWatermark(t *testing.T) {
+	const (
+		a = `{"id":"a","audit.changed":"2026-01-05T00:00:00Z"}`
+		b = `{"id":"b","audit.changed":"2026-01-03T00:00:00Z"}`
+		c = `{"id":"c","audit.changed":"2026-01-02T00:00:00Z"}`
+		d = `{"id":"d","audit.changed":"2026-01-04T00:00:00Z"}`
+	)
+	for _, tc := range []struct {
+		name, next, second, want string
+	}{
+		{"stable", "3", b + "," + c, "abcd"},
+		{"deleted earlier row", "3", c + "," + d, ""},
+		{"deleted boundary", "3", c, ""},
+		{"changed boundary", "3", strings.Replace(b, "01-03", "01-04", 1), ""},
+		{"empty", "3", "", ""},
+		{"no content", "3", "204", ""},
+		{"jump", "4", "", ""},
+		{"only boundary left", "3", b, "ab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Start   int
+					Filters []map[string]map[string]string
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				if len(body.Filters) != 1 || body.Filters[0]["gte"]["audit.changed"] != "2026-01-01T00:00:00Z" {
+					t.Errorf("filter changed: %v", body.Filters)
+				}
+				n := int(calls.Add(1))
+				if body.Start != n {
+					t.Errorf("page %d start = %d", n, body.Start)
+				}
+				rows, next := tc.second, "null"
+				switch n {
+				case 1:
+					rows, next = a+","+b, tc.next
+				case 2:
+					if rows == "204" {
+						w.WriteHeader(204)
+						return
+					}
+					if rows == b+","+c {
+						next = "4"
+					}
+				case 3:
+					rows = c + "," + d
+				default:
+					t.Error("unexpected page")
+					w.WriteHeader(400)
+					return
+				}
+				fmt.Fprintf(w, `{"items":[%s],"meta":{"next":%s}}`, rows, next)
+			}))
+			defer api.Close()
+			sink, err := readFilteredPages(t, api.URL, true)
+			var ids string
+			for _, row := range sink.records {
+				if len(row.Key) != 0 {
+					t.Fatalf("premature checkpoint %v", row.Key)
+				}
+				ids += row.ID
+			}
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "boundary") || len(sink.checkpoints["items"]) != 0 || ids != "ab" {
+					t.Fatalf("err=%v ids=%q checkpoints=%v", err, ids, sink.checkpoints)
+				}
+			} else if err != nil || ids != tc.want || !slices.Equal(sink.checkpoints["items"], []string{"2026-01-05T00:00:00Z"}) {
+				t.Fatalf("err=%v ids=%q checkpoints=%v", err, ids, sink.checkpoints)
+			}
+		})
 	}
 }

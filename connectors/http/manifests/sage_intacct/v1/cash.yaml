@@ -281,6 +281,8 @@ resources:
     body:
       encoding: json
       template:
+        # Sage's XML mapping pluralizes this name. The REST list and get
+        # paths and the parent transfer schema all use the singular form.
         object: cash-management/funds-transfer-line
         fields:
           - key

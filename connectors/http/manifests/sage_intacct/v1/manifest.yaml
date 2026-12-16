@@ -58,7 +58,7 @@ defaults:
     records: '$.ia::result'
     strict_records: true
     pagination:
-      offset: {offset: body.start, limit: body.size, start: 1, page_size: 500, next: 'ia::meta.next'}
+      offset: {offset: body.start, limit: body.size, start: 1, page_size: 500, next: 'ia::meta.next', verify_boundary: true}
 # Query results use literal dotted keys for referenced fields.
 field_sets:
   identity:

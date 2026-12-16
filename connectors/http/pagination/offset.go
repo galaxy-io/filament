@@ -27,6 +27,7 @@ type offsetPaginator struct {
 	lastOffset     int
 	hasMorePath    string
 	nextOffsetPath string
+	verifyBoundary bool
 }
 
 func newOffset(spec manifest.PaginationSpec) (*offsetPaginator, error) {
@@ -41,6 +42,7 @@ func newOffset(spec manifest.PaginationSpec) (*offsetPaginator, error) {
 		offsetParam:    spec.OffsetParam,
 		hasMorePath:    spec.HasMorePath,
 		nextOffsetPath: spec.NextOffsetPath,
+		verifyBoundary: spec.VerifyBoundary,
 		limitParam:     spec.LimitParam,
 		pageSize:       spec.PageSize,
 		injectInto:     spec.OffsetInjectInto,
@@ -83,6 +85,14 @@ func (p *offsetPaginator) Next(_ *http.Response, body map[string]any, recordCoun
 		}
 		if next <= int64(p.lastOffset) || next > math.MaxInt {
 			return State{}, fmt.Errorf("offset pagination next %q must advance beyond %d and fit in int", path, p.lastOffset)
+		}
+		if p.verifyBoundary {
+			// Re-read the final row at its original position. A jump would
+			// leave a gap and a single-row page would never advance.
+			if recordCount < 2 || next-int64(p.lastOffset) != int64(recordCount) {
+				return State{}, fmt.Errorf("offset pagination cannot verify boundary after %d rows at offset %d with next %d", recordCount, p.lastOffset, next)
+			}
+			next--
 		}
 		return State{Offset: int(next)}, nil
 	}

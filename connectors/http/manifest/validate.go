@@ -77,6 +77,10 @@ func (m *Manifest) Normalize() {
 		if r.Response.Pagination != nil {
 			r.Pagination = *r.Response.Pagination
 		}
+		// A missing records envelope cannot certify an empty scan.
+		if r.Pagination.VerifyBoundary {
+			r.Response.StrictRecords = true
+		}
 		if r.Response.Records != "" {
 			r.Records = r.Response.Records
 		}
@@ -420,8 +424,23 @@ func (m *Manifest) validateSemantics() error {
 				_ = agg.Addf(path+".incremental", "response_cursor requires matching cursor pagination with an explicit more path and records path")
 			}
 		}
+		if p := r.Pagination; p.VerifyBoundary {
+			field := path + ".response.pagination.offset.verify_boundary"
+			if p.NextOffsetPath == "" || p.PageSize < 2 || p.PageSizeFrom != "" {
+				_ = agg.Addf(field, "requires next and a fixed page_size of at least 2")
+			}
+			if r.Mode != "paginated" || r.Parent != nil || !r.RestartOnResume || len(r.PrimaryKey) == 0 {
+				_ = agg.Addf(field, "requires a top-level paginated resource with restart_on_resume and a primary key")
+			}
+			if r.Incremental != nil && !r.Incremental.CommitOnComplete {
+				_ = agg.Addf(field, "requires commit_on_complete for incremental reads")
+			}
+		}
 		if spec := r.Incremental; spec != nil && spec.BodyValue != nil {
 			field := path + ".incremental.body_value"
+			if r.Pagination.Type == "next_url" || r.Pagination.Type == "link_header" {
+				_ = agg.Addf(field, "cannot use next_url or link pagination because continuation URLs bypass watermark injection")
+			}
 			body, object := r.Body.Template.(map[string]any)
 			if spec.InjectInto != "body" || spec.ResponseCursor != "" || !object || r.Body.Encoding != "json" || r.Mode != "paginated" {
 				_ = agg.Addf(field, "requires a paginated field watermark injected into a JSON object body")

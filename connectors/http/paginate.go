@@ -77,7 +77,12 @@ func (c *Connector) paginate(
 			return totalRecords, pageCount, err
 		}
 
-		if !strictCursor && matchesEmptyResponse(resp, raw, res.Response.Empty) {
+		verify := res.Pagination.VerifyBoundary && pageCount > 0
+		empty := !strictCursor && matchesEmptyResponse(resp, raw, res.Response.Empty)
+		if verify && (resp.StatusCode == http.StatusNoContent || empty) {
+			return totalRecords, pageCount, fmt.Errorf("missing page boundary on %s at offset %d", res.Name, state.Offset)
+		}
+		if empty {
 			return totalRecords, pageCount + 1, nil
 		}
 
@@ -98,6 +103,16 @@ func (c *Connector) paginate(
 		records, err := extractor.Records(raw)
 		if err != nil {
 			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
+		}
+
+		// The offset paginator counts the overlap, but only new records
+		// may reach the sink, child captures or watermark tracker.
+		pageRecords := records
+		if verify {
+			if len(records) == 0 || len(prevRecords) == 0 || !reflect.DeepEqual(prevRecords[len(prevRecords)-1], records[0]) {
+				return totalRecords, pageCount, fmt.Errorf("page boundary changed on %s at offset %d", res.Name, state.Offset)
+			}
+			records = records[1:]
 		}
 
 		// A page identical to the one before it means the walk is not
@@ -139,7 +154,7 @@ func (c *Connector) paginate(
 
 		// Decode body for paginators that consume response paths (cursor, next_url).
 		// Root-array bodies decode as nil - ok, those pagers don't use body.
-		state, err = pagination.Advance(pag, resp, decodeBody(raw), records)
+		state, err = pagination.Advance(pag, resp, decodeBody(raw), pageRecords)
 		if err != nil {
 			return totalRecords, pageCount, fmt.Errorf("paginator next on %s: %w", res.Name, err)
 		}

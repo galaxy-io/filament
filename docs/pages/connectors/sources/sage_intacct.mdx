@@ -207,10 +207,14 @@ changes in amounts due after payments.
 <AccordionGroup>
 <Accordion title="Behavior">
 
-Filament requests up to 500 rows at a time in ascending key order and follows
-`ia::meta.next` until Sage returns null. Each connector instance sends up to
-one request per second. If records change during a scan, rows can shift
-between pages. An interrupted scan restarts from the first page.
+Filament requests up to 500 rows at a time in ascending key order, at most
+once per second per connector instance. Each new page starts with the last
+row of the previous page. Filament checks that row and emits it only once.
+
+If the row moves, changes, or disappears, Filament stops the scan and keeps
+the previous checkpoint. The next run starts from the first page. Sage
+[evaluates each page independently](https://developer.sage.com/intacct/docs/1/sage-intacct-rest-api/api-essentials/query-service).
+Changes to rows already read can still require a later sync.
 
 Group amounts by currency before summing them. Use the base amount for
 company reporting and the transaction amount for the original document.

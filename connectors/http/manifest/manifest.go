@@ -521,6 +521,7 @@ type PaginationSpec struct {
 	LimitParam       string `yaml:"limit_param,omitempty"`
 	PageSize         int    `yaml:"page_size,omitempty"`
 	OffsetInjectInto string `yaml:"offset_inject_into,omitempty"`
+	VerifyBoundary   bool   `yaml:"verify_boundary,omitempty"`
 	NextOffsetPath   string `yaml:"next_offset_path,omitempty"`
 
 	// page-number
@@ -638,13 +639,14 @@ func (p *PaginationSpec) decodeLastRecord(value *yaml.Node) error {
 
 func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	var spec struct {
-		Start        int    `yaml:"start"`
-		PageSizeFrom string `yaml:"page_size_from"`
-		More         string `yaml:"more"`
-		Next         string `yaml:"next"`
-		Offset       string `yaml:"offset"`
-		Limit        string `yaml:"limit"`
-		PageSize     int    `yaml:"page_size"`
+		Start          int    `yaml:"start"`
+		PageSizeFrom   string `yaml:"page_size_from"`
+		More           string `yaml:"more"`
+		VerifyBoundary bool   `yaml:"verify_boundary"`
+		Next           string `yaml:"next"`
+		Offset         string `yaml:"offset"`
+		Limit          string `yaml:"limit"`
+		PageSize       int    `yaml:"page_size"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
@@ -658,6 +660,7 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	if spec.More != "" && spec.Next != "" {
 		return fmt.Errorf("offset pagination cannot combine more and next")
 	}
+	p.VerifyBoundary = spec.VerifyBoundary
 	p.HasMorePath, p.NextOffsetPath = spec.More, spec.Next
 	p.Type, p.OffsetParam, p.LimitParam, p.PageSize, p.OffsetInjectInto = "offset", offsetParam, limitParam, spec.PageSize, offsetTarget
 	return nil
