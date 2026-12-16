@@ -29,9 +29,9 @@ A sample pipeline moves made-up rows and prints them. Use it to learn how pipeli
   <Step title="Connect Sample and stdout">
     <Tabs>
       <Tab title="Web app">
-        Choose **New source**, find **Sample** and select **Connect**. Then choose **New sink** and connect **stdout** the same way. Neither one has any settings to fill in.
+        Choose **New source**, find **Sample Generator** and select **Connect**. Name the connection, then choose **Validate** and **Create connection**. Choose **New sink** and connect **Standard Output (NDJSON)** the same way.
 
-        <div className="shot-slot">The New source catalog with Sample selected</div>
+        <img className="shot" src="/images/screenshots/source-catalog-sample.png" alt="The New source catalog filtered to Sample Generator" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -47,9 +47,9 @@ A sample pipeline moves made-up rows and prints them. Use it to learn how pipeli
 
     <Tabs>
       <Tab title="Web app">
-        Choose **New pipeline** and pick your source and sink. Select `users` and `orders`, set **Rows** to `5` on the source, and choose **Create pipeline**.
+        Choose **New pipeline** and pick your source and sink. Select `users` and `orders` and set their write mode to **Replace**. On the **Configure delivery** step, set **Rows** to `5` on the source. Name the pipeline and choose **Create pipeline**.
 
-        <div className="shot-slot">The Select resources step with users and orders selected and Rows set to 5</div>
+        <img className="shot" src="/images/screenshots/pipeline-select-resources.png" alt="The Select resources step with users and orders selected" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -70,7 +70,7 @@ A sample pipeline moves made-up rows and prints them. Use it to learn how pipeli
       <Tab title="Web app">
         Choose **Run**, then **Run now**. Open **History** to see the run and how many records each resource moved.
 
-        <div className="shot-slot">The History tab listing the completed run</div>
+        <img className="shot" src="/images/screenshots/history-run-detail.png" alt="The History tab with a run opened to show each resource" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal

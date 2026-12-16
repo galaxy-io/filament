@@ -27,9 +27,9 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
 
     <Tabs>
       <Tab title="Web app">
-        Open `http://127.0.0.1:8080`. Choose **New source**, find **Sample** and select **Connect**. Then choose **New sink** and connect **stdout** the same way.
+        Open `http://127.0.0.1:8080`. Choose **New source**, find **Sample Generator** and select **Connect**. Name it, then choose **Validate** and **Create connection**. Choose **New sink** and connect **Standard Output (NDJSON)** the same way.
 
-        <div className="shot-slot">The New source catalog with Sample selected</div>
+        <img className="shot" src="/images/screenshots/source-catalog-sample.png" alt="The New source catalog filtered to Sample Generator" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -116,7 +116,7 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
       <Tab title="Web app">
         Choose **New pipeline**. Pick your source and sink, select the `users` and `orders` resources, and choose **Create pipeline**. It opens on a canvas.
 
-        <div className="shot-slot">The new pipeline on its canvas, with Sample on the left and stdout on the right</div>
+        <img className="shot" src="/images/screenshots/pipeline-canvas.png" alt="The new pipeline on its canvas, with the Sample Generator source on the left and the stdout sink on the right" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -207,7 +207,7 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
       <Tab title="Web app">
         Choose **Run**, then **Run now**. Open **History** to see the run, with the records and bytes it moved.
 
-        <div className="shot-slot">The History tab listing the completed run</div>
+        <img className="shot" src="/images/screenshots/history-one-run.png" alt="The History tab with the completed run" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
