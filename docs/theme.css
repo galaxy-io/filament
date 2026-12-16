@@ -109,3 +109,12 @@ html.dark #content-area svg .nodeLabel {
 #content-area svg .edgeLabel .labelBkg {
   transform: translateY(-0.95em);
 }
+
+/* Text that follows a card grid, a framed image or a tab set gets the same
+   breathing room as any paragraph. */
+#content .columns + span,
+#content .columns + p,
+#content div:has(> figure[data-name="frame"]) + span,
+#content div:has(> figure[data-name="frame"]) + p { display: block; margin-top: 24px !important; }
+#content .tabs + span,
+#content .tabs + p { display: block; margin-top: 8px !important; }
