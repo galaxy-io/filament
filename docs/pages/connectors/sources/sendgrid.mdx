@@ -88,7 +88,7 @@ endpoints (`/v3/marketing/*`), so EU pipelines should exclude `lists`,
 | --- | --- |
 | **Auth** | Bearer token from `api_key` (`Authorization: Bearer <api_key>`) on every request against `base_url` (`https://api.sendgrid.com` or `https://api.eu.sendgrid.com`). |
 | **Pagination** | `templates`, `lists`, and `singlesends` follow `_metadata.next` via `next_url` pagination (`page_size=100`). The five suppression endpoints and `global_stats` use query `offset` and `limit` pagination (`page_size=500`), terminating on the first short page. |
-| **Rate limiting** | Paced at 5 requests/second with dynamic header throttling honoring `X-RateLimit-Remaining` and `X-RateLimit-Reset` (Unix epoch seconds, minimum floor 1 request/second) and HTTP 429 `Retry-After`. |
+| **Rate limiting** | Paced at 5 requests/second. When `X-RateLimit-Remaining` reaches zero, requests pause until `X-RateLimit-Reset` (Unix epoch seconds), and HTTP 429 responses back off using `Retry-After`. |
 | **Timestamps** | SendGrid suppression endpoints emit `created` as integer Unix epoch seconds. Those fields are typed `int64` so raw epoch seconds survive intact and compare numerically for `start_time` watermarks. Marketing `created_at` and `updated_at` timestamps emit ISO 8601 and are typed `timestamptz?`. `singlesends.send_at` is typed `string?` because the list endpoint can return the literal `"now"` in addition to ISO 8601 timestamps or `null`. `templates.updated_at` is rendered as `YYYY-MM-DD HH:MM:SS` without an offset and is kept as `string?`. |
 
 </Accordion>
