@@ -383,13 +383,16 @@ type FieldSpec struct {
 	Scale     int      `yaml:"scale,omitempty"`
 	Rounding  string   `yaml:"rounding,omitempty"`
 
-	MaxString string            `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
-	Name      string            `yaml:"name"`
-	Path      string            `yaml:"path"`
-	Type      string            `yaml:"type"`
-	Shape     map[string]string `yaml:"shape,omitempty"`
-	Mode      string            `yaml:"mode,omitempty"` // raw | remainder (json fields only)
-	Nullable  bool              `yaml:"nullable,omitempty"`
+	MaxString string `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
+	// Delivery names delivery metadata a webhook resource's field reads in
+	// place of a body path: id, provider_id or received_at.
+	Delivery string            `yaml:"delivery,omitempty"`
+	Name     string            `yaml:"name"`
+	Path     string            `yaml:"path"`
+	Type     string            `yaml:"type"`
+	Shape    map[string]string `yaml:"shape,omitempty"`
+	Mode     string            `yaml:"mode,omitempty"` // raw | remainder (json fields only)
+	Nullable bool              `yaml:"nullable,omitempty"`
 }
 
 // FieldList is the v1 map-based field declaration. YAML mapping order is
@@ -419,6 +422,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				Rounding  string   `yaml:"rounding,omitempty"`
 
 				MaxString string            `yaml:"max_string,omitempty"`
+				Delivery  string            `yaml:"delivery,omitempty"`
 				Path      string            `yaml:"path"`
 				Type      string            `yaml:"type"`
 				Shape     map[string]string `yaml:"shape,omitempty"`
@@ -430,9 +434,10 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				return fmt.Errorf("field %q: %w", name, err)
 			}
 			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding
-			field.MaxString = spec.MaxString
+			field.MaxString, field.Delivery = spec.MaxString, spec.Delivery
 			field.Path, field.Type, field.Shape, field.Mode, field.Nullable = spec.Path, spec.Type, spec.Shape, spec.Mode, spec.Nullable
-			if field.Path == "" && len(field.Shape) == 0 {
+			// A delivery field reads no body path, so it gets no default one.
+			if field.Path == "" && len(field.Shape) == 0 && field.Delivery == "" {
 				field.Path = name
 			}
 		}

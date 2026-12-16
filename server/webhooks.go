@@ -120,7 +120,7 @@ func (a *Server) PutWebhookEndpoint(ctx context.Context, req *connect.Request[in
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("max body bytes may not exceed the inbox limit of %d", a.receiver.MaxBody))
 	}
-	verifier, err := webhooks.BuildVerifier(spec.Verifier, spec.VerifierParams)
+	verifier, err := webhooks.BuildIngressVerifier(spec.Verifier, spec.VerifierParams, ingress)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("source webhook verifier: %w", err))
 	}
