@@ -34,6 +34,13 @@ func TestSpecAdvertisesInitialWritePolicies(t *testing.T) {
 		if policy.Mode != wantModes[i] {
 			t.Fatalf("policy %d mode = %q, want %q", i, policy.Mode, wantModes[i])
 		}
+		wantDurability := filament.DurabilityAfterCommit
+		if policy.Mode == filament.WriteAppend {
+			wantDurability = filament.DurabilityAfterApply
+		}
+		if policy.Durability != wantDurability {
+			t.Fatalf("policy %d (%s) durability = %q, want %q", i, policy.Mode, policy.Durability, wantDurability)
+		}
 	}
 	if spec.SchemaField != "schema" {
 		t.Fatalf("schema field = %q", spec.SchemaField)
