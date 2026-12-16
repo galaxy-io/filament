@@ -104,6 +104,39 @@ resources:
       companies: json?
       raw: {path: $, type: json, mode: remainder}
 
+  - name: companies
+    path: /companies/scroll
+    # A scroll cannot continue from a given point, so a retry starts over.
+    restart_on_resume: true
+    response:
+      records: $.data
+      pagination:
+        cursor:
+          response: scroll_param
+          request: query.scroll_param
+          # The final, empty page still carries a cursor, and following it 404s.
+          stop_on_empty: true
+    primary_key: [id]
+    use_fields: [lifecycle]
+    fields:
+      id: string
+      company_id: string?
+      name: string?
+      app_id: string?
+      remote_created_at: timestamptz?
+      last_request_at: timestamptz?
+      size: int64?
+      website: string?
+      industry: string?
+      monthly_spend: decimal?
+      session_count: int64?
+      user_count: int64?
+      plan: json?
+      custom_attributes: json?
+      tags: json?
+      segments: json?
+      raw: {path: $, type: json, mode: remainder}
+
   - name: conversations
     path: /conversations
     query:
