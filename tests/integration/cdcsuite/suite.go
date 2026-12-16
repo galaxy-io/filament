@@ -288,6 +288,23 @@ func RunWindowOverflow(t *testing.T, a Adapter, grow func(table string, first, l
 	h.assertTables(table)
 }
 
+// RunWindowResize replays the first landing with a smaller page size.
+func RunWindowResize(t *testing.T, initial, resumed Adapter, windowRows int) {
+	const table = "cdcsuite_resize"
+	dst := newMemory(false)
+	h := scenario(t, initial, Options{Rows: 3 * windowRows}, dst, table)
+	h.open()
+	h.cover(noCrash) // certify the anchor
+	h.crashAfterWindow()
+	if got := len(dst.committed.tables[table]); got != windowRows {
+		t.Fatalf("landed %d rows before restart, want %d", got, windowRows)
+	}
+	h.adapter = resumed
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
+}
+
 // crashAfterWindow certifies intervening log epochs, then stops after
 // the destination commits the next baseline window but before certification.
 func (h *harness) crashAfterWindow() {

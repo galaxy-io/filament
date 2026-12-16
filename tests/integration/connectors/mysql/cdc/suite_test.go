@@ -79,6 +79,13 @@ func TestMySQLContinuousCDCWindowOverflowReplay(t *testing.T) {
 	})
 }
 
+func TestMySQLContinuousCDCWindowResizeReplay(t *testing.T) {
+	initial := mysqlAdapter{db: suiteServer(t), key: "bigint", pageSize: 2}
+	resumed := initial
+	resumed.pageSize = 1
+	cdcsuite.RunWindowResize(t, initial, resumed, 200)
+}
+
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})

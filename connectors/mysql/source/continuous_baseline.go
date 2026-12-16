@@ -110,6 +110,8 @@ type baselineProgress struct {
 	Cut   []string `json:"cut,omitempty"`
 	Hi    []string `json:"hi,omitempty"`
 	Since string   `json:"since,omitempty"`
+	// RowLimit stays fixed through cuts and replays even if page_size changes.
+	RowLimit int `json:"row_limit,omitempty"`
 }
 
 // baselineCursor is the decoded streamkit.BaselineCursor of one table.
@@ -148,7 +150,7 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 			return c, errors.New("mysql: baseline cursor key out of range")
 		}
 	}
-	if c.Merge != (c.Since == "") {
+	if c.Merge != (c.Since == "") || c.RowLimit < 0 {
 		return c, errors.New("mysql: baseline cursor out of range")
 	}
 	return c, nil
@@ -591,15 +593,21 @@ func (s *binlogSession) Awaiting(table string) (filament.Position, bool) {
 // the binlog delivered, without the rows the binlog is known to have changed.
 func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error {
 	c := t.cursor
+	limit := c.RowLimit
+	if limit == 0 {
+		// Older cursors lack a row limit. Let the byte cap decide the cut.
+		// Every held row costs at least one column header.
+		limit = windowBytes / heldRowBytes
+	}
 	h := &heldWindow{}
 	err := s.inSnapshot(ctx, func(q querier) error {
 		where, args := rangeWhere(t.pks, c.Next, c.through())
-		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), s.source.windowRows()+len(t.changed)+1), args...)
+		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), limit+len(t.changed)+1), args...)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-		return h.read(rows, t, s.source.windowRows())
+		return h.read(rows, t, limit)
 	})
 	if err != nil {
 		return fmt.Errorf("mysql continuous: baseline %s: %w", t.name, err)
@@ -787,6 +795,7 @@ func (s *binlogSession) planNext(ctx context.Context, w *streamkit.BaselineWindo
 		return c, err
 	}
 	c.Since = string(w.At.Value)
+	c.RowLimit = s.source.windowRows()
 	return c, t.plan(c)
 }
 
