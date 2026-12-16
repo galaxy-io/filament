@@ -74,7 +74,7 @@ func keys(t *testing.T, db *sql.DB, query string) []string {
 // A case-sensitive text key folds as the table compares it, even when the
 // database's default collation ignores case.
 func TestMySQLMergeKeepsTheKeyCollation(t *testing.T) {
-	my := testcontainers.MySQLContainer(t)
+	my := testcontainers.SharedMySQL(t)
 	for _, ddl := range []string{
 		"CREATE DATABASE IF NOT EXISTS landing",
 		"CREATE TABLE landing.cased (k varchar(10) COLLATE utf8mb4_bin NOT NULL, v bigint NULL, PRIMARY KEY (k)) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",

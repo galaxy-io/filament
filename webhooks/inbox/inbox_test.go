@@ -18,8 +18,38 @@ type testStream struct {
 
 type testJetStream struct {
 	jetstream.JetStream
-	stream  *testStream
-	updates int
+	stream    *testStream
+	updates   int
+	published []*nats.Msg
+}
+
+func (j *testJetStream) PublishMsg(_ context.Context, msg *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	j.published = append(j.published, msg)
+	return &jetstream.PubAck{Stream: DefaultStream, Sequence: uint64(len(j.published))}, nil
+}
+
+func TestAcceptWithoutDeduplication(t *testing.T) {
+	js := &testJetStream{}
+	i := &Inbox{js: js, name: DefaultStream, maxMsgSize: 4096}
+	d := Delivery{Tenant: "tenant", Endpoint: "source", Resource: "rows", SkipDeduplication: true, Body: []byte("{}")}
+	first, err := i.Accept(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := i.Accept(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.DeliveryID == second.DeliveryID || first.Duplicate || second.Duplicate ||
+		js.published[0].Subject == js.published[1].Subject {
+		t.Fatalf("identical requests shared a receipt or subject: %+v %+v", first, second)
+	}
+	for _, msg := range js.published {
+		d, err := decode(msg.Subject, msg.Header, msg.Data)
+		if err != nil || !d.SkipDeduplication || d.ProviderDeliveryID != "" {
+			t.Fatalf("stored delivery: %+v, %v", d, err)
+		}
+	}
 }
 
 func (j *testJetStream) Stream(context.Context, string) (jetstream.Stream, error) {
