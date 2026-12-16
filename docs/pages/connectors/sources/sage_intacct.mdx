@@ -1,12 +1,44 @@
 ---
-title: "Sage Intacct"
+title: "Sage Intacct source connector"
+sidebarTitle: "Sage Intacct"
 description: "Read the general ledger, receivables, payables, cash transactions, and dimensions from Sage Intacct."
 icon: "https://cdn.getgalaxy.io/sources/source-icon-sage-dark.svg"
 ---
 
-The `sage_intacct` source uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
-to read 48 tables from Sage Intacct REST API v1. Sixteen are selected by default.
-This preview has not been tested against a live company.
+Connector ID `sage_intacct`
+
+The Sage Intacct source reads general ledger entries, invoices, bills, payments,
+cash transactions, and dimensions through the [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
+for Sage Intacct REST API v1. This connector is in preview and has not been
+validated against a live company.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Sage Intacct** and select **Connect**.
+    Name the connection and enter your OAuth credentials. Under **Access Level**,
+    leave `company` selected for top-level access or choose `entity` and enter
+    the entity ID. Select **Validate** to check the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-sage_intacct.png" alt="The Sage Intacct source connection form with company access selected" />
+  </Tab>
+  <Tab title="CLI">
+    Set `SAGE_CLIENT_ID`, `SAGE_CLIENT_SECRET`, and `SAGE_REFRESH_TOKEN` in your environment.
+    Create a company connection with the following command.
+
+    ```sh Terminal
+    filament source create my-sage-intacct \
+      --source-connector sage_intacct \
+      --source-client-id "$SAGE_CLIENT_ID" \
+      --source-client-secret-env SAGE_CLIENT_SECRET \
+      --source-refresh-token-env SAGE_REFRESH_TOKEN
+    ```
+
+    To read a single entity, add `--source-access-level entity` and
+    `--source-entity-id` followed by the entity ID.
+  </Tab>
+</Tabs>
 
 ## Configuration
 
@@ -18,11 +50,15 @@ This preview has not been tested against a live company.
 | `access_level` | Connection | `company` | Use `company` for top-level access or `entity` for a single entity. |
 | `entity_id` | Connection | | Required for entity access. Enter the Sage entity ID. |
 
+### Get credentials
+
 Authorize your sender ID in the company. Follow Sage's
 [OAuth authorization code flow](https://developer.sage.com/intacct/docs/1/sage-intacct-rest-api/authorization-and-security/oauth2)
 with the `offline_access` scope. Exchange the code for tokens and save the
 connection so Filament can persist replacement refresh tokens. Grant the user
 read access to locations for the connection test and to each selected object.
+
+### Choose company or entity access
 
 Company queries use Sage's default visibility, which excludes private records
 from other entities. For those records, set up a separate connection for each
@@ -32,16 +68,19 @@ entities. Shared records can appear in more than one entity.
 
 ## Resources
 
-Each table reads one Sage object through
+Filament selects 16 resources by default. Each table reads one Sage object through
 [`POST /ia/api/v1/services/core/query`](https://developer.sage.com/intacct/docs/1/sage-intacct-rest-api/api-essentials/query-service).
 Each row represents one object with primary key `key`. The `id` column holds
 the business identifier. Select line and application tables separately.
 Sage returns only requested fields. The `raw` column retains any extra
 fields in the response.
 
-### Dimensions and currencies
+<AccordionGroup>
+<Accordion title="Dimensions and currencies">
 
 Join line dimensions such as `dimension_department_key` to the corresponding table's `key`. Exchange rate lines supply the effective date and rate for a currency pair.
+
+<div className="gx-table-fit">
 
 | Resource | Query object | Default | Modes |
 |---|---|---|---|
@@ -56,9 +95,14 @@ Join line dimensions such as `dimension_department_key` to the corresponding tab
 | `projects` | `projects/project` | No | Full |
 | `items` | `inventory-control/item` | No | Full |
 
-### General ledger
+</div>
+
+</Accordion>
+<Accordion title="General ledger">
 
 Join `journal_entry_lines.journal_entry_key` to `journal_entries.key` and `gl_account_key` to `gl_accounts.key`. Use `txn_type` to distinguish debit and credit lines. Budget details link accounts and periods to budgets.
+
+<div className="gx-table-fit">
 
 | Resource | Query object | Default | Modes |
 |---|---|---|---|
@@ -70,9 +114,14 @@ Join `journal_entry_lines.journal_entry_key` to `journal_entries.key` and `gl_ac
 | `budgets` | `general-ledger/budget` | No | Full |
 | `budget_details` | `general-ledger/budget-detail` | No | Full |
 
-### Accounts receivable
+</div>
+
+</Accordion>
+<Accordion title="Accounts receivable">
 
 Join invoices to customers on `customer_key` and invoice lines to invoices on `invoice_key`. For applied payments, use `ar_payment_details.ar_payment_key` and `ar_invoice_key`. A detail can apply to a line, advance, or adjustment instead.
+
+<div className="gx-table-fit">
 
 | Resource | Query object | Default | Modes |
 |---|---|---|---|
@@ -88,9 +137,14 @@ Join invoices to customers on `customer_key` and invoice lines to invoices on `i
 | `ar_advance_lines` | `accounts-receivable/advance-line` | No | Full |
 | `ar_terms` | `accounts-receivable/term` | No | Full, incremental |
 
-### Accounts payable
+</div>
+
+</Accordion>
+<Accordion title="Accounts payable">
 
 Join bills to vendors on `vendor_key` and bill lines to bills on `bill_key`. Use `ap_payment_details.ap_payment_key` and `bill_key` to trace applications. Sum detail amounts separately from payment totals to avoid double counting.
+
+<div className="gx-table-fit">
 
 | Resource | Query object | Default | Modes |
 |---|---|---|---|
@@ -106,9 +160,14 @@ Join bills to vendors on `vendor_key` and bill lines to bills on `bill_key`. Use
 | `ap_advance_lines` | `accounts-payable/advance-line` | No | Full |
 | `ap_terms` | `accounts-payable/term` | No | Full, incremental |
 
-### Cash management
+</div>
+
+</Accordion>
+<Accordion title="Cash management">
 
 Read bank transactions, deposits, transfers, and credit card activity separately. Use `deposit_key`, `funds_transfer_key`, or `credit_card_txn_key` to match lines to headers.
+
+<div className="gx-table-fit">
 
 | Resource | Query object | Default | Modes |
 |---|---|---|---|
@@ -122,12 +181,19 @@ Read bank transactions, deposits, transfers, and credit card activity separately
 | `credit_card_transactions` | `cash-management/credit-card-txn` | No | Full |
 | `credit_card_transaction_lines` | `cash-management/credit-card-txn-line` | No | Full |
 
+</div>
+
+</Accordion>
+</AccordionGroup>
+
 ## Modes
 
-All tables support full reads. Use replace mode to reflect deletions.
-For the tables marked incremental, the first run reads all rows. Later runs
-filter on `audit.modifiedDateTime` at or after the saved maximum minus five
-minutes. Filament advances the checkpoint at the end of a successful scan.
+All 48 resources support full reads. Use replace mode to reflect deletions.
+
+Twelve resources also support incremental reads. The first run reads every
+row. Later runs start five minutes before the latest `audit.modifiedDateTime`
+from the previous successful scan. Filament saves the checkpoint when the scan finishes.
+
 Use upserts on `key` to handle overlap. Incremental reads miss deletions and
 changes that do not update the object's own timestamp.
 
@@ -136,15 +202,26 @@ example, changes to a journal line may leave the journal entry timestamp
 unchanged. Invoices, bills, customers, and vendors use full reads to capture
 changes in amounts due after payments.
 
-## Behavior
+## Go deeper
 
-- **Pagination** requests up to 500 rows in ascending key order. Filament
-  follows `ia::meta.next` until Sage returns null. Changes during a scan can
-  shift rows between pages. Interrupted scans restart from the first page.
-- **Currency** fields distinguish base and transaction amounts. Group by
-  currency before summing. For payment applications, get the base currency
-  code from the payment header.
-- **Request rate** is limited to one request per second per connector instance.
-- **Scope** excludes custom fields, attachments, recurring definitions, and
-  asynchronous financial reports such as the trial balance. Purchasing,
-  order entry, payroll, and inventory movements are outside this preview.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+Filament requests up to 500 rows at a time in ascending key order and follows
+`ia::meta.next` until Sage returns null. Each connector instance sends up to
+one request per second. If records change during a scan, rows can shift
+between pages. An interrupted scan restarts from the first page.
+
+Group amounts by currency before summing them. Use the base amount for
+company reporting and the transaction amount for the original document.
+For payment applications, look up the base currency on the payment header.
+
+</Accordion>
+<Accordion title="Coverage limits">
+
+The source excludes custom fields, attachments, recurring definitions, and
+asynchronous financial reports such as the trial balance. Purchasing,
+order entry, payroll, and inventory movements are outside this preview.
+
+</Accordion>
+</AccordionGroup>
