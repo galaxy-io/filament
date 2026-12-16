@@ -1,0 +1,71 @@
+# Documents written in projects, initiatives, issues, cycles, teams and releases.
+resources:
+  - name: documents
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      content: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      cycle_id: {path: cycle.id, type: string, nullable: true}
+      document_content_id: {path: documentContentId, type: string, nullable: true}
+      general_access: {path: generalAccess, type: string, nullable: true}
+      hidden_at: {path: hiddenAt, type: timestamptz, nullable: true}
+      icon: string?
+      initiative_id: {path: initiative.id, type: string, nullable: true}
+      is_workspace_level: {path: isWorkspaceLevel, type: bool, nullable: true}
+      issue_id: {path: issue.id, type: string, nullable: true}
+      last_applied_template_id: {path: lastAppliedTemplate.id, type: string, nullable: true}
+      owner_id: {path: owner.id, type: string, nullable: true}
+      parent_document_id: {path: parentDocument.id, type: string, nullable: true}
+      personal_user_id: {path: personalUser.id, type: string, nullable: true}
+      project_id: {path: project.id, type: string, nullable: true}
+      release_id: {path: release.id, type: string, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      sub_document_sort_order: {path: subDocumentSortOrder, type: float64, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      title: string?
+      trashed: bool?
+      updated_at: {path: updatedAt, type: timestamptz}
+      updated_by_id: {path: updatedBy.id, type: string, nullable: true}
+      url: string?
+      workspace_access: {path: workspaceAccess, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Documents($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            documents(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color content createdAt creator { id } cycle { id } documentContentId generalAccess
+                hiddenAt icon initiative { id } isWorkspaceLevel issue { id } lastAppliedTemplate { id }
+                owner { id } parentDocument { id } personalUser { id } project { id } release { id } slugId
+                sortOrder subDocumentSortOrder team { id } title trashed updatedAt updatedBy { id } url
+                workspaceAccess
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.documents.nodes
+      pagination:
+        cursor:
+          response: data.documents.pageInfo.endCursor
+          request: body.variables.after
+          more: data.documents.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: documents_updated_at
+      comparator: time

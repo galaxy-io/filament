@@ -1,0 +1,440 @@
+# Data change events Linear pushes to a webhook, read by a continuous
+# pipeline. Each resource mirrors the API resource's columns from the event's
+# data, adds the event envelope, and keeps the latest delivery per record.
+# Payload shapes are the *WebhookPayload types in Linear's GraphQL schema.
+# https://linear.app/developers/webhooks
+field_sets:
+  # The event envelope Linear wraps around every data change. delivery_id is
+  # the Linear-Delivery header Filament recorded for the request.
+  event:
+    delivery_id: {delivery: provider_id, type: string}
+    action: string?
+    actor: json?
+    updated_from: {path: updatedFrom, type: json, nullable: true}
+    event_created_at: {path: createdAt, type: timestamptz, nullable: true}
+    webhook_timestamp: {path: webhookTimestamp, type: int64, nullable: true}
+    webhook_id: {path: webhookId, type: string, nullable: true}
+    organization_id: {path: organizationId, type: string, nullable: true}
+resources:
+  - name: issues_webhook
+    mode: webhook
+    events: [Issue]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      identifier: {path: data.identifier, type: string, nullable: true}
+      number: {path: data.number, type: int64, nullable: true}
+      title: {path: data.title, type: string, nullable: true}
+      description: {path: data.description, type: string, nullable: true}
+      priority: {path: data.priority, type: int64, nullable: true}
+      estimate: {path: data.estimate, type: float64, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      completed_at: {path: data.completedAt, type: timestamptz, nullable: true}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      canceled_at: {path: data.canceledAt, type: timestamptz, nullable: true}
+      team_id: {path: data.teamId, type: string, nullable: true}
+      team_key: {path: data.team.key, type: string, nullable: true}
+      team: {path: data.team, type: json, nullable: true}
+      state_id: {path: data.stateId, type: string, nullable: true}
+      state: {path: data.state, type: json, nullable: true}
+      assignee_id: {path: data.assigneeId, type: string, nullable: true}
+      assignee: {path: data.assignee, type: json, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      creator: {path: data.creator, type: json, nullable: true}
+      project_id: {path: data.projectId, type: string, nullable: true}
+      project: {path: data.project, type: json, nullable: true}
+      labels: {path: data.labels, type: json, nullable: true}
+      added_to_cycle_at: {path: data.addedToCycleAt, type: timestamptz, nullable: true}
+      added_to_project_at: {path: data.addedToProjectAt, type: timestamptz, nullable: true}
+      added_to_team_at: {path: data.addedToTeamAt, type: timestamptz, nullable: true}
+      auto_archived_at: {path: data.autoArchivedAt, type: timestamptz, nullable: true}
+      auto_closed_at: {path: data.autoClosedAt, type: timestamptz, nullable: true}
+      cycle_id: {path: data.cycleId, type: string, nullable: true}
+      delegate_id: {path: data.delegateId, type: string, nullable: true}
+      due_date: {path: data.dueDate, type: date, nullable: true}
+      external_user_creator_id: {path: data.externalUserCreatorId, type: string, nullable: true}
+      integration_source_type: {path: data.integrationSourceType, type: string, nullable: true}
+      label_ids: {path: data.labelIds, type: json, nullable: true}
+      last_applied_template_id: {path: data.lastAppliedTemplateId, type: string, nullable: true}
+      parent_id: {path: data.parentId, type: string, nullable: true}
+      previous_identifiers: {path: data.previousIdentifiers, type: json, nullable: true}
+      priority_label: {path: data.priorityLabel, type: string, nullable: true}
+      priority_sort_order: {path: data.prioritySortOrder, type: float64, nullable: true}
+      project_milestone_id: {path: data.projectMilestoneId, type: string, nullable: true}
+      reaction_data: {path: data.reactionData, type: json, nullable: true}
+      recurring_issue_template_id: {path: data.recurringIssueTemplateId, type: string, nullable: true}
+      sla_breaches_at: {path: data.slaBreachesAt, type: timestamptz, nullable: true}
+      sla_high_risk_at: {path: data.slaHighRiskAt, type: timestamptz, nullable: true}
+      sla_medium_risk_at: {path: data.slaMediumRiskAt, type: timestamptz, nullable: true}
+      sla_started_at: {path: data.slaStartedAt, type: timestamptz, nullable: true}
+      sla_type: {path: data.slaType, type: string, nullable: true}
+      snoozed_until_at: {path: data.snoozedUntilAt, type: timestamptz, nullable: true}
+      sort_order: {path: data.sortOrder, type: float64, nullable: true}
+      source_comment_id: {path: data.sourceCommentId, type: string, nullable: true}
+      started_at: {path: data.startedAt, type: timestamptz, nullable: true}
+      started_triage_at: {path: data.startedTriageAt, type: timestamptz, nullable: true}
+      sub_issue_sort_order: {path: data.subIssueSortOrder, type: float64, nullable: true}
+      trashed: {path: data.trashed, type: bool, nullable: true}
+      triaged_at: {path: data.triagedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: comments_webhook
+    mode: webhook
+    events: [Comment]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      body: {path: data.body, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      document_content_id: {path: data.documentContentId, type: string, nullable: true}
+      edited_at: {path: data.editedAt, type: timestamptz, nullable: true}
+      external_user_id: {path: data.externalUserId, type: string, nullable: true}
+      initiative_update_id: {path: data.initiativeUpdateId, type: string, nullable: true}
+      issue_id: {path: data.issueId, type: string, nullable: true}
+      parent_id: {path: data.parentId, type: string, nullable: true}
+      project_update_id: {path: data.projectUpdateId, type: string, nullable: true}
+      quoted_text: {path: data.quotedText, type: string, nullable: true}
+      reaction_data: {path: data.reactionData, type: json, nullable: true}
+      resolved_at: {path: data.resolvedAt, type: timestamptz, nullable: true}
+      resolving_comment_id: {path: data.resolvingCommentId, type: string, nullable: true}
+      resolving_user_id: {path: data.resolvingUserId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      user_id: {path: data.userId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: attachments_webhook
+    mode: webhook
+    events: [Attachment]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      external_user_creator_id: {path: data.externalUserCreatorId, type: string, nullable: true}
+      group_by_source: {path: data.groupBySource, type: bool, nullable: true}
+      issue_id: {path: data.issueId, type: string, nullable: true}
+      metadata: {path: data.metadata, type: json, nullable: true}
+      original_issue_id: {path: data.originalIssueId, type: string, nullable: true}
+      source: {path: data.source, type: json, nullable: true}
+      source_type: {path: data.sourceType, type: string, nullable: true}
+      subtitle: {path: data.subtitle, type: string, nullable: true}
+      title: {path: data.title, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: issue_labels_webhook
+    mode: webhook
+    events: [IssueLabel]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      color: {path: data.color, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      description: {path: data.description, type: string, nullable: true}
+      inherited_from_id: {path: data.inheritedFromId, type: string, nullable: true}
+      is_group: {path: data.isGroup, type: bool, nullable: true}
+      name: {path: data.name, type: string, nullable: true}
+      parent_id: {path: data.parentId, type: string, nullable: true}
+      team_id: {path: data.teamId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: reactions_webhook
+    mode: webhook
+    events: [Reaction]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      comment_id: {path: data.commentId, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      emoji: {path: data.emoji, type: string, nullable: true}
+      external_user_id: {path: data.externalUserId, type: string, nullable: true}
+      initiative_update_id: {path: data.initiativeUpdateId, type: string, nullable: true}
+      issue_id: {path: data.issueId, type: string, nullable: true}
+      post_id: {path: data.postId, type: string, nullable: true}
+      project_update_id: {path: data.projectUpdateId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      user_id: {path: data.userId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: cycles_webhook
+    mode: webhook
+    events: [Cycle]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      auto_archived_at: {path: data.autoArchivedAt, type: timestamptz, nullable: true}
+      completed_at: {path: data.completedAt, type: timestamptz, nullable: true}
+      completed_issue_count_history: {path: data.completedIssueCountHistory, type: json, nullable: true}
+      completed_scope_history: {path: data.completedScopeHistory, type: json, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      description: {path: data.description, type: string, nullable: true}
+      ends_at: {path: data.endsAt, type: timestamptz, nullable: true}
+      in_progress_scope_history: {path: data.inProgressScopeHistory, type: json, nullable: true}
+      inherited_from_id: {path: data.inheritedFromId, type: string, nullable: true}
+      issue_count_history: {path: data.issueCountHistory, type: json, nullable: true}
+      name: {path: data.name, type: string, nullable: true}
+      number: {path: data.number, type: float64, nullable: true}
+      scope_history: {path: data.scopeHistory, type: json, nullable: true}
+      starts_at: {path: data.startsAt, type: timestamptz, nullable: true}
+      team_id: {path: data.teamId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: projects_webhook
+    mode: webhook
+    events: [Project]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      name: {path: data.name, type: string, nullable: true}
+      description: {path: data.description, type: string, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      auto_archived_at: {path: data.autoArchivedAt, type: timestamptz, nullable: true}
+      canceled_at: {path: data.canceledAt, type: timestamptz, nullable: true}
+      color: {path: data.color, type: string, nullable: true}
+      completed_at: {path: data.completedAt, type: timestamptz, nullable: true}
+      completed_issue_count_history: {path: data.completedIssueCountHistory, type: json, nullable: true}
+      completed_scope_history: {path: data.completedScopeHistory, type: json, nullable: true}
+      content: {path: data.content, type: string, nullable: true}
+      converted_from_issue_id: {path: data.convertedFromIssueId, type: string, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      document_content_id: {path: data.documentContentId, type: string, nullable: true}
+      health: {path: data.health, type: string, nullable: true}
+      health_updated_at: {path: data.healthUpdatedAt, type: timestamptz, nullable: true}
+      icon: {path: data.icon, type: string, nullable: true}
+      in_progress_scope_history: {path: data.inProgressScopeHistory, type: json, nullable: true}
+      issue_count_history: {path: data.issueCountHistory, type: json, nullable: true}
+      label_ids: {path: data.labelIds, type: json, nullable: true}
+      last_applied_template_id: {path: data.lastAppliedTemplateId, type: string, nullable: true}
+      last_update_id: {path: data.lastUpdateId, type: string, nullable: true}
+      lead_id: {path: data.leadId, type: string, nullable: true}
+      priority: {path: data.priority, type: int64, nullable: true}
+      priority_sort_order: {path: data.prioritySortOrder, type: float64, nullable: true}
+      project_update_reminders_paused_until_at: {path: data.projectUpdateRemindersPausedUntilAt, type: timestamptz, nullable: true}
+      scope_history: {path: data.scopeHistory, type: json, nullable: true}
+      slug_id: {path: data.slugId, type: string, nullable: true}
+      sort_order: {path: data.sortOrder, type: float64, nullable: true}
+      start_date: {path: data.startDate, type: date, nullable: true}
+      start_date_resolution: {path: data.startDateResolution, type: string, nullable: true}
+      started_at: {path: data.startedAt, type: timestamptz, nullable: true}
+      status_id: {path: data.statusId, type: string, nullable: true}
+      target_date: {path: data.targetDate, type: date, nullable: true}
+      target_date_resolution: {path: data.targetDateResolution, type: string, nullable: true}
+      trashed: {path: data.trashed, type: bool, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: project_updates_webhook
+    mode: webhook
+    events: [ProjectUpdate]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      body: {path: data.body, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      diff_markdown: {path: data.diffMarkdown, type: string, nullable: true}
+      edited_at: {path: data.editedAt, type: timestamptz, nullable: true}
+      health: {path: data.health, type: string, nullable: true}
+      project_id: {path: data.projectId, type: string, nullable: true}
+      reaction_data: {path: data.reactionData, type: json, nullable: true}
+      slug_id: {path: data.slugId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      user_id: {path: data.userId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: initiatives_webhook
+    mode: webhook
+    events: [Initiative]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      color: {path: data.color, type: string, nullable: true}
+      completed_at: {path: data.completedAt, type: timestamptz, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      description: {path: data.description, type: string, nullable: true}
+      frequency_resolution: {path: data.frequencyResolution, type: string, nullable: true}
+      health: {path: data.health, type: string, nullable: true}
+      health_updated_at: {path: data.healthUpdatedAt, type: timestamptz, nullable: true}
+      icon: {path: data.icon, type: string, nullable: true}
+      label_ids: {path: data.labelIds, type: json, nullable: true}
+      last_update_id: {path: data.lastUpdateId, type: string, nullable: true}
+      lead_team_id: {path: data.leadTeamId, type: string, nullable: true}
+      name: {path: data.name, type: string, nullable: true}
+      owner_id: {path: data.ownerId, type: string, nullable: true}
+      parent_initiative_id: {path: data.parentInitiative.id, type: string, nullable: true}
+      priority: {path: data.priority, type: int64, nullable: true}
+      slug_id: {path: data.slugId, type: string, nullable: true}
+      sort_order: {path: data.sortOrder, type: float64, nullable: true}
+      started_at: {path: data.startedAt, type: timestamptz, nullable: true}
+      status: {path: data.status, type: string, nullable: true}
+      target_date: {path: data.targetDate, type: date, nullable: true}
+      target_date_resolution: {path: data.targetDateResolution, type: string, nullable: true}
+      trashed: {path: data.trashed, type: bool, nullable: true}
+      update_reminder_frequency: {path: data.updateReminderFrequency, type: float64, nullable: true}
+      update_reminder_frequency_in_weeks: {path: data.updateReminderFrequencyInWeeks, type: float64, nullable: true}
+      update_reminders_hour: {path: data.updateRemindersHour, type: float64, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: initiative_updates_webhook
+    mode: webhook
+    events: [InitiativeUpdate]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      body: {path: data.body, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      diff_markdown: {path: data.diffMarkdown, type: string, nullable: true}
+      edited_at: {path: data.editedAt, type: timestamptz, nullable: true}
+      health: {path: data.health, type: string, nullable: true}
+      initiative_id: {path: data.initiativeId, type: string, nullable: true}
+      reaction_data: {path: data.reactionData, type: json, nullable: true}
+      slug_id: {path: data.slugId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      user_id: {path: data.userId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: documents_webhook
+    mode: webhook
+    events: [Document]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      color: {path: data.color, type: string, nullable: true}
+      content: {path: data.content, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      hidden_at: {path: data.hiddenAt, type: timestamptz, nullable: true}
+      icon: {path: data.icon, type: string, nullable: true}
+      initiative_id: {path: data.initiativeId, type: string, nullable: true}
+      last_applied_template_id: {path: data.lastAppliedTemplateId, type: string, nullable: true}
+      project_id: {path: data.projectId, type: string, nullable: true}
+      slug_id: {path: data.slugId, type: string, nullable: true}
+      sort_order: {path: data.sortOrder, type: float64, nullable: true}
+      title: {path: data.title, type: string, nullable: true}
+      trashed: {path: data.trashed, type: bool, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      updated_by_id: {path: data.updatedById, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: customers_webhook
+    mode: webhook
+    events: [Customer]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      approximate_need_count: {path: data.approximateNeedCount, type: float64, nullable: true}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      domains: {path: data.domains, type: json, nullable: true}
+      external_ids: {path: data.externalIds, type: json, nullable: true}
+      logo_url: {path: data.logoUrl, type: string, nullable: true}
+      main_source_id: {path: data.mainSourceId, type: string, nullable: true}
+      name: {path: data.name, type: string, nullable: true}
+      owner_id: {path: data.ownerId, type: string, nullable: true}
+      revenue: {path: data.revenue, type: int64, nullable: true}
+      size: {path: data.size, type: float64, nullable: true}
+      slack_channel_id: {path: data.slackChannelId, type: string, nullable: true}
+      slug_id: {path: data.slugId, type: string, nullable: true}
+      status_id: {path: data.statusId, type: string, nullable: true}
+      tier_id: {path: data.tierId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: customer_needs_webhook
+    mode: webhook
+    events: [CustomerNeed]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      attachment_id: {path: data.attachmentId, type: string, nullable: true}
+      body: {path: data.body, type: string, nullable: true}
+      comment_id: {path: data.commentId, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: data.creatorId, type: string, nullable: true}
+      customer_id: {path: data.customerId, type: string, nullable: true}
+      issue_id: {path: data.issueId, type: string, nullable: true}
+      original_issue_id: {path: data.originalIssueId, type: string, nullable: true}
+      priority: {path: data.priority, type: float64, nullable: true}
+      project_attachment_id: {path: data.projectAttachmentId, type: string, nullable: true}
+      project_id: {path: data.projectId, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: users_webhook
+    mode: webhook
+    events: [User]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      name: {path: data.name, type: string, nullable: true}
+      display_name: {path: data.displayName, type: string, nullable: true}
+      email: {path: data.email, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      active: {path: data.active, type: bool, nullable: true}
+      admin: {path: data.admin, type: bool, nullable: true}
+      app: {path: data.app, type: bool, nullable: true}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      avatar_url: {path: data.avatarUrl, type: string, nullable: true}
+      description: {path: data.description, type: string, nullable: true}
+      disable_reason: {path: data.disableReason, type: string, nullable: true}
+      guest: {path: data.guest, type: bool, nullable: true}
+      owner: {path: data.owner, type: bool, nullable: true}
+      timezone: {path: data.timezone, type: string, nullable: true}
+      url: {path: data.url, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: audit_entries_webhook
+    mode: webhook
+    events: [AuditEntry]
+    primary_key: [id]
+    use_fields: [event]
+    fields:
+      id: {path: data.id, type: string}
+      actor_id: {path: data.actorId, type: string, nullable: true}
+      archived_at: {path: data.archivedAt, type: timestamptz, nullable: true}
+      country_code: {path: data.countryCode, type: string, nullable: true}
+      created_at: {path: data.createdAt, type: timestamptz, nullable: true}
+      ip: {path: data.ip, type: string, nullable: true}
+      metadata: {path: data.metadata, type: json, nullable: true}
+      request_information: {path: data.requestInformation, type: json, nullable: true}
+      type: {path: data.type, type: string, nullable: true}
+      updated_at: {path: data.updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # Every other event, such as issue SLA changes, OAuth app revocations, app
+  # user notifications, permission changes, agent session events and any type
+  # Linear adds later. One row per delivery.
+  - name: events_webhook
+    mode: webhook
+    events: ["*"]
+    primary_key: [delivery_id]
+    use_fields: [event]
+    fields:
+      type: string?
+      entity_id: {path: data.id, type: string, nullable: true}
+      url: string?
+      data: json?
+      raw: {path: $, type: json, mode: remainder}
