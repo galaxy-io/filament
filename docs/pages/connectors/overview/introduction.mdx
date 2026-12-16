@@ -1,7 +1,7 @@
 ---
-title: "Filament connectors: every source and sink"
+title: "Filament connectors for every source and sink"
 sidebarTitle: "All connectors"
-description: "Every source and sink that plugs into Filament, with its preview status and supported replication modes."
+description: "Every source and sink that plugs into Filament and the replication modes each one supports."
 ---
 
 A connector is a source or a sink. Sources read from a system, and sinks write to one. Pair any source with any sink that supports the modes you need.
@@ -772,32 +772,30 @@ export const ConnectorDirectory = () => {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("All");
   const q = query.trim().toLowerCase();
-  const shown = CONNECTORS.filter((c) =>
-    (kind === "All" || c.kind === kind) &&
-    (q === "" || (c.name + " " + c.id + " " + c.note).toLowerCase().includes(q))
-  );
+  const match = (c) => q === "" || (c.name + " " + c.id + " " + c.note).toLowerCase().includes(q);
+  const groups = ["Source", "Sink"]
+    .filter((k) => kind === "All" || kind === k)
+    .map((k) => ({ kind: k, items: CONNECTORS.filter((c) => c.kind === k && match(c)) }))
+    .filter((g) => g.items.length > 0);
   return (
     <div className="gx-directory">
       <style>{`
         .gx-directory { margin: 8px 0 32px; }
-        .gx-directory-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+        .gx-directory-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
         .gx-directory-search { flex: 1 1 240px; height: 36px; padding: 0 12px; border: 1px solid var(--gx-line); border-radius: 5px; background: var(--gx-card); font-size: 14px; color: var(--gx-ink); outline: none; }
         .gx-directory-search:focus { border-color: var(--gx-blue); }
-        .gx-directory-kinds { display: flex; border: 1px solid var(--gx-line); border-radius: 5px; overflow: hidden; }
-        .gx-directory-kinds button { height: 34px; padding: 0 14px; font-size: 14px; color: var(--gx-muted); background: transparent; border: 0; cursor: pointer; }
+        .gx-directory-kinds { display: flex; height: 36px; border: 1px solid var(--gx-line); border-radius: 5px; overflow: hidden; }
+        .gx-directory-kinds button { height: 100%; padding: 0 14px; font-size: 14px; color: var(--gx-muted); background: transparent; border: 0; cursor: pointer; }
         .gx-directory-kinds button[aria-pressed="true"] { background: var(--gx-surface); color: var(--gx-ink); font-weight: 500; }
-        .gx-directory-count { font-family: var(--gx-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--gx-subtle); }
-        .gx-directory-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-        #content a.gx-directory-item.gx-directory-item.gx-directory-item { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--gx-line) !important; border-radius: 6px; background: var(--gx-card); text-decoration: none !important; text-decoration-line: none !important; box-shadow: none !important; }
+        .gx-directory-label { margin: 24px 0 10px; font-family: var(--gx-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--gx-subtle); }
+        .gx-directory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+        #content a.gx-directory-item.gx-directory-item.gx-directory-item { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; border: 1px solid var(--gx-line) !important; border-radius: 5px; background: var(--gx-card); text-decoration: none !important; text-decoration-line: none !important; box-shadow: none !important; }
         #content a.gx-directory-item.gx-directory-item.gx-directory-item:hover { border-color: var(--gx-ink) !important; }
-        .gx-directory-top { display: flex; align-items: center; gap: 10px; }
-        .gx-directory-top img { width: 20px; height: 20px; margin: 0 !important; flex: none; }
-        .gx-directory-name { font-size: 15px; font-weight: 500; color: var(--gx-ink); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .gx-directory-tag { font-family: var(--gx-mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--gx-subtle); }
-        .gx-directory-note { font-size: 13px; line-height: 1.4; color: var(--gx-muted); font-weight: 400; }
+        .gx-directory-item img { width: 18px; height: 18px; margin: 0 !important; flex: none; object-fit: contain; }
+        .gx-directory-name { font-size: 14px; line-height: 18px; font-weight: 500; color: var(--gx-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .gx-directory-empty { padding: 24px 0; font-size: 14px; color: var(--gx-muted); }
-        @media (max-width: 900px) { .gx-directory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-        @media (max-width: 560px) { .gx-directory-grid { grid-template-columns: 1fr; } }
+        @media (max-width: 1100px) { .gx-directory-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        @media (max-width: 560px) { .gx-directory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       `}</style>
       <div className="gx-directory-bar">
         <input
@@ -815,21 +813,21 @@ export const ConnectorDirectory = () => {
             </button>
           ))}
         </div>
-        <span className="gx-directory-count">{shown.length} shown</span>
       </div>
-      <div className="gx-directory-grid">
-        {shown.map((c) => (
-          <a key={c.kind + c.id} className="gx-directory-item" href={c.href}>
-            <span className="gx-directory-top">
-              {c.icon ? <img src={c.icon} alt="" noZoom /> : null}
-              <span className="gx-directory-name">{c.name}</span>
-              <span className="gx-directory-tag">{c.preview ? "Preview" : c.kind}</span>
-            </span>
-            <span className="gx-directory-note">{c.note}</span>
-          </a>
-        ))}
-      </div>
-      {shown.length === 0 ? <div className="gx-directory-empty">No connector matches that search.</div> : null}
+      {groups.map((g) => (
+        <div key={g.kind}>
+          <div className="gx-directory-label">{g.kind}s</div>
+          <div className="gx-directory-grid">
+            {g.items.map((c) => (
+              <a key={c.kind + c.id} className="gx-directory-item" href={c.href} title={c.name}>
+                {c.icon ? <img src={c.icon} alt="" noZoom /> : null}
+                <span className="gx-directory-name">{c.name}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
+      {groups.length === 0 ? <div className="gx-directory-empty">No connector matches that search.</div> : null}
     </div>
   );
 };
