@@ -6,13 +6,28 @@ description: "Copy your tables into Apache Iceberg once, then merge every insert
 
 Filament writes Parquet files to your object storage and commits them through your Iceberg catalog. Any engine that reads Iceberg can then query the tables.
 
-<div className="gx-flow" role="img" aria-label="Changes move from PostgreSQL through Filament into Iceberg tables in your catalog and storage">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">PostgreSQL</div><div className="gx-node-sub">logical replication</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">copies, then follows changes</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Iceberg</div><div className="gx-node-sub">your catalog and storage</div></div>
+<div className="gx-flow" role="img" aria-label="Filament copies every table from PostgreSQL on the first run, then merges the changes into Iceberg tables on every run after">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your database</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">PostgreSQL</div><div className="gx-node-sub">logical replication</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">First run</div><div className="gx-node-sub">copies every table</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Every run after</div><div className="gx-node-sub">merges changes</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your lake</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Iceberg</div><div className="gx-node-sub">in your catalog</div></div>
+    </div>
   </div>
 </div>
 

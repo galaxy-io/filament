@@ -7,12 +7,15 @@ description: "Five objects explain almost everything Filament does."
 Filament moves data from a source to a sink. You describe where the data is and how to move it, and a run does the work.
 
 <div className="gx-flow" role="img" aria-label="A pipeline reads resources from a source connection, and each run moves them to a sink connection">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">Source connection</div><div className="gx-node-sub">tables, streams or API collections</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Pipeline</div><div className="gx-node-sub">each run moves the data</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Sink connection</div><div className="gx-node-sub">warehouse, lake or database</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">A pipeline</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Source connection</div><div className="gx-node-sub">tables, streams or API collections</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Pipeline</div><div className="gx-node-sub">each run moves the data</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Sink connection</div><div className="gx-node-sub">warehouse, lake or database</div></div>
+    </div>
   </div>
 </div>
 

@@ -1,0 +1,144 @@
+---
+title: "Send webhooks to Iceberg"
+sidebarTitle: "Webhooks to Iceberg"
+description: "Receive signed webhook events over HTTP with Filament and land every delivery as a row in an Apache Iceberg table."
+---
+
+Filament gives you an HTTP endpoint. Each event a sender posts to it is stored first, then written to your table as one row.
+
+<div className="gx-flow" role="img" aria-label="A sender posts events to Filament's webhook endpoint, a continuous pipeline reads them, and the rows land in an Iceberg table">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your sender</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Any system</div><div className="gx-node-sub">posts signed events</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Endpoint</div><div className="gx-node-sub">stores deliveries</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Pipeline</div><div className="gx-node-sub">runs continuously</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your lake</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Iceberg</div><div className="gx-node-sub">one row each</div></div>
+    </div>
+  </div>
+</div>
+
+<Info>
+  **Before you start**
+
+  - A [deployed Filament](/pages/guides/deployment/overview) with [webhooks turned on](/pages/guides/deployment/configuration#webhooks) and `WEBHOOK_PUBLIC_BASE_URL` set.
+  - An Iceberg sink. See [Connect your catalog](/pages/how-to/postgres-to-iceberg#connect-your-catalog).
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Create the webhook source">
+    In the web app, choose **New source**, find **Webhook** and select **Connect**.
+
+    Filament generates a signing key and shows it with the delivery URL. Copy both into the system that sends the events.
+
+    <Warning>
+      The signing key is shown once. Copy it before you close the dialog.
+    </Warning>
+  </Step>
+
+  <Step title="Create a continuous pipeline">
+    Choose **New pipeline**. Pick the webhook source and your Iceberg sink, and choose **Continuous**.
+
+    On **Select resources**, choose **Add resource** and name each kind of event you expect, such as `issues`. Don't add a leading slash. Each name becomes its own URL and its own table.
+
+    | Resource | Senders post to |
+    | --- | --- |
+    | `issues` | `/hooks/<source-connection-id>/issues` |
+  </Step>
+
+  <Step title="Run the pipeline">
+    Choose **Run**, then **Run now**. The endpoint starts accepting deliveries once the pipeline has run. Until then, senders get `503` and retry.
+  </Step>
+
+  <Step title="Send a test event">
+    A delivery is a `POST` with three headers. The signature is an HMAC-SHA256 of `<timestamp>.<delivery-id>.<raw-body>` under your signing key.
+
+    ```sh Terminal
+    BODY='{"action":"opened","number":42}'
+    TS=$(date +%s)
+    ID=test-1
+    SIG=$(printf '%s.%s.%s' "$TS" "$ID" "$BODY" | openssl dgst -sha256 -hmac "$SIGNING_KEY" | awk '{print $NF}')
+
+    curl -i -X POST "https://webhooks.example.com/hooks/<source-connection-id>/issues" \
+      -H "X-Filament-Delivery-Id: $ID" \
+      -H "X-Filament-Timestamp: $TS" \
+      -H "X-Filament-Signature: sha256=$SIG" \
+      -d "$BODY"
+    ```
+
+    Filament answers `202` once the delivery is stored.
+  </Step>
+
+  <Step title="Check the table">
+    Query the table from any engine that reads your catalog. This example uses Trino.
+
+    ```sql Trino
+    SELECT delivery_id, received_at FROM lake.default.issues ORDER BY received_at DESC LIMIT 10;
+    ```
+
+    Each row carries the delivery's ID, when it arrived, its metadata and the original body in `payload`.
+  </Step>
+</Steps>
+
+## Good to know
+
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Rows are only added</div>
+    <p>Every event becomes a new row. A webhook never updates an earlier one.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">A paused pipeline</div>
+    <p>The endpoint keeps accepting deliveries and holds them, for up to 30 days by default. The pipeline picks them up when it starts again.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Duplicates</div>
+    <p>A crash at the wrong moment can write a delivery twice. Remove duplicates by <code>delivery_id</code> when that matters.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Rotate the key</div>
+    <p>Open the source and choose <strong>Rotate</strong> under <strong>Secrets</strong>. The old key keeps working for 72 hours.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">How fast rows land</div>
+    <p>The source commits after 1,000 deliveries, 4 MiB or one second, whichever comes first. Iceberg then commits on its own interval, one minute by default.</p>
+  </div>
+</div>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Webhook source" href="/pages/connectors/sources/webhook">
+    The endpoint API, delivery rules and limits.
+  </Card>
+  <Card title="Streaming" href="/pages/guides/concepts/streaming">
+    How a continuous run saves progress and recovers.
+  </Card>
+</CardGroup>
+
+## Common questions
+
+<AccordionGroup>
+  <Accordion title="What happens if Filament is down when an event is sent?">
+    The sender gets an error and retries, as webhook senders do. Once Filament has answered `202`, the delivery is stored and won't be lost.
+  </Accordion>
+  <Accordion title="Can I use a provider's own signature, such as GitHub's?">
+    Not yet. Provider-specific signing isn't available, so the sender has to sign with the Filament headers shown here.
+  </Accordion>
+  <Accordion title="Can I add another event type later?">
+    Yes. Add the resource on the pipeline's canvas and save. It's registered on the endpoint when the pipeline is saved.
+  </Accordion>
+</AccordionGroup>

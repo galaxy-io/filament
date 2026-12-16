@@ -1,0 +1,170 @@
+---
+title: "Sync Stripe to Snowflake"
+sidebarTitle: "Stripe to Snowflake"
+description: "Load Stripe charges, invoices and refunds into Snowflake with Filament, then pick up new records on a schedule."
+---
+
+Filament reads your Stripe account through its API and writes typed tables in Snowflake. After the first load, each run reads only the records created since the last one.
+
+<div className="gx-flow" role="img" aria-label="Filament reads Stripe through its API, loads everything on the first run and only new records after that, and writes tables in Snowflake">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your app</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Stripe</div><div className="gx-node-sub">through its API</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">First run</div><div className="gx-node-sub">loads everything</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Every run after</div><div className="gx-node-sub">reads what is new</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your warehouse</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Snowflake</div><div className="gx-node-sub">one table each</div></div>
+    </div>
+  </div>
+</div>
+
+<Info>
+  **Before you start**
+
+  - Filament installed and running. See the [Quickstart](/pages/how-to/first-pipeline). This guide works on your own machine.
+  - A Stripe account where you can create an API key.
+  - A Snowflake user for Filament. See [Prepare Snowflake](/pages/how-to/postgres-to-snowflake#prepare-snowflake).
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Create a Stripe key">
+    In the Stripe dashboard, create a restricted key with read permission on the resources you want. It starts with `rk_`.
+  </Step>
+
+  <Step title="Connect Stripe and Snowflake">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **Stripe** and select **Connect**. Paste the key and create the connection. Then choose **New sink** and connect **Snowflake** with the account, user, warehouse, database, role and private key you prepared.
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create stripe \
+          --source-connector stripe \
+          --source-api-key-env STRIPE_API_KEY
+
+        filament sink create snowflake \
+          --sink-connector snowflake \
+          --sink-account myorg-myaccount \
+          --sink-username FILAMENT_USER \
+          --sink-warehouse FILAMENT_WAREHOUSE \
+          --sink-database-name FILAMENT_DATABASE \
+          --sink-role FILAMENT_ROLE \
+          --sink-auth "$(jq -n --rawfile k filament_key.p8 '{type: "key_pair", private_key: $k}')"
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Create the pipeline">
+    Start with three resources that support incremental reads.
+
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. Select `charges`, `invoices` and `refunds`. Set each one's **Read mode** to incremental and its **Write mode** to upsert, then choose **Create pipeline**.
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create stripe-to-snowflake \
+          --source stripe \
+          --sink snowflake \
+          --resources charges,invoices,refunds \
+          --sync-mode incremental \
+          --write-mode upsert \
+          --sink-schema STRIPE
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Run it">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **Run**, then **Run now**. Open **History** to follow the load.
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament run stripe-to-snowflake
+        ```
+      </Tab>
+    </Tabs>
+
+    The first run loads everything. Run it again and it reads only what was created since.
+
+    ```sql Snowflake
+    SELECT count(*) FROM FILAMENT_DATABASE.STRIPE.CHARGES;
+    ```
+  </Step>
+
+  <Step title="Schedule it">
+    Add a cron schedule to the pipeline in the [web app](/pages/guides/usage/web) or with the [Pipelines API](/pages/api-reference/service/pipelines).
+  </Step>
+</Steps>
+
+## Good to know
+
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Records that change later</div>
+    <p>Incremental reads follow <code>created</code>, which never changes. A refund that settles later isn't read again. Set a lookback window, run a full load now and then, or read the <code>events</code> resource.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Which resources are incremental</div>
+    <p>Charges, payment intents, refunds, disputes, balance transactions, payouts, invoices, credit notes, checkout sessions and events. The rest are read in full each time.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Sensitive columns</div>
+    <p>The <code>raw</code> column of <code>payment_intents</code> and <code>setup_intents</code> contains <code>client_secret</code>. Treat those tables as sensitive.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Events expire</div>
+    <p>Stripe keeps events for 30 days. A pipeline paused for longer can't recover the ones it missed.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Timestamps</div>
+    <p>Every Stripe timestamp arrives as a Unix epoch integer, not a timestamp type.</p>
+  </div>
+</div>
+
+<Note>
+  **Something not working?**
+
+  See [Snowflake](/pages/how-to/troubleshooting#snowflake) in Troubleshooting.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Stripe source" href="/pages/connectors/sources/stripe">
+    Every resource, and how each one is read.
+  </Card>
+  <Card title="All connectors" href="/pages/connectors/overview/introduction">
+    More than 40 apps work the same way.
+  </Card>
+</CardGroup>
+
+## Common questions
+
+<AccordionGroup>
+  <Accordion title="Does Filament use Stripe webhooks?">
+    No. This guide reads the Stripe API on a schedule. To capture changes as they happen, read the `events` resource the same way.
+  </Accordion>
+  <Accordion title="Will it hit Stripe's rate limits?">
+    Filament holds itself to 8 requests a second across all resources, below Stripe's limit.
+  </Accordion>
+  <Accordion title="Can I use a secret key?">
+    Yes, a key that starts with `sk_` works. A restricted key with read permissions is the safer choice.
+  </Accordion>
+</AccordionGroup>

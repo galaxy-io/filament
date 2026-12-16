@@ -152,9 +152,11 @@
                   "pages/how-to/test-pipeline",
                   "pages/how-to/postgres-to-iceberg",
                   "pages/how-to/postgres-to-snowflake",
+                  "pages/how-to/stripe-to-snowflake",
+                  "pages/how-to/webhooks-to-iceberg",
+                  "pages/how-to/mysql-to-iceberg",
                   "pages/how-to/postgres-to-bigquery",
                   "pages/how-to/postgres-to-clickhouse",
-                  "pages/how-to/mysql-to-iceberg",
                   "pages/how-to/mysql-to-snowflake",
                   "pages/how-to/transform-data"
                 ]

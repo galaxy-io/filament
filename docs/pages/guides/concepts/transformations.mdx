@@ -6,12 +6,15 @@ description: "Rename, drop and compute columns as rows move from a source to a s
 A transformation is a short list of column steps on one resource in a pipeline. Filament applies it to every batch after the source produces it and before the sink writes it.
 
 <div className="gx-flow" role="img" aria-label="A batch moves from your source through the transformation and on to your sink">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">Your source</div><div className="gx-node-sub">produces a batch</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Transformation</div><div className="gx-node-sub">steps run in order</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Your sink</div><div className="gx-node-sub">writes the result</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">One resource in a pipeline</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Your source</div><div className="gx-node-sub">produces a batch</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Transformation</div><div className="gx-node-sub">steps run in order</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Your sink</div><div className="gx-node-sub">writes the result</div></div>
+    </div>
   </div>
 </div>
 

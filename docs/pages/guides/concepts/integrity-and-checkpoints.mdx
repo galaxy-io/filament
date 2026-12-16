@@ -22,12 +22,15 @@ These two ideas answer different questions.
 Filament takes a checksum of every batch just before the sink receives it. The sink takes its own checksum at the last moment it holds the batch. If the two differ, the run fails.
 
 <div className="gx-flow" role="img" aria-label="A batch is checksummed by the pipeline, then by the sink, and the two are compared">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">Batch</div><div className="gx-node-sub">checksum taken</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Sink</div><div className="gx-node-sub">checksum taken again</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Compare</div><div className="gx-node-sub">a mismatch fails the run</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Every batch</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Batch</div><div className="gx-node-sub">checksum taken</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Sink</div><div className="gx-node-sub">checksum taken again</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Compare</div><div className="gx-node-sub">a mismatch fails the run</div></div>
+    </div>
   </div>
 </div>
 

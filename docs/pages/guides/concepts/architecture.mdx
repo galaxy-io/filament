@@ -6,12 +6,15 @@ description: "The parts of a Filament deployment and the path a batch takes thro
 Every run uses the same data path, whether it starts from the CLI, inside your Go program or in a Kubernetes worker. Deployment changes where the work runs, not how data moves.
 
 <div className="gx-flow" role="img" aria-label="The API server takes requests, the control plane schedules runs, and a worker moves data from your source to your sink">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">API server</div><div className="gx-node-sub">connections, pipelines and run requests</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Control plane</div><div className="gx-node-sub">schedules and dispatches</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Worker</div><div className="gx-node-sub">runs the source and the sink</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">A Filament deployment</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">API server</div><div className="gx-node-sub">takes requests</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Control plane</div><div className="gx-node-sub">schedules runs</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Worker</div><div className="gx-node-sub">moves the data</div></div>
+    </div>
   </div>
 </div>
 

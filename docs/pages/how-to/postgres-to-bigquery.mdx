@@ -6,13 +6,28 @@ description: "Copy your tables once, then merge every insert, update and delete 
 
 The first run copies each table. Every run after that reads only what changed and applies it with one `MERGE` for each table.
 
-<div className="gx-flow" role="img" aria-label="Changes move from PostgreSQL through Filament and are merged into BigQuery">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">PostgreSQL</div><div className="gx-node-sub">logical replication</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">copies, then follows changes</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">BigQuery</div><div className="gx-node-sub">merged by primary key</div></div>
+<div className="gx-flow" role="img" aria-label="Filament copies every table from PostgreSQL on the first run, then merges the changes into BigQuery on every run after">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your database</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">PostgreSQL</div><div className="gx-node-sub">logical replication</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">First run</div><div className="gx-node-sub">copies every table</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Every run after</div><div className="gx-node-sub">merges changes</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your warehouse</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">BigQuery</div><div className="gx-node-sub">merged by key</div></div>
+    </div>
   </div>
 </div>
 

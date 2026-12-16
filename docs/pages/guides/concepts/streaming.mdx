@@ -6,14 +6,17 @@ description: "How a continuous run keeps listening, saves progress along the way
 A continuous run doesn't end. It keeps reading, and every so often it finishes a portion of the stream and saves where it reached. Each portion is an epoch.
 
 <div className="gx-flow" role="img" aria-label="An epoch reads to a safe point, writes and commits to the destination, saves progress, then tells the source">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">Read</div><div className="gx-node-sub">to a safe point</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Write and commit</div><div className="gx-node-sub">at the destination</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Save progress</div><div className="gx-node-sub">in Filament</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Tell the source</div><div className="gx-node-sub">then start again</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">One epoch</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Read</div><div className="gx-node-sub">to a safe point</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Write and commit</div><div className="gx-node-sub">at the destination</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Save progress</div><div className="gx-node-sub">in Filament</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Tell the source</div><div className="gx-node-sub">then start again</div></div>
+    </div>
   </div>
 </div>
 

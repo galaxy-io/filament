@@ -6,12 +6,15 @@ description: "A read mode decides what Filament reads from the source. A write m
 Every route in a pipeline pairs one read mode with one write mode. Filament checks the pair before any data moves.
 
 <div className="gx-flow" role="img" aria-label="Rows move from your source through Filament to your sink. The read mode decides what is read and the write mode decides how rows land.">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">Your source</div><div className="gx-node-sub">the read mode decides what is read</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">checks the pair first</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">Your sink</div><div className="gx-node-sub">the write mode decides how rows land</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">One route in a pipeline</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Your source</div><div className="gx-node-sub">read mode sets what is read</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">checks the pair first</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Your sink</div><div className="gx-node-sub">write mode sets how rows land</div></div>
+    </div>
   </div>
 </div>
 

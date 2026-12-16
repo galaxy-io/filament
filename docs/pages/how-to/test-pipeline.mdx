@@ -7,12 +7,15 @@ description: "Run a Filament pipeline from the Sample source to the stdout sink,
 A test pipeline moves made-up rows and prints them. Use it to learn how pipelines behave, or to check that a new install works, before you point Filament at real data.
 
 <div className="gx-flow" role="img" aria-label="The Sample source generates rows, Filament moves them, and the stdout sink prints them">
-  <div className="gx-flow-row">
-    <div className="gx-node"><div className="gx-node-title">Sample source</div><div className="gx-node-sub">generates rows</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">moves them</div></div>
-    <div className="gx-flow-arrow" />
-    <div className="gx-node"><div className="gx-node-title">stdout sink</div><div className="gx-node-sub">prints them as JSON</div></div>
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">A test pipeline</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Sample source</div><div className="gx-node-sub">generates rows</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">moves them</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">stdout sink</div><div className="gx-node-sub">prints them as JSON</div></div>
+    </div>
   </div>
 </div>
 
