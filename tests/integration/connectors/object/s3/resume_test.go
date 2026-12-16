@@ -91,10 +91,10 @@ func TestS3SinkPauseAndResume(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("source did not reach its next stop")
 		}
-		if _, err := runs.Signal(ctx, bus, store, waitFor(filament.RunRunning), filament.SignalPause); err != nil {
+		if _, err := runs.Signal(ctx, bus, waitFor(filament.RunRunning), filament.SignalPause); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runs.Signal(ctx, bus, store, waitFor(filament.RunPaused), filament.SignalResume); err != nil {
+		if _, err := runs.Signal(ctx, bus, waitFor(filament.RunPaused), filament.SignalResume); err != nil {
 			t.Fatal(err)
 		}
 	}
