@@ -314,14 +314,16 @@ coordinating schedules and runs.
 | `HEALTH_ADDR` | `:8081` | Listen address for `/livez`, `/startupz`, and `/readyz` |
 | `WORKER_URL` | | **Required.** Address of the persistent worker that answers connector calls |
 | `DISPATCH_MODE` | `kubernetes` | Run execution mode, either `kubernetes` or `worker` |
-| `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps in Kubernetes mode |
+| `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps |
 | `REAPER_STALE_AFTER_SECONDS` | `300` | Time without a worker heartbeat before a running run is failed |
 
-In `kubernetes` mode, the control plane creates a worker Job for each run and
-uses the reaper to detect workers that stop reporting heartbeats. In `worker`
-mode, the control plane dispatches nothing. A long-lived worker started with
-`-execute` consumes requested runs from the event bus. There are no worker
-Jobs, heartbeats, or reaper.
+In `kubernetes` mode, the control plane creates a dedicated worker Job for each
+run, and each worker reports heartbeats with cgroup CPU and memory usage. In
+`worker` mode, the control plane dispatches nothing. There are no worker Jobs,
+and a long-lived worker started with `-execute` consumes requested runs from the
+event bus and emits liveness heartbeats (omitting shared-process cgroup usage
+and pipeline-scoped worker metrics). In both modes, the control plane runs the
+reaper to fail running runs that stop reporting heartbeats.
 
 Pipeline webhooks run automatically in the control plane and standalone app,
 using the existing datastore and secrets provider. Standalone uses environment
