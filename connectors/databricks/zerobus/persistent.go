@@ -57,19 +57,33 @@ type recordEncoder interface {
 }
 
 // encoders are a destination's two record encoders: protobuf for the streams
-// the sink opens, and JSON for a version 1 stream it resumes.
+// the sink opens, and JSON for a version 1 stream. A table with a column name
+// that can't be a protobuf field has no protobuf encoder, and noProto says why.
 type encoders struct {
-	proto *protorow.Encoder
-	json  *rowEncoder
+	proto   *protorow.Encoder
+	json    *rowEncoder
+	noProto error
+}
+
+// newVersion is the evidence version of a new stream for the destination:
+// protobuf records when its column names allow, JSON records otherwise.
+func (e encoders) newVersion() int {
+	if e.proto == nil {
+		return evidenceJSON
+	}
+	return evidenceProto
 }
 
 // forVersion returns the encoder of a stream of evidence version v, and the
 // descriptor the stream opens with, nil for JSON.
-func (e encoders) forVersion(v int) (recordEncoder, []byte) {
+func (e encoders) forVersion(v int) (recordEncoder, []byte, error) {
 	if v == evidenceJSON {
-		return e.json, nil
+		return e.json, nil, nil
 	}
-	return e.proto, e.proto.Descriptor()
+	if e.proto == nil {
+		return nil, nil, fmt.Errorf("the stream takes protobuf records, but %w", e.noProto)
+	}
+	return e.proto, e.proto.Descriptor(), nil
 }
 
 // errResumeRetryable reports a resume the SDK marks retryable, such as one of
@@ -273,16 +287,23 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	table := s.qualify(destination)
 	certified, resuming := p.evidence[destination]
 	if !resuming {
-		records, descriptor := enc.forVersion(evidenceProto)
+		version := enc.newVersion()
+		records, descriptor, err := enc.forVersion(version)
+		if err != nil {
+			return nil, fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
+		}
 		stream, err := s.client.OpenPersistent(ctx, table, "", descriptor)
 		if err != nil {
 			return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: open persistent stream for %s: %w", table, err))
 		}
-		w := &persistentWrite{stream: stream, enc: records, version: evidenceProto, last: -1, next: 0}
+		w := &persistentWrite{stream: stream, enc: records, version: version, last: -1, next: 0}
 		p.writes[destination] = w
 		return w, nil
 	}
-	records, descriptor := enc.forVersion(certified.version)
+	records, descriptor, err := enc.forVersion(certified.version)
+	if err != nil {
+		return nil, fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
+	}
 	stream, err := s.resumePersistent(ctx, table, certified.Stream, descriptor)
 	if err != nil {
 		return nil, err

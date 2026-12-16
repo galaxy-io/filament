@@ -366,6 +366,46 @@ func TestExactlyOnceResumesAJSONStreamWithJSON(t *testing.T) {
 	}
 }
 
+// Zerobus takes protobuf records only for column names of letters, digits and
+// underscores, so a table with another name gets a stream of JSON records.
+func TestExactlyOnceUsesJSONForNamesProtobufRefuses(t *testing.T) {
+	ctx := context.Background()
+	server := &fakePersistentServer{}
+	s := openTestSink(t, &fakeClient{persistent: server}, map[string]any{"delivery": "exactly_once"})
+	rs := testSchema()
+	rs.Fields[1].Name = "full name"
+	if err := s.EnsureSchema(ctx, "users", rs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumeEvidence(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := testBatch(t, rs)
+	defer b.Release()
+	b.Seq = 1
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	if _, err := s.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := s.Evidence()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := evidence["users"].Version; v != evidenceJSON || !server.streams["stream-1"].json {
+		t.Fatalf("evidence version %d, JSON stream %v; want a version 1 stream of JSON records", v, server.streams["stream-1"].json)
+	}
+	if got := server.userIDs(t, "main.sales.users"); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Fatalf("table rows = %v", got)
+	}
+}
+
 // Evidence that names another table opens a new stream. A malformed payload
 // or an unknown version fails before any write.
 func TestExactlyOnceEvidenceForAnotherTable(t *testing.T) {

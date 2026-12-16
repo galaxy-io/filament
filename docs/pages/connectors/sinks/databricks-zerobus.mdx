@@ -245,9 +245,10 @@ baseline has finished. A replayed baseline window can hold fewer rows, and an
 unordered source such as Kafka or NATS can deliver them in another order, so in
 those cases the replay lands every row again.
 
-A table's first epoch opens a new stream, and Zerobus assigns its ID. That ID
-becomes durable only with the epoch's certificate, so a failure in that window
-can land the first epoch twice. Every later epoch resumes the same stream.
+The first epoch that writes a table opens a new stream, and Zerobus assigns its
+ID. That ID becomes durable only with the epoch's certificate, so a failure in
+that window can land the table's first rows twice. Every later epoch that
+writes the table resumes the same stream.
 
 The mode has costs.
 
@@ -266,8 +267,11 @@ table, so no `.proto` file is needed. `DATE` is days since the epoch,
 `TIMESTAMP` and `TIMESTAMP_NTZ` are microseconds since the epoch, `DECIMAL` is
 decimal text, and columns that land as `STRING`, JSON included, are strings.
 
-A stream keeps the record type it was created with, so a stream created with
-JSON records goes on taking JSON records.
+Zerobus supports only ASCII letters, digits and underscores in the column names
+of protobuf records, so a table with any other column name, such as
+`order-id`, gets a stream of JSON records instead. A stream keeps the record
+type it was created with, so a stream created with JSON records goes on taking
+JSON records.
 
 Persistent streams are in development in the Zerobus SDK, and their API can
 change in a minor release.
