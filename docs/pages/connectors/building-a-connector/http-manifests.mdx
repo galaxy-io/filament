@@ -366,8 +366,12 @@ these checks to full reads too. Repeated continuation cycles fail extraction.
 The terminal token is committed after the complete run succeeds, even when no
 rows were returned. Failed runs replay from the previous committed token.
 Tokens are opaque: row comparators, cursor-column selection, and lookback windows
-are unavailable. Full reads do not seed incremental state. A change to the
-resource contract or non-secret connection configuration starts a fresh export.
+are unavailable. Full reads do not seed incremental state.
+
+Changing the request, cursor settings, or non-secret connection configuration
+invalidates the saved token. Filament logs a warning with the resource name
+and starts a fresh export. Rotating a secret or changing projected fields
+alone keeps the token.
 
 A nullable string field can derive a lexical maximum from an array:
 
