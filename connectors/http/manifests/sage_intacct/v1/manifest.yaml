@@ -2,8 +2,8 @@ version: 1
 name: sage_intacct
 display_name: Sage Intacct
 description: Cloud financial management software for managing accounts payable, accounts receivable, and general ledger reporting across multiple entities.
-dark_logo_url: https://developer.intacct.com/assets/images/logo_intacct.svg
-light_logo_url: https://developer.intacct.com/assets/images/logo_intacct.svg
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-sage-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-sage-light.svg
 api_version: "v1"
 config:
   client_id: {order: 1, type: string, required: true, help: Sage Intacct REST application client ID.}
