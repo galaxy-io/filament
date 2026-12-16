@@ -693,3 +693,69 @@ resources:
 		})
 	}
 }
+
+func TestOffsetNextDeclaration(t *testing.T) {
+	const base = `version: 1
+name: positions
+display_name: Positions
+description: Numeric pagination.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: rows
+    path: /rows
+    fields: {id: string}
+    response:
+      records: $.data
+      pagination:
+        offset: {offset: query.start, limit: query.size, page_size: 10, next: meta.next%s}
+`
+	m, err := Parse([]byte(fmt.Sprintf(base, "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Resources[0].Pagination.NextOffsetPath; got != "meta.next" {
+		t.Fatalf("next path = %q", got)
+	}
+	if _, err := Parse([]byte(fmt.Sprintf(base, ", more: meta.more"))); err == nil {
+		t.Fatal("accepted competing offset signals")
+	}
+}
+
+func TestIncrementalBodyValueDeclaration(t *testing.T) {
+	const base = `version: 1
+name: items
+display_name: Items
+description: Filtered items.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: items
+    path: /query
+    method: POST
+    body: {encoding: json, template: {object: items}}
+    fields: {changed: timestamptz}
+    incremental:
+      cursor_field: changed
+      comparator: time
+      inject_into: %s
+      start_param: filters
+      body_value: [{gte: {changed: "%s"}}]
+`
+	conflict := strings.Replace(fmt.Sprintf(base, "body", "{{ state.value }}"), "object: items", "filters: [active]", 1)
+	if _, err := Parse([]byte(conflict)); err == nil {
+		t.Fatal("accepted overwrite of existing filters")
+	}
+	for _, tc := range []struct {
+		target, value string
+		valid         bool
+	}{
+		{"body", "{{ state.value }}", true}, {"query", "{{ state.value }}", false}, {"body", "fixed", false}, {"body", "{{ state.unknown }}", false},
+	} {
+		if _, err := Parse([]byte(fmt.Sprintf(base, tc.target, tc.value))); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

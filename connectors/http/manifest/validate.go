@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/textproto"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -419,6 +420,24 @@ func (m *Manifest) validateSemantics() error {
 				_ = agg.Addf(path+".incremental", "response_cursor requires matching cursor pagination with an explicit more path and records path")
 			}
 		}
+		if spec := r.Incremental; spec != nil && spec.BodyValue != nil {
+			field := path + ".incremental.body_value"
+			body, object := r.Body.Template.(map[string]any)
+			if spec.InjectInto != "body" || spec.ResponseCursor != "" || !object || r.Body.Encoding != "json" || r.Mode != "paginated" {
+				_ = agg.Addf(field, "requires a paginated field watermark injected into a JSON object body")
+			}
+			if _, exists := body[spec.StartParam]; exists {
+				_ = agg.Addf(field, "would overwrite the existing body parameter %q", spec.StartParam)
+			}
+			// A constant filter would silently ignore the checkpoint.
+			a, err := spec.RenderBodyValue("first")
+			b, _ := spec.RenderBodyValue("second")
+			if err != nil {
+				_ = agg.Addf(field, "%v", err)
+			} else if reflect.DeepEqual(a, b) {
+				_ = agg.Addf(field, "must reference {{ state.value }}")
+			}
+		}
 		if r.Incremental != nil && r.Incremental.ResponseCursor == "" {
 			if r.Incremental.CursorField == "" {
 				_ = agg.Addf(path+".incremental.cursor_field", "is required")
@@ -614,6 +633,15 @@ func (m *Manifest) validateSemantics() error {
 	validateWebhook(&agg, m)
 
 	return agg.AsError()
+}
+
+// RenderBodyValue preserves the scalar injection used by default. A structured
+// value only has access to the formatted lower bound.
+func (s IncrementalSpec) RenderBodyValue(value string) (any, error) {
+	if s.BodyValue == nil {
+		return value, nil
+	}
+	return template.RenderAny(s.BodyValue, template.Scope{State: map[string]string{"value": value}})
 }
 
 // IncrementalCursorField resolves the declared, projectable cursor field for a

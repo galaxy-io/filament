@@ -521,6 +521,7 @@ type PaginationSpec struct {
 	LimitParam       string `yaml:"limit_param,omitempty"`
 	PageSize         int    `yaml:"page_size,omitempty"`
 	OffsetInjectInto string `yaml:"offset_inject_into,omitempty"`
+	NextOffsetPath   string `yaml:"next_offset_path,omitempty"`
 
 	// page-number
 	PageParam      string `yaml:"page_param,omitempty"`
@@ -640,6 +641,7 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 		Start        int    `yaml:"start"`
 		PageSizeFrom string `yaml:"page_size_from"`
 		More         string `yaml:"more"`
+		Next         string `yaml:"next"`
 		Offset       string `yaml:"offset"`
 		Limit        string `yaml:"limit"`
 		PageSize     int    `yaml:"page_size"`
@@ -653,7 +655,10 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 		return fmt.Errorf("offset pagination fields must share a query, body, or state target")
 	}
 	p.Start, p.PageSizeFrom = spec.Start, spec.PageSizeFrom
-	p.HasMorePath = spec.More
+	if spec.More != "" && spec.Next != "" {
+		return fmt.Errorf("offset pagination cannot combine more and next")
+	}
+	p.HasMorePath, p.NextOffsetPath = spec.More, spec.Next
 	p.Type, p.OffsetParam, p.LimitParam, p.PageSize, p.OffsetInjectInto = "offset", offsetParam, limitParam, spec.PageSize, offsetTarget
 	return nil
 }
@@ -708,6 +713,9 @@ func paginationTarget(field string) (string, string) {
 
 // IncrementalSpec configures watermark-based incremental extraction.
 type IncrementalSpec struct {
+	// BodyValue wraps a watermark in a JSON object or array at StartParam.
+	// Omit the entire parameter until a lower bound is available.
+	BodyValue        any    `yaml:"body_value,omitempty"`
 	CommitOnComplete bool   `yaml:"commit_on_complete,omitempty"`
 	ValueSuffix      string `yaml:"value_suffix,omitempty"`
 	// ResponseCursor persists an opaque terminal response token across runs.

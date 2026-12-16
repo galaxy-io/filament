@@ -3534,3 +3534,89 @@ func TestRecordIDKeepsLargeIntegerKeysExact(t *testing.T) {
 		t.Errorf("recordData = %s, want %s", out, want)
 	}
 }
+
+func TestStructuredFilterAcrossOffsetPages(t *testing.T) {
+	ctx := t.Context()
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Start   int
+			Size    int
+			Object  string
+			Filters []map[string]map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		if body.Object != "items" || body.Size != 100 || len(body.Filters) != 1 || body.Filters[0]["gte"]["audit.changed"] != "2026-01-01T00:00:00Z" {
+			t.Errorf("wrong page filter: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch calls.Add(1) {
+		case 1:
+			if body.Start != 1 {
+				t.Errorf("first start = %d", body.Start)
+			}
+			fmt.Fprint(w, `{"items":[{"id":"a","audit.changed":"2026-01-03T00:00:00Z"}],"meta":{"next":17}}`)
+		case 2:
+			if body.Start != 17 {
+				t.Errorf("second start = %d", body.Start)
+			}
+			fmt.Fprint(w, `{"items":[{"id":"b","audit.changed":"2026-01-02T00:00:00Z"}],"meta":{"next":null}}`)
+		default:
+			t.Error("unexpected page")
+			w.WriteHeader(400)
+		}
+	}))
+	defer api.Close()
+	src := NewManifest([]byte(fmt.Sprintf(`version: 1
+name: items
+display_name: Items
+description: Filtered items.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: %s}
+defaults:
+  method: POST
+  response:
+    records: $.items
+    strict_records: true
+    pagination:
+      offset: {offset: body.start, limit: body.size, start: 1, page_size: 100, next: meta.next}
+resources:
+  - name: items
+    path: /query
+    primary_key: [id]
+    restart_on_resume: true
+    body: {encoding: json, template: {object: items}}
+    fields:
+      id: string
+      updated: {path: audit\.changed, type: timestamptz}
+    incremental:
+      cursor_field: updated
+      comparator: time
+      inject_into: body
+      start_param: filters
+      body_value: [{gte: {audit.changed: "{{ state.value }}"}}]
+      overlap_seconds: 60
+      commit_on_complete: true
+`, api.URL)))
+	if err := src.Configure(ctx, filament.NewConfig(nil)); err != nil {
+		t.Fatal(err)
+	}
+	defer src.Teardown(ctx)
+	previous := checkpoint.KeysetCheckpoint{Mode: checkpoint.ModeIncremental, Cols: []string{"updated"}, Types: []string{"timestamptz"}, Shards: []checkpoint.KeysetShard{{Key: []string{"2026-01-01T00:01:00Z"}}}}
+	plan, err := src.PlanIncremental(ctx, []string{"items"}, map[string]filament.Checkpoint{"items": previous.ToCheckpoint("items")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sink collectSink
+	if err := src.ExtractFrom(ctx, &sink, filament.ExtractOpts{Resources: []string{"items"}}, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.records) != 2 || len(sink.records[0].Key) != 0 || !slices.Equal(sink.checkpoints["items"], []string{"2026-01-03T00:00:00Z"}) {
+		t.Fatalf("rows=%v checkpoints=%v", sink.records, sink.checkpoints)
+	}
+}
