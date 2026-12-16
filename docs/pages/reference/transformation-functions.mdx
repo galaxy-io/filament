@@ -1,0 +1,114 @@
+---
+title: "Transformation functions"
+description: "Every function you can call in a transformation, with its arguments and what it returns."
+---
+
+Use these in a `compute` step or a `where` condition. See [Transform data in a pipeline](/pages/how-to/transform-data) for how.
+
+## How to read the tables
+
+| Term | Meaning |
+| --- | --- |
+| Column | The argument must be a column or a call, never a literal |
+| Literal | The argument is a constant |
+| Input type | The result takes the shared type of the value arguments |
+
+- Type names are the ones `GetResourceColumns` reports, such as `string`, `int64`, `float64`, `decimal`, `bool`, `date`, `timestamp` and `timestamptz`.
+- A column argument may itself be a call that produces the right type.
+- A null input gives a null output unless noted.
+
+## Strings
+
+| Function | Arguments | Returns | Notes |
+| --- | --- | --- | --- |
+| `lower` | value (string column) | `string` | Lowercases |
+| `upper` | value (string column) | `string` | Uppercases |
+| `trim` | value (string column) | `string` | Removes leading and trailing whitespace |
+| `length` | value (string column) | `int64` | Counts characters, not bytes |
+| `replace` | value (string column), find (literal), with (literal) | `string` | Replaces every occurrence. An empty `find` leaves the value unchanged |
+| `substring` | value (string column), start (literal), length (optional literal) | `string` | Counts characters from 1. Without a length runs to the end. `start` is 1 or more and `length` 0 or more |
+| `concat` | part... (string column or literal) | `string` | Joins parts in order. A null in any column part gives null. Needs at least one column |
+| `regex_match` | value (string column), pattern (literal) | `bool` | True where the pattern matches anywhere in the value |
+| `regex_extract` | value (string column), pattern (literal), group (optional literal) | `string` | The first match, or the given capture group of it. No match gives null. The group must exist in the pattern |
+| `regex_replace` | value (string column), pattern (literal), with (literal) | `string` | Replaces every match. `$1` in `with` refers to the first group |
+
+Patterns use Go regular expression syntax, which is RE2. An invalid pattern is reported when the definition is compiled.
+
+## Digests
+
+| Function | Arguments | Returns |
+| --- | --- | --- |
+| `md5` | column... | `string` |
+| `sha1` | column... | `string` |
+| `sha256` | column... | `string` |
+| `sha512` | column... | `string` |
+
+- Digests take one or more columns of type `string`, `uuid`, `int16`, `int32` or `int64`.
+- They return the lowercase hex digest of the columns' text joined with `-`.
+- A string is hashed as its bytes and an integer as its decimal text. That matches a warehouse that casts before hashing.
+- Other types aren't accepted, because no two systems agree on their text form.
+- A null column contributes nothing between the separators, so a key built from several columns survives a missing value.
+- A row where every column is null stays null, so a masked column keeps its nulls.
+
+## Numbers
+
+| Function | Arguments | Returns | Notes |
+| --- | --- | --- | --- |
+| `add` | left, right | Input type | |
+| `sub` | left, right | Input type | Subtracts the second from the first |
+| `mul` | left, right | Input type | |
+| `div` | left, right | Input type | Integer inputs divide as integers |
+| `abs` | value (column) | Input type | |
+| `floor` | value (float column) | Input type | Rounds down to a whole number |
+| `ceil` | value (float column) | Input type | Rounds up to a whole number |
+| `round` | value (float column), places (optional literal) | Input type | Rounds to `places` decimal places, halves to even. Default 0 |
+
+- Arithmetic takes `int16`, `int32`, `int64`, `float32` or `float64`.
+- Both sides share one type, with a literal widening to the column's type. The result has that type.
+- Division by zero and integer overflow fail the batch.
+- `floor`, `ceil` and `round` take `float32` or `float64`.
+
+## Comparisons
+
+| Function | Arguments | Returns | Notes |
+| --- | --- | --- | --- |
+| `eq` | left, right | `bool` | Any type |
+| `neq` | left, right | `bool` | Any type |
+| `gt` | left, right | `bool` | Orderable types |
+| `gte` | left, right | `bool` | Orderable types |
+| `lt` | left, right | `bool` | Orderable types |
+| `lte` | left, right | `bool` | Orderable types |
+
+- Both sides share one type, at least one is a column, and a literal widens to the column's type.
+- Orderable types are the integer and float types, `decimal`, `date`, `time`, `timestamp` and `timestamptz`.
+- A null on either side compares to null.
+- A decimal with no precision, or with precision above 38, is carried as text and still compares as a number. `1.0` equals `1.00` and `10` is greater than `9`.
+- `NaN` is above every number. `Infinity` and `-Infinity` sit at the ends, as PostgreSQL orders them.
+
+## Logic
+
+| Function | Arguments | Returns |
+| --- | --- | --- |
+| `and` | left (bool), right (bool) | `bool` |
+| `or` | left (bool), right (bool) | `bool` |
+| `not` | value (bool column) | `bool` |
+
+`and` and `or` use three-valued logic, as SQL does. False and null is false, true or null is true, and the rest is null.
+
+## Nulls
+
+| Function | Arguments | Returns | Notes |
+| --- | --- | --- | --- |
+| `is_null` | value (column of any type) | `bool` | True where the value is null. Never null itself |
+| `coalesce` | value... (any type) | Input type | The first value that is not null, left to right. All values share one type and at least one is a column. A literal may be last as the default |
+
+## Dates
+
+| Function | Arguments | Returns | Notes |
+| --- | --- | --- | --- |
+| `to_date` | value (string column) | `date` | Parses `YYYY-MM-DD`. A value that does not parse fails the batch |
+| `year` | value (date, timestamp, or timestamptz column) | `int64` | |
+| `month` | value (date, timestamp, or timestamptz column) | `int64` | 1 to 12 |
+| `day` | value (date, timestamp, or timestamptz column) | `int64` | 1 to 31 |
+
+A `timestamptz` is read in its own zone.

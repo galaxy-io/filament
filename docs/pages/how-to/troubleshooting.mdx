@@ -40,7 +40,7 @@ run.
 
 <AccordionGroup>
   <Accordion title="CDC pipeline rejects the read mode">
-    ```text
+    ```text Output
     pipeline graph is invalid: CDC connections do not accept a read mode
     ```
 
@@ -50,7 +50,7 @@ run.
     **Fix.** Add `--sync-mode cdc` to `filament pipeline create`.
   </Accordion>
   <Accordion title="CDC fails on the local CLI">
-    ```text
+    ```text Output
     cannot durably admit replication streams
     ```
 
@@ -79,7 +79,7 @@ run.
 
 <AccordionGroup>
   <Accordion title="Permission denied creating the publication">
-    ```text
+    ```text Output
     postgres cdc: create publication "filament": ERROR: permission denied for database
     ```
 
@@ -87,14 +87,14 @@ run.
     lacks permission.
 
     **Fix.** Create the publication as a table owner, then set
-    `--source-manage-publication=false` on the source:
+    `--source-manage-publication=false` on the source.
 
-    ```sql
+    ```sql SQL
     CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
     ```
   </Accordion>
   <Accordion title="Replication slot is already in use">
-    ```text
+    ```text Output
     slot is active
     ```
 
@@ -167,7 +167,7 @@ run.
 
 <AccordionGroup>
   <Accordion title="Snowflake login returns 404">
-    ```text
+    ```text Output
     261004 (08004): failed to auth for unknown reason. HTTP: 404
     ```
 
@@ -189,7 +189,7 @@ run.
 
 <AccordionGroup>
   <Accordion title="BigQuery cannot find credentials">
-    ```text
+    ```text Output
     credentials: could not find default credentials
     ```
 
@@ -204,7 +204,7 @@ run.
     `roles/bigquery.jobUser`.
 
     **Fix.** Grant both roles as in
-    [Replicate PostgreSQL to BigQuery](/pages/how-to/postgres-to-bigquery#2-give-filament-access-to-bigquery).
+    [Replicate PostgreSQL to BigQuery](/pages/how-to/postgres-to-bigquery#give-filament-access-to-bigquery).
   </Accordion>
 </AccordionGroup>
 

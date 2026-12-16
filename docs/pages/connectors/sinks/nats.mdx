@@ -12,35 +12,53 @@ message per input row to an existing JetStream stream. Both bounded runs and
 continuous execution use the same bounded asynchronous publisher. Each record
 remains an individual NATS message.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **NATS JetStream** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-sink-nats.png" alt="The NATS JetStream sink connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-nats --sink-connector nats
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Required | Description |
 |---|---|---|---|
-| `url` | Connection | Yes | NATS server URL; use `tls://` for TLS |
-| `auth_mode` | Connection | No | `none` (default), `user_password`, `jwt`, or `token`; shows only the selected method’s fields |
-| `username` | Connection | No | Username; supply with `password` |
-| `password` | Connection | No | Secret password; supply with `username` |
-| `jwt` | Connection | No | Secret NATS user JWT; supply with `nkey_seed` |
+| `url` | Connection | Yes | NATS server URL. Use `tls://` for TLS |
+| `auth_mode` | Connection | No | `none` (default), `user_password`, `jwt`, or `token`. Shows only the selected method’s fields |
+| `username` | Connection | No | Username. Supply with `password` |
+| `password` | Connection | No | Secret password. Supply with `username` |
+| `jwt` | Connection | No | Secret NATS user JWT. Supply with `nkey_seed` |
 | `nkey_seed` | Connection | No | Secret private user NKey seed matching the JWT |
 | `token` | Connection | No | Secret authentication token |
 | `stream` | Pipeline | Yes | Destination stream name: letters, digits, `-` and `_`, no dots. `{resource}` expands to the destination resource name |
 | `subject` | Pipeline | Yes | Publish subject. `{resource}` expands to the destination resource name |
-| `create_stream` | Pipeline | No | Create a missing stream; default `true` |
-| `publish_timeout` | Pipeline | No | Positive duration from each publish submission to its acknowledgment; default `5s` |
-| `max_in_flight` | Pipeline | No | Maximum outstanding messages, from 1 through 65,536; default `1024` |
-| `max_in_flight_bytes` | Pipeline | No | Maximum outstanding message bytes; positive integer, default `16777216` (16 MiB) |
+| `create_stream` | Pipeline | No | Create a missing stream. Default `true` |
+| `publish_timeout` | Pipeline | No | Positive duration from each publish submission to its acknowledgment. Default `5s` |
+| `max_in_flight` | Pipeline | No | Maximum outstanding messages, from 1 through 65,536. Default `1024` |
+| `max_in_flight_bytes` | Pipeline | No | Maximum outstanding message bytes. Positive integer, default `16777216` (16 MiB) |
 
 Source and sink connections share these authentication settings. Choose only one
-method: username/password, JWT/NKey seed, or token. Select `none` for an unauthenticated server. Selected authentication fields are required.
-An omitted `auth_mode` means no authentication; credentials require an explicit mode. JWT authentication
-uses the seed to sign the server challenge; a JWT alone is insufficient.
+method, which is username/password, JWT/NKey seed, or token. Select `none` for an unauthenticated server. Selected authentication fields are required.
+An omitted `auth_mode` means no authentication. Credentials require an explicit mode. JWT authentication
+uses the seed to sign the server challenge. A JWT alone is insufficient.
 Username/password and JWT/seed require no files mounted on workers. Passwords,
 JWTs, seeds, and tokens use Filament’s secret storage.
 
 Both `stream` and `subject` are templates. The `{resource}` placeholder, or
 its Go template spelling `{{resource}}`, is replaced with the destination
 resource name, so one configuration can route
-every resource to its own subject, or its own stream, or both:
+every resource to its own subject, or its own stream, or both.
 
 | `stream` | `subject` | Resource `orders` publishes to |
 |---|---|---|
@@ -49,9 +67,9 @@ every resource to its own subject, or its own stream, or both:
 | `{resource}` | `{resource}.v1` | `orders.v1` in `orders` |
 
 For example, provision a stream named `WAREHOUSE_EVENTS` capturing
-`warehouse.>`, then configure:
+`warehouse.>`, then configure.
 
-```json
+```json JSON
 {
   "url": "nats://localhost:4222",
   "stream": "WAREHOUSE_EVENTS",
@@ -62,7 +80,7 @@ For example, provision a stream named `WAREHOUSE_EVENTS` capturing
 }
 ```
 
-Expanded subjects must be concrete: wildcards, whitespace, and empty subject
+Expanded subjects must be concrete. Wildcards, whitespace, and empty subject
 tokens are rejected, and stream names cannot contain dots or wildcards.
 Resource names are not sanitized. Use destination resource mapping when source
 names are unsuitable for NATS subjects or stream names.
@@ -91,7 +109,10 @@ Workers need permission to inspect the stream, publish to its subjects, and
 receive publish acknowledgments. Connection testing also requires JetStream
 account-info access.
 
-## Write modes and message format
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Write modes and message format">
 
 Supported bounded ingestion types are `full_append`, `incremental_append`, and
 `cdc_append`. Continuous execution supports append for rows, messages, and
@@ -99,17 +120,17 @@ change events. Replace, upsert, merge, and destination deletion are unsupported.
 
 Each message body is a JSON object containing the Arrow row's columns, without
 a trailing newline. The shared JSON encoder renders bytes as base64 and temporal
-values as text. Every message has:
+values as text. Every message has.
 
 - `Content-Type: application/json`
 - `Filament-Operation: insert`, `update`, or `delete`
 
-Updates and deletes append change-history messages; they do not modify previous
+Updates and deletes append change-history messages. They do not modify previous
 messages. Message-source envelope columns remain in the JSON object. Raw payload
 and header passthrough are not implemented.
 
 The sink validates and serializes the complete batch before publishing. Messages
-exceeding the configured stream or server size limit fail; they are not split.
+exceeding the configured stream or server size limit fail. They are not split.
 
 Within each `Apply`, messages are submitted in row order over one reused
 connection. The publisher pauses whenever either outstanding limit is reached.
@@ -119,11 +140,11 @@ more messages. Shared completion tracking avoids one waiting goroutine per messa
 `max_in_flight` to `1` for sequential publication.
 
 The byte limit includes encoded payloads, headers, and subjects, excluding reply
-subjects and protocol framing. An individual message must fit within this limit;
-otherwise the entire batch is rejected before any messages are sent. The limit
-bounds outstanding publications, not total process memory: the complete encoded
+subjects and protocol framing. An individual message must fit within this limit.
+Otherwise the entire batch is rejected before any messages are sent. The limit
+bounds outstanding publications, not total process memory. The complete encoded
 batch is also held until `Apply` returns. Use the run's `BatchMaxRows` and
-`BatchMaxBytes` options to control input batch size; these do not combine records
+`BatchMaxBytes` options to control input batch size. These do not combine records
 into a single NATS message.
 
 Concurrent `Apply` calls remain serialized, so the configured limits apply to
@@ -131,7 +152,8 @@ the whole sink session. No global ordering is promised for concurrently produced
 batches. Raw-message aggregation and connection pooling are not required for
 asynchronous publication and are not implemented.
 
-## Durability, replay, and failures
+</Accordion>
+<Accordion title="Durability, replay, and failures">
 
 `Apply` succeeds only after JetStream acknowledges every message. Durability
 therefore follows successful `Apply`, using the destination stream's configured
@@ -145,7 +167,7 @@ Continuous source progress advances through Filament's normal epoch certificatio
 flow, after destination success.
 
 Messages become visible individually. Neither batches nor epochs are atomic.
-An abort stops work and clears local accounting; it never deletes acknowledged
+An abort stops work and clears local accounting. It never deletes acknowledged
 messages. If a batch fails partway through, any accepted messages remain visible, including
 messages submitted after the one whose acknowledgment failed.
 
@@ -170,8 +192,11 @@ publications before returning.
 Late callbacks cannot complete or fail a subsequent batch.
 It does not reconnect or retry publishes in the background.
 It advertises no destination owner fencing, isolated epochs, or server-enforced
-bound on residual effects; uncertain shutdown follows Filament's conservative
+bound on residual effects. Uncertain shutdown follows Filament's conservative
 attempt recovery path.
 
 Write receipts report payload bytes and an encoded CRC32C over concatenated JSON
 message bodies. This integrity evidence excludes NATS headers and protocol framing.
+
+</Accordion>
+</AccordionGroup>

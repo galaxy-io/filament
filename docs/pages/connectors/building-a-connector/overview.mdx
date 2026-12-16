@@ -4,49 +4,60 @@ sidebarTitle: "Overview"
 description: "How to add a connector, and which of the two paths to take in Filament, the open-source data movement engine."
 ---
 
-Choose between an HTTP manifest and Go based on the system you are integrating.
-Use a manifest for a conventional REST or GraphQL source. Use Go for database
-protocols, change logs, custom behavior, and every sink.
+There are two ways to add a connector. Which one you take depends on the system you are connecting.
 
-## Two paths
+## Pick a path
 
-Adding a source usually means picking between these.
+<CardGroup cols={2}>
+  <Card title="Write a manifest" href="/pages/connectors/building-a-connector/http-manifests">
+    For a REST or GraphQL API. You describe endpoints, auth, pagination and cursors in YAML. No Go needed.
+  </Card>
+  <Card title="Write Go" href="/pages/connectors/building-a-connector/writing-a-source">
+    For databases, change logs, object stores and anything that needs real logic. Every sink is written in Go.
+  </Card>
+</CardGroup>
 
-**A manifest.** If the system is a REST or GraphQL API, you probably do not
-need Go at all. One generic HTTP connector interprets declarative YAML that
-declares endpoints, auth, pagination, field projection, incremental cursors,
-and parent and child relationships. Most SaaS sources ship this way, and
-adding another is a new manifest rather than a new codebase. See
-[HTTP manifests](/pages/connectors/building-a-connector/http-manifests).
+Most SaaS sources ship as a manifest. Use this to choose.
 
-**Go.** Databases, replication logs, object stores, and anything needing real
-logic get a Go implementation. That is the path for every sink as well, since
-manifests describe reads only. See
-[Writing a source](/pages/connectors/building-a-connector/writing-a-source)
-and [Writing a sink](/pages/connectors/building-a-connector/writing-a-sink).
+| You are adding | Take this path |
+| --- | --- |
+| A SaaS or other HTTP API source | Manifest |
+| A database or change stream source | Go |
+| A source with custom logic | Go |
+| Any sink | Go |
 
-## What the engine expects
+## What every connector declares
 
-Both paths produce a registered connector. Whatever you build declares a
-`ConnectorSpec` or `SinkSpec` describing its name, config schema, and what it
-can do, and the server drives everything from that declaration. The config
-form in the web app, the CLI flags, and validation are all generated from the
-schema you write, so a field declared once shows up everywhere without
-further work.
+Both paths end in a registered connector. It declares a spec with its name, its config schema and what it can do. Filament builds the rest from that.
 
-Beyond a full read or basic write, capabilities are opt-in. Add only the
-interfaces required for discovery, recovery, incremental reads, CDC, schemas,
-or rate limits, and advertise only behavior the connector implements. See
-[Optional interfaces](/pages/connectors/building-a-connector/optional-interfaces)
-for what each one unlocks.
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Declare a field once</div>
+    <p>The web app form, the CLI flags and validation all come from your config schema.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Add only what you need</div>
+    <p>A full read or a basic write is the minimum. Discovery, incremental reads, CDC and recovery are interfaces you add when you need them.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Start in preview</div>
+    <p>Register with <code>is_preview</code> set to <code>true</code>. The API and web app show it. Clear it once live testing confirms the behavior.</p>
+  </div>
+</div>
 
-For continuous execution, read
-[Streaming connectors](/pages/connectors/building-a-connector/streaming).
-It explains how a source establishes safe progress, how a sink commits epochs,
-and what each connector must guarantee before a worker can be replaced.
+## Guides
 
-## Preview status
-
-Registration includes an `is_preview` flag, which the API and web app show to
-users. Set it to `true` for connectors that have not been confirmed stable.
-Clear it after live validation confirms the supported behavior.
+<CardGroup cols={2}>
+  <Card title="Writing a source" href="/pages/connectors/building-a-connector/writing-a-source">
+    Build a Go source that writes typed rows into Filament.
+  </Card>
+  <Card title="Writing a sink" href="/pages/connectors/building-a-connector/writing-a-sink">
+    Build a Go sink that applies batches under a write mode.
+  </Card>
+  <Card title="Optional interfaces" href="/pages/connectors/building-a-connector/optional-interfaces">
+    Add discovery, schemas, recovery and CDC.
+  </Card>
+  <Card title="Streaming connectors" href="/pages/connectors/building-a-connector/streaming">
+    What a source and sink must guarantee to run continuously.
+  </Card>
+</CardGroup>
