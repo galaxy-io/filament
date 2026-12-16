@@ -397,7 +397,7 @@ func (e *emitter) completed(resources []string) {
 func (e *emitter) controlled(signal controlSignal) bool {
 	switch signal {
 	case controlPause:
-		e.paused(false)
+		e.paused(false, nil)
 		return true
 	case controlCancel:
 		e.canceled()
@@ -407,9 +407,9 @@ func (e *emitter) controlled(signal controlSignal) bool {
 	}
 }
 
-func (e *emitter) paused(committed bool) {
+func (e *emitter) paused(committed bool, failed []string) {
 	defer e.finish()()
-	emit(e, events.RunPaused, "", events.RunPausedEvent{Committed: committed})
+	emit(e, events.RunPaused, "", events.RunPausedEvent{Committed: committed, FailedResources: failed})
 }
 
 func (e *emitter) canceled() {

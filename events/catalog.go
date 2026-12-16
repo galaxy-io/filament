@@ -85,6 +85,10 @@ type (
 		// Commanded marks the outcome of a pause command, published by the
 		// tracker after it stored the status. It never moves the status.
 		Commanded bool `json:"commanded,omitempty"`
+		// FailedResources names resources isolated after a write failure
+		// before the pause, as RunCompletedEvent does: their writes were
+		// aborted, so a committed pause must not promote or drain them.
+		FailedResources []string `json:"failed_resources,omitempty"`
 	}
 	// RunPauseRequestedEvent asks the worker owning a running run to stop
 	// extraction, drain accepted records, and acknowledge with RunPaused.

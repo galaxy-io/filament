@@ -13,6 +13,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/rowmodel"
 	schemadrift "github.com/galaxy-io/filament/schema"
@@ -643,6 +644,59 @@ func TestPipelineDrainPublishesMarker(t *testing.T) {
 	}
 	if want != 2 {
 		t.Fatalf("marker want = %d, want 2", want)
+	}
+}
+
+// TestPipelineShardDeltaSeqCountsUnkeyedChunks covers a source that keys
+// only its final row. Earlier chunks carry no key, but they still occupy
+// the shard sequence with a sequence-only delta: the keyed chunk must not
+// fold (and persist its key) before those chunks land, or a restart
+// resumes past their rows and skips them.
+func TestPipelineShardDeltaSeqCountsUnkeyedChunks(t *testing.T) {
+	sink := &fakeSink{}
+	c := &collector{}
+	p := New(Config{
+		Tenant: "t1", Run: "r1", Sink: sink, Emit: c.emit,
+		WritePolicies: defaultWritePolicies([]row{rec("users", 0)}),
+		Options:       filament.RunOptions{BatchMaxRows: 2},
+		FlushInterval: time.Hour,
+	})
+	p.Start(context.Background())
+	w, _ := p.Records().Builder("users", 0, schema)
+	for i := range 5 {
+		w.Int64(int64(i))
+		w.Null()
+		meta := filament.RowMeta{}
+		if i == 4 {
+			meta.Key = []string{"4"}
+		}
+		if err := w.EndRow(meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Drain(filament.RowMeta{Key: []string{"4"}}); err != nil {
+		t.Fatal(err)
+	}
+	p.CloseIngest(nil)
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	var seqs []int
+	var keys [][]string
+	for _, f := range c.events() {
+		if d, ok := f.Data.(events.BatchWrittenEvent); ok && d.Checkpoint != nil && d.Checkpoint.String("mode") == "keyset" {
+			seqs = append(seqs, d.Checkpoint.Int("seq"))
+			keys = append(keys, checkpoint.DecodeDelta(d.Checkpoint).Key)
+		}
+	}
+	if len(seqs) != 4 || seqs[0] != 0 || seqs[1] != 1 || seqs[2] != 2 || seqs[3] != 3 {
+		t.Fatalf("shard delta seqs = %v, want [0 1 2 3] (two unkeyed chunks, final chunk, drained marker)", seqs)
+	}
+	if len(keys[0]) != 0 || len(keys[1]) != 0 {
+		t.Fatalf("unkeyed chunk keys = %v, %v, want both empty (sequence-only deltas)", keys[0], keys[1])
+	}
+	if len(keys[2]) != 1 || keys[2][0] != "4" || len(keys[3]) != 1 || keys[3][0] != "4" {
+		t.Fatalf("keyed delta keys = %v, %v, want [4] and [4]", keys[2], keys[3])
 	}
 }
 
