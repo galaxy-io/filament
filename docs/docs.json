@@ -149,6 +149,7 @@
                 "icon": "/assets/icons/guides.svg",
                 "expanded": false,
                 "pages": [
+                  "pages/how-to/test-pipeline",
                   "pages/how-to/postgres-to-iceberg",
                   "pages/how-to/postgres-to-snowflake",
                   "pages/how-to/postgres-to-bigquery",
