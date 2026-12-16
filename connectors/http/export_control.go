@@ -117,8 +117,8 @@ func (c *Connector) checkExportAPIError(name string, raw []byte) error {
 		return nil
 	}
 	if spec.Error != nil && spec.Error.CodePath != "" {
-		code := c.redactText(gjson.GetBytes(raw, spec.Error.CodePath).String())
-		if exportAPIErrorCode.MatchString(code) {
+		code := gjson.GetBytes(raw, spec.Error.CodePath).String()
+		if code == c.redactText(code) && exportAPIErrorCode.MatchString(code) {
 			return fmt.Errorf("export %s: API error %s", name, code)
 		}
 	}

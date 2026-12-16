@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/http/manifest"
 )
 
 func TestExportControlChecksDeclaredAPIErrors(t *testing.T) {
@@ -63,5 +64,26 @@ resources:
 				}
 			})
 		}
+	}
+}
+
+func TestExportControlSuppressesSecretBearingCodes(t *testing.T) {
+	for _, code := range []string{"secret-api-key", "prefix-secret-api-key-suffix", "abcdef"} {
+		t.Run(code, func(t *testing.T) {
+			src, _ := exportSource(t, func(http.ResponseWriter, *http.Request) {
+				t.Fatal("error-rule check must not make requests")
+			}, func(s string) string {
+				return strings.Replace(s, "resources:\n", "defaults:\n  response:\n    error: {path: error, code_path: error.code}\nresources:\n", 1)
+			})
+			src.connector.manifest.Config["short_secret"] = manifest.ConfigSpec{Type: "secret"}
+			src.connector.manifest.Config["long_secret"] = manifest.ConfigSpec{Type: "secret"}
+			src.connector.creds["short_secret"] = "abc"
+			src.connector.creds["long_secret"] = "abcdef"
+			body := []byte(fmt.Sprintf(`{"error":{"code":%q}}`, code))
+			err := src.connector.checkExportAPIError("items", body)
+			if err == nil || err.Error() != "export items: API error response" {
+				t.Fatalf("secret-bearing code must use the generic error: %v", err)
+			}
+		})
 	}
 }
