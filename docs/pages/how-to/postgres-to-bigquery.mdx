@@ -114,9 +114,17 @@ The first run copies each table. Every run after that reads only what changed an
   <Step title="Run the first load">
     <Tabs>
       <Tab title="Web app">
-        Choose **New pipeline** and pick both connections. Select `customers` and `orders`. Set the write mode to **Merge**, then choose **Create pipeline**. Choose **Run**, then **Run now**.
+        Choose **New pipeline** and pick both connections. On **Select resources**, tick `customers` and `orders`. Open a table to choose its columns.
 
-        <img className="shot" src="/images/screenshots/canvas-activity.png" alt="A pipeline on its canvas after a run, with Activity open, shown with a sample source" />
+        <img className="shot" src="/images/screenshots/postgres-to-bigquery-resources.png" alt="The Select resources step with customers and orders ticked and the columns of orders open" />
+
+        On **Configure delivery**, set the sink's **Write mode** to **Merge** and its **Dataset** to `shop`.
+
+        <img className="shot" src="/images/screenshots/postgres-to-bigquery-delivery.png" alt="The Configure delivery step with the BigQuery sink set to Merge" />
+
+        Name the pipeline and choose **Create pipeline**. Then choose **Run** and **Run now**.
+
+        <img className="shot" src="/images/screenshots/postgres-to-bigquery-canvas.png" alt="The new pipeline on its canvas, with PostgreSQL tables connected to the BigQuery sink" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal

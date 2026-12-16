@@ -35,39 +35,57 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
   **Before you start**
 
   - A [deployed Filament](/pages/guides/deployment/overview) with [webhooks turned on](/pages/guides/deployment/configuration#webhooks) and `WEBHOOK_PUBLIC_BASE_URL` set.
+  - That deployment on the PostgreSQL datastore. A webhook pipeline runs continuously, and continuous runs need PostgreSQL.
   - An Iceberg sink. See [Connect your catalog](/pages/how-to/postgres-to-iceberg#connect-your-catalog).
 </Info>
 
 <Steps titleSize="h3">
   <Step title="Create the webhook source">
-    In the web app, choose **New source**, find **Webhook** and select **Connect**.
+    In the web app, choose **New source**, find **Webhook** and select **Connect**. Name it, such as `github-events`, and leave the batch settings as they are. Choose **Validate**, then **Create connection**.
 
-    Filament generates a signing key and shows it with the delivery URL. Copy both into the system that sends the events.
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-source.png" alt="The Webhook connection form with the name github-events, validated and ready to create" />
+  </Step>
 
-    <img className="shot" src="/images/screenshots/form-source-webhook.png" alt="The Webhook connection form" />
+  <Step title="Store the signing key">
+    Filament shows the signing key and the delivery URL. Copy the key into the system that sends the events. Tick **I stored this key** and choose **Done**.
+
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-signing-key.png" alt="The signing key dialog with the key hidden and the delivery URL below it" />
 
     <Warning>
       The signing key is shown once. Copy it before you close the dialog.
     </Warning>
   </Step>
 
-  <Step title="Create a continuous pipeline">
-    Choose **New pipeline**. Pick the webhook source and your Iceberg sink, and choose **Continuous**.
+  <Step title="Add a resource for each event">
+    The source opens with an **Endpoints** section. Choose **Create pipeline** there. The wizard starts with the webhook source picked, so pick your Iceberg sink and choose **Next**.
 
-    On **Select resources**, choose **Add resource** and name each kind of event you expect, such as `issues`. Don't add a leading slash. Each name becomes its own URL and its own table.
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-connection.png" alt="The webhook source with its Endpoints section and a Create pipeline button" />
 
-    <img className="shot" src="/images/screenshots/pipeline-select-resources.png" alt="The Select resources step of the New pipeline wizard, shown with a sample source" />
+    On **Select resources**, choose **Add resource** and name each kind of event you expect, such as `issues`. Don't add a leading slash. Each name gets its own URL and its own table.
+
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-resources.png" alt="The Select resources step with issues and pull_requests, each showing its endpoint URL" />
 
     | Resource | Senders post to |
     | --- | --- |
     | `issues` | `/hooks/<source-connection-id>/issues` |
+    | `pull_requests` | `/hooks/<source-connection-id>/pull_requests` |
   </Step>
 
-  <Step title="Run the pipeline">
-    Choose **Run**, then **Run now**. The endpoint starts accepting deliveries once the pipeline has run. Until then, senders get `503` and retry.
+  <Step title="Set delivery and create the pipeline">
+    On **Configure delivery**, the write mode is **Append**. Set the **Namespace** your tables go in. **Commit Interval** is how often Iceberg commits, one minute by default.
+
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-delivery.png" alt="The Configure delivery step with the Iceberg sink set to Append and the namespace github" />
+
+    Name the pipeline and choose **Create pipeline**. A webhook pipeline always runs continuously, so there is no schedule to set.
+
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-canvas.png" alt="The new pipeline on its canvas, with both resources connected to the Iceberg sink" />
   </Step>
 
-  <Step title="Send a test event">
+  <Step title="Run it and send a test event">
+    Choose **Run**, then **Run now**. Until the pipeline runs, the source shows **Not running** and senders get `503` and retry. Open the source and choose **Copy URL** next to a resource to get its address.
+
+    <img className="shot" src="/images/screenshots/webhooks-to-iceberg-endpoints.png" alt="The webhook source showing Not running, with a Copy URL button for each resource" />
+
     A delivery is a `POST` with three headers. The signature is an HMAC-SHA256 of `<timestamp>.<delivery-id>.<raw-body>` under your signing key.
 
     ```sh Terminal
@@ -90,7 +108,7 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
     Query the table from any engine that reads your catalog. This example uses Trino.
 
     ```sql Trino
-    SELECT delivery_id, received_at FROM lake.default.issues ORDER BY received_at DESC LIMIT 10;
+    SELECT delivery_id, received_at FROM lake.github.issues ORDER BY received_at DESC LIMIT 10;
     ```
 
     Each row carries the delivery's ID, when it arrived, its metadata and the original body in `payload`.
