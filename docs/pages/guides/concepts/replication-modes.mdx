@@ -21,19 +21,73 @@ Every route in a pipeline pairs one read mode with one write mode. Filament chec
 
 ## Read modes
 
-| | Full | Incremental | CDC |
-| --- | --- | --- | --- |
-| **Each run reads** | Every selected row | Rows past the saved cursor | The ordered change stream from the database log |
-| **Sees deletes** | Only with replace writes | No | Yes |
-| **Use it for** | A fresh copy every time | New and changed rows, cheaply | Deletes and exact transaction order |
+The read mode sets what each run takes from the source.
 
-An incremental route follows a cursor column such as `updated_at`. That is lighter than reading the table again, but it can't see a row that was deleted.
+<CardGroup cols={3}>
+  <Card title="Full">
+    Reads every selected row, every run.
+
+    <div className="gx-facts">
+      <div><span>Deletes</span><span>Only with replace writes</span></div>
+      <div><span>Best for</span><span>A fresh copy every time</span></div>
+    </div>
+  </Card>
+  <Card title="Incremental">
+    Reads only the rows past a saved cursor column.
+
+    <div className="gx-facts">
+      <div><span>Deletes</span><span>Not seen</span></div>
+      <div><span>Best for</span><span>New and changed rows, cheaply</span></div>
+    </div>
+  </Card>
+  <Card title="CDC">
+    Reads the ordered change stream from the database log.
+
+    <div className="gx-facts">
+      <div><span>Deletes</span><span>Seen</span></div>
+      <div><span>Best for</span><span>Deletes and exact transaction order</span></div>
+    </div>
+  </Card>
+</CardGroup>
 
 ## Write modes
 
-| | Append | Replace | Upsert | Merge |
-| --- | --- | --- | --- | --- |
-| **The sink ends up with** | Every row version | A new snapshot | The current row for each primary key | Inserts, updates and deletes applied in order |
+The write mode sets what the sink ends up with.
+
+<CardGroup cols={2}>
+  <Card title="Append">
+    Adds every row it reads. The sink keeps every version of a row.
+
+    <div className="gx-facts">
+      <div><span>Reads</span><span>Full, incremental or CDC</span></div>
+      <div><span>Primary key</span><span>Not needed for full or incremental</span></div>
+    </div>
+  </Card>
+  <Card title="Replace">
+    Swaps in a new snapshot. The sink matches the source as of that run.
+
+    <div className="gx-facts">
+      <div><span>Reads</span><span>Full</span></div>
+      <div><span>Primary key</span><span>Not needed</span></div>
+    </div>
+  </Card>
+  <Card title="Upsert">
+    Keeps the current row for each primary key.
+
+    <div className="gx-facts">
+      <div><span>Reads</span><span>Full or incremental</span></div>
+      <div><span>Primary key</span><span>Needed</span></div>
+    </div>
+  </Card>
+  <Card title="Merge">
+    Applies inserts, updates and deletes in order. The sink is an exact replica.
+
+    <div className="gx-facts">
+      <div><span>Reads</span><span>CDC</span></div>
+      <div><span>Primary key</span><span>Needed</span></div>
+    </div>
+  </Card>
+</CardGroup>
 
 ## Common pairings
 
