@@ -67,7 +67,7 @@ connection config sets `replication` to `cdc`. Filament derives this with
 then uses `ChangeSource.ExtractChanges`, supplying selected resources, prior
 checkpoints, limits, and an observation callback.
 
-`ChangeAcknowledger` is narrower: after sink commit and durable checkpoint
+`ChangeAcknowledger` is narrower. After sink commit and durable checkpoint
 observation, the runner can tell the source which upstream positions are safe to
 release. A source must never acknowledge beyond those positions.
 
@@ -108,8 +108,8 @@ A sink that needs staging manages it inside its own lifecycle.
 
 ## Keep declaration and behavior together
 
-`ConnectorSpec.SourcePolicies` and `SinkSpec.Capabilities` are advertisements;
-the interfaces are executable behavior. Review both whenever you add a mode.
+`ConnectorSpec.SourcePolicies` and `SinkSpec.Capabilities` are advertisements.
+The interfaces are executable behavior. Review both whenever you add a mode.
 Planning checks the advertised policy, write capability, primary keys, and
 cursor metadata, while the runner later asserts the interfaces required to
 carry it out. Keeping those two views aligned gives connector users an early,

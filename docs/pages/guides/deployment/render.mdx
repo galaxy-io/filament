@@ -59,7 +59,7 @@ Render does not provide a managed NATS service. The Blueprint runs the official
 mounts a 1 GiB persistent disk at `/data`. Render injects the service's private
 host and port into `NATS_URL` for the control plane and the worker.
 
-NATS cannot use a free web service: free web services cannot receive private
+NATS cannot use a free web service. Free web services cannot receive private
 network traffic, and a public Render web service accepts HTTP rather than the
 NATS protocol. Render Key Value is also not a substitute because Filament's
 event-bus implementation requires NATS JetStream.

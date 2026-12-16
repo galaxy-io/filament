@@ -5,7 +5,7 @@ description: "Define data routes, save versioned changes, and schedule runs in F
 ---
 
 A pipeline connects sources to destinations. Its name, description, worker
-settings, and schedule can change in place. Its graph cannot: changing nodes,
+settings, and schedule can change in place. Its graph cannot. Changing nodes,
 routes, resources, or modes creates a new version. Existing runs continue to
 use the version on which they started. The messages are defined in
 `protos/ingestion/v1/pipelines.proto` and

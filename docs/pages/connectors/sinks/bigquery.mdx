@@ -153,7 +153,7 @@ mode. Resuming a paused run creates a new execution and publishes a new segment.
 Redelivery of the same execution can reuse its job only when a persisted SHA-256
 fingerprint matches the staged rows, schema, operations, and batch checkpoints.
 Changed replay contents or batch boundaries fail instead of acknowledging rows
-that the earlier job did not publish. A new run ID is a new operation: replaying an append run can
+that the earlier job did not publish. A new run ID is a new operation. Replaying an append run can
 produce duplicates, while keyed writes converge through their keys. Failed runs
 replay extraction because their pending-stream progress is not durably resumable.
 

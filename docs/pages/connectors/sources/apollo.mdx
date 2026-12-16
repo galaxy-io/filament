@@ -113,7 +113,7 @@ Each record resource emits one row per Apollo ID. Nested account data, custom
 field values, lists, recipients, and other structures remain JSON. Fields not
 projected into columns are retained in `raw`.
 
-`email_content` fetches stored HTML for sent messages; Apollo omits IDs that do
+`email_content` fetches stored HTML for sent messages. Apollo omits IDs that do
 not match a sent email. `email_stats` emits one row per email with its activities
 in a JSON array. `contact_sequence_activity` emits one row per contact containing
 at most the latest 50 events across its sequences. Apollo provides no pagination

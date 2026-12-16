@@ -68,7 +68,7 @@ three behaviors.
 - `full_upsert` and `incremental_upsert` insert with
   `LOAD DATA … REPLACE`, making re-runs and retries idempotent.
 - `cdc_append` retains every change as a history row. `cdc_merge` maintains
-  current state: inserts and updates upsert, and deletes delete.
+  current state. Inserts and updates upsert, and deletes delete.
 
 ## Go deeper
 
@@ -84,7 +84,7 @@ MySQL can turn some load problems into warnings. After every load, Filament
 compares the accepted and submitted row counts and checks the session warnings.
 It fails the batch if rows were skipped or values were coerced.
 
-Binary columns arrive as their raw bytes; JSON columns pass through unchanged so nested structure
+Binary columns arrive as their raw bytes. JSON columns pass through unchanged so nested structure
 survives the round trip. The sink pins its session to UTC, matching the
 source, so a same-engine `timestamp` column round-trips as the same
 instant.

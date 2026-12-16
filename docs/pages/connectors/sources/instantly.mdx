@@ -37,8 +37,8 @@ API schema, but has not been tested against a live workspace.
 |---|---|---|---|
 | `api_key` | Connection | | Required. Secret. Instantly API v2 key with read scopes for the selected resources. |
 
-Create a v2 key in your workspace's API settings. Keys are scoped to a workspace;
-select the permissions needed for your resources. Requests use
+Create a v2 key in your workspace's API settings. Keys are scoped to a workspace.
+Select the permissions needed for your resources. Requests use
 `https://api.instantly.ai/api/v2`. See the
 [Instantly quickstart](https://developer.instantly.ai/quickstart).
 Connection testing lists campaigns, so the key needs campaign-read access even
@@ -55,7 +55,7 @@ when you select other resources.
 Optional resources require their endpoint-specific scopes and any associated
 account features. For example, audit logs require `audit_logs:read`, billing
 requires `workspace_billing:read`, and workspace members require
-`workspace_members:read`. AI endpoints have distinct scopes: some accept
+`workspace_members:read`. AI endpoints have distinct scopes. Some accept
 `ai_agents:read`, while others require `ai_sdr:read`, `ai_sdr_replies:read`,
 `ai_inbox_manager_analytics:read`, or broader access. Consult the
 [endpoint reference](https://developer.instantly.ai/llms.txt) for each selected
@@ -142,7 +142,7 @@ The optional `block_list_entries_export` resource downloads all blocked emails
 and domains in one CSV response using the bulk export reader. Each row contains
 `bl_value` and `timestamp_created`, mapped from the CSV's `Blocked Email` and
 `Date` columns. It requires `block_list_entries:read` (or a broader accepted
-scope). The export omits record IDs and organization metadata, so use full replace;
+scope). The export omits record IDs and organization metadata, so use full replace.
 `block_list_entries` remains available for the richer paginated records. See
 [block-list CSV download](https://developer.instantly.ai/api-reference/blocklistentry/download-all-block-list-entries-as-csv).
 

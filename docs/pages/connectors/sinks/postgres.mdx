@@ -65,7 +65,7 @@ planner picks one. They bind to three write behaviors.
   `ON CONFLICT (pk) DO UPDATE` (`DO NOTHING` when the row is PK-only), so
   re-runs and retries are idempotent.
 - `cdc_append` retains every change as a history row. `cdc_merge` maintains
-  current state: inserts and updates upsert, and deletes delete.
+  current state. Inserts and updates upsert, and deletes delete.
 
 ## Go deeper
 

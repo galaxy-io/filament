@@ -93,7 +93,7 @@ Each row includes.
 - The record's `fields` object as JSON.
 - A `raw` JSON column containing unmapped response properties.
 
-Airtable records have flexible schemas: fields vary between tables and may contain different data types. The connector preserves the record's `fields` object as JSON rather than assuming a fixed set of columns across all tables.
+Airtable records have flexible schemas. Fields vary between tables and may contain different data types. The connector preserves the record's `fields` object as JSON rather than assuming a fixed set of columns across all tables.
 
 Record identity is represented by the composite key `base_id`, `table_id`, and `id`, keeping records unambiguous across different tables and bases.
 

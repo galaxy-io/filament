@@ -136,7 +136,7 @@ Before extraction, `EnsureSchema` runs per resource.
 3. For replace, create an empty run-scoped replacement table.
 
 Schema evolution is add-only. Existing columns are not dropped, renamed, or
-altered. Redshift primary-key constraints are informational; Filament uses the
+altered. Redshift primary-key constraints are informational. Filament uses the
 key fields itself when applying upserts, deletes, and CDC merges.
 
 Every Filament-created permanent table uses `DISTSTYLE AUTO`, `SORTKEY AUTO`,
@@ -171,8 +171,8 @@ count permits, rounded up to a multiple of eight for parallel `COPY` work.
 
 Each manifest contains at most 128 Parquet files. Larger batches produce
 multiple manifests, which are copied sequentially into the same temporary
-table and transaction. This is a per-manifest boundary, not a row or run limit;
-large initial syncs continue across normal engine batches.
+table and transaction. This is a per-manifest boundary, not a row or run limit.
+Large initial syncs continue across normal engine batches.
 
 The sink verifies S3 uploads with CRC32C, compares the loaded row count with the
 submitted batch, and returns an encoded checksum in the write receipt. The

@@ -106,8 +106,8 @@ Provide positive `MaxRecords` and `MaxWait`. `MaxBytes` and `MaxAge` can further
 limit NATS reads. These settings are persisted in the admitted run specification.
 
 Managed consumers allow up to 1,000 pending messages and older single-credit
-managed consumers are upgraded in place. A consumer's credit caps each batch;
-explicit user-owned consumers keep their single-message credit. Multiple physical
+managed consumers are upgraded in place. A consumer's credit caps each batch.
+Explicit user-owned consumers keep their single-message credit. Multiple physical
 streams are serviced in turn, with one consumer contributing to each epoch.
 
 All delivered messages in a batch receive heartbeat extensions and remain

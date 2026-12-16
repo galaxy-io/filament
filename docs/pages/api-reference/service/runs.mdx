@@ -84,7 +84,7 @@ the route must meet the safe-resume rules. See
 [Runs and recovery](/pages/guides/concepts/runs-and-recovery) for those boundaries.
 
 Continuous runs also expose `execution_mode` and `execution_status`. The latter
-separates the requested state from what the worker is doing: an execution can
+separates the requested state from what the worker is doing. An execution can
 be draining toward a pause, retrying, or blocked even while the logical run
 remains active. Its record and byte totals reflect certified epochs, and
 `last_committed_at` records the latest saved commit. See
@@ -118,8 +118,8 @@ type, resource, monotonic sequence, and relevant measurements.
 With `should_replay`, the server first synthesizes events from stored resource
 progress and marks them `is_replay: true`, then forwards live facts. This helps a
 reconnecting client render current progress before new events arrive. The stream
-closes after a terminal or paused/canceled event. An event bus is required;
-without one the RPC returns `failed_precondition`.
+closes after a terminal or paused/canceled event. An event bus is required.
+Without one the RPC returns `failed_precondition`.
 
 ## SignalRun
 
@@ -128,10 +128,10 @@ checked against the run when present.
 
 The allowed transition depends on current state.
 
-- requested runs can be paused or canceled without worker coordination;
-- running pause/cancel requests wait for the worker to acknowledge its safe
-  commit or abort boundary;
-- paused and partial runs can be resumed to requested or canceled. And
+- requested runs can be paused or canceled without worker coordination.
+- Running pause/cancel requests wait for the worker to acknowledge its safe
+  commit or abort boundary.
+- Paused and partial runs can be resumed to requested or canceled. And
 - repeated signals that already match the intended state are idempotent where
   safe, while invalid transitions return `failed_precondition`.
 

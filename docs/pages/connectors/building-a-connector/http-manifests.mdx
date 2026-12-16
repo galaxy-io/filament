@@ -44,7 +44,7 @@ For example, GitHub's registry matches the manifest's `api_version: "2022-11-28"
 ```
 
 Use lowercase connector names matching their directory and YAML `name`.
-Use the provider's API version identifier exactly: for example `v2`, `3.0`,
+Use the provider's API version identifier exactly, for example `v2`, `3.0`,
 `2022-11-28`, or `2026-07-29.dahlia`. Identifiers must start with an ASCII letter
 or digit and contain only ASCII letters, digits, dots, underscores, or hyphens.
 Every listed version must contain `manifest.yaml`, its YAML `api_version` must
@@ -64,8 +64,8 @@ The catalog exposes keys such as `github@2022-11-28`, `attio@v2`, and
 alongside explicit API versions in catalog listings for existing CLI configurations.
 The connection creation API stores the selected concrete key even when given a
 bare name. Reapplying a local document with a bare connector name preserves an
-existing connection's pin. Previously stored bare names still follow the default;
-pin them before changing it when their API selection must remain unchanged.
+existing connection's pin. Previously stored bare names still follow the default.
+Pin them before changing it when their API selection must remain unchanged.
 
 A new directory means support for another upstream API version. Manifest fixes
 or added resources for the same API stay in that API's directory. Do not invent
@@ -73,14 +73,14 @@ an API version for a Filament-side change. Such changes still need compatibility
 review because an API pin does not freeze the manifest contents. YAML `version: 1`
 remains the grammar version, and registry `schema_version: 1` remains the JSON
 format version. Neither changes when another upstream API version is added.
-Moving a pipeline between API versions may require checkpoint migration or reset;
-registration does not migrate state. Upgrade workers before creating connections
+Moving a pipeline between API versions may require checkpoint migration or reset.
+Registration does not migrate state. Upgrade workers before creating connections
 with versioned keys that older workers cannot resolve.
 
 ## Load a private catalog at startup
 
 Set `HTTP_MANIFESTS_DIR` to a directory on the worker's filesystem to load
-private manifests without rebuilding the binary. Every worker needs it: the
+private manifests without rebuilding the binary. Every worker needs it. The
 persistent worker that answers connector calls and the workers that execute
 runs.
 
@@ -105,7 +105,7 @@ including `filament up` and direct runs. When using a remote CLI context, config
 the directory on the deployment rather than on the CLI machine.
 
 Private catalogs can add connectors and API versions and change default aliases.
-They cannot replace an existing concrete registration: a private
+They cannot replace an existing concrete registration. A private
 `github@2022-11-28` colliding with the bundled version fails startup. Adding a new
 API version and selecting it as the default leaves existing version pins intact.
 For a customized implementation of an existing API version, use a distinct
@@ -113,21 +113,21 @@ connector name, such as `internal_github`, and create connections explicitly for
 that connector. API version identifiers must still match the upstream API.
 
 When unset, only the bundled catalog is used. An explicitly configured missing,
-empty, or invalid directory fails startup. Files are read and validated once;
-restart the process to pick up changes. A bad catalog is not partially registered.
+empty, or invalid directory fails startup. Files are read and validated once.
+Restart the process to pick up changes. A bad catalog is not partially registered.
 The process-wide bundled registry is left unchanged.
 
-In a split deployment, configure the directory on every worker: the persistent
+In a split deployment, configure the directory on every worker. The persistent
 worker and the workers that execute runs. Each must receive the same files. The setting does not copy
-files between machines or mount volumes into worker pods;
-provision the files in each container or filesystem before startup. Private here
-means deployment-local, not tenant-specific: registered sources appear in the
+files between machines or mount volumes into worker pods.
+Provision the files in each container or filesystem before startup. Private here
+means deployment-local, not tenant-specific. Registered sources appear in the
 normal connector catalog for that deployment. Keep credentials in connection
 configuration and secret references rather than embedding them in manifests.
 Treat the directory and startup environment as trusted deployment configuration.
 private manifests control authentication and request destinations. Restrict write
-access to deployment administrators. Private version pins identify an API version;
-they do not freeze private manifest contents across restarts.
+access to deployment administrators. Private version pins identify an API version.
+They do not freeze private manifest contents across restarts.
 
 For a custom Go host, `httpapi.LoadDirectory(path)` returns a private source
 registry. Combine it with `registry.DefaultSources.WithOverrides(private)` and
@@ -135,7 +135,7 @@ pass the result to `app.WithSources` (or the server and runner directly).
 
 ## Start with the basic structure
 
-A manifest has four main parts: connector metadata, user configuration, shared
+A manifest has four main parts. They are connector metadata, user configuration, shared
 connection behavior, and resources. This shortened GitHub-style example shows
 how they fit together.
 
@@ -365,7 +365,7 @@ a nonempty string token, including the terminal page. `strict: true` applies
 these checks to full reads too. Repeated continuation cycles fail extraction.
 The terminal token is committed after the complete run succeeds, even when no
 rows were returned. Failed runs replay from the previous committed token.
-Tokens are opaque: row comparators, cursor-column selection, and lookback windows
+Tokens are opaque. Row comparators, cursor-column selection, and lookback windows
 are unavailable. Full reads do not seed incremental state. A change to the
 resource contract or non-secret connection configuration starts a fresh export.
 
@@ -485,8 +485,8 @@ authentication and headers apply to creation and status requests only.
 
 This example describes a hypothetical API. State values, paths, and file formats
 must match the provider's contract. Start templates accept `config`, `env`,
-`parent`, and `state` (the frozen incremental lower bound);
-status requests and the result URL also accept `job`, populated by captures.
+`parent`, and `state` (the frozen incremental lower bound).
+Status requests and the result URL also accept `job`, populated by captures.
 Captures select nonempty scalar values from the start response or ready status
 response. Unknown or missing job states fail the read.
 
@@ -614,7 +614,7 @@ fields:
 Each parent has its own watermark. The runtime injects the lower bound into
 the start request's query, header, or body using the ordinary `incremental`
 settings. The selected parents, captured values, incremental seed, and lookback
-are frozen before creation. Downloads may be unordered: the candidate
+are frozen before creation. Downloads may be unordered. The candidate
 watermark is the maximum observed cursor, and becomes eligible for the next run
 only after the entire artifact validates and the sink commits. An empty export
 retains its seed. There is no automatically generated upper time bound. Verify
@@ -639,8 +639,8 @@ is at-least-once. A job status request refreshes the download URL on resume. A
 403 or 410 download failure can trigger one further refresh. Download-only jobs
 cannot refresh expired URLs. For resources declaring a parent or an incremental
 block, retries replay every selected artifact, including completed jobs. Job
-snapshots are saved within the run separately from committed cross-run watermarks;
-an individual parent's completion does not advance durable progress after a
+snapshots are saved within the run separately from committed cross-run watermarks.
+An individual parent's completion does not advance durable progress after a
 failed run. Existing sink and ingestion-mode recovery policies still apply.
 Plain top-level full exports skip completed jobs on same-run resume. A fresh full
 read creates new jobs. Checkpoint identity binds the export to its manifest,
@@ -674,8 +674,8 @@ runner: `export.job_created`, `export.job_polled`, and `export.job_ready`.
 Creation is reported only after the required captures validate. Poll reports
 count completed status requests (or artifact availability requests for download
 waiting), with the first report immediate and subsequent reports at most once
-every 30 seconds per job execution. Ready means the artifact is available;
-it does not mean rows have been decoded or the sink has committed. Direct
+every 30 seconds per job execution. Ready means the artifact is available.
+It does not mean rows have been decoded or the sink has committed. Direct
 downloads do not emit a creation event.
 
 Payloads include `correlationId`, cumulative `polls`, `elapsed` (nanoseconds),

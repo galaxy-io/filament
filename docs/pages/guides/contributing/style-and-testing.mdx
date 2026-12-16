@@ -80,7 +80,7 @@ every pull request enforces the format.
 
 Release Please reads those commits on `main` and keeps one release pull
 request open. It collects the changes since the last release and bumps each
-package that changed: the platform, the Python SDK, and the TypeScript SDK.
+package that changed. Those are the platform, the Python SDK, and the TypeScript SDK.
 Merging it creates the tags and GitHub releases, and each tag runs the publish
 workflow for its package. The Helm chart carries the platform's version and
 ships with every platform release, after the images it deploys.

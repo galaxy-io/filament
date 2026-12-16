@@ -57,8 +57,8 @@ startup may resolve the initial frontier again.
 | `sasl_mechanism` | Authentication dropdown: `none` (default), `PLAIN`, `SCRAM-SHA-256`, or `SCRAM-SHA-512` |
 | `sasl_username`, `sasl_password` | SASL credentials. Password is a secret |
 
-No files need to be mounted on workers. Enable TLS to use the system trust store;
-provide `tls_ca_pem` only for a private CA. For mutual TLS, paste both the client
+No files need to be mounted on workers. Enable TLS to use the system trust store.
+Provide `tls_ca_pem` only for a private CA. For mutual TLS, paste both the client
 certificate chain and private key. PEM inputs preserve multiline pastes and use
 Filament's secret storage. Certificate fields require `tls_enabled=true`.
 
@@ -81,7 +81,7 @@ and `amount` columns alongside Filament's `_filament_event_id` and checkpoint
 identity. There is no `_filament_payload` column. Nested objects and arrays remain
 JSON values. Numbers retain their JSON precision.
 
-Kafka adds `topic`, `partition`, `offset`, and `tombstone` transport columns; NATS
+Kafka adds `topic`, `partition`, `offset`, and `tombstone` transport columns. NATS
 adds `subject`. Both retain `_filament_event_id`, `_filament_event_identity`,
 `_filament_event_ts`, `_filament_headers`, and `_filament_key` event metadata.
 Payload names must not collide with transport fields (case-insensitive) or use
@@ -172,8 +172,8 @@ and restarting the stream. Saved domains must remain present.
 The connector integration suite tests Kafka **4.0.2** using single-broker plaintext
 fixtures. It checks both sink execution modes, partition routing, tombstones, source resume, retention loss, topic
 recreation, and live partition changes. Bounded tests cover fixed windows, JSON
-schemas, limits, empty partitions, transactions, and retention loss. TLS/SASL configuration has unit coverage;
-secured-cluster and multi-broker fault tests remain follow-up work.
+schemas, limits, empty partitions, transactions, and retention loss. TLS/SASL configuration has unit coverage.
+Secured-cluster and multi-broker fault tests remain follow-up work.
 
 </Accordion>
 </AccordionGroup>

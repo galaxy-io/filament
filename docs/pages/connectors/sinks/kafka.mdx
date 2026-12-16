@@ -117,8 +117,8 @@ Continuous append accepts insert, update, and delete events without requiring
 a primary key or global source ordering. Tombstone output still requires a
 nonnull message key.
 
-Delivery is **at least once**. Producer idempotence protects transport retries;
-it does not deduplicate a replayed Filament batch or epoch. Event-ID headers are
+Delivery is **at least once**. Producer idempotence protects transport retries.
+It does not deduplicate a replayed Filament batch or epoch. Event-ID headers are
 metadata for downstream consumers, not broker-enforced deduplication.
 
 A publish error poisons the session. Partial publication may remain visible. A
@@ -140,8 +140,8 @@ compression. Empty and null values both contribute zero checksum bytes.
 
 The connector integration suite tests Kafka **4.0.2** using single-broker plaintext fixtures. It checks both sink execution
 modes, partition routing, tombstones, source resume, retention loss, topic
-recreation, and live partition changes. TLS/SASL configuration has unit coverage;
-secured-cluster and multi-broker fault tests remain follow-up work.
+recreation, and live partition changes. TLS/SASL configuration has unit coverage.
+Secured-cluster and multi-broker fault tests remain follow-up work.
 
 </Accordion>
 </AccordionGroup>

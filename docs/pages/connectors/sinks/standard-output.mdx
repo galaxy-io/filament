@@ -55,8 +55,8 @@ a batch with `id`, `email`, and `active` columns produces.
 {"id":42,"email":"dev@example.com","active":true}
 ```
 
-CDC metadata appears only when it is present as columns in the Arrow schema;
-the sink does not wrap rows in an `{op, data}` envelope. Concurrent batches are
+CDC metadata appears only when it is present as columns in the Arrow schema.
+The sink does not wrap rows in an `{op, data}` envelope. Concurrent batches are
 serialized so their lines do not interleave. Write receipts use URIs of the
 form `stdout://<run>/<resource>`.
 

@@ -249,7 +249,7 @@ InnoDB because the primary key also determines physical row order. Filament
 saves the last key so an interrupted read can resume.
 
 Large tables can be divided into as many as 64 primary-key ranges. Integer
-keys use numeric boundaries; UUID, text, and datetime keys use sampled ranges
+keys use numeric boundaries. UUID, text, and datetime keys use sampled ranges
 with roughly equal row counts. Composite keys are also supported.
 
 Each range uses its own consistent, read-only snapshot. Parallel ranges may
@@ -285,8 +285,8 @@ rows sharing the same timestamp deterministic. Each run bounds itself at a
 high watermark inside a consistent-snapshot transaction.
 
 The default lookback is zero, so incremental append does not duplicate an
-overlap window. Configure a positive per-resource lookback to catch late commits;
-when a lookback is enabled, incremental upsert is the recommended write policy
+overlap window. Configure a positive per-resource lookback to catch late commits.
+When a lookback is enabled, incremental upsert is the recommended write policy
 because recent rows are deliberately re-read. For large tables, an index
 beginning with the cursor and followed by the primary-key columns avoids an
 incremental filesort, for example.

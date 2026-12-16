@@ -49,7 +49,7 @@ remains an individual NATS message.
 | `max_in_flight_bytes` | Pipeline | No | Maximum outstanding message bytes. Positive integer, default `16777216` (16 MiB) |
 
 Source and sink connections share these authentication settings. Choose only one
-method: username/password, JWT/NKey seed, or token. Select `none` for an unauthenticated server. Selected authentication fields are required.
+method, which is username/password, JWT/NKey seed, or token. Select `none` for an unauthenticated server. Selected authentication fields are required.
 An omitted `auth_mode` means no authentication. Credentials require an explicit mode. JWT authentication
 uses the seed to sign the server challenge. A JWT alone is insufficient.
 Username/password and JWT/seed require no files mounted on workers. Passwords,
@@ -80,7 +80,7 @@ For example, provision a stream named `WAREHOUSE_EVENTS` capturing
 }
 ```
 
-Expanded subjects must be concrete: wildcards, whitespace, and empty subject
+Expanded subjects must be concrete. Wildcards, whitespace, and empty subject
 tokens are rejected, and stream names cannot contain dots or wildcards.
 Resource names are not sanitized. Use destination resource mapping when source
 names are unsuitable for NATS subjects or stream names.
@@ -140,9 +140,9 @@ more messages. Shared completion tracking avoids one waiting goroutine per messa
 `max_in_flight` to `1` for sequential publication.
 
 The byte limit includes encoded payloads, headers, and subjects, excluding reply
-subjects and protocol framing. An individual message must fit within this limit;
-otherwise the entire batch is rejected before any messages are sent. The limit
-bounds outstanding publications, not total process memory: the complete encoded
+subjects and protocol framing. An individual message must fit within this limit.
+Otherwise the entire batch is rejected before any messages are sent. The limit
+bounds outstanding publications, not total process memory. The complete encoded
 batch is also held until `Apply` returns. Use the run's `BatchMaxRows` and
 `BatchMaxBytes` options to control input batch size. These do not combine records
 into a single NATS message.

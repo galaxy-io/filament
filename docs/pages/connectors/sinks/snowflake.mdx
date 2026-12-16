@@ -170,7 +170,7 @@ key while preserving its line breaks. Paste it directly into the Private Key
 field and validate the connection.
 
 Fields-mode connections support key-pair authentication and Snowflake
-programmatic access tokens. Password authentication is not exposed; Snowflake
+programmatic access tokens. Password authentication is not exposed. Snowflake
 `SERVICE` users are intended for non-interactive authentication.
 
 </Accordion>
@@ -238,10 +238,10 @@ leaves those destinations empty rather than restoring their previous contents.
 - `encrypted PEM keys are not supported`: generate the key with `-nocrypt` as
   shown above. Protect the resulting file with restrictive filesystem
   permissions.
-- JWT fingerprint errors: confirm that the private key matches the public key
+- For JWT fingerprint errors, confirm that the private key matches the public key
   registered on `FILAMENT_USER`. Snowflake documents additional checks in its
   [key-pair troubleshooting guide](https://docs.snowflake.com/en/user-guide/key-pair-auth-troubleshooting).
-- Schema authorization errors: verify `USAGE` and `CREATE SCHEMA` on the
+- For schema authorization errors, verify `USAGE` and `CREATE SCHEMA` on the
   database, plus `USAGE` and `CREATE TABLE` on any pre-existing destination
   schema.
 

@@ -33,8 +33,8 @@ actually maintain through extraction and writing.
 
 Implement `StreamSource` to open a reusable `StreamSession`. Opening receives
 the selected resources, certified resume positions, resource membership, and
-the admitted worker identity. Use those positions to resume the existing feed;
-do not silently replace an unavailable position with the latest available one.
+the admitted worker identity. Use those positions to resume the existing feed.
+Do not silently replace an unavailable position with the latest available one.
 
 The runner alternates reads and acknowledgements on the session. A read writes
 typed rows through `StreamRecordSink` and returns the source positions covered
@@ -87,7 +87,7 @@ for regression or compares a retried certificate.
 
 Where the source has a stable event identity, preserve it across retries. It
 combines the domain, position, and an ordinal for events sharing a position.
-Do not build that identity from the run or worker attempt: doing so would make
+Do not build that identity from the run or worker attempt. Doing so would make
 a replay look like a new event to a deduplicating sink.
 
 ## Acknowledge only certified work
@@ -309,7 +309,7 @@ rows have not finished writing.
 
 For a sink, test failed writes, uncertain commit responses, repeated lifecycle
 calls, and shutdown with outstanding work. An interruption after destination
-commit but before certificate persistence is especially useful: recovery may
+commit but before certificate persistence is especially useful. Recovery may
 replay that epoch, and the result must match the connector's documented
 duplicate-handling behavior.
 

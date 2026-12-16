@@ -4,7 +4,7 @@ description: "Build a Go source that writes typed rows into Filament in Filament
 ---
 
 A source owns the read from an upstream system. Filament owns what happens
-afterward: bounded batching, backpressure, integrity checks, sink writes, and
+afterward. That includes bounded batching, backpressure, integrity checks, sink writes, and
 run progress.
 
 The important boundary is typed and columnar. A source describes a resource's
@@ -110,7 +110,7 @@ resource schema or primary key.
 ## Describe and register the source
 
 `Spec` supplies the catalog name, configuration fields, and supported read
-policies. Keep the advertisement aligned with behavior: advertising incremental
+policies. Keep the advertisement aligned with behavior. Advertising incremental
 or CDC support does not implement the corresponding extraction interfaces.
 
 Register a factory so each run receives a fresh instance.
@@ -134,8 +134,8 @@ A useful next step is `Discoverable`, which lets users browse resources before
 creating a pipeline. A `SchemaProvider` is required when the source must feed a
 schema-aware sink.
 
-Resume, incremental reads, and CDC require several contracts to work together;
-they are not single-interface switches. See
+Resume, incremental reads, and CDC require several contracts to work together.
+They are not single-interface switches. See
 [Optional interfaces](/pages/connectors/building-a-connector/optional-interfaces)
 for those capability sets.
 

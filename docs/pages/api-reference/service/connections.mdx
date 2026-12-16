@@ -42,7 +42,7 @@ secrets.
 Takes `kind`, `name`, `connector`, `config`, and optional `secret_refs`. The
 server resolves referenced secrets, validates the resulting values against the
 connector's schema, and runs the connector's configuration checks. These are
-local checks: saving a connection does not prove that the external system is
+local checks. Saving a connection does not prove that the external system is
 reachable or that its credentials work. A secret reference that cannot be
 resolved returns `failed_precondition`.
 

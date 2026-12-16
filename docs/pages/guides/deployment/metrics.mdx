@@ -151,7 +151,7 @@ others describes.
 | `internal` | Filament itself, such as restoring progress or reconciling a replication stream in its datastore, or a resource with no write policy |
 | `_OTHER` | Anything else, such as resolving secret references or the sink connector, loading resource schemas, or resolving the ingestion plan |
 
-A rejected record takes the value of the failure that stopped it: its own
+A rejected record takes the value of the failure that stopped it. That is its own
 write or transform, its resource's quarantine, or the run's failure. Records
 are rejected only once the pipeline holds them, so rejections use
 `source_read`, `schema_mismatch`, `transform`, `sink_write`, `internal`,
