@@ -1,33 +1,10 @@
 ---
-title: "What is Filament?"
-sidebarTitle: "Introduction"
-description: "Filament is an open-source (Apache 2.0) data movement engine by Galaxy for replication, ingestion, and change data capture, written in Go."
+title: "Move data from any source to any sink."
+sidebarTitle: "Welcome"
+description: "Filament is an open source engine for replication, ingestion and change data capture."
 ---
 
-Filament is an open-source data movement engine built by
-[Galaxy](https://www.getgalaxy.io/filament). It replicates and ingests data from
-databases, HTTP APIs, event streams, and object storage into warehouses, lakes,
-and databases. It supports full loads, incremental replication, and change data
-capture (CDC). Filament is written in Go and licensed under Apache 2.0, and the
-full engine is developed in the open on
-[GitHub](https://github.com/galaxy-io/filament).
-
-As data moves through
-the engine, Filament verifies Arrow batches at the sink handoff and, where the
-sink supports it, checks the exact serialized payload. You can run Filament as
-a standalone binary, deploy it on Kubernetes, or embed it in a Go application.
-For published throughput, wall time, and memory results against other
-replication tools, see [Benchmarking](/pages/benchmarks/overview).
-
-Connectors, the data store, and the event bus are interfaces with
-swappable implementations.
-
-Runs that carry resumable progress (incremental and checkpointed full reads)
-pick up from their last durable checkpoint instead of starting over. The
-requirements and recovery behavior are covered in
-[Runs and recovery](/pages/guides/concepts/runs-and-recovery).
-
-<Frame caption="Welcome to Filament">
+<Frame caption="Connect a source, pick a sink and run">
   <div className="w-full">
     <div className="hidden md:block">
       <iframe
@@ -60,56 +37,67 @@ requirements and recovery behavior are covered in
   </div>
 </Frame>
 
-## How it's put together
-
-The runner executes each data movement from extraction through the final sink
-write. The API server and control plane decide when and where that runner
-starts.
-
-On Kubernetes, that work is split across three processes:
-
-- The server owns connections, pipelines, and run requests
-- The control plane schedules and dispatches
-- Each run executes as its own worker Job
-
-For smaller deployments, runs can execute in the control plane, the standalone
-binary, or a Go process that embeds Filament. Postgres stores run state and
-NATS JetStream carries progress events when the components run separately.
-
-Read [Architecture](/pages/guides/concepts/architecture) to follow a batch
-through those components.
-
-## Where to go next
+## Start here
 
 <CardGroup cols={2}>
-  <Card title="Your first pipeline" icon="rocket" href="/pages/how-to/first-pipeline">
-    Install the CLI and run a pipeline end to end in five minutes. No database needed.
+  <Card href="/pages/how-to/first-pipeline">
+    <span className="card-kicker">Start here</span>
+    <span className="card-name">Quickstart</span>
+    Install the CLI and run a pipeline in five minutes. No database needed.
   </Card>
-  <Card title="PostgreSQL to Snowflake" icon="snowflake" href="/pages/how-to/postgres-to-snowflake">
-    Replicate inserts, updates, and deletes with change data capture.
+  <Card href="/pages/how-to/postgres-to-snowflake">
+    <span className="card-kicker">Guides</span>
+    <span className="card-name">PostgreSQL to Snowflake</span>
+    Replicate inserts, updates and deletes with change data capture.
   </Card>
-  <Card title="PostgreSQL to ClickHouse" icon="bolt" href="/pages/how-to/postgres-to-clickhouse">
-    Snapshot 1.1M rows in seconds, then keep them fresh incrementally.
+  <Card href="/pages/connectors/overview/introduction">
+    <span className="card-kicker">Connectors</span>
+    <span className="card-name">Sources and sinks</span>
+    See what Filament reads from and writes to today.
   </Card>
-  <Card title="Quickstart" icon="play" href="/pages/guides/get-started/quickstart">
-    Get infra, the control plane, API server, and UI running locally.
-  </Card>
-  <Card title="Architecture" icon="sitemap" href="/pages/guides/concepts/architecture">
-    Follow a batch through the runner and see how run progress is stored.
-  </Card>
-  <Card title="Connectors" icon="plug" href="/pages/connectors/overview/introduction">
-    See what Filament can read from and write to today.
-  </Card>
-  <Card title="Installation" icon="download" href="/pages/guides/get-started/installation">
-    Standalone binary, Go library, or Kubernetes via Helm.
+  <Card href="/pages/guides/concepts/overview">
+    <span className="card-kicker">Concepts</span>
+    <span className="card-name">How Filament works</span>
+    Connections, pipelines, runs and checkpoints in five minutes.
   </Card>
 </CardGroup>
 
-<Card title="Join the Slack community" icon="slack" href="https://join.slack.com/t/galaxy-io-community/shared_invite/zt-45qln0zg5-9CTvKVXugvh3sEhpD6KzJQ">
-  Ask questions, report what breaks, and hear about releases before they land.
-</Card>
+## What you can do
+
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Replicate a database</div>
+    <p>Copy tables in full, then keep them current with incremental reads or change data capture.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Ingest from apps and APIs</div>
+    <p>Pull from more than 40 apps, such as Stripe, HubSpot and Linear.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Stream events</div>
+    <p>Read from Kafka, NATS, RabbitMQ and webhooks.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Transform on the way</div>
+    <p>Rename, drop and compute columns before the sink writes them.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Pick up where a run stopped</div>
+    <p>Incremental and checkpointed full reads resume from their last checkpoint.</p>
+  </div>
+</div>
+
+## Run it your way
+
+| | Best for | What it needs |
+| --- | --- | --- |
+| [CLI](/pages/guides/usage/cli) | Trying Filament and running jobs on one machine | Nothing else. State lives in a local file. |
+| [Kubernetes](/pages/guides/deployment/kubernetes) | Production | Postgres and NATS JetStream |
+| [Go library](/pages/guides/usage/embedded) | Embedding Filament in your own application | A Go project |
+| [Galaxy Cloud](https://docs.getgalaxy.io) | Not running it yourself | A Galaxy account |
+
+Filament is licensed under Apache 2.0 and developed in the open on [GitHub](https://github.com/galaxy-io/filament).
 
 <Note>
-  Filament is pre-1.0. APIs, including the interfaces documented here, may
-  still change.
+  Filament is pre-1.0. APIs, including the interfaces documented here, may still change.
 </Note>

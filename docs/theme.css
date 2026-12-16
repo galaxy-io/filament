@@ -28,6 +28,9 @@ a[href*="docs.getgalaxy.io"] .nav-dropdown-products-selector-item-title::after {
 a[href*="alchemy.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/alchemy-light.svg) !important; }
 a[href*="latchkey.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/latchkey-light.svg) !important; }
 
+/* Short code values in the first two columns of a table stay on one line. */
+#content-area table td:nth-child(-n+2) code { white-space: nowrap; }
+
 /* Mermaid edge labels: drop the renderer's gray chip, color the text to
    match the electric blue diagram in both themes. */
 

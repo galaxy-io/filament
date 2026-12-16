@@ -1,0 +1,100 @@
+---
+title: "Transform data in a pipeline"
+sidebarTitle: "Transform data"
+description: "Rename, drop and compute columns on a resource before the sink writes it."
+---
+
+You write a transformation for a `users` resource. It cleans up an email column, removes two columns and adds three new ones.
+
+<Info>
+  **Before you start**
+
+  - You need a pipeline with a resource to transform. See the [Quickstart](/pages/how-to/first-pipeline).
+  - You define a transformation in the web app, through the API or in Go. The CLI's YAML file doesn't carry transformations.
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Open the transformation">
+    <Tabs>
+      <Tab title="Web app">
+        Open the resource on the canvas. The **Transformations** section of the panel builds steps for you and shows issues as you edit.
+      </Tab>
+      <Tab title="API">
+        Set the `transform` field on the pipeline edge for that resource. It takes the definition below as JSON. See the [Transformations API](/pages/api-reference/service/transformations).
+      </Tab>
+      <Tab title="Go">
+        Pass a parsed `transform.Definition` as `pipeline.Config.Transform`.
+      </Tab>
+    </Tabs>
+
+    The rest of this guide shows the definition as YAML. JSON with the same shape works everywhere.
+  </Step>
+
+  <Step title="Rename and drop columns">
+    ```yaml Definition
+    version: 1
+    resources:
+      users:
+        steps:
+          - rename:
+              email_address: email
+          - drop: [internal_note, legacy_flag]
+    ```
+
+    A resource you don't name passes through unchanged.
+  </Step>
+
+  <Step title="Compute columns">
+    Add a `compute` step. Each entry sets one column from an expression.
+
+    ```yaml Definition
+          - compute:
+              email: {lower: {trim: {col: email}}}
+              full_name: {concat: [{col: first_name}, " ", {col: last_name}]}
+              email_hash: {sha256: {col: email}}
+    ```
+
+    `{col: email}` reads a column. `lower`, `trim`, `concat` and `sha256` are functions. See the [full list](/pages/reference/transformation-functions).
+  </Step>
+
+  <Step title="Change some rows only">
+    Add `where` to a `compute` step to limit it to the rows that match.
+
+    ```yaml Definition
+          - compute:
+              tier: "vip"
+            where: {gte: [{col: lifetime_value}, 10000]}
+    ```
+
+    Rows that don't match keep their value. A new column is null on those rows.
+  </Step>
+
+  <Step title="Save and check">
+    Save the pipeline. Filament checks every step against the source's schema and reports each issue with the place it sits in the definition.
+
+    When the save passes, run the pipeline and check the new columns in your sink.
+  </Step>
+</Steps>
+
+## Good to know
+
+- Entries in one `compute` step can't see each other. Put a column that depends on another in a later step.
+- A transformation never removes rows.
+- To run your own code on each batch, add an [`alchemy` step](/pages/reference/transformations#alchemy).
+
+<Note>
+  **Something not working?**
+
+  The [Transformation reference](/pages/reference/transformations#validation) lists every check in the order Filament runs them.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Transformation functions" href="/pages/reference/transformation-functions">
+    Every function, its arguments and what it returns.
+  </Card>
+  <Card title="Transformations" href="/pages/guides/concepts/transformations">
+    What a transformation can and can't do.
+  </Card>
+</CardGroup>

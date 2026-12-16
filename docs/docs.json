@@ -158,6 +158,13 @@
                       "pages/how-to/mysql-to-snowflake",
                       "pages/how-to/postgres-to-bigquery"
                     ]
+                  },
+                  {
+                    "group": "Transform",
+                    "expanded": true,
+                    "pages": [
+                      "pages/how-to/transform-data"
+                    ]
                   }
                 ]
               },
@@ -322,6 +329,9 @@
                 "icon": "/assets/icons/reference.svg",
                 "expanded": false,
                 "pages": [
+                  "pages/reference/replication-modes",
+                  "pages/reference/transformations",
+                  "pages/reference/transformation-functions",
                   "pages/guides/deployment/configuration",
                   "pages/guides/deployment/metrics",
                   "pages/benchmarks/overview",

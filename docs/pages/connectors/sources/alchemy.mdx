@@ -15,7 +15,7 @@ parameters and writes every row it returns to one table. There is no
 incremental mode.
 
 Use the source to fetch rows. To compute columns on rows another source
-already reads, use an [Alchemy step](/pages/guides/concepts/transformations#alchemy)
+already reads, use an [Alchemy step](/pages/reference/transformations#alchemy)
 instead. A step returns one row per input row and pins a version. A source
 returns any number of rows and calls the newest ready version.
 
@@ -656,7 +656,7 @@ only.
 
 ## Related guides
 
-- [Transformations](/pages/guides/concepts/transformations#alchemy) for Alchemy steps that compute columns
+- [Transformations](/pages/reference/transformations#alchemy) for Alchemy steps that compute columns
 - [Replication modes](/pages/guides/concepts/replication-modes) for the write policies
 - [Alchemy configuration](/pages/guides/deployment/configuration#alchemy) for the deployment variables
 - [CLI](/pages/guides/usage/cli) for setting the primary key and parameters
