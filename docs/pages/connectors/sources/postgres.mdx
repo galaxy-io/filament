@@ -73,6 +73,10 @@ Connector ID `postgres`
     </Tabs>
 
     `POSTGRES_DSN` holds a URL such as `postgres://filament:change-me@db.internal:5432/shop?sslmode=require`.
+
+    In the web app, choose **New source**, find **PostgreSQL** and select **Connect**. Set **Replication** to **Change Data Capture (CDC)** for CDC.
+
+    <img className="shot" src="/images/screenshots/postgres-form.png" alt="The PostgreSQL connection form with a host, a user and a database filled in" />
   </Step>
 
   <Step title="Check it">
