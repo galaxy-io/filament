@@ -1,0 +1,85 @@
+---
+title: "Framer source connector"
+sidebarTitle: "Framer"
+description: "Receive Framer form submissions as they happen"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-framer-dark.svg"
+---
+
+Connector ID `framer`
+
+The Framer source receives the submissions a [Framer](https://www.framer.com)
+form sends to a webhook. It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
+reads only webhooks. It has no API side and no backfill. The connector is in
+preview and has not yet been validated against a live Framer site.
+
+## Configuration
+
+The connection has no fields besides its name. It needs no API key. Webhooks
+need the server settings described in the
+[webhook source](/pages/connectors/sources/webhook#setup). Framer asks for a
+webhook URL that starts with `https://`, so set `WEBHOOK_PUBLIC_BASE_URL` to an
+HTTPS origin that Framer can reach.
+
+## Resources
+
+| Resource | Source | Parent |
+|---|---|---|
+| `form_submissions_webhook` | A form's webhook destination | |
+
+Each submission is one row.
+
+| Column | Type | Source |
+|---|---|---|
+| `submission_id` | string | The `Framer-Webhook-Submission-Id` header, the primary key |
+| `received_at` | timestamptz | When Filament accepted the submission |
+| `raw` | json | The form's inputs, keyed by input name |
+
+Each form defines its own inputs, so they stay JSON. Framer's payload does not
+say which form or page sent it. Use one connection for each form you want to
+keep apart.
+
+## Modes
+
+`form_submissions_webhook` runs in a continuous pipeline. There are no bounded
+reads and no backfill. Submissions made before the connection existed are not
+available. Write in upsert mode on `submission_id`.
+
+## Webhooks
+
+Create the connection and generate its signing key. In Framer, follow
+[Connect Framer forms to a webhook](https://www.framer.com/help/articles/framer-form-webhook-setup/).
+
+1. Select the form on the canvas.
+2. In the right sidebar, choose **Add…** next to **Send To** and select
+   **Webhook**.
+3. Set the webhook URL to the connection's delivery URL followed by
+   `/form_submissions_webhook`.
+4. Set the webhook's secret to the connection's signing key. Framer shows the
+   secret only once. Framer treats it as optional, but Filament rejects every
+   submission that is not signed with it.
+
+Create a continuous pipeline that reads `form_submissions_webhook` and start
+its stream before publishing the form.
+
+Framer signs each request with HMAC-SHA256 over the body and the submission
+ID. Filament rejects a request whose signature does not verify with `401`. The
+submission ID stays the same when Framer retries, so a retried submission is
+stored once.
+
+## Behavior
+
+- **Auth**. Requests are verified by their `Framer-Signature` header. There is
+  no API key.
+- **Delivery timing**. Until a pipeline that reads `form_submissions_webhook`
+  exists and has run once, Filament refuses submissions. Framer retries a
+  failed request up to five times, so a submission made before then is lost.
+  Start the stream before publishing the form.
+- **Replays**. The signature carries no timestamp. A repeated submission ID is
+  stored once while the inbox retains the original, 7 days by default. A
+  request replayed after that lands again with the same `submission_id`, which
+  upsert mode absorbs.
+- **Redirects**. Framer does not follow redirects. Give it the final delivery
+  URL.
+- **Key rotation**. Rotating the signing key in Filament keeps the previous
+  key valid for 72 hours. Update the secret in Framer within that window.

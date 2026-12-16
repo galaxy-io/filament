@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -112,6 +113,11 @@ func (s *Source) Spec() filament.ConnectorSpec {
 			filament.IngestionIncrementalAppend,
 			filament.IngestionIncrementalUpsert,
 		)
+	}
+	// A source that only receives webhooks has nothing to read on request,
+	// so it advertises no bounded modes and the server offers only a stream.
+	if m := s.webhookManifest(); m != nil && m.OnlyWebhooks() {
+		modes, policies = nil, nil
 	}
 	version := s.registeredAPIVersion
 	if version == "" {
@@ -331,7 +337,7 @@ func configSchemaFromManifest(m *manifest.Manifest) filament.ConfigSchema {
 		switch {
 		case spec.VisibleWhen != nil:
 			visibleWhen = &filament.FieldCondition{Field: spec.VisibleWhen.Field, Values: append([]string(nil), spec.VisibleWhen.Values...)}
-		case m.Webhook != nil && scope == filament.ScopeConnection:
+		case m.Webhook != nil && !m.OnlyWebhooks() && scope == filament.ScopeConnection:
 			// A pipeline-scoped field cannot see the connection's ingestion
 			// choice. It configures API resources, which a webhook-only
 			// connection does not offer.
@@ -344,7 +350,7 @@ func configSchemaFromManifest(m *manifest.Manifest) filament.ConfigSchema {
 			Enum: options, Help: spec.Help, Scope: scope, Secret: spec.Type == "secret", VisibleWhen: visibleWhen,
 		})
 	}
-	if m.Webhook != nil {
+	if m.Webhook != nil && !m.OnlyWebhooks() {
 		// The ingestion field controls every other field, so it comes first.
 		fields = append([]filament.ConfigField{ingestionField(m)}, fields...)
 	}
@@ -414,6 +420,11 @@ func (s *Source) connectorForConfig(cfg filament.Config) (*Connector, error) {
 		parsed, err = manifest.Load(path)
 		if err != nil {
 			return nil, fmt.Errorf("%s source: load manifest: %w", s.name, err)
+		}
+		// Only a catalog manifest receives webhooks, so this one could
+		// neither read nor stream anything.
+		if parsed.OnlyWebhooks() {
+			return nil, fmt.Errorf("%s source: %s has only webhook resources, which only a catalog manifest can receive", s.name, path)
 		}
 		c.SetManifestPath(path)
 	}
@@ -687,6 +698,9 @@ func (s *Source) extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 	if s.connector == nil || s.connector.manifest == nil {
 		return fmt.Errorf("httpapi source: extract before configure")
 	}
+	if s.connector.manifest.OnlyWebhooks() {
+		return fmt.Errorf("%s source: this source reads only webhooks and runs continuously", s.name)
+	}
 	if s.ingestionMode == filament.IngestionWebhooks {
 		return fmt.Errorf("%s source: this connection reads only webhooks; set %s to %q or %q to read the API", s.name, manifest.IngestionField, filament.IngestionAPI, filament.IngestionBoth)
 	}
@@ -955,9 +969,20 @@ func newHTTPRecord(resource string, keyJSON, dataJSON []byte, projected bool) re
 	return out
 }
 
-func recordData(keyJSON, dataJSON []byte) []byte {
+// decodeKey decodes a record key with numbers kept as json.Number, so a
+// primary key above 2^53 keeps its exact digits instead of rounding
+// through float64 the way the paginators' decodeBody already avoids.
+func decodeKey(keyJSON []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(keyJSON))
+	dec.UseNumber()
 	var key map[string]any
-	if err := json.Unmarshal(keyJSON, &key); err != nil {
+	err := dec.Decode(&key)
+	return key, err
+}
+
+func recordData(keyJSON, dataJSON []byte) []byte {
+	key, err := decodeKey(keyJSON)
+	if err != nil {
 		return dataJSON
 	}
 	var payload json.RawMessage
@@ -980,14 +1005,16 @@ func recordID(keyJSON []byte) string {
 	if len(keyJSON) == 0 {
 		return ""
 	}
-	var key map[string]any
-	if err := json.Unmarshal(keyJSON, &key); err != nil || len(key) != 1 {
+	key, err := decodeKey(keyJSON)
+	if err != nil || len(key) != 1 {
 		return string(keyJSON)
 	}
 	for _, v := range key {
 		switch value := v.(type) {
 		case string:
 			return value
+		case json.Number:
+			return value.String()
 		case float64:
 			return strconv.FormatFloat(value, 'f', -1, 64)
 		case bool:

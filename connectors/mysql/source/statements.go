@@ -1,0 +1,157 @@
+package mysql
+
+import (
+	"errors"
+	"strings"
+)
+
+// statementTokens keeps quoted names and strings intact so their contents
+// never match keywords. MySQL retains comments in binlog query events.
+func statementTokens(q string) []string {
+	var tokens []string
+	for q != "" {
+		switch {
+		case q[0] <= ' ':
+			q = q[1:]
+		case q[0] == '#' || (strings.HasPrefix(q, "--") && len(q) > 2 && q[2] <= ' '):
+			_, q, _ = strings.Cut(q, "\n")
+		case strings.HasPrefix(q, "/*"):
+			body, rest, _ := strings.Cut(q[2:], "*/")
+			if sql, ok := strings.CutPrefix(body, "!"); ok {
+				// Version comments can contain executable clauses.
+				tokens = append(tokens, statementTokens(strings.TrimLeft(sql, "0123456789"))...)
+			}
+			q = rest
+		case q[0] == '\'' || q[0] == '"' || q[0] == '`':
+			quote := q[0]
+			i := 1
+			for i < len(q) {
+				c := q[i]
+				i++
+				if c == '\\' && quote != '`' && i < len(q) {
+					i++
+					continue
+				}
+				if c == quote {
+					if i == len(q) || q[i] != quote {
+						break
+					}
+					i++
+				}
+			}
+			tokens = append(tokens, q[:i])
+			q = q[i:]
+		default:
+			i := 0
+			for i < len(q) && q[i] > ' ' && !strings.ContainsRune(".,;()/'\"`#-*=", rune(q[i])) {
+				i++
+			}
+			i = max(1, i)
+			tokens = append(tokens, q[:i])
+			q = q[i:]
+		}
+	}
+	return tokens
+}
+
+func startsWith(tokens []string, words ...string) bool {
+	if len(tokens) < len(words) {
+		return false
+	}
+	for i, w := range words {
+		if !strings.EqualFold(tokens[i], w) {
+			return false
+		}
+	}
+	return true
+}
+
+// A CREATE TABLE ... SELECT logs this marker after the column list.
+// The rows and XID that follow belong to the same transaction.
+func createSelect(tokens []string) bool {
+	if !startsWith(tokens, "CREATE", "TABLE") {
+		return false
+	}
+	for i := range tokens {
+		if startsWith(tokens[i:], ")", "START", "TRANSACTION") {
+			return true
+		}
+	}
+	return false
+}
+
+// A writer can override binlog_format for its own session. Statement DML
+// may touch several tables, so the default schema cannot rule it out.
+func checkStatementFormat(tokens []string) error {
+	if len(tokens) > 0 {
+		switch strings.ToUpper(tokens[0]) {
+		case "INSERT", "REPLACE", "UPDATE", "DELETE", "LOAD", "WITH", "CALL":
+			return errors.New("mysql: statement-based change in the binlog without row events; set binlog_format to ROW in every writer session and resync from a new position")
+		}
+	}
+	return nil
+}
+
+func tableIdent(name string) string {
+	if len(name) >= 2 && (name[0] == '`' || name[0] == '"') && name[len(name)-1] == name[0] {
+		quote := name[:1]
+		return strings.ReplaceAll(name[1:len(name)-1], quote+quote, quote)
+	}
+	return name
+}
+
+func statementTable(tokens []string, schema string) (rowless, []string) {
+	if len(tokens) == 0 {
+		return rowless{}, nil
+	}
+	if len(tokens) >= 3 && tokens[1] == "." {
+		return rowless{db: tableIdent(tokens[0]), table: tableIdent(tokens[2])}, tokens[3:]
+	}
+	return rowless{db: schema, table: tableIdent(tokens[0])}, tokens[1:]
+}
+
+// rowlessTables returns both sides of an exchange and the affected table
+// for operations that remove or replace rows without logging row images.
+func rowlessTables(tokens []string, schema string) []rowless {
+	if startsWith(tokens, "TRUNCATE") {
+		tokens = tokens[1:]
+		if startsWith(tokens, "TABLE") {
+			tokens = tokens[1:]
+		}
+		t, _ := statementTable(tokens, schema)
+		if t.table != "" {
+			return []rowless{t}
+		}
+	}
+	if !startsWith(tokens, "ALTER") {
+		return nil
+	}
+	tokens = tokens[1:]
+	for startsWith(tokens, "ONLINE") || startsWith(tokens, "IGNORE") {
+		tokens = tokens[1:]
+	}
+	if !startsWith(tokens, "TABLE") {
+		return nil
+	}
+	t, rest := statementTable(tokens[1:], schema)
+	t.partition = true
+	for i := 0; i+1 < len(rest); i++ {
+		if !strings.EqualFold(rest[i+1], "PARTITION") {
+			continue
+		}
+		switch strings.ToUpper(rest[i]) {
+		case "DROP", "TRUNCATE", "DISCARD", "IMPORT":
+			return []rowless{t}
+		case "EXCHANGE":
+			for j := i + 2; j < len(rest); j++ {
+				if startsWith(rest[j:], "WITH", "TABLE") {
+					other, _ := statementTable(rest[j+2:], schema)
+					other.partition = true
+					return []rowless{t, other}
+				}
+			}
+			return []rowless{t}
+		}
+	}
+	return nil
+}

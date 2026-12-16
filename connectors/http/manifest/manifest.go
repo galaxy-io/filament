@@ -370,6 +370,9 @@ type Resource struct {
 	After  []string    `yaml:"after,omitempty"`
 	Stream *StreamSpec `yaml:"stream,omitempty"`
 	Export *ExportSpec `yaml:"export,omitempty"`
+	// Writes declares this resource's write operations, making it selectable as a sink destination.
+	// Nil for read-only resources.
+	Writes *ResourceWrites `yaml:"writes,omitempty"`
 }
 
 // FieldSpec maps a response path to a typed output field.
@@ -380,13 +383,16 @@ type FieldSpec struct {
 	Scale     int      `yaml:"scale,omitempty"`
 	Rounding  string   `yaml:"rounding,omitempty"`
 
-	MaxString string            `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
-	Name      string            `yaml:"name"`
-	Path      string            `yaml:"path"`
-	Type      string            `yaml:"type"`
-	Shape     map[string]string `yaml:"shape,omitempty"`
-	Mode      string            `yaml:"mode,omitempty"` // raw | remainder (json fields only)
-	Nullable  bool              `yaml:"nullable,omitempty"`
+	MaxString string `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
+	// Delivery names delivery metadata a webhook resource's field reads in
+	// place of a body path: id, provider_id or received_at.
+	Delivery string            `yaml:"delivery,omitempty"`
+	Name     string            `yaml:"name"`
+	Path     string            `yaml:"path"`
+	Type     string            `yaml:"type"`
+	Shape    map[string]string `yaml:"shape,omitempty"`
+	Mode     string            `yaml:"mode,omitempty"` // raw | remainder (json fields only)
+	Nullable bool              `yaml:"nullable,omitempty"`
 }
 
 // FieldList is the v1 map-based field declaration. YAML mapping order is
@@ -416,6 +422,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				Rounding  string   `yaml:"rounding,omitempty"`
 
 				MaxString string            `yaml:"max_string,omitempty"`
+				Delivery  string            `yaml:"delivery,omitempty"`
 				Path      string            `yaml:"path"`
 				Type      string            `yaml:"type"`
 				Shape     map[string]string `yaml:"shape,omitempty"`
@@ -427,9 +434,10 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				return fmt.Errorf("field %q: %w", name, err)
 			}
 			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding
-			field.MaxString = spec.MaxString
+			field.MaxString, field.Delivery = spec.MaxString, spec.Delivery
 			field.Path, field.Type, field.Shape, field.Mode, field.Nullable = spec.Path, spec.Type, spec.Shape, spec.Mode, spec.Nullable
-			if field.Path == "" && len(field.Shape) == 0 {
+			// A delivery field reads no body path, so it gets no default one.
+			if field.Path == "" && len(field.Shape) == 0 && field.Delivery == "" {
 				field.Path = name
 			}
 		}
@@ -518,6 +526,8 @@ type PaginationSpec struct {
 	PageParam      string `yaml:"page_param,omitempty"`
 	SizeParam      string `yaml:"size_param,omitempty"`
 	TotalPagesPath string `yaml:"total_pages_path,omitempty"`
+	// ZeroBasedPages numbers the first page 0 instead of 1.
+	ZeroBasedPages bool `yaml:"zero_based_pages,omitempty"`
 
 	// link_header
 	Rel string `yaml:"rel,omitempty"`
@@ -655,6 +665,7 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		PageSize   int    `yaml:"page_size"`
 		TotalPages string `yaml:"total_pages"`
 		More       string `yaml:"more"`
+		Start      *int   `yaml:"start"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
@@ -666,6 +677,12 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 	}
 	p.Type, p.PageParam, p.SizeParam, p.PageSize, p.TotalPagesPath = "page", numberParam, sizeParam, spec.PageSize, spec.TotalPages
 	p.InjectInto, p.HasMorePath = numberTarget, spec.More
+	if spec.Start != nil {
+		if *spec.Start != 0 && *spec.Start != 1 {
+			return fmt.Errorf("page pagination start must be 0 or 1")
+		}
+		p.ZeroBasedPages = *spec.Start == 0
+	}
 	return nil
 }
 

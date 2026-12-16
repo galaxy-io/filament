@@ -54,3 +54,23 @@ func TestConnectionProbeRendersForEachConfigResource(t *testing.T) {
 		t.Fatalf("probe path = %q, want the first configured value /accounts/a1", got)
 	}
 }
+
+func TestConnectionProbeRejectsEmptyForEachConfigList(t *testing.T) {
+	var requests atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer api.Close()
+
+	src := NewManifest([]byte(strings.Replace(forEachProbeManifest, "%BASE%", api.URL, 1)))
+	cfg := filament.NewConfig(map[string]any{"token": "t", "account_ids": " , "})
+	err := src.TestConnection(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "account_ids has no values") {
+		t.Fatalf("test connection error = %v, want one naming account_ids", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("probe sent %d requests for an empty list, want 0", got)
+	}
+}

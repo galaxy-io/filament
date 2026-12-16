@@ -1,0 +1,301 @@
+# API contract: https://developer.paylocity.com/integrations/reference/weblink-api
+# Paylocity WebLink API. The apiHub APIs use another host and token server.
+version: 1
+name: paylocity
+api_version: v2
+display_name: Paylocity
+description: Cloud-based payroll and human capital management software that runs payroll, HR, time and labor, and benefits administration for employers.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-paylocity-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-paylocity-light.svg
+config:
+  company_id:
+    type: string
+    required: true
+    help: Paylocity company ID that the credentials can read, shown on the Clients card of your app in the Paylocity Developer Portal.
+  client_id:
+    type: string
+    required: true
+    help: WebLink API client ID issued by Paylocity for this environment.
+  client_secret:
+    type: secret
+    required: true
+    help: WebLink API client secret. Paylocity expires secrets after 365 days.
+  host:
+    type: enum
+    enum: [api.paylocity.com, dc1demogw.paylocity.com]
+    enum_labels: {api.paylocity.com: Production, dc1demogw.paylocity.com: Sandbox}
+    default: api.paylocity.com
+    help: Choose the environment that issued the client ID and secret.
+  pay_statement_years:
+    type: string
+    scope: pipeline
+    pattern: '^\s*\d{4}\s*(,\s*\d{4}\s*)*$'
+    help: Comma-separated years of pay statements to read, such as 2024,2025,2026. Required for the pay statement resources.
+connection:
+  base_url: https://{{ config.host }}/api
+  auth:
+    oauth2:
+      token_url: https://{{ config.host }}/IdentityServer/connect/token
+      grant_type: client_credentials
+      client_id: config.client_id
+      client_secret: config.client_secret
+      scope: WebLinkAPI
+  headers:
+    Accept: application/json
+  timeout_seconds: 120
+  rate_limit:
+    # WebLink allows up to 25 calls per second.
+    requests_per_second: 20
+    burst: 1
+defaults:
+  method: GET
+  response:
+    records: $
+    pagination: none
+field_sets:
+  employee_key:
+    employee_id: {path: parent.employee_id, type: string}
+  code:
+    code: string
+    description: string?
+    raw: {path: $, type: json, mode: remainder}
+resources:
+  # The connection probe reads the first resource, which needs only the company ID.
+  - name: employee_ids
+    path: /v2/companies/{{ config.company_id }}/employees
+    capture_only: true
+    query:
+      includetotalcount: "false"
+    response:
+      pagination:
+        page: {number: query.pagenumber, size: query.pagesize, page_size: 25, start: 0}
+    capture: {employee_id: employeeId}
+    primary_key: [employee_id]
+    fields:
+      employee_id: {path: employeeId, type: string}
+  - name: employees
+    path: /v2/companies/{{ config.company_id }}/employees/{employee_id}
+    for_each: employee_ids
+    params:
+      employee_id: parent.employee_id
+    response:
+      cardinality: one
+    primary_key: [employee_id]
+    fields:
+      employee_id: {path: employeeId, type: string}
+      first_name: {path: firstName, type: string, nullable: true}
+      middle_name: {path: middleName, type: string, nullable: true}
+      last_name: {path: lastName, type: string, nullable: true}
+      preferred_name: {path: preferredName, type: string, nullable: true}
+      company_name: {path: companyName, type: string, nullable: true}
+      co_emp_code: {path: coEmpCode, type: string, nullable: true}
+      # Paylocity documents MM-DD-CCYY and CCYY-MM-DD for dates, so dates stay strings.
+      birth_date: {path: birthDate, type: string, nullable: true}
+      gender: string?
+      marital_status: {path: maritalStatus, type: string, nullable: true}
+      currency: string?
+      ssn: string?
+      employee_status: {path: status.employeeStatus, type: string, nullable: true}
+      status: json?
+      department_position: {path: departmentPosition, type: json, nullable: true}
+      primary_pay_rate: {path: primaryPayRate, type: json, nullable: true}
+      additional_rate: {path: additionalRate, type: json, nullable: true}
+      home_address: {path: homeAddress, type: json, nullable: true}
+      work_address: {path: workAddress, type: json, nullable: true}
+      federal_tax: {path: federalTax, type: json, nullable: true}
+      primary_state_tax: {path: primaryStateTax, type: json, nullable: true}
+      non_primary_state_tax: {path: nonPrimaryStateTax, type: json, nullable: true}
+      local_tax: {path: localTax, type: json, nullable: true}
+      main_direct_deposit: {path: mainDirectDeposit, type: json, nullable: true}
+      additional_direct_deposit: {path: additionalDirectDeposit, type: json, nullable: true}
+      benefit_setup: {path: benefitSetup, type: json, nullable: true}
+      emergency_contacts: {path: emergencyContacts, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: earnings
+    path: /v2/companies/{{ config.company_id }}/employees/{employee_id}/earnings
+    for_each: employee_ids
+    params:
+      employee_id: parent.employee_id
+    # WebLink addresses one earning by its code and start date.
+    primary_key: [employee_id, earning_code, start_date]
+    use_fields: [employee_key]
+    fields:
+      earning_code: {path: earningCode, type: string}
+      start_date: {path: startDate, type: string}
+      end_date: {path: endDate, type: string, nullable: true}
+      effective_date: {path: effectiveDate, type: string, nullable: true}
+      calculation_code: {path: calculationCode, type: string, nullable: true}
+      frequency: string?
+      amount: decimal?
+      rate: decimal?
+      rate_code: {path: rateCode, type: string, nullable: true}
+      hours_or_units: {path: hoursOrUnits, type: decimal, nullable: true}
+      cost_center_1: {path: costCenter1, type: string, nullable: true}
+      cost_center_2: {path: costCenter2, type: string, nullable: true}
+      cost_center_3: {path: costCenter3, type: string, nullable: true}
+      job_code: {path: jobCode, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: deductions
+    # Paylocity serves employee deductions only under /v1.
+    path: /v1/companies/{{ config.company_id }}/employees/{employee_id}/deductions
+    for_each: employee_ids
+    params:
+      employee_id: parent.employee_id
+    # WebLink addresses one deduction by its code and start date.
+    primary_key: [employee_id, deduction_code, start_date]
+    use_fields: [employee_key]
+    fields:
+      deduction_code: {path: dcode, type: string}
+      start_date: {path: startDate, type: string}
+      end_date: {path: endDate, type: string, nullable: true}
+      effective_date: {path: effectiveDate, type: string, nullable: true}
+      calc_code: {path: calcCode, type: string, nullable: true}
+      frequency: string?
+      # A percentage or an amount, depending on calc_code.
+      rate: decimal?
+      priority: int32?
+      cost_center_1: {path: costCenter1, type: string, nullable: true}
+      cost_center_2: {path: costCenter2, type: string, nullable: true}
+      cost_center_3: {path: costCenter3, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: sensitive_data
+    path: /v2/companies/{{ config.company_id }}/employees/{employee_id}/sensitivedata
+    for_each: employee_ids
+    params:
+      employee_id: parent.employee_id
+    response:
+      cardinality: one
+    primary_key: [employee_id]
+    use_fields: [employee_key]
+    fields:
+      disability: json?
+      ethnicity: json?
+      gender: json?
+      veteran: json?
+      raw: {path: $, type: json, mode: remainder}
+  # Pay statements need a year in the path, and no endpoint lists the years, so
+  # the employee list is walked once for each configured year.
+  - name: pay_statement_employees
+    path: /v2/companies/{{ config.company_id }}/employees
+    capture_only: true
+    for_each_config: pay_statement_years
+    required_config: [pay_statement_years]
+    query:
+      includetotalcount: "false"
+    response:
+      pagination:
+        page: {number: query.pagenumber, size: query.pagesize, page_size: 25, start: 0}
+    capture: {employee_id: employeeId}
+    primary_key: [employee_id]
+    fields:
+      employee_id: {path: employeeId, type: string}
+  # WebLink documents no identity for a pay statement row, so these are keyless.
+  - name: pay_statement_summaries
+    path: /v2/companies/{{ config.company_id }}/employees/{employee_id}/paystatement/summary/{year}
+    for_each: pay_statement_employees
+    required_config: [pay_statement_years]
+    params:
+      employee_id: parent.employee_id
+      year: parent.pay_statement_years
+    query:
+      includetotalcount: "false"
+    response:
+      pagination:
+        page: {number: query.pagenumber, size: query.pagesize, page_size: 25, start: 0}
+    primary_key: []
+    use_fields: [employee_key]
+    fields:
+      year: int32?
+      check_date: {path: checkDate, type: string, nullable: true}
+      begin_date: {path: beginDate, type: string, nullable: true}
+      end_date: {path: endDate, type: string, nullable: true}
+      check_number: {path: checkNumber, type: int64, nullable: true}
+      voucher_number: {path: voucherNumber, type: int64, nullable: true}
+      transaction_number: {path: transactionNumber, type: string, nullable: true}
+      process: int32?
+      auto_pay: {path: autoPay, type: bool, nullable: true}
+      gross_pay: {path: grossPay, type: decimal, nullable: true}
+      net_pay: {path: netPay, type: decimal, nullable: true}
+      net_check: {path: netCheck, type: decimal, nullable: true}
+      direct_deposit_amount: {path: directDepositAmount, type: decimal, nullable: true}
+      hours: decimal?
+      regular_hours: {path: regularHours, type: decimal, nullable: true}
+      regular_dollars: {path: regularDollars, type: decimal, nullable: true}
+      overtime_hours: {path: overtimeHours, type: decimal, nullable: true}
+      overtime_dollars: {path: overtimeDollars, type: decimal, nullable: true}
+      workers_comp_code: {path: workersCompCode, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  - name: pay_statement_details
+    path: /v2/companies/{{ config.company_id }}/employees/{employee_id}/paystatement/details/{year}
+    for_each: pay_statement_employees
+    required_config: [pay_statement_years]
+    params:
+      employee_id: parent.employee_id
+      year: parent.pay_statement_years
+    query:
+      includetotalcount: "false"
+    response:
+      pagination:
+        page: {number: query.pagenumber, size: query.pagesize, page_size: 25, start: 0}
+    primary_key: []
+    use_fields: [employee_key]
+    fields:
+      year: int32?
+      check_date: {path: checkDate, type: string, nullable: true}
+      transaction_number: {path: transactionNumber, type: string, nullable: true}
+      transaction_type: {path: transactionType, type: string, nullable: true}
+      det: string?
+      det_code: {path: detCode, type: string, nullable: true}
+      det_type: {path: detType, type: string, nullable: true}
+      amount: decimal?
+      hours: decimal?
+      rate: decimal?
+      eligible_compensation: {path: eligibleCompensation, type: decimal, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # Company codes. WebLink names these code resources as its common values.
+  - name: cost_center_1_codes
+    path: /v2/companies/{{ config.company_id }}/codes/costcenter1
+    primary_key: [code]
+    use_fields: [code]
+  - name: cost_center_2_codes
+    path: /v2/companies/{{ config.company_id }}/codes/costcenter2
+    primary_key: [code]
+    use_fields: [code]
+  - name: cost_center_3_codes
+    path: /v2/companies/{{ config.company_id }}/codes/costcenter3
+    primary_key: [code]
+    use_fields: [code]
+  - name: deduction_codes
+    path: /v2/companies/{{ config.company_id }}/codes/deductions
+    primary_key: [code]
+    use_fields: [code]
+  - name: earning_codes
+    path: /v2/companies/{{ config.company_id }}/codes/earnings
+    primary_key: [code]
+    use_fields: [code]
+  - name: tax_codes
+    path: /v2/companies/{{ config.company_id }}/codes/taxes
+    primary_key: [code]
+    use_fields: [code]
+  - name: pay_grade_codes
+    path: /v2/companies/{{ config.company_id }}/codes/paygrade
+    primary_key: [code]
+    use_fields: [code]
+  - name: position_codes
+    path: /v2/companies/{{ config.company_id }}/codes/positions
+    primary_key: [code]
+    use_fields: [code]
+discovery:
+  mode: static
+  default_resources:
+    - employees
+    - earnings
+    - deductions
+    - cost_center_1_codes
+    - cost_center_2_codes
+    - cost_center_3_codes
+    - deduction_codes
+    - earning_codes
+    - tax_codes
+    - pay_grade_codes
+    - position_codes
