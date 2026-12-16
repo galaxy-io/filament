@@ -45,6 +45,9 @@ async def main():
             await shot(pg, "webapp-sources")
             await open_page(pg, "/sources?connectorKind=1&flow=CREATE_CONNECTION", "PostgreSQL")
             await shot(pg, "webapp-catalog")
+            # The Alchemy page leads with the same view. Its card reads Available only
+            # when the server has GALAXY_ALCHEMY_SERVER_URL set and Alchemy answers.
+            await shot(pg, "source-catalog-alchemy")
             await open_page(pg, "/pipelines", PIPELINE)
             await shot(pg, "webapp-pipelines")
             await pg.get_by_text(PIPELINE, exact=True).first.click()

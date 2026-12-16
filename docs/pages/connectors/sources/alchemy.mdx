@@ -7,17 +7,29 @@ icon: "https://cdn.getgalaxy.io/sources/source-icon-alchemy-dark.svg"
 
 Connector ID `alchemy`
 
-The Alchemy source calls one [Alchemy](https://alchemy.getgalaxy.io) function
-and loads the rows it returns. The function is code you write, so the source
-reaches anything code can, such as an API with no Filament connector, a search
-or a scraped page. Each run calls the function once with the pipeline's
-parameters and writes every row it returns to one table. There is no
-incremental mode.
+Build any source you can imagine. The Alchemy source calls a function you write in [Alchemy](https://alchemy.getgalaxy.io), and the rows it returns become a table you can load into any sink.
 
-Use the source to fetch rows. To compute columns on rows another source
-already reads, use an [Alchemy step](/pages/reference/transformations#alchemy)
-instead. A step returns one row per input row and pins a version. A source
-returns any number of rows and calls the newest ready version.
+<img className="shot" src="/images/screenshots/source-catalog-alchemy.png" alt="The New source catalog with the Alchemy card first, showing Available and the runtimes you can write functions in" />
+
+If code can reach it, Filament can load it.
+
+<CardGroup cols={3}>
+  <Card title="An API with no connector">
+    Call it from a function and return the rows. No connector to build or wait for.
+  </Card>
+  <Card title="A search">
+    Run a query against a search or data provider and land every result.
+  </Card>
+  <Card title="A scraped page">
+    Fetch a page, pull out what you need and load it as a table.
+  </Card>
+</CardGroup>
+
+Each run calls the function once with the pipeline's parameters and writes every row to one table. There is no incremental mode.
+
+<Info>
+  To compute columns on rows another source already reads, use an [Alchemy step](/pages/reference/transformations#alchemy). A step returns one row per input row. A source returns any number of rows.
+</Info>
 
 ## Connect it
 
