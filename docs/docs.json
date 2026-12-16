@@ -173,6 +173,7 @@
               "pages/connectors/sources/clay",
               "pages/connectors/sources/clickup",
               "pages/connectors/sources/fhir",
+              "pages/connectors/sources/framer",
               "pages/connectors/sources/fred",
               "pages/connectors/sources/github",
               "pages/connectors/sources/gitlab",
