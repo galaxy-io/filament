@@ -1,99 +1,117 @@
 ---
-title: "Replication modes: full, incremental, and CDC"
+title: "Full, incremental and CDC replication modes"
 sidebarTitle: "Replication modes"
-description: "Choose how Filament reads a resource, with full loads, incremental watermarks, or change data capture, and how the destination table changes."
+description: "A read mode decides what Filament reads from the source. A write mode decides how rows land in the sink."
 ---
 
-Start with the change you need to observe, then choose how the destination
-should represent it. Filament validates that combination before data moves.
+Every route in a pipeline pairs one read mode with one write mode. Filament checks the pair before any data moves.
 
-## Choose a read mode
+<div className="gx-flow" role="img" aria-label="Rows move from your source through Filament to your sink. The read mode decides what is read and the write mode decides how rows land.">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">One route in a pipeline</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Your source</div><div className="gx-node-sub">read mode sets what is read</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">checks the pair first</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node"><div className="gx-node-title">Your sink</div><div className="gx-node-sub">write mode sets how rows land</div></div>
+    </div>
+  </div>
+</div>
 
-| Need | Read mode | What the next run reads |
-|---|---|---|
-| A fresh copy every time | `full` | Every selected row |
-| New or changed rows identified by a cursor | `incremental` | Rows beyond durable cursor progress |
-| Inserts, updates, and deletes from a database log | `cdc` | The ordered change stream from its durable position |
+## Read modes
 
-An incremental `users` route might use `updated_at` as its cursor. That is
-lighter than rereading the table, but it cannot see a hard delete. Use CDC when
-deletes or source transaction order must propagate.
+The read mode sets what each run takes from the source.
 
-A source connection is configured as either standard or CDC. Standard routes
-choose full or incremental per resource. CDC applies to the whole route and
-cannot be mixed with standard resources in the same run.
+<CardGroup cols={3}>
+  <Card title="Full">
+    Reads every selected row, every run.
 
-Read mode is separate from execution mode. A bounded run finishes after its
-planned work; a continuous run keeps listening and commits progress repeatedly.
-CDC support alone does not imply continuous support. See
-[Streaming](/pages/guides/concepts/streaming) for the connector requirements
-and recovery behavior of continuous runs.
+    <div className="gx-facts">
+      <div><span>Deletes</span><span>Only with replace writes</span></div>
+      <div><span>Best for</span><span>A fresh copy every time</span></div>
+    </div>
+  </Card>
+  <Card title="Incremental">
+    Reads only the rows past a saved cursor column.
 
-## Choose destination behavior
+    <div className="gx-facts">
+      <div><span>Deletes</span><span>Not seen</span></div>
+      <div><span>Best for</span><span>New and changed rows, cheaply</span></div>
+    </div>
+  </Card>
+  <Card title="CDC">
+    Reads the ordered change stream from the database log.
 
-- `append` keeps each emitted row version.
-- `replace` produces a new snapshot of the resource.
-- `upsert` keeps the current row for each primary key.
-- `merge` applies ordered CDC inserts, updates, and deletes.
+    <div className="gx-facts">
+      <div><span>Deletes</span><span>Seen</span></div>
+      <div><span>Best for</span><span>Deletes and exact transaction order</span></div>
+    </div>
+  </Card>
+</CardGroup>
 
-New pipelines default to upsert for full and incremental reads. Resources with
-primary keys use upsert; resources without keys use append within the same route.
-The sink must support append for those resources. Repeated keyless rows accumulate,
-including when a full read runs again. Select replace when you need a fresh snapshot.
-CDC routes default to append but may be configured to merge; their key requirements
-are unchanged.
+## Write modes
 
-Common combinations look like this:
+The write mode sets what the sink ends up with.
 
-| Goal | Read | Write | Important consequence |
-|---|---|---|---|
-| Rebuild a reporting table | full | replace | Restarts from the beginning after failure |
-| Periodically refresh current users | incremental | upsert | Cursor progress can support resume |
-| Keep an immutable change history | CDC | append | Deletes remain events rather than removing rows |
-| Maintain a current replica | CDC | merge | Ordered deletes remove destination rows |
+<CardGroup cols={2}>
+  <Card title="Append">
+    Adds every row it reads. The sink keeps every version of a row.
 
-## Reference: resolved modes
+    <div className="gx-facts">
+      <div><span>Reads</span><span>Full, incremental or CDC</span></div>
+      <div><span>Primary key</span><span>Not needed for full or incremental</span></div>
+    </div>
+  </Card>
+  <Card title="Replace">
+    Swaps in a new snapshot. The sink matches the source as of that run.
 
-You can skip this section unless you use the API or build a connector.
-Internally, each read/write pair becomes an ingestion type such as
-`full_replace`, `incremental_upsert`, `cdc_append`, or `cdc_merge`. That plan
-sets the sink mode, key requirement, and checkpoint timing. You usually need
-the names only when using the API or building a connector.
+    <div className="gx-facts">
+      <div><span>Reads</span><span>Full</span></div>
+      <div><span>Primary key</span><span>Not needed</span></div>
+    </div>
+  </Card>
+  <Card title="Upsert">
+    Keeps the current row for each primary key.
 
-Supported combinations are:
+    <div className="gx-facts">
+      <div><span>Reads</span><span>Full or incremental</span></div>
+      <div><span>Primary key</span><span>Needed</span></div>
+    </div>
+  </Card>
+  <Card title="Merge">
+    Applies inserts, updates and deletes in order. The sink is an exact replica.
 
-| Ingestion type | Primary key | Checkpoint timing |
-|---|---:|---|
-| `full_replace` | no | none |
-| `full_append` | no | none |
-| `full_upsert` | yes | after each written batch |
-| `incremental_append` | no | after each written batch |
-| `incremental_upsert` | yes | after each written batch |
-| `cdc_append` | yes | after sink commit |
-| `cdc_merge` | yes | after sink commit |
+    <div className="gx-facts">
+      <div><span>Reads</span><span>CDC</span></div>
+      <div><span>Primary key</span><span>Needed</span></div>
+    </div>
+  </Card>
+</CardGroup>
 
-The engine checks the source policy, sink capabilities, primary keys, and cursor
-configuration while resolving the plan. A connector advertising a mode does not
-bypass those runtime contracts.
+## Common pairings
 
-## How incremental upserts choose the latest row
+| Goal | Read | Write | What to expect |
+| --- | --- | --- | --- |
+| Rebuild a reporting table | Full | Replace | Starts from the beginning after a failure |
+| Keep current rows fresh | Incremental | Upsert | Resumes from the saved cursor |
+| Keep a history of every change | CDC | Append | A delete is stored as an event |
+| Keep an exact replica | CDC | Merge | A delete removes the row |
 
-For an incremental upsert, the cursor tells the source where the next read
-begins. The sink also uses that field to decide which version of a row is newer.
-If you do not choose a cursor, Filament can use the connector's recommendation.
+## Good to know
 
-Full upserts use insert order instead of a cursor. A checkpoint controls where
-reading resumes; the version rule controls which row wins at the destination.
+- New pipelines default to upsert for full and incremental reads. A resource with no primary key uses append instead.
+- CDC routes default to append. Choose merge when you want an exact replica.
+- A source connection is either standard or CDC. Standard routes choose full or incremental for each resource. CDC applies to the whole route.
+- A read mode doesn't decide whether a run ends. See [Streaming](/pages/guides/concepts/streaming) for runs that keep listening.
 
-## Columns Filament adds
+## Next steps
 
-Filament reserves the `_filament_` prefix and adds the logical run ID and start
-time to replicated rows. CDC also adds the operation, source position, and
-sequence needed to interpret the change stream. These fields are nullable so an
-existing destination can evolve without rewriting older rows. A source column
-using a reserved name is rejected rather than overwritten.
-
-## Related guides
-
-- [Full load vs incremental vs CDC, which to use](https://www.getgalaxy.io/articles/full-load-vs-incremental-vs-cdc-which-to-use)
-- [What is change data capture (CDC)?](https://www.getgalaxy.io/articles/what-is-change-data-capture-%28cdc%29-the-complete-guide)
+<CardGroup cols={2}>
+  <Card title="PostgreSQL to Iceberg" href="/pages/how-to/postgres-to-iceberg">
+    See CDC with merge writes end to end.
+  </Card>
+  <Card title="Replication mode reference" href="/pages/reference/replication-modes">
+    Every supported pairing, its key rules and the columns Filament adds.
+  </Card>
+</CardGroup>

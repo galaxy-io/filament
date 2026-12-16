@@ -1,83 +1,78 @@
-/* ------------------------------------------------------------------
-   Theme-aware connector icons.
-   Mintlify renders frontmatter icon URLs as plain <img> tags and keeps
-   the -dark.svg variant hardcoded. In light mode, swap each one for its
-   -light.svg counterpart. (theme-icons.js covers browsers that don't
-   support content replacement on <img>, and client-side navigation.)
-   ------------------------------------------------------------------ */
+/* Filament docs: what is specific to this site. The shared look is in
+   galaxy-theme.css, which loads the Galaxy docs theme from the CDN. */
 
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-postgres-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-postgres-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-mysql-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-attio-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-attio-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-github-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-github-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-linear-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-linear-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-notion-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-notion-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-posthog-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-posthog-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-resend-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-resend-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-slack-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-slack-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-stripe-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-stripe-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-s3-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-s3-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-gcs-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-gcs-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-iceberg-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-iceberg-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-stdout-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-stdout-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-clickhouse-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-clickhouse-light.svg");
-}
-html:not(.dark) img[src="https://cdn.getgalaxy.io/sources/source-icon-sample-dark.svg"] {
-  content: url("https://cdn.getgalaxy.io/sources/source-icon-sample-light.svg");
+/* The lockup in the top bar and the product menu. The wordmark is scaled
+   and placed so its baseline matches the Galaxy lockup on the other sites. */
+html:root {
+  --gx-lockup: url(/assets/products/filament-light.svg);
+  --gx-lockup-w: 61.85px;
+  --gx-lockup-h: 16.445px;
+  --gx-lockup-top: 14.53px;
+  --gx-lockup-suffix: "";
 }
 
-/* ------------------------------------------------------------------
-   Layout: widen the main content column. Maple caps #content-area at
-   max-w-xl (576px), which wraps table cells onto extra lines. 48rem
-   keeps the line length readable while letting reference tables fit.
-   ------------------------------------------------------------------ */
+/* The shared theme is served from the CDN, so image paths inside it
+   resolve against the CDN and not this site. The wordmarks are set again
+   here, where a path resolves against the site. */
+#navbar .h-16 .nav-dropdown-products-selector-trigger > span::before,
+#mobile-nav .nav-dropdown-products-selector-trigger > span::before { background-image: url(/assets/products/filament-light.svg) !important; }
+#navbar .h-16 .nav-dropdown-products-selector-trigger > span::after,
+#mobile-nav .nav-dropdown-products-selector-trigger > span::after { content: none !important; }
 
-#content-area {
-  max-width: 48rem !important;
+/* Product menu. This site's own entry shows the Filament wordmark, and
+   the Galaxy Cloud entry shows the Galaxy wordmark with its suffix. */
+.nav-dropdown-products-selector-item[data-selected="true"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/filament-light.svg) !important; background-size: auto 16.4px !important; background-position: 0 0.54px !important; }
+.nav-dropdown-products-selector-item[data-selected="true"] .nav-dropdown-products-selector-item-title::after { content: none !important; }
+a[href*="docs.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/logo/galaxy-light.svg); background-size: auto 13.73px; background-position: 0 2.4px; }
+a[href*="docs.getgalaxy.io"] .nav-dropdown-products-selector-item-title::after { content: "Cloud"; position: absolute; left: 47.787px; top: 2.2px; font-size: 13px; line-height: 13px; font-weight: 400; color: var(--gx-muted); }
+a[href*="alchemy.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/alchemy-light.svg) !important; }
+a[href*="latchkey.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/latchkey-light.svg) !important; }
+
+/* Syntax colors. The shared theme paints every token in ink, so the code
+   theme's token colors are mapped onto the Galaxy palette here. */
+#content pre.shiki span[style*="#D73A49"] { color: #015FFF !important; }            /* keywords */
+#content pre.shiki span[style*="#6F42C1"] { color: #6B4FD8 !important; }            /* functions and commands */
+#content pre.shiki span[style*="#032F62"] { color: #1F7A53 !important; }            /* strings */
+#content pre.shiki span[style*="#005CC5"] { color: #0149C7 !important; }            /* constants, flags and numbers */
+#content pre.shiki span[style*="#E36209"] { color: #B4530A !important; }            /* parameters */
+#content pre.shiki span[style*="#22863A"] { color: #1F7A53 !important; }            /* keys and tags */
+#content pre.shiki span[style*="#6A737D"] { color: var(--gx-subtle) !important; font-style: normal; } /* comments */
+
+/* Numbered lists get the same small number box as steps. */
+#content ol { list-style: none !important; counter-reset: gx-ol; padding-left: 0 !important; margin-left: 0 !important; }
+#content ol > li { counter-increment: gx-ol; position: relative; padding-left: 38px !important; margin: 10px 0 !important; }
+#content ol > li::before { content: counter(gx-ol); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: var(--gx-surface); font-family: var(--gx-mono); font-size: 12px; color: var(--gx-ink); }
+#content ol > li::marker { content: none; }
+
+/* Tables. Column headers and code in the first column stay on one line. A code
+   value never splits in the middle of a word, so a column grows to fit its
+   longest value and a long path wraps at its slashes. */
+@media (min-width: 768px) {
+  #content table th { white-space: nowrap !important; }
+  #content table td:first-child code { white-space: nowrap !important; }
+  #content table td code { word-break: normal !important; overflow-wrap: break-word !important; }
+  /* Tables with five or more columns let their headers wrap. */
+  #content table th:first-child:nth-last-child(n+5),
+  #content table th:first-child:nth-last-child(n+5) ~ th { white-space: normal !important; }
+  /* In a table of two or three columns, the first keeps room for a short label. */
+  #content table td:first-child:nth-last-child(2),
+  #content table td:first-child:nth-last-child(3) { min-width: 150px !important; }
 }
 
-/* ------------------------------------------------------------------
-   Sidebar footer links. Maple renders a `type: "github"` navbar link
-   through its own component (8px inset, 8px icon gap) but a plain
-   {label, icon, href} link through the generic one (16px inline inset,
-   12px icon gap), so the two rows don't share a left edge. Match the
-   generic link to the GitHub row. The inline padding needs !important.
-   Scoped to the id-bearing <li> the generic links get, so any link
-   added to navbar.links later lines up too.
-   ------------------------------------------------------------------ */
+/* A note under the value in a table cell, such as what a metric measures. */
+#content table .gx-cell-note { display: inline-block; margin-top: 4px; font-size: 14px; line-height: 1.45; color: var(--gx-muted); white-space: normal; }
 
-#sidebar li[id^="http"] > a {
-  padding-left: 0.5rem !important;
-  column-gap: 0.5rem !important;
+/* Resource tables. The resource name stays whole on one line. The
+   endpoint column takes the room that is left and wraps a long path at a
+   slash (table-paths.js adds the break points), so none of these tables
+   scrolls. */
+@media (min-width: 768px) {
+  #content .gx-table-fit td code { font-size: 11.5px !important; }
+  #content .gx-table-fit td:nth-child(2) code { white-space: normal !important; overflow-wrap: anywhere !important; }
+  #content .gx-table-fit td:nth-child(2) { min-width: 200px !important; }
+  /* Two columns of long values share the width. */
+  #content .gx-table-fit td:first-child:nth-last-child(2) { width: 50%; }
+  #content .gx-table-fit td:first-child:nth-last-child(2) code { white-space: normal !important; overflow-wrap: anywhere !important; }
 }
 
 /* Mermaid edge labels: drop the renderer's gray chip, color the text to
@@ -114,3 +109,19 @@ html.dark #content-area svg .nodeLabel {
 #content-area svg .edgeLabel .labelBkg {
   transform: translateY(-0.95em);
 }
+
+/* Text that follows a card grid, a framed image or a tab set gets the same
+   breathing room as any paragraph. */
+#content .columns + span,
+#content .columns + p,
+#content div:has(> figure[data-name="frame"]) + span,
+#content div:has(> figure[data-name="frame"]) + p { display: block; margin-top: 24px !important; }
+#content .tabs + span,
+#content .tabs + p { display: block; margin-top: 8px !important; }
+
+/* Label and value rows inside a card, used on the replication modes page. */
+#content .gx-facts { margin-top: 14px; border-top: 1px solid var(--gx-line-solid); }
+#content .gx-facts > div { display: flex; gap: 16px; padding: 9px 0; border-bottom: 1px dotted var(--gx-line); font-size: 14px; line-height: 1.45; }
+#content .gx-facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
+#content .gx-facts > div > span:first-child { flex: 0 0 84px; font-family: var(--gx-mono, ui-monospace, monospace); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--gx-muted); padding-top: 2px; }
+#content .gx-facts > div > span:last-child { color: var(--gx-ink); }

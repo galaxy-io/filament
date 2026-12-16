@@ -1,0 +1,4 @@
+/* Galaxy design system for docs. The source is galaxy-theme.css in
+   galaxy-io/docs, published to the CDN by that repo. */
+
+@import url("https://cdn.getgalaxy.io/docs-theme/v1.css");
