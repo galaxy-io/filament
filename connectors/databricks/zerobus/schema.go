@@ -2,6 +2,7 @@ package zerobus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -35,7 +36,9 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filamen
 	var enc encoders
 	if s.persistent != nil {
 		var err error
-		if enc.proto, err = protorow.New(arrowSchema); err != nil {
+		if enc.proto, err = protorow.New(arrowSchema); errors.Is(err, protorow.ErrColumnName) {
+			enc.noProto = err
+		} else if err != nil {
 			return fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
 		}
 		if enc.json, err = newRowEncoder(arrowSchema); err != nil {

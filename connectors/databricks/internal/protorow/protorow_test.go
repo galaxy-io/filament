@@ -1,6 +1,7 @@
 package protorow
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -201,5 +202,11 @@ func TestEncoderEdges(t *testing.T) {
 	}
 	if _, err := New(arrow.NewSchema([]arrow.Field{{Name: "big", Type: arrow.BinaryTypes.LargeString}}, nil)); err == nil {
 		t.Fatal("an Arrow type the sink never produces accepted")
+	}
+	for name, ok := range map[string]bool{"_id": true, "a1_B": true, "order-id": false, "full name": false, "2fa": false, "naïve": false, "": false} {
+		_, err := New(arrow.NewSchema([]arrow.Field{{Name: name, Type: arrow.PrimitiveTypes.Int64}}, nil))
+		if ok != (err == nil) || (!ok && !errors.Is(err, ErrColumnName)) {
+			t.Fatalf("column %q: %v", name, err)
+		}
 	}
 }

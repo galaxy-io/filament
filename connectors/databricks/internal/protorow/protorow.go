@@ -13,6 +13,7 @@
 package protorow
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"unicode/utf8"
@@ -28,6 +29,11 @@ import (
 
 // messageName names the record message. Zerobus reads the fields, not the name.
 const messageName = "Row"
+
+// ErrColumnName reports a column whose name can't be a protobuf field name.
+// Zerobus supports only ASCII letters, digits and underscores there, and a
+// protobuf name doesn't start with a digit.
+var ErrColumnName = errors.New("column name is not a protobuf field name")
 
 // appendValue appends one non-null value of a column in its wire form.
 type appendValue func(dst []byte, col arrow.Array, i int) []byte
@@ -47,11 +53,15 @@ type Encoder struct {
 }
 
 // New prepares the encoder and the record descriptor for schema. A column with
-// no Delta equivalent fails here, before any row is sent.
+// no Delta equivalent fails here, before any row is sent, and so does one whose
+// name is not a protobuf field name, with ErrColumnName.
 func New(schema *arrow.Schema) (*Encoder, error) {
 	desc := &descriptorpb.DescriptorProto{Name: proto.String(messageName)}
 	e := &Encoder{columns: make([]column, schema.NumFields())}
 	for i, f := range schema.Fields() {
+		if !fieldName(f.Name) {
+			return nil, fmt.Errorf("column %q: %w", f.Name, ErrColumnName)
+		}
 		typ, value, err := valueFor(f)
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", f.Name, err)
@@ -178,6 +188,24 @@ func appendText(dst []byte, s string) []byte {
 		valid = utf8.AppendRune(valid, r)
 	}
 	return protowire.AppendBytes(dst, valid)
+}
+
+// fieldName reports whether name is a protobuf field name Zerobus supports: an
+// ASCII letter or underscore, then letters, digits and underscores.
+func fieldName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c == '_', 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		case '0' <= c && c <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // wireType is the wire encoding of a scalar field type.
