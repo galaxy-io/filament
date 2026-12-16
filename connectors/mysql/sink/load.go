@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/galaxy-io/filament/rowmodel"
@@ -23,6 +24,9 @@ import (
 // the destination table's columns.
 type loader struct {
 	cols []loadCol
+	// notNull are the Arrow columns of NOT NULL unbounded decimals, which
+	// checkBatch scans before a write.
+	notNull []int
 }
 
 type loadCol struct {
@@ -36,9 +40,36 @@ var loadCRCTable = crc32.MakeTable(crc32.Castagnoli)
 func newLoader(schema *arrow.Schema, idx []int) *loader {
 	l := &loader{cols: make([]loadCol, len(idx))}
 	for n, i := range idx {
-		l.cols[n] = loadCol{idx: i, text: textFor(schema.Field(i))}
+		f := schema.Field(i)
+		l.cols[n] = loadCol{idx: i, text: textFor(f)}
+		if !f.Nullable && decimalText(f) {
+			l.notNull = append(l.notNull, i)
+		}
 	}
 	return l
+}
+
+// checkNotNull fails when a row other than a delete holds NaN or an infinity
+// in a NOT NULL unbounded decimal column. MySQL has no decimal form for these
+// and the column cannot take the null they land as, so the batch fails here,
+// naming the column, rather than on the server's warning. Every such row
+// counts, also one a later change to its key supersedes: applying the rows in
+// order would fail on it, and the merge folds text keys on the server, where
+// Go cannot tell which rows are superseded. A delete writes no values.
+func (l *loader) checkNotNull(rows arrow.RecordBatch, op func(int) rowmodel.Operation) error {
+	for _, c := range l.notNull {
+		col, ok := rows.Column(c).(*array.String)
+		if !ok {
+			continue
+		}
+		for i := range col.Len() {
+			if col.IsNull(i) || !nonFinite(col.Value(i)) || op(i) == rowmodel.OpDelete {
+				continue
+			}
+			return fmt.Errorf("column %q is NOT NULL and cannot hold %s, which has no MySQL decimal form", rows.Schema().Field(c).Name, col.Value(i))
+		}
+	}
+	return nil
 }
 
 // encode renders the rows sel picks, in its order, or every row when sel is
