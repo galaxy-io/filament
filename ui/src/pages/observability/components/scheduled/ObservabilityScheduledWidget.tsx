@@ -18,7 +18,7 @@ import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
 import PipelineName from "@/components/pipelines/PipelineName";
 import RouterLink from "@/components/RouterLink";
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 
 import ObservabilityWidgetEmpty from "@/pages/observability/components/ObservabilityWidgetEmpty";
 import { OBSERVABILITY_RUNS_SCHEDULED_INPUT } from "@/pages/observability/components/runs/constants";
@@ -76,7 +76,7 @@ const ObservabilityScheduledWidget: FC = () => {
         key={run.id}
         href={createFilamentHref(FilamentPath.PIPELINE, { id: run.pipelineId })}
       >
-        <PipelineRunStatusSwatch status={RunStatus.SCHEDULED} />
+        <PipelineRunStatusBeacon status={RunStatus.SCHEDULED} />
         <FlexItem grow={1} minWidth={0}>
           <PipelineName pipelineId={run.pipelineId} pipeline={pipelinesById.get(run.pipelineId)} />
         </FlexItem>

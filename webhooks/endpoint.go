@@ -137,10 +137,7 @@ func (m EndpointMutation) Validate() error {
 	case !validSuccessStatus(m.SuccessStatus):
 		return invalid("success status must be 200, 202 or 204")
 	}
-	if _, err := BuildVerifier(m.Verifier, m.VerifierParams); err != nil {
-		return invalid(err.Error())
-	}
-	if err := m.Ingress.Validate(); err != nil {
+	if _, err := BuildIngressVerifier(m.Verifier, m.VerifierParams, m.Ingress); err != nil {
 		return invalid(err.Error())
 	}
 	for n, name := range m.Resources {

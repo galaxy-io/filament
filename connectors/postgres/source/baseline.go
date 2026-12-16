@@ -359,7 +359,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 
 // unanchor drops a table's WAL until its baseline is anchored.
 func (r *pgCDCRun) unanchor(table string) {
-	r.floors[table] = unanchoredFloor
+	r.floors[table] = cdcPosition{commit: unanchoredFloor}
 	delete(r.anchors, table)
 }
 
@@ -369,7 +369,7 @@ func (r *pgCDCRun) anchor(table string, c baselineCursor) error {
 	if err != nil {
 		return err
 	}
-	r.floors[table], r.anchors[table] = point, snap
+	r.floors[table], r.anchors[table] = cdcPosition{commit: point}, snap
 	return nil
 }
 
