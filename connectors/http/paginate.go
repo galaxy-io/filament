@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +56,7 @@ func (c *Connector) paginate(
 	tokenMode := res.Incremental != nil && res.Incremental.ResponseCursor != "" && c.incrementalEnabled(res.Name, res.Name)
 	strictCursor := tokenMode || res.Pagination.Strict
 	state, seen := c.initialPaginationState(res, pag, resumeState, tokenMode)
-	var totalRecords, pageCount int
+	totalRecords, pageCount, prevRecords := 0, 0, []map[string]any(nil)
 	progressResource, err := emittedResourceName(res, parent, c.env)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resource name: %w", err)
@@ -98,16 +100,16 @@ func (c *Connector) paginate(
 			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
 		}
 
-		checkpointValue := ""
-		if pag != nil && !tokenMode && !res.RestartOnResume {
-			checkpointValue = state.Checkpoint()
-		}
-		n, captured, err := c.sendRecords(res, records, sink, parent, checkpointValue, extractor, tracker)
+		// A page identical to the one before it means the walk is not
+		// progressing and would refetch that page forever. The clone is
+		// taken before sendRecords filters records in place.
+		repeated := sameRecords(records, prevRecords)
+		prevRecords = slices.Clone(records)
+		n, captured, err := c.sendRecords(res, records, sink, parent, pageCheckpoint(res, pag, tokenMode, state), extractor, tracker)
 		if err != nil {
 			return totalRecords, pageCount, err
 		}
-		totalRecords += n
-		pageCount++
+		totalRecords, pageCount = totalRecords+n, pageCount+1
 
 		c.appendCaptures(res.Name, captured)
 		c.observe.Report(filament.SourceProgress{
@@ -124,6 +126,9 @@ func (c *Connector) paginate(
 				}
 				return totalRecords, pageCount, checkpointResponseCursor(sink, progressResource, token)
 			}
+			if repeated {
+				return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+			}
 			state = pagination.State{Cursor: token}
 			continue
 		}
@@ -133,8 +138,8 @@ func (c *Connector) paginate(
 		}
 
 		// Decode body for paginators that consume response paths (cursor, next_url).
-		// Root-array bodies decode as nil — ok, those pagers don't use body.
-		state, err = pag.Next(resp, decodeBody(raw), len(records))
+		// Root-array bodies decode as nil - ok, those pagers don't use body.
+		state, err = pagination.Advance(pag, resp, decodeBody(raw), records)
 		if err != nil {
 			return totalRecords, pageCount, fmt.Errorf("paginator next on %s: %w", res.Name, err)
 		}
@@ -142,7 +147,27 @@ func (c *Connector) paginate(
 		if state.Done {
 			return totalRecords, pageCount, nil
 		}
+		if repeated {
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+		}
 	}
+}
+
+// sameRecords reports whether a page carries exactly the previous page's
+// records, in order. An empty page never counts as a repeat.
+func sameRecords(page, prev []map[string]any) bool {
+	return len(page) > 0 && slices.EqualFunc(page, prev, func(a, b map[string]any) bool {
+		return reflect.DeepEqual(a, b)
+	})
+}
+
+// pageCheckpoint is the resume value stamped on a page's records, empty
+// when the walk cannot resume mid-resource.
+func pageCheckpoint(res manifest.Resource, pag pagination.Paginator, tokenMode bool, state pagination.State) string {
+	if pag == nil || tokenMode || res.RestartOnResume {
+		return ""
+	}
+	return state.Checkpoint()
 }
 
 // decodeBody is the paginators' view of a response body. Numbers stay
@@ -319,7 +344,7 @@ func (c *Connector) doRequest(
 
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, nil, fmt.Errorf("http: %w", err)
+			return nil, nil, fmt.Errorf("http: %w", c.redactTransportError(err))
 		}
 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
@@ -379,7 +404,7 @@ func (c *Connector) doRequest(
 			}
 		case resp.StatusCode >= 500:
 			err := &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
-				resourceName, req.URL.Redacted(),
+				resourceName, c.redactURL(req.URL),
 				resp.StatusCode, formatHTTPErrorBody(body))}
 			c.reportRetryExhausted(resourceName, err)
 			return resp, body, err
@@ -387,7 +412,7 @@ func (c *Connector) doRequest(
 			return resp, body, nil
 		case resp.StatusCode >= 400:
 			return resp, body, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("%s %s HTTP %d: %s",
-				resourceName, req.URL.Redacted(),
+				resourceName, c.redactURL(req.URL),
 				resp.StatusCode, formatHTTPErrorBody(body))}
 		default:
 			return resp, body, nil

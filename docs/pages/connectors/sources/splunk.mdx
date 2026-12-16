@@ -1,0 +1,91 @@
+---
+title: "Splunk source connector"
+sidebarTitle: "Splunk"
+description: "Read the events matched by an SPL search from Splunk Enterprise or Splunk Cloud"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-splunk-dark.svg"
+---
+
+Connector ID `splunk`
+
+The Splunk source runs one SPL search through the
+[search jobs REST API](https://docs.splunk.com/Documentation/Splunk/latest/RESTREF/RESTsearch)
+and writes the events it returns. It works with Splunk Enterprise and Splunk
+Cloud. It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+The connector is in preview and has not yet been tested against a live
+deployment. Splunk does not version this API, so the connector is registered
+as `unversioned`.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `host` | Connection | | Required. HTTPS base URL of the management port, such as `https://splunk.example.com:8089`. |
+| `token` | Connection | | Required. Secret. Splunk authentication token. |
+| `search_query` | Connection | | Required. SPL search to run, such as `search index=main sourcetype=access_combined`. |
+
+`host` points at the REST management port, which is `8089` by default, not the
+web port. On Splunk Cloud the REST API is reached at
+`https://<deployment>.splunkcloud.com:8089` once
+[REST API access](https://docs.splunk.com/Documentation/SplunkCloud/latest/RESTTUT/RESTandCloud)
+is enabled for your network.
+
+Create a token under **Settings > Tokens** with token authentication turned on.
+See [Create authentication tokens](https://docs.splunk.com/Documentation/Splunk/latest/Security/CreateAuthTokens).
+The token's user needs the `search` capability and read access to every index
+the query names.
+
+Start `search_query` with the `search` command. The REST API does not add it
+the way the Splunk web UI does.
+
+## Resources
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `events` | `POST /services/search/jobs` | |
+| `current_user` | `GET /services/authentication/current-context` | |
+
+`events` has one row per result of the search. `_time`, `_raw`, `host`,
+`source`, `sourcetype`, and `index` have their own columns. `_cd` is Splunk's
+bucket and offset address for the event. Every other field the search returns,
+including search-time extractions, lands in `raw`.
+
+The search must return raw events with `_cd`, `_time`, and `_raw`. Every
+result needs all three or the read fails. Transforming and generating commands
+such as `stats`, `timechart`, and `tstats` return rows without them. To read a second search, create a second connection.
+
+`current_user` is optional and not selected by default. It has one row for the
+token's own user with its role names and capabilities. It does not list the
+indexes those roles can search. Splunk sets that on each role. Splunk needs no
+capability to read it.
+
+## Modes
+
+`current_user` supports full reads. `events` supports full and incremental reads. The cursor is `_time` and the
+checkpoint key is `_time`. Each incremental run sends the saved watermark as
+`earliest_time` in the job request. The first run sends none, so it searches
+all time unless the query sets its own range. Time modifiers written into the
+query, such as `earliest=-24h`, take precedence over `earliest_time`.
+
+`earliest_time` is inclusive, so events at the watermark second are read
+again. Use **upsert** on the primary key `_cd`, `_time` to keep one row per
+event. Events indexed late with an older `_time` fall behind the watermark and
+need a full read. Incremental reads do not propagate deletions.
+
+## Behavior
+
+- **Auth.** Every request sends `Authorization: Splunk <token>` to `host`.
+  The connection test reads `/services/authentication/current-context` and
+  starts no search job.
+- **Search jobs.** A run creates one search job, polls
+  `GET /services/search/jobs/{sid}` every five seconds until its dispatch state
+  is `DONE`, then downloads every result from
+  `GET /services/search/v2/jobs/{sid}/results` in one response. A job that
+  reaches `FAILED` fails the run. A job still running after ten minutes times
+  out.
+- **Result limits.** Splunk caps how many results a job keeps and how long it
+  keeps them through its own `limits.conf` settings and the user's role. Narrow
+  the query or shorten the interval between runs for large indexes.
+- **Errors.** A response that carries a `messages` entry fails the read with
+  Splunk's message text.
+- The `raw` column keeps any fields that are not mapped to their own columns.

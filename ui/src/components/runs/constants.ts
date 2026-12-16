@@ -30,6 +30,18 @@ export const PIPELINE_RUN_STATUS_TO_HUE_MAP: Record<RunStatus, RoleColor | undef
   [RunStatus.SCHEDULED]: "yellow",
 };
 
+export const PIPELINE_RUN_LIVE_STATUSES = new Set<RunStatus>([
+  RunStatus.REQUESTED,
+  RunStatus.RUNNING,
+]);
+
+export const PIPELINE_EXECUTION_LIVE_OBSERVED_STATES = new Set<ExecutionObservedState>([
+  ExecutionObservedState.STARTING,
+  ExecutionObservedState.RUNNING,
+  ExecutionObservedState.DRAINING,
+  ExecutionObservedState.RETRYING,
+]);
+
 export const PIPELINE_EXECUTION_OBSERVED_STATE_TO_LABEL_MAP: Record<
   ExecutionObservedState,
   string

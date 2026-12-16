@@ -111,6 +111,10 @@ type Pipeline struct {
 	batchCh     chan queuedBatch
 	transformCh chan queuedBatch
 	stream      *streamInlet
+	// knownNew maps the resources whose rows a KnownNewKeys control marked in
+	// the open source transaction to its landing. Only the stream's single
+	// writer touches it.
+	knownNew map[string]string
 
 	registryMu    sync.Mutex
 	schemas       map[string]registeredSchema

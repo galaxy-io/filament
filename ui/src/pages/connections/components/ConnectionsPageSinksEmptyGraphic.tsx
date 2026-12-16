@@ -25,7 +25,7 @@ interface SinkEmptyCard {
   metaWidth: number;
 }
 
-const SINKS_EMPTY_CARD_HEIGHT = 92;
+const SINKS_EMPTY_CARD_HEIGHT = 94;
 
 const SINK_EMPTY_CARDS: SinkEmptyCard[] = [
   { nameWidth: 72, metaWidth: 56 },
@@ -36,14 +36,9 @@ const SINK_EMPTY_CARDS: SinkEmptyCard[] = [
 ];
 
 const CardsWrapper = styled.div`
-  width: 100%;
-
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: ${t.space[12]};
-
-  mask-image: linear-gradient(180deg, black 55%, transparent 110%);
-  -webkit-mask-image: linear-gradient(180deg, black 55%, transparent 110%);
 `;
 
 const LiveCard = styled.div`

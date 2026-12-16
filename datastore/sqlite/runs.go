@@ -180,10 +180,15 @@ func (s *Store) TransitionRun(
 	}
 	now := nowMillis()
 	if opts.ResetExecution {
+		if opts.CommandSeq > 1<<63-1 {
+			return filament.RunState{}, fmt.Errorf("datastore/sqlite: resume command seq %d is out of range", opts.CommandSeq)
+		}
 		if err := q.ResetRunExecution(ctx, sqlcgen.ResetRunExecutionParams{
 			TenantID: string(tenant), RunID: string(id), Status: int64(to),
 			PreserveProgress: opts.PreserveProgress,
-			RequestedAt:      sql.NullInt64{Int64: now, Valid: true}, UpdatedAt: now,
+			RequestedAt:      sql.NullInt64{Int64: now, Valid: true},
+			ResumeCommandSeq: int64(opts.CommandSeq), //nolint:gosec // bounds checked above
+			UpdatedAt:        now,
 		}); err != nil {
 			return filament.RunState{}, fmt.Errorf("datastore/sqlite: reset run transition: %w", err)
 		}
@@ -230,6 +235,9 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 		row.Error, row.CpuSeconds, row.MemoryPeakBytes)
 	if err != nil {
 		return filament.RunState{}, err
+	}
+	if row.ResumeCommandSeq > 0 {
+		r.ResumeCommandSeq = uint64(row.ResumeCommandSeq) //nolint:gosec // positive checked above
 	}
 	r.Resources, err = s.ListResources(ctx, tenant, id)
 	if err != nil {

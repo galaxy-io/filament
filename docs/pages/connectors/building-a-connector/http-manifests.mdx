@@ -268,7 +268,8 @@ Choose the pagination style that matches the API:
 - `next_url: <path>` (whole-URL envelopes like Django REST Framework)
 - `cursor {response, request: query.X|body.X|header.X, more, null_terminates}`
 - `offset {offset, limit, page_size}` (stops on a short page)
-- `page {number, size, page_size, total_pages, more}`. For JSON bodies, use
+- `page {number, size, page_size, total_pages, more, start}`. Pages count from
+  1. Set `start: 0` for an API whose first page is 0. For JSON bodies, use
   `body.<path>` for both `number` and `size`. Only `query.`, `body.`, and
   `header.` act as prefixes, so a dotted parameter name like `pagination.page`
   stays a query parameter as written.
@@ -388,6 +389,56 @@ resource as an alternative to pagination. No shipped manifest uses it.
 For static discovery, `default_resources: [issues, comments]` sets the initial
 selection when creating a pipeline. All resources remain listed and selectable.
 Omit it to select all by default, or use `[]` to select none by default.
+
+### Receive webhooks
+
+Use the top-level `webhook` block to describe how Filament verifies a request
+and recognizes a retry. Declare the row shape and primary key on each
+`mode: webhook` resource. Omit `connection` when every resource reads webhooks.
+
+```yaml
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Framer-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+  delivery_id: {header: Framer-Webhook-Submission-Id}
+  deduplicate: {by: delivery_id}
+  setup: Set the form's webhook URL to {{delivery_url:submissions}}.
+
+resources:
+  - name: submissions
+    mode: webhook
+    primary_key: [submission_id]
+    fields:
+      submission_id: {delivery: provider_id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+```
+
+- `verify` selects a verification profile. With `hmac` or
+  `shared_secret_header`, configure a sender ID with `delivery_id: {header: ...}`
+  or `delivery_id: {body: ...}`. Profiles such as `standard_webhooks` read the
+  ID specified by their protocol.
+- `deduplicate: {by: delivery_id}` uses that ID to recognize retries while the
+  original is in the inbox. For a sender without a retry-stable ID, use
+  `deduplicate: {by: none}`. Each accepted request gets a new receipt, so a
+  retry can produce duplicate rows.
+- `deduplicate: {by: body}` suits a sender that has no ID but resends the same
+  bytes. The delivery ID is a SHA-256 of the resource and the body. An
+  identical body sent again while the original is in the inbox is stored once,
+  and a changed body is a new delivery. It takes no `delivery_id` and needs a
+  profile that reads a configurable ID, `hmac` or `shared_secret_header`.
+- `delivery: id` projects Filament's receipt ID. `delivery: provider_id`
+  projects the sender's ID when the endpoint has one, or the body hash with
+  `deduplicate: {by: body}`. `delivery: received_at`
+  projects when Filament accepted the request.
+- A delivery may contain several rows. Every row receives the same delivery
+  metadata, so use a per-record key or a composite key for a batch.
+
+Existing manifests can keep using `webhook.verifier` with the delivery ID
+defined by the profile. That form retains its existing deduplication behavior.
 
 ### Asynchronous exports
 

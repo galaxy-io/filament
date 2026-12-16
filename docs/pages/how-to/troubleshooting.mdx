@@ -21,6 +21,7 @@ run.
 | Permission denied creating the publication | [PostgreSQL CDC](#postgresql-cdc) |
 | Replication slot is already in use | [PostgreSQL CDC](#postgresql-cdc) |
 | Checkpoint is older than the slot | [PostgreSQL CDC](#postgresql-cdc) |
+| Old rows remain after TRUNCATE | [PostgreSQL CDC](#postgresql-cdc) |
 | Run fails after TRUNCATE | [PostgreSQL CDC](#postgresql-cdc) |
 | Update fails on a large unchanged column | [PostgreSQL CDC](#postgresql-cdc) |
 | WAL keeps growing on the source | [PostgreSQL CDC](#postgresql-cdc) |
@@ -107,10 +108,25 @@ run.
 
     **Fix.** Re-snapshot the affected tables.
   </Accordion>
-  <Accordion title="Run fails after TRUNCATE">
-    **Cause.** `TRUNCATE` on a tracked table fails the run.
+  <Accordion title="Old rows remain after TRUNCATE">
+    **Cause.** The publication does not publish `TRUNCATE`, as one Filament
+    creates does not, so the destination never learns that the table was
+    emptied.
 
-    **Fix.** Re-snapshot the table.
+    **Fix.** With merge writes, empty the destination table, then resync the
+    table. A continuous resync into Iceberg empties it for you. Do not empty an
+    append destination. It holds the change history, which a resync cannot
+    restore.
+  </Accordion>
+  <Accordion title="Run fails after TRUNCATE">
+    **Cause.** The publication's `publish` option includes `truncate`, which
+    Filament cannot apply. A publication Filament creates leaves it out, but
+    Filament keeps the option on a publication that already exists.
+
+    **Fix.** Remove `truncate` from the publication's `publish` option. With merge
+    writes, empty the destination table, then resync the table. A continuous
+    resync into Iceberg empties it for you. With append writes, resync without
+    emptying it, so the change history is kept.
   </Accordion>
   <Accordion title="Update fails on a large unchanged column">
     **Cause.** The update arrived without the large column's old value.

@@ -25,7 +25,7 @@ type splitSource struct{ leverSource }
 func (splitSource) Spec() filament.ConnectorSpec {
 	spec := leverSource{}.Spec()
 	spec.Name = "splitsource"
-	spec.Webhook = &filament.WebhookSpec{Verifier: "standard_webhooks", Resources: []string{"live"}}
+	spec.Webhook = &filament.WebhookSpec{Verifier: "standard_webhooks", Resources: []string{"live"}, IngestionField: "ingestion"}
 	spec.Stream = &filament.StreamCapabilities{
 		Input:    filament.InputRows,
 		Ordering: []filament.Ordering{filament.OrderingNone},

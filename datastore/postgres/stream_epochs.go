@@ -162,20 +162,26 @@ func validateEpochResources(ctx context.Context, q *sqlcgen.Queries, stream *sql
 		return err
 	}
 	active := make(map[string]bool, len(rows))
+	member := make(map[string]bool, len(rows))
 	for _, r := range rows {
-		active[r.ResourceName] = r.Status == int16(filament.ReplicationStreamResourceActive)
+		status := filament.ReplicationStreamResourceStatus(r.Status)
+		active[r.ResourceName] = status == filament.ReplicationStreamResourceActive
+		member[r.ResourceName] = status == filament.ReplicationStreamResourceActive || baselining(status)
 	}
 	var spec filament.RunSpec
 	if err := json.Unmarshal(activation.RunSpec, &spec); err != nil {
 		return err
 	}
+	// A baseline can span epochs, so a member still waiting on one may carry
+	// rows before the epoch that activates it. Retired and failed resources
+	// may not.
 	for _, resource := range spec.Resources {
-		if !active[resource] {
+		if !member[resource] {
 			return filament.ErrMembershipChanged
 		}
 	}
 	for _, r := range cert.Receipts {
-		if !active[r.Resource] {
+		if !member[r.Resource] {
 			return filament.ErrMembershipChanged
 		}
 	}
@@ -185,6 +191,11 @@ func validateEpochResources(ctx context.Context, q *sqlcgen.Queries, stream *sql
 		}
 	}
 	return nil
+}
+
+// baselining reports whether a member has yet to complete its baseline.
+func baselining(status filament.ReplicationStreamResourceStatus) bool {
+	return status == filament.ReplicationStreamResourcePending || status == filament.ReplicationStreamResourceBootstrapping
 }
 
 func validateEpochMessageSchemas(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream, activation *sqlcgen.GetStreamExecutionRow, cert filament.EpochCertificate) error {

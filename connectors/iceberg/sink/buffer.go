@@ -3,6 +3,7 @@ package iceberg
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -90,6 +91,25 @@ type recordBuf struct {
 	// files, when set, holds an append or replace buffer's rows as data files
 	// written during the run; mem, file, and ops stay empty.
 	files *streamedFiles
+
+	// landing, when set, names the baseline rows files holds. Their keys are
+	// not in the table, so a merge buffer commits them as an append.
+	landing string
+
+	// truncate empties the table at commit, before the buffer's rows land.
+	truncate bool
+}
+
+// buffer returns resource's buffer, creating it on first use.
+func (st *stage) buffer(resource string) *recordBuf {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if rb := st.buf[resource]; rb != nil {
+		return rb
+	}
+	rb := newRecordBuf(st.budget)
+	st.buf[resource] = rb
+	return rb
 }
 
 func newRecordBuf(budget *stageBudget) *recordBuf {
@@ -135,6 +155,45 @@ func (rb *recordBuf) writeMode(fallback writeMode) writeMode {
 	default:
 		return fallback
 	}
+}
+
+// commitMode is how the buffer commits when mode is the session's fallback.
+// A truncated table takes rows that need no folding as a replace, which empties
+// it in the same snapshot.
+func (rb *recordBuf) commitMode(mode writeMode) writeMode {
+	switch {
+	case rb.truncate && len(rb.ops) == 0:
+		return writeModeReplace
+	case rb.landing != "":
+		return writeModeAppend
+	}
+	return rb.writeMode(mode)
+}
+
+// add holds one batch until commit. Rows that land as they are go to data
+// files now, so Commit only attaches them: an append's, a replace's, and the
+// baseline rows landing names. The rest are buffered to be folded by key. An
+// epoch that already holds such rows folds its baseline rows too, which is
+// always correct, but files cannot take back rows a later one must fold.
+func (rb *recordBuf) add(ctx context.Context, b *arrowbatch.Batch, nbytes int64, landing string, files func() *streamedFiles) error {
+	if mode := rb.policy.Capability.Mode; mode == filament.WriteAppend || mode == filament.WriteReplace {
+		return rb.appendFile(ctx, b, nbytes, files)
+	}
+	baseline := landing != "" && len(rb.ops) == 0
+	switch {
+	case baseline && rb.landing != "" && rb.landing != landing:
+		return fmt.Errorf("baseline landings %s and %s share an epoch", rb.landing, landing)
+	case baseline:
+		rb.landing = landing
+		return rb.appendFile(ctx, b, nbytes, func() *streamedFiles {
+			f := files()
+			f.landing = landing
+			return f
+		})
+	case rb.landing != "":
+		return errors.New("merge rows share an epoch with baseline rows")
+	}
+	return rb.append(b, nbytes)
 }
 
 // track checks a batch's schema and records its size, row count, and kinds of

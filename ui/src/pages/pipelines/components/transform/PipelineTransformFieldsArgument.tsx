@@ -56,6 +56,7 @@ const PipelineTransformFieldsArgument: FC<PipelineTransformFieldsArgumentProps> 
           : () => onChange({ kind: TransformExprKind.CALL, fn: "", args: [expr] })
       }
       isError={errors.has(path)}
+      ariaLabel={spec?.displayName || spec?.name}
     />
   );
 };
