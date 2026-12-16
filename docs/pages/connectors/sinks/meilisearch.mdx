@@ -32,10 +32,10 @@ tasks at commit, so a successful run means the documents are searchable.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `url` | Connection |, | Required. Server URL such as `http://localhost:7700`. A value without a scheme is treated as `http://`. |
-| `api_key` | Connection |, | Master key or an API key with index and document permissions. Secret. |
-| `index_prefix` | Pipeline |, | Prefix joined to each resource name to form the index UID |
-| `index` | Pipeline |, | Explicit index UID. Overrides the prefix and resource name. |
+| `url` | Connection | | Required. Server URL such as `http://localhost:7700`. A value without a scheme is treated as `http://`. |
+| `api_key` | Connection | | Master key or an API key with index and document permissions. Secret. |
+| `index_prefix` | Pipeline | | Prefix joined to each resource name to form the index UID |
+| `index` | Pipeline | | Explicit index UID. Overrides the prefix and resource name. |
 | `primary_key` | Pipeline | derived | Document primary key attribute. See [primary key](#primary-key) |
 | `batch_size` | Pipeline | `10000` | Preferred maximum documents per request |
 | `gzip` | Pipeline | `true` | Compress request bodies with gzip |

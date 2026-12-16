@@ -31,9 +31,9 @@ success-manifest contract as the S3 sink.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `bucket` | Connection |, | Required. Destination GCS bucket. |
+| `bucket` | Connection | | Required. Destination GCS bucket. |
 | `auth_method` | Connection | `application_default_credentials` | Uses the attached service account, GKE Workload Identity, or local ADC |
-| `prefix` | Pipeline |, | Root folder for the pipeline, with surrounding `/` trimmed |
+| `prefix` | Pipeline | | Root folder for the pipeline, with surrounding `/` trimmed |
 | `partition` | Pipeline | `dt={{.Date}}` | Folders between each resource and its files |
 | `file_format` | Pipeline | `ndjson` | `ndjson`, `jsonl`, `json`, or `parquet` |
 | `compression` | Pipeline | per format | `none` or `gzip` for JSON formats. `snappy` for Parquet |

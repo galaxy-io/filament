@@ -33,15 +33,15 @@ staged in a user-provided S3 bucket, and loaded with Redshift `COPY` manifests.
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
 | `connection_method` | Connection | `fields` | `fields` builds the PostgreSQL connection URL from the fields below. `url` uses `dsn` directly. |
-| `dsn` | Connection |, | Redshift connection URL. Required when `connection_method` is `url`. Secret. |
-| `host` | Connection |, | Provisioned cluster or Serverless workgroup endpoint. Required in `fields` mode. |
+| `dsn` | Connection | | Redshift connection URL. Required when `connection_method` is `url`. Secret. |
+| `host` | Connection | | Provisioned cluster or Serverless workgroup endpoint. Required in `fields` mode. |
 | `port` | Connection | `5439` | Redshift database port. |
-| `username` | Connection |, | Redshift database user. Required in `fields` mode. |
-| `password` | Connection |, | Redshift database password. Required in `fields` mode. Secret. |
-| `database_name` | Connection |, | Destination database. Required in `fields` mode. |
+| `username` | Connection | | Redshift database user. Required in `fields` mode. |
+| `password` | Connection | | Redshift database password. Required in `fields` mode. Secret. |
+| `database_name` | Connection | | Destination database. Required in `fields` mode. |
 | `ssl_mode` | Connection | `verify-full` | `disable`, `require`, `verify-ca`, or `verify-full`. |
 | `schema_name` | Connection | `public` | Default destination schema when the pipeline has no override. |
-| `staging_bucket` | Connection |, | Required S3 bucket name for transient Parquet files and manifests. Do not include `s3://` or a path. |
+| `staging_bucket` | Connection | | Required S3 bucket name for transient Parquet files and manifests. Do not include `s3://` or a path. |
 | `staging_bucket_region` | Connection | AWS SDK Region | Region of both the bucket and Redshift. Required when the worker environment does not provide an AWS Region. |
 | `associated_iam_role` | Connection | `default` | Role Redshift assumes for `COPY`: `default` or a full role ARN associated with the cluster or namespace. |
 | `schema` | Pipeline | `public` | Destination schema. Empty falls back to `schema_name`. |

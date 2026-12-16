@@ -38,15 +38,15 @@ catalog. Rows remain staged until their resource commits.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `catalog` | Connection |, | Required. Catalog connection object. See below. |
-| `catalog.provider` | Connection |, | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
-| `table.location_root` | Connection |, | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
+| `catalog` | Connection | | Required. Catalog connection object. See below. |
+| `catalog.provider` | Connection | | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
+| `table.location_root` | Connection | | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
 | `namespace` | Pipeline | `default` | Destination namespace, dot-separated |
 | `stage_buffer_limit_mb` | Pipeline | `256` | Memory budget in MiB. Upsert, delete, and merge tables share it for staged rows before they spill to temp files, and append and replace tables split a second budget of the same size for their open data files |
 | `commit_interval` | Pipeline | `1m` | How often a continuous run commits to the table. Longer intervals write fewer, larger files and snapshots. |
 | `commit_concurrency` | Pipeline | `8` | Append and replace tables committed at once, from 1 through 64. Upsert, delete, and merge tables commit one at a time |
 | `update_mode` | Pipeline, Table | `copy-on-write` | How new tables apply updates and deletes, `merge-on-read` or `copy-on-write`. Set it on the pipeline for every table, and on a table to override the pipeline. Existing tables keep their own setting. |
-| `partition_by` | Table |, | Partitions the table when the sink creates it. Each entry is a column or an Iceberg transform of one, such as `day(created_at)` or `bucket[16](id)`. Existing tables keep their partitioning. |
+| `partition_by` | Table | | Partitions the table when the sink creates it. Each entry is a column or an Iceberg transform of one, such as `day(created_at)` or `bucket[16](id)`. Existing tables keep their partitioning. |
 
 A `namespace` left empty is defaulted server-side to the normalized source
 connection name.
@@ -73,11 +73,11 @@ REST-style providers share an `auth` object.
 | Field | Default | Description |
 | --- | --- | --- |
 | `auth.type` | `none` | `none`, `bearer`, or `client_credentials` |
-| `auth.token` |, | Bearer token. Required for `bearer`. Secret. |
-| `auth.client_id` / `auth.client_secret` |, | Required for `client_credentials`. `client_secret` is secret. |
-| `auth.token_uri` |, | OAuth token endpoint. Empty uses the catalog's default. |
-| `auth.scope` |, | Optional OAuth scope (Polaris commonly uses `PRINCIPAL_ROLE:ALL`) |
-| `auth.audience` / `auth.resource` |, | Optional OAuth audience and resource indicators |
+| `auth.token` | | Bearer token. Required for `bearer`. Secret. |
+| `auth.client_id` / `auth.client_secret` | | Required for `client_credentials`. `client_secret` is secret. |
+| `auth.token_uri` | | OAuth token endpoint. Empty uses the catalog's default. |
+| `auth.scope` | | Optional OAuth scope (Polaris commonly uses `PRINCIPAL_ROLE:ALL`) |
+| `auth.audience` / `auth.resource` | | Optional OAuth audience and resource indicators |
 
 Data files go to the table's storage via the catalog's FileIO. The `s3`/`s3a`/
 `s3n`, `gs`, and `azure` schemes are supported. `TestConnection` loads the

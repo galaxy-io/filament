@@ -32,16 +32,16 @@ through the Snowflake user's internal stage.
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
 | `connection_method` | Connection | `fields` | `fields` builds the driver configuration from the fields below. `url` uses `dsn` directly. |
-| `dsn` | Connection |, | Snowflake connection string. Required when `connection_method` is `url`. Secret. |
-| `account` | Connection |, | Account identifier in `organization-account` form. Required in `fields` mode. |
-| `username` | Connection |, | Snowflake service user. Required in `fields` mode. |
-| `warehouse` | Connection |, | Virtual warehouse used for loading. Required in `fields` mode. |
-| `database_name` | Connection |, | Destination database. Required in `fields` mode. |
+| `dsn` | Connection | | Snowflake connection string. Required when `connection_method` is `url`. Secret. |
+| `account` | Connection | | Account identifier in `organization-account` form. Required in `fields` mode. |
+| `username` | Connection | | Snowflake service user. Required in `fields` mode. |
+| `warehouse` | Connection | | Virtual warehouse used for loading. Required in `fields` mode. |
+| `database_name` | Connection | | Destination database. Required in `fields` mode. |
 | `schema_name` | Connection | `PUBLIC` | Default schema used when testing the connection and when no pipeline override is supplied. |
-| `role` | Connection |, | Optional Snowflake role. |
+| `role` | Connection | | Optional Snowflake role. |
 | `auth.type` | Connection | `key_pair` | `key_pair` or `pat`. |
-| `auth.private_key` | Connection |, | Complete unencrypted RSA private-key PEM. Required for `key_pair`. Secret. |
-| `auth.token` | Connection |, | Snowflake programmatic access token. Required for `pat`. Secret. |
+| `auth.private_key` | Connection | | Complete unencrypted RSA private-key PEM. Required for `key_pair`. Secret. |
+| `auth.token` | Connection | | Snowflake programmatic access token. Required for `pat`. Secret. |
 | `schema` | Pipeline | `PUBLIC` | Destination schema. |
 
 The sink prefers batches no larger than 100,000 rows or approximately 256 MiB,

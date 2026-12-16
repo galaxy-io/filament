@@ -32,15 +32,15 @@ table-level atomic commits. See the Iceberg sink for that.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `bucket` | Connection |, | Required. Destination S3 bucket. |
+| `bucket` | Connection | | Required. Destination S3 bucket. |
 | `region` | Connection | SDK default | AWS region |
 | `endpoint` | Connection | AWS | Custom S3 endpoint (e.g. MinIO) |
 | `path_style` | Connection | `true` for custom endpoints | Use path-style bucket addressing |
 | `auth_method` | Connection | `instance_profile` | `instance_profile` or `iam_credentials` |
-| `access_key_id` | Connection |, | Required for IAM Credentials. Secret. |
-| `secret_access_key` | Connection |, | Required for IAM Credentials. Secret. |
-| `session_token` | Connection |, | Optional for temporary IAM Credentials. Secret. |
-| `prefix` | Pipeline |, | Root folder for the pipeline, surrounding `/` trimmed |
+| `access_key_id` | Connection | | Required for IAM Credentials. Secret. |
+| `secret_access_key` | Connection | | Required for IAM Credentials. Secret. |
+| `session_token` | Connection | | Optional for temporary IAM Credentials. Secret. |
+| `prefix` | Pipeline | | Root folder for the pipeline, surrounding `/` trimmed |
 | `partition` | Pipeline | `dt={{.Date}}` | Folders between each resource and its files. See [partition template](#partition-template) |
 | `file_format` | Pipeline | `ndjson` | `ndjson`, `jsonl`, `json`, or `parquet`. See [file formats](#file-formats) |
 | `compression` | Pipeline | per format | `none` or `gzip` for JSON formats. `snappy` for Parquet |

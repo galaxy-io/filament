@@ -32,14 +32,14 @@ It requires MySQL 8.0 or newer.
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
 | `connection_method` | Connection | `fields` | `fields` builds the DSN from the fields below. `url` uses `dsn` directly. |
-| `dsn` | Connection |, | MySQL URL or driver DSN. Required when `connection_method` is `url`. Secret. |
-| `host` | Connection |, | Server hostname. Required in `fields` mode. |
+| `dsn` | Connection | | MySQL URL or driver DSN. Required when `connection_method` is `url`. Secret. |
+| `host` | Connection | | Server hostname. Required in `fields` mode. |
 | `port` | Connection | `3306` | Server port |
-| `username` | Connection |, | Required in `fields` mode |
-| `password` | Connection |, | Required in `fields` mode. Secret. |
-| `database_name` | Connection |, | Database to connect to. Required in `fields` mode. |
+| `username` | Connection | | Required in `fields` mode |
+| `password` | Connection | | Required in `fields` mode. Secret. |
+| `database_name` | Connection | | Database to connect to. Required in `fields` mode. |
 | `tls_mode` | Connection | `preferred` | `false`, `preferred`, `true`, or `skip-verify` |
-| `database` | Pipeline |, | Destination database. Falls back to the database in the DSN. |
+| `database` | Pipeline | | Destination database. Falls back to the database in the DSN. |
 | `mode` | Pipeline | `typed` | Destination table mode. `typed` is the only value. |
 | `schema_evolution` | Pipeline | `disabled` | `strict` blocks drift. `nullable_add` allows only nullable additions. |
 

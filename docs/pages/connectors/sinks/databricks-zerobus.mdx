@@ -118,13 +118,13 @@ that failed.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `workspace_url` | Connection |, | Databricks workspace URL. Required. Must be an absolute `https://` URL, because the service principal's secret is sent to its OAuth token endpoint. |
-| `zerobus_endpoint` | Connection |, | Zerobus ingest gRPC endpoint. Required. |
-| `client_id` | Connection |, | Service principal application ID. Required. |
-| `client_secret` | Connection |, | Service principal OAuth secret with the `all-apis` scope. Required. Secret. |
-| `catalog` | Connection |, | Unity Catalog catalog for the destination schemas and tables. Required. |
-| `warehouse_id` | Connection |, | SQL warehouse that runs the DDL and grants when `create_table` is on. |
-| `schema` | Pipeline |, | Destination schema. Empty defaults to the normalized source connection name. |
+| `workspace_url` | Connection | | Databricks workspace URL. Required. Must be an absolute `https://` URL, because the service principal's secret is sent to its OAuth token endpoint. |
+| `zerobus_endpoint` | Connection | | Zerobus ingest gRPC endpoint. Required. |
+| `client_id` | Connection | | Service principal application ID. Required. |
+| `client_secret` | Connection | | Service principal OAuth secret with the `all-apis` scope. Required. Secret. |
+| `catalog` | Connection | | Unity Catalog catalog for the destination schemas and tables. Required. |
+| `warehouse_id` | Connection | | SQL warehouse that runs the DDL and grants when `create_table` is on. |
+| `schema` | Pipeline | | Destination schema. Empty defaults to the normalized source connection name. |
 | `create_table` | Pipeline | `false` | Create the schema and tables if they do not exist and grant the principal on them. Requires `warehouse_id`. |
 | `ipc_compression` | Pipeline | `none` | Arrow IPC compression on the ingest stream, one of `none`, `lz4` or `zstd`. |
 

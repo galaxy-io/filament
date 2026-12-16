@@ -30,8 +30,8 @@ bulk appender. It does not use the PostgreSQL wire endpoint.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `token` | Connection |, | Required MotherDuck service token. Secret. |
-| `database` | Connection |, | Required destination MotherDuck database. It must already exist. |
+| `token` | Connection | | Required MotherDuck service token. Secret. |
+| `database` | Connection | | Required destination MotherDuck database. It must already exist. |
 | `schema` | Pipeline | `main` | Destination schema. |
 
 The sink opens `md:<database>` with the token as DuckDB's

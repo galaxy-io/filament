@@ -32,9 +32,9 @@ per resource publishes the results at run commit.
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `project_id` | Connection |, | Required. Google Cloud project used for BigQuery jobs. |
-| `location` | Connection |, | Optional dataset and job location, such as `us-central1`. Applied when Filament creates the dataset. Afterwards the dataset's own location wins. |
-| `dataset` | Pipeline |, | Destination dataset. Empty defaults to the normalized source connection name. |
+| `project_id` | Connection | | Required. Google Cloud project used for BigQuery jobs. |
+| `location` | Connection | | Optional dataset and job location, such as `us-central1`. Applied when Filament creates the dataset. Afterwards the dataset's own location wins. |
+| `dataset` | Pipeline | | Destination dataset. Empty defaults to the normalized source connection name. |
 
 The sink prefers batches of 20,000 rows or approximately 8 MiB, whichever limit
 is reached first, with a ten-second flush interval. Run-level overrides take

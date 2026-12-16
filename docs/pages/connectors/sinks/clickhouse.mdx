@@ -33,12 +33,12 @@ directly to the live table and can be visible before the run finishes.
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
 | `connection_method` | Connection | `fields` | `fields` builds the connection from the fields below. `url` uses `dsn` directly. |
-| `dsn` | Connection |, | ClickHouse connection URL. Required when `connection_method` is `url`. Secret. |
-| `host` | Connection |, | Server hostname. A pasted `http(s)://` endpoint is normalized. Required in `fields` mode. |
+| `dsn` | Connection | | ClickHouse connection URL. Required when `connection_method` is `url`. Secret. |
+| `host` | Connection | | Server hostname. A pasted `http(s)://` endpoint is normalized. Required in `fields` mode. |
 | `port` | Connection | `9440` | Server port (9440 is the secure native port) |
 | `protocol` | Connection | `native` | Wire protocol: `native` or `http`. Native connections use LZ4 compression. |
 | `username` | Connection | `default` | ClickHouse username |
-| `password` | Connection |, | Required. Secret. |
+| `password` | Connection | | Required. Secret. |
 | `database_name` | Connection | `default` | Database encoded in the connection. The pipeline `database` selects the destination. |
 | `secure` | Connection | `true` | Connect with TLS 1.2+ (required by ClickHouse Cloud) |
 | `database` | Pipeline | `default` | Destination database |

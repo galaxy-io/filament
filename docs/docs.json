@@ -166,7 +166,8 @@
                       "pages/how-to/postgres-to-bigquery",
                       "pages/how-to/postgres-to-clickhouse",
                       "pages/how-to/mysql-to-iceberg",
-                      "pages/how-to/mysql-to-snowflake"
+                      "pages/how-to/mysql-to-snowflake",
+                      "pages/how-to/mysql-to-clickhouse"
                     ]
                   },
                   {
@@ -174,6 +175,7 @@
                     "expanded": true,
                     "pages": [
                       "pages/how-to/stripe-to-snowflake",
+                      "pages/how-to/hubspot-to-clickhouse",
                       "pages/how-to/webhooks-to-iceberg"
                     ]
                   }
