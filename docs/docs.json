@@ -154,6 +154,7 @@
                     "expanded": true,
                     "pages": [
                       "pages/how-to/postgres-to-iceberg",
+                      "pages/how-to/mysql-to-iceberg",
                       "pages/how-to/iceberg-galaxy-data-lake",
                       "pages/how-to/iceberg-table-maintenance"
                     ]
@@ -341,6 +342,9 @@
                   "pages/reference/replication-modes",
                   "pages/reference/transformations",
                   "pages/reference/transformation-functions",
+                  "pages/reference/run-lifecycle",
+                  "pages/reference/continuous-runs",
+                  "pages/reference/engine-internals",
                   "pages/guides/deployment/configuration",
                   "pages/guides/deployment/metrics",
                   "pages/benchmarks/overview",

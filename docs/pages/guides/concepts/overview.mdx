@@ -1,51 +1,62 @@
 ---
-title: "Filament concepts overview"
+title: "How Filament works"
 sidebarTitle: "Overview"
-description: "The few concepts you need to reason about data movement in Filament, from connectors and pipelines to runs, checkpoints, and replication modes."
+description: "Five objects explain almost everything Filament does."
 ---
 
-Filament moves data from a source to a sink. Most of the product can be
-understood through five objects:
+Filament moves data from a source to a sink. You describe where the data is and how to move it, and a run does the work.
 
-- A **connection** says how to reach a source or sink. Credentials and connector
-  settings live here so they can be reused.
-- A **pipeline** connects sources to sinks. Each edge is a route with its own
-  replication choices. Saving an edit creates a new immutable version.
-- A **resource** is one table, stream, or API collection selected from a source.
-- A **run** is one execution of one route.
-- A **checkpoint** records durable progress for a resource that can resume.
+<div className="gx-flow" role="img" aria-label="A pipeline reads resources from a source connection, and each run moves them to a sink connection">
+  <div className="gx-flow-row">
+    <div className="gx-node"><div className="gx-node-title">Source connection</div><div className="gx-node-sub">tables, streams or API collections</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node gx-node-accent"><div className="gx-node-title">Pipeline</div><div className="gx-node-sub">each run moves the data</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node"><div className="gx-node-title">Sink connection</div><div className="gx-node-sub">warehouse, lake or database</div></div>
+  </div>
+</div>
 
-Imagine a `users` table moving from PostgreSQL to a warehouse. The connection
-answers “which PostgreSQL?” and “which warehouse?” The route answers “copy all
-users or only changes?” A run is the attempt that performs that work. If the
-chosen mode supports checkpoints, a retry can continue from confirmed progress.
+## The five objects
 
-## The data journey
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Connection</div>
+    <p>How to reach a source or a sink. Credentials and connector settings live here, so you can reuse them.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Pipeline</div>
+    <p>Connects sources to sinks. Each link is a route with its own replication choices. Saving an edit creates a new version.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Resource</div>
+    <p>One table, stream or API collection you select from a source.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Run</div>
+    <p>One execution of one route.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Checkpoint</div>
+    <p>Saved progress for a resource, so a later run can continue from it.</p>
+  </div>
+</div>
 
-During a run, Filament:
+Take a `users` table moving from PostgreSQL to a warehouse. The connections say which PostgreSQL and which warehouse. The route says whether to copy every user or only the changes. A run is one attempt at that work.
 
-1. Resolves the two connectors and the selected resources;
-2. Checks that the requested read and write behavior is supported;
-3. Asks the source to write typed rows into Arrow builders;
-4. Sends bounded Arrow batches to the sink;
-5. Commits or aborts according to the sink contract; and
-6. Records facts, totals, integrity evidence, and durable checkpoints.
+## What a run does
 
-The queue between source and sink has a fixed size. If the sink slows down, the
-source waits instead of allowing queued data to consume unbounded memory.
-Incremental and CDC routes write in order through a single writer.
+1. Checks that the source and sink support the read and write you asked for.
+2. Reads rows from the source in batches.
+3. Hands each batch to the sink. If the sink slows down, the source waits.
+4. Commits, then saves totals and checkpoints.
 
-## Choose what to learn next
+## Next steps
 
-- [Replication modes](/pages/guides/concepts/replication-modes) helps you choose
-  between full, incremental, and CDC reads and their write behavior.
-- [Transformations](/pages/guides/concepts/transformations) renames, drops, and
-  computes columns on the way to the sink.
-- [Architecture](/pages/guides/concepts/architecture) follows a batch through the
-  engine and explains backpressure and parallelism.
-- [Streaming](/pages/guides/concepts/streaming) explains how continuous runs
-  commit work along the way and recover after an interruption.
-- [Integrity and checkpoints](/pages/guides/concepts/integrity-and-checkpoints)
-  separates data verification from recovery progress.
-- [Runs and recovery](/pages/guides/concepts/runs-and-recovery) explains states,
-  retries, pause, resume, and cancellation.
+<CardGroup cols={2}>
+  <Card title="Replication modes" href="/pages/guides/concepts/replication-modes">
+    Choose between full, incremental and CDC.
+  </Card>
+  <Card title="Runs and recovery" href="/pages/guides/concepts/runs-and-recovery">
+    What happens when a run fails, pauses or resumes.
+  </Card>
+</CardGroup>

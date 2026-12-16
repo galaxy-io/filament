@@ -1,0 +1,196 @@
+---
+title: "Replicate MySQL to Iceberg"
+sidebarTitle: "MySQL to Iceberg"
+description: "Copy your tables into Apache Iceberg once, then merge every insert, update and delete from the binlog."
+---
+
+Filament connects to MySQL as a binlog replica. It writes Parquet files to your object storage and commits them through your Iceberg catalog.
+
+<div className="gx-flow" role="img" aria-label="Changes move from MySQL through Filament into Iceberg tables in your catalog and storage">
+  <div className="gx-flow-row">
+    <div className="gx-node"><div className="gx-node-title">MySQL</div><div className="gx-node-sub">binlog</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node gx-node-accent"><div className="gx-node-title">Filament</div><div className="gx-node-sub">copies, then follows changes</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node"><div className="gx-node-title">Iceberg</div><div className="gx-node-sub">your catalog and storage</div></div>
+  </div>
+</div>
+
+<Info>
+  **Before you start**
+
+  - A [deployed Filament](/pages/guides/deployment/overview) backed by the PostgreSQL datastore, with the CLI pointed at it. CDC doesn't run on the local CLI.
+  - MySQL 8.0 or later with `binlog_format=ROW`, InnoDB tables and primary keys.
+  - Binlog retention longer than the gap between runs.
+  - An Iceberg REST catalog, such as Apache Polaris or Lakekeeper, with storage on S3, Google Cloud Storage or Azure.
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Prepare MySQL">
+    Check the binlog settings. `log_bin` must be `ON` and `binlog_format` must be `ROW`. Both are MySQL 8 defaults.
+
+    ```sql MySQL
+    SHOW VARIABLES WHERE Variable_name IN
+      ('log_bin', 'binlog_format', 'gtid_mode', 'binlog_expire_logs_seconds');
+    ```
+
+    Create a user for Filament.
+
+    ```sql MySQL
+    CREATE USER 'filament'@'%' IDENTIFIED BY 'change-me';
+    GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'filament'@'%';
+    GRANT SELECT, LOCK TABLES ON shop.* TO 'filament'@'%';
+    ```
+  </Step>
+
+  <Step title="Connect MySQL">
+    ```sh Terminal
+    filament source create shop-mysql \
+      --source-connector mysql \
+      --source-connection-method url \
+      --source-dsn "filament:change-me@tcp(mysql.internal:3306)/shop?tls=true" \
+      --source-replication cdc
+    ```
+
+    The DSN uses the Go MySQL driver format. `mysql://` URLs work too. CDC needs a TCP connection, so a Unix socket DSN is rejected.
+  </Step>
+
+  <Step title="Connect your catalog">
+    The catalog is one JSON value. Pick the tab for your catalog.
+
+    <Tabs>
+      <Tab title="Polaris">
+        ```sh Terminal
+        filament sink create lake \
+          --sink-connector iceberg \
+          --sink-catalog '{
+            "provider": "polaris",
+            "uri": "https://polaris.example.com/api/catalog",
+            "warehouse": "analytics",
+            "auth": {
+              "type": "client_credentials",
+              "client_id": "<client-id>",
+              "client_secret": "<client-secret>",
+              "scope": "PRINCIPAL_ROLE:ALL"
+            }
+          }'
+        ```
+
+        `warehouse` is the catalog's name in Polaris.
+      </Tab>
+      <Tab title="Lakekeeper">
+        ```sh Terminal
+        filament sink create lake \
+          --sink-connector iceberg \
+          --sink-catalog '{
+            "provider": "lakekeeper",
+            "uri": "https://lakekeeper.example.com/catalog",
+            "warehouse": "analytics",
+            "auth": {
+              "type": "client_credentials",
+              "client_id": "<client-id>",
+              "client_secret": "<client-secret>"
+            }
+          }'
+        ```
+      </Tab>
+      <Tab title="Other REST catalog">
+        ```sh Terminal
+        filament sink create lake \
+          --sink-connector iceberg \
+          --sink-catalog '{
+            "provider": "rest",
+            "uri": "https://catalog.example.com",
+            "warehouse": "analytics",
+            "auth": {"type": "bearer", "token": "<token>"}
+          }'
+        ```
+      </Tab>
+    </Tabs>
+
+    Replace the values in angle brackets with your own. Filament checks the connection by loading the catalog and listing its namespaces.
+  </Step>
+
+  <Step title="Run the first load">
+    ```sh Terminal
+    filament pipeline create mysql-to-lake \
+      --source shop-mysql \
+      --sink lake \
+      --resources customers,orders \
+      --sync-mode cdc \
+      --write-mode merge \
+      --sink-namespace shop
+
+    filament run mysql-to-lake
+    ```
+
+    The first run creates the `shop` namespace and one table for each resource, then copies every row.
+  </Step>
+
+  <Step title="Replicate changes">
+    Change some rows in MySQL.
+
+    ```sql MySQL
+    UPDATE orders SET status = 'shipped', updated_at = NOW(6) WHERE id BETWEEN 1 AND 1000;
+    DELETE FROM orders WHERE id BETWEEN 5001 AND 5200;
+    ```
+
+    Run the pipeline again. It reads only the changes.
+
+    ```sh Terminal
+    filament run mysql-to-lake
+    ```
+
+    Check the result from any engine that reads your catalog. This example uses Trino.
+
+    ```sql Trino
+    SELECT count(*) FROM lake.shop.orders WHERE id BETWEEN 5001 AND 5200;  -- 0
+    ```
+  </Step>
+
+  <Step title="Schedule it">
+    Add a cron schedule to the pipeline in the [web app](/pages/guides/usage/web) or with the [Pipelines API](/pages/api-reference/service/pipelines). Keep the interval well inside your binlog retention.
+  </Step>
+</Steps>
+
+## Good to know
+
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">One table at a time</div>
+    <p>Each table commits on its own. If a run moves several tables, one can commit before a later one fails.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">The first copy</div>
+    <p>The first copy of a table empties it before the rows merge in, so a reader can briefly find the table empty.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Schema changes</div>
+    <p>New columns are added to the table. Type changes, nullability changes and dropped columns are never applied.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Table locks</div>
+    <p><code>LOCK TABLES</code> is held for a moment the first time each table is read. Writers wait briefly and nothing else is blocked.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Maintenance</div>
+    <p>Filament doesn't compact files or expire snapshots. See <a href="/pages/how-to/iceberg-table-maintenance">Keep Iceberg tables healthy</a>.</p>
+  </div>
+</div>
+
+<Note>
+  **Something not working?**
+
+  See [MySQL CDC](/pages/how-to/troubleshooting#mysql-cdc) in Troubleshooting.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Keep Iceberg tables healthy" href="/pages/how-to/iceberg-table-maintenance">
+    What builds up in a table, and how to clean it.
+  </Card>
+  <Card title="MySQL source" href="/pages/connectors/sources/mysql">
+    Every setting, and how binlog CDC behaves.
+  </Card>
+</CardGroup>

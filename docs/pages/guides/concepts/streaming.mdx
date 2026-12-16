@@ -1,240 +1,60 @@
 ---
-title: "Continuous streaming runs"
-sidebarTitle: "Streaming"
-description: "How continuous runs commit progress, recover after interruptions, and stop safely"
+title: "Streaming"
+description: "How a continuous run keeps listening, saves progress along the way and recovers."
 ---
 
-A continuous run keeps listening for new data and commits progress along the
-way. Imagine an orders feed that receives messages throughout the day. There
-is no final message to wait for, so Filament repeatedly finishes a small portion
-of the feed, saves where it reached, and begins the next portion.
+A continuous run doesn't end. It keeps reading, and every so often it finishes a portion of the stream and saves where it reached. Each portion is an epoch.
 
-Each of those portions is an **epoch**. An epoch gives an ongoing stream a
-recovery boundary without requiring the connection to close or the run to end.
+<div className="gx-flow" role="img" aria-label="An epoch reads to a safe point, writes and commits to the destination, saves progress, then tells the source">
+  <div className="gx-flow-row">
+    <div className="gx-node"><div className="gx-node-title">Read</div><div className="gx-node-sub">to a safe point</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node"><div className="gx-node-title">Write and commit</div><div className="gx-node-sub">at the destination</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node gx-node-accent"><div className="gx-node-title">Save progress</div><div className="gx-node-sub">in Filament</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node"><div className="gx-node-title">Tell the source</div><div className="gx-node-sub">then start again</div></div>
+  </div>
+</div>
 
-## Continuous execution and CDC
+## Continuous is not the same as CDC
 
-Execution mode answers how long the work runs. A bounded run reads a finite
-amount of data and finishes. A continuous run stays active until paused,
-stopped, or interrupted. Bounded execution is the default.
-
-CDC answers a different question: what the source reads. It reads database
-changes, including inserts, updates, and deletes. A bounded CDC run can catch
-up to a log position and finish. A continuous message source can stay open
-without reading a database change log at all.
-
-Continuous execution requires a source with a reusable stream session and a
-datastore that supports the streaming runtime. The sink needs compatible write
-policies with explicit durability. It does not need a streaming interface.
-Support for bounded CDC or incremental reads alone does not establish source
-streaming support. The [Kafka](/pages/connectors/sources/kafka) and
-[NATS](/pages/connectors/sources/nats) source pages describe their current
-continuous behavior and limitations.
-
-Rows written by a continuous run carry the same `_filament_` lineage columns as
-a bounded run. CDC sources add the operation, the source position in the form
-the source uses, such as a WAL LSN for Postgres or a GTID set for MySQL, and the
-sequence within the stream. The
-[replication modes](/pages/reference/replication-modes#columns-filament-adds)
-guide lists them.
-
-## Sink sessions and boundary defaults
-
-A reusable sink keeps its connection open across finite writes. Other sinks
-receive a fresh instance for each write, including client setup and schema
-preparation. The source session stays open in both cases.
-
-| Sink session | Default record target | Default read budget |
+| | Answers | Options |
 | --- | --- | --- |
-| Reusable | 1,000 | 1 second |
-| Fresh instance per boundary | 100,000 | 30 seconds |
+| **Execution mode** | How long the work runs | Bounded, which is the default, or continuous |
+| **Read mode** | What the source reads | Full, incremental or CDC |
 
-A sink can replace these defaults with its own targets. Iceberg uses 1,000,000
-records, 256 MiB, or one minute, because every epoch becomes a table snapshot.
-An explicit `RunOptions.EpochBoundary` overrides both. These are soft
-targets, not a guaranteed write frequency. Source transaction boundaries,
-consumer credit, and available input can change the size of an epoch. Larger
-boundaries amortize setup costs for sinks that reopen each time.
+A bounded CDC run catches up to the current position and finishes. A continuous run on a message source stays open and reads no change log at all.
 
-The logical run ID stays unchanged. Each destination session gets a separate
-write identity for its artifacts. S3 and GCS preserve the logical run ID in
-manifests and `{{.Run}}` templates. Their continuous date partitions use the
-finite write's start time, so a long-running stream can move into a new day.
+## What it needs
 
-## Follow an order through an epoch
+- A source that can keep a stream session open. See the [Kafka](/pages/connectors/sources/kafka), [NATS](/pages/connectors/sources/nats) and [PostgreSQL](/pages/connectors/sources/postgres) pages.
+- A datastore that supports continuous runs. The PostgreSQL datastore does.
+- A sink whose writes are durable when it says so. It doesn't need a streaming interface.
 
-Suppose the last saved position in an orders feed is message 100. The next
-epoch reads messages 101 through 150 and sends their rows to the destination.
-Filament then needs to establish three things in order:
+## After an interruption
 
-1. All rows through message 150 have finished passing through the pipeline,
-   including the batch integrity checks.
-2. The destination has confirmed the epoch's writes are durable according to
-   its connector contract.
-3. Filament has durably recorded the source position and the destination's
-   receipts together in its datastore.
+Say the last saved position is message 100, and the worker stops while it handles messages 101 to 150. The next attempt starts from 100 and may read those 50 again, even if the destination already has them.
 
-Only then may the source acknowledge that progress upstream. For a message
-broker, that acknowledgement can tell it that these messages no longer need
-to be delivered to this consumer.
+Recovery is at least once. An append destination can end up with duplicates after a replay, so use merge or upsert writes when that matters.
 
-```mermaid
-flowchart LR
-    Read[Read to a safe source boundary] --> Drain[Finish writes and integrity checks]
-    Drain --> Commit[Commit destination]
-    Commit --> Save[Save epoch certificate]
-    Save --> Ack[Acknowledge source]
-    Ack --> Read
-```
+## Control it
 
-The saved record is called an **epoch certificate**. It ties the source
-positions, destination receipts, and completed pipeline work to a particular
-stream and worker attempt. It is the durable evidence used for progress and
-recovery; a successful batch write alone cannot advance continuous progress.
+| | What it does |
+| --- | --- |
+| **Pause** | Finishes the current epoch, then stops. Resume starts it again. |
+| **Stop** | Ends the execution. It needs a new start. |
+| **Run again after an edit** | The live run finishes its epoch and the new one takes over the same stream. A new table is read in full first. |
 
-## Batches and epochs have different jobs
+Continuous pipelines don't use cron schedules.
 
-A batch controls how rows move through memory and into the sink. An epoch
-controls how much work is committed and recorded together. One epoch may
-contain several batches, and an epoch does not imply atomic visibility at
-every destination.
+## Next steps
 
-For example, newly planned PostgreSQL continuous writes use a transaction for
-each epoch.
-The NATS sink publishes messages that become visible individually. Finishing
-the epoch confirms those publishes. It does not turn them into a transaction.
-
-Epoch boundaries use soft targets for record count, bytes, idle wait, and age.
-A source may need to finish a transaction before returning a safe boundary,
-even if that exceeds a target. An idle read with no progress does not create
-a certificate. A boundary that safely advances the source position can be
-certified even when it produces no destination rows.
-
-The current coordinator processes epochs serially. Rows still pass through
-the bounded Arrow pipeline, so a slow destination eventually makes the source
-wait. The source session must keep its connection and protocol alive during
-that wait.
-
-## Where a stream resumes
-
-A stream may have more than one bookmark. Kafka partitions, for example, each
-have their own position. Filament calls each independently ordered part of a
-source an **ordering domain**. A position belongs to that domain and to a
-particular incarnation of the source, so a recreated feed cannot silently
-reuse progress from an older one.
-
-These bookmarks describe source progress, not a universal ordering across all
-rows. Reading partitions one at a time does not establish a meaningful global
-order between them. Filament checks the source's advertised ordering against
-the destination's write requirements before starting.
-
-If the orders worker fails before its epoch certificate is saved, the durable
-bookmark remains at 100. A later attempt may read messages 101 through 150
-again. This can happen even if the destination committed them: the worker
-might have stopped between the destination commit and the datastore write.
-
-Recovery is therefore **at least once**. Append destinations can contain
-duplicates after replay. A destination may use stable event identities to
-deduplicate, but the strength and duration of that protection belong to the
-connector. An epoch certificate does not provide universal exactly-once writes.
-
-If the certificate was saved but the source acknowledgement failed, the saved
-position remains valid. A replacement worker starts with that certified
-progress; any upstream acknowledgement still requires current ownership.
-
-## Changing which tables a stream carries
-
-A stream's identity is its source, its sink and its write mode. The tables it
-carries, their columns and their destination names are its membership, and
-membership can change without starting the stream over.
-
-Run the pipeline again after saving a version that adds, removes or reshapes a
-table. The live run drains its current epoch and ends, and the new run takes
-over the same stream and the same bookmark. A table the stream has not carried
-yet is read in full first, pinned at one consistent point, and its changes
-before that point are skipped so the baseline is not replayed. Tables already
-carried keep streaming from where they were. A removed table leaves the
-publication. A table whose columns or destination changed is read in full
-again the same way, as is any table named in the run request's
-`resync_resources`.
-
-The run history shows the handover as one run ending and the next starting.
-Until the live run has drained, the successor waits in the `scheduled` state.
-Stopping the pipeline while a successor waits cancels the successor.
-
-A baseline is read in parts, each certified with the epoch that carries it, so
-a worker that fails during one continues after the last certified part. A table
-counts as carried once its whole baseline is certified. Append destinations
-receive the baseline rows again after a resync, the same way they do after any
-replay.
-
-## Pause, stop, and worker ownership
-
-Continuous runs support pause, resume, and stop. A pause or stop first changes
-the desired state. The worker observes that request and tries to finish the
-current epoch within a bounded drain period. Until it finishes, the observed
-state can be `draining`. Forced cancellation leaves unfinished work uncertified.
-
-Resume enables a paused execution again. A stopped execution requires a new
-start. These controls differ from the cancel behavior of
-[bounded runs](/pages/guides/concepts/runs-and-recovery).
-
-Each worker holds a renewable lease. Filament checks ownership when recording
-progress and before acknowledging the source. A worker that loses ownership
-must stop, even if it still has buffered messages.
-
-Lease expiry alone cannot prove that an old worker has stopped affecting the
-destination. If shutdown cannot be confirmed, the execution becomes `blocked`
-and replacement waits. This prevents a new worker from writing alongside an
-old worker whose requests may still be in flight. Cleanly ended attempts can
-retry with backoff. Repeated failures without progress eventually pause the
-execution. A write error alone does not make cleanup unproven, and neither
-does a source that fails to close. Local validation failures and confirmed
-rollbacks can end cleanly. Schema blocks and other admission errors still
-require their own corrective action.
-
-A blocked execution recovers once the worker is proven gone. Under Kubernetes
-dispatch the control plane waits for the lease to expire, then checks the
-worker's Job and pods. When the Job has finished or been removed and no pod of
-the run is still running, the attempt is recorded as reaped and the stream
-restarts from the last committed position with the usual backoff. This covers a worker that was killed for memory, lost
-with its node, or unable to confirm that it closed its sink. An attempt whose
-worker never reported carries the reason `worker lost`. The restart can replay
-the epoch that was in progress, as any recovery can.
-
-Kubernetes confirms that a pod has stopped before it removes the pod. A force
-deletion skips that confirmation, and so does deleting a node whose machine is
-still running. Recovery treats a removed pod as stopped, so force delete a
-worker pod only when its worker is known to be dead.
-
-The long-lived worker of a deployment without Kubernetes has no Job to check.
-It recovers an attempt that returned inside the running process with its sink
-closed. If the sink could not confirm that it closed, or the process itself is
-killed, the execution stays `blocked`.
-
-An upgrade restarts running streams the same way. Each attempt records the
-release that dispatched it. When the control plane comes up on a newer
-release, it asks one stale attempt per reconcile pass to yield. That worker
-finishes its current epoch, ends with the reason `yielded for upgrade`, and
-exits. The stream stays enabled, so the next pass starts a fresh attempt on
-the current image from the last committed position, with no backoff. Streams
-move to the new release one at a time rather than all at once.
-
-A worker that is asked to shut down restarts the same way, for example when
-its node is drained. It stops reading, lets a commit already in progress
-finish, and discards the epoch it was still reading. It ends with the reason
-`worker shut down`, and the next pass starts a fresh attempt from the last
-committed position, with no backoff.
-
-When inspecting a continuous run, look at its desired and observed execution
-states, reason, and last committed time alongside the logical run status.
-Committed totals come from saved epochs. A quiet feed can remain running
-without producing a new commit, while a blocked worker can leave the logical
-run active without making progress.
-
-## Building streaming support
-
-The [streaming connector guide](/pages/connectors/building-a-connector/streaming)
-explains how sources establish safe boundaries and how sinks participate in
-the epoch lifecycle. For the checks applied to every batch, see
-[Integrity and checkpoints](/pages/guides/concepts/integrity-and-checkpoints).
+<CardGroup cols={2}>
+  <Card title="PostgreSQL to Iceberg" href="/pages/how-to/postgres-to-iceberg">
+    Set up a pipeline you can run continuously.
+  </Card>
+  <Card title="Continuous run reference" href="/pages/reference/continuous-runs">
+    Epoch sizes, worker ownership and recovery in full.
+  </Card>
+</CardGroup>

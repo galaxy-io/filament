@@ -1,109 +1,61 @@
 ---
-title: "Filament architecture"
-sidebarTitle: "Architecture"
-description: "How data, progress, and control move through a Filament run, across the runner, API server, control plane, Postgres, and NATS JetStream."
+title: "Architecture"
+description: "The parts of a Filament deployment and the path a batch takes through them."
 ---
 
-Filament uses the same connector data path whether a run starts in-process, from the
-standalone binary, or in a Kubernetes worker. Deployment changes where the work
-runs, not how connectors exchange data.
+Every run uses the same data path, whether it starts from the CLI, inside your Go program or in a Kubernetes worker. Deployment changes where the work runs, not how data moves.
 
-The lifecycle depends on execution mode. Bounded runs finish with one final
-commit. Continuous runs keep their sessions open and commit successive epochs,
-each with its own durable progress record. Both use the Arrow handoff and
-integrity checks described below.
+<div className="gx-flow" role="img" aria-label="The API server takes requests, the control plane schedules runs, and a worker moves data from your source to your sink">
+  <div className="gx-flow-row">
+    <div className="gx-node"><div className="gx-node-title">API server</div><div className="gx-node-sub">connections, pipelines and run requests</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node"><div className="gx-node-title">Control plane</div><div className="gx-node-sub">schedules and dispatches</div></div>
+    <div className="gx-flow-arrow" />
+    <div className="gx-node gx-node-accent"><div className="gx-node-title">Worker</div><div className="gx-node-sub">runs the source and the sink</div></div>
+  </div>
+</div>
 
-## Follow one batch
+## The parts
 
-Suppose a source is reading the `users` table. It opens a typed Arrow builder
-for a specific `(resource, part)`, writes rows into it, and flushes when the
-builder reaches a configured limit. The engine then moves the resulting batch
-through a bounded channel to a writer, which calls the sink:
+| Part | What it does |
+| --- | --- |
+| API server | Owns connections, pipelines and run requests. Serves the web app. |
+| Control plane | Schedules runs, dispatches them and tracks their state. |
+| Worker | Executes one run. On Kubernetes, each run is its own Job. |
+| Postgres | Stores run state and checkpoints. |
+| NATS JetStream | Carries progress events between the parts. |
 
-```text
-source → typed row builder → bounded Arrow batch → writer pool → sink.Apply
-```
+In a small deployment, runs execute inside the control plane, the standalone binary or your own Go process. The local CLI needs neither Postgres nor NATS.
 
-A **part** is a unit of source work, such as a snapshot range or stream
-partition. The source assigns each batch to a part so its progress can be
-tracked independently.
+## The path of a batch
 
-The engine checks the in-memory batch before and after the sink call. A sink
-that advertises encoded integrity also returns evidence for the exact bytes it
-serialized. See [Integrity and checkpoints](/pages/guides/concepts/integrity-and-checkpoints)
-for the boundary each checksum protects.
+1. The source writes typed rows into a batch.
+2. The batch waits in a queue of fixed size.
+3. A writer hands it to the sink.
+4. Filament checks that the batch didn't change on the way.
 
-## Backpressure and parallelism
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Backpressure</div>
+    <p>The queue is bounded. When the sink can't keep up, the source waits, so memory stays capped.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Parallel writers</div>
+    <p><code>snapshot_parallelism</code> sets how many writers run at once. Incremental and CDC routes always use one, so order is kept.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Bounded and continuous</div>
+    <p>A bounded run ends with one commit. A continuous run stays open and commits again and again.</p>
+  </div>
+</div>
 
-The handoff to writers is deliberately bounded. If `sink.Apply` cannot keep up,
-the source eventually blocks while flushing a builder. That pressure propagates
-to extraction and caps queued memory.
+## Next steps
 
-`snapshot_parallelism` sets the writer-pool size and is also available to the
-source when it plans snapshot work. It does not automatically split or hash
-rows. The source still decides how many parts to create. Filament forces the
-writer count to one when a route contains CDC, incremental, or other
-checkpointed work so progress and ordering stay unambiguous.
-
-## Bounded commits, aborts, and checkpoints
-
-The runner opens the sink before data moves and ends with one of two outcomes:
-
-- On success, it calls `Commit`. CDC positions and other progress that depends
-  on a successful commit are saved only after this call succeeds.
-- On a non-resumable failure or cancellation, it calls `Abort` on a bounded
-  cleanup context.
-
-A resumable extraction failure preserves already durable progress instead of
-aborting it. Whether a route qualifies depends on every resource in that route,
-not merely on one incremental table. The recovery rules are described in
-[Runs and recovery](/pages/guides/concepts/runs-and-recovery).
-
-## Continuous commits
-
-The continuous coordinator starts an epoch and asks the source to read through
-a safe boundary. It waits for the pipeline to finish those writes, commits the
-destination, and saves an epoch certificate before acknowledging the source.
-It then begins the next epoch using the same open sessions.
-
-The source establishes which input is covered; the pipeline establishes that
-the corresponding writes and integrity checks finished; the sink establishes
-durability. The coordinator checks that those accounts agree before saving
-progress. See [Streaming](/pages/guides/concepts/streaming) for a worked example
-and the consequences of an interruption between those steps.
-
-## Facts and stored state
-
-The runner publishes events such as `run.started`, `batch.written`, and
-`resource.completed`. For bounded runs, the tracker uses those events to update
-stored progress, totals, and checkpoints. Continuous progress is saved directly
-through the streaming runtime's epoch commits. Its activity events report that
-certified progress; replaying events is not what makes it durable.
-
-The API and scheduler write a new run's requested state directly. After that
-the tracker is the only writer of a bounded run's state. A pause, resume, or cancel that
-needs no worker is published as a command event, and the tracker applies it in
-order with the worker's events, so a slower update cannot restore the status
-the command replaced. Worker events record what actually happened during
-execution. Keeping those steps separate lets the API accept a control request
-while a worker is still responding to it.
-
-```mermaid
-flowchart LR
-    API[API or scheduler] --> State[(run state)]
-    API -- requested/command fact --> Bus[(event bus)]
-    Bus --> Runner[runner.RunOne]
-    Runner -- execution facts --> Bus
-    Bus --> Tracker[tracker]
-    Tracker --> State
-```
-
-## Where the pieces live
-
-The root `filament` package defines connector and run contracts. `runner`
-coordinates bounded runs and continuous epochs, while `pipeline` owns the
-bounded Arrow handoff and writer pool. Control-plane modules handle scheduling,
-dispatch, tracking, and stale worker detection. The stream supervisor admits
-continuous worker attempts and reconciles them with the requested execution
-state. Connectors register independently and implement only the capabilities
-they advertise.
+<CardGroup cols={2}>
+  <Card title="Deploy Filament" href="/pages/guides/deployment/overview">
+    Choose where the parts run.
+  </Card>
+  <Card title="Engine internals" href="/pages/reference/engine-internals">
+    Parts, commits, events and stored state in full.
+  </Card>
+</CardGroup>

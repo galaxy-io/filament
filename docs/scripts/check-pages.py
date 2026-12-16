@@ -6,7 +6,7 @@ for p in sys.argv[1:]:
     prose=re.sub(r'\]\([^)]*\)','',prose)
     issues=[]
     if re.search(r'^#{2,3} \d+\.',body,flags=re.M): issues.append('numbered heading')
-    n=len(re.findall(r'^\s*```[a-z]+\s*$',t,flags=re.M)); 
+    n=len([m for m in re.findall(r'^\s*```([a-z]+)\s*$',t,flags=re.M) if m!='mermaid']); 
     if n: issues.append(f'{n} untitled code blocks')
     if re.search(r'^\s*[-*] \*\*[^*]+\*\*[.:]',body,flags=re.M): issues.append('bold-lead bullets')
     if re.search(r'^## (FAQ|Troubleshooting)',body,flags=re.M): issues.append('FAQ/troubleshooting section')
