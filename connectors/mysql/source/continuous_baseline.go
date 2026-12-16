@@ -261,9 +261,10 @@ func (t *baselineTable) plan(c baselineCursor) error {
 // heldWindow is a window's rows and their order keys, kept until the binlog
 // reaches every transaction its snapshot could see.
 type heldWindow struct {
-	rows [][][]byte
-	keys []string
-	more bool // only a prefix of the window's range fit
+	rows        [][][]byte
+	keys        []string
+	more        bool   // only a prefix of the window's range fit
+	overflowKey string // first row that did not fit
 	// bytes is what the rows take.
 	bytes int64
 	// end is where the binlog ended once the window's snapshot was open:
@@ -273,9 +274,10 @@ type heldWindow struct {
 	through *gomysql.MysqlGTIDSet
 }
 
-// superseded reports whether the binlog changed a row the window holds.
+// superseded reports whether the binlog changed a held row or the first
+// row that did not fit. Either change can let the rest of the range fit.
 func (h *heldWindow) superseded(changed map[string]bool) bool {
-	return slices.ContainsFunc(h.keys, func(key string) bool { return changed[key] })
+	return changed[h.overflowKey] || slices.ContainsFunc(h.keys, func(key string) bool { return changed[key] })
 }
 
 // owns reports whether the binlog applies a change to a row in transaction
@@ -550,8 +552,8 @@ func (s *binlogSession) estimateRowBytes(ctx context.Context, t *baselineTable) 
 
 // Ready reads a window of a table whose keys Go orders, and holds it until the
 // binlog has read every transaction its snapshot could see. A window that did
-// not fit and holds rows the binlog changed is read again without them, as the
-// rest may fit. Each read leaves out every change the binlog has delivered, so
+// not fit is read again if the binlog changed a row that affected the cut.
+// Each read leaves out every change the binlog has delivered, so
 // the loop ends.
 func (s *binlogSession) Ready(ctx context.Context, table string) (bool, error) {
 	t := s.baseline.table(table)
@@ -641,6 +643,7 @@ func (h *heldWindow) read(rows *sql.Rows, t *baselineTable, limit int) error {
 		}
 		if len(h.rows) >= limit || (len(h.rows) > 0 && h.bytes+size > windowBytes) {
 			h.more = true
+			h.overflowKey = string(key)
 			break
 		}
 		h.bytes += size

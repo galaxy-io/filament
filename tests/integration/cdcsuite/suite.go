@@ -262,10 +262,39 @@ func testCrowded(t *testing.T, a Adapter, opts Options, dst store, table string)
 		h.step()
 	}
 	h.transact(table, each(Insert, 10, 20))
+	h.crashAfterWindow()
+	h.transact(table, each(Delete, 0, 5))
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
+}
+
+// RunWindowOverflow replays a landed window after its fourth row grows
+// enough to push it past the byte limit. grow enlarges IDs in [first, last].
+func RunWindowOverflow(t *testing.T, a Adapter, grow func(table string, first, last int)) {
+	const table = "cdcsuite_overflow"
+	dst := newMemory(false)
+	h := scenario(t, a, Options{Rows: 5}, dst, table)
+	grow(table, 0, 2)
+	h.open()
+	h.cover(noCrash) // certify the anchor
+	h.crashAfterWindow()
+	if got := len(dst.committed.tables[table]); got != 5 || len(dst.committed.landings) != 1 {
+		t.Fatalf("before replay got %d rows in %d landings, want 5 in one", got, len(dst.committed.landings))
+	}
+	grow(table, 3, 3)
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
+}
+
+// crashAfterWindow certifies intervening log epochs, then stops after
+// the destination commits the next baseline window but before certification.
+func (h *harness) crashAfterWindow() {
 	for landed := false; !landed; {
 		covered := h.read(crashLanded)
 		for _, p := range covered.Positions {
-			landed = landed || p.Codec == a.BaselineCodec()
+			landed = landed || p.Codec == h.adapter.BaselineCodec()
 		}
 		if !landed && len(covered.Positions) > 0 {
 			h.must(h.session.Acknowledge(h.ctx, covered))
@@ -273,10 +302,6 @@ func testCrowded(t *testing.T, a Adapter, opts Options, dst store, table string)
 		}
 	}
 	h.close()
-	h.transact(table, each(Delete, 0, 5))
-	h.reopen()
-	h.settle()
-	h.assertTables(table)
 }
 
 // Writers that never pause change the table while windows read it and the
