@@ -1,0 +1,179 @@
+# Clay Public API v0, read endpoints only.
+# API contract https://developers.clay.com/openapi.json
+# https://developers.clay.com/public-api/authentication
+# https://developers.clay.com/public-api/pagination
+# https://developers.clay.com/public-api/rate-limits
+#
+# Left out. Table queries need an Enterprise plan and a table ID the API cannot
+# list. Routine run results and input options need IDs the API cannot list.
+# Search, run, batch and privacy delete endpoints are actions that spend credits
+# or change data. Workflow runs need a query whose grammar is only served to an
+# authenticated key, so they wait for a live check.
+version: 1
+name: clay
+display_name: Clay
+description: Go-to-market data platform that enriches companies and people from many data providers in spreadsheet-style tables and runs automated research and outreach workflows.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-clay-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-clay-light.svg
+api_version: v0
+
+config:
+  api_key:
+    type: secret
+    required: true
+    help: Clay API key with the Public API scope, from API and CLI > API keys in Clay. Audit logs need a key created by a workspace admin.
+
+connection:
+  base_url: https://api.clay.com/public/v0
+  auth:
+    header:
+      name: clay-api-key
+      value: config.api_key
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  # Clay allows 300 requests per minute per workspace, shared by every key,
+  # and answers bursts with 429 and Retry-After, which the engine honours.
+  rate_limit:
+    requests_per_second: 4
+
+# Clay's HTTP API column posts a row to any URL with headers the user sets, but
+# sends no signature and no delivery ID. The column repeats a bearer token, and
+# each delivery is identified by the SHA-256 of its body, so an unchanged row
+# sent again while the inbox retains it is a duplicate and a changed row is a
+# new delivery. Clay's signed routine-run webhooks carry only a run ID and are
+# not read here.
+# https://university.clay.com/docs/http-api-integration-overview
+webhook:
+  verify:
+    profile: shared_secret_header
+    params:
+      prefix: "Bearer "
+  deduplicate: {by: body}
+  setup: |
+    The HTTP API column needs Clay's Growth or Enterprise plan. In a Clay table, add an **HTTP API** column with these settings.
+
+    - **Method** to `POST`.
+    - **Endpoint** to {{delivery_url:table_rows_webhook}}.
+    - A header named `Authorization` with the value `Bearer ` followed by this connection's signing key. Save it as an **HTTP API (Headers)** account so Clay encrypts it.
+    - **Body** to a JSON object of the columns to send, with a `table` key that names the table, such as `{"table": "leads", "email": "/Email", "domain": "/Domain"}`.
+
+    Every table sends to the same URL, and the `table` key tells their rows apart. Clay sends no delivery ID, so Filament identifies a delivery by its body. An unchanged row sent again within the inbox retention period, 7 days by default, is ignored. A changed row lands as a new row, but a row changed back to a body Filament still holds is ignored too. Include a column that identifies the row, such as an email or a record ID, and one that changes on every edit, such as a last-updated time.
+
+defaults:
+  method: GET
+
+resources:
+  # The connection probe. Every key can read it on every plan.
+  - name: me
+    path: /me
+    primary_key: [workspace_id, user_id]
+    fields:
+      workspace_id: {path: workspace.id, type: string}
+      workspace_name: {path: workspace.name, type: string, nullable: true}
+      user_id: {path: user.id, type: string}
+      user_name: {path: user.name, type: string, nullable: true}
+      user_email: {path: user.email, type: string, nullable: true}
+      user_role: {path: user.role, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $
+      cardinality: one
+      pagination: none
+
+  # Beta. Clay-managed and custom functions and Workflows the key can run.
+  - name: routines
+    path: /routines
+    # Clay omits each routine's input schema unless it is expanded.
+    query: {limit: "100", expand: input_schema}
+    primary_key: [id]
+    fields:
+      id: string
+      type: string
+      name: string
+      description: string?
+      source: string
+      is_runnable: bool
+      input_schema: json?
+      input_options: json?
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.data
+      pagination:
+        cursor:
+          response: cursor
+          request: query.cursor
+
+  # A snapshot of the workspace's credits and the key owner's monthly limit.
+  - name: credit_balance
+    path: /credits/balance
+    primary_key: []
+    fields:
+      balance: float64
+      action_execution_balance: float64?
+      display_message: string?
+      user_id: {path: user.id, type: string, nullable: true}
+      user_limit: {path: user.limit, type: float64, nullable: true}
+      user_balance: {path: user.balance, type: float64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $
+      cardinality: one
+      pagination: none
+
+  # Needs a key created by a workspace admin, in a workspace with audit logs
+  # enabled. Events come in (occurred_at, event_id) order and the cursor does
+  # not carry the filter, so the watermark is sent again on every page.
+  - name: audit_logs
+    path: /audit-logs/query
+    method: POST
+    body:
+      encoding: json
+      template:
+        order: asc
+        limit: 100
+    primary_key: [event_id]
+    fields:
+      event_id: string
+      event_type: string
+      event_version: int64
+      occurred_at: timestamptz
+      actor: json
+      auth: json
+      origin: json
+      request_context: json
+      outcome: json
+      resources: json
+      raw: {path: $, type: json, mode: remainder}
+    response:
+      records: $.data
+      pagination:
+        cursor:
+          response: cursor
+          request: body.cursor
+    incremental:
+      cursor_field: occurred_at
+      start_param: filter.occurred_at.gte
+      inject_into: body
+      comparator: time
+      checkpoint_key: audit_logs_occurred_at
+      overlap_seconds: 300
+
+  # Rows a Clay table's HTTP API column posts. Each table defines its own
+  # columns, so the body is kept whole and only the table name is projected.
+  # The delivery ID is the body hash, the only stable key a row has.
+  - name: table_rows_webhook
+    mode: webhook
+    primary_key: [delivery_id]
+    fields:
+      delivery_id: {delivery: provider_id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      table: string?
+      raw: {path: $, type: json, mode: remainder}
+
+discovery:
+  mode: static
+  default_resources:
+    - me
+    - routines
+    - credit_balance
