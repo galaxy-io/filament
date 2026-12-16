@@ -17,8 +17,11 @@ Each read and write pair resolves to one ingestion type. You need these names wh
 | `full_upsert` | Yes | After each written batch |
 | `incremental_append` | No | After each written batch |
 | `incremental_upsert` | Yes | After each written batch |
+| `incremental_delete` | Yes | After each written batch |
 | `cdc_append` | Yes | After the sink commits |
 | `cdc_merge` | Yes | After the sink commits |
+
+`incremental_delete` pairs an incremental read with the `delete` write mode, which only some sinks support.
 
 Filament checks the source policy, the sink's capabilities, primary keys and the cursor setting when it resolves the plan. A connector that advertises a mode still has to pass those checks.
 

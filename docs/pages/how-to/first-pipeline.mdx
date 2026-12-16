@@ -45,7 +45,7 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
         ```python quickstart.py
         from filament import Filament
 
-        filament = Filament(base_url="http://localhost:8080")
+        filament = Filament(base_url="http://localhost:8080", token="local")
 
         source = filament.connection.create(
             name="demo", kind="CONNECTOR_KIND_SOURCE", connector="sample",
@@ -55,6 +55,8 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
             name="console", kind="CONNECTOR_KIND_SINK", connector="stdout",
         ).connection
         ```
+
+        The Python client needs a token even when the server has sign-in turned off. Any value works there.
       </Tab>
       <Tab title="TypeScript">
         ```sh Terminal

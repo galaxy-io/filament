@@ -58,11 +58,13 @@ Each of these lists your pipelines.
     ```python Python
     from filament import Filament
 
-    filament = Filament(base_url="http://localhost:8080")
+    filament = Filament(base_url="http://localhost:8080", token="local")
 
     for pipeline in filament.pipeline.list().pipelines or []:
         print(pipeline.id, pipeline.name)
     ```
+
+    The Python client needs a token even when the server has sign-in turned off. Any value works there.
   </Tab>
   <Tab title="TypeScript">
     ```ts TypeScript

@@ -15,7 +15,7 @@ Connector ID `postgres`
 | **Continuous runs** | Yes, with CDC |
 | **Deletes** | Replicated with CDC only |
 | **Primary key** | Needed for incremental and CDC. A table without one can be read in full. |
-| **Resumes after a failure** | Yes, for tables with a primary key |
+| **Resumes after a failure** | Yes, for tables with a primary key. A full read of chosen partitions starts again. |
 | **Partitioned tables** | Read as one resource |
 
 ## Set up

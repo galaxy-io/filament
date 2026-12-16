@@ -285,6 +285,13 @@ async def forms(pg):
     await pg.evaluate(BOTTOM)
     await pg.wait_for_timeout(400)
     await shot(pg, "postgres-form-cdc")
+    # The guides create the publication by hand, so Filament does not manage it.
+    await d.get_by_text("Manage Publication").first.click()
+    await pg.wait_for_timeout(500)
+    await fill(pg, d, [("Enter Publication...", "filament")])
+    await pg.evaluate(BOTTOM)
+    await pg.wait_for_timeout(400)
+    await shot(pg, "postgres-form-publication")
 
     d = await open_form(pg, 1, "mysql")
     await fill(pg, d, db)

@@ -21,11 +21,13 @@ Everything Filament does is one HTTP call away. The API is plain JSON over `POST
     ```python Python
     from filament import Filament
 
-    filament = Filament(base_url="http://localhost:8080")
+    filament = Filament(base_url="http://localhost:8080", token="local")
 
     for connector in filament.connector.list().connectors or []:
         print(connector.name)
     ```
+
+    The Python client needs a token even when the server has sign-in turned off. Any value works there.
   </Tab>
   <Tab title="TypeScript">
     ```ts TypeScript

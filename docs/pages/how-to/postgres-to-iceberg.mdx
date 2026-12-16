@@ -61,9 +61,9 @@ Filament writes Parquet files to your object storage and commits them through yo
   <Step title="Connect PostgreSQL">
     <Tabs>
       <Tab title="Web app">
-        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details and set **Replication** to `cdc`.
+        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details and set **Replication** to **Change Data Capture**. Turn off **Manage Publication** and set **Publication** to `filament`, the one you created.
 
-        <img className="shot" src="/images/screenshots/postgres-form-cdc.png" alt="The PostgreSQL connection form with Replication set to Change Data Capture" />
+        <img className="shot" src="/images/screenshots/postgres-form-publication.png" alt="The PostgreSQL connection form with Change Data Capture, Manage Publication off and the publication named filament" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
