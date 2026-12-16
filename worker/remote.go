@@ -282,6 +282,30 @@ func (r *remote) PlanReplicationStream(ctx context.Context, source string, req f
 	return convert.ReplicationStreamPlanFromProto(resp.Msg.GetPlan()), nil
 }
 
+func (r *remote) CleanupReplicationStream(ctx context.Context, source string, cfg filament.Config, stream filament.ReplicationStream) (bool, error) {
+	ctx, cancel := deadline(ctx)
+	defer cancel()
+	var raw map[string]any
+	if cfg != nil {
+		raw = cfg.Raw()
+	}
+	config, err := convert.StructFromMap(raw)
+	if err != nil {
+		return false, err
+	}
+	consumer, err := convert.StructFromMap(stream.ConsumerConfig)
+	if err != nil {
+		return false, fmt.Errorf("consumer config: %w", err)
+	}
+	resp, err := r.client.CleanupReplicationStream(ctx, connect.NewRequest(&workerv1.CleanupReplicationStreamRequest{
+		Source: source, Config: config, ConsumerName: stream.ConsumerName, ConsumerConfig: consumer,
+	}))
+	if err != nil {
+		return false, fromConnect(err)
+	}
+	return resp.Msg.GetReleased(), nil
+}
+
 // deadline applies callTimeout only when the caller set no deadline of its own.
 func deadline(ctx context.Context) (context.Context, context.CancelFunc) {
 	if _, ok := ctx.Deadline(); ok {

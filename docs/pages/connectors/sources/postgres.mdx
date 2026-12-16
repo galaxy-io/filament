@@ -218,7 +218,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     **Publications**
 
     - By default the connector creates one publication for each route, named after the route's slot, and keeps its table list current with `publish = 'insert, update, delete'`.
-    - The publication is dropped with the slot when the route retires.
+    - The publication is dropped whenever Filament drops the slot.
     - Set `manage_publication=false` and name the `publication` when an administrator provisions one instead.
 
     **Column selection**
@@ -315,7 +315,21 @@ Set these on a pipeline, so two pipelines can read the same connection different
   <Accordion title="CDC cases that need care">
     **Slots**
 
-    - When a successor commits, Filament drops retired slots on the same source connection. If the source connection changed, or the pipeline was deleted without a successor, clean up the old database yourself. The generated consumer name is stored in the control database's `replication_streams.consumer_name` column.
+    A slot holds back WAL until it is read, so Filament drops a bounded route's slot once no later run needs it.
+
+    | Situation | Slot |
+    | --- | --- |
+    | A run fails or is canceled before the route has saved a position | Dropped. The next run starts over |
+    | A run fails after an earlier run saved a position | Kept, so the next run resumes without losing changes |
+    | A run is waiting, running or paused | Kept |
+    | A configuration change replaces the route's slot | Dropped |
+    | The pipeline or its source connection is deleted | Dropped once no run is executing |
+
+    - Starting over loses nothing a kept slot would have delivered. Without a saved position, a run reads the tables again, or with `snapshot_mode=none` starts from the current WAL position.
+    - A route that keeps failing gets a new slot on the first run after ten minutes without a saved position, so a short schedule can't keep an old slot alive.
+    - The control plane drops slots about a minute after their last run ends. It retries with a growing delay while the source can't be reached.
+    - A continuous pipeline keeps its slot after you stop or delete it. [Drop it yourself](/pages/how-to/troubleshooting#postgresql-cdc).
+    - Filament drops a slot using the source connection as it is now. If you point a connection at another database, clean up the old one yourself.
     - A "slot is active" error means another client still holds the route's slot.
     - A checkpoint older than the slot's confirmed position is a hard error. The WAL was consumed by another client, and the stream can't be replayed.
 

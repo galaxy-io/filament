@@ -310,9 +310,9 @@ type ReplicationStreamPlanner interface {
 	BindReplicationStream(config map[string]any, stream ReplicationStream) (map[string]any, error)
 }
 
-// ReplicationStreamCleaner releases a retired connector-side consumer after a
-// successor generation has committed successfully. Implementations must treat
-// an already-absent consumer as success.
+// ReplicationStreamCleaner releases a retired connector-side consumer, once no
+// run can continue from it. Implementations must treat an already-absent
+// consumer as success.
 type ReplicationStreamCleaner interface {
 	CleanupReplicationStream(ctx context.Context, stream ReplicationStream) error
 }

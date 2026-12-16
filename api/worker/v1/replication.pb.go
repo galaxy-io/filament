@@ -219,6 +219,122 @@ func (x *PlanReplicationStreamResponse) GetPlan() *ReplicationStreamPlan {
 	return nil
 }
 
+// CleanupReplicationStreamRequest names a retired consumer to release. config
+// is the source connection's config with its secrets resolved.
+type CleanupReplicationStreamRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Source         string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Config         *structpb.Struct       `protobuf:"bytes,2,opt,name=config,proto3" json:"config,omitempty"`
+	ConsumerName   string                 `protobuf:"bytes,3,opt,name=consumer_name,json=consumerName,proto3" json:"consumer_name,omitempty"`
+	ConsumerConfig *structpb.Struct       `protobuf:"bytes,4,opt,name=consumer_config,json=consumerConfig,proto3" json:"consumer_config,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CleanupReplicationStreamRequest) Reset() {
+	*x = CleanupReplicationStreamRequest{}
+	mi := &file_worker_v1_replication_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CleanupReplicationStreamRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CleanupReplicationStreamRequest) ProtoMessage() {}
+
+func (x *CleanupReplicationStreamRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_replication_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CleanupReplicationStreamRequest.ProtoReflect.Descriptor instead.
+func (*CleanupReplicationStreamRequest) Descriptor() ([]byte, []int) {
+	return file_worker_v1_replication_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *CleanupReplicationStreamRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *CleanupReplicationStreamRequest) GetConfig() *structpb.Struct {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *CleanupReplicationStreamRequest) GetConsumerName() string {
+	if x != nil {
+		return x.ConsumerName
+	}
+	return ""
+}
+
+func (x *CleanupReplicationStreamRequest) GetConsumerConfig() *structpb.Struct {
+	if x != nil {
+		return x.ConsumerConfig
+	}
+	return nil
+}
+
+// CleanupReplicationStreamResponse reports whether the source keeps consumers,
+// and so had one to release.
+type CleanupReplicationStreamResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Released      bool                   `protobuf:"varint,1,opt,name=released,proto3" json:"released,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CleanupReplicationStreamResponse) Reset() {
+	*x = CleanupReplicationStreamResponse{}
+	mi := &file_worker_v1_replication_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CleanupReplicationStreamResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CleanupReplicationStreamResponse) ProtoMessage() {}
+
+func (x *CleanupReplicationStreamResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_replication_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CleanupReplicationStreamResponse.ProtoReflect.Descriptor instead.
+func (*CleanupReplicationStreamResponse) Descriptor() ([]byte, []int) {
+	return file_worker_v1_replication_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CleanupReplicationStreamResponse) GetReleased() bool {
+	if x != nil {
+		return x.Released
+	}
+	return false
+}
+
 var File_worker_v1_replication_proto protoreflect.FileDescriptor
 
 const file_worker_v1_replication_proto_rawDesc = "" +
@@ -237,7 +353,14 @@ const file_worker_v1_replication_proto_rawDesc = "" +
 	"\x0fconsumer_config\x18\x03 \x01(\v2\x17.google.protobuf.StructR\x0econsumerConfig\x12D\n" +
 	"\x11continuity_config\x18\x04 \x01(\v2\x17.google.protobuf.StructR\x10continuityConfig\"U\n" +
 	"\x1dPlanReplicationStreamResponse\x124\n" +
-	"\x04plan\x18\x01 \x01(\v2 .worker.v1.ReplicationStreamPlanR\x04planB\x9c\x01\n" +
+	"\x04plan\x18\x01 \x01(\v2 .worker.v1.ReplicationStreamPlanR\x04plan\"\xd1\x01\n" +
+	"\x1fCleanupReplicationStreamRequest\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12/\n" +
+	"\x06config\x18\x02 \x01(\v2\x17.google.protobuf.StructR\x06config\x12#\n" +
+	"\rconsumer_name\x18\x03 \x01(\tR\fconsumerName\x12@\n" +
+	"\x0fconsumer_config\x18\x04 \x01(\v2\x17.google.protobuf.StructR\x0econsumerConfig\">\n" +
+	" CleanupReplicationStreamResponse\x12\x1a\n" +
+	"\breleased\x18\x01 \x01(\bR\breleasedB\x9c\x01\n" +
 	"\rcom.worker.v1B\x10ReplicationProtoP\x01Z4github.com/galaxy-io/filament/api/worker/v1;workerv1\xa2\x02\x03WXX\xaa\x02\tWorker.V1\xca\x02\tWorker\\V1\xe2\x02\x15Worker\\V1\\GPBMetadata\xea\x02\n" +
 	"Worker::V1b\x06proto3"
 
@@ -253,25 +376,29 @@ func file_worker_v1_replication_proto_rawDescGZIP() []byte {
 	return file_worker_v1_replication_proto_rawDescData
 }
 
-var file_worker_v1_replication_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_worker_v1_replication_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_worker_v1_replication_proto_goTypes = []any{
-	(*PlanReplicationStreamRequest)(nil),  // 0: worker.v1.PlanReplicationStreamRequest
-	(*ReplicationStreamPlan)(nil),         // 1: worker.v1.ReplicationStreamPlan
-	(*PlanReplicationStreamResponse)(nil), // 2: worker.v1.PlanReplicationStreamResponse
-	(*structpb.Struct)(nil),               // 3: google.protobuf.Struct
-	(v1.ExecutionMode)(0),                 // 4: ingestion.v1.ExecutionMode
+	(*PlanReplicationStreamRequest)(nil),     // 0: worker.v1.PlanReplicationStreamRequest
+	(*ReplicationStreamPlan)(nil),            // 1: worker.v1.ReplicationStreamPlan
+	(*PlanReplicationStreamResponse)(nil),    // 2: worker.v1.PlanReplicationStreamResponse
+	(*CleanupReplicationStreamRequest)(nil),  // 3: worker.v1.CleanupReplicationStreamRequest
+	(*CleanupReplicationStreamResponse)(nil), // 4: worker.v1.CleanupReplicationStreamResponse
+	(*structpb.Struct)(nil),                  // 5: google.protobuf.Struct
+	(v1.ExecutionMode)(0),                    // 6: ingestion.v1.ExecutionMode
 }
 var file_worker_v1_replication_proto_depIdxs = []int32{
-	3, // 0: worker.v1.PlanReplicationStreamRequest.config:type_name -> google.protobuf.Struct
-	4, // 1: worker.v1.PlanReplicationStreamRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	3, // 2: worker.v1.ReplicationStreamPlan.consumer_config:type_name -> google.protobuf.Struct
-	3, // 3: worker.v1.ReplicationStreamPlan.continuity_config:type_name -> google.protobuf.Struct
+	5, // 0: worker.v1.PlanReplicationStreamRequest.config:type_name -> google.protobuf.Struct
+	6, // 1: worker.v1.PlanReplicationStreamRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	5, // 2: worker.v1.ReplicationStreamPlan.consumer_config:type_name -> google.protobuf.Struct
+	5, // 3: worker.v1.ReplicationStreamPlan.continuity_config:type_name -> google.protobuf.Struct
 	1, // 4: worker.v1.PlanReplicationStreamResponse.plan:type_name -> worker.v1.ReplicationStreamPlan
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	5, // 5: worker.v1.CleanupReplicationStreamRequest.config:type_name -> google.protobuf.Struct
+	5, // 6: worker.v1.CleanupReplicationStreamRequest.consumer_config:type_name -> google.protobuf.Struct
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_worker_v1_replication_proto_init() }
@@ -285,7 +412,7 @@ func file_worker_v1_replication_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_worker_v1_replication_proto_rawDesc), len(file_worker_v1_replication_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
