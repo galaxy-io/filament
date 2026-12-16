@@ -131,30 +131,32 @@ func TestApplyStandardQueueBatchSplitting(t *testing.T) {
 
 func TestApplyFIFOQueueOrderingAndPartialRetry(t *testing.T) {
 	mock := &mockSQS{}
-	// First call sends 10 entries; entry "2" is throttled.
-	// Second call must retry ONLY entry "2" BEFORE sending the remaining 2 entries.
+	// 4 rows alternating grp-0 and grp-1:
+	// Call 0 packs [0 (grp-0), 1 (grp-1)]. Entry 0 is throttled, entry 1 succeeds.
+	// Call 1 must retry ONLY entry 0 (grp-0) BEFORE [2 (grp-0), 3 (grp-1)] are sent.
 	mock.sendFn = func(call int, entries []types.SendMessageBatchRequestEntry) (*sqs.SendMessageBatchOutput, error) {
-		if call == 0 {
-			var succ []types.SendMessageBatchResultEntry
-			for _, e := range entries {
-				if aws.ToString(e.Id) == "2" {
-					continue
-				}
-				succ = append(succ, types.SendMessageBatchResultEntry{Id: e.Id, MessageId: aws.String("ok")})
+		seen := make(map[string]struct{}, len(entries))
+		for _, e := range entries {
+			gid := aws.ToString(e.MessageGroupId)
+			if _, dup := seen[gid]; dup {
+				t.Fatalf("call %d packed multiple entries for FIFO group %q in one batch", call, gid)
 			}
+			seen[gid] = struct{}{}
+		}
+		if call == 0 {
 			return &sqs.SendMessageBatchOutput{
-				Successful: succ,
+				Successful: []types.SendMessageBatchResultEntry{{Id: entries[1].Id, MessageId: aws.String("ok")}},
 				Failed: []types.BatchResultErrorEntry{{
-					Id:          aws.String("2"),
+					Id:          entries[0].Id,
 					Code:        aws.String("RequestThrottled"),
 					Message:     aws.String("Rate exceeded"),
 					SenderFault: true,
 				}},
 			}, nil
 		}
-		var succ []types.SendMessageBatchResultEntry
-		for _, e := range entries {
-			succ = append(succ, types.SendMessageBatchResultEntry{Id: e.Id, MessageId: aws.String("ok")})
+		succ := make([]types.SendMessageBatchResultEntry, len(entries))
+		for i, e := range entries {
+			succ[i] = types.SendMessageBatchResultEntry{Id: e.Id, MessageId: aws.String("ok")}
 		}
 		return &sqs.SendMessageBatchOutput{Successful: succ}, nil
 	}
@@ -172,12 +174,8 @@ func TestApplyFIFOQueueOrderingAndPartialRetry(t *testing.T) {
 	}
 	s.lifecycle.Open()
 
-	ops := make([]filament.Operation, 12)
-	for i := range ops {
-		ops[i] = filament.OpUpdate
-	}
-	ops[11] = filament.OpDelete
-	batch := buildTestBatch(t, "orders", 12, true, ops)
+	ops := []filament.Operation{filament.OpInsert, filament.OpUpdate, filament.OpUpdate, filament.OpDelete}
+	batch := buildTestBatch(t, "orders", 4, true, ops)
 	defer batch.Release()
 
 	policy := filament.WritePolicy{Capability: filament.WritePolicyCapability{
@@ -194,11 +192,14 @@ func TestApplyFIFOQueueOrderingAndPartialRetry(t *testing.T) {
 	if len(mock.batches) != 3 {
 		t.Fatalf("expected 3 SendMessageBatch calls (chunk1, retry, chunk2), got %d", len(mock.batches))
 	}
-	if len(mock.batches[1]) != 1 || aws.ToString(mock.batches[1][0].Id) != "2" {
-		t.Fatalf("expected second call to retry only throttled entry '2' before chunk2, got %+v", mock.batches[1])
+	if len(mock.batches[0]) != 2 {
+		t.Fatalf("expected chunk1 to pack 2 entries (1 per group), got %d", len(mock.batches[0]))
 	}
-	if len(mock.batches[2]) != 2 {
-		t.Fatalf("expected third call to send remaining 2 entries, got %d", len(mock.batches[2]))
+	if len(mock.batches[1]) != 1 || aws.ToString(mock.batches[1][0].Id) != "0" {
+		t.Fatalf("expected second call to retry only throttled entry '0' before chunk2, got %+v", mock.batches[1])
+	}
+	if len(mock.batches[2]) != 2 || aws.ToString(mock.batches[2][0].Id) != "2" {
+		t.Fatalf("expected third call to send remaining 2 entries starting at '2', got %+v", mock.batches[2])
 	}
 	if got := aws.ToString(mock.batches[0][0].MessageGroupId); got != "grp-0" {
 		t.Errorf("MessageGroupId = %q, want grp-0 from group_id_field", got)
@@ -223,7 +224,7 @@ func TestEncodeRejectsOversizedRow(t *testing.T) {
 
 	s := New()
 	s.cfg = config{queueURL: "https://sqs.us-east-1.amazonaws.com/123/q"}
-	if _, _, err := s.encode(batch, time.Now()); err == nil || !strings.Contains(err.Error(), "exceeds maximum SQS message size") {
+	if _, _, err := s.encode(batch); err == nil || !strings.Contains(err.Error(), "exceeds maximum SQS message size") {
 		t.Fatalf("expected oversized error, got %v", err)
 	}
 }
@@ -260,8 +261,30 @@ func TestNonRetryableSenderFaultFailsImmediately(t *testing.T) {
 	if len(mock.batches) != 1 {
 		t.Fatalf("expected 1 call without retries on non-retryable fault, got %d", len(mock.batches))
 	}
-	if closeErr := s.Close(context.Background()); errors.Is(closeErr, err) {
-		// No entries succeeded, so local failure shouldn't mark destination uncertain.
-		t.Fatalf("expected clean close when 0 messages succeeded, got %v", closeErr)
+}
+
+func TestSubmittedBatchFailureMarksUncertain(t *testing.T) {
+	mock := &mockSQS{
+		sendFn: func(int, []types.SendMessageBatchRequestEntry) (*sqs.SendMessageBatchOutput, error) {
+			return nil, errors.New("connection reset by peer")
+		},
+	}
+	s := New()
+	s.client = mock
+	s.cfg = config{queueURL: "https://sqs.us-east-1.amazonaws.com/123/q", maxRetries: 0, timeout: 5 * time.Second}
+	s.lifecycle.Open()
+
+	batch := buildTestBatch(t, "orders", 1, false, nil)
+	defer batch.Release()
+	policy := filament.WritePolicy{Capability: filament.WritePolicyCapability{
+		Mode:       filament.WriteAppend,
+		AcceptsOps: []filament.Operation{filament.OpInsert},
+	}}
+	_ = s.Begin(context.Background())
+	if _, err := s.Apply(context.Background(), batch, filament.ApplyOptions{Policy: policy}); err == nil {
+		t.Fatal("expected Apply error")
+	}
+	if closeErr := s.Close(context.Background()); closeErr == nil || !strings.Contains(closeErr.Error(), "destination quiescence is unproven") {
+		t.Fatalf("expected uncertain Close error after submitted batch failure, got %v", closeErr)
 	}
 }

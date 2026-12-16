@@ -137,7 +137,7 @@ func (s *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
 		return empty, s.fail(err)
 	}
-	entries, acc, err := s.encode(b, time.Now())
+	entries, acc, err := s.encode(b)
 	if err != nil {
 		return empty, s.fail(err)
 	}

@@ -79,7 +79,7 @@ func TestResolvePipelineConfig(t *testing.T) {
 	c, err := resolve(filament.NewConfig(map[string]any{
 		"queue_url":        "https://sqs.us-east-1.amazonaws.com/123456789012/events.fifo",
 		"message_group_id": "{tenant}-{resource}",
-		"max_retries":      "3",
+		"max_retries":      3,
 		"publish_timeout":  "15s",
 	}), "acme")
 	if err != nil {
@@ -95,13 +95,26 @@ func TestResolvePipelineConfig(t *testing.T) {
 		t.Errorf("maxRetries = %d, want 3", c.maxRetries)
 	}
 
+	cZero, err := resolve(filament.NewConfig(map[string]any{
+		"queue_url":   "https://sqs.us-east-1.amazonaws.com/123456789012/events",
+		"max_retries": 0,
+	}), "acme")
+	if err != nil {
+		t.Fatalf("resolve() with max_retries=0 unexpected error: %v", err)
+	}
+	if cZero.maxRetries != 0 {
+		t.Errorf("maxRetries = %d, want explicit 0", cZero.maxRetries)
+	}
+
 	if _, err := resolve(filament.NewConfig(map[string]any{"queue_url": "not-a-url"}), "acme"); err == nil {
 		t.Error("expected error for invalid queue_url")
 	}
-	if _, err := resolve(filament.NewConfig(map[string]any{
-		"queue_url":   "https://sqs.us-east-1.amazonaws.com/123/q",
-		"max_retries": "99",
-	}), "acme"); err == nil {
-		t.Error("expected error for out-of-range max_retries")
+	for _, badRetries := range []any{-1, 21, "99", "abc"} {
+		if _, err := resolve(filament.NewConfig(map[string]any{
+			"queue_url":   "https://sqs.us-east-1.amazonaws.com/123/q",
+			"max_retries": badRetries,
+		}), "acme"); err == nil {
+			t.Errorf("expected error for invalid max_retries=%v", badRetries)
+		}
 	}
 }

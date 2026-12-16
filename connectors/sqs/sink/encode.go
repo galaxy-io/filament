@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
@@ -41,35 +42,23 @@ type encodedEntry struct {
 
 // encode validates the complete batch and builds SQS batch entries before any
 // message is sent.
-func (s *Sink) encode(b *arrowbatch.Batch, now time.Time) ([]encodedEntry, encoded, error) {
+func (s *Sink) encode(b *arrowbatch.Batch) ([]encodedEntry, encoded, error) {
 	if b.Operations().Len() != 0 && b.Operations().Len() != b.NumRows() {
 		return nil, encoded{}, fmt.Errorf("sqs sink: operation count differs from row count")
 	}
 	rows := b.Rows()
 	enc := jsonencoder.NewEncoder(rows.Schema())
 
-	var ids *array.String
-	if fields := rows.Schema().FieldIndices(rowmodel.EventIDField); len(fields) > 0 {
-		if len(fields) != 1 {
-			return nil, encoded{}, fmt.Errorf("sqs sink: duplicate event ID column")
-		}
-		var ok bool
-		ids, ok = rows.Column(fields[0]).(*array.String)
-		if !ok {
-			return nil, encoded{}, fmt.Errorf("sqs sink: event ID must be a string column")
-		}
+	ids, err := optionalStringCol(rows, rowmodel.EventIDField, "event ID")
+	if err != nil {
+		return nil, encoded{}, err
 	}
 
 	var groupCol *array.String
 	if s.cfg.isFIFO && s.cfg.groupIDField != "" {
-		if fields := rows.Schema().FieldIndices(s.cfg.groupIDField); len(fields) == 1 {
-			col, ok := rows.Column(fields[0]).(*array.String)
-			if !ok {
-				return nil, encoded{}, fmt.Errorf("sqs sink: group_id_field %q must be a string column", s.cfg.groupIDField)
-			}
-			groupCol = col
-		} else if len(fields) > 1 {
-			return nil, encoded{}, fmt.Errorf("sqs sink: duplicate group_id_field column %q", s.cfg.groupIDField)
+		groupCol, err = optionalStringCol(rows, s.cfg.groupIDField, fmt.Sprintf("group_id_field %q", s.cfg.groupIDField))
+		if err != nil {
+			return nil, encoded{}, err
 		}
 	}
 
@@ -78,7 +67,7 @@ func (s *Sink) encode(b *arrowbatch.Batch, now time.Time) ([]encodedEntry, encod
 		return nil, encoded{}, fmt.Errorf("sqs sink: message_group_id expanded to empty string for resource %q", b.Resource)
 	}
 
-	ts := now.UTC().Format(time.RFC3339Nano)
+	ts := time.Now().UTC().Format(time.RFC3339Nano)
 	entries := make([]encodedEntry, 0, b.NumRows())
 	var acc encoded
 
@@ -144,6 +133,21 @@ func (s *Sink) encode(b *arrowbatch.Batch, now time.Time) ([]encodedEntry, encod
 		entries = append(entries, encodedEntry{entry: entry, size: entrySize})
 	}
 	return entries, acc, nil
+}
+
+func optionalStringCol(rows arrow.RecordBatch, name, label string) (*array.String, error) {
+	fields := rows.Schema().FieldIndices(name)
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	if len(fields) != 1 {
+		return nil, fmt.Errorf("sqs sink: duplicate %s column", label)
+	}
+	col, ok := rows.Column(fields[0]).(*array.String)
+	if !ok {
+		return nil, fmt.Errorf("sqs sink: %s must be a string column", label)
+	}
+	return col, nil
 }
 
 func messageSize(bodyLen int, attrs map[string]types.MessageAttributeValue) int {

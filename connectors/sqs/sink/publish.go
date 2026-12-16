@@ -14,19 +14,21 @@ import (
 const baseRetryDelay = 100 * time.Millisecond
 
 // publishMessages sends entries in SendMessageBatch chunks of at most 10 entries
-// and 1 MiB total payload. Partial failures are retried in-order before
-// advancing to the next batch so FIFO group ordering is preserved.
+// and 1 MiB total payload. On FIFO queues, each chunk contains at most one entry
+// per MessageGroupId so partial-failure retries never reorder messages within
+// a group. Any error after a batch is submitted marks the destination outcome
+// uncertain so Close will not report a clean session.
 func (s *Sink) publishMessages(ctx context.Context, entries []encodedEntry) error {
 	if len(entries) == 0 {
 		return ctx.Err()
 	}
-	sentAny := false
+	submitted := false
 	for start := 0; start < len(entries); {
-		end := nextBatchEnd(entries, start)
+		end := nextBatchEnd(entries, start, s.cfg.isFIFO)
 		chunk := entries[start:end]
-		if err := s.sendChunk(ctx, chunk, &sentAny); err != nil {
-			if sentAny {
-				s.uncertain = errors.Join(errors.New("sqs sink: partial batch published"), err)
+		if err := s.sendChunk(ctx, chunk, &submitted); err != nil {
+			if submitted {
+				s.uncertain = errors.Join(errors.New("sqs sink: destination quiescence is unproven"), err)
 				return s.uncertain
 			}
 			return err
@@ -36,12 +38,23 @@ func (s *Sink) publishMessages(ctx context.Context, entries []encodedEntry) erro
 	return nil
 }
 
-func nextBatchEnd(entries []encodedEntry, start int) int {
+func nextBatchEnd(entries []encodedEntry, start int, fifo bool) int {
 	totalBytes := 0
 	end := start
+	var seenGroups map[string]struct{}
+	if fifo {
+		seenGroups = make(map[string]struct{}, maxBatchEntries)
+	}
 	for end < len(entries) && end-start < maxBatchEntries {
 		if totalBytes+entries[end].size > maxMessageBytes {
 			break
+		}
+		if fifo {
+			gid := aws.ToString(entries[end].entry.MessageGroupId)
+			if _, exists := seenGroups[gid]; exists {
+				break
+			}
+			seenGroups[gid] = struct{}{}
 		}
 		totalBytes += entries[end].size
 		end++
@@ -53,7 +66,7 @@ func nextBatchEnd(entries []encodedEntry, start int) int {
 	return end
 }
 
-func (s *Sink) sendChunk(ctx context.Context, chunk []encodedEntry, sentAny *bool) error {
+func (s *Sink) sendChunk(ctx context.Context, chunk []encodedEntry, submitted *bool) error {
 	pending := make([]types.SendMessageBatchRequestEntry, len(chunk))
 	for i := range chunk {
 		pending[i] = chunk[i].entry
@@ -63,6 +76,7 @@ func (s *Sink) sendChunk(ctx context.Context, chunk []encodedEntry, sentAny *boo
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		*submitted = true
 		reqCtx, cancel := context.WithTimeout(ctx, s.cfg.timeout)
 		resp, err := s.client.SendMessageBatch(reqCtx, &sqs.SendMessageBatchInput{
 			QueueUrl: aws.String(s.cfg.queueURL),
@@ -71,9 +85,6 @@ func (s *Sink) sendChunk(ctx context.Context, chunk []encodedEntry, sentAny *boo
 		cancel()
 
 		if err == nil {
-			if len(resp.Successful) > 0 {
-				*sentAny = true
-			}
 			if len(resp.Failed) == 0 {
 				return nil
 			}

@@ -54,14 +54,20 @@ func resolve(cfg filament.Config, tenant string) (config, error) {
 	).Replace(c.messageGroupID)
 
 	if cfg.Has("max_retries") {
-		raw := strings.TrimSpace(cfg.String("max_retries"))
-		if raw != "" {
-			v, err := strconv.Atoi(raw)
-			if err != nil || v < 0 || v > maxAllowedRetries {
+		var v int
+		if raw := strings.TrimSpace(cfg.String("max_retries")); raw != "" {
+			parsedRetries, err := strconv.Atoi(raw)
+			if err != nil {
 				return c, fmt.Errorf("sqs sink: max_retries must be between 0 and %d", maxAllowedRetries)
 			}
-			c.maxRetries = v
+			v = parsedRetries
+		} else {
+			v = cfg.Int("max_retries")
 		}
+		if v < 0 || v > maxAllowedRetries {
+			return c, fmt.Errorf("sqs sink: max_retries must be between 0 and %d", maxAllowedRetries)
+		}
+		c.maxRetries = v
 	}
 	if cfg.Has("publish_timeout") {
 		raw := strings.TrimSpace(cfg.String("publish_timeout"))
