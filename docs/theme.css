@@ -119,9 +119,10 @@ html.dark #content-area svg .nodeLabel {
 #content .tabs + span,
 #content .tabs + p { display: block; margin-top: 8px !important; }
 
-/* Label and value rows inside a card, used on the replication modes page. */
-#content .gx-facts { margin-top: 14px; border-top: 1px solid var(--gx-line-solid); }
-#content .gx-facts > div { display: flex; gap: 16px; padding: 9px 0; border-bottom: 1px dotted var(--gx-line); font-size: 14px; line-height: 1.45; }
-#content .gx-facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
-#content .gx-facts > div > span:first-child { flex: 0 0 84px; font-family: var(--gx-mono, ui-monospace, monospace); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--gx-muted); padding-top: 2px; }
-#content .gx-facts > div > span:last-child { color: var(--gx-ink); }
+/* Facts inside a card. Each one is a small label with its value under it,
+   so a narrow card never wraps a value beside its label. */
+#content .gx-facts { display: grid; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--gx-line-solid); }
+#content .gx-facts > div { display: block; padding: 0; border: 0; }
+#content .gx-facts > div > span { display: block; }
+#content .gx-facts > div > span:first-child { font-family: var(--gx-mono, ui-monospace, monospace); font-size: 11px; line-height: 16px; letter-spacing: .08em; text-transform: uppercase; color: var(--gx-subtle); margin-bottom: 2px; padding-top: 0; flex: none; }
+#content .gx-facts > div > span:last-child { font-size: 15px; line-height: 1.45; color: var(--gx-ink); }
