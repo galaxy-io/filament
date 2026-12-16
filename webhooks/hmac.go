@@ -58,13 +58,16 @@ type HMACSignature struct {
 	Encoding string `json:"encoding,omitempty"`
 }
 
-// HMACTimestamp locates the signing time in its own header or as an entry
-// of the signature header's pairs. Format is unix, seconds since the epoch
-// (the default), or http_date, an RFC 9110 HTTP-date such as
-// "Mon, 02 Jan 2006 22:04:05 GMT". The signed content uses the value as sent.
+// HMACTimestamp locates the signing time in its own header, as an entry of
+// the signature header's pairs, or at a gjson path in the body, such as
+// Linear's webhookTimestamp. Format is unix, seconds since the epoch (the
+// default), unix_ms, milliseconds since the epoch, or http_date, an RFC 9110
+// HTTP-date such as "Mon, 02 Jan 2006 22:04:05 GMT". The signed content uses
+// the value as sent. A body timestamp is signed as part of the body.
 type HMACTimestamp struct {
 	Header string `json:"header,omitempty"`
 	Pair   string `json:"pair,omitempty"`
+	Body   string `json:"body,omitempty"`
 	Format string `json:"format,omitempty"`
 	// ToleranceSeconds bounds clock skew and replay. It defaults to 300.
 	ToleranceSeconds int `json:"tolerance_seconds,omitempty"`
@@ -79,6 +82,7 @@ type HMACKey struct {
 
 const (
 	timestampUnix     = "unix"
+	timestampUnixMS   = "unix_ms"
 	timestampHTTPDate = "http_date"
 
 	encodingRaw    = "raw"
@@ -198,13 +202,20 @@ func (v *hmacVerifier) normalizeTimestamp(signsTimestamp bool) error {
 		}
 		return nil
 	}
-	if !signsTimestamp {
-		// An unsigned timestamp can be replaced on a replayed request, so
-		// checking its age would prove nothing.
-		return errors.New("hmac: timestamp is configured but signed does not include {timestamp}")
+	sources := 0
+	for _, source := range []string{ts.Header, ts.Pair, ts.Body} {
+		if source != "" {
+			sources++
+		}
 	}
-	if (ts.Header == "") == (ts.Pair == "") {
-		return errors.New("hmac: timestamp needs exactly one of header or pair")
+	if sources != 1 {
+		return errors.New("hmac: timestamp needs exactly one of header, pair or body")
+	}
+	if !signsTimestamp && ts.Body == "" {
+		// An unsigned timestamp can be replaced on a replayed request, so
+		// checking its age would prove nothing. Every signature covers the
+		// body, so a body timestamp is always signed.
+		return errors.New("hmac: timestamp is configured but signed does not include {timestamp}")
 	}
 	if ts.Pair != "" && v.signature.Pair == "" {
 		return errors.New("hmac: timestamp.pair needs signature.pair")
@@ -215,7 +226,7 @@ func (v *hmacVerifier) normalizeTimestamp(signsTimestamp bool) error {
 	switch ts.Format {
 	case "":
 		ts.Format = timestampUnix
-	case timestampUnix, timestampHTTPDate:
+	case timestampUnix, timestampUnixMS, timestampHTTPDate:
 	default:
 		return fmt.Errorf("hmac: unknown timestamp format %q", ts.Format)
 	}
@@ -281,7 +292,7 @@ func (v hmacVerifier) check(header http.Header, body []byte, id string, keys [][
 	var timestamp string
 	if v.timestamp != nil {
 		var ok bool
-		if timestamp, ok = v.signingTime(header, pairs); !ok {
+		if timestamp, ok = v.signingTime(header, body, pairs); !ok {
 			return ErrUnauthorized
 		}
 		signedAt, err := v.parseTime(timestamp)
@@ -342,7 +353,11 @@ func (v hmacVerifier) candidates(value string) ([]string, map[string][]string) {
 	return pairs[v.signature.Pair], pairs
 }
 
-func (v hmacVerifier) signingTime(header http.Header, pairs map[string][]string) (string, bool) {
+func (v hmacVerifier) signingTime(header http.Header, body []byte, pairs map[string][]string) (string, bool) {
+	if v.timestamp.Body != "" {
+		value, ok := ValueSource{Body: v.timestamp.Body}.lookup(header, body)
+		return value, ok && value != ""
+	}
 	var values []string
 	if v.timestamp.Header != "" {
 		values = header.Values(v.timestamp.Header)
@@ -359,11 +374,14 @@ func (v hmacVerifier) parseTime(value string) (time.Time, error) {
 	if v.timestamp.Format == timestampHTTPDate {
 		return http.ParseTime(value)
 	}
-	seconds, err := strconv.ParseInt(value, 10, 64)
+	n, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
 		return time.Time{}, err
 	}
-	return time.Unix(seconds, 0), nil
+	if v.timestamp.Format == timestampUnixMS {
+		return time.UnixMilli(n), nil
+	}
+	return time.Unix(n, 0), nil
 }
 
 func (v hmacVerifier) content(body []byte, timestamp, id string) []byte {

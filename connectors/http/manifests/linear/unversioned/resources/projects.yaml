@@ -1,0 +1,329 @@
+# Projects, their milestones, status updates and reference data.
+resources:
+  - name: projects
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      name: string
+      description: string?
+      url: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      auto_archived_at: {path: autoArchivedAt, type: timestamptz, nullable: true}
+      canceled_at: {path: canceledAt, type: timestamptz, nullable: true}
+      color: string?
+      completed_at: {path: completedAt, type: timestamptz, nullable: true}
+      completed_issue_count_history: {path: completedIssueCountHistory, type: json, nullable: true}
+      completed_scope_history: {path: completedScopeHistory, type: json, nullable: true}
+      content: string?
+      converted_from_issue_id: {path: convertedFromIssue.id, type: string, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      document_content_id: {path: documentContent.id, type: string, nullable: true}
+      frequency_resolution: {path: frequencyResolution, type: string, nullable: true}
+      health: string?
+      health_updated_at: {path: healthUpdatedAt, type: timestamptz, nullable: true}
+      icon: string?
+      in_progress_scope_history: {path: inProgressScopeHistory, type: json, nullable: true}
+      integrations_settings_id: {path: integrationsSettings.id, type: string, nullable: true}
+      issue_count_history: {path: issueCountHistory, type: json, nullable: true}
+      label_ids: {path: labelIds, type: json, nullable: true}
+      last_applied_template_id: {path: lastAppliedTemplate.id, type: string, nullable: true}
+      last_update_id: {path: lastUpdate.id, type: string, nullable: true}
+      lead_id: {path: lead.id, type: string, nullable: true}
+      microsoft_teams_channel_id: {path: microsoftTeamsChannelId, type: string, nullable: true}
+      priority: int64?
+      priority_label: {path: priorityLabel, type: string, nullable: true}
+      priority_sort_order: {path: prioritySortOrder, type: float64, nullable: true}
+      progress: float64?
+      project_update_reminders_paused_until_at: {path: projectUpdateRemindersPausedUntilAt, type: timestamptz, nullable: true}
+      scope: float64?
+      scope_history: {path: scopeHistory, type: json, nullable: true}
+      slack_channel_id: {path: slackChannelId, type: string, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      start_date: {path: startDate, type: date, nullable: true}
+      start_date_resolution: {path: startDateResolution, type: string, nullable: true}
+      started_at: {path: startedAt, type: timestamptz, nullable: true}
+      status_id: {path: status.id, type: string, nullable: true}
+      target_date: {path: targetDate, type: date, nullable: true}
+      target_date_resolution: {path: targetDateResolution, type: string, nullable: true}
+      trashed: bool?
+      update_reminder_frequency: {path: updateReminderFrequency, type: float64, nullable: true}
+      update_reminder_frequency_in_weeks: {path: updateReminderFrequencyInWeeks, type: float64, nullable: true}
+      update_reminders_day: {path: updateRemindersDay, type: string, nullable: true}
+      update_reminders_hour: {path: updateRemindersHour, type: float64, nullable: true}
+      teams: {path: teams.nodes, type: json, nullable: true}
+      members: {path: members.nodes, type: json, nullable: true}
+      external_links: {path: externalLinks.nodes, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Projects($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            projects(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt autoArchivedAt canceledAt color completedAt completedIssueCountHistory
+                completedScopeHistory content convertedFromIssue { id } createdAt creator { id } description
+                documentContent { id } frequencyResolution health healthUpdatedAt icon inProgressScopeHistory
+                integrationsSettings { id } issueCountHistory labelIds lastAppliedTemplate { id }
+                lastUpdate { id } lead { id } microsoftTeamsChannelId name priority priorityLabel
+                prioritySortOrder progress projectUpdateRemindersPausedUntilAt scope scopeHistory slackChannelId
+                slugId sortOrder startDate startDateResolution startedAt status { id } targetDate
+                targetDateResolution trashed updateReminderFrequency updateReminderFrequencyInWeeks
+                updateRemindersDay updateRemindersHour updatedAt url teams(first: 50) { nodes { id } }
+                members(first: 50) { nodes { id } } externalLinks(first: 50) { nodes { id label url sortOrder } }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 25
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.projects.nodes
+      pagination:
+        cursor:
+          response: data.projects.pageInfo.endCursor
+          request: body.variables.after
+          more: data.projects.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: projects_updated_at
+      comparator: time
+  - name: project_milestones
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      description: string?
+      document_content_id: {path: documentContent.id, type: string, nullable: true}
+      name: string?
+      progress: float64?
+      project_id: {path: project.id, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      status: string?
+      target_date: {path: targetDate, type: date, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ProjectMilestones($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            projectMilestones(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt createdAt description documentContent { id } name progress project { id } sortOrder
+                status targetDate updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.projectMilestones.nodes
+      pagination:
+        cursor:
+          response: data.projectMilestones.pageInfo.endCursor
+          request: body.variables.after
+          more: data.projectMilestones.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: project_milestones_updated_at
+      comparator: time
+  - name: project_updates
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      body: string?
+      comment_count: {path: commentCount, type: int64, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      diff: json?
+      diff_markdown: {path: diffMarkdown, type: string, nullable: true}
+      edited_at: {path: editedAt, type: timestamptz, nullable: true}
+      health: string?
+      is_diff_hidden: {path: isDiffHidden, type: bool, nullable: true}
+      is_stale: {path: isStale, type: bool, nullable: true}
+      project_id: {path: project.id, type: string, nullable: true}
+      reaction_data: {path: reactionData, type: json, nullable: true}
+      short_summary: {path: shortSummary, type: string, nullable: true}
+      slug_id: {path: slugId, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      user_id: {path: user.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ProjectUpdates($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            projectUpdates(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt body commentCount createdAt diff diffMarkdown editedAt health isDiffHidden isStale
+                project { id } reactionData shortSummary slugId updatedAt url user { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.projectUpdates.nodes
+      pagination:
+        cursor:
+          response: data.projectUpdates.pageInfo.endCursor
+          request: body.variables.after
+          more: data.projectUpdates.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: project_updates_updated_at
+      comparator: time
+  - name: project_statuses
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      description: string?
+      indefinite: bool?
+      name: string?
+      position: float64?
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ProjectStatuses($first: Int!, $after: String) {
+            projectStatuses(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt color createdAt description indefinite name position type updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.projectStatuses.nodes
+      pagination:
+        cursor:
+          response: data.projectStatuses.pageInfo.endCursor
+          request: body.variables.after
+          more: data.projectStatuses.pageInfo.hasNextPage
+          null_terminates: true
+  - name: project_labels
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      description: string?
+      group_type: {path: groupType, type: string, nullable: true}
+      inherited_from_id: {path: inheritedFrom.id, type: string, nullable: true}
+      is_group: {path: isGroup, type: bool, nullable: true}
+      last_applied_at: {path: lastAppliedAt, type: timestamptz, nullable: true}
+      name: string?
+      parent_id: {path: parent.id, type: string, nullable: true}
+      retired_by_id: {path: retiredBy.id, type: string, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ProjectLabels($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            projectLabels(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color createdAt creator { id } description groupType inheritedFrom { id } isGroup
+                lastAppliedAt name parent { id } retiredBy { id } team { id } updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.projectLabels.nodes
+      pagination:
+        cursor:
+          response: data.projectLabels.pageInfo.endCursor
+          request: body.variables.after
+          more: data.projectLabels.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: project_labels_updated_at
+      comparator: time
+  - name: project_relations
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      anchor_type: {path: anchorType, type: string, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      project_id: {path: project.id, type: string, nullable: true}
+      project_milestone_id: {path: projectMilestone.id, type: string, nullable: true}
+      related_anchor_type: {path: relatedAnchorType, type: string, nullable: true}
+      related_project_id: {path: relatedProject.id, type: string, nullable: true}
+      related_project_milestone_id: {path: relatedProjectMilestone.id, type: string, nullable: true}
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      user_id: {path: user.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ProjectRelations($first: Int!, $after: String) {
+            projectRelations(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id anchorType archivedAt createdAt project { id } projectMilestone { id } relatedAnchorType
+                relatedProject { id } relatedProjectMilestone { id } type updatedAt user { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.projectRelations.nodes
+      pagination:
+        cursor:
+          response: data.projectRelations.pageInfo.endCursor
+          request: body.variables.after
+          more: data.projectRelations.pageInfo.hasNextPage
+          null_terminates: true
