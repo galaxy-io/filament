@@ -17,7 +17,7 @@ The Google Search Console source reads sites, sitemaps, and search analytics dat
 | `client_secret` | Connection | | Required. Secret. Google OAuth 2.0 Client Secret. |
 | `refresh_token` | Connection | | Required. Secret. Google OAuth 2.0 Refresh Token authorized with the `https://www.googleapis.com/auth/webmasters.readonly` scope. |
 | `start_date` | Pipeline | `2026-01-01` | Optional. Inclusive start date in `YYYY-MM-DD` format for search analytics queries. |
-| `end_date` | Pipeline | | Required. Inclusive end date in `YYYY-MM-DD` format for search analytics queries. Incremental runs stop at this date. |
+| `end_date` | Pipeline | | Required. Inclusive end date in `YYYY-MM-DD` format for search analytics queries. |
 | `base_url` | Connection | `https://searchconsole.googleapis.com` | Optional. Google Search Console API base URL. |
 
 Connection testing sends `GET /webmasters/v3/sites`.
@@ -40,15 +40,15 @@ All resources are selected by default. Top-level resources list verified sites. 
 
 ## Modes
 
-`sites` and `sitemaps` run in full read mode. Use full upsert to refresh rows or full replace to reconcile active records.
-
-`search_analytics` supports incremental reads using the `date` cursor. It tracks the latest date watermark and applies a 3-day overlap lookback to refresh late-arriving metrics.
+All resources run in full read mode. Use full upsert to merge the configured `start_date` to `end_date` window or full replace to reconcile active records.
 
 ## Limitations
 
 Single-URL inspection endpoints are excluded because they carry strict daily project quotas and target individual URLs rather than bulk analytical tables.
 
-Google Search Console metrics experience an inherent reporting delay of two to three days before settling. The incremental date watermark applies a multi-day overlap to refresh recent days during extraction.
+Google Search Console metrics experience an inherent reporting delay of two to three days before settling. Set `start_date` and `end_date` to re-read recent days when needed.
+
+Incremental mode is not enabled for `search_analytics` in this version because Google returns rows sorted by clicks rather than date and `for_each` child resources do not yet support `commit_on_complete` or per-property watermarks.
 
 ## Behavior
 

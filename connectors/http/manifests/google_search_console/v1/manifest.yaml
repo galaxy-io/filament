@@ -124,13 +124,6 @@ resources:
         offset: body.startRow
         limit: body.rowLimit
         page_size: 1000
-    incremental:
-      cursor_field: date
-      start_param: startDate
-      inject_into: body
-      comparator: time
-      overlap_seconds: 259200
-      value_date_format: "2006-01-02"
     primary_key: [site_url, date, query, page, country, device]
     response:
       records: $.rows
