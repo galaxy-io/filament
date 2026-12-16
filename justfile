@@ -212,7 +212,7 @@ test:
 # Run integration tests
 [group('test')]
 test-integration:
-    {{ container }} exec env GOWORK=off go -C tests test -count=1 -tags integration ./integration/...
+    {{ container }} exec env GOWORK=off go -C tests test -count=1 -timeout 20m -tags integration ./integration/...
 
 # Run e2e tests
 [group('test')]

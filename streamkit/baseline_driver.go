@@ -62,6 +62,13 @@ type BaselineGate interface {
 	Ready(ctx context.Context, table string) (bool, error)
 }
 
+// BaselineAwaiter is a BaselineGate whose held window waits for the log to
+// read to a position it can name. A log read that follows then ends there,
+// rather than run for its whole boundary.
+type BaselineAwaiter interface {
+	Awaiting(table string) (filament.Position, bool)
+}
+
 // BaselineWindow is one window's epoch.
 type BaselineWindow struct {
 	Out filament.StreamRecordSink
@@ -179,6 +186,17 @@ func (b *Baselines) follow(caughtUp, due func() bool) { b.logCaughtUp, b.logDue 
 
 // Pending reports a table whose baseline is not read to its end.
 func (b *Baselines) Pending() bool { return b.current() != nil }
+
+// Awaiting reports the log position the current table's next window waits
+// for, when its reader names one.
+func (b *Baselines) Awaiting() (filament.Position, bool) {
+	t := b.current()
+	a, ok := b.opts.Reader.(BaselineAwaiter)
+	if t == nil || !ok {
+		return filament.Position{}, false
+	}
+	return a.Awaiting(t.Name)
+}
 
 func (b *Baselines) current() *baselineState {
 	for _, t := range b.tables {

@@ -22,7 +22,7 @@ api_version: "v1"     # upstream API version; omit when the vendor does not vers
 config: {}            # user-facing connector settings
 defaults: {}          # inherited by every resource
 field_sets: {}        # reusable field bundles
-connection: {}        # required
+connection: {}        # required unless every resource is a webhook
 resources: []         # required, at least one
 includes: []          # optional fragment files that add resources and field_sets
 discovery: {}         # static or dynamic
@@ -103,7 +103,7 @@ pipeline settings or either resource field.
 
 ```yaml
 connection:
-  base_url: https://api.example.com     # required; templatable (see below)
+  base_url: https://api.example.com     # required with any request resource; templatable (see below)
   auth: ...                             # one strategy, see below
   headers: { Accept: application/json } # sent on every request
   timeout_seconds: 60
@@ -505,7 +505,10 @@ implementation rather than treating a streaming endpoint as paginated JSON.
 ## webhook — records the provider pushes
 
 Add a `webhook` block only when the provider documents outbound webhooks with
-a stable signing scheme. Each resource with `mode: webhook` streams deliveries
+a stable signing scheme, or lets the user set a header the sender repeats on
+every request when it cannot sign (`shared_secret_header`). A header secret
+proves the sender, not the body, and a captured request can be replayed, so
+prefer a signing scheme whenever the provider has one. Each resource with `mode: webhook` streams deliveries
 from Filament's inbox continuously, even in a pipeline that schedules the
 manifest's API resources. It makes no request, so it declares only `name`,
 `records`, `events`, `primary_key` and `fields`. Validation rejects anything
@@ -553,7 +556,8 @@ verifier:
       separator: ","               # between pairs, default ","
       prefix: ""                   # before each signature, such as "sha256=" or "v0="
       encoding: hex                # hex or base64
-    timestamp: {pair: t, tolerance_seconds: 300}   # or {header: X-Slack-Request-Timestamp}
+    timestamp: {pair: t, tolerance_seconds: 300}   # or {header: X-Slack-Request-Timestamp}, or {body: webhookTimestamp} (Linear)
+                                   # format: unix (default), unix_ms or http_date. A body timestamp is signed with the body
     signed: "{timestamp}.{body}"   # over {body}, {timestamp}, {delivery_id}. Default {body}
     delivery_id: {body: id}        # or {header: X-GitHub-Delivery}
     key: {prefix: whsec_, encoding: base64}         # how the stored secret becomes the key. Default raw
@@ -561,6 +565,54 @@ verifier:
 
 The delivery ID must stay constant across the provider's retries. Without one,
 retries become duplicate rows.
+
+### Verification, delivery ID and deduplication
+
+New manifests declare the three separately. `verifier` with the ID inside the
+profile's params still works for existing manifests and keeps its behavior.
+
+```yaml
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Framer-Signature, prefix: "sha256="}
+      signed: "{body}{delivery_id}"
+  delivery_id: {header: Framer-Webhook-Submission-Id}   # or {body: id}
+  deduplicate: {by: delivery_id}
+```
+
+`verify` requires `deduplicate.by`. Pick the policy from what the sender sends.
+
+| Policy | Use when | Effect |
+|---|---|---|
+| `delivery_id` | The sender has an ID that is stable across retries | A retry is stored once while the inbox retains the original |
+| `body` | No ID, but the sender resends the same bytes, as a Clay HTTP API column does | The ID is a hash of the resource and the body. An unchanged body is stored once, a changed body is a new delivery, and two distinct events with identical bodies collapse |
+| `none` | No ID, and each request must be kept | Every request is a new delivery, so a retry is a duplicate row |
+
+`delivery_id` and `body` only deduplicate within the inbox retention period.
+`body` and `none` take no `delivery_id`. Only `hmac` and
+`shared_secret_header` read a configurable ID. Other profiles, such as
+`standard_webhooks`, take the ID from their protocol and accept only
+`deduplicate: {by: delivery_id}`.
+
+### Delivery metadata fields
+
+A webhook field can read what Filament recorded about the delivery in place of
+a body path.
+
+| Field | Value | Type |
+|---|---|---|
+| `delivery: provider_id` | The sender's delivery ID, or the body hash with `by: body` | `string` |
+| `delivery: id` | Filament's receipt ID | `string` |
+| `delivery: received_at` | When the inbox accepted the request | `timestamptz` or `string` |
+
+Use `provider_id` as the primary key when the sender's ID arrives only in a
+header, as in `submission_id: {delivery: provider_id, type: string}`. It is not
+available with `by: none`, which has no ID. A delivery field takes no `path`
+and is never null. Every record of one delivery gets the same values, so a
+batch needs a per-record or composite key. Only what the verifier extracts is
+available, so another header cannot be read this way.
 
 ### One URL for every event
 
@@ -615,7 +667,19 @@ a placeholder that names no webhook resource.
   never read them. A `webhooks` connection hides every connection-scoped
   `config` field, skips their validation and the connection probe, and offers
   no API resources. Connection-scoped fields therefore cannot declare
-  `visible_when` in a manifest with a webhook block.
+  `visible_when` in a manifest with a webhook block. This applies to a
+  manifest that also has API resources.
+- A manifest whose resources are all `mode: webhook` is a webhook-only source,
+  for a provider with no read API. Omit `connection` and `discovery`.
+  Validation rejects a `connection` that sets a base URL, auth or headers
+  there. The source adds no `ingestion` field, advertises no bounded modes, has
+  no connection probe, and every connection receives webhooks in a continuous
+  pipeline.
+- Do not add the first API resource to a shipped webhook-only manifest without
+  a migration plan. The source then gains the `ingestion` field with its `api`
+  default, existing connections have no stored value, and they stop receiving
+  webhooks until someone sets it. Its stream route key also changes, which
+  orphans stream checkpoints.
 - A delivery whose body does not decode as its resource, or fails a field type,
   is skipped whole and counted in `filament.webhook.rejections`.
   It stays in the inbox until retention purges it.

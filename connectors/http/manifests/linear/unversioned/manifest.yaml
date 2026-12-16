@@ -16,230 +16,80 @@ connection:
       name: Authorization
       value: config.api_key
 defaults:
+  method: POST
   response:
     error:
       path: errors
       when_present: true
       message_path: errors.0.message
-resources:
-  - name: teams
-    path: /graphql
-    method: POST
-    primary_key: [id]
-    fields:
-      id: string
-      key: string?
-      name: string
-      created_at: {path: createdAt, type: timestamptz, nullable: true}
-      updated_at: {path: updatedAt, type: timestamptz}
-      raw: {path: $, type: json, mode: remainder}
-    body:
-      encoding: json
-      template:
-        query: |
-          query Teams($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
-            teams(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
-              nodes { id key name createdAt updatedAt }
-              pageInfo { hasNextPage endCursor }
-            }
-          }
-        variables:
-          first: 100
-          updatedAfter: "1970-01-01T00:00:00Z"
-    response:
-      records: $.data.teams.nodes
-      pagination:
-        cursor:
-          response: data.teams.pageInfo.endCursor
-          request: body.variables.after
-          more: data.teams.pageInfo.hasNextPage
-          null_terminates: true
-    incremental:
-      cursor_field: updated_at
-      start_param: variables.updatedAfter
-      inject_into: body
-      initial: "1970-01-01T00:00:00Z"
-      checkpoint_key: teams_updated_at
-      comparator: time
-  - name: users
-    path: /graphql
-    method: POST
-    primary_key: [id]
-    fields:
-      id: string
-      name: string?
-      display_name: {path: displayName, type: string, nullable: true}
-      email: string?
-      created_at: {path: createdAt, type: timestamptz, nullable: true}
-      updated_at: {path: updatedAt, type: timestamptz}
-      raw: {path: $, type: json, mode: remainder}
-    body:
-      encoding: json
-      template:
-        query: |
-          query Users($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
-            users(first: $first, after: $after, includeArchived: true, includeDisabled: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
-              nodes { id name displayName email createdAt updatedAt }
-              pageInfo { hasNextPage endCursor }
-            }
-          }
-        variables:
-          first: 100
-          updatedAfter: "1970-01-01T00:00:00Z"
-    response:
-      records: $.data.users.nodes
-      pagination:
-        cursor:
-          response: data.users.pageInfo.endCursor
-          request: body.variables.after
-          more: data.users.pageInfo.hasNextPage
-          null_terminates: true
-    incremental:
-      cursor_field: updated_at
-      start_param: variables.updatedAfter
-      inject_into: body
-      initial: "1970-01-01T00:00:00Z"
-      checkpoint_key: users_updated_at
-      comparator: time
-  - name: projects
-    path: /graphql
-    method: POST
-    primary_key: [id]
-    fields:
-      id: string
-      name: string
-      description: string?
-      url: string?
-      created_at: {path: createdAt, type: timestamptz, nullable: true}
-      updated_at: {path: updatedAt, type: timestamptz}
-      raw: {path: $, type: json, mode: remainder}
-    body:
-      encoding: json
-      template:
-        query: |
-          query Projects($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
-            projects(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
-              nodes { id name description url createdAt updatedAt }
-              pageInfo { hasNextPage endCursor }
-            }
-          }
-        variables:
-          first: 100
-          updatedAfter: "1970-01-01T00:00:00Z"
-    response:
-      records: $.data.projects.nodes
-      pagination:
-        cursor:
-          response: data.projects.pageInfo.endCursor
-          request: body.variables.after
-          more: data.projects.pageInfo.hasNextPage
-          null_terminates: true
-    incremental:
-      cursor_field: updated_at
-      start_param: variables.updatedAfter
-      inject_into: body
-      initial: "1970-01-01T00:00:00Z"
-      checkpoint_key: projects_updated_at
-      comparator: time
-  - name: issues
-    path: /graphql
-    method: POST
-    primary_key: [id]
-    fields:
-      id: string
-      identifier: string?
-      number: int64?
-      title: string
-      description: string?
-      priority: int64?
-      estimate: float64?
-      url: string?
-      branch_name: {path: branchName, type: string, nullable: true}
-      created_at: {path: createdAt, type: timestamptz, nullable: true}
-      updated_at: {path: updatedAt, type: timestamptz}
-      completed_at: {path: completedAt, type: timestamptz, nullable: true}
-      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
-      canceled_at: {path: canceledAt, type: timestamptz, nullable: true}
-      team_id: {path: team.id, type: string, nullable: true}
-      team_key: {path: team.key, type: string, nullable: true}
-      team:
-        type: json
-        nullable: true
-        shape:
-          id: team.id
-          key: team.key
-          name: team.name
-      state_id: {path: state.id, type: string, nullable: true}
-      state:
-        type: json
-        nullable: true
-        shape:
-          id: state.id
-          name: state.name
-          type: state.type
-      assignee_id: {path: assignee.id, type: string, nullable: true}
-      assignee:
-        type: json
-        nullable: true
-        shape:
-          id: assignee.id
-          name: assignee.name
-          display_name: assignee.displayName
-          email: assignee.email
-      creator_id: {path: creator.id, type: string, nullable: true}
-      creator:
-        type: json
-        nullable: true
-        shape:
-          id: creator.id
-          name: creator.name
-          display_name: creator.displayName
-          email: creator.email
-      project_id: {path: project.id, type: string, nullable: true}
-      project:
-        type: json
-        nullable: true
-        shape:
-          id: project.id
-          name: project.name
-      labels: {path: labels.nodes, type: json, nullable: true}
-      raw: {path: $, type: json, mode: remainder}
-    body:
-      encoding: json
-      template:
-        query: |
-          query Issues($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
-            issues(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
-              nodes {
-                id identifier number title description priority estimate url branchName
-                createdAt updatedAt completedAt archivedAt canceledAt
-                team { id key name }
-                state { id name type }
-                assignee { id name displayName email }
-                creator { id name displayName email }
-                project { id name }
-                labels(first: 50) { nodes { id name color } }
-              }
-              pageInfo { hasNextPage endCursor }
-            }
-          }
-        variables:
-          first: 100
-          updatedAfter: "1970-01-01T00:00:00Z"
-    response:
-      records: $.data.issues.nodes
-      pagination:
-        cursor:
-          response: data.issues.pageInfo.endCursor
-          request: body.variables.after
-          more: data.issues.pageInfo.hasNextPage
-          null_terminates: true
-    incremental:
-      cursor_field: updated_at
-      start_param: variables.updatedAfter
-      inject_into: body
-      initial: "1970-01-01T00:00:00Z"
-      checkpoint_key: issues_updated_at
-      comparator: time
+# Resources are grouped by Linear product area. Every list reads the
+# workspace-wide GraphQL connection with includeArchived. Lists with an
+# updatedAt filter read incrementally in updatedAt order. Selections hold every
+# non-deprecated scalar and the ID of every to-one relationship, so a query
+# stays under Linear's 10,000 point complexity limit at its page size.
+# https://linear.app/developers/rate-limiting
+includes:
+  - resources/workspace.yaml
+  - resources/issues.yaml
+  - resources/projects.yaml
+  - resources/initiatives.yaml
+  - resources/documents.yaml
+  - resources/customers.yaml
+  - resources/releases.yaml
+  - resources/webhooks.yaml
+# Linear signs each delivery with hex HMAC-SHA256 of the raw body in
+# Linear-Signature, keyed by the webhook's signing secret. The body carries
+# webhookTimestamp in Unix milliseconds, and Linear's SDK rejects a body more
+# than a minute old. Linear-Delivery names each delivery and Linear-Event its
+# entity type. Linear shows each webhook's signing secret, so the connection
+# is given it.
+# https://linear.app/developers/webhooks
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Linear-Signature}
+      timestamp: {body: webhookTimestamp, format: unix_ms, tolerance_seconds: 60}
+  delivery_id: {header: Linear-Delivery}
+  deduplicate: {by: delivery_id}
+  route:
+    event: {header: Linear-Event}
+  secret: provider
+  setup: |
+    In Linear's API settings, a workspace admin creates a new webhook. Set the URL to {{delivery_url}}, choose all public teams or one team, and select the data change events to send.
+
+    Linear shows a signing secret for the webhook. Copy it into this connection's signing key. Each webhook has its own secret, so point one webhook at each connection.
+
+    Each event is routed by its `Linear-Event` type. Issues, comments, attachments, labels, reactions, cycles, projects, project updates, initiatives, initiative updates, documents, customers, customer requests, users and audit entries each have their own resource. Every other event, such as issue SLA changes, goes to `events_webhook`.
 discovery:
   mode: static
+  default_resources:
+    - teams
+    - users
+    - team_memberships
+    - workflow_states
+    - issue_labels
+    - organization
+    - templates
+    - custom_views
+    - issues
+    - issue_relations
+    - comments
+    - attachments
+    - cycles
+    - projects
+    - project_milestones
+    - project_updates
+    - project_statuses
+    - project_labels
+    - project_relations
+    - initiatives
+    - initiative_updates
+    - initiative_to_projects
+    - initiative_relations
+    - initiative_labels
+    - documents
+    - customers
+    - customer_needs
+    - customer_statuses
+    - customer_tiers

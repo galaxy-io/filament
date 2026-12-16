@@ -20,7 +20,7 @@ func (w specWorker) SourceSpec(_ context.Context, name string) (filament.Connect
 
 func TestExecutionEdgesSplitsBySourceResource(t *testing.T) {
 	c := &Compiler{Worker: specWorker{specs: map[string]filament.ConnectorSpec{
-		"posthog": {Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}}},
+		"posthog": {Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}, IngestionField: "ingestion"}},
 		"orders":  {},
 	}}}
 	nodes := map[string]*ingestionv1.PipelineNode{
@@ -53,7 +53,7 @@ func TestExecutionEdgesSplitsBySourceResource(t *testing.T) {
 }
 
 func TestContinuousRouteKeySuffixesSplittingSources(t *testing.T) {
-	split := filament.ConnectorSpec{Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}}}
+	split := filament.ConnectorSpec{Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}, IngestionField: "ingestion"}}
 	if got := ContinuousRouteKey(split, "route/a/b"); got != "route/a/b/continuous" {
 		t.Fatalf("split: %s", got)
 	}

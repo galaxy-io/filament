@@ -7,7 +7,7 @@ import (
 )
 
 func TestResourceExecutionSplitsFixedWebhookResources(t *testing.T) {
-	split := filament.ConnectorSpec{Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}}}
+	split := filament.ConnectorSpec{Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}, IngestionField: "ingestion"}}
 	for resource, want := range map[string]filament.ExecutionMode{
 		"events_webhook": filament.ExecutionContinuous,
 		"persons":        filament.ExecutionBounded,
@@ -21,6 +21,8 @@ func TestResourceExecutionSplitsFixedWebhookResources(t *testing.T) {
 	for name, spec := range map[string]filament.ConnectorSpec{
 		"no webhooks": {},
 		"dynamic":     {Webhook: &filament.WebhookSpec{DynamicResources: true}},
+		// Fixed webhook resources and nothing bounded to split them from.
+		"webhooks only": {Webhook: &filament.WebhookSpec{Resources: []string{"events_webhook"}}},
 	} {
 		if got := filament.ResourceExecution(spec, "events_webhook", filament.ExecutionContinuous); got != filament.ExecutionContinuous {
 			t.Errorf("%s: got %s", name, got)
