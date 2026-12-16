@@ -132,6 +132,7 @@ func Run(t *testing.T, a Adapter, opts Options) {
 			name := func(s string) string { return "cdcsuite_" + s }
 			t.Run("windows", func(t *testing.T) { testWindows(t, a, opts, d.open(t), name("windows")) })
 			t.Run("restarts", func(t *testing.T) { testRestarts(t, a, opts, d.open) })
+			t.Run("crowded", func(t *testing.T) { testCrowded(t, a, opts, d.open(t), name("crowded")) })
 			t.Run("storm", func(t *testing.T) { testStorm(t, a, opts, d.open) })
 			if r, ok := a.(Rewriter); ok {
 				t.Run("reanchor", func(t *testing.T) { testReanchor(t, a, r, opts, d.open) })
@@ -241,6 +242,41 @@ func testRestarts(t *testing.T, a Adapter, opts Options, open func(*testing.T) s
 			})
 		}
 	}
+}
+
+// A window whose range gained rows after it was planned lands, and its worker
+// dies before the epoch is certified. The range then loses rows, so a replay
+// that stopped at a count of rows would stop at another key than the landing.
+func testCrowded(t *testing.T, a Adapter, opts Options, dst store, table string) {
+	h := scenario(t, a, opts, dst, table)
+	each := func(kind OpKind, from, to int64) Txn {
+		var txn Txn
+		for id := from; id < to; id++ {
+			txn.Ops = append(txn.Ops, Op{Kind: kind, ID: id, Value: "again"})
+		}
+		return txn
+	}
+	h.transact(table, each(Delete, 10, 20))
+	h.open()
+	for h.windows == 0 {
+		h.step()
+	}
+	h.transact(table, each(Insert, 10, 20))
+	for landed := false; !landed; {
+		covered := h.read(crashLanded)
+		for _, p := range covered.Positions {
+			landed = landed || p.Codec == a.BaselineCodec()
+		}
+		if !landed && len(covered.Positions) > 0 {
+			h.must(h.session.Acknowledge(h.ctx, covered))
+			h.certify(covered)
+		}
+	}
+	h.close()
+	h.transact(table, each(Delete, 0, 5))
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
 }
 
 // Writers that never pause change the table while windows read it and the
