@@ -1,0 +1,111 @@
+version: 1
+name: sage_intacct
+display_name: Sage Intacct
+description: Cloud financial management software for managing accounts payable, accounts receivable, and general ledger reporting across multiple entities.
+dark_logo_url: https://developer.intacct.com/assets/images/logo_intacct.svg
+light_logo_url: https://developer.intacct.com/assets/images/logo_intacct.svg
+api_version: "v1"
+config:
+  client_id: {order: 1, type: string, required: true, help: Sage Intacct REST application client ID.}
+  client_secret: {order: 2, type: secret, required: true, help: Client secret for the Sage Intacct application.}
+  refresh_token: {order: 3, type: secret, required: true, help: Initial refresh token from the authorization code flow with offline_access.}
+  access_level:
+    order: 4
+    type: enum
+    enum: [company, entity]
+    default: company
+    help: Use company for top-level reads or entity for a single entity.
+  entity_id:
+    order: 5
+    type: string
+    visible_when: {field: access_level, values: [entity]}
+    required: true
+    help: Entity ID for entity-level authorization.
+connection:
+  base_url: https://api.intacct.com/ia/api/v1
+  auth:
+    select:
+      field: access_level
+      cases:
+        company:
+          auth:
+            oauth2:
+              token_url: https://api.intacct.com/ia/api/v1/oauth2/token
+              grant_type: refresh_token
+              client_id: config.client_id
+              client_secret: config.client_secret
+              refresh_token: config.refresh_token
+              managed_refresh: true
+              binding: [sage_intacct, "{{ config.client_id }}", "{{ config.client_secret }}"]
+        entity:
+          required: [entity_id]
+          auth:
+            oauth2:
+              token_url: https://api.intacct.com/ia/api/v1/oauth2/token
+              grant_type: refresh_token
+              client_id: config.client_id
+              client_secret: config.client_secret
+              refresh_token: config.refresh_token
+              managed_refresh: true
+              binding: [sage_intacct, "{{ config.client_id }}", "{{ config.client_secret }}", "{{ config.entity_id }}"]
+              params: {entity_id: "{{ config.entity_id }}"}
+  headers: {Accept: application/json}
+  timeout_seconds: 60
+  rate_limit: {requests_per_second: 1, burst: 1}
+defaults:
+  method: POST
+  response:
+    records: '$.ia::result'
+    strict_records: true
+    pagination:
+      offset: {offset: body.start, limit: body.size, start: 1, page_size: 500, next: 'ia::meta.next'}
+# Query results use literal dotted keys for referenced fields.
+field_sets:
+  identity:
+    key: string
+    id: string?
+  audit:
+    created_at: {path: audit\.createdDateTime, type: timestamptz, nullable: true}
+    modified_at: {path: audit\.modifiedDateTime, type: timestamptz}
+  timestamps:
+    created_at: {path: audit\.createdDateTime, type: timestamptz, nullable: true}
+    modified_at: {path: audit\.modifiedDateTime, type: timestamptz, nullable: true}
+  dimensions:
+    dimension_location_key: {path: dimensions\.location\.key, type: string, nullable: true}
+    dimension_department_key: {path: dimensions\.department\.key, type: string, nullable: true}
+    dimension_class_key: {path: dimensions\.class\.key, type: string, nullable: true}
+    dimension_project_key: {path: dimensions\.project\.key, type: string, nullable: true}
+    dimension_customer_key: {path: dimensions\.customer\.key, type: string, nullable: true}
+    dimension_vendor_key: {path: dimensions\.vendor\.key, type: string, nullable: true}
+    dimension_employee_key: {path: dimensions\.employee\.key, type: string, nullable: true}
+    dimension_item_key: {path: dimensions\.item\.key, type: string, nullable: true}
+  currencies:
+    base_currency: {path: currency\.baseCurrency, type: string, nullable: true}
+    txn_currency: {path: currency\.txnCurrency, type: string, nullable: true}
+  remainder:
+    raw: {path: $, type: json, mode: remainder}
+includes:
+  - dimensions.yaml
+  - ledger.yaml
+  - receivables.yaml
+  - payables.yaml
+  - cash.yaml
+discovery:
+  mode: static
+  default_resources:
+    - locations
+    - departments
+    - gl_accounts
+    - customers
+    - vendors
+    - invoices
+    - bills
+    - journals
+    - journal_entries
+    - journal_entry_lines
+    - invoice_lines
+    - bill_lines
+    - ap_payments
+    - ar_payments
+    - ap_payment_details
+    - ar_payment_details

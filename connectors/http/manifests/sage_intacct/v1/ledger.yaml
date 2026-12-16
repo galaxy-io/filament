@@ -1,0 +1,325 @@
+resources:
+  - name: gl_accounts
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/account
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - category
+          - accountType
+          - normalBalance
+          - closingType
+          - disallowDirectPosting
+          - closeToGLAccount.key
+          - entity.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: gl_accounts.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      category: string?
+      account_type: {path: accountType, type: string, nullable: true}
+      normal_balance: {path: normalBalance, type: string, nullable: true}
+      closing_type: {path: closingType, type: string, nullable: true}
+      disallow_direct_posting: {path: disallowDirectPosting, type: bool, nullable: true}
+      close_to_gl_account_key: {path: closeToGLAccount\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: journals
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/journal
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - disallowDirectPosting
+          - isAdjustment
+          - bookId
+          - bookType
+          - isBillable
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: journals.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      name: string?
+      status: string?
+      disallow_direct_posting: {path: disallowDirectPosting, type: bool, nullable: true}
+      is_adjustment: {path: isAdjustment, type: bool, nullable: true}
+      book_id: {path: bookId, type: string, nullable: true}
+      book_type: {path: bookType, type: string, nullable: true}
+      is_billable: {path: isBillable, type: bool, nullable: true}
+  - name: journal_entries
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/journal-entry
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - moduleName
+          - txnNumber
+          - referenceNumber
+          - postingDate
+          - automaticReversalDate
+          - reversedFromDate
+          - sequenceNumber
+          - txnSource
+          - balance
+          - glJournal.key
+          - reversedBy.key
+          - entity.key
+          - baseLocation.key
+          - accountAllocationRun.key
+          - accountAllocation.key
+          - txnTemplate.key
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: journal_entries.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      state: string?
+      description: string?
+      module_name: {path: moduleName, type: string, nullable: true}
+      txn_number: {path: txnNumber, type: int64, nullable: true}
+      reference_number: {path: referenceNumber, type: string, nullable: true}
+      posting_date: {path: postingDate, type: date, nullable: true}
+      automatic_reversal_date: {path: automaticReversalDate, type: date, nullable: true}
+      reversed_from_date: {path: reversedFromDate, type: date, nullable: true}
+      sequence_number: {path: sequenceNumber, type: string, nullable: true}
+      txn_source: {path: txnSource, type: string, nullable: true}
+      balance: decimal?
+      gl_journal_key: {path: glJournal\.key, type: string, nullable: true}
+      reversed_by_key: {path: reversedBy\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      base_location_key: {path: baseLocation\.key, type: string, nullable: true}
+      account_allocation_run_key: {path: accountAllocationRun\.key, type: string, nullable: true}
+      account_allocation_key: {path: accountAllocation\.key, type: string, nullable: true}
+      txn_template_key: {path: txnTemplate\.key, type: string, nullable: true}
+  - name: journal_entry_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/journal-entry-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - lineNumber
+          - isBillable
+          - entryDate
+          - txnType
+          - accountingPeriod
+          - numberOfUnits
+          - documentId
+          - interEntityTxnType
+          - baseAmount
+          - txnAmount
+          - parent.key
+          - glAccount.key
+          - allocation.key
+          - journalEntry.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRateDate
+          - currency.exchangeRateTypeId
+          - currency.exchangeRate
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      line_number: {path: lineNumber, type: int64, nullable: true}
+      is_billable: {path: isBillable, type: bool, nullable: true}
+      entry_date: {path: entryDate, type: date, nullable: true}
+      txn_type: {path: txnType, type: string, nullable: true}
+      accounting_period: {path: accountingPeriod, type: int64, nullable: true}
+      number_of_units: {path: numberOfUnits, type: int64, nullable: true}
+      document_id: {path: documentId, type: string, nullable: true}
+      inter_entity_txn_type: {path: interEntityTxnType, type: string, nullable: true}
+      base_amount: {path: baseAmount, type: decimal, nullable: true}
+      txn_amount: {path: txnAmount, type: decimal, nullable: true}
+      parent_key: {path: parent\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      allocation_key: {path: allocation\.key, type: string, nullable: true}
+      journal_entry_key: {path: journalEntry\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRateDate, type: date, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRateTypeId, type: string, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate, type: decimal, nullable: true}
+  - name: reporting_periods
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/reporting-period
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - status
+          - startDate
+          - endDate
+          - reportingPeriodType
+          - dateType
+          - isBudgetable
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: reporting_periods.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      status: string?
+      start_date: {path: startDate, type: date, nullable: true}
+      end_date: {path: endDate, type: date, nullable: true}
+      reporting_period_type: {path: reportingPeriodType, type: string, nullable: true}
+      date_type: {path: dateType, type: int64, nullable: true}
+      is_budgetable: {path: isBudgetable, type: bool, nullable: true}
+  - name: budgets
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/budget
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - status
+          - description
+          - currency
+          - isDefault
+          - entity.key
+        orderBy: [{key: asc}]
+    fields:
+      status: string?
+      description: string?
+      currency: string?
+      is_default: {path: isDefault, type: bool, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: budget_details
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, remainder]
+    body:
+      encoding: json
+      template:
+        object: general-ledger/budget-detail
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - notes
+          - amount
+          - budget.key
+          - glAccount.key
+          - reportingPeriod.key
+          - entity.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.txnCurrency
+        orderBy: [{key: asc}]
+    fields:
+      notes: string?
+      amount: decimal?
+      budget_key: {path: budget\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      reporting_period_key: {path: reportingPeriod\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      txn_currency: {path: currency\.txnCurrency, type: string, nullable: true}
