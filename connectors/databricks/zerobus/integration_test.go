@@ -228,18 +228,27 @@ func TestZerobusExactlyOnceIntegration(t *testing.T) {
 	if id, offset := stream(replay); id != first || offset != 7 {
 		t.Fatalf("replay evidence = stream %s offset %d, want stream %s offset 7", id, offset, first)
 	}
-	t.Logf("expect ids 1-8 once each in %s.%s.%s", env("DBZ_CATALOG"), env("DBZ_SCHEMA"), resource)
+	// Version 2 is a stream of protobuf records.
+	if v := replay[resource].Evidence.Version; v != 2 {
+		t.Fatalf("replay evidence version = %d, want 2", v)
+	}
+	t.Logf("expect ids 1-8 once each in %s.%s.%s, with day null for ids 4 and 8", env("DBZ_CATALOG"), env("DBZ_SCHEMA"), resource)
 }
 
 // eosBatch builds n rows with ids from first on. Every third ratio is NaN or
-// infinity, which JSON records carry as strings.
+// infinity, and every fourth day is null, which leaves its field out of the
+// record.
 func eosBatch(t *testing.T, rs rowmodel.Schema, first int64, n int) *arrowbatch.Batch {
 	t.Helper()
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(rs))
 	defer rb.Release()
 	for i := range int64(n) {
 		rb.Field(0).(*array.Int64Builder).Append(first + i)
-		rb.Field(1).(*array.Date32Builder).Append(arrow.Date32(20432))
+		if (first+i)%4 == 0 {
+			rb.Field(1).AppendNull()
+		} else {
+			rb.Field(1).(*array.Date32Builder).Append(arrow.Date32(20432))
+		}
 		rb.Field(2).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
 		rb.Field(3).(*array.Decimal128Builder).Append(decimal128.FromI64(1234 + first + i))
 		rb.Field(4).(*array.Float64Builder).Append([]float64{0.5, math.NaN(), math.Inf(-1)}[(first+i)%3])

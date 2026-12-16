@@ -16,8 +16,9 @@ import (
 // jsonValue appends one non-null value of a column as JSON.
 type jsonValue func(dst []byte, col arrow.Array, i int) ([]byte, error)
 
-// rowEncoder renders Arrow rows as the JSON records a Zerobus persistent stream
-// accepts. The server reads them against the Delta table: DATE is days since
+// rowEncoder renders Arrow rows as the JSON records of the persistent streams
+// earlier releases created. The server reads them against the Delta table:
+// DATE is days since
 // the epoch, TIMESTAMP and TIMESTAMP_NTZ are microseconds since the epoch,
 // DECIMAL is decimal text, BINARY is base64, and every column that lands as
 // STRING, JSON included, is a JSON string.
@@ -41,8 +42,8 @@ func newRowEncoder(schema *arrow.Schema) (*rowEncoder, error) {
 	return e, nil
 }
 
-// appendRow appends row i of rows as one JSON object.
-func (e *rowEncoder) appendRow(dst []byte, rows arrow.RecordBatch, i int) ([]byte, error) {
+// AppendRow appends row i of rows as one JSON object.
+func (e *rowEncoder) AppendRow(dst []byte, rows arrow.RecordBatch, i int) ([]byte, error) {
 	dst = append(dst, '{')
 	for column, values := range rows.Columns() {
 		if column > 0 {

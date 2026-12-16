@@ -30,11 +30,12 @@ type ingestStream interface {
 // (see sdk.go) so the sink is unit-testable with a fake.
 type ingestClient interface {
 	OpenStream(ctx context.Context, table string, schemaIPC []byte) (ingestStream, error)
-	// OpenPersistent creates a persistent stream of JSON records for table, or
-	// resumes stream id when it is not empty. A resume the SDK marks
-	// retryable, such as one of a stream another session still holds, fails
-	// with errResumeRetryable.
-	OpenPersistent(ctx context.Context, table, id string) (persistentStream, error)
+	// OpenPersistent creates a persistent stream for table, or resumes stream
+	// id when it is not empty. The stream takes protobuf records of
+	// descriptor, or JSON records when descriptor is nil. A resume the SDK
+	// marks retryable, such as one of a stream another session still holds,
+	// fails with errResumeRetryable.
+	OpenPersistent(ctx context.Context, table, id string, descriptor []byte) (persistentStream, error)
 	Close() error
 }
 
@@ -66,8 +67,8 @@ type Sink struct {
 	schemaReady bool
 	setupErrs   []error
 	// persistent is set for exactly_once delivery. Once a continuous run
-	// resumes it, the write sends JSON records to persistent streams instead
-	// of Arrow batches.
+	// resumes it, the write sends records to persistent streams instead of
+	// Arrow batches.
 	persistent *persistentState
 }
 

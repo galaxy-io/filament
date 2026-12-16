@@ -10,9 +10,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/galaxy-io/filament"
+
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/databricks/internal/connection"
+	"github.com/galaxy-io/filament/connectors/databricks/internal/protorow"
 )
 
 // Delivery modes accepted by the delivery field.
@@ -22,9 +25,13 @@ const (
 )
 
 // evidenceFormat names the payload the sink certifies for a persistent stream.
+// Its version is the stream's record type, which a stream keeps for life:
+// version 1 streams, which earlier releases created, take JSON records, and
+// version 2 streams take protobuf records.
 const (
-	evidenceFormat  = "databrickszerobus.persistent"
-	evidenceVersion = 1
+	evidenceFormat = "databrickszerobus.persistent"
+	evidenceJSON   = 1
+	evidenceProto  = 2
 )
 
 // Resume retries. The SDK already waits about 40 seconds before it reports
@@ -35,15 +42,26 @@ const (
 	resumeWait     = 5 * time.Second
 )
 
-// persistentStream is one Zerobus persistent stream of JSON records. Offsets
-// count records from 0, and the watermark is the last offset the server
-// committed.
+// persistentStream is one Zerobus persistent stream. Offsets count records
+// from 0, and the watermark is the last offset the server committed.
 type persistentStream interface {
 	ID() string
 	Watermark() (int64, bool)
-	IngestJSON(record string) (int64, error)
+	Ingest(record []byte) (int64, error)
 	Flush() error
 	Close() error
+}
+
+// recordEncoder renders row i of rows as one record of a persistent stream.
+type recordEncoder interface {
+	AppendRow(dst []byte, rows arrow.RecordBatch, i int) ([]byte, error)
+}
+
+// encoders are a destination's two record encoders: protobuf for the streams
+// the sink opens, and JSON for a version 1 stream it resumes.
+type encoders struct {
+	proto *protorow.Encoder
+	json  *rowEncoder
 }
 
 // errResumeRetryable reports a resume the SDK marks retryable, such as one of
@@ -60,16 +78,19 @@ type streamEvidence struct {
 }
 
 // resumed is the certified evidence ResumeEvidence handed over for one
-// destination, and whether its replay repeats.
+// destination, its version, and whether its replay repeats.
 type resumed struct {
 	streamEvidence
+	version int
 	repeats bool
 }
 
 // persistentWrite is one destination's persistent stream during an epoch.
 type persistentWrite struct {
 	stream persistentStream
-	enc    *rowEncoder
+	enc    recordEncoder
+	// version is the evidence version of the stream's record type.
+	version int
 	// skip counts the replayed rows still to pass over, because the server
 	// already committed them.
 	skip int64
@@ -92,13 +113,13 @@ type persistentState struct {
 	mu       sync.Mutex
 	evidence map[string]resumed
 	writes   map[string]*persistentWrite
-	encoders map[string]*rowEncoder
+	encoders map[string]encoders
 	attempts int
 	wait     time.Duration
 }
 
 func newPersistentState() *persistentState {
-	return &persistentState{evidence: map[string]resumed{}, writes: map[string]*persistentWrite{}, encoders: map[string]*rowEncoder{}, attempts: resumeAttempts, wait: resumeWait}
+	return &persistentState{evidence: map[string]resumed{}, writes: map[string]*persistentWrite{}, encoders: map[string]encoders{}, attempts: resumeAttempts, wait: resumeWait}
 }
 
 // validateDelivery rejects an unknown delivery value. Empty means at least once.
@@ -144,8 +165,8 @@ func (s *Sink) ResumeEvidence(_ context.Context, certified map[string]filament.R
 		if r.Evidence.Format != evidenceFormat {
 			continue
 		}
-		if r.Evidence.Version != evidenceVersion {
-			return fmt.Errorf("databrickszerobus sink: evidence for %q has version %d, want %d", destination, r.Evidence.Version, evidenceVersion)
+		if r.Evidence.Version != evidenceJSON && r.Evidence.Version != evidenceProto {
+			return fmt.Errorf("databrickszerobus sink: evidence for %q has version %d, want %d or %d", destination, r.Evidence.Version, evidenceJSON, evidenceProto)
 		}
 		var e streamEvidence
 		if err := json.Unmarshal(r.Evidence.Payload, &e); err != nil || e.Stream == "" || e.Offset < -1 {
@@ -154,7 +175,7 @@ func (s *Sink) ResumeEvidence(_ context.Context, certified map[string]filament.R
 		if e.Table != s.qualify(destination) {
 			continue
 		}
-		p.evidence[destination] = resumed{streamEvidence: e, repeats: r.Repeats}
+		p.evidence[destination] = resumed{streamEvidence: e, version: r.Evidence.Version, repeats: r.Repeats}
 	}
 	return nil
 }
@@ -177,7 +198,7 @@ func (s *Sink) Evidence() (map[string]filament.ReceiptEvidence, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[destination] = filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: payload}
+		out[destination] = filament.ReceiptEvidence{Format: evidenceFormat, Version: w.version, Payload: payload}
 	}
 	return out, nil
 }
@@ -206,11 +227,11 @@ func (s *Sink) applyPersistent(ctx context.Context, b *arrowbatch.Batch) (filame
 			w.last++
 			continue
 		}
-		buf, err = w.enc.appendRow(buf[:0], rows, i)
+		buf, err = w.enc.AppendRow(buf[:0], rows, i)
 		if err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("databrickszerobus sink: encode %q seq %d: %w", b.Resource, b.Seq, err)
 		}
-		offset, err := w.stream.IngestJSON(string(buf))
+		offset, err := w.stream.Ingest(buf)
 		if err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("databrickszerobus sink: ingest %q seq %d: %w", b.Resource, b.Seq, err)
 		}
@@ -230,7 +251,8 @@ func (s *Sink) applyPersistent(ctx context.Context, b *arrowbatch.Batch) (filame
 }
 
 // persistentWrite returns the destination's stream for this write, opening it
-// on first use: resumed from certified evidence, or new without any.
+// on first use: resumed from certified evidence, or new without any. A new
+// stream takes protobuf records, and a resumed one the record type it has.
 func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persistentWrite, error) {
 	p := s.persistent
 	if w, ok := p.writes[destination]; ok {
@@ -243,15 +265,22 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	table := s.qualify(destination)
 	certified, resuming := p.evidence[destination]
 	if !resuming {
-		stream, err := s.client.OpenPersistent(ctx, table, "")
+		stream, err := s.client.OpenPersistent(ctx, table, "", enc.proto.Descriptor())
 		if err != nil {
 			return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: open persistent stream for %s: %w", table, err))
 		}
-		w := &persistentWrite{stream: stream, enc: enc, last: -1, next: 0}
+		w := &persistentWrite{stream: stream, enc: enc.proto, version: evidenceProto, last: -1, next: 0}
 		p.writes[destination] = w
 		return w, nil
 	}
-	stream, err := s.resumePersistent(ctx, table, certified.Stream)
+	var (
+		rows       recordEncoder = enc.proto
+		descriptor               = enc.proto.Descriptor()
+	)
+	if certified.version == evidenceJSON {
+		rows, descriptor = enc.json, nil
+	}
+	stream, err := s.resumePersistent(ctx, table, certified.Stream, descriptor)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +292,7 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 		_ = stream.Close()
 		return nil, fmt.Errorf("databrickszerobus sink: stream for %s committed offset %d, behind the certified %d", table, watermark, certified.Offset)
 	}
-	w := &persistentWrite{stream: stream, enc: enc, last: certified.Offset, next: watermark + 1}
+	w := &persistentWrite{stream: stream, enc: rows, version: certified.version, last: certified.Offset, next: watermark + 1}
 	// Rows past the certified offset landed in an epoch that was never
 	// certified. Its replay holds them first when the replay repeats.
 	if landed := watermark - certified.Offset; landed > 0 {
@@ -279,12 +308,12 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 
 // resumePersistent resumes a stream, waiting a bounded time for a session that
 // still holds it to let go.
-func (s *Sink) resumePersistent(ctx context.Context, table, id string) (persistentStream, error) {
+func (s *Sink) resumePersistent(ctx context.Context, table, id string, descriptor []byte) (persistentStream, error) {
 	p := s.persistent
 	var err error
 	for attempt := 1; attempt <= p.attempts; attempt++ {
 		var stream persistentStream
-		stream, err = s.client.OpenPersistent(ctx, table, id)
+		stream, err = s.client.OpenPersistent(ctx, table, id, descriptor)
 		if err == nil {
 			return stream, nil
 		}
