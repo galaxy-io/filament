@@ -174,6 +174,11 @@ func loadRuntimeState(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.R
 			return filament.StreamState{}, err
 		}
 		state.CommittedPositions = positions
+		evidence, err := latestEvidence(ctx, q, stream)
+		if err != nil {
+			return filament.StreamState{}, err
+		}
+		state.CommittedEvidence = evidence
 	}
 	return state, nil
 }
@@ -289,6 +294,25 @@ func latestPositions(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.Re
 		positions = make(filament.DomainPositions)
 	}
 	return positions, nil
+}
+
+// latestEvidence reads the cumulative receipt evidence stored with the last committed epoch.
+func latestEvidence(ctx context.Context, q *sqlcgen.Queries, stream *sqlcgen.ReplicationStream) (map[string]filament.ReceiptEvidence, error) {
+	raw, err := q.LatestStreamEvidence(ctx, sqlcgen.LatestStreamEvidenceParams{StreamID: stream.ID, TenantID: stream.TenantID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return map[string]filament.ReceiptEvidence{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var evidence map[string]filament.ReceiptEvidence
+	if err := json.Unmarshal(raw, &evidence); err != nil {
+		return nil, fmt.Errorf("stream: committed evidence: %w", err)
+	}
+	if evidence == nil {
+		evidence = map[string]filament.ReceiptEvidence{}
+	}
+	return evidence, nil
 }
 
 var _ filament.StreamResourceErrorStore = (*Store)(nil)
