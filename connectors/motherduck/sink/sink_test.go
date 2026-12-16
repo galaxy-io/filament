@@ -34,9 +34,12 @@ func TestSpecAdvertisesInitialWritePolicies(t *testing.T) {
 		if policy.Mode != wantModes[i] {
 			t.Fatalf("policy %d mode = %q, want %q", i, policy.Mode, wantModes[i])
 		}
-		wantDurability := filament.DurabilityAfterCommit
+		wantDurability, wantAtomicity := filament.DurabilityAfterCommit, filament.AtomicityResource
 		if policy.Mode == filament.WriteAppend {
-			wantDurability = filament.DurabilityAfterApply
+			wantDurability, wantAtomicity = filament.DurabilityAfterApply, filament.AtomicityBatch
+		}
+		if policy.Atomicity != wantAtomicity {
+			t.Fatalf("policy %d (%s) atomicity = %q, want %q", i, policy.Mode, policy.Atomicity, wantAtomicity)
 		}
 		if policy.Durability != wantDurability {
 			t.Fatalf("policy %d (%s) durability = %q, want %q", i, policy.Mode, policy.Durability, wantDurability)
