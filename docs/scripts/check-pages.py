@@ -11,6 +11,8 @@ for p in sys.argv[1:]:
     if re.search(r'^\s*[-*] \*\*[^*]+\*\*[.:]',body,flags=re.M): issues.append('bold-lead bullets')
     if re.search(r'^## (FAQ|Troubleshooting)',body,flags=re.M): issues.append('FAQ/troubleshooting section')
     if re.search(r'<Card [^>]*icon=',body): issues.append('card icons')
+    w=sum(1 for m in re.finditer(r'<Tab title="Web app"[^>]*>(.*?)</Tab>',body,flags=re.S) if 'shot-slot' not in m.group(1) and 'className="shot"' not in m.group(1))
+    if w: issues.append(f'{w} Web app tabs without a screenshot or placeholder')
     k=len(re.findall(r';\s',prose))+len(re.findall(r'—',prose)); 
     if k: issues.append(f'{k} semicolons/dashes')
     c=len(re.findall(r'[a-z]:\s*$|[a-z]: [A-Za-z]',prose,flags=re.M))
