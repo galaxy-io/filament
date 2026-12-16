@@ -14,7 +14,23 @@ site with a personal API token. The live run covered the connection probe, all
 nine resources, the `nextPageToken` walk on issue search, and an incremental
 read that returned only the issue updated after the watermark. It targets Jira Cloud platform REST API version `3`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Jira** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-jira --source-connector jira
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -30,6 +46,7 @@ Connection testing calls `GET /rest/api/3/myself`. Every request goes to
 `https://<site>.atlassian.net`.
 
 ## Resources
+
 
 All resources except `myself` are selected by default.
 
@@ -51,25 +68,36 @@ IDs are Jira ID strings. Issues carry their project ID and key, and the account 
 
 ### Coverage limits
 
-- **Issue comments, worklogs, and attachments**. Comments, worklogs, and attachments need a request per issue and are not included.
-- **Custom fields**. Issue search requests a fixed list of standard fields. Custom field values are not returned.
-- **Boards, sprints, and versions**. Agile boards, sprints, and versions live under the Jira Software API and are not included.
-- **Changelogs**. Issue history needs a request per issue and is not included.
-- **Visibility**. Reads reflect what the token's account can see. Removed records and records hidden by permissions are not available as deletion events.
+| | |
+| --- | --- |
+| **Issue comments, worklogs, and attachments** | Comments, worklogs, and attachments need a request per issue and are not included. |
+| **Custom fields** | Issue search requests a fixed list of standard fields. Custom field values are not returned. |
+| **Boards, sprints, and versions** | Agile boards, sprints, and versions live under the Jira Software API and are not included. |
+| **Changelogs** | Issue history needs a request per issue and is not included. |
+| **Visibility** | Reads reflect what the token's account can see. Removed records and records hidden by permissions are not available as deletion events. |
 
 ## Modes
+
 
 All resources report their read mode in the connector settings. Use **full upsert** to refresh rows, or **full replace** to remove rows no longer returned.
 
 `issues` supports incremental reads on `updated`. The first run reads from the start of time, and later runs ask Jira for issues updated since the last stored watermark, with a five minute overlap so edits made while a run is in flight are not missed. JQL takes the watermark as an unquoted epoch-milliseconds number. Incremental reads do not detect deleted issues. Run a periodic full replace of `issues` to remove them.
 
-## Behavior
+## Go deeper
 
-- **Auth**. Every request sends the account email and API token as HTTP Basic credentials. Authentication and permission errors fail the read.
-- **Pagination**. Issue search follows `nextPageToken` in the request body until the token is absent. Project, user, priority, and resolution lists page with `startAt` and `maxResults`. Issue type, status, and field lists return one page.
-- **Fields**. Issue search requests a fixed list of standard fields. Other resources return their full objects.
-- **Rate limiting**. Requests are paced at five per second with a burst of one, below the 100-per-second burst limit for API token traffic. The HTTP engine retries throttled requests and honors `Retry-After`.
-- **Jira Cloud only**. Jira Server and Data Center use a different API version and are not supported.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request sends the account email and API token as HTTP Basic credentials. Authentication and permission errors fail the read. |
+| **Pagination** | Issue search follows `nextPageToken` in the request body until the token is absent. Project, user, priority, and resolution lists page with `startAt` and `maxResults`. Issue type, status, and field lists return one page. |
+| **Fields** | Issue search requests a fixed list of standard fields. Other resources return their full objects. |
+| **Rate limiting** | Requests are paced at five per second with a burst of one, below the 100-per-second burst limit for API token traffic. The HTTP engine retries throttled requests and honors `Retry-After`. |
+| **Jira Cloud only** | Jira Server and Data Center use a different API version and are not supported. |
 
 See [Jira Cloud platform REST API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/) and
 [rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/) for service limits.
+
+</Accordion>
+</AccordionGroup>

@@ -14,7 +14,23 @@ settings they accept, the same split as the
 [SQL Server source](/pages/connectors/sources/sqlserver). The sink is in
 preview.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **SQL Server** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-sqlserver --sink-connector sqlserver
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 The connection fields match the [SQL Server source](/pages/connectors/sources/sqlserver)
 and the [Azure SQL source](/pages/connectors/sources/azuresql), Microsoft Entra
@@ -30,23 +46,8 @@ schema and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on its tables. Upsert and
 merge read the table to fold each batch into it. It needs `CREATE SCHEMA`
 too when the schema is missing.
 
-## Loading
-
-Before reading from the source, Filament creates or updates one typed table per
-resource. Each Arrow batch is then streamed to the server with `INSERT BULK`,
-the TDS bulk load protocol that `bcp` and `SqlBulkCopy` use. A batch is one
-bulk load statement, so it lands whole or not at all.
-
-`table_lock` takes a bulk update lock for each load. Under the simple or
-bulk-logged recovery model this can make a load minimally logged when the
-table is eligible, such as an empty heap or empty clustered index that is not
-replicated. For the length of each load it blocks readers and ordinary
-writers of the table. It does not serialize loads. On a heap, other bulk
-loads that take the same lock run alongside it.
-
-The sink prefers batches of 16,384 rows or 32 MiB.
-
 ## Supported write modes
+
 
 The sink advertises `full_replace`, `full_append`, `full_upsert`,
 `incremental_upsert`, `cdc_append`, and `cdc_merge`. See
@@ -65,14 +66,34 @@ Batches stage in parallel. Their folds into one table run one at a time, since
 concurrent folds block one another on row and table locks and can deadlock.
 Different tables fold in parallel.
 
-## Table management
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Loading">
+
+Before reading from the source, Filament creates or updates one typed table per
+resource. Each Arrow batch is then streamed to the server with `INSERT BULK`,
+the TDS bulk load protocol that `bcp` and `SqlBulkCopy` use. A batch is one
+bulk load statement, so it lands whole or not at all.
+
+`table_lock` takes a bulk update lock for each load. Under the simple or
+bulk-logged recovery model this can make a load minimally logged when the
+table is eligible, such as an empty heap or empty clustered index that is not
+replicated. For the length of each load it blocks readers and ordinary
+writers of the table. It does not serialize loads. On a heap, other bulk
+loads that take the same lock run alongside it.
+
+The sink prefers batches of 16,384 rows or 32 MiB.
+
+</Accordion>
+<Accordion title="Table management">
 
 1. `CREATE TABLE` with typed columns and a primary key when the table is missing.
 2. `TRUNCATE TABLE`, only for replace.
 3. Columns the table lacks are added as nullable. Evolution is add-only. Type
    changes are not applied and fail later if a load cannot convert the value.
 
-### Type mapping
+**Type mapping**
 
 | Logical type | SQL Server type |
 | --- | --- |
@@ -118,7 +139,7 @@ ignores case, which would merge the keys `A` and `a` into one row.
   them.
 </Warning>
 
-### Existing tables
+**Existing tables**
 
 A table the sink did not create keeps its own column types and collations.
 Source columns match its columns by the database's rules for names, so in a
@@ -151,7 +172,8 @@ hold fails the batch instead of landing as `?`.
 Dates and timestamps before year 1 or after 9999, such as Postgres infinity,
 land as null. So do floating point `NaN` and infinities.
 
-## Failure behavior
+</Accordion>
+<Accordion title="Failure behavior">
 
 On a failed run, `Abort` truncates replace tables. Upsert and merge tables are
 preserved because retries converge through the primary key.
@@ -166,3 +188,6 @@ key, the repeated batch fails on the duplicate keys instead.
 The sink returns the Arrow batch checksum and, as `EncodedCRC`, a CRC-32C of the
 encoded bulk load rows as they are handed to the connection. It does not read
 the committed table back.
+
+</Accordion>
+</AccordionGroup>

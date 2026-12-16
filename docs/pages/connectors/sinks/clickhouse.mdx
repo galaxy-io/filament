@@ -12,17 +12,33 @@ self-hosted ClickHouse or ClickHouse Cloud. Choose replace when the old table
 must remain visible until the new snapshot is ready. Append and upsert write
 directly to the live table and can be visible before the run finishes.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **ClickHouse** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-clickhouse --sink-connector clickhouse
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
 | `connection_method` | Connection | `fields` | `fields` builds the connection from the fields below. `url` uses `dsn` directly. |
-| `dsn` | Connection | — | ClickHouse connection URL. Required when `connection_method` is `url`. Secret. |
-| `host` | Connection | — | Server hostname. A pasted `http(s)://` endpoint is normalized. Required in `fields` mode. |
+| `dsn` | Connection |, | ClickHouse connection URL. Required when `connection_method` is `url`. Secret. |
+| `host` | Connection |, | Server hostname. A pasted `http(s)://` endpoint is normalized. Required in `fields` mode. |
 | `port` | Connection | `9440` | Server port (9440 is the secure native port) |
 | `protocol` | Connection | `native` | Wire protocol: `native` or `http`. Native connections use LZ4 compression. |
 | `username` | Connection | `default` | ClickHouse username |
-| `password` | Connection | — | Required. Secret. |
+| `password` | Connection |, | Required. Secret. |
 | `database_name` | Connection | `default` | Database encoded in the connection. The pipeline `database` selects the destination. |
 | `secure` | Connection | `true` | Connect with TLS 1.2+ (required by ClickHouse Cloud) |
 | `database` | Pipeline | `default` | Destination database |
@@ -35,18 +51,22 @@ sink prefers batches of 10,000 rows.
 
 ## Supported write modes
 
+
 | Write mode | Destination table | When data becomes visible |
 |---|---|---|
 | `full_replace` | Staging table, then destination | At commit, per resource |
 | `full_append` | Live `MergeTree` | During the run |
-| `full_upsert` | Live `ReplacingMergeTree` | During the run; deduplication is eventual |
-| `incremental_upsert` | Live `ReplacingMergeTree` | During the run; deduplication is eventual |
+| `full_upsert` | Live `ReplacingMergeTree` | During the run. Deduplication is eventual |
+| `incremental_upsert` | Live `ReplacingMergeTree` | During the run. Deduplication is eventual |
 
 CDC and incremental delete are not supported because ClickHouse does not offer
 efficient row-level deletes for this sink. See
 [replication modes](/pages/guides/concepts/replication-modes).
 
-## Table management
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Table management">
 
 `EnsureSchema` behavior depends on the write mode.
 
@@ -54,9 +74,9 @@ For **replace**, the run creates a staging table named
 `__filament_stage_<hex8>` (run-scoped) and leaves the destination untouched
 until `Commit`.
 
-For **append and upsert**, the live table is created if missing:
+For **append and upsert**, the live table is created if missing.
 
-```sql
+```sql SQL
 CREATE TABLE db.tbl (...) ENGINE = MergeTree() ORDER BY (pk...)
 ```
 
@@ -66,7 +86,7 @@ with `tuple()` as the sorting key for keyless resources. Upsert modes use
 field must exist in the schema, be `NOT NULL`, and be a `timestamp` or
 `timestamptz`.
 
-A pre-existing live table is validated, and mismatches are hard errors:
+A pre-existing live table is validated, and mismatches are hard errors.
 
 - The engine must be `MergeTree` for append or `ReplacingMergeTree` for upsert
   (`Shared*` cloud variants are accepted).
@@ -77,7 +97,7 @@ A pre-existing live table is validated, and mismatches are hard errors:
 Missing columns are added to live tables with `ADD COLUMN IF NOT EXISTS`.
 Evolution is add-only.
 
-### Type mapping
+**Type mapping**
 
 | Logical type | ClickHouse type |
 | --- | --- |
@@ -93,7 +113,8 @@ Evolution is add-only.
 
 Nullable fields are wrapped in `Nullable()`.
 
-## Write mechanics and atomicity
+</Accordion>
+<Accordion title="Write mechanics and atomicity">
 
 The sink converts Arrow values to the destination's typed columns. It accepts
 common textual forms for numbers, timestamps, and encoded bytes, but rejects a
@@ -108,18 +129,23 @@ default).
 
 <Note>
 `ReplacingMergeTree` deduplicates at background merge time, not on insert.
-Until parts merge, a key can have multiple rows — query with `SELECT … FROM
+Until parts merge, a key can have multiple rows, query with `SELECT … FROM
 tbl FINAL` to read the current state.
 </Note>
 
-## Failure behavior
+</Accordion>
+<Accordion title="Failure behavior">
 
 `Abort` drops the run's staging tables and nothing else. Failed replace runs
 leave the destination exactly as it was. Failed append or upsert runs can
 leave partial rows in live tables, which upsert re-runs converge through the
 primary key.
 
+</Accordion>
+</AccordionGroup>
+
 ## Related guides
+
 
 - [Replicate PostgreSQL to ClickHouse](/pages/how-to/postgres-to-clickhouse)
 - [Postgres to ClickHouse replication guide](https://www.getgalaxy.io/articles/postgres-to-clickhouse-the-complete-replication-guide)

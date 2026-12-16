@@ -14,7 +14,7 @@ anything you do here is scriptable later.
   <img className="hidden dark:block" src="/assets/images/filament-dark.png" alt="Filament web app in dark mode" />
 </Frame>
 
-Three objects make up the model, and the navbar follows them:
+Three objects make up the model, and the navbar follows them.
 
 - A **connection** is a configured connector. Credentials plus connection-scoped
   settings, saved once and reused.
@@ -65,14 +65,12 @@ connector declares its fields, types, defaults, and visibility rules, and the
 form renders exactly those. Postgres CDC settings, for example, appear only
 once you set replication to `cdc`.
 
-Two details worth knowing:
+Two details worth knowing.
 
-- **Scope.** Connections hold connection-scoped fields only, the ones that
-  describe reaching the system. Pipeline-scoped fields like a destination
-  schema are set later, per pipeline.
-- **Secrets.** Secret-typed fields are extracted on save and stored through
-  the configured secrets provider. Reads return them masked, and editing
-  leaves a stored secret in place unless you submit a new value.
+| | |
+| --- | --- |
+| **Scope** | Connections hold connection-scoped fields only, the ones that describe reaching the system. Pipeline-scoped fields like a destination schema are set later, per pipeline. |
+| **Secrets** | Secret-typed fields are extracted on save and stored through the configured secrets provider. Reads return them masked, and editing leaves a stored secret in place unless you submit a new value. |
 
 Before saving, the server checks required fields, value types, and other local
 configuration rules. It does not make a live connection at this point, so an
@@ -151,22 +149,15 @@ Metadata edits apply in place and do not create a version.
 ## Contributing to the web app
 
 For contributors, the web app lives in `ui/` as a React 18 and TypeScript app
-built with Vite:
+built with Vite.
 
-- **Routing and data.** TanStack Router with file-based routes in
-  `src/host/routes/`, and TanStack Query for server state. API calls go through
-  ConnectRPC's web transport with `connect-query` bindings.
-- **Generated types.** `src/gen/` holds the protobuf-generated TypeScript.
-  Never edit it by hand. `pnpm codegen` (or `just gen` at the repo root)
-  regenerates it with `buf` after a proto change.
-- **Design system.** Components, tokens, and theming come from
-  [`@galaxy-io/dls`](https://www.npmjs.com/package/@galaxy-io/dls). The app
-  mounts its stylesheet and `GalaxyThemeProvider` in `src/host/main.tsx`. Browse the
-  catalog at [storybook.getgalaxy.io](https://storybook.getgalaxy.io) before
-  building anything new.
-- **Styling and the canvas.** Component-local styles use Linaria. The canvas
-  is built on `@xyflow/react`. Icons are Phosphor.
-- **Formatting.** Biome formats and lints the UI.
+| | |
+| --- | --- |
+| **Routing and data** | TanStack Router with file-based routes in `src/host/routes/`, and TanStack Query for server state. API calls go through ConnectRPC's web transport with `connect-query` bindings. |
+| **Generated types** | `src/gen/` holds the protobuf-generated TypeScript. Never edit it by hand. `pnpm codegen` (or `just gen` at the repo root) regenerates it with `buf` after a proto change. |
+| **Design system** | Components, tokens, and theming come from [`@galaxy-io/dls`](https://www.npmjs.com/package/@galaxy-io/dls). The app mounts its stylesheet and `GalaxyThemeProvider` in `src/host/main.tsx`. Browse the catalog at [storybook.getgalaxy.io](https://storybook.getgalaxy.io) before building anything new. |
+| **Styling and the canvas** | Component-local styles use Linaria. The canvas is built on `@xyflow/react`. Icons are Phosphor. |
+| **Formatting** | Biome formats and lints the UI. |
 
 The server serves the compiled bundle only when built with the `embedui` tag,
 which `just binaries` and the published images do. For development, `just ui`

@@ -15,7 +15,23 @@ mock responses and a small live account.
 It targets API version `v2`, with users, leads, notes, files, and reference
 data still read from `v1` endpoints.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Pipedrive** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-pipedrive --source-connector pipedrive
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -32,6 +48,7 @@ Pipedrive recommends `https://<company>.pipedrive.com` as the host, where
 account. Connection testing makes one request to the users endpoint.
 
 ## Resources
+
 
 | Resource | Endpoint | Modes |
 |---|---|---|
@@ -88,6 +105,7 @@ auth credentials.
 
 ## Modes
 
+
 Deals, archived deals, persons, organizations, activities, products, and leads
 support incremental reads on `update_time`. Each run sends the saved timestamp
 as `updated_since`, which Pipedrive applies inclusively, with a one-minute
@@ -102,27 +120,19 @@ Notes are read in full. The v1 notes endpoint accepts `updated_since`, but its
 `update_time` values use Pipedrive's older `YYYY-MM-DD HH:MM:SS` format, which
 the incremental engine cannot compare. Every other resource is read in full.
 
-## Behavior
+## Go deeper
 
-- **Auth**: every request sends the token in the `x-api-token` header. An empty
-  list can mean the token's user cannot see those records.
-- **Pagination**: v2 endpoints follow `additional_data.next_cursor`, 500 records
-  per page. Leads, notes, and files use v1 offset pagination, 100 per page, and
-  stop after a short page. The other v1 endpoints return everything at once.
-  Empty v1 lists can return `"data": null`, which Filament reads as no rows.
-- **Recovery**: interrupted top-level reads resume from a saved page cursor or
-  offset. If that request fails, the read restarts from the beginning.
-- **Rate limiting**: five requests per second, shared across resources in this
-  connection. Pipedrive's burst limit is per token and depends on the plan,
-  from 20 requests per 2 seconds on Lite to 120 on Ultimate. Pipedrive also
-  charges a daily token budget per company, 10 tokens per v2 list page and 20
-  per v1 list page. Filament retries throttled requests but does not track the
-  daily budget. See
-  [Pipedrive's rate limiting guide](https://pipedrive.readme.io/docs/core-api-concepts-rate-limiting).
-- **Timestamps**: v2 endpoints return RFC 3339. v1 endpoints return
-  `YYYY-MM-DD HH:MM:SS` in UTC, which Filament reads as UTC.
-- **API versions**: deals, persons, organizations, activities, products,
-  pipelines, stages, and field definitions use v2 endpoints. Pipedrive
-  [stopped supporting their v1 versions](https://developers.pipedrive.com/changelog/post/deprecated-apiv1-endpoints-become-out-of-support)
-  on August 1, 2026. Leads, notes, users, and the remaining reference tables
-  have no v2 equivalent and use their supported v1 endpoints.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request sends the token in the `x-api-token` header. An empty list can mean the token's user cannot see those records. |
+| **Pagination** | V2 endpoints follow `additional_data.next_cursor`, 500 records per page. Leads, notes, and files use v1 offset pagination, 100 per page, and stop after a short page. The other v1 endpoints return everything at once. Empty v1 lists can return `"data": null`, which Filament reads as no rows. |
+| **Recovery** | Interrupted top-level reads resume from a saved page cursor or offset. If that request fails, the read restarts from the beginning. |
+| **Rate limiting** | Five requests per second, shared across resources in this connection. Pipedrive's burst limit is per token and depends on the plan, from 20 requests per 2 seconds on Lite to 120 on Ultimate. Pipedrive also charges a daily token budget per company, 10 tokens per v2 list page and 20 per v1 list page. Filament retries throttled requests but does not track the daily budget. See [Pipedrive's rate limiting guide](https://pipedrive.readme.io/docs/core-api-concepts-rate-limiting). |
+| **Timestamps** | V2 endpoints return RFC 3339. v1 endpoints return `YYYY-MM-DD HH:MM:SS` in UTC, which Filament reads as UTC. |
+| **API versions** | Deals, persons, organizations, activities, products, pipelines, stages, and field definitions use v2 endpoints. Pipedrive [stopped supporting their v1 versions](https://developers.pipedrive.com/changelog/post/deprecated-apiv1-endpoints-become-out-of-support) on August 1, 2026. Leads, notes, users, and the remaining reference tables have no v2 equivalent and use their supported v1 endpoints. |
+
+</Accordion>
+</AccordionGroup>

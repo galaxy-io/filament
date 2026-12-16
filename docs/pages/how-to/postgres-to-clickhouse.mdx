@@ -31,17 +31,26 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
   </Step>
 
   <Step title="Connect both ends">
-    ```sh Terminal
-    filament source create shop-pg \
-      --source-connector postgres \
-      --source-connection-method url \
-      --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require"
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details. Then choose **New sink** and connect **ClickHouse** the same way.
 
-    filament sink create clickhouse \
-      --sink-connector clickhouse \
-      --sink-host abc123.us-east-1.aws.clickhouse.cloud \
-      --sink-password "$CLICKHOUSE_PASSWORD"
-    ```
+        <div className="shot-slot">The New sink catalog with ClickHouse selected</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create shop-pg \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require"
+
+        filament sink create clickhouse \
+          --sink-connector clickhouse \
+          --sink-host abc123.us-east-1.aws.clickhouse.cloud \
+          --sink-password "$CLICKHOUSE_PASSWORD"
+        ```
+      </Tab>
+    </Tabs>
 
     The sink defaults to port `9440` with TLS, which is what ClickHouse Cloud expects. For a local server without TLS, add `--sink-port 9000 --sink-secure=false`.
 
@@ -60,17 +69,26 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
   </Step>
 
   <Step title="Copy the tables">
-    ```sh Terminal
-    filament pipeline create pg-to-ch-snapshot \
-      --source shop-pg \
-      --sink clickhouse \
-      --resources customers,products,orders \
-      --sync-mode full \
-      --write-mode replace \
-      --sink-database shop
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. Select `customers`, `products` and `orders`. Set the read mode to **Full** and the write mode to **Replace**, then choose **Create pipeline**. Choose **Run**, then **Run now**.
 
-    filament run pg-to-ch-snapshot
-    ```
+        <div className="shot-slot">The Select resources step with three tables set to full and replace</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create pg-to-ch-snapshot \
+          --source shop-pg \
+          --sink clickhouse \
+          --resources customers,products,orders \
+          --sync-mode full \
+          --write-mode replace \
+          --sink-database shop
+
+        filament run pg-to-ch-snapshot
+        ```
+      </Tab>
+    </Tabs>
 
     ```text Output
     Run 106a899b-d1e3-5630-a671-c30390037bb6 completed: 1105000 records, 129873111 bytes.
@@ -80,17 +98,26 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
   </Step>
 
   <Step title="Keep a large table fresh">
-    ```sh Terminal
-    filament pipeline create pg-to-ch-orders \
-      --source shop-pg \
-      --sink clickhouse \
-      --resources orders \
-      --sync-mode incremental \
-      --write-mode upsert \
-      --sink-database shop_live
+    <Tabs>
+      <Tab title="Web app">
+        Create a second pipeline with only `orders`. Set its read mode to **Incremental** and its write mode to **Upsert**, then run it.
 
-    filament run pg-to-ch-orders
-    ```
+        <div className="shot-slot">The Select resources step with orders set to incremental and upsert</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create pg-to-ch-orders \
+          --source shop-pg \
+          --sink clickhouse \
+          --resources orders \
+          --sync-mode incremental \
+          --write-mode upsert \
+          --sink-database shop_live
+
+        filament run pg-to-ch-orders
+        ```
+      </Tab>
+    </Tabs>
 
     The first run copies the whole table. Filament picks `updated_at` as the cursor because it is a conventional name.
 

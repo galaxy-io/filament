@@ -15,7 +15,23 @@ It has been checked against Anthropic's API docs and tested with mock
 responses, but has not yet been tested against a live organization.
 It targets API version `2026-10-21`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Claude** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-claude --source-connector claude
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -31,6 +47,7 @@ reaches only members, invites, and organization info. The usage and cost
 reports in this connector are not available to them.
 
 ## Resources
+
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -70,18 +87,15 @@ as JSON.
 
 The connector leaves out several Admin API families.
 
-- **Usage and Cost Analytics API.** `GET /v1/organizations/analytics/usage`
-  and `/analytics/cost` cap each request at 31 days and require an end date
-  whenever results are bucketed by day. HTTP manifests cannot step a date
-  window yet, so the connector reads the daily usage and cost reports instead.
-- **Claude Code analytics.** `GET /v1/organizations/usage_report/claude_code`
-  returns a single day per request, which needs the same date stepping.
-- **Service accounts.** These endpoints accept only an OAuth token with the
-  `org:admin` scope, not an Admin key.
-- **Spend limits and the Compliance API.** These are Claude Enterprise only
-  and use their own keys.
+| | |
+| --- | --- |
+| **Usage and Cost Analytics API** | `GET /v1/organizations/analytics/usage` and `/analytics/cost` cap each request at 31 days and require an end date whenever results are bucketed by day. HTTP manifests cannot step a date window yet, so the connector reads the daily usage and cost reports instead. |
+| **Claude Code analytics** | `GET /v1/organizations/usage_report/claude_code` returns a single day per request, which needs the same date stepping. |
+| **Service accounts** | These endpoints accept only an OAuth token with the `org:admin` scope, not an Admin key. |
+| **Spend limits and the Compliance API** | These are Claude Enterprise only and use their own keys. |
 
 ## Modes
+
 
 All resources support full reads. `usage_report` and `cost_report` also support
 incremental reads on the day's `starting_at`. Each run sends the saved day as
@@ -99,18 +113,17 @@ Claude API launched, so they cover an organization's whole history.
 The other resources are read in full. Full replacement removes deleted invites
 and members. Archived workspaces and API keys keep appearing with their status.
 
-## Behavior
+## Go deeper
 
-- **Auth.** The Admin key is sent in the `x-api-key` header with
-  `anthropic-version: 2026-10-21`. The connection test reads
-  `/v1/organizations/me`.
-- **Pagination.** Organization lists page with `after_id` and `has_more`. Rate
-  limits and the usage and cost reports page with the `page` cursor until
-  `next_page` is empty.
-- **Report size.** `usage_report` asks for seven days per page and
-  `cost_report` for 31. An organization with very many API keys and models
-  could still exceed the response size limit, which fails the read with
-  `report_page_too_large`.
-- **Rate limits.** Requests are paced at two per second. Anthropic documents
-  polling the usage report once a minute as sustainable. HTTP 429 responses
-  are retried after `Retry-After`.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | The Admin key is sent in the `x-api-key` header with `anthropic-version: 2026-10-21`. The connection test reads `/v1/organizations/me`. |
+| **Pagination** | Organization lists page with `after_id` and `has_more`. Rate limits and the usage and cost reports page with the `page` cursor until `next_page` is empty. |
+| **Report size** | `usage_report` asks for seven days per page and `cost_report` for 31. An organization with very many API keys and models could still exceed the response size limit, which fails the read with `report_page_too_large`. |
+| **Rate limits** | Requests are paced at two per second. Anthropic documents polling the usage report once a minute as sustainable. HTTP 429 responses are retried after `Retry-After`. |
+
+</Accordion>
+</AccordionGroup>

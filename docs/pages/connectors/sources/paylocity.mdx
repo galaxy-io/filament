@@ -9,7 +9,23 @@ Connector ID `paylocity`
 
 The Paylocity source reads payroll and HR data for one Paylocity company. It reads employee records, recurring earnings and deductions, pay statements for the years you choose, and the company's code tables. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and targets the [Paylocity WebLink API](https://developer.paylocity.com/integrations/reference/weblink-api) version 2. The connector is in preview and has not been validated against a live Paylocity account.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Paylocity** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-paylocity --source-connector paylocity
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -24,6 +40,7 @@ Paylocity issues WebLink credentials to clients with a custom integration agreem
 A connection reads one company. Create one connection per company ID to read a company set.
 
 ## Resources
+
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -56,7 +73,7 @@ The code tables have one row per code, keyed on `code`, with its description. Th
 
 Paylocity returns dates as strings in more than one format, such as `MM-DD-CCYY` and `CCYY-MM-DD`, so date columns are strings.
 
-The connector does not read these WebLink endpoints:
+The connector does not read these WebLink endpoints.
 
 - Custom field definitions, because the category in the path cannot be listed. Field values are on `employees`.
 - Local taxes and direct deposit by employee, because `employees` already contains them.
@@ -67,15 +84,24 @@ Paylocity's apiHub APIs, such as Punch Details, Scheduling, Pay Details, and Emp
 
 ## Modes
 
+
 All resources use full reads. WebLink has no modified-since filter. Use **full upsert** for keyed tables. Use **full replace** for `pay_statement_summaries` and `pay_statement_details`, since they have no key. A full replace keeps only the years configured for that run.
 
-## Behavior
+## Go deeper
 
-- **Auth**: OAuth 2.0 client credentials against `https://{host}/IdentityServer/connect/token` with the `WebLinkAPI` scope. Tokens last one hour and are renewed automatically.
-- **Connection test**: reads the first page of the employee list for the configured company.
-- **Pagination**: the employee list and the pay statement endpoints use 0-based `pagenumber` with 25 records per page and stop on a short page. Other endpoints return every row in one response.
-- **Employee fan-out**: employee resources make one request per employee. Pay statement resources make one request per employee per configured year, and read the employee list once per year.
-- **Rate limiting**: throttled at 20 requests per second. WebLink allows up to 25 calls per second and answers HTTP 429 above it.
-- **Pay statement years**: add the new year to `pay_statement_years` each January. Selecting a pay statement resource with the setting empty fails the read.
-- **Missing years**: Paylocity documents HTTP 404 for a year that does not exist for an employee. If it answers 404 for an employee with no pay statements in a configured year, such as one hired later, the pay statement read fails. List only years your employees were paid in until this is confirmed against a live account.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | OAuth 2.0 client credentials against `https://{host}/IdentityServer/connect/token` with the `WebLinkAPI` scope. Tokens last one hour and are renewed automatically. |
+| **Connection test** | Reads the first page of the employee list for the configured company. |
+| **Pagination** | The employee list and the pay statement endpoints use 0-based `pagenumber` with 25 records per page and stop on a short page. Other endpoints return every row in one response. |
+| **Employee fan-out** | Employee resources make one request per employee. Pay statement resources make one request per employee per configured year, and read the employee list once per year. |
+| **Rate limiting** | Throttled at 20 requests per second. WebLink allows up to 25 calls per second and answers HTTP 429 above it. |
+| **Pay statement years** | Add the new year to `pay_statement_years` each January. Selecting a pay statement resource with the setting empty fails the read. |
+| **Missing years** | Paylocity documents HTTP 404 for a year that does not exist for an employee. If it answers 404 for an employee with no pay statements in a configured year, such as one hired later, the pay statement read fails. List only years your employees were paid in until this is confirmed against a live account. |
 - The `raw` column preserves unmapped response fields as JSON.
+
+</Accordion>
+</AccordionGroup>

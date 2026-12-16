@@ -14,9 +14,9 @@ connectors your binary needs.
 
 ## Minimal embed
 
-This compiles and runs as-is:
+This compiles and runs as-is.
 
-```go
+```go Go
 package main
 
 import (
@@ -60,15 +60,15 @@ Every default is replaceable through an `app.Option`.
 | `WithLogger` | The logger |
 
 Whatever store you pass to `WithDataStore` must also implement
-`filament.ScheduleStore`, or `Run` returns an error — the scheduler needs it.
+`filament.ScheduleStore`, or `Run` returns an error, the scheduler needs it.
 Both the SQLite and PostgreSQL stores qualify.
 
 ## Durable embed
 
 One durable setup uses the same bus, store, and secrets as the shipped
-binaries:
+binaries.
 
-```go
+```go Go
 pool, err := postgres.NewPool(ctx, dsn)          // datastore/postgres
 if err != nil {
     log.Fatal(err)
@@ -89,7 +89,7 @@ err = app.Run(ctx,
 )
 ```
 
-Each swap has a clear role:
+Each swap has a clear role.
 
 - `eventbus/nats` gives you durable, replayable JetStream delivery
 - `datastore/postgres` persists everything Filament tracks
@@ -99,7 +99,7 @@ Each swap has a clear role:
 ## Advanced composition
 
 When `app.Run` composes too much (you want only some modules, or a single
-run with no server), the pieces underneath are public:
+run with no server), the pieces underneath are public.
 
 - `module.MountAll` mounts a chosen set of modules against `module.Deps`
 - `eventbus/host` runs them against a bus

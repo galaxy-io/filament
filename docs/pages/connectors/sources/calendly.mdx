@@ -9,7 +9,23 @@ Connector ID `calendly`
 
 The Calendly source reads user profiles, organization memberships, event types, scheduled events, and routing forms from Calendly. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). It has been verified against Calendly's official REST API v2 documentation and validated against a live Calendly account. It targets API version `v2`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Calendly** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-calendly --source-connector calendly
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -22,6 +38,7 @@ Default resources require `users:read`, `organization_memberships:read`, `event_
 The default `scheduled_events` read passes the `organization` parameter, which Calendly limits to an organization admin or owner. Use a token for an organization admin or owner. A regular member token can read `/users/me`, but the default `scheduled_events` read fails.
 
 ## Resources
+
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -54,12 +71,21 @@ The default `scheduled_events` read passes the `organization` parameter, which C
 
 ## Modes
 
+
 All resources use full reads. Calendly does not provide an `updated_at` filter on list endpoints. Use **full replace** write mode to capture cancellations, rescheduled meetings, and member removals.
 
-## Behavior
+## Go deeper
 
-- **Auth**: requests send the token as an HTTP Bearer credential in the `Authorization` header to `https://api.calendly.com`.
-- **Pagination**: cursor pagination with `page_token` in query parameters and `pagination.next_page_token` in response envelopes. Pages request 100 items at a time.
-- **Rate limiting**: throttled at 0.8 requests per second with a burst allowance of 3 requests to stay within Calendly's 50 requests per minute Free-plan limit (500 requests per minute on paid plans, shared across a user's integrations). Dynamic rate limit adaptation respects `X-RateLimit-Remaining` and `X-RateLimit-Reset` response headers.
-- **Dependencies**: `users` runs first as the root resource to capture the organization URI and user URI required by dependent child resources.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Requests send the token as an HTTP Bearer credential in the `Authorization` header to `https://api.calendly.com`. |
+| **Pagination** | Cursor pagination with `page_token` in query parameters and `pagination.next_page_token` in response envelopes. Pages request 100 items at a time. |
+| **Rate limiting** | Throttled at 0.8 requests per second with a burst allowance of 3 requests to stay within Calendly's 50 requests per minute Free-plan limit (500 requests per minute on paid plans, shared across a user's integrations). Dynamic rate limit adaptation respects `X-RateLimit-Remaining` and `X-RateLimit-Reset` response headers. |
+| **Dependencies** | `users` runs first as the root resource to capture the organization URI and user URI required by dependent child resources. |
 - The `raw` column preserves unmapped response fields as JSON.
+
+</Accordion>
+</AccordionGroup>

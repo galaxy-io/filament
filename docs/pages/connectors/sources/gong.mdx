@@ -14,7 +14,23 @@ It has been checked against Gong's API docs and tested with mock
 responses, but has not yet been tested against a live account.
 It targets API version `v2`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Gong** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-gong --source-connector gong
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -41,6 +57,7 @@ request to the users endpoint, so user-read access is also required.
 | `library_folders`, `library_folder_contents` | `api:library:read` |
 
 ## Resources
+
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -80,6 +97,7 @@ columns.
 
 ## Modes
 
+
 All resources support full reads. Calls and transcripts are requested without
 date bounds. Use **full upsert** to refresh existing rows, or **full replace** to
 also remove rows that are no longer returned by Gong.
@@ -88,25 +106,22 @@ Incremental reads are not supported. Gong's call date filters track when a call
 took place, rather than when its transcript, summary, or CRM context last changed.
 Using those dates as an update cursor could miss later edits to older calls.
 
-## Behavior
+## Go deeper
 
-- **Auth**: every request uses HTTP Basic authentication with the access key
-  and secret, against your configured base URL.
-- **Pagination**: users, calls, and transcripts follow `records.cursor` until
-  it is missing or empty. The other endpoints do not use pagination.
-- **Recovery**: interrupted top-level reads can resume from a saved page cursor.
-  If that request fails, the existing HTTP engine retries the resource from the
-  beginning. Library contents always restart from the folder listing.
-- **Rate limiting**: three requests per second, shared across resources in this
-  connection. Gong's default allowance is also 10,000 requests per company per
-  day, shared with other API clients. Filament honors `Retry-After` on throttled
-  requests but does not track the daily allowance.
-- **Empty results**: calls and transcripts accept a `404` only when Gong's
-  `errors` array contains exactly `No calls found corresponding to the provided filters`.
-  Other errors still fail the read. Gong also documents empty-result `404`
-  responses for scorecards and library folders. Those remain errors until their
-  exact bodies have been verified.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request uses HTTP Basic authentication with the access key and secret, against your configured base URL. |
+| **Pagination** | Users, calls, and transcripts follow `records.cursor` until it is missing or empty. The other endpoints do not use pagination. |
+| **Recovery** | Interrupted top-level reads can resume from a saved page cursor. If that request fails, the existing HTTP engine retries the resource from the beginning. Library contents always restart from the folder listing. |
+| **Rate limiting** | Three requests per second, shared across resources in this connection. Gong's default allowance is also 10,000 requests per company per day, shared with other API clients. Filament honors `Retry-After` on throttled requests but does not track the daily allowance. |
+| **Empty results** | Calls and transcripts accept a `404` only when Gong's `errors` array contains exactly `No calls found corresponding to the provided filters`. Other errors still fail the read. Gong also documents empty-result `404` responses for scorecards and library folders. Those remain errors until their exact bodies have been verified. |
 
 This version covers conversation data and its reference tables. Activity and
 coaching reports, answered scorecards, audit logs, Engage, CRM imports, and media
 downloads are outside its scope.
+
+</Accordion>
+</AccordionGroup>

@@ -14,7 +14,23 @@ table sends through an HTTP API column. It is built with an
 API version `v0`. Use `clay@v0` to pin it. The connector is in preview and has
 not yet been validated against a live Clay account.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Clay** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-clay --source-connector clay
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -28,6 +44,7 @@ workspace admin created, in a workspace with audit logs enabled. See
 Connection testing reads `GET /me`, which every key can read.
 
 ## Resources
+
 
 The default selection is `me`, `routines` and `credit_balance`.
 
@@ -65,6 +82,7 @@ webhooks carry only a run ID, so they are not read either.
 
 ## Modes
 
+
 `me`, `routines` and `credit_balance` support full reads. `credit_balance` has
 no key, so write it with full replace to keep one current row.
 
@@ -81,6 +99,7 @@ in Clay's access window. Clay answers a query that runs past its deadline with
 `504`, which a very large workspace may hit on that first run.
 
 ## Webhooks
+
 
 With `ingestion` set to `webhooks` or `both`, the connection offers
 `table_rows_webhook`, which holds the rows Clay tables send to Filament. A
@@ -133,16 +152,17 @@ the body. `received_at` alone can pick the wrong version after a revert. A
 body that is not a JSON object is rejected and counted in
 `filament.webhook.rejections`.
 
-## Behavior
+## Go deeper
 
-- **Auth**. The `clay-api-key` header carries the API key on every request.
-- **Pagination**. `routines` and `audit_logs` follow Clay's opaque `cursor`
-  and stop when a response omits it. Requests ask for 100 records a page.
-  The audit log filter is sent again on every page because the cursor does not
-  carry it.
-- **Rate limiting**. Clay allows 300 requests a minute per workspace, shared by
-  every key. The connection sends at most four requests a second and waits out
-  `Retry-After` on `429`.
-- **Delivery timing**. Until a pipeline that reads `table_rows_webhook` exists
-  and has run once, Filament refuses deliveries. Clay does not document
-  whether the column retries, so start the stream before running the column.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | The `clay-api-key` header carries the API key on every request. |
+| **Pagination** | `routines` and `audit_logs` follow Clay's opaque `cursor` and stop when a response omits it. Requests ask for 100 records a page. The audit log filter is sent again on every page because the cursor does not carry it. |
+| **Rate limiting** | Clay allows 300 requests a minute per workspace, shared by every key. The connection sends at most four requests a second and waits out `Retry-After` on `429`. |
+| **Delivery timing** | Until a pipeline that reads `table_rows_webhook` exists and has run once, Filament refuses deliveries. Clay does not document whether the column retries, so start the stream before running the column. |
+
+</Accordion>
+</AccordionGroup>

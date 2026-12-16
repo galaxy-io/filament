@@ -48,6 +48,8 @@ Filament reads your Stripe account through its API and writes typed tables in Sn
     <Tabs>
       <Tab title="Web app">
         Choose **New source**, find **Stripe** and select **Connect**. Paste the key and create the connection. Then choose **New sink** and connect **Snowflake** with the account, user, warehouse, database, role and private key you prepared.
+
+        <div className="shot-slot">The Stripe connection form with an API key entered</div>
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -74,6 +76,8 @@ Filament reads your Stripe account through its API and writes typed tables in Sn
     <Tabs>
       <Tab title="Web app">
         Choose **New pipeline** and pick both connections. Select `charges`, `invoices` and `refunds`. Set each one's **Read mode** to incremental and its **Write mode** to upsert, then choose **Create pipeline**.
+
+        <div className="shot-slot">The Select resources step with charges, invoices and refunds set to incremental and upsert</div>
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -93,6 +97,8 @@ Filament reads your Stripe account through its API and writes typed tables in Sn
     <Tabs>
       <Tab title="Web app">
         Choose **Run**, then **Run now**. Open **History** to follow the load.
+
+        <div className="shot-slot">The History tab with the first Stripe load</div>
       </Tab>
       <Tab title="CLI">
         ```sh Terminal

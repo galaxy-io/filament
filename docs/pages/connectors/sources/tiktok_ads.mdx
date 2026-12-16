@@ -17,7 +17,23 @@ and targets TikTok API for Business version `v1.3`. The connector is in preview.
 It has been checked against TikTok's API docs and tested with mock responses,
 but has not been tested against a live ad account.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **TikTok Ads** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-tiktok-ads --source-connector tiktok_ads
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -51,6 +67,9 @@ reads the same dates in UTC with the same limit. Every other resource ignores
 the dates.
 
 ## Resources
+
+<AccordionGroup>
+<Accordion title="Show all resources">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -181,7 +200,11 @@ when a metric does not apply, such as a result at campaign level, so values are
 not cast to numbers. `stat_time_day` is the start of the day in the ad account's
 time zone.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources support full reads. Use **full upsert** to refresh existing rows,
 or **full replace** to also remove rows that TikTok no longer returns.
@@ -210,65 +233,24 @@ it shares one watermark across every ad account and TikTok suggests keeping it
 within six months. Lifetime reports have no date. Move the date window of a
 window report over recent days and upsert.
 
-## Behavior
+## Go deeper
 
-- **Auth** sends the token in the `Access-Token` header. Listing the authorized
-  ad accounts also sends the app ID and secret as query parameters, as TikTok
-  requires. Report downloads use the same header.
-- **Errors** arrive as HTTP 200 responses with a nonzero `code`. Codes `0` and
-  `20001` (partial success) are read as success. Any other code fails the read
-  with TikTok's message, including server and maintenance codes, which are not
-  retried.
-- **Report task errors** are reported less clearly. An error code from task
-  creation fails the read because the response has no task ID, without
-  TikTok's message, and is not retried. An error code while polling fails the
-  read because the response has no status. A task that ends as `FAILED` or
-  `CANCELED` fails the read, as does a task still pending after three hours.
-  A failed run commits no watermark, so the next run creates fresh tasks.
-  When task creation failed, resuming that attempt stops because the creation
-  outcome is unknown, so start a new run instead. This applies to the whole
-  attempt when any ad account's task creation failed. An attempt that failed
-  only while polling or downloading keeps its task IDs and resumes those tasks.
-  A task that ended as `FAILED` or `CANCELED` fails again on resume, so start a
-  new run for that case too.
-- **Pagination** requests pages from 1 up to `page_info.total_page`. Listings,
-  music, and synchronous reports use 1,000 rows per page. Audiences, images,
-  videos, and creative portfolios use 100. Spark Ads posts use 50 and pixels
-  use 20. Pixel statistics are unpaged, and report tasks return one unpaged
-  file.
-- **Rate limiting** is one request per second across the connection, which
-  holds report task creation to TikTok's limit of one per second per app.
-  TikTok also allows 500 task creations per ad account per hour. Codes `40100`
-  and `40016` mark an app-level limit and back off from 30 seconds. Code
-  `40133` marks an advertiser-level limit and backs off from 5 seconds. Polls
-  honor these codes. Task creation does not. TikTok asks callers that hit a
-  per-minute limit to wait five minutes and a daily limit to wait until
-  midnight UTC. Filament does not track those quotas or other pipelines that
-  share the app.
-- **Window reports** cover at most 30 days with a day breakdown and are not
-  split into smaller requests. Backfill longer periods one window at a time.
-  TikTok caps synchronous hourly reports at one day, so hourly data comes only
-  from report tasks.
-- **Deleted objects** are included in synchronous reports through a status
-  filter of `STATUS_ALL` on the campaign, ad group, or ad level. Rows under a
-  deleted parent may still be left out by TikTok's default filters at lower
-  levels. Report tasks accept no status filter, so they follow TikTok's
-  defaults, which TikTok does not document.
-- **Truncation** applies to synchronous reports, which return at most 20,000
-  ads per request. Ad-level lifetime and window reports request one campaign at
-  a time with a `campaign_ids` filter, as TikTok recommends, at one request per
-  campaign. TikTok documents no limit on ads per campaign, so a campaign with
-  more than 20,000 reportable ads, deleted ads included, would still come back
-  truncated without an error. Report tasks have no such limit and suit those
-  accounts.
-- **Downloads** fail the read past 1 GiB per task. A first hourly read of a
-  large ad account covers its whole history in one file and may reach that
-  limit.
-- **Latency** varies by metric. Reach and frequency settle after about 16
-  hours. Audience breakdowns lag by 10 to 16 hours depending on the dimension.
-- **Scope** follows TikTok's defaults. Promote campaigns made in the TikTok app
-  and TopView ads are excluded from entity listings. Branded Mission data
-  appears only in advertiser-level reports.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Sends the token in the `Access-Token` header. Listing the authorized ad accounts also sends the app ID and secret as query parameters, as TikTok requires. Report downloads use the same header. |
+| **Errors** | Arrive as HTTP 200 responses with a nonzero `code`. Codes `0` and `20001` (partial success) are read as success. Any other code fails the read with TikTok's message, including server and maintenance codes, which are not retried. |
+| **Report task errors** | Are reported less clearly. An error code from task creation fails the read because the response has no task ID, without TikTok's message, and is not retried. An error code while polling fails the read because the response has no status. A task that ends as `FAILED` or `CANCELED` fails the read, as does a task still pending after three hours. A failed run commits no watermark, so the next run creates fresh tasks. When task creation failed, resuming that attempt stops because the creation outcome is unknown, so start a new run instead. This applies to the whole attempt when any ad account's task creation failed. An attempt that failed only while polling or downloading keeps its task IDs and resumes those tasks. A task that ended as `FAILED` or `CANCELED` fails again on resume, so start a new run for that case too. |
+| **Pagination** | Requests pages from 1 up to `page_info.total_page`. Listings, music, and synchronous reports use 1,000 rows per page. Audiences, images, videos, and creative portfolios use 100. Spark Ads posts use 50 and pixels use 20. Pixel statistics are unpaged, and report tasks return one unpaged file. |
+| **Rate limiting** | Is one request per second across the connection, which holds report task creation to TikTok's limit of one per second per app. TikTok also allows 500 task creations per ad account per hour. Codes `40100` and `40016` mark an app-level limit and back off from 30 seconds. Code `40133` marks an advertiser-level limit and backs off from 5 seconds. Polls honor these codes. Task creation does not. TikTok asks callers that hit a per-minute limit to wait five minutes and a daily limit to wait until midnight UTC. Filament does not track those quotas or other pipelines that share the app. |
+| **Window reports** | Cover at most 30 days with a day breakdown and are not split into smaller requests. Backfill longer periods one window at a time. TikTok caps synchronous hourly reports at one day, so hourly data comes only from report tasks. |
+| **Deleted objects** | Are included in synchronous reports through a status filter of `STATUS_ALL` on the campaign, ad group, or ad level. Rows under a deleted parent may still be left out by TikTok's default filters at lower levels. Report tasks accept no status filter, so they follow TikTok's defaults, which TikTok does not document. |
+| **Truncation** | Applies to synchronous reports, which return at most 20,000 ads per request. Ad-level lifetime and window reports request one campaign at a time with a `campaign_ids` filter, as TikTok recommends, at one request per campaign. TikTok documents no limit on ads per campaign, so a campaign with more than 20,000 reportable ads, deleted ads included, would still come back truncated without an error. Report tasks have no such limit and suit those accounts. |
+| **Downloads** | Fail the read past 1 GiB per task. A first hourly read of a large ad account covers its whole history in one file and may reach that limit. |
+| **Latency** | Varies by metric. Reach and frequency settle after about 16 hours. Audience breakdowns lag by 10 to 16 hours depending on the dimension. |
+| **Scope** | Follows TikTok's defaults. Promote campaigns made in the TikTok app and TopView ads are excluded from entity listings. Branded Mission data appears only in advertiser-level reports. |
 
 This version covers ad management objects, assets, Spark Ads posts, pixel event
 statistics, basic and audience reports through report tasks, and synchronous
@@ -276,3 +258,6 @@ lifetime and window reports. Playable, DSA, Business Center, and GMV Max
 reports, Business Center assets, identities, saved audiences, lead forms,
 catalogs, Instant Page event lookups, and the v2.0 reporting API are outside
 its scope.
+
+</Accordion>
+</AccordionGroup>

@@ -13,7 +13,23 @@ It targets
 API v2. The manifest has been checked against Instantly's official
 API schema, but has not been tested against a live workspace.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Instantly** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-instantly --source-connector instantly
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -44,6 +60,9 @@ requires `workspace_billing:read`, and workspace members require
 resource rather than granting administrative access for the core defaults.
 
 ## Resources
+
+<AccordionGroup>
+<Accordion title="Show all resources">
 
 Campaigns, accounts, leads, lead lists, and emails are selected by default.
 All other resources are optional. Only selected resources are written, although
@@ -126,56 +145,48 @@ per campaign, including schedules and sequences, using `campaigns:read`.
 [Campaign export](https://developer.instantly.ai/api-reference/campaign/export-campaign-to-json-format)
 returns JSON immediately. It does not export campaign leads. The documented
 [lead read endpoint](https://developer.instantly.ai/api-reference/lead/list-leads)
-uses pagination; this connector does not use undocumented bulk lead endpoints.
+uses pagination. This connector does not use undocumented bulk lead endpoints.
 
 This version does not include API-key data, background-job tracking, DFY mailbox
 credentials, domain administration, OAuth connection flows, individual email
 verification lookups, AI Deliverability Agents, company-list builders and members,
 or SuperSearch enrichment execution/history. Some AI detail and additional
 analytics endpoints are also outside this version. It reads saved searches and
-the listed AI resources; it does not run agents, start tests, buy domains, send
+the listed AI resources. It does not run agents, start tests, buy domains, send
 emails, or receive webhook events. Attachments remain metadata.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources use full reads. Although several records contain update timestamps,
 their list endpoints do not expose a corresponding update-time filter. Email
 creation filters would miss later changes to read flags, status, and other fields.
-A pagination cursor is used only to walk the current result set; it is not an
+A pagination cursor is used only to walk the current result set. It is not an
 incremental watermark.
 
 Use full upsert for keyed resources, or full replace to remove rows no longer
 returned by Instantly. The following resources have no stable primary key declared
-and require full replace:
+and require full replace.
 
 `block_list_entries_export`, `dfy_email_account_orders`, `workspace_plan`, `workspace_subscription`, `account_campaign_mappings`, `account_warmup_analytics`, `account_daily_analytics`, `campaign_analytics_overview`, `campaign_steps_analytics`, `subsequence_analytics`, `subsequence_steps_analytics`, `ai_sales_analytics`, `ai_sales_opportunities`, `ai_inbox_analytics`, `ai_lead_finder_stats`.
 
-## Behavior
+## Go deeper
 
-- **Auth**: every request uses the workspace's v2 API key as a Bearer token.
-  Missing scopes, unavailable features, and other upstream errors fail the read.
-- **Pagination**: list resources request up to 100 rows, respecting lower endpoint
-  maxima, and pass `next_starting_after` into the next request. Pagination ends
-  when that cursor is absent, empty, or null. For leads, the cursor and limit are
-  JSON body fields on the read-only `POST /leads/list` request.
-- **Rate limiting**: email listing is limited to 20 requests per minute. This
-  connector uses a shared limit of 0.3 requests per second (18 per minute), which
-  also slows other resources. The workspace-wide limits are 100 requests per
-  second and 6,000 per minute, shared with other clients. HTTP 429 responses are
-  retried; the limiter cannot reserve capacity against other integrations. See
-  [email listing](https://developer.instantly.ai/api-reference/email/list-email)
-  and [rate limits](https://developer.instantly.ai/getting-started/rate-limit).
-- **Analytics**: no date bounds are supplied, so endpoints use their provider
-  defaults. Campaign daily and step analytics are requested per campaign.
-  These are refreshed snapshots, not append-only events. Overview interest
-  metrics use the provider's first-occurrence behavior.
-- **Ordering**: lead results use the provider's cursor. Instantly notes that leads
-  created before October 15, 2025 may not appear chronologically when sorted by ID.
-- **Recovery**: top-level cursor reads can resume interrupted walks. Child reads
-  restart from their parent listings. Deletes are reconciled through full replace,
-  not emitted as deletion events.
-- **Bulk download**: the CSV download uses authenticated HTTPS on the API origin
-  with a ten-minute deadline. It creates no background job and does not paginate.
-  Interrupted downloads replay from the beginning and can reflect changes since
-  the first attempt; there is no immutable snapshot token. Missing permissions
-  and HTTP 404 responses fail the read rather than becoming empty exports.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request uses the workspace's v2 API key as a Bearer token. Missing scopes, unavailable features, and other upstream errors fail the read. |
+| **Pagination** | List resources request up to 100 rows, respecting lower endpoint maxima, and pass `next_starting_after` into the next request. Pagination ends when that cursor is absent, empty, or null. For leads, the cursor and limit are JSON body fields on the read-only `POST /leads/list` request. |
+| **Rate limiting** | Email listing is limited to 20 requests per minute. This connector uses a shared limit of 0.3 requests per second (18 per minute), which also slows other resources. The workspace-wide limits are 100 requests per second and 6,000 per minute, shared with other clients. HTTP 429 responses are retried. The limiter cannot reserve capacity against other integrations. See [email listing](https://developer.instantly.ai/api-reference/email/list-email) and [rate limits](https://developer.instantly.ai/getting-started/rate-limit). |
+| **Analytics** | No date bounds are supplied, so endpoints use their provider defaults. Campaign daily and step analytics are requested per campaign. These are refreshed snapshots, not append-only events. Overview interest metrics use the provider's first-occurrence behavior. |
+| **Ordering** | Lead results use the provider's cursor. Instantly notes that leads created before October 15, 2025 may not appear chronologically when sorted by ID. |
+| **Recovery** | Top-level cursor reads can resume interrupted walks. Child reads restart from their parent listings. Deletes are reconciled through full replace, not emitted as deletion events. |
+| **Bulk download** | The CSV download uses authenticated HTTPS on the API origin with a ten-minute deadline. It creates no background job and does not paginate. Interrupted downloads replay from the beginning and can reflect changes since the first attempt. There is no immutable snapshot token. Missing permissions and HTTP 404 responses fail the read rather than becoming empty exports. |
+
+</Accordion>
+</AccordionGroup>

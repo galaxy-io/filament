@@ -1,14 +1,14 @@
 ---
-title: "Build a test pipeline with sample data"
-sidebarTitle: "Test pipeline"
+title: "Build a sample pipeline"
+sidebarTitle: "Sample pipeline"
 description: "Run a Filament pipeline from the Sample source to the stdout sink, read its output and change it safely. No database or credentials needed."
 ---
 
-A test pipeline moves made-up rows and prints them. Use it to learn how pipelines behave, or to check that a new install works, before you point Filament at real data.
+A sample pipeline moves made-up rows and prints them. Use it to learn how pipelines behave, or to check that a new install works, before you point Filament at real data.
 
 <div className="gx-flow" role="img" aria-label="The Sample source generates rows, Filament moves them, and the stdout sink prints them">
   <div className="gx-flow-group">
-    <div className="gx-flow-label">A test pipeline</div>
+    <div className="gx-flow-label">A sample pipeline</div>
     <div className="gx-flow-row">
       <div className="gx-node"><div className="gx-node-title">Sample source</div><div className="gx-node-sub">generates rows</div></div>
       <div className="gx-flow-arrow" />
@@ -30,6 +30,8 @@ A test pipeline moves made-up rows and prints them. Use it to learn how pipeline
     <Tabs>
       <Tab title="Web app">
         Choose **New source**, find **Sample** and select **Connect**. Then choose **New sink** and connect **stdout** the same way. Neither one has any settings to fill in.
+
+        <div className="shot-slot">The New source catalog with Sample selected</div>
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -46,6 +48,8 @@ A test pipeline moves made-up rows and prints them. Use it to learn how pipeline
     <Tabs>
       <Tab title="Web app">
         Choose **New pipeline** and pick your source and sink. Select `users` and `orders`, set **Rows** to `5` on the source, and choose **Create pipeline**.
+
+        <div className="shot-slot">The Select resources step with users and orders selected and Rows set to 5</div>
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -65,6 +69,8 @@ A test pipeline moves made-up rows and prints them. Use it to learn how pipeline
     <Tabs>
       <Tab title="Web app">
         Choose **Run**, then **Run now**. Open **History** to see the run and how many records each resource moved.
+
+        <div className="shot-slot">The History tab listing the completed run</div>
       </Tab>
       <Tab title="CLI">
         ```sh Terminal

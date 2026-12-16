@@ -13,9 +13,25 @@ and quorum queues are not supported, because their delivery tags are
 channel-local and cannot serve as durable positions. Bounded extraction is
 unsupported.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **RabbitMQ** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-rabbitmq --source-connector rabbitmq
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
 
-```json
+
+```json JSON
 {
   "uri": "rabbitmq-stream://user:password@localhost:5552/%2f",
   "streams": ["orders", "customers"]
@@ -31,7 +47,10 @@ The broker must have the stream plugin enabled (default port `5552`). Connection
 testing opens a temporary environment and verifies that every configured stream
 exists.
 
-## Checkpoints
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Checkpoints">
 
 Filament certificates own durable progress. The source does not use broker-side
 consumer offsets. A message at offset `n` has progress position `n+1`, encoded by
@@ -43,7 +62,8 @@ Existing certified offsets always win, and the source resumes from them after a
 restart. Delivery is replayable at-least-once, with no ordering guarantee across
 streams.
 
-## Schema
+</Accordion>
+<Accordion title="Schema">
 
 JSON object payloads become source-owned columns, the same as the
 [Kafka](/pages/connectors/sources/kafka#schema-and-checkpoints) and
@@ -51,3 +71,6 @@ JSON object payloads become source-owned columns, the same as the
 `stream` and `offset` columns identify the message, alongside Filament's
 `_filament_` event metadata. Non-object payloads are kept as raw bytes in a
 `payload` column. The first message fixes each resource's schema for a run.
+
+</Accordion>
+</AccordionGroup>

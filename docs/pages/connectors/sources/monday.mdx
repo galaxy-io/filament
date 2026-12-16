@@ -12,10 +12,26 @@ GraphQL API. It uses an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
 Queries have been checked against the published API schema. The
 default resources and item and document pagination have been tested with a
-small live account; non-empty audit incremental reads remain unverified.
+small live account. Non-empty audit incremental reads remain unverified.
 It targets API version `2026-07`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **monday.com** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-monday --source-connector monday
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -24,10 +40,11 @@ It targets API version `2026-07`.
 Find your token under **Developers → API token → Show** in your profile menu.
 The token reads whatever that user can access. See
 [monday.com's authentication guide](https://developer.monday.com/api-reference/docs/authentication).
-Connection testing makes one account query; it does not verify access to every
+Connection testing makes one account query. It does not verify access to every
 optional resource.
 
 ## Resources
+
 
 | Group | Resources |
 |---|---|
@@ -49,13 +66,13 @@ permissions, a paid plan, or access to the corresponding product. Audit logs
 require Enterprise admin access and the `manage_account_security` permission.
 
 Selecting a child resource fetches its parents automatically. Parent rows are
-only written when also selected. IDs are strings; child records use parent IDs
+only written when also selected. IDs are strings. Child records use parent IDs
 in their keys where needed. Nested structures remain JSON.
 
 `items` reads active top-level items on classic and multi-level boards.
 `subitems` reads their descendants with parent and board IDs. Item rows include
 column definitions and values, but evaluated formula values are not requested.
-Archived and deleted boards contain metadata only; their items are not read.
+Archived and deleted boards contain metadata only. Their items are not read.
 
 Updates include replies, reactions, and file metadata. Optional `board_updates`
 adds board IDs to board-level posts, which can also appear in `updates`.
@@ -68,6 +85,7 @@ version history, and reply viewers. Webhook configuration is read without
 creating subscriptions or receiving events.
 
 ## Modes
+
 
 All resources support full reads. Only `audit_logs` supports incremental reads.
 
@@ -87,21 +105,21 @@ Items and updates remain full reads because their documented filters do not
 provide a reliable saved-timestamp cursor for all edits. Use **full replace**
 to remove records that the API no longer returns. `audit_logs`,
 `audit_event_catalogue`, `notification_settings`, `api_usage`, and
-`update_viewers` have no primary key; use full replace for their snapshot reads.
+`update_viewers` have no primary key. Use full replace for their snapshot reads.
 
-## Behavior
+## Go deeper
 
-- **Auth**: the token is sent as a raw `Authorization` header value. Requests
-  use `POST /v2` with API version `2026-07`.
-- **Pagination**: numbered lists generally request 50 rows per page. Items,
-  directory resources, timelines, Notetaker, and notifications use cursors.
-  Audit logs use `has_more_pages` to continue through short pages. Item cursors
-  expire after 60 minutes; an expired cursor fails the run.
-- **Errors**: GraphQL errors fail extraction, including HTTP 200 responses
-  containing partial data. Permission errors are not treated as empty resources.
-- **Rate limiting**: two requests per second per connection. The engine retries
-  throttled requests using `Retry-After`; monday.com also applies shared usage
-  and query-complexity limits. See
-  [rate limits](https://developer.monday.com/api-reference/docs/rate-limits).
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | The token is sent as a raw `Authorization` header value. Requests use `POST /v2` with API version `2026-07`. |
+| **Pagination** | Numbered lists generally request 50 rows per page. Items, directory resources, timelines, Notetaker, and notifications use cursors. Audit logs use `has_more_pages` to continue through short pages. Item cursors expire after 60 minutes. An expired cursor fails the run. |
+| **Errors** | GraphQL errors fail extraction, including HTTP 200 responses containing partial data. Permission errors are not treated as empty resources. |
+| **Rate limiting** | Two requests per second per connection. The engine retries throttled requests using `Retry-After`. Monday.com also applies shared usage and query-complexity limits. See [rate limits](https://developer.monday.com/api-reference/docs/rate-limits). |
 - Every resource carries a `raw` remainder column preserving requested fields
   that the manifest does not project.
+
+</Accordion>
+</AccordionGroup>

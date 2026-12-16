@@ -6,9 +6,9 @@ description: "Formatting, linting, and the three test layers used across the Fil
 ## Formatting and linting
 
 Use these commands for routine checks. The check variant is a mode argument,
-not a separate recipe:
+not a separate recipe.
 
-```sh
+```sh Terminal
 just format          # fix formatting: Go, UI, proto
 just format check    # verify without writing
 just lint            # run linters with --fix
@@ -53,7 +53,7 @@ every compatible e2e package without it, run `just test-e2e e2e`.
 
 ### What the suites prove
 
-The integration suite checks behavior across real dependencies:
+The integration suite checks behavior across real dependencies.
 
 - Recovery tests stop runs during extraction and write new source rows before
   resume. Missing rows fail the test. Duplicate rows are allowed by the
@@ -74,7 +74,7 @@ dispatch, idempotency, and stale-run reaping against a real k3s API server.
 ## Pull request titles and releases
 
 Pull requests squash-merge with the title as the commit message, and the
-title must follow [Conventional Commits](https://www.conventionalcommits.org):
+title must follow [Conventional Commits](https://www.conventionalcommits.org).
 `feat(charts): ...`, `fix(sdks/python): ...`, `chore(ci): ...`. A check on
 every pull request enforces the format.
 

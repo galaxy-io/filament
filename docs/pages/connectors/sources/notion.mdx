@@ -13,7 +13,23 @@ It is built with an
 Its resources are stable, though future releases may add columns.
 It targets API version `2022-06-28`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Notion** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-notion --source-connector notion
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -21,7 +37,8 @@ It targets API version `2022-06-28`.
 
 ## Resources
 
-```text
+
+```text Output
 databases → pages → blocks
 users
 ```
@@ -31,6 +48,7 @@ requests the child blocks for each page. Users are read independently. Selecting
 blocks therefore adds at least one API request per page in the workspace.
 
 ## Modes
+
 
 All resources support full reads. If interrupted, a top-level resource resumes
 after its last completed page. Child resources
@@ -54,16 +72,19 @@ The 300-second overlap re-reads a window each run to cover databases edited
 while earlier ones were being scanned. `blocks` has no incremental block.
 When it is selected, every page's children are re-read in full.
 
-## Behavior
+## Go deeper
 
-- **Auth**: bearer token from `api_key` on every request.
-- **API version**: pinned via `Notion-Version: 2022-06-28`, so response fields
-  do not drift with Notion's rolling default.
-- **Pagination**: cursor paging throughout. `next_cursor` from each response
-  feeds `start_cursor` in the next request (in the body for the POST
-  endpoints, in the query string for `users` and `blocks`), terminating when
-  `has_more` is false.
-- **Rate limiting**: no client-side limiter is configured. The engine backs
-  off on 429 responses using `Retry-After`.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `api_key` on every request. |
+| **API version** | Pinned via `Notion-Version: 2022-06-28`, so response fields do not drift with Notion's rolling default. |
+| **Pagination** | Cursor paging throughout. `next_cursor` from each response feeds `start_cursor` in the next request (in the body for the POST endpoints, in the query string for `users` and `blocks`), terminating when `has_more` is false. |
+| **Rate limiting** | No client-side limiter is configured. The engine backs off on 429 responses using `Retry-After`. |
 - `databases` and `pages` keep the entire response object in `raw`, while
   `users` and `blocks` keep only unprojected fields as a remainder.
+
+</Accordion>
+</AccordionGroup>

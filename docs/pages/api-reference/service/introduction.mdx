@@ -12,9 +12,9 @@ protobuf definitions in `protos/ingestion/v1/`, `protos/metrics/v1/`, and
 `auth.v1.AuthService` (authentication and team management). The built-in web
 app and the SDKs use this same API.
 
-Every RPC has a Connect HTTP POST route at `/{package.Service}/{Method}`:
+Every RPC has a Connect HTTP POST route at `/{package.Service}/{Method}`.
 
-```
+```text Output
 POST /ingestion.v1.IngestionService/CreatePipeline
 POST /metrics.v1.MetricsService/QueryTimeseries
 ```
@@ -40,9 +40,9 @@ native gRPC requires enabling HTTP/2 on the backend listener as well as on
 any proxy in front of it. TLS termination at a proxy alone does not enable
 HTTP/2 on the backend. Connect and gRPC-Web clients need nothing extra.
 
-The Connect protocol is ordinary JSON over POST, so any HTTP client works:
+The Connect protocol is ordinary JSON over POST, so any HTTP client works.
 
-```sh
+```sh Terminal
 curl -X POST http://localhost:8080/ingestion.v1.IngestionService/ListConnectors \
   -H "Content-Type: application/json" \
   -H "Connect-Protocol-Version: 1" \
@@ -57,7 +57,7 @@ Run `buf generate` (or `just proto`) from the repository root to regenerate
 the Go bindings and `api/openapi.json`. The pinned
 [protoc-gen-connect-openapi](https://github.com/sudorandom/protoc-gen-connect-openapi)
 plugin in `buf.gen.yaml` exports OpenAPI 3.1 for the existing unary Connect
-JSON endpoints. Buf runs this plugin remotely; generation requires network
+JSON endpoints. Buf runs this plugin remotely. Generation requires network
 access to the Buf Schema Registry.
 
 The specification describes request and response types, Connect headers,
@@ -109,7 +109,7 @@ These are the codes you will actually see.
 | `already_exists` | `CreatePipelineSchedule` on a pipeline that already has one |
 | `unimplemented` | The RPC or feature is unavailable in this deployment |
 
-Some specifics worth knowing:
+Some specifics worth knowing.
 
 - `invalid_argument` covers missing required fields, an invalid graph on
   `CreatePipelineVersion`, a bad cron expression, and an undecodable
@@ -142,11 +142,11 @@ large tables.
 
 ## Health
 
-Three plain HTTP endpoints sit beside the RPC routes on the same listener:
+Three plain HTTP endpoints sit beside the RPC routes on the same listener.
 
 - `GET /livez`: always 200 while the process is up
 - `GET /startupz`: 200 once dependencies are connected and modules are mounted
-- `GET /readyz`: 200 after startup while Postgres and NATS/JetStream answer; the
+- `GET /readyz`: 200 after startup while Postgres and NATS/JetStream answer. The
   server also ensures the default tenant exists
 
 The control plane serves the same endpoints on `HEALTH_ADDR` (default `:8081`).

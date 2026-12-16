@@ -15,15 +15,31 @@ Zoho's API reference and exercised against a live account, including a synthetic
 lead created through the CRM UI. Resources without enabled features or populated
 parent records have not received the same level of live verification.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Zoho CRM** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-zoho --source-connector zoho
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
 | `auth_method` | Connection | `access_token` | Choose `access_token`, `client_credentials`, or `refresh_token`. |
-| `access_token` | Connection | | Secret. Required for `access_token`; omit the authorization prefix. |
+| `access_token` | Connection | | Secret. Required for `access_token`. Omit the authorization prefix. |
 | `client_id` | Connection | | Required for `client_credentials` and `refresh_token`. |
 | `client_secret` | Connection | | Secret. Required for `client_credentials` and `refresh_token`. |
-| `refresh_token` | Connection | | Secret. Required for `refresh_token`; obtain through Zoho authorization first. |
+| `refresh_token` | Connection | | Secret. Required for `refresh_token`. Obtain through Zoho authorization first. |
 | `accounts_url` | Connection | `https://accounts.zoho.com` | Accounts origin matching your data center, such as `https://accounts.zoho.eu`. |
 | `oauth_scope` | Connection | | Multi-select read scopes required for `client_credentials`. Include `ZohoCRM.users.READ` for the connection probe. Select all for broad resource testing. |
 | `soid` | Connection | | Required for `client_credentials`, formatted as `ZohoCRM.<organization ID>`. Find the Org ID in your Zoho profile menu. |
@@ -35,13 +51,15 @@ parent records have not received the same level of live verification.
 | `report_to` | Pipeline | | End date for `workflow_usage`, in `YYYY-MM-DD` format. |
 | `notification_channel_id` | Pipeline | | Existing channel ID required for `notification_subscriptions`. |
 | `wizard_id` | Pipeline | | Wizard ID required for `wizard_layout_details`. |
-| `wizard_layout_id` | Pipeline | | Associated layout ID required for `wizard_layout_details`; listed in wizard containers. |
+| `wizard_layout_id` | Pipeline | | Associated layout ID required for `wizard_layout_details`. Listed in wizard containers. |
 
-Select `auth_method` to show only the configuration fields for that method:
+Select `auth_method` to show only the configuration fields for that method.
 
-- **Access token:** supply an existing token. Tokens expire after an hour; replace it externally before it expires.
-- **Client credentials:** supply your client ID, client secret, scopes, and `soid`. Filament obtains and caches an access token and requests another when it expires. Zoho recommends this flow for one-time tasks such as migration and testing.
-- **Refresh token:** supply your client ID, client secret, and a previously authorized refresh token. Filament obtains access tokens automatically as needed. This is the preferred option for recurring ingestion; the initial browser authorization or self-client grant exchange must be completed outside Filament.
+| | |
+| --- | --- |
+| **Access token** | Supply an existing token. Tokens expire after an hour. Replace it externally before it expires. |
+| **Client credentials** | Supply your client ID, client secret, scopes, and `soid`. Filament obtains and caches an access token and requests another when it expires. Zoho recommends this flow for one-time tasks such as migration and testing. |
+| **Refresh token** | Supply your client ID, client secret, and a previously authorized refresh token. Filament obtains access tokens automatically as needed. This is the preferred option for recurring ingestion. The initial browser authorization or self-client grant exchange must be completed outside Filament. |
 
 See Zoho's [client credentials flow](https://www.zoho.com/crm/developer/docs/api/v8/client-credentials.html),
 [initial authorization](https://www.zoho.com/crm/developer/docs/api/v8/access-refresh.html),
@@ -52,10 +70,10 @@ Existing connections continue to use access-token authentication by default.
 
 Use read scopes for the selected modules and settings. Broad read access uses
 `ZohoCRM.modules.READ`, `ZohoCRM.settings.READ`, `ZohoCRM.users.READ`, and
-`ZohoCRM.org.READ`; narrower scopes are listed on each endpoint in the
+`ZohoCRM.org.READ`. Narrower scopes are listed on each endpoint in the
 [API reference](https://www.zoho.com/crm/developer/docs/api/v8/api-references.html).
 Connection testing calls the users endpoint and requires `ZohoCRM.users.READ`.
-Additional scope families apply to these optional resources:
+Additional scope families apply to these optional resources.
 
 | Resources | Required scope |
 |---|---|
@@ -78,6 +96,9 @@ is unavailable.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 Users, leads, accounts, contacts, deals, tasks, events, calls, campaigns, modules,
 and the four named field resources are selected by default. Everything else is
 optional. Selecting a child also reads its parents, but only selected resources
@@ -88,7 +109,7 @@ fetch each record individually. Notes use a paginated listing of note fields.
 This preserves returned custom fields, inventory line items, and nested values
 in `raw`, alongside typed columns where defined. `events` represents meetings.
 Leads include converted records. Detail reads cost one additional API call per
-record; they remain subject to the nested-data limits described below.
+record. They remain subject to the nested-data limits described below.
 
 **CRM records**
 
@@ -122,7 +143,7 @@ record; they remain subject to the nested-data limits described below.
 **Configured module**
 
 Set `module_api_name` to a standard or custom module API name. These resources
-read one configured module per Pipeline; they do not automatically traverse all
+read one configured module per Pipeline. They do not automatically traverse all
 custom modules or related lists. Use separate destination tables when changing
 the module or relation. Select only endpoints supported by that module.
 
@@ -264,7 +285,11 @@ include parent keys where IDs are scoped to a parent. Profile, template, workflo
 custom-view, and automation detail resources include fields omitted from their
 corresponding listings. Nested definitions remain JSON rather than separate tables.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources support full reads. Use **full upsert** for keyed resources or
 **full replace** to remove rows no longer returned within your visibility.
@@ -275,48 +300,28 @@ URLs. These resources do not invent IDs for rows without a stable upstream key.
 Incremental reads are not supported. Update timestamps do not establish that
 relationship changes or newly visible records can be captured incrementally.
 
-## Behavior
+## Go deeper
 
-- **Auth**: requests use `Zoho-oauthtoken` against the configured host. Refresh
-  is external; this is not an unattended OAuth integration.
-- **Pagination**: record indexes and ordinary related records follow
-  `info.next_page_token`. Email lists use `info.next_index`. Paged collections
-  use numbered pages and their documented completion signal. Most request 200
-  rows; scoring rules request 50 and organization enrichment requests 100.
-  Detail and unpaged settings endpoints use one request per parent.
-- **Record limit**: the [Get Records API](https://www.zoho.com/crm/developer/docs/api/v8/get-records.html)
-  permits at most 100,000 records per module in a page-token walk. Larger modules
-  require export or partitioning logic outside this connector.
-- **Nested data**: individual records can return partial subforms, multi-select
-  lookups, or multi-user lookups. Inspect `$has_more` in `raw`; this connector does
-  not automatically paginate those embedded arrays. Use separately supported
-  subform or linking-module APIs where available. Ordinary record reads truncate
-  rich text to 500 characters; `module_rich_text` fetches the separate full content.
-- **Relationships**: related records use the configured relation and selected
-  fields. Historical associations such as deal stage history need their own
-  related-list selection. Email details require visibility of the owner's mail.
-  Attachments contain metadata only; binary content is not downloaded.
-- **History windows**: deleted records cover Zoho's 60-day recycle-bin and
-  120-day permanent-deletion windows. Appointment rescheduling exposes only the
-  latest 20 changes per appointment. Webhook failures default to 30 days and
-  action usage reports to seven days. Backup history covers the past year.
-  `workflow_usage` requires both dates within Zoho's supported 90-day window.
-- **Recovery**: top-level paged reads can resume from saved cursors. Zoho page
-  tokens expire after 24 hours and are bound to the user and request parameters.
-  Parent-dependent reads restart from their parent listing.
-- **Rate limiting**: Zoho enforces [credit and concurrency limits](https://www.zoho.com/crm/developer/docs/api/v8/api-limits.html).
-  Detail reads increase credit usage. Filament retries HTTP 429 and transient
-  server errors; it does not track the organization's rolling credit budget.
-- **Empty results**: HTTP 204 produces no rows. Permission, feature, and token
-  errors fail the read. Blueprint reads select records whose `$process_flow`
-  flag is true. If a record leaves its process before the detail request, the
-  read fails visibly.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Requests use `Zoho-oauthtoken` against the configured host. Refresh is external. This is not an unattended OAuth integration. |
+| **Pagination** | Record indexes and ordinary related records follow `info.next_page_token`. Email lists use `info.next_index`. Paged collections use numbered pages and their documented completion signal. Most request 200 rows. Scoring rules request 50 and organization enrichment requests 100. Detail and unpaged settings endpoints use one request per parent. |
+| **Record limit** | The [Get Records API](https://www.zoho.com/crm/developer/docs/api/v8/get-records.html) permits at most 100,000 records per module in a page-token walk. Larger modules require export or partitioning logic outside this connector. |
+| **Nested data** | Individual records can return partial subforms, multi-select lookups, or multi-user lookups. Inspect `$has_more` in `raw`. This connector does not automatically paginate those embedded arrays. Use separately supported subform or linking-module APIs where available. Ordinary record reads truncate rich text to 500 characters. `module_rich_text` fetches the separate full content. |
+| **Relationships** | Related records use the configured relation and selected fields. Historical associations such as deal stage history need their own related-list selection. Email details require visibility of the owner's mail. Attachments contain metadata only. Binary content is not downloaded. |
+| **History windows** | Deleted records cover Zoho's 60-day recycle-bin and 120-day permanent-deletion windows. Appointment rescheduling exposes only the latest 20 changes per appointment. Webhook failures default to 30 days and action usage reports to seven days. Backup history covers the past year. `workflow_usage` requires both dates within Zoho's supported 90-day window. |
+| **Recovery** | Top-level paged reads can resume from saved cursors. Zoho page tokens expire after 24 hours and are bound to the user and request parameters. Parent-dependent reads restart from their parent listing. |
+| **Rate limiting** | Zoho enforces [credit and concurrency limits](https://www.zoho.com/crm/developer/docs/api/v8/api-limits.html). Detail reads increase credit usage. Filament retries HTTP 429 and transient server errors. It does not track the organization's rolling credit budget. |
+| **Empty results** | HTTP 204 produces no rows. Permission, feature, and token errors fail the read. Blueprint reads select records whose `$process_flow` flag is true. If a record leaves its process before the detail request, the read fails visibly. |
 
 This covers the listed JSON read resources, not a complete account backup.
 Bulk Read and audit export creation, polling, archive download, binary files,
 images, and attachment content require a driver or a separate export workflow.
 Backup and audit resources here expose existing job metadata only. Notification
-resources inspect an existing channel; they do not subscribe to or ingest events.
+resources inspect an existing channel. They do not subscribe to or ingest events.
 
 Wizard details read one configured wizard and layout per Pipeline. Administrative
 counters are not separate resources.
@@ -325,3 +330,6 @@ also not separate tables. Mutation APIs and mutation-job status APIs are outside
 this source connector. See the
 [complete API index](https://www.zoho.com/crm/developer/docs/api/v8/api-references.html)
 when deciding whether this coverage meets your export requirements.
+
+</Accordion>
+</AccordionGroup>

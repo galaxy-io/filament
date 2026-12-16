@@ -9,9 +9,25 @@ icon: "https://cdn.getgalaxy.io/sources/source-icon-kafka-dark.svg"
 publishes one Kafka record per input row. It supports bounded `full_append`,
 `incremental_append`, and `cdc_append`, and continuous append epochs.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **Kafka** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-kafka --sink-connector kafka
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
 
-```json
+
+```json JSON
 {
   "brokers": ["localhost:9092"],
   "topic_prefix": "warehouse",
@@ -29,10 +45,10 @@ topics before running. The connector disables automatic topic creation and
 validates metadata before publishing. Use either `topic` (one fixed destination)
 or `topic_prefix`, never both. Topic names are validated without sanitization.
 
-Connection settings are shared with the [Kafka source](/pages/connectors/sources/kafka):
+Connection settings are shared with the [Kafka source](/pages/connectors/sources/kafka).
 `brokers`, `client_id`, `tls_enabled`, `tls_ca_pem`, `tls_cert_pem`,
 `tls_key_pem`, `sasl_mechanism`, `sasl_username`, and secret `sasl_password`.
-PEM values are pasted directly and stored as secrets; no worker filesystem paths
+PEM values are pasted directly and stored as secrets. No worker filesystem paths
 are supported. TLS uses system trust unless a custom CA is supplied. The SASL
 authentication dropdown shows username/password inputs only for PLAIN or SCRAM.
 See the [source configuration](/pages/connectors/sources/kafka) for details.
@@ -45,7 +61,7 @@ certificates and keys must be configured together. Supported SASL mechanisms are
 | `topic` / `topic_prefix` | Required alternative | Existing destination topic or resource prefix |
 | `format` | `json` | JSON rows or `message` envelope passthrough |
 | `key_field` | No key | String or binary column, JSON mode only |
-| `partition_field` | Automatic | Signed integer column selecting an existing partition; nulls rejected |
+| `partition_field` | Automatic | Signed integer column selecting an existing partition. Nulls rejected |
 | `delete_mode` | `record` | Append change record, or `tombstone` for null values on deletes |
 | `publish_timeout` | `30s` | Total Apply publication/metadata wait, at least 1s |
 | `max_in_flight` | `1024` | Outstanding records, 1–65,536 |
@@ -57,14 +73,17 @@ hashing for keys, sticky partition selection for null keys). Explicit partitions
 override this when `partition_field` is configured. Partition-count changes can
 move a key to another partition. No global or cross-attempt ordering is promised.
 
-## Message formats
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Message formats">
 
 JSON mode uses the shared JSON row encoder, including any envelope columns.
 It attaches `Content-Type: application/json`, `Filament-Operation`, and an optional
-`Filament-Event-Id`. Updates and deletes append history; they do not mutate past
-records. A string key is UTF-8; a binary key is copied without conversion.
+`Filament-Event-Id`. Updates and deletes append history. They do not mutate past
+records. A string key is UTF-8. A binary key is copied without conversion.
 
-Kafka and NATS sources now decode JSON into top-level columns; use `format=json`
+Kafka and NATS sources now decode JSON into top-level columns. Use `format=json`
 for those rows. `format=message` is for explicitly supplied raw envelopes and
 does not reconstruct the original JSON bytes from decoded columns.
 
@@ -72,7 +91,7 @@ Message mode requires the public `_filament_key`, `_filament_payload`,
 `_filament_headers`, and `_filament_event_ts` columns. It preserves null versus
 empty binary values, ordered duplicate headers, and timestamps at Kafka's
 millisecond precision. `key_field` is invalid in this mode. Filament operation
-and event-ID headers are added; input collisions with those reserved names fail
+and event-ID headers are added. Input collisions with those reserved names fail
 before publication. This means passthrough of records already carrying those
 reserved headers requires an explicit transformation.
 
@@ -80,7 +99,8 @@ With `delete_mode=tombstone`, delete operations produce a null value and require
 a nonnull key. An empty key is valid. Existing raw-envelope tombstones remain
 null. Compaction does not imply upsert support or immediate physical deletion.
 
-## Durability and failures
+</Accordion>
+<Accordion title="Durability and failures">
 
 The producer requires `acks=all` with idempotence enabled. `Apply` waits for every
 record acknowledgment. Broker replication, minimum in-sync replicas, and retention
@@ -108,14 +128,18 @@ not provide owner fencing or a server-enforced bound on residual effects.
 
 The complete batch is encoded and locally validated before publication.
 Outstanding byte limits include key, value, headers, topic, and a framing
-allowance; the separately retained encoded batch is additional memory. Broker
+allowance. The separately retained encoded batch is additional memory. Broker
 limits can still reject a record. Write receipts count value bytes and contain
 CRC32C over values in input order, excluding keys, headers, routing, and wire
 compression. Empty and null values both contribute zero checksum bytes.
 
-## Tested profiles
+</Accordion>
+<Accordion title="Tested profiles">
 
 The connector integration suite tests Kafka **4.0.2** using single-broker plaintext fixtures. It checks both sink execution
 modes, partition routing, tombstones, source resume, retention loss, topic
 recreation, and live partition changes. TLS/SASL configuration has unit coverage;
 secured-cluster and multi-broker fault tests remain follow-up work.
+
+</Accordion>
+</AccordionGroup>

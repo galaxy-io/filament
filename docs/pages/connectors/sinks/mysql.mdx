@@ -11,19 +11,35 @@ Connector ID `mysql`
 MySQL table with native column types, primary keys, and `NOT NULL` constraints from the source schema.
 It requires MySQL 8.0 or newer.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **MySQL** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-mysql --sink-connector mysql
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
 | `connection_method` | Connection | `fields` | `fields` builds the DSN from the fields below. `url` uses `dsn` directly. |
-| `dsn` | Connection | — | MySQL URL or driver DSN. Required when `connection_method` is `url`. Secret. |
-| `host` | Connection | — | Server hostname. Required in `fields` mode. |
+| `dsn` | Connection |, | MySQL URL or driver DSN. Required when `connection_method` is `url`. Secret. |
+| `host` | Connection |, | Server hostname. Required in `fields` mode. |
 | `port` | Connection | `3306` | Server port |
-| `username` | Connection | — | Required in `fields` mode |
-| `password` | Connection | — | Required in `fields` mode. Secret. |
-| `database_name` | Connection | — | Database to connect to. Required in `fields` mode. |
+| `username` | Connection |, | Required in `fields` mode |
+| `password` | Connection |, | Required in `fields` mode. Secret. |
+| `database_name` | Connection |, | Database to connect to. Required in `fields` mode. |
 | `tls_mode` | Connection | `preferred` | `false`, `preferred`, `true`, or `skip-verify` |
-| `database` | Pipeline | — | Destination database. Falls back to the database in the DSN. |
+| `database` | Pipeline |, | Destination database. Falls back to the database in the DSN. |
 | `mode` | Pipeline | `typed` | Destination table mode. `typed` is the only value. |
 | `schema_evolution` | Pipeline | `disabled` | `strict` blocks drift. `nullable_add` allows only nullable additions. |
 
@@ -37,11 +53,29 @@ connection name.
   load data when this setting is off.
 </Warning>
 
-## Loading
+## Supported write modes
+
+
+The sink advertises `full_replace`, `full_append`, `full_upsert`,
+`incremental_upsert`, `cdc_append`, and `cdc_merge`. See
+[replication modes](/pages/guides/concepts/replication-modes). They bind to
+three behaviors.
+
+- `full_replace` replaces the destination. `full_append` inserts without
+  removing existing rows.
+- `full_upsert` and `incremental_upsert` insert with
+  `LOAD DATA … REPLACE`, making re-runs and retries idempotent.
+- `cdc_append` retains every change as a history row. `cdc_merge` maintains
+  current state: inserts and updates upsert, and deletes delete.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Loading">
 
 Before reading from the source, Filament creates or updates one typed table per
 resource. It then sends each Arrow batch through `LOAD DATA LOCAL INFILE` as
-tab-separated values held in memory; no temporary file or JSON conversion is
+tab-separated values held in memory. No temporary file or JSON conversion is
 involved.
 
 MySQL can turn some load problems into warnings. After every load, Filament
@@ -56,33 +90,20 @@ instant.
 Filament creates the destination database if needed. The sink prefers batches
 of 4,096 rows.
 
-## Supported write modes
-
-The sink advertises `full_replace`, `full_append`, `full_upsert`,
-`incremental_upsert`, `cdc_append`, and `cdc_merge`. See
-[replication modes](/pages/guides/concepts/replication-modes). They bind to
-three behaviors:
-
-- `full_replace` replaces the destination; `full_append` inserts without
-  removing existing rows.
-- `full_upsert` and `incremental_upsert` insert with
-  `LOAD DATA … REPLACE`, making re-runs and retries idempotent.
-- `cdc_append` retains every change as a history row. `cdc_merge` maintains
-  current state: inserts and updates upsert, and deletes delete.
-
-## Table management
+</Accordion>
+<Accordion title="Table management">
 
 With `schema_evolution` disabled, `EnsureSchema` runs per resource before extraction.
 
 1. `CREATE TABLE IF NOT EXISTS` with typed columns and a primary key.
-2. `TRUNCATE` — only for replace. Append preserves existing rows; upsert and
+2. `TRUNCATE`, only for replace. Append preserves existing rows. Upsert and
    merge preserve resumable state.
 3. Missing columns are added by checking `information_schema.columns` and
    issuing `ALTER TABLE … ADD COLUMN` for each absent one (MySQL has no
    `ADD COLUMN IF NOT EXISTS`). Evolution is add-only. Incompatible type
    changes are not applied and fail later if a write cannot cast the value.
 
-### Checked schema evolution
+**Checked schema evolution**
 
 Set `schema_evolution` to `strict` or `nullable_add` to compare the complete
 source model with the destination before changing it. A new table can be
@@ -109,7 +130,7 @@ write permissions. Schema detections and blocks use the shared event catalog.
 This option applies to bounded runs. The MySQL sink does not yet implement
 continuous epochs, so it cannot receive the live NATS evolution path.
 
-### Type mapping
+**Type mapping**
 
 | Logical type | MySQL type |
 | --- | --- |
@@ -129,14 +150,15 @@ continuous epochs, so it cannot receive the live NATS evolution path.
 `timestamp` cannot represent values past 2038. Native types from other engines
 are ignored. Only MySQL-native declarations pass through.
 
-## Atomicity and integrity
+</Accordion>
+<Accordion title="Atomicity and integrity">
 
 Upserts use MySQL's `REPLACE` behavior. JSON values are converted to `utf8mb4`
 at the load boundary.
 
 The sink verifies the exact load payload before sending it and returns that
 encoded checksum with the Arrow batch checksum. This verifies serialization at
-the MySQL write boundary; it does not read the committed table back.
+the MySQL write boundary. It does not read the committed table back.
 
 A CDC batch applies in **one transaction per batch**, and the last change to
 each key decides. The result is the same table that applying the changes in
@@ -159,9 +181,13 @@ Non-CDC batches commit as they are applied, so partial data is visible mid-run.
 Delivery is at-least-once, and upsert and merge modes converge through the
 primary key.
 
-## Failure behavior
+</Accordion>
+<Accordion title="Failure behavior">
 
 On a failed run, `Abort` truncates replace tables. Append tables retain rows
 already written, so retrying a non-checkpointed append as a new run can produce
 duplicates. Upsert and merge tables are preserved because retries converge
-through the primary key; resumable extraction failures skip `Abort` entirely.
+through the primary key. Resumable extraction failures skip `Abort` entirely.
+
+</Accordion>
+</AccordionGroup>

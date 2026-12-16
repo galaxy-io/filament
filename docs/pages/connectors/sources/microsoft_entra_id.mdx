@@ -12,7 +12,23 @@ directory through Microsoft Graph. It uses an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). It
 targets Microsoft Graph API version `v1.0`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Microsoft Entra ID** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-microsoft-entra-id --source-connector microsoft_entra_id
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -49,6 +65,7 @@ permission tables.
 
 ## Resources
 
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `users` | `GET /v1.0/users` | |
@@ -81,6 +98,7 @@ preserves returned fields that are not mapped to typed columns.
 
 ## Modes
 
+
 All resources support full reads only. Use **full upsert** to refresh rows
 without deleting rows that are no longer returned. Use **full replace** to
 remove rows absent from the current Graph response.
@@ -94,25 +112,18 @@ manifest engine can follow `@odata.nextLink` within one full read, but it cannot
 persist and reuse the terminal `@odata.deltaLink` as the next run's starting
 request. The connector therefore does not claim delta synchronization.
 
-## Behavior
+## Go deeper
 
-- **Auth**: each run obtains an app-only access token from the tenant-specific
-  Microsoft identity platform token endpoint. The token request uses
-  `client_credentials` and the fixed scope
-  `https://graph.microsoft.com/.default`. Graph requests use the token as a
-  bearer credential.
-- **Pagination**: Microsoft Graph returns up to 999 users, groups, or group
-  members per page with the configured `$top` value. Filament follows the
-  complete [`@odata.nextLink`](https://learn.microsoft.com/en-us/graph/paging)
-  URL until Graph omits it. The continuation URL carries the original query
-  parameters.
-- **Rate limits**: Graph limits vary by request and tenant or application
-  activity. On HTTP 429, Filament honors `Retry-After` and retries with a
-  bounded backoff when that header is absent. A read fails if retries are
-  exhausted. See [Microsoft Graph throttling
-  guidance](https://learn.microsoft.com/en-us/graph/throttling).
-- **Visibility**: Graph can take time to reflect recently created, updated, or
-  deleted directory objects. Full replacement only reflects records visible to
-  the application at read time.
-- **Errors**: permission and other HTTP errors are surfaced. No API errors are
-  treated as empty results.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Each run obtains an app-only access token from the tenant-specific Microsoft identity platform token endpoint. The token request uses `client_credentials` and the fixed scope `https://graph.microsoft.com/.default`. Graph requests use the token as a bearer credential. |
+| **Pagination** | Microsoft Graph returns up to 999 users, groups, or group members per page with the configured `$top` value. Filament follows the complete [`@odata.nextLink`](https://learn.microsoft.com/en-us/graph/paging) URL until Graph omits it. The continuation URL carries the original query parameters. |
+| **Rate limits** | Graph limits vary by request and tenant or application activity. On HTTP 429, Filament honors `Retry-After` and retries with a bounded backoff when that header is absent. A read fails if retries are exhausted. See [Microsoft Graph throttling guidance](https://learn.microsoft.com/en-us/graph/throttling). |
+| **Visibility** | Graph can take time to reflect recently created, updated, or deleted directory objects. Full replacement only reflects records visible to the application at read time. |
+| **Errors** | Permission and other HTTP errors are surfaced. No API errors are treated as empty results. |
+
+</Accordion>
+</AccordionGroup>

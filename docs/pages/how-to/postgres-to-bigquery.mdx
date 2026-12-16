@@ -84,36 +84,54 @@ The first run copies each table. Every run after that reads only what changed an
   </Step>
 
   <Step title="Connect both ends">
-    ```sh Terminal
-    filament source create app-db \
-      --source-connector postgres \
-      --source-connection-method url \
-      --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
-      --source-replication cdc \
-      --source-manage-publication=false \
-      --source-publication filament
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details. Set **Replication** to `cdc`. Then choose **New sink** and connect **BigQuery** the same way.
 
-    filament sink create bigquery \
-      --sink-connector bigquery \
-      --sink-project-id my-project \
-      --sink-location US
-    ```
+        <div className="shot-slot">The PostgreSQL connection form with replication set to cdc</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create app-db \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
+          --source-replication cdc \
+          --source-manage-publication=false \
+          --source-publication filament
+
+        filament sink create bigquery \
+          --sink-connector bigquery \
+          --sink-project-id my-project \
+          --sink-location US
+        ```
+      </Tab>
+    </Tabs>
 
     `--sink-location` applies when Filament creates the dataset. After that, the dataset's own location wins.
   </Step>
 
   <Step title="Run the first load">
-    ```sh Terminal
-    filament pipeline create app-db-to-bigquery \
-      --source app-db \
-      --sink bigquery \
-      --resources customers,orders \
-      --sync-mode cdc \
-      --write-mode merge \
-      --sink-dataset shop
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. Select `customers` and `orders`. Set the write mode to **Merge**, then choose **Create pipeline**. Choose **Run**, then **Run now**.
 
-    filament run app-db-to-bigquery
-    ```
+        <div className="shot-slot">The pipeline on its canvas after the first run, with Activity open</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create app-db-to-bigquery \
+          --source app-db \
+          --sink bigquery \
+          --resources customers,orders \
+          --sync-mode cdc \
+          --write-mode merge \
+          --sink-dataset shop
+
+        filament run app-db-to-bigquery
+        ```
+      </Tab>
+    </Tabs>
 
     The first run copies every selected table. Each table is published with one query when the run commits, so a partial load never shows up in `shop`.
   </Step>

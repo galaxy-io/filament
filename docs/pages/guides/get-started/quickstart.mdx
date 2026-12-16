@@ -6,7 +6,7 @@ description: "Run Filament locally from source in three commands, with Postgres,
 
 ## Prerequisites
 
-You need:
+You need.
 
 - Docker with Compose
 - Go
@@ -27,30 +27,30 @@ See [engine configuration](/pages/guides/contributing/local-development) for tes
     for both containers to report healthy. The next step runs database
     migrations against this Postgres.
 
-    ```sh
+    ```sh Terminal
     just infra
     ```
   </Step>
   <Step title="Run the app">
-    This command:
+    This command.
 
     - Runs migrations
     - Starts the control plane (in-process dispatch) and the API server in the background
     - Waits until both `:8080/startupz` and `:8081/startupz` answer
     - Finally starts the UI dev server
 
-    ```sh
+    ```sh Terminal
     just dev
     ```
 
-    Once up:
+    Once up.
 
     - The API listens on `:8080`
     - The control plane serves its health endpoints on `:8081`
     - The UI dev server runs on `localhost:5173`, proxying API calls to `:8080`
   </Step>
   <Step title="Run the tests (optional)">
-    ```sh
+    ```sh Terminal
     just test               # unit tests
     just test-integration   # integration tests using containers
     ```

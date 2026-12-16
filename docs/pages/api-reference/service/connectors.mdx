@@ -31,7 +31,7 @@ introspection.
 
 Filter by `kind` (`CONNECTOR_KIND_SOURCE`, `CONNECTOR_KIND_SINK`, or
 unspecified for both). Supports [pagination](/pages/api-reference/service/introduction#pagination).
-Each `ConnectorSpec` carries:
+Each `ConnectorSpec` carries.
 
 - `name`, `display_name`, `kind`, and `version`
 - supported replication `modes` (`STANDARD`, `CDC`)
@@ -52,9 +52,9 @@ Runs the submitted `config` through the connector's schema and local
 configuration checks. It catches problems such as missing fields, invalid enum
 values, and incompatible settings. It does not call the connector's live
 `TestConnection` method, so network and credential failures can still appear
-during discovery or a run. Validation results are returned in the response:
+during discovery or a run. Validation results are returned in the response.
 
-```json
+```json JSON
 {"valid": false, "errors": [{"field": "port", "message": "port is required"}]}
 ```
 

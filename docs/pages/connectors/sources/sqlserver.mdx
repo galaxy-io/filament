@@ -15,7 +15,23 @@ For Azure SQL Database and Azure SQL Managed Instance use the
 [Azure SQL source](/pages/connectors/sources/azuresql). It runs the same reader
 with connection settings for Azure and Microsoft Entra sign-in.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **SQL Server** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-sqlserver --source-connector sqlserver
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -41,133 +57,8 @@ with connection settings for Azure and Microsoft Entra sign-in.
 
 Connections use a 32 KiB TDS packet unless the URL sets `packet size`.
 
-## Snapshot reads
-
-Tables with a primary key are read in key order. SQL Server stores a table in
-its clustered index, which is normally the primary key, so each read is a
-sequential range scan. Filament saves the last key each shard delivered, so an
-interrupted read resumes where it stopped.
-
-A table larger than `shard_rows` splits into as many as 64 ranges over its
-leading key column, each read on its own connection by one streaming query.
-Integer keys split by arithmetic over the key range. Other keys split at
-sampled boundaries with roughly equal row counts. Composite keys are
-supported.
-
-Each range reads inside its own transaction. Under snapshot isolation a range
-sees one point in time without taking shared locks, but parallel ranges may
-see the table at slightly different moments, because SQL Server cannot share a
-snapshot between sessions. Enable snapshot isolation on the source database
-for consistent, non-blocking reads.
-
-```sql
-ALTER DATABASE app SET ALLOW_SNAPSHOT_ISOLATION ON;
-```
-
-A table without a primary key is read in a single streaming pass. That pass is
-not resumable, so a resume re-reads the whole table. A table whose primary key
-includes a `sql_variant` column is read the same way, because a saved key of
-that type cannot be compared reliably on resume.
-
-## Types
-
-| SQL Server | Filament |
-|---|---|
-| `bit` | bool |
-| `tinyint`, `smallint`, `int`, `bigint` | int16, int16, int32, int64 |
-| `real`, `float` | float32, float64 |
-| `decimal`, `numeric` | decimal at the column's precision and scale |
-| `money`, `smallmoney` | decimal(19,4), decimal(10,4) |
-| `date`, `time` | date, time |
-| `datetime`, `smalldatetime`, `datetime2` | timestamp |
-| `datetimeoffset` | timestamp in UTC |
-| `char`, `varchar`, `text`, `nchar`, `nvarchar`, `ntext`, `xml` | string |
-| `binary`, `varbinary`, `image`, `rowversion` | bytes |
-| `uniqueidentifier` | uuid |
-| `hierarchyid` | string, the path form such as `/1/2/` |
-| `geometry`, `geography` | bytes in well-known binary, with Z and M |
-| `json` | json |
-| `sql_variant`, `vector` | string |
-
-Times and timestamps carry microseconds, so the 100 ns digit of a `time(7)`,
-`datetime2(7)` or `datetimeoffset(7)` value is truncated. `datetime2` is scale
-7 unless declared otherwise. Two rows whose key differs only in that digit
-would reach the destination with the same key, so a table whose primary key
-includes one of these columns at scale 7 is not offered for selection and a
-run of it fails. Declare the column at scale 6 or lower to read it.
-Non-Unicode text is decoded by its column's collation.
-
-Well-known binary has no spatial reference ID. To keep it, add a computed
-column such as `location.STSrid` to the table.
-
-## Incremental reads
-
-Incremental resources need a primary key without `sql_variant` columns and a
-non-null cursor column, which is a `datetime`, `datetime2`, `smalldatetime`,
-`datetimeoffset`, integer or `rowversion` column. Filament suggests a datetime
-with a conventional name such as `updated_at` or `ModifiedDate`, then a
-`rowversion` column, then a table's only eligible column, and uses it when no
-cursor is set. Any eligible column can be chosen per pipeline resource
-instead.
-
-An integer cursor such as an identity column picks up only rows whose value
-grows. Use one on an append-only table, or when every update also raises the
-value. An integer cursor takes no lookback.
-
-An integer cursor also needs values to become visible in order. An identity
-or sequence hands out values when rows are inserted, not when they commit, so
-with concurrent writers `id = 11` can commit while `id = 10` is still open. A
-run that reads `11` first moves the watermark past `10`, which is then never
-read. Use an integer cursor only when writers commit in value order. A
-`rowversion` cursor or CDC covers concurrent writers.
-
-The first incremental run captures the current `(cursor, primary key...)`
-high watermark, then performs a resumable primary-key backfill. Later runs
-read the rows after the watermark up to a high watermark taken when the run
-starts.
-
-A `rowversion` cursor is exact. The server advances it on every insert and
-update, and a run never reads past `MIN_ACTIVE_ROWVERSION()` taken before its
-read starts, so a transaction still open then cannot later commit below the
-watermark. A `rowversion` cursor takes no lookback.
-
-A timestamp cursor depends on the application to advance it on every change.
-A transaction that commits after the high watermark was read, with an older
-timestamp, is missed unless a lookback covers it. Configure a positive
-per-resource lookback to re-read a recent window, and use incremental upsert
-with it, since those rows are read again. An index beginning with the cursor
-and followed by the primary key keeps incremental reads from sorting.
-
-```sql
-CREATE INDEX users_incremental ON dbo.users (updated_at, id);
-```
-
-### Start value
-
-A resource can set a start value. The first run then reads only the rows
-whose cursor is greater than it and skips the backfill. The value is any text
-that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
-`rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
-the start value or the column restarts the resource from the new setting.
-
-A cursor must be a `NOT NULL` column. When `updated_at` is `NULL` until a
-row's first update, add a persisted computed column that falls back to
-`created_at` and use it as the cursor. An index on it keeps reads fast.
-
-```sql
-ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED NOT NULL;
-CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
-```
-
-`PERSISTED NOT NULL` makes the column `NOT NULL` even when `created_at`
-allows `NULL`. The `ALTER TABLE` then fails if a row has both columns `NULL`,
-so fill those rows first.
-
-```sql
-UPDATE dbo.users SET created_at = SYSUTCDATETIME() WHERE updated_at IS NULL AND created_at IS NULL;
-```
-
 ## Change data capture
+
 
 With `replication` set to `cdc` the source reads the change tables SQL Server
 CDC maintains. The capture process copies committed changes from the
@@ -178,7 +69,7 @@ database-scoped objects and never touches `msdb` or Agent tables.
 CDC must be enabled on the database before the first run, which takes
 `sysadmin`.
 
-```sql
+```sql SQL
 EXEC sys.sp_cdc_enable_db;
 ```
 
@@ -186,7 +77,7 @@ With `manage_capture` on, the source enables capture on each selected table
 that has none, which needs `db_owner`. With it off, enable each table
 yourself.
 
-```sql
+```sql SQL
 EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', @role_name = NULL;
 ```
 
@@ -233,7 +124,7 @@ whether or not they were read. Schedule runs well inside that window. If a
 checkpoint falls behind the oldest retained change, before or during a read,
 the run fails instead of skipping changes, and the table needs a new snapshot.
 
-```sql
+```sql SQL
 EXEC sys.sp_cdc_change_job @job_type = N'cleanup', @retention = 10080; -- minutes
 ```
 
@@ -251,7 +142,7 @@ between is held only by the old instance, which has no value for the new
 column. The run then fails rather than write NULL over the row's value, and
 the table needs a new snapshot.
 
-```sql
+```sql SQL
 EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
   @role_name = NULL, @capture_instance = N'dbo_orders_v2';
 ```
@@ -261,10 +152,11 @@ capture on a table.
 
 ## Permissions
 
+
 The login needs `SELECT` on the tables it reads and permission to see their
 metadata, which `SELECT` grants. CDC also needs `SELECT` on the `cdc` schema.
 
-```sql
+```sql SQL
 GRANT SELECT ON SCHEMA::cdc TO filament;
 ```
 
@@ -276,7 +168,7 @@ optional, and without them the next run catches up instead.
 | 2022 and later | `VIEW SERVER PERFORMANCE STATE` | `VIEW DATABASE PERFORMANCE STATE` |
 | 2017 and 2019 | `VIEW SERVER STATE` | `VIEW DATABASE STATE` |
 
-```sql
+```sql SQL
 -- SQL Server 2022 and later
 USE master;
 GRANT VIEW SERVER PERFORMANCE STATE TO filament;
@@ -284,7 +176,142 @@ USE app;
 GRANT VIEW DATABASE PERFORMANCE STATE TO filament;
 ```
 
-## Roadmap
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Snapshot reads">
+
+Tables with a primary key are read in key order. SQL Server stores a table in
+its clustered index, which is normally the primary key, so each read is a
+sequential range scan. Filament saves the last key each shard delivered, so an
+interrupted read resumes where it stopped.
+
+A table larger than `shard_rows` splits into as many as 64 ranges over its
+leading key column, each read on its own connection by one streaming query.
+Integer keys split by arithmetic over the key range. Other keys split at
+sampled boundaries with roughly equal row counts. Composite keys are
+supported.
+
+Each range reads inside its own transaction. Under snapshot isolation a range
+sees one point in time without taking shared locks, but parallel ranges may
+see the table at slightly different moments, because SQL Server cannot share a
+snapshot between sessions. Enable snapshot isolation on the source database
+for consistent, non-blocking reads.
+
+```sql SQL
+ALTER DATABASE app SET ALLOW_SNAPSHOT_ISOLATION ON;
+```
+
+A table without a primary key is read in a single streaming pass. That pass is
+not resumable, so a resume re-reads the whole table. A table whose primary key
+includes a `sql_variant` column is read the same way, because a saved key of
+that type cannot be compared reliably on resume.
+
+</Accordion>
+<Accordion title="Types">
+
+| SQL Server | Filament |
+|---|---|
+| `bit` | bool |
+| `tinyint`, `smallint`, `int`, `bigint` | int16, int16, int32, int64 |
+| `real`, `float` | float32, float64 |
+| `decimal`, `numeric` | decimal at the column's precision and scale |
+| `money`, `smallmoney` | decimal(19,4), decimal(10,4) |
+| `date`, `time` | date, time |
+| `datetime`, `smalldatetime`, `datetime2` | timestamp |
+| `datetimeoffset` | timestamp in UTC |
+| `char`, `varchar`, `text`, `nchar`, `nvarchar`, `ntext`, `xml` | string |
+| `binary`, `varbinary`, `image`, `rowversion` | bytes |
+| `uniqueidentifier` | uuid |
+| `hierarchyid` | string, the path form such as `/1/2/` |
+| `geometry`, `geography` | bytes in well-known binary, with Z and M |
+| `json` | json |
+| `sql_variant`, `vector` | string |
+
+Times and timestamps carry microseconds, so the 100 ns digit of a `time(7)`,
+`datetime2(7)` or `datetimeoffset(7)` value is truncated. `datetime2` is scale
+7 unless declared otherwise. Two rows whose key differs only in that digit
+would reach the destination with the same key, so a table whose primary key
+includes one of these columns at scale 7 is not offered for selection and a
+run of it fails. Declare the column at scale 6 or lower to read it.
+Non-Unicode text is decoded by its column's collation.
+
+Well-known binary has no spatial reference ID. To keep it, add a computed
+column such as `location.STSrid` to the table.
+
+</Accordion>
+<Accordion title="Incremental reads">
+
+Incremental resources need a primary key without `sql_variant` columns and a
+non-null cursor column, which is a `datetime`, `datetime2`, `smalldatetime`,
+`datetimeoffset`, integer or `rowversion` column. Filament suggests a datetime
+with a conventional name such as `updated_at` or `ModifiedDate`, then a
+`rowversion` column, then a table's only eligible column, and uses it when no
+cursor is set. Any eligible column can be chosen per pipeline resource
+instead.
+
+An integer cursor such as an identity column picks up only rows whose value
+grows. Use one on an append-only table, or when every update also raises the
+value. An integer cursor takes no lookback.
+
+An integer cursor also needs values to become visible in order. An identity
+or sequence hands out values when rows are inserted, not when they commit, so
+with concurrent writers `id = 11` can commit while `id = 10` is still open. A
+run that reads `11` first moves the watermark past `10`, which is then never
+read. Use an integer cursor only when writers commit in value order. A
+`rowversion` cursor or CDC covers concurrent writers.
+
+The first incremental run captures the current `(cursor, primary key...)`
+high watermark, then performs a resumable primary-key backfill. Later runs
+read the rows after the watermark up to a high watermark taken when the run
+starts.
+
+A `rowversion` cursor is exact. The server advances it on every insert and
+update, and a run never reads past `MIN_ACTIVE_ROWVERSION()` taken before its
+read starts, so a transaction still open then cannot later commit below the
+watermark. A `rowversion` cursor takes no lookback.
+
+A timestamp cursor depends on the application to advance it on every change.
+A transaction that commits after the high watermark was read, with an older
+timestamp, is missed unless a lookback covers it. Configure a positive
+per-resource lookback to re-read a recent window, and use incremental upsert
+with it, since those rows are read again. An index beginning with the cursor
+and followed by the primary key keeps incremental reads from sorting.
+
+```sql SQL
+CREATE INDEX users_incremental ON dbo.users (updated_at, id);
+```
+
+**Start value**
+
+A resource can set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
+`rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
+the start value or the column restarts the resource from the new setting.
+
+A cursor must be a `NOT NULL` column. When `updated_at` is `NULL` until a
+row's first update, add a persisted computed column that falls back to
+`created_at` and use it as the cursor. An index on it keeps reads fast.
+
+```sql SQL
+ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED NOT NULL;
+CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
+```
+
+`PERSISTED NOT NULL` makes the column `NOT NULL` even when `created_at`
+allows `NULL`. The `ALTER TABLE` then fails if a row has both columns `NULL`,
+so fill those rows first.
+
+```sql SQL
+UPDATE dbo.users SET created_at = SYSUTCDATETIME() WHERE updated_at IS NULL AND created_at IS NULL;
+```
+
+</Accordion>
+<Accordion title="Roadmap">
 
 Continuous CDC execution, partition selection for snapshots and resumable CDC
 snapshots are planned.
+
+</Accordion>
+</AccordionGroup>

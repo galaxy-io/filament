@@ -14,7 +14,23 @@ It has been checked against Granola's API docs and tested with mock
 responses, but has not yet been tested against a live account.
 It targets API version `v1`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Granola** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-granola --source-connector granola
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -30,6 +46,7 @@ API access enabled. See [Granola's API guide](https://docs.granola.ai/introducti
 for setup details.
 
 ## Resources
+
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -64,6 +81,7 @@ audit-only key and is not included in this connector.
 
 ## Modes
 
+
 All resources support full reads. `notes` also supports incremental reads
 using `updated_at`. Each run sends the saved timestamp as `updated_after`,
 with a five-minute lookback by default. This re-reads recently updated notes
@@ -79,17 +97,18 @@ Full replacement also removes deleted notes and refreshes folder membership.
 Incremental note reads cannot detect deletions. They can also miss newly
 shared notes if those notes were last updated before the lookback window.
 
-## Behavior
+## Go deeper
 
-- **Auth**: every request uses `api_key` as a bearer token and goes to
-  `https://public-api.granola.ai`.
-- **Pagination**: notes and folders request 30 items per page. Transcripts
-  request 100. Filament passes the returned `cursor` to the next request and
-  stops when `hasMore` is false. Details and webhook configuration do not use
-  pagination.
-- **Rate limiting**: five requests per second, shared across resources in the
-  connection. Granola applies its limit per user or workspace, so other clients
-  using that quota can cause throttling.
-- **Availability**: notes only appear in the API once they have a generated
-  summary and transcript. Notes still being processed are not returned.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request uses `api_key` as a bearer token and goes to `https://public-api.granola.ai`. |
+| **Pagination** | Notes and folders request 30 items per page. Transcripts request 100. Filament passes the returned `cursor` to the next request and stops when `hasMore` is false. Details and webhook configuration do not use pagination. |
+| **Rate limiting** | Five requests per second, shared across resources in the connection. Granola applies its limit per user or workspace, so other clients using that quota can cause throttling. |
+| **Availability** | Notes only appear in the API once they have a generated summary and transcript. Notes still being processed are not returned. |
 - The `raw` column keeps any fields that are not mapped to their own columns.
+
+</Accordion>
+</AccordionGroup>

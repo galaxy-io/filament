@@ -15,15 +15,15 @@ commands.
 
 ## Install
 
-Run the install script on Linux or macOS:
+Run the install script on Linux or macOS.
 
-```sh
+```sh Terminal
 curl -fsSL https://getgalaxy.io/filament/install | sh
 ```
 
-On macOS, you can also use Homebrew:
+On macOS, you can also use Homebrew.
 
-```sh
+```sh Terminal
 brew install --cask galaxy-io/tap/filament
 ```
 
@@ -33,18 +33,18 @@ installation with `filament version`.
 
 ## Interactive mode
 
-Open the main menu in a terminal:
+Open the main menu in a terminal.
 
-```sh
+```sh Terminal
 filament -i
 ```
 
 The menu can create and manage connections and pipelines, discover resources,
 run pipelines, inspect run history, and edit local configuration.
 
-You can also open a specific wizard:
+You can also open a specific wizard.
 
-```sh
+```sh Terminal
 filament source create
 filament sink create
 filament pipeline create
@@ -75,7 +75,7 @@ CI.
 command to see its flags. When a connector is selected, help also lists that
 connector's fields.
 
-The global flags work in any position:
+The global flags work in any position.
 
 | Flag | What it does |
 |---|---|
@@ -90,9 +90,9 @@ Connector fields become flags with a `source-` or `sink-` prefix. Underscores
 become hyphens. For example, `database_name` becomes
 `--source-database-name`.
 
-Create two local connections:
+Create two local connections.
 
-```sh
+```sh Terminal
 filament source create production \
   --source-connector postgres \
   --source-connection-method url \
@@ -114,9 +114,9 @@ be deleted while a pipeline uses it.
 ### Secrets
 
 Secret fields accept a value or an environment reference. These forms are
-equivalent in a local context:
+equivalent in a local context.
 
-```sh
+```sh Terminal
 --source-dsn-env POSTGRES_DSN
 --source-dsn '$POSTGRES_DSN'
 --source-dsn '${POSTGRES_DSN}'
@@ -127,24 +127,24 @@ environment when needed. Quote `$NAME` forms so the shell does not expand
 them first. References inside nested configuration are resolved too.
 
 On a remote context, secret references belong to the deployment's secret
-provider; they do not read the CLI process's environment. A secret value sent
+provider. They do not read the CLI process's environment. A secret value sent
 to the server is removed from connection configuration and stored by that
 provider.
 
 ## Discover resources
 
-Discover a saved source:
+Discover a saved source.
 
-```sh
+```sh Terminal
 filament source discover production
 ```
 
 The result shows resource names, primary keys, and estimated row counts. Use
 `--refresh` to bypass a cached discovery result.
 
-You can also discover without saving the source:
+You can also discover without saving the source.
 
-```sh
+```sh Terminal
 filament source discover \
   --source-connector postgres \
   --source-connection-method url \
@@ -153,9 +153,9 @@ filament source discover \
 
 ## Pipelines
 
-Create a pipeline from saved connections:
+Create a pipeline from saved connections.
 
-```sh
+```sh Terminal
 filament pipeline create users-copy \
   --source production \
   --sink warehouse \
@@ -174,9 +174,9 @@ the normalized source name.
 
 ## Run pipelines
 
-Run a saved pipeline on the selected context:
+Run a saved pipeline on the selected context.
 
-```sh
+```sh Terminal
 filament run users-copy
 ```
 
@@ -184,9 +184,9 @@ A saved pipeline without overrides runs on its target. Local runs keep history
 and checkpoints in SQLite. Remote runs execute in the deployment. The CLI
 streams progress until every run finishes.
 
-Inspect run history with:
+Inspect run history with.
 
-```sh
+```sh Terminal
 filament run ls
 filament run ls users-copy
 ```
@@ -196,9 +196,9 @@ and the printed `--next` cursor to fetch the next page.
 
 ### Direct local runs
 
-An inline transfer runs locally without saving connections or a pipeline:
+An inline transfer runs locally without saving connections or a pipeline.
 
-```sh
+```sh Terminal
 filament run \
   --source-connector postgres \
   --source-connection-method url \
@@ -210,22 +210,22 @@ Flags passed with a saved pipeline also create a direct local run. They can
 change resources, modes, or pipeline-scoped connector fields for that run.
 
 Direct runs support full reads only. They do not keep run history or
-checkpoints. Remote contexts run saved pipelines without overrides; edit the
+checkpoints. Remote contexts run saved pipelines without overrides. Edit the
 remote pipeline before running it when its configuration must change.
 
 ## Local engine
 
 Normal local commands start the local engine, perform one operation, and stop
 it. While `up` is running, local commands use that engine instead. Use `up` to
-keep the API and web UI available:
+keep the API and web UI available.
 
-```sh
+```sh Terminal
 filament up
 ```
 
-The default address is `127.0.0.1:8080`. Run it in the background with:
+The default address is `127.0.0.1:8080`. Run it in the background with.
 
-```sh
+```sh Terminal
 filament up --detach
 filament status
 filament down
@@ -245,9 +245,9 @@ The built-in local context reads
 `$XDG_CONFIG_HOME/filament/filament.yaml` when `XDG_CONFIG_HOME` is set.
 `filament config path` prints the active path.
 
-The YAML file is a declarative input to the local runtime:
+The YAML file is a declarative input to the local runtime.
 
-```yaml
+```yaml YAML
 version: 1
 
 sources:
@@ -284,9 +284,9 @@ YAML commands apply only to local contexts.
 
 ## Remote contexts
 
-Add an unauthenticated deployment and select it:
+Add an unauthenticated deployment and select it.
 
-```sh
+```sh Terminal
 filament context add production --server https://filament.example.com
 filament context use production
 ```
@@ -294,9 +294,9 @@ filament context use production
 Use `--context production` to select it for one command instead. `filament
 status` shows the active context and whether its server is reachable.
 
-For an authenticated deployment, log in with a service account:
+For an authenticated deployment, log in with a service account.
 
-```sh
+```sh Terminal
 filament --context production auth login \
   --server https://filament.example.com
 ```
@@ -304,7 +304,7 @@ filament --context production auth login \
 The CLI prompts for the client ID and secret when they are not passed as
 flags. It verifies the credentials, creates and selects the context, and
 refreshes access tokens when needed. `filament auth status` shows the current
-state; `filament auth logout` removes the context's credentials.
+state. `filament auth logout` removes the context's credentials.
 
 Contexts and credentials are stored separately with owner-only permissions.
 

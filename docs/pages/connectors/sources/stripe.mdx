@@ -13,13 +13,30 @@ objects, balance transactions, and events. It is built with an
 Its resources are stable, though future releases may add columns.
 It targets API version `2026-07-29.dahlia`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Stripe** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-stripe --source-connector stripe
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
 | `api_key` | Connection | | Required. Secret. Restricted key (`rk_…`) with read permissions on the extracted resources, or a secret key (`sk_…`). |
 
 ## Resources
+
 
 | Resource | Parent | Notes |
 |---|---|---|
@@ -55,6 +72,7 @@ complete set.
 
 ## Modes
 
+
 All resources support full reads. If interrupted, a full read of a top-level
 resource resumes after its last completed page.
 
@@ -77,25 +95,23 @@ here because `created` never changes. A refund that settles from `pending` to
 unless a lookback window covers it. Use full runs or the `events` feed to
 capture post-creation mutations.
 
-## Behavior
+## Go deeper
 
-- **Auth**: HTTP basic with the API key as the username and no password,
-  matching `curl -u sk_test_…:`.
-- **Pagination**: Stripe returns no next-page token. The cursor is the id of
-  the last record on the page (`data.-1.id`), echoed back as
-  `starting_after`, with `has_more` as the terminator and `limit=100` per
-  page.
-- **API version**: pinned via `Stripe-Version: 2026-07-29.dahlia`, so payload
-  response schema is set by the manifest, not the account's dashboard
-  setting. The exception is `events.data.object`, which is rendered at the
-  version current when each event was created.
-- **Rate limiting**: a static 8 requests/second limiter, held below Stripe's
-  25 rps sandbox ceiling since one limiter is shared across all concurrently
-  extracting resources. Stripe publishes no rate-limit response headers, so
-  there is no dynamic block.
-- **Timestamps**: every Stripe timestamp is a Unix epoch integer typed
-  `int64`, not `timestamptz`.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | HTTP basic with the API key as the username and no password, matching `curl -u sk_test_…:`. |
+| **Pagination** | Stripe returns no next-page token. The cursor is the id of the last record on the page (`data.-1.id`), echoed back as `starting_after`, with `has_more` as the terminator and `limit=100` per page. |
+| **API version** | Pinned via `Stripe-Version: 2026-07-29.dahlia`, so payload response schema is set by the manifest, not the account's dashboard setting. The exception is `events.data.object`, which is rendered at the version current when each event was created. |
+| **Rate limiting** | A static 8 requests/second limiter, held below Stripe's 25 rps sandbox ceiling since one limiter is shared across all concurrently extracting resources. Stripe publishes no rate-limit response headers, so there is no dynamic block. |
+| **Timestamps** | Every Stripe timestamp is a Unix epoch integer typed `int64`, not `timestamptz`. |
+
+</Accordion>
+</AccordionGroup>
 
 ## Related guides
+
 
 - [Sync Stripe to Snowflake](https://www.getgalaxy.io/articles/best-way-to-sync-stripe-to-snowflake-2026)

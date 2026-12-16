@@ -44,6 +44,8 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
 
     Filament generates a signing key and shows it with the delivery URL. Copy both into the system that sends the events.
 
+    <div className="shot-slot">The dialog that shows the signing key and the delivery URL</div>
+
     <Warning>
       The signing key is shown once. Copy it before you close the dialog.
     </Warning>
@@ -53,6 +55,8 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
     Choose **New pipeline**. Pick the webhook source and your Iceberg sink, and choose **Continuous**.
 
     On **Select resources**, choose **Add resource** and name each kind of event you expect, such as `issues`. Don't add a leading slash. Each name becomes its own URL and its own table.
+
+    <div className="shot-slot">The Select resources step with a resource named issues added</div>
 
     | Resource | Senders post to |
     | --- | --- |

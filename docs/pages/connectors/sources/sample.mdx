@@ -11,7 +11,23 @@ The stable Sample source generates predictable rows without an external system.
 Use it with the [stdout](/pages/connectors/sinks/standard-output) sink for demos,
 tests, or checking end-to-end pipeline wiring.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Sample** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-sample --source-connector sample
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -19,13 +35,14 @@ tests, or checking end-to-end pipeline wiring.
 
 ## Resources
 
+
 Resource discovery lists `users` and `orders`, both with primary key `id`. A
 run emits whichever resources it requests. With no resource selection, the
 source emits one `items` resource.
 
-Each record's id is its index, with data:
+Each record's id is its index, with data.
 
-```json
+```json JSON
 {"resource": "users", "i": 0}
 ```
 
@@ -33,5 +50,6 @@ Each record's id is its index, with data:
 estimated row count remains 3 regardless of this setting.
 
 ## Modes
+
 
 Full only, with `full_replace` as the only write policy.

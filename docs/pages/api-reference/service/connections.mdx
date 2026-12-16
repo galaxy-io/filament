@@ -13,16 +13,12 @@ prevent conflicting edits, and are soft-deleted. The messages are defined in
 ## Config scoping
 
 Every field in a connector's `ConfigSchema` carries a `FieldScope` that
-decides where its value lives:
+decides where its value lives.
 
-- **Connection-scoped** fields (`FIELD_SCOPE_CONNECTION`), such as host,
-  port, and credentials, are stored on the connection. They are what these
-  RPCs manage.
-- **Pipeline-scoped** fields (`FIELD_SCOPE_PIPELINE`), such as target table
-  and path prefix, are stored on the
-  [pipeline node](/pages/api-reference/service/pipelines) that references the
-  connection, and shallow-merged over the connection's config at run time,
-  with the node winning on key conflicts.
+| | |
+| --- | --- |
+| **Connection-scoped** | Fields (`FIELD_SCOPE_CONNECTION`), such as host, port, and credentials, are stored on the connection. They are what these RPCs manage. |
+| **Pipeline-scoped** | Fields (`FIELD_SCOPE_PIPELINE`), such as target table and path prefix, are stored on the [pipeline node](/pages/api-reference/service/pipelines) that references the connection, and shallow-merged over the connection's config at run time, with the node winning on key conflicts. |
 
 Fields marked `secret` in the schema get special handling. On create and
 update the server extracts their values from `config`, stores them through the
@@ -53,7 +49,7 @@ resolved returns `failed_precondition`.
 ## UpdateConnection
 
 Takes the full `Connection` object, including `id` and the `version` you last
-read. Semantics:
+read. Semantics.
 
 - A `version` that no longer matches the stored row returns `aborted`.
   Re-read the connection and retry with the fresh version.
@@ -83,6 +79,6 @@ connections are excluded unless `include_deleted` is set.
 This is a soft delete. The row is stamped `deleted_at` and its stored secret
 references are removed, but history referring to it stays readable. The call
 refuses with `failed_precondition` while any pipeline's *current* version
-references the connection — remove it from those pipelines (by creating new
+references the connection, remove it from those pipelines (by creating new
 versions without it) first. Only the current version counts. Older versions
 that reference it do not block deletion.

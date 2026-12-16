@@ -12,7 +12,23 @@ The `nats` source supports continuous execution. Select subject resources such a
 `url` and authentication using the [shared connection settings](/pages/connectors/sinks/nats#configuration).
 Bounded extraction is unsupported.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **NATS JetStream** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-nats --source-connector nats
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Payload columns
+
 
 JSON object members become source columns alongside the subject and Filament
 event metadata. By default, the first message fixes each resource's schema. Missing fields
@@ -55,7 +71,10 @@ the same pipeline version and enabled schema negotiation. A schema block keeps
 the last certified progress unchanged and suppresses automatic retries. Resolve
 the issue before requesting another attempt.
 
-## Retention and recovery
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Retention and recovery">
 
 Managed filtered consumers read **retained matching messages**. A stream can also
 hold unrelated subjects, so gaps in its sequence numbers are expected. Filament
@@ -66,7 +85,7 @@ JetStream's stream-wide retention metadata cannot establish which subject a
 deleted message belonged to. Matching messages removed before consumption or
 recovery can therefore be lost without detection. Size retention for the longest
 processing lag and recovery outage you need to support. Certification and delayed
-acknowledgements protect delivered input; they cannot recover input the server has
+acknowledgements protect delivered input. They cannot recover input the server has
 already removed. Recovery can replay input, so destinations must tolerate duplicates.
 
 Explicit stream/consumer bindings use an unfiltered durable pull consumer with
@@ -74,7 +93,8 @@ explicit acknowledgement, deliver-all, unlimited delivery attempts,
 `MaxAckPending=1`, and `AckWait` of at least one second. These consumers retain
 strict stream-sequence gap detection and stop when continuity cannot be proven.
 
-## Epoch batching
+</Accordion>
+<Accordion title="Epoch batching">
 
 With a reusable sink, workers default to 1,000 records and a one-second read
 budget. Sinks that reopen per boundary default to 100,000 records and 30 seconds.
@@ -91,3 +111,6 @@ streams are serviced in turn, with one consumer contributing to each epoch.
 All delivered messages in a batch receive heartbeat extensions and remain
 unacknowledged until the destination commit and Filament's epoch certification
 succeed. Failed or canceled reads do not acknowledge their tentative batch.
+
+</Accordion>
+</AccordionGroup>

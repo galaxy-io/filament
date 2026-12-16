@@ -174,7 +174,7 @@ current time minus its value passes the longest gap a pipeline may go without a
 completed run. Each control plane replica reports the last run it saw, so take
 the newest value for a pipeline.
 
-```promql
+```promql PROMQL
 time() - max by (filament_pipeline_id) (filament_pipeline_last_success_time_seconds)
 ```
 
@@ -186,14 +186,14 @@ Alert when a resource whose baseline is not done has certified no window for
 longer than a window takes. A window waits for the log to read past the rows it
 copied, so a busy source takes longer.
 
-```promql
+```promql PROMQL
 time() - (filament_stream_baseline_window_time_seconds > 0) > 900
 ```
 
 A worker that restarts before it certifies a window records none, and its
 series goes stale. Alert on that too.
 
-```promql
+```promql PROMQL
 absent_over_time(filament_stream_baseline_window_time_seconds[30m])
   and on() max(filament_stream_baseline_window_time_seconds offset 30m) > 0
 ```
@@ -212,7 +212,7 @@ For something rare, such as a failed run, that is most of them. To count over a
 window, add the increase of the series that existed before it to the last value
 of the series created inside it.
 
-```promql
+```promql PROMQL
 (sum(increase(filament_runs_total{filament_run_status="failed"}[1h])
     and filament_runs_total offset 1h) or vector(0))
 +

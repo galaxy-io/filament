@@ -48,29 +48,27 @@ anything that needs a connector.
 
 ## Where runs execute
 
-The control plane's `DISPATCH_MODE` determines where runs execute:
+The control plane's `DISPATCH_MODE` determines where runs execute.
 
 - `kubernetes`, the default, creates one worker Job per run. Each run receives
   its own container and resource configuration. Workers report heartbeats, and
   the reaper fails runs whose heartbeats become stale.
 - `worker` dispatches nothing. A long-lived worker started with `-execute`
-  consumes requested runs from the event bus; every run shares that worker's
+  consumes requested runs from the event bus. Every run shares that worker's
   CPU and memory. Deployments without Kubernetes use this mode.
 
-Both modes use the same runner; dispatch changes where it runs, not how a
+Both modes use the same runner. Dispatch changes where it runs, not how a
 pipeline behaves.
 
 ## Runtime dependencies
 
-A Filament deployment provides three runtime dependencies:
+A Filament deployment provides three runtime dependencies.
 
-- **Datastore** persists run state, checkpoints, connections, pipelines, and
-  schedules. The packaged server and control-plane deployment uses PostgreSQL.
-- **Event bus** carries run requests and progress events between runtime
-  modules. The packaged deployment uses NATS JetStream.
-- **Secret provider** stores or resolves connector credentials. The default
-  provider stores encrypted secrets in the configured datastore; AWS Secrets
-  Manager is also supported.
+| | |
+| --- | --- |
+| **Datastore** | Persists run state, checkpoints, connections, pipelines, and schedules. The packaged server and control-plane deployment uses PostgreSQL. |
+| **Event bus** | Carries run requests and progress events between runtime modules. The packaged deployment uses NATS JetStream. |
+| **Secret provider** | Stores or resolves connector credentials. The default provider stores encrypted secrets in the configured datastore; AWS Secrets Manager is also supported. |
 
 The datastore-backed secret provider requires a base64-encoded AES encryption
 key. Provider selection and connection settings are covered in

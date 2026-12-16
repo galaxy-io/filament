@@ -23,7 +23,7 @@ again on the new image. See
 ## Install the chart
 
 The default setup uses PostgreSQL as its datastore, NATS JetStream as its event
-bus, and the datastore-backed secret provider. It needs these three values:
+bus, and the datastore-backed secret provider. It needs these three values.
 
 | Chart value | Purpose |
 |---|---|
@@ -31,9 +31,9 @@ bus, and the datastore-backed secret provider. It needs these three values:
 | `eventBus.nats.url` | NATS connection URL |
 | `secrets.datastore.encryptionKey` | Key used to encrypt stored credentials |
 
-Generate an encryption key and install the chart:
+Generate an encryption key and install the chart.
 
-```sh
+```sh Terminal
 helm upgrade --install filament oci://ghcr.io/galaxy-io/charts/filament \
   --set-string persistence.postgresql.dsn="postgresql://filament:...@db:5432/filament" \
   --set-string secrets.datastore.encryptionKey="$(openssl rand -base64 32)" \
@@ -82,13 +82,13 @@ Both Deployments annotate their pods with checksums of the rendered ConfigMap
 and chart-managed Secret. Changing either resource through Helm triggers a
 rollout even when the image tag stays the same. The server also checksums its
 chart-managed authentication Secret, so rotating provider credentials only
-rolls the server. Changes to an existing Secret do not affect these checksums:
+rolls the server. Changes to an existing Secret do not affect these checksums.
 restart both Deployments after rotating the runtime Secret, or just the server
 after rotating an authentication Secret.
 
 The server and control plane expose `/startupz`, `/readyz`, and `/livez`.
 Startup succeeds after NATS connects and the runtime modules start. Readiness
-checks PostgreSQL and NATS; the server also ensures that its default tenant
+checks PostgreSQL and NATS. The server also ensures that its default tenant
 exists. Liveness checks that the process can answer HTTP requests. The startup
 probe gates the other checks, readiness marks a pod unready, and liveness can
 restart its container.
@@ -128,7 +128,7 @@ and other policies can allow additional traffic. Use
 NetworkPolicy does not encrypt the RPC connection. Use TLS or a service mesh to
 protect resolved connection credentials in transit.
 
-Common worker settings include:
+Common worker settings include.
 
 - `worker.job.namePrefix` (default `filament`)
 - `worker.job.backoffLimit` (default 1)
@@ -150,7 +150,7 @@ its own Job and resource configuration.
 ## Vendored dependencies
 
 The chart includes optional PostgreSQL, NATS, Zitadel, and Keycloak subcharts.
-All four are disabled by default:
+All four are disabled by default.
 
 - Bitnami PostgreSQL with an 8Gi PVC and optional daily `pg_dumpall` backups
 - NATS with JetStream and a 10Gi file store
@@ -200,10 +200,10 @@ Set `auth.bootstrap.tenant`, `auth.bootstrap.adminEmail`, and
 `auth.bootstrap.adminPassword` with either provider. The server converges the
 tenant on every boot, creates the admin with that password the first time, and
 closes sign-up. Everyone else joins through the members page. The password
-lives in the provider Secret as `AUTH_BOOTSTRAP_ADMIN_PASSWORD`; with an
+lives in the provider Secret as `AUTH_BOOTSTRAP_ADMIN_PASSWORD`. With an
 existing provider Secret, supply that key there instead.
 
-Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the
+Earlier chart versions stored `AUTH_PAT` in the runtime Secret. Move it to the
 provider Secret on upgrade. Updating the
 bootstrap admin password value does not rotate it in Keycloak: change the
 password in Keycloak first, then update the Secret and restart the server.

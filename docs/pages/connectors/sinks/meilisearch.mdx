@@ -12,15 +12,31 @@ one document per row. Documents are sent as NDJSON and indexed by
 Meilisearch's asynchronous task queue. By default the run waits for those
 tasks at commit, so a successful run means the documents are searchable.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **Meilisearch** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-meilisearch --sink-connector meilisearch
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `url` | Connection | — | Required. Server URL such as `http://localhost:7700`. A value without a scheme is treated as `http://`. |
-| `api_key` | Connection | — | Master key or an API key with index and document permissions. Secret. |
-| `index_prefix` | Pipeline | — | Prefix joined to each resource name to form the index UID |
-| `index` | Pipeline | — | Explicit index UID. Overrides the prefix and resource name. |
-| `primary_key` | Pipeline | derived | Document primary key attribute; see [primary key](#primary-key) |
+| `url` | Connection |, | Required. Server URL such as `http://localhost:7700`. A value without a scheme is treated as `http://`. |
+| `api_key` | Connection |, | Master key or an API key with index and document permissions. Secret. |
+| `index_prefix` | Pipeline |, | Prefix joined to each resource name to form the index UID |
+| `index` | Pipeline |, | Explicit index UID. Overrides the prefix and resource name. |
+| `primary_key` | Pipeline | derived | Document primary key attribute. See [primary key](#primary-key) |
 | `batch_size` | Pipeline | `10000` | Preferred maximum documents per request |
 | `gzip` | Pipeline | `true` | Compress request bodies with gzip |
 | `wait_for_tasks` | Pipeline | `true` | Wait for indexing tasks to finish at commit |
@@ -35,6 +51,7 @@ authentication, so a passing test proves the server is reachable but not that
 the key can create indexes or write documents.
 
 ## Supported write modes
+
 
 | Write mode | Behavior |
 |---|---|
@@ -56,6 +73,7 @@ document.
 </Note>
 
 ## Index management
+
 
 `EnsureSchema` resolves one index per resource and creates it when missing.
 Existing indexes keep their settings. For `full_replace`, an existing index
@@ -80,7 +98,7 @@ Configure those in Meilisearch.
 ### Primary key
 
 Meilisearch requires one primary key attribute per index. The sink resolves it
-in this order:
+in this order.
 
 1. The primary key of an index that already exists
 2. `primary_key` from the pipeline configuration
@@ -107,7 +125,10 @@ Documents carry source field names and JSON values.
 | `date` / `time` / `timestamp` / `timestamptz` | ISO 8601 string |
 | `json` / `array` | Embedded as JSON |
 
-## Write mechanics and atomicity
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Write mechanics and atomicity">
 
 Each batch is encoded as NDJSON and sent in one request, gzip-compressed by
 default. Meilisearch accepts the request, returns a task, and indexes the
@@ -132,7 +153,8 @@ Documents become searchable as their tasks finish, so partial data is
 `full_replace` run the index is empty, then partial, until the run's tasks
 finish.
 
-## Failure behavior
+</Accordion>
+<Accordion title="Failure behavior">
 
 `Abort` stops waiting on tasks and nothing else. Tasks already accepted by
 Meilisearch keep running, and documents already indexed stay in the index. A
@@ -143,3 +165,6 @@ cleared or partly loaded until the next successful run.
 A `task_timeout` expiry fails the run but does not cancel the tasks.
 Meilisearch may still finish them. Raise the timeout for large first loads,
 where indexing takes much longer than sending.
+
+</Accordion>
+</AccordionGroup>

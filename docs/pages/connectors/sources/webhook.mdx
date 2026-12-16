@@ -11,7 +11,23 @@ The webhook source accepts event deliveries over HTTP and consumes them in a
 continuous run. Each configured resource produces append-only rows. A webhook
 event does not update a snapshot table on its own.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Webhook** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-webhook --source-connector webhook
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Setup
+
 
 Enable [webhooks](/pages/guides/deployment/configuration#webhooks)
 on the server and use PostgreSQL for the shared datastore. Set
@@ -39,7 +55,10 @@ enables webhooks with a single-replica inbox and starts the worker,
 control plane, API, and UI. The UI runs at `http://localhost:5173` and the
 receiver listens on `http://localhost:8088`.
 
-## Endpoint API
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Endpoint API">
 
 `PutWebhookEndpoint` configures the endpoint without the web UI. The endpoint
 lists resource names only. The pipeline decides where each resource is written.
@@ -61,7 +80,8 @@ the replaced key valid for 72 hours so senders can switch over.
 `previousKeyExpiresAt` reports when it stops verifying. Configuration changes
 reach every server replica within 15 seconds.
 
-## Sending deliveries
+</Accordion>
+<Accordion title="Sending deliveries">
 
 Send a POST request to `/hooks/<source-connection-id>/<resource>` with the
 original body, an `X-Filament-Delivery-Id` header, an
@@ -74,7 +94,8 @@ The receiver returns the configured success status only after the inbox
 confirms storage. The default is `202`. A repeated delivery ID with identical
 bytes returns its original receipt while retained.
 
-## Delivery lifecycle
+</Accordion>
+<Accordion title="Delivery lifecycle">
 
 An enabled endpoint accepts deliveries for its registered resources once a
 pipeline that reads its source has run. Receiving does not depend on the
@@ -94,7 +115,8 @@ destination connection, starts with no certified position and reads every
 delivery still in the inbox. A delivery for a resource the stream does not
 select is skipped with a warning in the worker log and counts as processed.
 
-## Message columns
+</Accordion>
+<Accordion title="Message columns">
 
 With a PostgreSQL destination, set the sink's `schema_evolution` to `strict` or
 `nullable_add` to project JSON object members into Arrow and PostgreSQL
@@ -117,7 +139,8 @@ and `metadata`. In PostgreSQL, read the payload as JSON with
 this layout needs a new stream generation before switching to projected message
 columns.
 
-## Batch settings
+</Accordion>
+<Accordion title="Batch settings">
 
 The webhook source connection controls when the worker commits accepted
 deliveries. The first limit reached closes the batch.
@@ -139,7 +162,8 @@ The worker prefetches up to 512 deliveries ahead of the batch it is building.
 The prefetch holds at most 8 MiB, or two of the largest inbox messages when
 that is more.
 
-## Recovery and limits
+</Accordion>
+<Accordion title="Recovery and limits">
 
 The receiver stores one immutable message per accepted delivery in the
 file-backed `WEBHOOK_INBOX` stream. The source commits destination writes and
@@ -172,3 +196,6 @@ delivery with `503`.
 Automatic resource creation from incoming requests, provider-specific signing
 profiles, bounded extraction, and webhooks in standalone mode are not
 available.
+
+</Accordion>
+</AccordionGroup>

@@ -38,7 +38,7 @@ zero.
 
 ## QueryTimeseries
 
-Provide:
+Provide.
 
 - `tenant_id`: `""` matches every tenant, mirroring `ListRuns`
 - `metrics`: a repeated list computed together per bucket
@@ -59,7 +59,7 @@ Every series contains the same ordered set of buckets. Missing values are
 filled with zero, so points at the same index always refer to the same hour or
 day. Values follow the order of `request.metrics`.
 
-```sh
+```sh Terminal
 curl -X POST http://localhost:8080/metrics.v1.MetricsService/QueryTimeseries \
   -H "Content-Type: application/json" \
   -d '{
@@ -71,9 +71,9 @@ curl -X POST http://localhost:8080/metrics.v1.MetricsService/QueryTimeseries \
   }'
 ```
 
-A shortened response looks like this:
+A shortened response looks like this.
 
-```json
+```json JSON
 {
   "series": [{
     "key": "3",

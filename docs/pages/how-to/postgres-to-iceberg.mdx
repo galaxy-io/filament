@@ -59,15 +59,24 @@ Filament writes Parquet files to your object storage and commits them through yo
   </Step>
 
   <Step title="Connect PostgreSQL">
-    ```sh Terminal
-    filament source create app-db \
-      --source-connector postgres \
-      --source-connection-method url \
-      --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
-      --source-replication cdc \
-      --source-manage-publication=false \
-      --source-publication filament
-    ```
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details and set **Replication** to `cdc`.
+
+        <div className="shot-slot">The PostgreSQL connection form with replication set to cdc</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create app-db \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
+          --source-replication cdc \
+          --source-manage-publication=false \
+          --source-publication filament
+        ```
+      </Tab>
+    </Tabs>
   </Step>
 
   <Step title="Connect your catalog">
@@ -127,17 +136,26 @@ Filament writes Parquet files to your object storage and commits them through yo
   </Step>
 
   <Step title="Run the first load">
-    ```sh Terminal
-    filament pipeline create app-db-to-lake \
-      --source app-db \
-      --sink lake \
-      --resources customers,orders \
-      --sync-mode cdc \
-      --write-mode merge \
-      --sink-namespace shop
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. Select `customers` and `orders`. Set the write mode to **Merge**, then choose **Create pipeline**. Choose **Run**, then **Run now**.
 
-    filament run app-db-to-lake
-    ```
+        <div className="shot-slot">The pipeline on its canvas after the first run, with Activity open</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create app-db-to-lake \
+          --source app-db \
+          --sink lake \
+          --resources customers,orders \
+          --sync-mode cdc \
+          --write-mode merge \
+          --sink-namespace shop
+
+        filament run app-db-to-lake
+        ```
+      </Tab>
+    </Tabs>
 
     The first run creates the `shop` namespace and one table for each resource, then copies every row.
   </Step>

@@ -64,38 +64,56 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
   </Step>
 
   <Step title="Connect both ends">
-    ```sh Terminal
-    filament source create shop-mysql \
-      --source-connector mysql \
-      --source-connection-method url \
-      --source-dsn "filament:change-me@tcp(mysql.internal:3306)/shop?tls=true" \
-      --source-replication cdc
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **MySQL** and select **Connect**. Enter its connection details. Set **Replication** to `cdc`. Then choose **New sink** and connect **Snowflake** the same way.
 
-    filament sink create snowflake \
-      --sink-connector snowflake \
-      --sink-account myorg-myaccount \
-      --sink-username FILAMENT_USER \
-      --sink-warehouse FILAMENT_WAREHOUSE \
-      --sink-database-name FILAMENT_DATABASE \
-      --sink-role FILAMENT_ROLE \
-      --sink-auth "$(jq -n --rawfile k filament_key.p8 '{type: "key_pair", private_key: $k}')"
-    ```
+        <div className="shot-slot">The MySQL connection form with replication set to cdc</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create shop-mysql \
+          --source-connector mysql \
+          --source-connection-method url \
+          --source-dsn "filament:change-me@tcp(mysql.internal:3306)/shop?tls=true" \
+          --source-replication cdc
+
+        filament sink create snowflake \
+          --sink-connector snowflake \
+          --sink-account myorg-myaccount \
+          --sink-username FILAMENT_USER \
+          --sink-warehouse FILAMENT_WAREHOUSE \
+          --sink-database-name FILAMENT_DATABASE \
+          --sink-role FILAMENT_ROLE \
+          --sink-auth "$(jq -n --rawfile k filament_key.p8 '{type: "key_pair", private_key: $k}')"
+        ```
+      </Tab>
+    </Tabs>
 
     The DSN uses the Go MySQL driver format. `mysql://` URLs work too. CDC needs a TCP connection, so a Unix socket DSN is rejected.
   </Step>
 
   <Step title="Run the first load">
-    ```sh Terminal
-    filament pipeline create mysql-to-snowflake \
-      --source shop-mysql \
-      --sink snowflake \
-      --resources customers,orders \
-      --sync-mode cdc \
-      --write-mode merge \
-      --sink-schema SHOP
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. Select `customers` and `orders`. Set the write mode to **Merge**, then choose **Create pipeline**. Choose **Run**, then **Run now**.
 
-    filament run mysql-to-snowflake
-    ```
+        <div className="shot-slot">The pipeline on its canvas after the first run, with Activity open</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create mysql-to-snowflake \
+          --source shop-mysql \
+          --sink snowflake \
+          --resources customers,orders \
+          --sync-mode cdc \
+          --write-mode merge \
+          --sink-schema SHOP
+
+        filament run mysql-to-snowflake
+        ```
+      </Tab>
+    </Tabs>
 
     The first run copies every selected table. Always pass `--sync-mode cdc` for a CDC source.
   </Step>

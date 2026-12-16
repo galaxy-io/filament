@@ -9,7 +9,23 @@ Connector ID `gitlab`
 
 The GitLab source reads projects, groups, group members, project members, issues, merge requests, CI pipelines, commits, and branches from the GitLab REST API. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). This connector is in preview. It targets API version `v4`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **GitLab** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-gitlab --source-connector gitlab
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -20,6 +36,7 @@ The GitLab source reads projects, groups, group members, project members, issues
 Connection testing sends `GET /projects?membership=true&per_page=100`.
 
 ## Resources
+
 
 All resources are selected by default. Top-level resources list projects and groups. Child resources fan out across their respective parent entities.
 
@@ -55,9 +72,10 @@ All resources are selected by default. Top-level resources list projects and gro
 
 ## Modes
 
+
 All resources support full reads. Use **full upsert** to refresh rows or **full replace** to reconcile active records.
 
-`issues`, `merge_requests`, and `pipelines` support incremental reads:
+`issues`, `merge_requests`, and `pipelines` support incremental reads.
 
 | Resource | Cursor Field | Request Parameter | Comparator | Checkpoint Key | Overlap |
 |---|---|---|---|---|---|
@@ -69,16 +87,25 @@ Each incremental resource shares a single durable watermark across projects. The
 
 All other resources run in full read mode.
 
-## Limitations
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Limitations">
 
 `commits` executes a full read for every project on every run. Git commit timestamps reflect author or commit dates on branches rather than repository merge dates. Filtering commits with `since` would silently skip older commits merged after the watermark.
 
 Incremental resources share a single watermark across projects. If a run is interrupted before scanning all projects, remaining projects advance with the watermark on subsequent runs.
 
-## Behavior
+</Accordion>
+<Accordion title="Behavior">
 
-- **Auth**. Every request sends either a `PRIVATE-TOKEN` header when `auth_method` is `private_token` or an `Authorization: Bearer` header when set to `oauth_token`.
-- **Pagination**. Requests use standard RFC 5988 `Link` headers (`rel="next"`) with `per_page=100`.
-- **Rate limiting**. Requests pace at 5 requests per second with adaptive backoff honoring `RateLimit-Remaining` and `RateLimit-Reset` response headers. HTTP 429 responses back off using `Retry-After`.
-- **Scope confinement**. Top-level queries enforce `membership=true` on projects and `min_access_level=10` on groups to prevent accidental traversals of public GitLab.com entities.
+| | |
+| --- | --- |
+| **Auth** | Every request sends either a `PRIVATE-TOKEN` header when `auth_method` is `private_token` or an `Authorization: Bearer` header when set to `oauth_token`. |
+| **Pagination** | Requests use standard RFC 5988 `Link` headers (`rel="next"`) with `per_page=100`. |
+| **Rate limiting** | Requests pace at 5 requests per second with adaptive backoff honoring `RateLimit-Remaining` and `RateLimit-Reset` response headers. HTTP 429 responses back off using `Retry-After`. |
+| **Scope confinement** | Top-level queries enforce `membership=true` on projects and `min_access_level=10` on groups to prevent accidental traversals of public GitLab.com entities. |
 - Every resource includes a `raw` remainder column preserving unmapped upstream payload fields.
+
+</Accordion>
+</AccordionGroup>

@@ -13,9 +13,9 @@ order. Filament turns those rows into Arrow batches.
 
 ## Start with one full-read source
 
-The base interface is intentionally small:
+The base interface is intentionally small.
 
-```go
+```go Go
 type Source interface {
     Spec() ConnectorSpec
     Validate(cfg Config) error
@@ -30,9 +30,9 @@ connection pool, or parsed configuration on the struct, and `Teardown` releases
 it when the run ends.
 
 `Extract` is where data crosses into Filament. This minimal example writes two
-columns for every requested resource:
+columns for every requested resource.
 
-```go
+```go Go
 func (s *Source) Extract(
     ctx context.Context,
     sink filament.RecordSink,
@@ -73,12 +73,12 @@ func (s *Source) Extract(
 
 Every row must append exactly one value per schema field, in the same order.
 Use `Null()` for a null value. `EndRow` closes the row and may block while a
-full batch waits for the sink; returning its error is how backpressure and
+full batch waits for the sink. Returning its error is how backpressure and
 pipeline failures reach the source.
 
 <Note>
 The pipeline closes builders after extraction. A source normally calls neither
-`Close` nor `Drain`; those are lifecycle details for advanced resumable or CDC
+`Close` nor `Drain`. Those are lifecycle details for advanced resumable or CDC
 sources. A long-lived stream may call `Flush` when it goes idle and needs to
 send a partially filled batch.
 </Note>
@@ -97,7 +97,7 @@ read in parallel. Each builder must be written by only one goroutine.
 
 Most full-read sources can pass an empty `RowMeta`. Recovery and CDC sources use
 it to carry information that travels with a row without becoming a
-destination column:
+destination column.
 
 - `Op` is insert, update, or delete. Full reads normally leave it at insert.
 - `Key` is the source position for a keyset-resumable part.
@@ -113,9 +113,9 @@ resource schema or primary key.
 policies. Keep the advertisement aligned with behavior: advertising incremental
 or CDC support does not implement the corresponding extraction interfaces.
 
-Register a factory so each run receives a fresh instance:
+Register a factory so each run receives a fresh instance.
 
-```go
+```go Go
 func init() {
     registry.RegisterSource(
         "mysource",
@@ -155,7 +155,7 @@ Bind a run-scoped store to an existing connection refresh-token secret. The
 provider must implement `filament.SecretRotator`. PostgreSQL, SQLite, AWS and
 GCP providers support it.
 
-```go
+```go Go
 import (
     "github.com/galaxy-io/filament/oauth"
     oauthsecrets "github.com/galaxy-io/filament/oauth/secrets"

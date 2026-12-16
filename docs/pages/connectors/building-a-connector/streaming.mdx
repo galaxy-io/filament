@@ -55,7 +55,7 @@ progress if resuming there would skip the line items. Finish the transaction
 and report its end before returning coverage.
 
 Sources express these boundaries with ordered controls alongside the rows.
-Transaction begin and end markers describe transaction boundaries; a progress
+Transaction begin and end markers describe transaction boundaries. A progress
 boundary can describe a safe position outside a transaction. Sending a control
 flushes the affected builders and waits for preceding sink writes and integrity
 checks. It does not commit the epoch or acknowledge the provider.
@@ -69,7 +69,7 @@ from the rows it received.
 
 Treat record, byte, idle, and age limits as targets for finding that boundary.
 Cancellation is an interruption, never evidence that a transaction completed.
-The current runner accepts domain-position coverage; the inbox-claim types in
+The current runner accepts domain-position coverage. The inbox-claim types in
 the contracts do not provide an implemented inbox execution path.
 
 ## Give bookmarks a stable meaning
@@ -169,7 +169,7 @@ Buffer one complete epoch within its record, byte, and time limits. Keep its
 messages alive and unacknowledged. Before writing transport fields or rows,
 call the helper with all payloads from that batch.
 
-```go
+```go Go
 columns, writer, err := layouts.Prepare(ctx, out, baseSchema(resource), payloads)
 if err != nil {
     return filament.Coverage{}, err

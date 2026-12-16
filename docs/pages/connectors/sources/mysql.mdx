@@ -10,7 +10,23 @@ Connector ID `mysql`
 The MySQL source reads from MySQL 8.0+ with resumable keyset snapshots,
 timestamp-watermark incremental reads, and binlog CDC.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **MySQL** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-mysql --source-connector mysql
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -30,90 +46,8 @@ timestamp-watermark incremental reads, and binlog CDC.
 | `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. A continuous pipeline derives its own from the stream unless this is set. |
 | `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
 
-## Snapshot reads
-
-Tables with a primary key use ordered keyset reads. This works well with
-InnoDB because the primary key also determines physical row order. Filament
-saves the last key so an interrupted read can resume.
-
-Large tables can be divided into as many as 64 primary-key ranges. Integer
-keys use numeric boundaries; UUID, text, and datetime keys use sampled ranges
-with roughly equal row counts. Composite keys are also supported.
-
-Each range uses its own consistent, read-only snapshot. Parallel ranges may
-therefore observe the table at slightly different moments; the MySQL source
-does not provide one shared snapshot across the entire run. Binary values
-remain raw bytes when they are written into Arrow batches.
-
-A table without a primary key is read in a single streaming pass. That pass is
-not resumable, so a resume re-reads the whole table.
-
-## Incremental reads
-
-Incremental resources require a primary key and a non-null cursor column of a
-`DATETIME`, `TIMESTAMP` or integer type. Filament suggests a timestamp with a
-conventional name such as `updated_at` or `modified_at`, or a table's only
-eligible column, and uses it when no cursor is set. Any eligible column can be
-chosen per pipeline resource instead.
-A timestamp cursor must advance on every insert and update the pipeline needs
-to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
-rows whose value grows, so use one on an append-only table or when every
-update also raises the value. Values must also become visible in order.
-`AUTO_INCREMENT` hands out values when rows are inserted, not when they
-commit, so with concurrent writers `id = 11` can commit while `id = 10` is
-still open. A run that reads `11` first moves the watermark past `10`, which
-is then never read. Use an integer cursor only when writers commit in value
-order, and use CDC when concurrent writers cannot promise that.
-
-The first incremental run captures the current `(cursor, primary key...)`
-high watermark, then performs a resumable primary-key backfill. After that
-backfill completes, scheduled runs page by the compound watermark, which keeps
-rows sharing the same timestamp deterministic. Each run bounds itself at a
-high watermark inside a consistent-snapshot transaction.
-
-The default lookback is zero, so incremental append does not duplicate an
-overlap window. Configure a positive per-resource lookback to catch late commits;
-when a lookback is enabled, incremental upsert is the recommended write policy
-because recent rows are deliberately re-read. For large tables, an index
-beginning with the cursor and followed by the primary-key columns avoids an
-incremental filesort, for example:
-
-```sql
-CREATE INDEX users_incremental_idx ON users (updated_at, id);
-```
-
-A lookback needs a timestamp cursor.
-
-### Start value
-
-A resource can set a start value. The first run then reads only the rows
-whose cursor is greater than it and skips the backfill. The value is any text
-that converts to the cursor's type, such as `2026-01-01 00:00:00` or
-`1500000`. Changing the start value or the column restarts the resource from
-the new setting.
-
-A cursor must be a column. When `updated_at` is `NULL` until a row's first
-update, add a generated column that falls back to `created_at` and use it as
-the cursor. An index on it keeps reads fast. This works on MySQL.
-
-```sql
-ALTER TABLE users
-  ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
-  ADD INDEX users_changed_at_idx (changed_at, id);
-```
-
-MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
-`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
-`updated_at` on every insert and update instead.
-
-```sql
-UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
-ALTER TABLE users
-  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  ADD INDEX users_updated_at_idx (updated_at, id);
-```
-
 ## CDC
+
 
 CDC connects as a binlog replica (go-mysql `BinlogSyncer`) and decodes
 insert, update, and delete events into the same columns the snapshot
@@ -149,10 +83,10 @@ the captured position.
 `snapshot_mode=none` skips that read. A table without a checkpoint streams
 from the binlog position at the start of its first run, so the sink starts
 empty and fills in as rows change. Updates carry the full row, so a merge sink
-upserts rows it has never seen; deletes of unseen rows are no-ops. This mode
+upserts rows it has never seen. Deletes of unseen rows are no-ops. This mode
 needs neither `LOCK TABLES` nor InnoDB.
 
-Requirements:
+Requirements.
 
 - `ROW` binlog format (the 8.0+ default)
 - `binlog_row_image` set to `FULL` and `binlog_row_value_options` left empty,
@@ -162,7 +96,7 @@ Requirements:
 - `LOCK TABLES` and `SELECT` on the CDC tables, held for a moment when a table is first bootstrapped
 - A TCP connection (unix sockets are rejected for CDC)
 
-Behavior worth knowing:
+Behavior worth knowing.
 
 - A primary-key-changing update is emitted as a delete of the old row plus an
   insert of the new one.
@@ -303,7 +237,98 @@ repeat after a failure between destination success and checkpoint persistence.
 See [Replication modes](/pages/guides/concepts/replication-modes) for how
 modes map to write policies.
 
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Snapshot reads">
+
+Tables with a primary key use ordered keyset reads. This works well with
+InnoDB because the primary key also determines physical row order. Filament
+saves the last key so an interrupted read can resume.
+
+Large tables can be divided into as many as 64 primary-key ranges. Integer
+keys use numeric boundaries; UUID, text, and datetime keys use sampled ranges
+with roughly equal row counts. Composite keys are also supported.
+
+Each range uses its own consistent, read-only snapshot. Parallel ranges may
+therefore observe the table at slightly different moments. The MySQL source
+does not provide one shared snapshot across the entire run. Binary values
+remain raw bytes when they are written into Arrow batches.
+
+A table without a primary key is read in a single streaming pass. That pass is
+not resumable, so a resume re-reads the whole table.
+
+</Accordion>
+<Accordion title="Incremental reads">
+
+Incremental resources require a primary key and a non-null cursor column of a
+`DATETIME`, `TIMESTAMP` or integer type. Filament suggests a timestamp with a
+conventional name such as `updated_at` or `modified_at`, or a table's only
+eligible column, and uses it when no cursor is set. Any eligible column can be
+chosen per pipeline resource instead.
+A timestamp cursor must advance on every insert and update the pipeline needs
+to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
+rows whose value grows, so use one on an append-only table or when every
+update also raises the value. Values must also become visible in order.
+`AUTO_INCREMENT` hands out values when rows are inserted, not when they
+commit, so with concurrent writers `id = 11` can commit while `id = 10` is
+still open. A run that reads `11` first moves the watermark past `10`, which
+is then never read. Use an integer cursor only when writers commit in value
+order, and use CDC when concurrent writers cannot promise that.
+
+The first incremental run captures the current `(cursor, primary key...)`
+high watermark, then performs a resumable primary-key backfill. After that
+backfill completes, scheduled runs page by the compound watermark, which keeps
+rows sharing the same timestamp deterministic. Each run bounds itself at a
+high watermark inside a consistent-snapshot transaction.
+
+The default lookback is zero, so incremental append does not duplicate an
+overlap window. Configure a positive per-resource lookback to catch late commits;
+when a lookback is enabled, incremental upsert is the recommended write policy
+because recent rows are deliberately re-read. For large tables, an index
+beginning with the cursor and followed by the primary-key columns avoids an
+incremental filesort, for example.
+
+```sql SQL
+CREATE INDEX users_incremental_idx ON users (updated_at, id);
+```
+
+A lookback needs a timestamp cursor.
+
+**Start value**
+
+A resource can set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01 00:00:00` or
+`1500000`. Changing the start value or the column restarts the resource from
+the new setting.
+
+A cursor must be a column. When `updated_at` is `NULL` until a row's first
+update, add a generated column that falls back to `created_at` and use it as
+the cursor. An index on it keeps reads fast. This works on MySQL.
+
+```sql SQL
+ALTER TABLE users
+  ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
+  ADD INDEX users_changed_at_idx (changed_at, id);
+```
+
+MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
+`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
+`updated_at` on every insert and update instead.
+
+```sql SQL
+UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
+ALTER TABLE users
+  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  ADD INDEX users_updated_at_idx (updated_at, id);
+```
+
+</Accordion>
+</AccordionGroup>
+
 ## Related guides
+
 
 - [Replicate MySQL to Snowflake with CDC](/pages/how-to/mysql-to-snowflake)
 - [MySQL binlog CDC explained](https://www.getgalaxy.io/articles/mysql-cdc-binlog-replication-explained)

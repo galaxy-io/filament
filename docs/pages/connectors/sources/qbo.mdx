@@ -9,7 +9,23 @@ v3 REST API using an [HTTP manifest](/pages/connectors/building-a-connector/http
 The connector supports sandbox and production accounts.
 The `qbo` alias resolves to `qbo@v3`. Live company reads have not been validated.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **QuickBooks Online** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-qbo --source-connector qbo
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -44,7 +60,7 @@ authorization callback.
    Playground redirect URI may already be registered by default. Add it only
    if it is missing.
 
-   ```text
+   ```text Output
    https://developer.intuit.com/v2/OAuth2Playground/RedirectUrl
    ```
 
@@ -128,6 +144,9 @@ logs. See Intuit's [refresh-token guidance](https://github.com/intuit/oauth-jscl
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 | Family | Resources | Modes |
 |---|---|---|
 | Core reference data | `accounts`, `customers`, `vendors`, `items` | Full |
@@ -162,7 +181,7 @@ Selecting `exchange_rates` requires both exchange-rate pipeline fields, includin
 when selecting every resource. Set both fields or deselect that resource. Missing
 fields fail resource planning before destination setup and resource start events.
 
-### Reports
+**Reports**
 
 Each report produces one snapshot row. Header fields have typed columns such as
 `header_report_name`, `header_time`, and `header_currency`. The `columns` and
@@ -197,7 +216,7 @@ Display names can differ from endpoint names. Sales reports use `ClassSales`,
 `CustomerSales`, `DepartmentSales`, and `ItemSales`. The account list uses
 `AccountList`. Retired and undocumented reports are not added as extra resources.
 
-### Coverage boundaries
+**Coverage boundaries**
 
 | API area | Coverage |
 |---|---|
@@ -215,7 +234,11 @@ Fixture tests verify request construction and response handling. No live
 company reads have been validated. Company currency queries in particular still need live confirmation of query pagination and
 inactive-currency visibility. Optional resource failures remain visible.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources support full replacement, upsert, and append. The 14 transaction
 resources also support incremental upsert and append. Use upsert to reconcile
@@ -247,7 +270,10 @@ causing skipped or repeated records. The five-minute lookback cannot guarantee
 recovery from every such change or an arbitrary indexing delay. Use periodic
 full replacement when a current view is required. The source does not advertise CDC.
 
-## Behavior
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
 
 For entity resources, one row represents one entity. The primary key is `realm_id` and `id`. Company
 information and preferences each produce one row keyed by the company ID.
@@ -305,7 +331,8 @@ See Intuit's [accounting API collection](https://www.postman.com/intuit-develope
 [Payment query reference](https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/Payment),
 and [API limits](https://static.developer.intuit.com/output_html/qbo/docs/learn/limits-and-throttles.html).
 
-## Migration from the native source
+</Accordion>
+<Accordion title="Migration from the native source">
 
 Existing connection fields, resource names, primary keys, typed columns, and
 report snapshot identities are retained. Saved refresh-token secrets keep their
@@ -328,3 +355,6 @@ query pagination, exact decimals, response validation, and checkpoint completion
 Live checks remain outstanding for populated and empty pages, company-specific
 resource access, report periods, exchange-rate lookups, and token rotation against
 Intuit. Unavailable optional resources fail visibly and can be deselected.
+
+</Accordion>
+</AccordionGroup>

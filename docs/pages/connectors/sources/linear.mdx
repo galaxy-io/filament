@@ -18,7 +18,23 @@ The original `teams`, `users`, `projects` and `issues` resources are stable.
 The other resources and the webhooks follow Linear's published schema and have
 not yet been validated against a live workspace. Future releases may add columns.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Linear** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-linear --source-connector linear
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -33,6 +49,9 @@ of teams.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 Every resource sends `POST /graphql` and reads one workspace-wide query with
 `includeArchived: true`. Each query selects every current scalar field of its
 type and the ID of every to-one relationship, so a relationship such as an
@@ -45,7 +64,7 @@ The default selection holds every resource except issue history, releases and
 the workspace administration tables. Those are opt-in because of their cost or
 the access they need.
 
-### Issues
+**Issues**
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -67,7 +86,7 @@ spends Linear's hourly request budget. Comments cover issues, project updates,
 initiative updates and documents. Reactions have no workspace-wide query, so
 they arrive only through webhooks and as `reaction_data` totals.
 
-### Projects and initiatives
+**Projects and initiatives**
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -88,7 +107,7 @@ they arrive only through webhooks and as `reaction_data` totals.
 holds up to 50 links in `links` and every label in `label_ids`. A project's
 initiatives are rows of `initiative_to_projects`.
 
-### Documents and customers
+**Documents and customers**
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -101,7 +120,7 @@ initiatives are rows of `initiative_to_projects`.
 `customer_needs` are Linear's customer requests, linked to an issue or project.
 The customer resources need customer requests to be available in the workspace.
 
-### Releases
+**Releases**
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -114,7 +133,7 @@ The customer resources need customer requests to be available in the workspace.
 The release resources are opt-in and need releases to be enabled in the
 workspace. `release_pipelines` holds up to 50 team IDs in `teams`.
 
-### Workspace
+**Workspace**
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -138,7 +157,7 @@ workspace. `release_pipelines` holds up to 50 team IDs in `teams`.
 The last seven resources are opt-in. `audit_entries` and `organization_invites`
 need an admin key, and Linear keeps audit entries only for its retention period.
 
-### Not included
+**Not included**
 
 The connector leaves out notifications, favorites and view preferences, which
 belong to the key's owner, and webhook, OAuth application and API usage
@@ -146,7 +165,11 @@ settings. Agent sessions are scoped to the app that created them. Issue
 subscribers, issue sharing and project update reminders are not read. Roadmaps
 are deprecated in favor of initiatives.
 
+</Accordion>
+</AccordionGroup>
+
 ## Webhooks
+
 
 With `ingestion` set to `webhooks` or `both`, the connection offers resources
 that hold the data change events Linear pushes to a
@@ -217,6 +240,7 @@ alongside them to fill the rest.
 
 ## Modes
 
+
 Every resource supports full reads. Resources whose Linear query filters on
 `updatedAt` also read incrementally. These are `teams`, `users`,
 `workflow_states`, `issue_labels`, `custom_views`, `emojis`, `audit_entries`,
@@ -238,22 +262,18 @@ resources, such as `issue_relations`, `team_memberships` and
 `initiative_to_projects`, have no update filter and always read in full. Use
 full replace for them to drop removed links.
 
-## Behavior
+## Go deeper
 
-- **Auth** sends the API key as the raw `Authorization` header value, with no
-  `Bearer` prefix. This is Linear's personal-key convention.
-- **Pagination** uses Relay-style cursors. `pageInfo.endCursor` from each response
-  feeds `variables.after` in the next request body, ending when
-  `pageInfo.hasNextPage` is false. Most resources read 100 rows per page.
-  `issues` and `initiatives` read 50 and `projects` reads 25, which keeps each
-  query under Linear's 10,000 point complexity limit.
-- **Errors** arrive with HTTP 200 from GraphQL, so the manifest declares an
-  error envelope. Any response with an `errors` array fails the
-  resource with the first error's message. A resource the key cannot read, or a
-  feature the workspace lacks, fails rather than returning no rows.
-- **Rate limits** allow an API key 2,500 requests and 3,000,000 complexity
-  points an hour, and more on Business and Enterprise plans. No client-side
-  limiter is configured. The engine backs off on 429 responses
-  using `Retry-After`. See [rate limiting](https://linear.app/developers/rate-limiting).
-- **Parents** are read for their children. Selecting `issue_history` reads
-  its parent `issues` even when `issues` is not selected.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Sends the API key as the raw `Authorization` header value, with no `Bearer` prefix. This is Linear's personal-key convention. |
+| **Pagination** | Uses Relay-style cursors. `pageInfo.endCursor` from each response feeds `variables.after` in the next request body, ending when `pageInfo.hasNextPage` is false. Most resources read 100 rows per page. `issues` and `initiatives` read 50 and `projects` reads 25, which keeps each query under Linear's 10,000 point complexity limit. |
+| **Errors** | Arrive with HTTP 200 from GraphQL, so the manifest declares an error envelope. Any response with an `errors` array fails the resource with the first error's message. A resource the key cannot read, or a feature the workspace lacks, fails rather than returning no rows. |
+| **Rate limits** | Allow an API key 2,500 requests and 3,000,000 complexity points an hour, and more on Business and Enterprise plans. No client-side limiter is configured. The engine backs off on 429 responses using `Retry-After`. See [rate limiting](https://linear.app/developers/rate-limiting). |
+| **Parents** | Are read for their children. Selecting `issue_history` reads its parent `issues` even when `issues` is not selected. |
+
+</Accordion>
+</AccordionGroup>

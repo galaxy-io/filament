@@ -13,7 +13,23 @@ from one project. It is built with an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
 Its resources are stable, though future releases may add columns.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **PostHog** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-posthog --source-connector posthog
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -28,6 +44,7 @@ which does not serve `/api`.
 
 ## Resources
 
+
 All resources read from endpoints under `/api/projects/{project_id}/`.
 `persons` is the endpoint used by an explicit live connection test. The
 service API's normal config validation does not make that request. Useful IDs
@@ -37,19 +54,20 @@ from embedded objects are also exposed as columns, such as
 The 13 default resources are `actions`, `annotations`, `cohort_members`,
 `cohorts`, `dashboards`, `experiments`, `feature_flags`, `groups`, `insights`,
 `notebooks`, `persons`, `session_recordings`, and `surveys`. Dashboards,
-experiments, and notebooks fetch details; child resources fetch their parents.
+experiments, and notebooks fetch details. Child resources fetch their parents.
 
 Optional resources include activity logs, alerts, archived catalogs, datasets,
 error tracking, export history, LLM records, property definitions, replay playlists,
 saved endpoints, subscriptions, and survey responses. Historical events are
 excluded. Live events arrive through [webhooks](#webhooks).
-Optional resources require their corresponding read scopes; survey responses need
+Optional resources require their corresponding read scopes. Survey responses need
 both `survey:read` and `query:read`. Connection tests require `person:read`.
 
 ## Modes
 
+
 All resources support full reads. If interrupted, top-level lists resume after
-the last completed page; child reads restart their parent traversal.
+the last completed page. Child reads restart their parent traversal.
 
 Two resources are incremental.
 
@@ -61,13 +79,14 @@ Two resources are incremental.
 Both use the `time` comparator. The cursor field is fixed by the manifest.
 Only a lookback window is user-configurable, and only because the comparator
 is `time`. Insights overlap by one second to re-read timestamp ties. Their
-cursor tracks name, description, and query edits; other metadata needs full reads.
-Session recordings re-read 24 hours for ongoing sessions; older uploads and later
+cursor tracks name, description, and query edits. Other metadata needs full reads.
+Session recordings re-read 24 hours for ongoing sessions. Older uploads and later
 metadata changes need full reads. Incremental reads do not propagate deletions.
 Notebooks retain complete content through full reads. `persons` has no incremental block.
 The API offers no updated-since filter, so every run is a full snapshot.
 
 ## Webhooks
+
 
 With `ingestion` set to `webhooks` or `both`, the connection offers
 `events_webhook`, which holds the events PostHog pushes through an
@@ -112,32 +131,30 @@ Delivery is at least once. Upsert or merge on `uuid` keeps one row per event.
 The destination sends events from the moment it is enabled. Events captured
 earlier are not backfilled.
 
-## Behavior
+## Go deeper
 
-- **Auth**: bearer token from `api_key` on every request.
-- **Regional base URL**: `base_url` is templated as `{{ config.host }}` and
-  rendered once at Configure, against config only. One manifest serves US
-  Cloud, EU Cloud, and self-hosted instances.
-- **Pagination**: most list endpoints return a DRF envelope. The manifest
-  follows the absolute `next` URL rather than computing offsets, with
-  `limit=100` per page. Replay uses an opaque `after` page cursor; survey
-  responses use offset pagination. Detail reads and group types are unpaginated.
-- **Rate limiting**: a static 0.3 requests/second limiter, sized to the
-  binding constraint (the analytics endpoints share a 1200-requests/hour
-  bucket). Draining an hourly bucket is a run failure, not a slowdown.
-  Retry sleeps cap at 60 seconds, so an hour-long window cannot be waited out.
-  PostHog publishes no rate-limit response headers, so there is no dynamic
-  block.
-- **Timeout**: `timeout_seconds: 120`, double the engine default, because
-  person and session-recording pages carry large embedded property blobs.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `api_key` on every request. |
+| **Regional base URL** | `base_url` is templated as `{{ config.host }}` and rendered once at Configure, against config only. One manifest serves US Cloud, EU Cloud, and self-hosted instances. |
+| **Pagination** | Most list endpoints return a DRF envelope. The manifest follows the absolute `next` URL rather than computing offsets, with `limit=100` per page. Replay uses an opaque `after` page cursor. Survey responses use offset pagination. Detail reads and group types are unpaginated. |
+| **Rate limiting** | A static 0.3 requests/second limiter, sized to the binding constraint (the analytics endpoints share a 1200-requests/hour bucket). Draining an hourly bucket is a run failure, not a slowdown. Retry sleeps cap at 60 seconds, so an hour-long window cannot be waited out. PostHog publishes no rate-limit response headers, so there is no dynamic block. |
+| **Timeout** | `timeout_seconds: 120`, double the engine default, because person and session-recording pages carry large embedded property blobs. |
 - Every resource carries a `raw` remainder column preserving fields the
   manifest does not project.
 - **Coverage**: results depend on permissions, product access, and retention.
   Survey responses include submitted answers. Dashboards read cached tiles;
   insights and experiments do not calculate fresh results. Replay contains
-  metadata, not media; exports contain job metadata, not files. Organization
+  metadata, not media. Exports contain job metadata, not files. Organization
   administration and arbitrary query execution are outside this connector.
 
+</Accordion>
+</AccordionGroup>
+
 ## Related guides
+
 
 - [Sync PostHog to Postgres](https://www.getgalaxy.io/articles/best-way-to-sync-posthog-to-postgres-2026)
