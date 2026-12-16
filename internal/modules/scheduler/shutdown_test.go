@@ -80,11 +80,15 @@ func TestScheduleFiresAgainAfterShutdownMidSubmit(t *testing.T) {
 
 			// The replacement process runs with a healthy bus and the same store.
 			second := mount(bus)
-			for day := 0; day < 30; day++ {
-				if _, err := second.runDue(ctx, due.AddDate(0, 0, day).Add(10*time.Minute)); err != nil {
+			fired := 0
+			for day := range 30 {
+				n, err := second.runDue(ctx, due.AddDate(0, 0, day).Add(10*time.Minute))
+				if err != nil {
 					t.Logf("day %d: %v", day, err)
 				}
+				fired += n
 			}
+			t.Logf("occurrences fired after the restart: %d", fired)
 
 			select {
 			case <-sub.C():
