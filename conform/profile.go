@@ -1,4 +1,3 @@
-// Package conform describes the values a source can emit and a sink can store.
 package conform
 
 import "github.com/galaxy-io/filament/rowmodel"

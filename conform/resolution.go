@@ -1,0 +1,94 @@
+package conform
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+
+	"github.com/galaxy-io/filament/rowmodel"
+)
+
+// KindResolution bounds the fractional digits of a time or timestamp.
+const KindResolution Kind = "resolution"
+
+// RuleTemporalPrecision counts values that lost fractional digits.
+const RuleTemporalPrecision = "temporal.precision"
+
+// Resolution truncates fractional seconds to the destination tick.
+type Resolution struct{ Micros int }
+
+// Kind implements Constraint.
+func (Resolution) Kind() Kind { return KindResolution }
+
+// ForColumn applies the live destination resolution constraint.
+func (r Resolution) ForColumn(f rowmodel.Field) Constraint {
+	r.Micros = max(r.Micros, f.Resolution)
+	return r
+}
+
+type resolutionRule struct{}
+
+func (resolutionRule) Kind() Kind { return KindResolution }
+func (resolutionRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
+	dst, err := constraintAs[Resolution](to)
+	if err != nil {
+		return nil, err
+	}
+	if dst.Micros <= 1 {
+		return nil, nil
+	}
+	if 1000000%dst.Micros != 0 {
+		return nil, fmt.Errorf("invalid temporal resolution %d", dst.Micros)
+	}
+	f.Native = ""
+	f.Resolution = dst.Micros
+	return resolutionStep{f}, nil
+}
+
+type resolutionStep struct{ field rowmodel.Field }
+
+func (s resolutionStep) Field() rowmodel.Field { return s.field }
+func (s resolutionStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []Alteration, error) {
+	tick := int64(s.field.Resolution)
+	switch c := col.(type) {
+	case *array.Timestamp:
+		return truncateFraction(array.NewTimestampBuilder(mem, c.DataType().(*arrow.TimestampType)), c, c.Value, tick)
+	case *array.Time64:
+		return truncateFraction(array.NewTime64Builder(mem, c.DataType().(*arrow.Time64Type)), c, c.Value, tick)
+	}
+	return nil, nil, fmt.Errorf("unsupported temporal storage %s", col.DataType())
+}
+
+func truncateFraction[T ~int64](b widenBuilder[T], col arrow.Array, value func(int) T, tick int64) (arrow.Array, []Alteration, error) {
+	defer b.Release()
+	b.Reserve(col.Len())
+	var changed, overflow int
+	for i := range col.Len() {
+		if col.IsNull(i) {
+			b.AppendNull()
+			continue
+		}
+		v := int64(value(i))
+		if v == math.MinInt64 || v == math.MaxInt64 || v%tick == 0 {
+			b.Append(T(v))
+			continue
+		}
+		// Before 1970 dropping fraction digits moves toward the earlier second.
+		rem := (v%tick + tick) % tick
+		if v <= math.MinInt64+rem {
+			overflow++
+			b.AppendNull()
+			continue
+		}
+		b.Append(T(v - rem))
+		changed++
+	}
+	counts := nulled(RuleTemporalRange, overflow)
+	if changed > 0 {
+		counts = append(counts, Alteration{Rule: RuleTemporalPrecision, Action: ActionTruncate, Values: int64(changed)})
+	}
+	return b.NewArray(), counts, nil
+}
