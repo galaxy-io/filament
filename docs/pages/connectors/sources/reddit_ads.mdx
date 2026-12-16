@@ -94,6 +94,8 @@ All other resources are opt-in.
 
 **Accounts and campaigns**
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent | Key |
 |---|---|---|---|
 | `businesses` | `GET /me/businesses` | | `id` |
@@ -103,6 +105,8 @@ All other resources are opt-in.
 | `ads` | `GET /ad_accounts/{ad_account_id}/ads` | `ad_accounts` | `id` |
 | `funding_instruments` | `GET /ad_accounts/{ad_account_id}/funding_instruments` | `ad_accounts` | `ad_account_id`, `id` |
 
+</div>
+
 `ad_accounts` lists the accounts a business owns. Reddit does not return ad
 accounts that another business shares with it. `ads` returns one ad for each Max
 campaign. `funding_instruments` requests `mode=ALL`, so active, upcoming, and
@@ -110,6 +114,8 @@ inactive instruments are all included. An instrument can fund several ad
 accounts, so its key includes the ad account.
 
 **Audiences, tracking, and lead forms**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent | Key |
 |---|---|---|---|
@@ -119,11 +125,15 @@ accounts, so its key includes the ad account.
 | `apps` | `GET /ad_accounts/{ad_account_id}/apps` | `ad_accounts` | `ad_account_id`, `id` |
 | `lead_gen_forms` | `GET /ad_accounts/{ad_account_id}/lead_gen_forms` | `ad_accounts` | `id` |
 
+</div>
+
 Pixels belong to a business and can serve several ad accounts, so each row is
 scoped to the ad account it was read from. `lead_gen_forms` holds form
 definitions. The v3 API does not list submitted leads.
 
 **Profiles, posts, and catalogs**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent | Key |
 |---|---|---|---|
@@ -132,7 +142,11 @@ definitions. The v3 API does not list submitted leads.
 | `product_catalogs` | `GET /businesses/{business_id}/product_catalogs` | `businesses` | `id` |
 | `product_sets` | `GET /product_catalogs/{catalog_id}/product_sets` | `product_catalogs` | `id` |
 
+</div>
+
 **Reference data**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Key |
 |---|---|---|
@@ -142,6 +156,8 @@ definitions. The v3 API does not list submitted leads.
 | `carriers` | `GET /targeting/carriers` | `id` |
 | `languages` | `GET /targeting/languages` | `code` |
 | `third_party_audiences` | `GET /targeting/third_party_audiences` | `id` |
+
+</div>
 
 **Daily reports**
 

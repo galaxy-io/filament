@@ -45,6 +45,8 @@ per Bundle entry. Every row carries `id` (the resource ID), `last_updated`
 (`meta.lastUpdated`, when the server provides it), and the full `resource` as
 JSON so no clinical detail is lost in projection.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `patients` | `GET /Patient` | |
@@ -55,6 +57,8 @@ JSON so no clinical detail is lost in projection.
 | `allergy_intolerance` | `GET /AllergyIntolerance` | |
 | `immunizations` | `GET /Immunization` | |
 | `procedures` | `GET /Procedure` | |
+
+</div>
 
 The picker defaults to patients, observations, conditions, encounters, and
 medication requests. The other three resources are opt-in.

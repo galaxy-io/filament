@@ -50,12 +50,16 @@ Connection testing reads `GET /me`, which every key can read.
 
 The default selection is `me`, `routines` and `credit_balance`.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `me` | `GET /public/v0/me` | |
 | `routines` | `GET /public/v0/routines` | |
 | `credit_balance` | `GET /public/v0/credits/balance` | |
 | `audit_logs` | `POST /public/v0/audit-logs/query` | |
+
+</div>
 
 `me` is one row naming the key's user, their role and the workspace.
 `routines` lists the Clay-managed functions, custom functions and Workflows the

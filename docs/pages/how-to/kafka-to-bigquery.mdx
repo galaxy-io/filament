@@ -1,0 +1,223 @@
+---
+title: "Load Kafka topics into BigQuery"
+sidebarTitle: "Kafka to BigQuery"
+description: "Read Kafka topics with Filament and load every retained message into typed BigQuery tables, one table for each topic."
+---
+
+Filament reads what each topic holds right now, turns JSON messages into columns and publishes one BigQuery table for each topic.
+
+<div className="gx-flow" role="img" aria-label="Filament reads the retained messages from Kafka topics and publishes one BigQuery table for each topic">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your cluster</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Kafka</div><div className="gx-node-sub">topics</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">Read</div><div className="gx-node-sub">every partition</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Publish</div><div className="gx-node-sub">one query a table</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your warehouse</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">BigQuery</div><div className="gx-node-sub">a table a topic</div></div>
+    </div>
+  </div>
+</div>
+
+<Info>
+  **Before you start**
+
+  - Filament [installed](/pages/guides/get-started/installation) or [deployed](/pages/guides/deployment/overview).
+  - A Kafka cluster Filament can reach, with read access to the topics and their metadata.
+  - A Google Cloud project with the BigQuery API and the BigQuery Storage API (`bigquerystorage.googleapis.com`) enabled.
+  - The [BigQuery sink](/pages/connectors/sinks/bigquery) is in alpha.
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Give Filament access to BigQuery">
+    Create a service account and grant it the two roles the sink needs.
+
+    ```sh Terminal
+    gcloud iam service-accounts create filament --project my-project
+
+    gcloud projects add-iam-policy-binding my-project \
+      --member "serviceAccount:filament@my-project.iam.gserviceaccount.com" \
+      --role roles/bigquery.jobUser
+
+    gcloud projects add-iam-policy-binding my-project \
+      --member "serviceAccount:filament@my-project.iam.gserviceaccount.com" \
+      --role roles/bigquery.dataEditor
+    ```
+
+    The sink signs in with [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials), so the connection has no credential fields.
+
+    | Where Filament runs | What to do |
+    | --- | --- |
+    | GKE | Bind the worker's Kubernetes service account to `filament@` with Workload Identity. |
+    | Another platform | Mount a service account key and set `GOOGLE_APPLICATION_CREDENTIALS` on the worker. |
+    | A laptop | Run `gcloud auth application-default login` before you start Filament. |
+  </Step>
+
+  <Step title="Connect Kafka">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **Kafka** and select **Connect**. Enter the broker addresses. Turn on **TLS** and pick a SASL mechanism if your cluster needs them.
+
+        <div className="shot-slot">The Kafka connection form with brokers, TLS and SASL filled in</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create events \
+          --source-connector kafka \
+          --source-brokers broker-1.internal:9092,broker-2.internal:9092 \
+          --source-tls-enabled \
+          --source-sasl-mechanism SCRAM-SHA-512 \
+          --source-sasl-username filament \
+          --source-sasl-password-env KAFKA_PASSWORD
+        ```
+      </Tab>
+    </Tabs>
+
+    Leave TLS and SASL out for a local test broker.
+  </Step>
+
+  <Step title="Connect BigQuery">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New sink**, find **BigQuery** and select **Connect**. Enter the project ID and a location.
+
+        <div className="shot-slot">The BigQuery connection form with the project ID and location</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament sink create bigquery \
+          --sink-connector bigquery \
+          --sink-project-id my-project \
+          --sink-location US
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Create the pipeline">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. Select the topics you want. Set the read mode to **Full** and the write mode to **Replace**, then choose **Create pipeline**.
+
+        <div className="shot-slot">The Select resources step with the orders and customers topics selected</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create events-to-bigquery \
+          --source events \
+          --sink bigquery \
+          --resources orders,customers \
+          --sync-mode full \
+          --write-mode replace \
+          --sink-dataset events
+        ```
+      </Tab>
+    </Tabs>
+
+    Each topic is a resource. Replace keeps each table equal to what its topic holds.
+  </Step>
+
+  <Step title="Run it">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **Run**, then **Run now**. Open **History** to see how many messages each topic moved.
+
+        <div className="shot-slot">The pipeline on its canvas after the run, with Activity open</div>
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament run events-to-bigquery
+        ```
+      </Tab>
+    </Tabs>
+
+    The run notes where each partition ends when it starts, reads up to that point and finishes. Messages produced after that wait for the next run.
+  </Step>
+
+  <Step title="Query the table">
+    A JSON message such as `{"order_id":"o-1","amount":100}` becomes a row with `order_id` and `amount` columns.
+
+    ```sql BigQuery
+    SELECT order_id, amount, `partition`, `offset`
+    FROM `my-project.events.orders`
+    ORDER BY `offset` DESC
+    LIMIT 10;
+    ```
+
+    | Column | What it holds |
+    | --- | --- |
+    | Your JSON keys | One column for each top-level key. Nested objects and arrays stay as JSON. |
+    | `topic`, `partition`, `offset` | Where the message came from. |
+    | `tombstone` | `true` for a Kafka tombstone. Its payload columns are null. |
+    | `_filament_key`, `_filament_headers`, `_filament_event_ts` | The message key, headers and timestamp. |
+  </Step>
+</Steps>
+
+## Good to know
+
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Each run reads the whole topic</div>
+    <p>A run starts from the oldest retained message every time. Use Replace so tables don't fill with duplicates. Append adds the full topic again on every run.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">The schema comes from the first message</div>
+    <p>The first retained message sets each topic's columns. A missing key becomes null. A new key or a changed type fails the run before anything is published.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Messages that aren't JSON objects</div>
+    <p>They land in one binary <code>payload</code> column. A topic can't mix both kinds in one run.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">No consumer group</div>
+    <p>Filament assigns partitions directly. It doesn't join a consumer group or write group offsets, so it needs no group permissions.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Always-on streaming</div>
+    <p>The Kafka source can also run continuously. The BigQuery sink is built for runs that finish, so pair a continuous Kafka pipeline with a sink such as <a href="/pages/connectors/sinks/iceberg">Iceberg</a>.</p>
+  </div>
+</div>
+
+<Note>
+  **Something not working?** `could not find default credentials` means the worker can't see Application Default Credentials. See [Troubleshooting](/pages/troubleshooting).
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Kafka source" href="/pages/connectors/sources/kafka">
+    Connection settings, schema rules and limits.
+  </Card>
+  <Card title="BigQuery sink" href="/pages/connectors/sinks/bigquery">
+    Write modes, permissions and type mapping.
+  </Card>
+</CardGroup>
+
+## Common questions
+
+<AccordionGroup>
+  <Accordion title="Does Filament stream from Kafka to BigQuery continuously?">
+    Not with this sink. The BigQuery sink is meant for runs that finish, so this guide loads what each topic holds and stops. Put the pipeline on a schedule to refresh it.
+  </Accordion>
+  <Accordion title="What happens to messages that Kafka has already deleted?">
+    They are not read. A run covers the messages the topic still retains, and compaction can remove more while the run reads.
+  </Accordion>
+  <Accordion title="Does Filament decode Avro or use a Schema Registry?">
+    Not yet. JSON objects become columns and everything else lands as raw bytes in `payload`.
+  </Accordion>
+  <Accordion title="Can I add a topic later?">
+    Yes. Add the topic to the pipeline's resources and run it again. The next run creates its table.
+  </Accordion>
+</AccordionGroup>

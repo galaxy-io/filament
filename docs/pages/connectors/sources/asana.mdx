@@ -52,6 +52,8 @@ Connection testing calls `GET /workspaces`. Every request goes to
 All resources except `teams` are selected by default. Selecting a child also
 reads its parents, but only selected resources are written to the destination.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `workspaces` | `GET /workspaces` |  |
@@ -62,6 +64,8 @@ reads its parents, but only selected resources are written to the destination.
 | `tasks` | `GET /tasks?project={project_gid}` | `projects` |
 | `tags` | `GET /workspaces/{workspace_gid}/tags` | `workspaces` |
 | `custom_fields` | `GET /workspaces/{workspace_gid}/custom_fields` | `workspaces` |
+
+</div>
 
 IDs are Asana `gid` strings. Child tables carry their parent's `workspace_gid`
 or `project_gid`. A user who belongs to several workspaces has one row per

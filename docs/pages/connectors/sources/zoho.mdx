@@ -115,6 +115,8 @@ record. They remain subject to the nested-data limits described below.
 
 **CRM records**
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `users` | `GET /crm/v8/users` |  |
@@ -142,6 +144,8 @@ record. They remain subject to the nested-data limits described below.
 | `deal_contact_roles` | `GET /crm/v8/Deals → GET /crm/v8/Deals/{record_id}/Contact_Roles` |  |
 | `lead_conversion_options` | `GET /crm/v8/Leads → GET /crm/v8/Leads/{record_id}/__conversion_options` |  |
 
+</div>
+
 **Configured module**
 
 Set `module_api_name` to a standard or custom module API name. These resources
@@ -153,6 +157,8 @@ the module or relation. Select only endpoints supported by that module.
 `related_list_api_name` and `related_fields` for ordinary related-record lists;
 use the dedicated email, attachment, and timeline resources for those APIs.
 The generic related-record resource returns selected fields, not full details.
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -185,7 +191,11 @@ The generic related-record resource returns selected fields, not full details.
 | `module_connected_workflow_rule_details` | `GET /crm/v8/settings/connected_workflows/{workflow_id}/rules/{rule_id}` | `module_connected_workflow_rules` |
 | `module_custom_view_details` | `GET /crm/v8/settings/custom_views/{id}?module={module}` | `module_custom_views` |
 
+</div>
+
 **Reference data and templates**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -221,7 +231,11 @@ The generic related-record resource returns selected fields, not full details.
 | `duplicate_check_preference` | `GET /crm/v8/settings/duplicate_check_preference?module=Leads` |  |
 | `from_addresses` | `GET /crm/v8/settings/emails/actions/from_addresses` |  |
 
+</div>
+
 **Organization and access**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -242,7 +256,11 @@ The generic related-record resource returns selected fields, not full details.
 | `holidays` | `GET /crm/v8/settings/holidays` | `organization` |
 | `fiscal_year` | `GET /crm/v8/settings/fiscal_year` |  |
 
+</div>
+
 **Automation, enrichment, and export metadata**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -281,6 +299,8 @@ The generic related-record resource returns selected fields, not full details.
 | `assignment_rule_details` | `GET /crm/v8/settings/automation/assignment_rules/{id}?module={module}` | `assignment_rules` |
 | `field_update_details` | `GET /crm/v8/settings/automation/field_updates/{id}` | `field_updates` |
 | `automation_task_details` | `GET /crm/v8/settings/automation/tasks/{id}` | `automation_tasks` |
+
+</div>
 
 IDs are strings. Rows retain additional returned fields in `raw`. Child tables
 include parent keys where IDs are scoped to a parent. Profile, template, workflow,

@@ -46,6 +46,8 @@ Connection testing calls `GET /v2/team`. Every request goes to
 
 All resources are selected by default.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `teams` | `GET /v2/team` |  |
@@ -54,6 +56,8 @@ All resources are selected by default.
 | `folder_lists` | `GET /v2/folder/{folder_id}/list` | `folders` |
 | `folderless_lists` | `GET /v2/space/{space_id}/list` | `spaces` |
 | `tasks` | `GET /v2/team/{team_id}/task` | `teams` |
+
+</div>
 
 IDs are ClickUp ID strings. Tasks carry their team ID and the objects for their list, space, folder, and project. References to other objects remain JSON columns, and every resource includes a `raw` column for unmapped fields.
 

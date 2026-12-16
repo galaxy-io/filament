@@ -44,8 +44,36 @@ a[href*="latchkey.getgalaxy.io"] .nav-dropdown-products-selector-item-title { ba
 #content ol > li::before { content: counter(gx-ol); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: var(--gx-surface); font-family: var(--gx-mono); font-size: 12px; color: var(--gx-ink); }
 #content ol > li::marker { content: none; }
 
-/* Short code values in the first two columns of a table stay on one line. */
-#content-area table td:nth-child(-n+2) code { white-space: nowrap; }
+/* Tables. Column headers and code in the first column stay on one line. A code
+   value never splits in the middle of a word, so a column grows to fit its
+   longest value and a long path wraps at its slashes. */
+@media (min-width: 768px) {
+  #content table th { white-space: nowrap !important; }
+  #content table td:first-child code { white-space: nowrap !important; }
+  #content table td code { word-break: normal !important; overflow-wrap: break-word !important; }
+  /* Tables with five or more columns let their headers wrap. */
+  #content table th:first-child:nth-last-child(n+5),
+  #content table th:first-child:nth-last-child(n+5) ~ th { white-space: normal !important; }
+  /* In a table of two or three columns, the first keeps room for a short label. */
+  #content table td:first-child:nth-last-child(2),
+  #content table td:first-child:nth-last-child(3) { min-width: 150px !important; }
+}
+
+/* A note under the value in a table cell, such as what a metric measures. */
+#content table .gx-cell-note { display: inline-block; margin-top: 4px; font-size: 14px; line-height: 1.45; color: var(--gx-muted); white-space: normal; }
+
+/* Resource tables. The resource name stays whole on one line. The
+   endpoint column takes the room that is left and wraps a long path at a
+   slash (table-paths.js adds the break points), so none of these tables
+   scrolls. */
+@media (min-width: 768px) {
+  #content .gx-table-fit td code { font-size: 11.5px !important; }
+  #content .gx-table-fit td:nth-child(2) code { white-space: normal !important; overflow-wrap: anywhere !important; }
+  #content .gx-table-fit td:nth-child(2) { min-width: 200px !important; }
+  /* Two columns of long values share the width. */
+  #content .gx-table-fit td:first-child:nth-last-child(2) { width: 50%; }
+  #content .gx-table-fit td:first-child:nth-last-child(2) code { white-space: normal !important; overflow-wrap: anywhere !important; }
+}
 
 /* Mermaid edge labels: drop the renderer's gray chip, color the text to
    match the electric blue diagram in both themes. */

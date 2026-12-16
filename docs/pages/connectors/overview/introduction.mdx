@@ -24,6 +24,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [Azure SQL](/pages/connectors/sources/azuresql) | `azuresql` | Yes | Full, incremental, CDC |
 | [NATS JetStream](/pages/connectors/sources/nats) | `nats` | No | Continuous retained-message consumption |
 | [RabbitMQ](/pages/connectors/sources/rabbitmq) | `rabbitmq` | No | Continuous RabbitMQ Streams consumption (alpha) |
+| [Webhook](/pages/connectors/sources/webhook) | `webhook` | No | Continuous, append-only events over HTTP |
 | [Apollo](/pages/connectors/sources/apollo) | `apollo` | Yes | Full |
 | [Asana](/pages/connectors/sources/asana) | `asana` | Yes | Full, Incremental |
 | [Airtable](/pages/connectors/sources/airtable) | `airtable` | Yes | Full |
@@ -198,6 +199,15 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Continuous RabbitMQ Streams consumption (alpha)",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-light.svg"
+  },
+  {
+    "name": "Webhook",
+    "id": "webhook",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/webhook",
+    "preview": false,
+    "note": "Continuous, append-only events over HTTP",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-webhook-light.svg"
   },
   {
     "name": "Apollo",

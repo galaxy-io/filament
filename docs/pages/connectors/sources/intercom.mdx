@@ -54,6 +54,8 @@ US connections use `https://api.intercom.io`, EU connections use
 Admins, contacts, conversations, tags, teams, and segments are selected by
 default. All other resources are optional.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint |
 |---|---|
 | `admins` | `GET /admins` |
@@ -66,6 +68,8 @@ default. All other resources are optional.
 | `data_attributes` | `GET /data_attributes?include_archived=true` |
 | `ticket_types` | `GET /ticket_types` |
 | `ticket_states` | `GET /ticket_states` |
+
+</div>
 
 Each row represents one API record keyed by its Intercom `id`. Data attributes
 are keyed by `model` and `full_name`, because Intercom's built-in attributes have

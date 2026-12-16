@@ -68,11 +68,15 @@ permission tables.
 ## Resources
 
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `users` | `GET /v1.0/users` | |
 | `groups` | `GET /v1.0/groups` | |
 | `group_members` | `GET /v1.0/groups/{id}/members` | `groups` |
+
+</div>
 
 All three resources are selected by default. `users` contains one row per user
 and includes common profile fields plus company, department, employee ID,

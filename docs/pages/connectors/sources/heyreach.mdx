@@ -53,6 +53,8 @@ Campaigns, LinkedIn accounts, lead lists, list leads, campaign leads, and
 conversations are selected by default. Other resources are optional. Selecting
 a child also reads its parent to discover IDs. Only selected resources are written.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `campaigns` | `POST /api/public/campaign/GetAll` |  |
@@ -72,6 +74,8 @@ a child also reads its parent to discover IDs. Only selected resources are writt
 | `blacklisted_companies` | `POST /api/public/blacklist/GetCompanies` |  |
 | `overall_stats` | `POST /api/public/stats/GetOverallStats` |  |
 | `campaign_stats` | `POST /api/public/stats/GetOverallStatsByCampaign` |  |
+
+</div>
 
 Lead and company lists are fetched separately by list type. `list_leads` emits
 one row per list and profile URL. `campaign_leads` emits one row per campaign and

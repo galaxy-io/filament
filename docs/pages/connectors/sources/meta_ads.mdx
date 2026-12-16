@@ -82,6 +82,8 @@ to return to the relative preset. The hourly resource still uses its own preset.
 <AccordionGroup>
 <Accordion title="Show all resources">
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `ad_accounts` | `GET /v27.0/me/adaccounts` | |
@@ -121,6 +123,8 @@ to return to the relative preset. The hourly resource still uses its own preset.
 | `ad_insights_action_video_sound` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
 | `ad_insights_action_video_type` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
 | `campaign_insights_hourly` | `GET /v27.0/{ad_account}/insights` | Ad accounts |
+
+</div>
 
 `{ad_account}` is the `act_` ID that `GET /v27.0/me/adaccounts` returns. That
 list is read on every run and never written. Every other resource except

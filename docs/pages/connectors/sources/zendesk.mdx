@@ -44,6 +44,8 @@ Connection testing calls `GET /api/v2/users.json?page[size]=100`. Requests targe
 
 All resources except `custom_roles`, `satisfaction_ratings`, and `ticket_comments` are selected by default. `custom_roles` requires a Zendesk Enterprise plan or higher, and `satisfaction_ratings` requires administrator credentials. Selecting `ticket_comments` fans out across parent tickets.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Primary Key | Parent |
 |---|---|---|---|
 | `users` | `GET /api/v2/users.json` | `id` | |
@@ -56,6 +58,8 @@ All resources except `custom_roles`, `satisfaction_ratings`, and `ticket_comment
 | `satisfaction_ratings` | `GET /api/v2/satisfaction_ratings.json` | `id` | |
 | `tags` | `GET /api/v2/tags.json` | `name` | |
 | `ticket_comments` | `GET /api/v2/tickets/{ticket_id}/comments.json` | `id` | `tickets` |
+
+</div>
 
 ## Modes
 

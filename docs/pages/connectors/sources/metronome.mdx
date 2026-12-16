@@ -65,6 +65,8 @@ resources are opt-in.
 
 **Customers and reference data**
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `billable_metrics` | `GET /v1/billable-metrics` |  |
@@ -77,7 +79,11 @@ resources are opt-in.
 | `customer_billing_configurations` | `POST /v1/getCustomerBillingProviderConfigurations` | `customers` |
 | `customer_billable_metrics` | `GET /v1/customers/{customer_id}/billable-metrics` | `customers` |
 
+</div>
+
 **Contracts, commitments, and packages**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -93,7 +99,11 @@ resources are opt-in.
 | `packages` | `POST /v1/packages/list` |  |
 | `package_contracts` | `POST /v1/packages/listContractsOnPackage` | `packages` |
 
+</div>
+
 **Invoices, usage, and rates**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -105,7 +115,11 @@ resources are opt-in.
 | `net_balances` | `POST /v1/contracts/customerBalances/getNetBalance` | `customers, pricing_units` |
 | `net_quantity_balances` | `POST /v1/contracts/customerBalances/getNetBalance` | `customers` |
 
+</div>
+
 **Notifications**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -113,13 +127,21 @@ resources are opt-in.
 | `offset_notifications` | `POST /v2/notifications/offset/list` |  |
 | `system_notifications` | `POST /v2/notifications/system/list` |  |
 
+</div>
+
 **Administration**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `services` | `GET /v1/services` |  |
 
+</div>
+
 **Account-specific features**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -129,7 +151,11 @@ resources are opt-in.
 | `spend_invoice_breakdowns` | `POST /v1/customers/{customer_id}/invoices/spend-breakdowns` | `customers` |
 | `contract_named_schedules` | `POST /v1/contracts/listNamedSchedules` | `customers` |
 
+</div>
+
 **Legacy Plans and amendments**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -143,6 +169,8 @@ resources are opt-in.
 | `credit_grants` | `POST /v1/credits/listGrants` |  |
 | `credit_ledger_entries` | `POST /v1/credits/listEntries` |  |
 | `customer_costs` | `GET /v1/customers/{customer_id}/costs` | `customers` |
+
+</div>
 
 Each list emits one row per returned object. Related line items, ledgers,
 contract terms, subscription schedules, package terms, and notification policies

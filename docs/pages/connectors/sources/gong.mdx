@@ -61,6 +61,8 @@ request to the users endpoint, so user-read access is also required.
 ## Resources
 
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `users` | `GET /v2/users` | |
@@ -71,6 +73,8 @@ request to the users endpoint, so user-read access is also required.
 | `scorecards` | `GET /v2/settings/scorecards` | |
 | `library_folders` | `GET /v2/library/folders` | |
 | `library_folder_contents` | `GET /v2/library/folder-content` | `library_folders` |
+
+</div>
 
 Users, calls, and transcripts are selected by default. The other resources are
 optional. Filament only writes the resources you select. To read folder contents,

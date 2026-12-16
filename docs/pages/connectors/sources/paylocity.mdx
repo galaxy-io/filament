@@ -44,6 +44,8 @@ A connection reads one company. Create one connection per company ID to read a c
 ## Resources
 
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `employees` | `GET /api/v2/companies/{companyId}/employees/{employeeId}` | Employee list |
@@ -60,6 +62,8 @@ A connection reads one company. Create one connection per company ID to read a c
 | `tax_codes` | `GET /api/v2/companies/{companyId}/codes/taxes` | |
 | `pay_grade_codes` | `GET /api/v2/companies/{companyId}/codes/paygrade` | |
 | `position_codes` | `GET /api/v2/companies/{companyId}/codes/positions` | |
+
+</div>
 
 Every resource except `sensitive_data`, `pay_statement_summaries`, and `pay_statement_details` is selected by default. The employee list (`GET /api/v2/companies/{companyId}/employees`) is read to find employee IDs and is not emitted.
 

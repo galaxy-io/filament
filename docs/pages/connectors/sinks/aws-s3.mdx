@@ -129,6 +129,8 @@ The default `dt={{.Date}}` is a Hive-style partition that Athena, Glue
 crawlers, Spark, and DuckDB discover without extra configuration. Other
 layouts.
 
+<div className="gx-table-fit">
+
 | Template | Result |
 | --- | --- |
 | `dt={{.Date}}` | `accounts/dt=2026-09-10/<run>.0000.parquet` |
@@ -136,6 +138,8 @@ layouts.
 | `year={{.StartedAt.Format "2006"}}/month={{.StartedAt.Format "01"}}` | `accounts/year=2026/month=09/<run>.0000.parquet` |
 | `{{.StartedAt.Format "2006/01/02"}}` | `accounts/2026/09/10/<run>.0000.parquet` |
 | empty | `accounts/<run>.0000.parquet` |
+
+</div>
 
 `Format` takes a [Go time layout](https://pkg.go.dev/time#pkg-constants),
 where `2006`, `01`, `02`, and `15` stand for year, month, day, and hour. Plain

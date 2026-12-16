@@ -96,7 +96,11 @@ A sample pipeline moves made-up rows and prints them. Use it to learn how pipeli
     | `_filament_run_started_at` | When that run started. |
     | The `#` line | What the sink wrote for each resource, with record and byte counts. |
 
-    With the CLI, the lines print in your terminal. When a run starts from the web app, they go to the worker's logs.
+    A saved pipeline writes these lines to the engine's logs, and the CLI prints a one-line summary of the run. To see the rows in your terminal, run the same transfer inline.
+
+    ```sh Terminal
+    filament run --source-connector sample --sink-connector stdout --write-mode replace
+    ```
   </Step>
 
   <Step title="Change it and run again">

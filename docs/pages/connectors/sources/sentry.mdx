@@ -41,6 +41,8 @@ Connection testing sends `GET /organizations/?per_page=1`.
 
 All resources are selected by default. Top-level resources list organizations. Child resources fan out across their respective parent entities.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Primary Key | Parent |
 |---|---|---|---|
 | `organizations` | `GET /organizations/` | `id` | |
@@ -49,6 +51,8 @@ All resources are selected by default. Top-level resources list organizations. C
 | `organization_members` | `GET /organizations/{organization_slug}/members/` | `organization_id`, `id` | `organizations` |
 | `releases` | `GET /organizations/{organization_slug}/releases/` | `organization_id`, `version` | `organizations` |
 | `issues` | `GET /organizations/{organization_slug}/issues/` | `organization_id`, `id` | `organizations` |
+
+</div>
 
 `organizations` lists all Sentry organizations accessible to the authenticated token.
 

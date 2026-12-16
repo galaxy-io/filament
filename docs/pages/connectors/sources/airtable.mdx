@@ -44,11 +44,15 @@ Every request goes to `https://api.airtable.com/v0`. Requests authenticate using
 
 All resources are selected by default. Selecting a child also reads its parents, but only selected resources are written to the destination.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `bases` | `GET /v0/meta/bases` | |
 | `tables` | `GET /v0/meta/bases/{base_id}/tables` | `bases` |
 | `records` | `GET /v0/{base_id}/{table_id}` | `tables` |
+
+</div>
 
 ### Bases
 

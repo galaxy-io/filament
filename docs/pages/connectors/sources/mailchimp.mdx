@@ -66,6 +66,8 @@ automations, SMS campaigns, account administration, and per-member detail reads.
 Selecting a child resource also reads its parents, but only selected resources
 are written to the destination.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `account` | `GET /3.0/` |  |
@@ -131,6 +133,8 @@ are written to the destination.
 | `automation_removed_subscribers` | `GET /3.0/automations/{workflow_id}/removed-subscribers` | `automations` |
 | `sms_campaigns` | `GET /3.0/sms-campaigns` |  |
 | `sms_campaign_content` | `GET /3.0/sms-campaigns/{sms_campaign_id}/content` | `sms_campaigns` |
+
+</div>
 
 `members` includes contact status, merge fields, interests, tags, marketing
 permissions, and statistics. `campaign_content` reads HTML and plain text.

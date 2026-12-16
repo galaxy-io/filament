@@ -59,10 +59,14 @@ the way the Splunk web UI does.
 ## Resources
 
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `events` | `POST /services/search/jobs` | |
 | `current_user` | `GET /services/authentication/current-context` | |
+
+</div>
 
 `events` has one row per result of the search. `_time`, `_raw`, `host`,
 `source`, `sourcetype`, and `index` have their own columns. `_cd` is Splunk's

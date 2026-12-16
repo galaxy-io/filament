@@ -60,6 +60,8 @@ Accounts, contacts, issues, users, teams, and tags are selected by default.
 All other resources are optional. Selecting a child also reads its parent,
 but only selected resources are written to the destination.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `organization` | `GET /me` |  |
@@ -108,6 +110,8 @@ but only selected resources are written to the destination.
 | `opportunity_custom_fields` | `GET /custom-fields` |  |
 | `opportunities` | `POST /custom-objects/opportunity/search` | |
 | `feature_requests` | `POST /feature-requests/search` |  |
+
+</div>
 
 Each row represents one API record. IDs are strings. Child tables carry the
 parent ID in their key, and followers also include their user or contact type.

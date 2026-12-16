@@ -42,6 +42,8 @@ Connection testing sends `GET /projects?membership=true&per_page=100`.
 
 All resources are selected by default. Top-level resources list projects and groups. Child resources fan out across their respective parent entities.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Primary Key | Parent |
 |---|---|---|---|
 | `projects` | `GET /projects` | `id` | |
@@ -53,6 +55,8 @@ All resources are selected by default. Top-level resources list projects and gro
 | `pipelines` | `GET /projects/{project_id}/pipelines` | `project_id`, `id` | `projects` |
 | `commits` | `GET /projects/{project_id}/repository/commits` | `project_id`, `id` | `projects` |
 | `branches` | `GET /projects/{project_id}/repository/branches` | `project_id`, `name` | `projects` |
+
+</div>
 
 `projects` queries `/projects` with `membership=true` to retrieve only projects accessible to the authenticated token.
 

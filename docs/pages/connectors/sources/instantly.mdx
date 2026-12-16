@@ -70,6 +70,8 @@ Campaigns, accounts, leads, lead lists, and emails are selected by default.
 All other resources are optional. Only selected resources are written, although
 child reads also fetch their parents to discover IDs.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `campaigns` | `GET /api/v2/campaigns` |  |
@@ -122,6 +124,8 @@ child reads also fetch their parents to discover IDs.
 | `ai_inbox_analytics` | `GET /api/v2/ai-agents/inbox-manager/{id}/analytics/summary` | `ai_inbox_managers` |
 | `ai_lead_finder_stats` | `GET /api/v2/ai-agents/lead-finder/{id}/stats` | `ai_lead_finders` |
 | `saved_searches` | `GET /api/v2/supersearch-enrichment/saved-searches` |  |
+
+</div>
 
 Campaigns include schedules and sequences. Lead custom data is retained in
 `payload` and `raw`. Email reads request full bodies, all inbox modes, and all

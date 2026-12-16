@@ -73,6 +73,8 @@ the dates.
 <AccordionGroup>
 <Accordion title="Show all resources">
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `advertisers` | `GET /open_api/v1.3/advertiser/info/` | Authorized ad accounts |
@@ -127,6 +129,8 @@ the dates.
 | `ad_audience_platform_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
 | `ad_audience_province_daily_window` | `GET /open_api/v1.3/report/integrated/get/` | `campaigns` |
 | `pixel_event_statistics_window` | `GET /open_api/v1.3/pixel/event/stats/` | `pixels` |
+
+</div>
 
 The authorized ad accounts come from `GET /open_api/v1.3/oauth2/advertiser/get/`.
 That list is read on every run and never written. Every other resource makes

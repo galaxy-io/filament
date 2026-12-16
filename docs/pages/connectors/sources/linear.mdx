@@ -68,6 +68,8 @@ the access they need.
 
 **Issues**
 
+<div className="gx-table-fit">
+
 | Resource | GraphQL query | Parent |
 |---|---|---|
 | `issues` | `issues` | |
@@ -76,6 +78,8 @@ the access they need.
 | `comments` | `comments` | |
 | `attachments` | `attachments` | |
 | `cycles` | `cycles` | |
+
+</div>
 
 `issues` keeps its team, state, assignee, creator and project as both ID
 columns and compact JSON objects, and holds the first 50 labels in `labels`.
@@ -89,6 +93,8 @@ initiative updates and documents. Reactions have no workspace-wide query, so
 they arrive only through webhooks and as `reaction_data` totals.
 
 **Projects and initiatives**
+
+<div className="gx-table-fit">
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -104,12 +110,16 @@ they arrive only through webhooks and as `reaction_data` totals.
 | `initiative_relations` | `initiativeRelations` | |
 | `initiative_labels` | `initiativeLabels` | |
 
+</div>
+
 `projects` holds up to 50 team IDs in `teams`, 50 member IDs in `members` and
 50 links in `external_links`, and every label in `label_ids`. `initiatives`
 holds up to 50 links in `links` and every label in `label_ids`. A project's
 initiatives are rows of `initiative_to_projects`.
 
 **Documents and customers**
+
+<div className="gx-table-fit">
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -119,10 +129,14 @@ initiatives are rows of `initiative_to_projects`.
 | `customer_statuses` | `customerStatuses` | |
 | `customer_tiers` | `customerTiers` | |
 
+</div>
+
 `customer_needs` are Linear's customer requests, linked to an issue or project.
 The customer resources need customer requests to be available in the workspace.
 
 **Releases**
+
+<div className="gx-table-fit">
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -132,10 +146,14 @@ The customer resources need customer requests to be available in the workspace.
 | `release_notes` | `releaseNotes` | |
 | `issue_to_releases` | `issueToReleases` | |
 
+</div>
+
 The release resources are opt-in and need releases to be enabled in the
 workspace. `release_pipelines` holds up to 50 team IDs in `teams`.
 
 **Workspace**
+
+<div className="gx-table-fit">
 
 | Resource | GraphQL query | Parent |
 |---|---|---|
@@ -154,6 +172,8 @@ workspace. `release_pipelines` holds up to 50 team IDs in `teams`.
 | `triage_responsibilities` | `triageResponsibilities` | |
 | `organization_invites` | `organizationInvites` | |
 | `audit_entries` | `auditEntries` | |
+
+</div>
 
 `users` includes disabled users. `organization` is one row for the workspace.
 The last seven resources are opt-in. `audit_entries` and `organization_invites`

@@ -77,6 +77,8 @@ Contacts, accounts, and sequences are selected by default. All other resources
 are optional. Selecting a child also reads its parent to discover IDs, but only
 selected resources are written.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `contacts` | `POST /api/v1/contacts/search` |  |
@@ -104,6 +106,8 @@ selected resources are written.
 | `api_usage` | `POST /api/v1/usage_stats/api_usage_stats` |  |
 | `contact_sequence_activity` | `POST /api/v1/emailer_campaigns/activity_feed` | `contacts` |
 | `conversation_details` | `GET /api/v1/conversations/{id}` | `conversations` |
+
+</div>
 
 Each record resource emits one row per Apollo ID. Nested account data, custom
 field values, lists, recipients, and other structures remain JSON. Fields not

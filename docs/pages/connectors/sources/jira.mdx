@@ -52,6 +52,8 @@ Connection testing calls `GET /rest/api/3/myself`. Every request goes to
 
 All resources except `myself` are selected by default.
 
+<div className="gx-table-fit">
+
 | Resource | Endpoint | Parent |
 |---|---|---|
 | `myself` | `GET /rest/api/3/myself` |  |
@@ -63,6 +65,8 @@ All resources except `myself` are selected by default.
 | `priorities` | `GET /rest/api/3/priority/search` |  |
 | `resolutions` | `GET /rest/api/3/resolution/search` |  |
 | `fields` | `GET /rest/api/3/field` |  |
+
+</div>
 
 IDs are Jira ID strings. Issues carry their project ID and key, and the account IDs of their assignee, reporter, and creator. References to other objects remain JSON columns, and every resource includes a `raw` column for unmapped fields. Issues return a fixed field list, so `raw` does not contain custom field values.
 
