@@ -164,7 +164,7 @@ Filament writes Parquet files to your object storage and commits them through yo
   </div>
   <div>
     <div className="gx-point-label">How updates are written</div>
-    <p>New tables rewrite the data files a change touches. For large tables with frequent changes, see <a href="/pages/how-to/iceberg-table-maintenance#choose-how-updates-are-written">merge-on-read</a>.</p>
+    <p>New tables rewrite the data files a change touches. For large tables that change often, set <code>update_mode</code> to <code>merge-on-read</code>. See the <a href="/pages/connectors/sinks/iceberg">Iceberg sink</a>.</p>
   </div>
   <div>
     <div className="gx-point-label">Schema changes</div>
@@ -176,7 +176,7 @@ Filament writes Parquet files to your object storage and commits them through yo
   </div>
   <div>
     <div className="gx-point-label">Maintenance</div>
-    <p>Filament doesn't compact files or expire snapshots. See <a href="/pages/how-to/iceberg-table-maintenance">Keep Iceberg tables healthy</a>.</p>
+    <p>Filament doesn't compact files or expire snapshots. Your catalog or a query engine does that. See <a href="/pages/connectors/sinks/iceberg#table-maintenance">Table maintenance</a>.</p>
   </div>
 </div>
 
@@ -189,10 +189,10 @@ Filament writes Parquet files to your object storage and commits them through yo
 ## Next steps
 
 <CardGroup cols={2}>
-  <Card title="Keep Iceberg tables healthy" href="/pages/how-to/iceberg-table-maintenance">
-    What builds up in a table, and how to clean it.
-  </Card>
   <Card title="Iceberg sink" href="/pages/connectors/sinks/iceberg">
     Every setting, the type mapping and how commits work.
+  </Card>
+  <Card title="PostgreSQL source" href="/pages/connectors/sources/postgres">
+    Every setting, and how CDC behaves.
   </Card>
 </CardGroup>

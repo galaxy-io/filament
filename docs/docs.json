@@ -149,33 +149,13 @@
                 "icon": "/assets/icons/guides.svg",
                 "expanded": false,
                 "pages": [
-                  {
-                    "group": "Iceberg",
-                    "expanded": true,
-                    "pages": [
-                      "pages/how-to/postgres-to-iceberg",
-                      "pages/how-to/mysql-to-iceberg",
-                      "pages/how-to/iceberg-galaxy-data-lake",
-                      "pages/how-to/iceberg-table-maintenance"
-                    ]
-                  },
-                  {
-                    "group": "Replicate a database",
-                    "expanded": true,
-                    "pages": [
-                      "pages/how-to/postgres-to-snowflake",
-                      "pages/how-to/postgres-to-clickhouse",
-                      "pages/how-to/mysql-to-snowflake",
-                      "pages/how-to/postgres-to-bigquery"
-                    ]
-                  },
-                  {
-                    "group": "Transform",
-                    "expanded": true,
-                    "pages": [
-                      "pages/how-to/transform-data"
-                    ]
-                  }
+                  "pages/how-to/postgres-to-iceberg",
+                  "pages/how-to/postgres-to-snowflake",
+                  "pages/how-to/postgres-to-bigquery",
+                  "pages/how-to/postgres-to-clickhouse",
+                  "pages/how-to/mysql-to-iceberg",
+                  "pages/how-to/mysql-to-snowflake",
+                  "pages/how-to/transform-data"
                 ]
               },
               {

@@ -174,7 +174,7 @@ Filament connects to MySQL as a binlog replica. It writes Parquet files to your 
   </div>
   <div>
     <div className="gx-point-label">Maintenance</div>
-    <p>Filament doesn't compact files or expire snapshots. See <a href="/pages/how-to/iceberg-table-maintenance">Keep Iceberg tables healthy</a>.</p>
+    <p>Filament doesn't compact files or expire snapshots. Your catalog or a query engine does that. See <a href="/pages/connectors/sinks/iceberg#table-maintenance">Table maintenance</a>.</p>
   </div>
 </div>
 
@@ -187,8 +187,8 @@ Filament connects to MySQL as a binlog replica. It writes Parquet files to your 
 ## Next steps
 
 <CardGroup cols={2}>
-  <Card title="Keep Iceberg tables healthy" href="/pages/how-to/iceberg-table-maintenance">
-    What builds up in a table, and how to clean it.
+  <Card title="Iceberg sink" href="/pages/connectors/sinks/iceberg">
+    Every setting, the type mapping and how commits work.
   </Card>
   <Card title="MySQL source" href="/pages/connectors/sources/mysql">
     Every setting, and how binlog CDC behaves.

@@ -1,10 +1,10 @@
 ---
-title: "Run your first pipeline"
+title: "Quickstart: run your first Filament pipeline"
 sidebarTitle: "Quickstart"
-description: "Install the CLI and move data end to end in five minutes."
+description: "Install Filament and move data end to end in five minutes, from the web app, the CLI or Python. No database, Docker or account needed."
 ---
 
-You move generated rows from the built-in [Sample](/pages/connectors/sources/sample) source to the [stdout](/pages/connectors/sinks/standard-output) sink, which prints each record as JSON. Then you save that route as a pipeline and open it in the web app.
+You install Filament, then move sample rows from a source to a sink. Pick the way you like to work. The web app, the CLI and the SDKs all do the same thing.
 
 <Info>
   **Before you start**
@@ -13,123 +13,153 @@ You move generated rows from the built-in [Sample](/pages/connectors/sources/sam
 </Info>
 
 <Steps titleSize="h3">
-  <Step title="Install the CLI">
+  <Step title="Install Filament and start it">
     ```sh Terminal
     curl -fsSL https://getgalaxy.io/filament/install | sh
-    ```
-
-    On macOS you can use Homebrew instead.
-
-    ```sh Terminal
-    brew install --cask galaxy-io/tap/filament
-    ```
-
-    Check that it works.
-
-    ```sh Terminal
-    filament status
-    ```
-
-    ```text Output
-    Context     local
-    Kind        local
-    Config      ~/.config/filament/filament.yaml
-    State       ~/.config/filament/filament.db
-    ```
-  </Step>
-
-  <Step title="Move data with one command">
-    An inline run moves data without saving anything.
-
-    ```sh Terminal
-    filament run \
-      --source-connector sample \
-      --sink-connector stdout \
-      --resources users,orders \
-      --write-mode replace
-    ```
-
-    Each record prints as one JSON line, and the run ends with a summary.
-
-    ```text Output
-    {"i":0,"resource":"users","_filament_run_id":"cli-dm98fwgzpe32", ...}
-    {"i":1,"resource":"users","_filament_run_id":"cli-dm98fwgzpe32", ...}
-    ...
-    Run cli-dm98fwgzpe32 completed: 6 records, 735 bytes.
-    ```
-
-    Filament adds `_filament_run_id` and `_filament_run_started_at` to every row it writes, so you can trace a row back to its run.
-  </Step>
-
-  <Step title="Save a source, a sink and a pipeline">
-    Saved connections and pipelines keep run history, checkpoints and settings.
-
-    ```sh Terminal
-    filament source create demo --source-connector sample
-    filament sink create console --sink-connector stdout
-    ```
-
-    See which resources the source offers.
-
-    ```sh Terminal
-    filament source discover demo
-    ```
-
-    ```text Output
-      Resource     Display name     Selectable     Primary key     Est. rows
-      users        –                ✓              id              –
-      orders       –                ✓              id              –
-    ```
-
-    Create the pipeline.
-
-    ```sh Terminal
-    filament pipeline create demo-to-console \
-      --source demo \
-      --sink console \
-      --resources users,orders \
-      --sync-mode full \
-      --write-mode replace \
-      --source-rows 5
-    ```
-  </Step>
-
-  <Step title="Run it and check the history">
-    ```sh Terminal
-    filament run demo-to-console
-    filament run ls demo-to-console
-    ```
-
-    ```text Output
-      Run                                      Pipeline            Version     Status          Records     Volume     Started              Duration
-      e8fb7036-ea00-56f4-8448-2fed93ff48b8     demo-to-console     v1          ● Completed     10          1.4 KB     2026-10-19 20:18     2ms
-    ```
-  </Step>
-
-  <Step title="Open the web app">
-    ```sh Terminal
     filament up --detach
     ```
 
-    Open `http://127.0.0.1:8080` to see the pipeline on the canvas, run it, add a schedule and inspect each run. Stop it with `filament down`.
+    Filament is now running on your machine, with its web app at `http://127.0.0.1:8080`. On macOS you can install with `brew install --cask galaxy-io/tap/filament` instead.
+  </Step>
+
+  <Step title="Connect a source and a sink">
+    You use two built-in connectors. [Sample](/pages/connectors/sources/sample) generates rows, and [stdout](/pages/connectors/sinks/standard-output) prints them.
+
+    <Tabs>
+      <Tab title="Web app">
+        Open `http://127.0.0.1:8080`. Choose **New source**, find **Sample** and select **Connect**. Then choose **New sink** and connect **stdout** the same way.
+
+        <img className="shot" src="/assets/images/filament-connections-create-light.png" alt="The connector catalog in the Filament web app, with a card for each source" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create demo --source-connector sample
+        filament sink create console --sink-connector stdout
+        ```
+      </Tab>
+      <Tab title="Python">
+        ```sh Terminal
+        pip install filament-py
+        ```
+
+        ```python quickstart.py
+        from filament import Filament
+
+        filament = Filament(base_url="http://localhost:8080")
+
+        source = filament.connection.create(
+            name="demo", kind="CONNECTOR_KIND_SOURCE", connector="sample",
+        ).connection
+
+        sink = filament.connection.create(
+            name="console", kind="CONNECTOR_KIND_SINK", connector="stdout",
+        ).connection
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Create a pipeline">
+    A pipeline says which resources move from the source to the sink.
+
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline**. Pick your source and sink, select the `users` and `orders` resources, and choose **Create pipeline**. It opens on a canvas.
+
+        <img className="shot" src="/assets/images/filament-pipeline-canvas-light.png" alt="A pipeline on the canvas, with its source on the left and its sink on the right" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create demo-to-console \
+          --source demo \
+          --sink console \
+          --resources users,orders \
+          --sync-mode full \
+          --write-mode replace
+        ```
+      </Tab>
+      <Tab title="Python">
+        ```python quickstart.py
+        from filament import (
+            IngestionV1PipelineEdge,
+            IngestionV1PipelineGraph,
+            IngestionV1PipelineNode,
+        )
+
+        pipeline = filament.pipeline.create(name="demo-to-console").pipeline
+
+        filament.pipeline.version.create(
+            pipeline_id=pipeline.id,
+            graph=IngestionV1PipelineGraph(
+                nodes=[
+                    IngestionV1PipelineNode(id="source", kind="CONNECTOR_KIND_SOURCE", connection_id=source.id),
+                    IngestionV1PipelineNode(id="sink", kind="CONNECTOR_KIND_SINK", connection_id=sink.id),
+                ],
+                edges=[
+                    IngestionV1PipelineEdge(from_node="source", to_node="sink", resource=name)
+                    for name in ["users", "orders"]
+                ],
+            ),
+        )
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Run it">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **Run**, then **Run now**. Open **History** to see the run, with the records and bytes it moved.
+
+        <img className="shot" src="/assets/images/filament-pipeline-history-light.png" alt="The History tab of a pipeline, listing a completed run with its records and volume" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament run demo-to-console
+        ```
+
+        Each row prints as a line of JSON, followed by a summary with the record count.
+      </Tab>
+      <Tab title="Python">
+        ```python quickstart.py
+        submitted = filament.pipeline.run(pipeline_id=pipeline.id)
+
+        for edge_run in submitted.edge_runs or []:
+            print(edge_run.run.id, edge_run.run.status)
+        ```
+      </Tab>
+    </Tabs>
+
+    That's a full pipeline. Whichever way you built it, it shows up in the other two.
   </Step>
 </Steps>
 
-## Good to know
-
-- The stdout sink supports `replace` and `append` writes only. Without `--write-mode replace`, a run uses the default `upsert` and fails.
-- Change data capture doesn't run on the local CLI. It needs a [deployed Filament](/pages/guides/deployment/overview) backed by Postgres.
-- You can also define pipelines in a YAML file. See [Local configuration](/pages/guides/usage/cli#local-configuration).
-
 ## Next steps
 
-Swap the Sample source and stdout sink for real systems. The commands stay the same.
+Swap the sample source and stdout sink for real systems. The steps stay the same.
 
 <CardGroup cols={2}>
-  <Card title="PostgreSQL to ClickHouse" href="/pages/how-to/postgres-to-clickhouse">
-    Runs on the local CLI. Snapshot first, then incremental upserts.
+  <Card title="PostgreSQL to Iceberg" href="/pages/how-to/postgres-to-iceberg">
+    Replicate a database into Apache Iceberg with change data capture.
   </Card>
-  <Card title="Replication modes" href="/pages/guides/concepts/replication-modes">
-    Choose between full, incremental and CDC.
+  <Card title="PostgreSQL to ClickHouse" href="/pages/how-to/postgres-to-clickhouse">
+    Runs on your machine. Copy first, then incremental upserts.
   </Card>
 </CardGroup>
+
+## Common questions
+
+<AccordionGroup>
+  <Accordion title="Do I need Docker or a database to try Filament?">
+    No. On your machine, Filament keeps its state in a local SQLite file. You need a datastore and an event bus only when you deploy Filament as a shared service.
+  </Accordion>
+  <Accordion title="Is Filament free?">
+    Yes. Filament is open source under the Apache 2.0 license. The engine and every connector are on [GitHub](https://github.com/galaxy-io/filament).
+  </Accordion>
+  <Accordion title="Can I run change data capture on my machine?">
+    Not with the local setup. CDC needs the PostgreSQL datastore, so it runs on a [deployed Filament](/pages/guides/deployment/overview). Full and incremental pipelines run locally.
+  </Accordion>
+  <Accordion title="Where does Filament keep its local state?">
+    In `filament.db`, next to `filament.yaml`. Run `filament status` to print both paths.
+  </Accordion>
+</AccordionGroup>
