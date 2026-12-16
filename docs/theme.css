@@ -29,10 +29,10 @@ a[href*="alchemy.getgalaxy.io"] .nav-dropdown-products-selector-item-title { bac
 a[href*="latchkey.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/latchkey-light.svg) !important; }
 
 /* Numbered lists get the same small number box as steps. */
-#content-area ol { list-style: none !important; counter-reset: gx-ol; padding-left: 0 !important; }
-#content-area ol > li { counter-increment: gx-ol; position: relative; padding-left: 38px !important; margin: 10px 0 !important; }
-#content-area ol > li::before { content: counter(gx-ol); position: absolute; left: 0; top: 0; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: var(--gx-surface); font-family: var(--gx-mono); font-size: 12px; color: var(--gx-ink); }
-#content-area ol > li::marker { content: none; }
+#content ol { list-style: none !important; counter-reset: gx-ol; padding-left: 0 !important; }
+#content ol > li { counter-increment: gx-ol; position: relative; padding-left: 38px !important; margin: 10px 0 !important; }
+#content ol > li::before { content: counter(gx-ol); position: absolute; left: 0; top: 0; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: var(--gx-surface); font-family: var(--gx-mono); font-size: 12px; color: var(--gx-ink); }
+#content ol > li::marker { content: none; }
 
 /* Short code values in the first two columns of a table stay on one line. */
 #content-area table td:nth-child(-n+2) code { white-space: nowrap; }

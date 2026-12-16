@@ -1,83 +1,69 @@
 ---
-title: "API reference overview"
+title: "Filament API reference"
 sidebarTitle: "Overview"
-description: "Use a Filament SDK or call the Filament API directly, with authentication, tenancy, pagination, and the service endpoints."
+description: "Call the Filament API with curl, Python or TypeScript. Covers authentication, errors, pagination and every service endpoint."
 ---
 
-Filament's API is [ConnectRPC](https://connectrpc.com), generated from the
-protobuf definitions in `protos/ingestion/v1/`, `protos/metrics/v1/`, and
-`protos/auth/v1/`.
-`ingestion.v1.IngestionService` (connectors, connections, pipelines, runs) and
-`metrics.v1.MetricsService` (dashboard aggregations) share one listener with
-`auth.v1.AuthService` (authentication and team management). The built-in web
-app and the SDKs use this same API.
+Everything Filament does is one HTTP call away. The API is plain JSON over `POST`, so any HTTP client works, and the web app, the CLI and the SDKs all use it.
 
-Every RPC has a Connect HTTP POST route at `/{package.Service}/{Method}`.
+## Make your first call
 
-```text Output
-POST /ingestion.v1.IngestionService/CreatePipeline
-POST /metrics.v1.MetricsService/QueryTimeseries
-```
+<Tabs>
+  <Tab title="curl">
+    ```sh Terminal
+    curl -X POST http://localhost:8080/ingestion.v1.IngestionService/ListConnectors \
+      -H "Content-Type: application/json" \
+      -H "Connect-Protocol-Version: 1" \
+      -d '{"kind": "CONNECTOR_KIND_SOURCE"}'
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python Python
+    from filament import Filament
 
-The `server` binary serves these services on `SERVER_ADDR` (default `:8080`).
-The `standalone` binary and the embeddable `app.Run` library serve the same API
-on `INGESTION_ADDR` (default `:8080`).
+    filament = Filament(base_url="http://localhost:8080")
 
-## Protocols
+    for connector in filament.connector.list().connectors or []:
+        print(connector.name)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```ts TypeScript
+    import { FilamentClient } from "@galaxy-io/filament-ts";
 
-The servers listen for HTTP/1.1 in plaintext. That determines which of the
-three ConnectRPC wire protocols work against a default deployment.
+    const filament = new FilamentClient({ baseUrl: "http://localhost:8080", auth: false });
 
-| Protocol | Works out of the box |
-|---|---|
-| Connect (JSON or binary) | Yes (plain HTTP/1.1 POST) |
-| gRPC-Web | Yes (HTTP/1.1) |
-| gRPC | No (needs HTTP/2) |
+    const { connectors } = await filament.connector.list({});
+    for (const connector of connectors ?? []) console.log(connector.name);
+    ```
+  </Tab>
+</Tabs>
 
-Plain gRPC needs HTTP/2 end to end. The shipped binaries listen plaintext
-without h2c, so a stock gRPC client fails against them directly. Serving
-native gRPC requires enabling HTTP/2 on the backend listener as well as on
-any proxy in front of it. TLS termination at a proxy alone does not enable
-HTTP/2 on the backend. Connect and gRPC-Web clients need nothing extra.
+Every method has a route at `/{package.Service}/{Method}`. On a deployment with sign-in, also send `Authorization: Bearer <token>`.
 
-The Connect protocol is ordinary JSON over POST, so any HTTP client works.
+## Endpoints
 
-```sh Terminal
-curl -X POST http://localhost:8080/ingestion.v1.IngestionService/ListConnectors \
-  -H "Content-Type: application/json" \
-  -H "Connect-Protocol-Version: 1" \
-  -d '{"kind": "CONNECTOR_KIND_SOURCE"}'
-```
 
-For authenticated deployments, also send `Authorization: Bearer <token>`.
-
-## OpenAPI
-
-Run `buf generate` (or `just proto`) from the repository root to regenerate
-the Go bindings and `api/openapi.json`. The pinned
-[protoc-gen-connect-openapi](https://github.com/sudorandom/protoc-gen-connect-openapi)
-plugin in `buf.gen.yaml` exports OpenAPI 3.1 for the existing unary Connect
-JSON endpoints. Buf runs this plugin remotely. Generation requires network
-access to the Buf Schema Registry.
-
-The specification describes request and response types, Connect headers,
-and error responses. Fern uses it to generate the SDKs, with method
-names and authentication metadata configured in `fern/`. The SDK calls the
-existing Connect JSON endpoints directly.
-
-Run `just sdks` from the repository root to regenerate the OpenAPI
-specification and configured SDKs. This requires Buf and Fern login.
-Use `just proto-check` to check generated API files against their committed
-versions.
-
-## SDKs
-
-Generated clients wrap this API for [Python](/pages/guides/sdks/python) and
-[TypeScript](/pages/guides/sdks/typescript). Both cover the unary methods;
-streaming `TailRun` requires a client with Connect streaming support and is
-not included.
+<CardGroup cols={2}>
+  <Card title="Connectors" href="/pages/api-reference/service/connectors">
+    The catalog of registered sources and sinks, with config validation and resource discovery.
+  </Card>
+  <Card title="Connections" href="/pages/api-reference/service/connections">
+    Reusable, tenant-scoped sources and sinks with managed secrets.
+  </Card>
+  <Card title="Pipelines" href="/pages/api-reference/service/pipelines">
+    Mutable metadata over immutable graph versions, plus schedules.
+  </Card>
+  <Card title="Runs" href="/pages/api-reference/service/runs">
+    Compiling, listing, and live-tailing pipeline executions.
+  </Card>
+  <Card title="Metrics" href="/pages/api-reference/service/metrics">
+    The read-only aggregation service behind the dashboard.
+  </Card>
+</CardGroup>
 
 ## Authentication
+
 
 When an identity provider is configured, the API accepts its bearer tokens
 or Filament's session cookie. Only the auth configuration, login, token
@@ -87,13 +73,8 @@ public.
 Without an identity provider, the API is unauthenticated. Keep such
 deployments private or protect them at the network layer.
 
-## Tenancy
-
-Authenticated requests use the tenant resolved from the caller's identity.
-With authentication disabled, every request uses the server's configured
-default tenant. Request bodies and query parameters do not select a tenant.
-
 ## Errors
+
 
 Failures are standard [Connect error codes](https://connectrpc.com/docs/protocol#error-codes).
 These are the codes you will actually see.
@@ -128,6 +109,7 @@ than as RPC errors, so a form can display every failure together.
 
 ## Pagination
 
+
 List RPCs take an optional `PaginationRequest`.
 
 | Field | Behavior |
@@ -140,7 +122,44 @@ The response's `PaginationResponse` carries `total` plus `previous_cursor` and
 entirely returns every row, which is convenient for scripts but expensive on
 large tables.
 
+## Tenancy
+
+
+Authenticated requests use the tenant resolved from the caller's identity.
+With authentication disabled, every request uses the server's configured
+default tenant. Request bodies and query parameters do not select a tenant.
+
+## Protocols
+
+
+The servers listen for HTTP/1.1 in plaintext. That determines which of the
+three ConnectRPC wire protocols work against a default deployment.
+
+| Protocol | Works out of the box |
+|---|---|
+| Connect (JSON or binary) | Yes (plain HTTP/1.1 POST) |
+| gRPC-Web | Yes (HTTP/1.1) |
+| gRPC | No (needs HTTP/2) |
+
+Plain gRPC needs HTTP/2 end to end. The shipped binaries listen plaintext
+without h2c, so a stock gRPC client fails against them directly. Serving
+native gRPC requires enabling HTTP/2 on the backend listener as well as on
+any proxy in front of it. TLS termination at a proxy alone does not enable
+HTTP/2 on the backend. Connect and gRPC-Web clients need nothing extra.
+
+The Connect protocol is ordinary JSON over POST, so any HTTP client works.
+
+```sh Terminal
+curl -X POST http://localhost:8080/ingestion.v1.IngestionService/ListConnectors \
+  -H "Content-Type: application/json" \
+  -H "Connect-Protocol-Version: 1" \
+  -d '{"kind": "CONNECTOR_KIND_SOURCE"}'
+```
+
+For authenticated deployments, also send `Authorization: Bearer <token>`.
+
 ## Health
+
 
 Three plain HTTP endpoints sit beside the RPC routes on the same listener.
 
@@ -151,22 +170,50 @@ Three plain HTTP endpoints sit beside the RPC routes on the same listener.
 
 The control plane serves the same endpoints on `HEALTH_ADDR` (default `:8081`).
 
-## API areas
+## SDKs
 
-<CardGroup cols={2}>
-  <Card title="Connectors" href="/pages/api-reference/service/connectors">
-    The catalog of registered sources and sinks, with config validation and resource discovery.
-  </Card>
-  <Card title="Connections" href="/pages/api-reference/service/connections">
-    Reusable, tenant-scoped sources and sinks with managed secrets.
-  </Card>
-  <Card title="Pipelines" href="/pages/api-reference/service/pipelines">
-    Mutable metadata over immutable graph versions, plus schedules.
-  </Card>
-  <Card title="Runs" href="/pages/api-reference/service/runs">
-    Compiling, listing, and live-tailing pipeline executions.
-  </Card>
-  <Card title="Metrics" href="/pages/api-reference/service/metrics">
-    The read-only aggregation service behind the dashboard.
-  </Card>
-</CardGroup>
+
+Generated clients wrap this API for [Python](/pages/guides/sdks/python) and
+[TypeScript](/pages/guides/sdks/typescript). Both cover the unary methods;
+streaming `TailRun` requires a client with Connect streaming support and is
+not included.
+
+## OpenAPI and code generation
+
+
+Run `buf generate` (or `just proto`) from the repository root to regenerate
+the Go bindings and `api/openapi.json`. The pinned
+[protoc-gen-connect-openapi](https://github.com/sudorandom/protoc-gen-connect-openapi)
+plugin in `buf.gen.yaml` exports OpenAPI 3.1 for the existing unary Connect
+JSON endpoints. Buf runs this plugin remotely. Generation requires network
+access to the Buf Schema Registry.
+
+The specification describes request and response types, Connect headers,
+and error responses. Fern uses it to generate the SDKs, with method
+names and authentication metadata configured in `fern/`. The SDK calls the
+existing Connect JSON endpoints directly.
+
+Run `just sdks` from the repository root to regenerate the OpenAPI
+specification and configured SDKs. This requires Buf and Fern login.
+Use `just proto-check` to check generated API files against their committed
+versions.
+
+## How it is built
+Filament's API is [ConnectRPC](https://connectrpc.com), generated from the
+protobuf definitions in `protos/ingestion/v1/`, `protos/metrics/v1/`, and
+`protos/auth/v1/`.
+`ingestion.v1.IngestionService` (connectors, connections, pipelines, runs) and
+`metrics.v1.MetricsService` (dashboard aggregations) share one listener with
+`auth.v1.AuthService` (authentication and team management). The built-in web
+app and the SDKs use this same API.
+
+Every RPC has a Connect HTTP POST route at `/{package.Service}/{Method}`.
+
+```text Output
+POST /ingestion.v1.IngestionService/CreatePipeline
+POST /metrics.v1.MetricsService/QueryTimeseries
+```
+
+The `server` binary serves these services on `SERVER_ADDR` (default `:8080`).
+The `standalone` binary and the embeddable `app.Run` library serve the same API
+on `INGESTION_ADDR` (default `:8080`).

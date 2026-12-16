@@ -198,6 +198,7 @@
                 "icon": "/assets/icons/use.svg",
                 "expanded": false,
                 "pages": [
+                  "pages/guides/usage/overview",
                   "pages/guides/usage/cli",
                   "pages/guides/usage/web",
                   "pages/guides/usage/embedded",
@@ -372,6 +373,7 @@
                 "expanded": false,
                 "pages": [
                   "pages/how-to/troubleshooting",
+                  "pages/help/faq",
                   {
                     "group": "Contributing",
                     "expanded": true,

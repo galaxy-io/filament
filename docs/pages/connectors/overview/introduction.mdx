@@ -1,31 +1,36 @@
 ---
-title: "Connectors and preview status"
-sidebarTitle: "Overview"
+title: "Filament connectors: every source and sink"
+sidebarTitle: "All connectors"
 description: "Every source and sink that plugs into Filament, with its preview status and supported replication modes."
 ---
 
-A connector is a source, a sink, or both. Sources read data from an upstream
-system, and sinks write it to a destination. Some connectors ship both as
-separate packages (`connectors/postgres/source`, `connectors/postgres/sink`).
+A connector is a source or a sink. Sources read from a system, and sinks write to one. Pair any source with any sink that supports the modes you need.
 
-When embedding Filament, include a connector with a blank import.
+## Popular
 
-```go Go
-_ "github.com/galaxy-io/filament/connectors/postgres"
-```
-
-Each package registers a fresh connector instance for every run. Its spec
-provides the name, configuration fields, capabilities, and preview status shown by
-the API and web app.
-
-## Preview connectors
-
-Connectors marked `is_preview` have not been confirmed stable across their
-supported objects and environments. The API and web app show this flag.
-New connectors start in preview. Clear the flag after live validation confirms
-the supported behavior.
+<CardGroup cols={3}>
+  <Card title="PostgreSQL" href="/pages/connectors/sources/postgres">
+    Full, incremental and CDC.
+  </Card>
+  <Card title="MySQL" href="/pages/connectors/sources/mysql">
+    Full, incremental and CDC.
+  </Card>
+  <Card title="Webhook" href="/pages/connectors/sources/webhook">
+    Events over HTTP.
+  </Card>
+  <Card title="Iceberg" href="/pages/connectors/sinks/iceberg">
+    Parquet tables in your lake.
+  </Card>
+  <Card title="Snowflake" href="/pages/connectors/sinks/snowflake">
+    Typed warehouse tables.
+  </Card>
+  <Card title="ClickHouse" href="/pages/connectors/sinks/clickhouse">
+    MergeTree tables.
+  </Card>
+</CardGroup>
 
 ## Sources
+
 
 | Source | ID | Preview | Modes |
 |---|---|---|---|
@@ -92,6 +97,7 @@ documented in
 
 ## Sinks
 
+
 | Sink | ID | Preview | Writes |
 |---|---|---|---|
 | [PostgreSQL](/pages/connectors/sinks/postgres) | `postgres` | No | Typed tables. Replace, append, upsert, and CDC merge |
@@ -111,16 +117,33 @@ documented in
 | [Google Cloud Storage](/pages/connectors/sinks/gcs) | `gcs` | Yes | NDJSON, JSON, or Parquet objects, one per resource per run |
 | [stdout](/pages/connectors/sinks/standard-output) | `stdout` | No | NDJSON to standard output, the reference sink |
 
-## Where to go next
+## Preview connectors
 
-<CardGroup cols={3}>
-  <Card title="Sources" icon="download" href="/pages/connectors/sources/postgres">
-    How each source reads, covering scan strategies, cursors, and CDC.
+
+Connectors marked `is_preview` have not been confirmed stable across their
+supported objects and environments. The API and web app show this flag.
+New connectors start in preview. Clear the flag after live validation confirms
+the supported behavior.
+
+## Use a connector from Go
+
+When embedding Filament, include a connector with a blank import.
+
+```go Go
+_ "github.com/galaxy-io/filament/connectors/postgres"
+```
+
+Each package registers a fresh connector instance for every run. Its spec
+provides the name, configuration fields, capabilities, and preview status shown by
+the API and web app.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Build a sample pipeline" href="/pages/how-to/sample-pipeline">
+    Try two built-in connectors with no setup.
   </Card>
-  <Card title="Sinks" icon="upload" href="/pages/connectors/sinks/postgres">
-    How each sink writes, covering schemas, type maps, and atomicity.
-  </Card>
-  <Card title="Build your own" icon="wrench" href="/pages/connectors/building-a-connector/writing-a-source">
-    Implement the `Source` or `Sink` interface and register it.
+  <Card title="Build your own connector" href="/pages/connectors/building-a-connector/overview">
+    Implement a source or a sink and register it.
   </Card>
 </CardGroup>
