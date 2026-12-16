@@ -93,7 +93,7 @@ func (c *Connector) paginate(
 		if strictCursor {
 			// An empty final page may repeat or drop the cursor, so stop_on_empty
 			// ends the walk before the cursor envelope is validated.
-			if stopsOnEmptyStrictPage(res, raw, pageRecords) {
+			if stopsOnEmptyPage(res, raw) {
 				return totalRecords, pageCount + 1, finishStrictEmptyPage(sink, progressResource, tokenMode, state.Cursor)
 			}
 			token, more, err = responseCursor(res, raw, seen)
@@ -134,14 +134,7 @@ func (c *Connector) paginate(
 			state = pagination.State{Cursor: token}
 			continue
 		}
-		if pag == nil {
-			// Single-request resource: we're done.
-			return totalRecords, pageCount, nil
-		}
-
-		// Decode body for paginators that consume response paths (cursor, next_url).
-		// Root-array bodies decode as nil - ok, those pagers don't use body.
-		state, err = pagination.Advance(pag, resp, decodeBody(raw), pageRecords)
+		state, err = advancePage(res, pag, resp, raw, pageRecords)
 		if err != nil {
 			return totalRecords, pageCount, fmt.Errorf("paginator next on %s: %w", res.Name, err)
 		}
@@ -261,13 +254,29 @@ func responseCursor(res manifest.Resource, raw []byte, seen map[string]bool) (st
 	return token, more, nil
 }
 
-// stopsOnEmptyStrictPage is stopsOnEmptyPage for strict cursor pages. Only an
-// empty records array counts: missing or null records are a malformed envelope
-// and must still fail the strict cursor check, and a non-empty array whose
-// items decode to no records (such as [null]) is not the end of the walk.
-func stopsOnEmptyStrictPage(res manifest.Resource, raw []byte, records []map[string]any) bool {
+// stopsOnEmptyPage reports whether cursor stop_on_empty ends the walk on this
+// page. Only an empty records array counts: missing or null records, or an
+// array whose items decode to no records (such as [null]), are not the end of
+// the walk, so the cursor still decides whether there is a next page.
+func stopsOnEmptyPage(res manifest.Resource, raw []byte) bool {
+	if res.Pagination.Type != "cursor" || !res.Pagination.StopOnEmpty {
+		return false
+	}
 	arr := gjson.GetBytes(raw, strings.TrimPrefix(res.Response.RecordsPath, "$."))
-	return stopsOnEmptyPage(res, records) && arr.IsArray() && len(arr.Array()) == 0
+	return arr.IsArray() && len(arr.Array()) == 0
+}
+
+// advancePage moves pag past this page for extraction and discovery. A nil pag
+// is a single-request resource, so its first page is the last. stop_on_empty is
+// decided here because it needs the raw records array, which paginators do not
+// see.
+func advancePage(res manifest.Resource, pag pagination.Paginator, resp *http.Response, raw []byte, records []map[string]any) (pagination.State, error) {
+	if pag == nil || stopsOnEmptyPage(res, raw) {
+		return pagination.State{Done: true}, nil
+	}
+	// Decode body for paginators that consume response paths (cursor, next_url).
+	// Root-array bodies decode as nil - ok, those pagers don't use body.
+	return pagination.Advance(pag, resp, decodeBody(raw), records)
 }
 
 // finishStrictEmptyPage ends a strict cursor walk on an empty page. In token
@@ -714,11 +723,4 @@ func extractKey(record map[string]any, primaryKey []string) map[string]any {
 		key[pk] = record[pk]
 	}
 	return key
-}
-
-// stopsOnEmptyPage reports whether cursor stop_on_empty ends the walk on this
-// page. Strict cursor pagination reads the cursor envelope itself, so it checks
-// this before following the cursor, the same as the cursor paginator does.
-func stopsOnEmptyPage(res manifest.Resource, records []map[string]any) bool {
-	return res.Pagination.StopOnEmpty && len(records) == 0
 }

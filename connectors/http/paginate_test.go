@@ -999,3 +999,60 @@ func TestStrictCursorStopOnEmptyRejectsMissingRecords(t *testing.T) {
 		})
 	}
 }
+
+// Without strict, missing or null records and arrays that decode to no records
+// are not an empty array either: the walk follows the cursor instead of ending
+// quietly and dropping the pages after it. Discovery pages the same way.
+func TestCursorStopOnEmptyContinuesPastPagesWithoutAnEmptyArray(t *testing.T) {
+	for name, middle := range map[string]string{
+		"null-only array": `{"data":[null],"scroll_param":"s2"}`,
+		"missing records": `{"scroll_param":"s2"}`,
+		"null records":    `{"data":null,"scroll_param":"s2"}`,
+	} {
+		pages := map[string]string{
+			"":   `{"data":[{"id":"c1"}],"scroll_param":"s1"}`,
+			"s1": middle,
+			"s2": `{"data":[{"id":"c2"}],"scroll_param":"s3"}`,
+			"s3": `{"data":[],"scroll_param":"s4"}`,
+		}
+		for mode, walk := range map[string]func(*testing.T, string, string) ([]string, error){
+			"extract": extractScroll, "discover": discoverScroll,
+		} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				api, params := scrollAPI(t, pages)
+				ids, err := walk(t, scrollTestManifest, api.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Join(ids, ","); got != "c1,c2" {
+					t.Fatalf("ids=%q, want \"c1,c2\"", got)
+				}
+				if got := strings.Join(*params, ","); got != ",s1,s2,s3" {
+					t.Fatalf("scroll params=%q, want \",s1,s2,s3\"", got)
+				}
+			})
+		}
+	}
+}
+
+func discoverScroll(t *testing.T, manifest, baseURL string) ([]string, error) {
+	t.Helper()
+	src := NewManifest([]byte(strings.Replace(manifest,
+		"base_url: https://example.com", "base_url: "+baseURL, 1) + `
+discovery:
+  mode: dynamic
+  resources:
+    - from: companies
+      map: {kind: company, id: id, name: id}
+`))
+	if err := src.Configure(t.Context(), filament.NewConfig(map[string]any{})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
+	found, err := src.Discover(t.Context(), filament.DiscoverOpts{})
+	var ids []string
+	for _, res := range found.Resources {
+		ids = append(ids, res.Name)
+	}
+	return ids, err
+}

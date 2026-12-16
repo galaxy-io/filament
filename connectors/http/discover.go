@@ -80,10 +80,7 @@ func (c *Connector) discoverOne(ctx context.Context, disc *manifest.Discovery) (
 			out = append(out, r)
 		}
 
-		if pag == nil {
-			break
-		}
-		state, err = pagination.Advance(pag, resp, decodeBody(raw), records)
+		state, err = advancePage(res, pag, resp, raw, records)
 		if err != nil {
 			return nil, fmt.Errorf("discovery paginate %s: %w", disc.From, err)
 		}

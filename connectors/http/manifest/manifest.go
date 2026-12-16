@@ -515,11 +515,11 @@ type PaginationSpec struct {
 	// signal from missing to null doesn't masquerade as the end of data.
 	// Opt in only when the upstream contract documents null-as-terminator.
 	AllowNullTerminates bool `yaml:"allow_null_terminates,omitempty"`
-	// StopOnEmpty, when true, ends cursor pagination when a page returns no
-	// records, before the cursor is read. Default false. Opt in for APIs that
-	// keep returning a cursor on the final, empty page (for example Intercom's
-	// scroll endpoints), where following it would request a page that no
-	// longer exists.
+	// StopOnEmpty, when true, ends cursor pagination when a page's records
+	// array is empty, before the cursor is read. Missing or null records do
+	// not end it. Default false. Opt in for APIs that keep returning a cursor
+	// on the final, empty page (for example Intercom's scroll endpoints),
+	// where following it would request a page that no longer exists.
 	StopOnEmpty bool `yaml:"stop_on_empty,omitempty"`
 
 	// offset
