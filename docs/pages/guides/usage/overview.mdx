@@ -39,7 +39,7 @@ Everything in Filament goes through one API. The web app, the CLI and the SDKs a
   </Card>
 </CardGroup>
 
-## The same thing, five ways
+## The same thing, six ways
 
 Each of these lists your pipelines.
 
@@ -75,6 +75,39 @@ Each of these lists your pipelines.
 
     const { pipelines } = await filament.pipeline.list({});
     for (const pipeline of pipelines ?? []) console.log(pipeline.id, pipeline.name);
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go main.go
+    package main
+
+    import (
+    	"context"
+    	"fmt"
+    	"log"
+    	"net/http"
+
+    	"connectrpc.com/connect"
+    	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+    	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
+    )
+
+    func main() {
+    	client := ingestionv1connect.NewIngestionServiceClient(
+    		http.DefaultClient, "http://localhost:8080",
+    	)
+
+    	res, err := client.ListPipelines(
+    		context.Background(),
+    		connect.NewRequest(&ingestionv1.ListPipelinesRequest{}),
+    	)
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	for _, p := range res.Msg.GetPipelines() {
+    		fmt.Println(p.GetId(), p.GetName())
+    	}
+    }
     ```
   </Tab>
   <Tab title="API">

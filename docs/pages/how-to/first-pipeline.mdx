@@ -1,7 +1,7 @@
 ---
 title: "Quickstart: run your first Filament pipeline"
 sidebarTitle: "Quickstart"
-description: "Install Filament and move data end to end in five minutes, from the web app, the CLI, Python or TypeScript. No database, Docker or account needed."
+description: "Install Filament and move data end to end in five minutes, from the web app, the CLI, Python, TypeScript or Go. No database, Docker or account needed."
 ---
 
 You install Filament, then move sample rows from a source to a sink. Pick the way you like to work. The web app, the CLI and the SDKs all do the same thing.
@@ -78,6 +78,34 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
         });
         ```
       </Tab>
+      <Tab title="Go">
+        ```go main.go
+        ctx := context.Background()
+        client := ingestionv1connect.NewIngestionServiceClient(
+            http.DefaultClient, "http://localhost:8080",
+        )
+
+        source, err := client.CreateConnection(ctx, connect.NewRequest(&ingestionv1.CreateConnectionRequest{
+            Name:      "demo",
+            Kind:      ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE,
+            Connector: "sample",
+        }))
+        if err != nil {
+            log.Fatal(err)
+        }
+
+        sink, err := client.CreateConnection(ctx, connect.NewRequest(&ingestionv1.CreateConnectionRequest{
+            Name:      "console",
+            Kind:      ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK,
+            Connector: "stdout",
+        }))
+        if err != nil {
+            log.Fatal(err)
+        }
+        ```
+
+        The client is generated from the API and lives in the Filament module. Import `connectrpc.com/connect`, `github.com/galaxy-io/filament/api/ingestion/v1` as `ingestionv1`, and its `ingestionv1connect` package.
+      </Tab>
     </Tabs>
   </Step>
 
@@ -143,6 +171,34 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
         });
         ```
       </Tab>
+      <Tab title="Go">
+        ```go main.go
+        pipeline, err := client.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{
+            Name: "demo-to-console",
+        }))
+        if err != nil {
+            log.Fatal(err)
+        }
+        pipelineID := pipeline.Msg.GetPipeline().GetId()
+
+        _, err = client.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
+            PipelineId: pipelineID,
+            Graph: &ingestionv1.PipelineGraph{
+                Nodes: []*ingestionv1.PipelineNode{
+                    {Id: "source", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, ConnectionId: source.Msg.GetConnection().GetId()},
+                    {Id: "sink", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK, ConnectionId: sink.Msg.GetConnection().GetId()},
+                },
+                Edges: []*ingestionv1.PipelineEdge{
+                    {FromNode: "source", ToNode: "sink", Resource: "users"},
+                    {FromNode: "source", ToNode: "sink", Resource: "orders"},
+                },
+            },
+        }))
+        if err != nil {
+            log.Fatal(err)
+        }
+        ```
+      </Tab>
     </Tabs>
   </Step>
 
@@ -174,6 +230,19 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
 
         for (const edgeRun of submitted.edgeRuns ?? []) {
           console.log(edgeRun.run?.id, edgeRun.run?.status);
+        }
+        ```
+      </Tab>
+      <Tab title="Go">
+        ```go main.go
+        submitted, err := client.RunPipeline(ctx, connect.NewRequest(&ingestionv1.RunPipelineRequest{
+            PipelineId: pipelineID,
+        }))
+        if err != nil {
+            log.Fatal(err)
+        }
+        for _, edgeRun := range submitted.Msg.GetEdgeRuns() {
+            fmt.Println(edgeRun.GetRun().GetId(), edgeRun.GetRun().GetStatus())
         }
         ```
       </Tab>
