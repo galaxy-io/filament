@@ -6,7 +6,8 @@ start from an empty state:
 
     filament down; rm ~/.config/filament/filament.db; filament up --detach
     cd ui && pnpm install && pnpm exec vite --port 5174   # proxies the API on 8080
-    python3 docs/scripts/capture-screenshots.py
+    python3 docs/scripts/capture-screenshots.py          # everything
+    python3 docs/scripts/capture-screenshots.py forms    # only the connection forms
 
 It creates a Sample Generator source, a stdout sink and one pipeline, runs it
 and saves each screen a page uses to docs/images/screenshots. Screens that
@@ -19,6 +20,11 @@ BASE = os.environ.get("FILAMENT_UI", "http://127.0.0.1:5174")
 DOCS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(DOCS, "images", "screenshots") + "/"
 NAME = "Enter connection name..."
+# The notice that a connector is in preview is left out of the form screenshots.
+HIDE_PREVIEW = """(() => { let hidden = 0;
+  document.querySelectorAll('[role=dialog] [role=status]').forEach(e => {
+    if (/preview/.test(e.textContent)) { e.parentElement.style.display = 'none'; hidden++ } });
+  return hidden })()"""
 BOTTOM = """(() => { const d = document.querySelector('[role=dialog]');
   [...d.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 20 && getComputedStyle(e).overflowY != 'visible')
     .forEach(e => e.scrollTop = e.scrollHeight) })()"""
@@ -60,6 +66,8 @@ async def open_form(pg, kind, connector):
     await go(pg, f"/observability?connectorKind={kind}&flow=CREATE_CONNECTION&connector={connector}")
     await pg.wait_for_selector(f'[role=dialog] input[placeholder="{NAME}"]', timeout=60000)
     await pg.wait_for_timeout(600)
+    await pg.evaluate(HIDE_PREVIEW)
+    await pg.wait_for_timeout(200)
     return pg.locator("[role=dialog]")
 
 
@@ -263,6 +271,10 @@ async def capture(pg):
     await pg.get_by_role("button", name="Undo").click()
     await pg.wait_for_timeout(800)
 
+    await forms(pg)
+
+
+async def forms(pg):
     # Connection forms with example values. None of them is submitted.
     db = [(NAME, "production"), ("Enter Host...", "db.internal"), ("Enter Username...", "filament"),
           ("Enter Password...", "example-password"), ("Enter Database Name...", "app")]
@@ -317,7 +329,8 @@ async def main():
         await context.add_init_script("localStorage.setItem('galaxy:theme','LIGHT')")
         page = await context.new_page()
         try:
-            await capture(page)
+            # `forms` retakes only the connection forms and needs no empty state.
+            await (forms(page) if sys.argv[1:] == ["forms"] else capture(page))
         except Exception:
             await page.screenshot(path="/tmp/capture-failed.png")
             raise
