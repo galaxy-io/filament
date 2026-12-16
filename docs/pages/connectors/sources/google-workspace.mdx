@@ -1,0 +1,122 @@
+---
+title: "Google Workspace source connector"
+sidebarTitle: "Google Workspace"
+description: "Read users, groups, and direct group memberships from Google Workspace with Filament."
+icon: "https://www.gstatic.com/images/branding/product/2x/admin_48dp.png"
+---
+
+Connector ID `google-workspace`
+
+The Google Workspace source reads an organization's directory using the
+Admin SDK Directory API `directory_v1`. It uses an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+This connector is in preview and has not yet been validated against a live
+Google Workspace account.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `client_id` | Connection | | Required. Google OAuth client ID used for the administrator's authorization. |
+| `client_secret` | Connection | | Required. Secret. OAuth client secret for that client ID. |
+| `refresh_token` | Connection | | Required. Secret. Refresh token granted to that client by a Workspace administrator. |
+
+### Create credentials
+
+1. Use a Google Cloud project with the Admin SDK API enabled. Configure an OAuth
+   consent screen and OAuth client. For an organization-owned integration, use
+   an Internal audience when available. A Google Workspace administrator must
+   authorize directory access. A personal Gmail account cannot supply an
+   organization's directory.
+2. Request the read scopes listed below during Google's authorization-code flow,
+   using `access_type=offline` to obtain a refresh token. Use a registered redirect
+   URI for your OAuth client. If consent was already granted without offline
+   access, obtain a new grant with `prompt=consent`.
+3. Exchange the authorization code for tokens using the same OAuth client, then
+   enter its client ID, client secret, and refresh token in the connection.
+   Filament uses these credentials to obtain and renew access tokens at
+   `https://oauth2.googleapis.com/token`. Initial user consent happens outside
+   this connector.
+
+See Google's [Directory API authorization guide](https://developers.google.com/workspace/admin/directory/v1/guides/authorizing)
+and [OAuth offline access instructions](https://developers.google.com/identity/protocols/oauth2/web-server#offline).
+The administrator's privileges and organization app-access policies still
+apply after scopes are granted. An External OAuth app in Testing can receive
+refresh tokens that expire after seven days. Use an appropriate published or
+Internal app configuration for scheduled replication.
+
+| Resource | OAuth read scope |
+|---|---|
+| `users` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `groups` | `https://www.googleapis.com/auth/admin.directory.group.readonly` |
+| `group_members` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+
+Grant all three scopes for the default resource selection. Google also accepts
+`admin.directory.group.readonly` for listing memberships. Reading
+`group_members` requires permission to enumerate its parent `groups`.
+Connection testing probes `GET /admin/directory/v1/users`, so it requires user
+read access even for a pipeline that only selects groups.
+
+## Resources
+
+All three resources are selected by default.
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `users` | `GET /admin/directory/v1/users?customer=my_customer&projection=full&viewType=admin_view` | |
+| `groups` | `GET /admin/directory/v1/groups?customer=my_customer` | |
+| `group_members` | `GET /admin/directory/v1/groups/{group_id}/members?includeDerivedMembership=false` | `groups` |
+
+`my_customer` selects the authorized administrator's organization across its
+domains. Users include suspended and archived users returned by Google, with
+full admin-view projection. Deleted users are excluded by the API default.
+
+Users and groups use their immutable `id` as the primary key. Memberships use
+`group_id` and member `id`, so a member in several groups has a separate row
+for each group. A membership can identify a user, another group, or another
+member type returned by Google. `direct_members_count` preserves Google's
+string representation.
+
+Users include email, name, organizational unit, account flags, and timestamps.
+Groups include email, name, description, and aliases. Memberships include role,
+type, and status. Google does not return delivery settings from the member-list
+endpoint. Each resource retains unmapped response
+fields in a trailing `raw` JSON column, including user custom fields when Google
+returns them.
+
+Selecting only `group_members` still reads `groups` for enumeration. Only selected
+resources are written to the destination. Memberships cover direct membership,
+including a nested group as a member, without expanding its indirect members.
+Gmail messages, Drive files, Calendar events, audit logs, and other Workspace
+APIs are outside this connector's scope.
+
+## Modes
+
+All resources support full reads only. These list endpoints do not supply an
+update cursor suitable for incremental replication. Page tokens are pagination
+checkpoints, not change tracking.
+
+Use full replacement when removals must be reflected in the destination. Upsert
+can refresh returned rows but retains users, groups, or memberships that no
+longer appear. The connector does not emit deletion records.
+
+## Behavior
+
+- **Pagination** uses `maxResults=200` and sends each response's `nextPageToken`
+  as the next request's `pageToken`. Each group starts a separate member-page
+  traversal. Google's user page tokens expire after three days.
+- **Authentication** refreshes access tokens with the configured refresh token.
+  Revoked grants, expired refresh tokens, insufficient scopes, and permission
+  errors require correcting the connection or administrator's access.
+- **Empty lists** may omit `users`, `groups`, or `members`. They produce zero rows.
+  Permission errors remain errors instead of being treated as empty results.
+- **Rate limits** are conservatively paced at one API request per second per
+  source instance. HTTP 403 responses with `userRateLimitExceeded` or
+  `quotaExceeded` in the error reasons use the engine's bounded exponential
+  backoff. Other HTTP 403 responses remain terminal errors. HTTP 429 uses
+  the engine's existing rate-limit retry handling. Request pacing does not
+  coordinate other instances or applications sharing Google's quotas. See Google's
+  [Directory API limits](https://developers.google.com/workspace/admin/directory/v1/limits).
+- **Consistency** follows the live Directory API. A full read is not a
+  point-in-time snapshot across users, groups, and memberships. A group removed
+  between enumeration and the membership read can cause that read to fail.
