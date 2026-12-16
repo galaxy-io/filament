@@ -118,7 +118,8 @@ func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
 	}
 	deliveryID, err := verifier.Verify(r.Header, body, resolved.Keys, h.now())
 	skipDeduplication := endpoint.Ingress.Deduplicate == DeduplicateNone
-	if err != nil || (deliveryID == "" && !skipDeduplication) {
+	byBody := endpoint.Ingress.Deduplicate == DeduplicateBody
+	if err != nil || (deliveryID == "" && !skipDeduplication && !byBody) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return "unauthorized"
 	}
@@ -136,6 +137,10 @@ func (h *Receiver) serve(w http.ResponseWriter, r *http.Request) string {
 			w.WriteHeader(successStatus(endpoint))
 			return "unrouted"
 		}
+	}
+	// The body identifies the delivery only once its resource is known.
+	if byBody {
+		deliveryID = BodyDeliveryID(resource, body)
 	}
 	tenant := string(endpoint.Tenant)
 	if !endpoint.Accepts(resource) || !endpoint.Accepting {

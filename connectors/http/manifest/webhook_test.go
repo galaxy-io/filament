@@ -106,17 +106,22 @@ func TestParseWebhookVerificationAndDeduplication(t *testing.T) {
 		input := strings.Replace(strings.Replace(webhookBase, "%s", block, 1), "%s", fields, 1)
 		return Parse([]byte(input))
 	}
-	for _, block := range []string{verify + "\n  deduplicate: {by: none}", verify + identity + deduplicate} {
+	for _, block := range []string{verify + "\n  deduplicate: {by: none}", verify + "\n  deduplicate: {by: body}", verify + identity + deduplicate} {
 		m, err := parse(block, resource)
 		if err != nil || m.Webhook.Verification().Profile != "shared_secret_header" || len(m.IngressJSON()) == 0 {
 			t.Fatalf("parse %q = %v, %v", block, m, err)
 		}
+	}
+	// The body hash is a delivery ID, so a row can be keyed on it.
+	if _, err := parse(verify+"\n  deduplicate: {by: body}", strings.Replace(resource, "id: string", "id: {delivery: provider_id, type: string}", 1)); err != nil {
+		t.Fatalf("provider_id with body deduplication: %v", err)
 	}
 	for name, tc := range map[string]struct{ block, resource, want string }{
 		"no deduplication policy": {verify, resource, "requires deduplicate.by"},
 		"no ID source":            {verify + deduplicate, resource, "requires a delivery_id source"},
 		"two ID sources":          {verify + "\n  delivery_id: {header: X-Delivery, body: id}" + deduplicate, resource, "/webhook/delivery_id"},
 		"mixed declarations":      {validWebhookBlock + identity + deduplicate, resource, "require verify"},
+		"body with an ID source":  {verify + identity + "\n  deduplicate: {by: body}", resource, "takes no delivery_id"},
 		"missing provider ID":     {verify + "\n  deduplicate: {by: none}", strings.Replace(resource, "id: string", "id: {delivery: provider_id, type: string}", 1), "provider_id requires a delivery ID source"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1,6 +1,8 @@
 package webhooks
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,9 +24,27 @@ type Deduplication string
 
 // Deduplication modes: by the delivery ID, or not at all.
 const (
+	// DeduplicateDeliveryID recognizes a retry by the sender's delivery ID.
 	DeduplicateDeliveryID Deduplication = "delivery_id"
-	DeduplicateNone       Deduplication = "none"
+	// DeduplicateNone stores every accepted request as its own delivery.
+	DeduplicateNone Deduplication = "none"
+	// DeduplicateBody identifies a delivery by its resource and the SHA-256
+	// of its body, for a sender that has no delivery ID but resends the same
+	// bytes. An identical body sent again while the inbox retains the
+	// original is the same delivery, and a changed body is a new one.
+	DeduplicateBody Deduplication = "body"
 )
+
+// BodyDeliveryID is the delivery ID DeduplicateBody gives a request. The
+// resource is part of it because the inbox deduplicates per endpoint, so the
+// same body sent to two resources stays two deliveries.
+func BodyDeliveryID(resource string, body []byte) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(resource))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 // RouteAny maps every event type that has no resource of its own.
 const RouteAny = "*"
@@ -78,6 +98,10 @@ func (i Ingress) Validate() error {
 			return errors.New("delivery_id requires a deduplication policy")
 		}
 	case DeduplicateDeliveryID, DeduplicateNone:
+	case DeduplicateBody:
+		if i.DeliveryID != nil {
+			return errors.New("deduplicating by body takes no delivery_id: the body identifies the delivery")
+		}
 	default:
 		return fmt.Errorf("unknown deduplication policy %q", i.Deduplicate)
 	}
