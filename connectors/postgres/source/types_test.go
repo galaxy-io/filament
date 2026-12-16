@@ -199,6 +199,7 @@ type stubTimeWriter struct {
 }
 
 func (s *stubTimeWriter) Null()                      {}
+func (s *stubTimeWriter) NullBecause(string)         {}
 func (s *stubTimeWriter) Bool(bool)                  {}
 func (s *stubTimeWriter) Int16(int16)                {}
 func (s *stubTimeWriter) Int32(int32)                {}

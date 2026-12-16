@@ -19,6 +19,7 @@ type stubRowWriter struct {
 }
 
 func (s *stubRowWriter) Null()                      { s.nullCalled = true }
+func (s *stubRowWriter) NullBecause(string)         { s.Null() }
 func (s *stubRowWriter) Bool(bool)                  {}
 func (s *stubRowWriter) Int16(int16)                {}
 func (s *stubRowWriter) Int32(int32)                {}
