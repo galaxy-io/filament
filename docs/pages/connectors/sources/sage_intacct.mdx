@@ -1,0 +1,150 @@
+---
+title: "Sage Intacct"
+description: "Read the general ledger, receivables, payables, cash transactions, and dimensions from Sage Intacct."
+icon: "https://developer.intacct.com/assets/images/logo_intacct.svg"
+---
+
+The `sage_intacct` source uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
+to read 48 tables from Sage Intacct REST API v1. Sixteen are selected by default.
+This preview has not been tested against a live company.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `client_id` | Connection | | Required. Client ID of your Sage Intacct REST application. |
+| `client_secret` | Connection | | Required. Secret. Client secret for the same application. |
+| `refresh_token` | Connection | | Required. Secret. Initial refresh token for the company you want to read. |
+| `access_level` | Connection | `company` | Use `company` for top-level access or `entity` for a single entity. |
+| `entity_id` | Connection | | Required for entity access. Enter the Sage entity ID. |
+
+Authorize your sender ID in the company. Follow Sage's
+[OAuth authorization code flow](https://developer.sage.com/intacct/docs/1/sage-intacct-rest-api/authorization-and-security/oauth2)
+with the `offline_access` scope. Exchange the code for tokens and save the
+connection so Filament can persist replacement refresh tokens. Grant the user
+read access to locations for the connection test and to each selected object.
+
+Company queries use Sage's default visibility, which excludes private records
+from other entities. For those records, set up a separate connection for each
+entity. Filament passes `entity_id` when refreshing that connection's token.
+Use separate destination schemas and checkpoints for different companies or
+entities. Shared records can appear in more than one entity.
+
+## Resources
+
+Each table reads one Sage object through
+[`POST /ia/api/v1/services/core/query`](https://developer.sage.com/intacct/docs/1/sage-intacct-rest-api/api-essentials/query-service).
+Each row represents one object with primary key `key`. The `id` column holds
+the business identifier. Select line and application tables separately.
+Sage returns only requested fields. The `raw` column retains any extra
+fields in the response.
+
+### Dimensions and currencies
+
+Join line dimensions such as `dimension_department_key` to the corresponding table's `key`. Exchange rate lines supply the effective date and rate for a currency pair.
+
+| Resource | Query object | Default | Modes |
+|---|---|---|---|
+| `locations` | `company-config/location` | Yes | Full, incremental |
+| `departments` | `company-config/department` | Yes | Full, incremental |
+| `entities` | `company-config/entity` | No | Full, incremental |
+| `classes` | `company-config/class` | No | Full, incremental |
+| `employees` | `company-config/employee` | No | Full, incremental |
+| `currencies` | `company-config/txn-currency` | No | Full |
+| `exchange_rates` | `company-config/exchange-rate` | No | Full, incremental |
+| `exchange_rate_lines` | `company-config/exchange-rate-line` | No | Full |
+| `projects` | `projects/project` | No | Full |
+| `items` | `inventory-control/item` | No | Full |
+
+### General ledger
+
+Join `journal_entry_lines.journal_entry_key` to `journal_entries.key` and `gl_account_key` to `gl_accounts.key`. Use `txn_type` to distinguish debit and credit lines. Budget details link accounts and periods to budgets.
+
+| Resource | Query object | Default | Modes |
+|---|---|---|---|
+| `gl_accounts` | `general-ledger/account` | Yes | Full, incremental |
+| `journals` | `general-ledger/journal` | Yes | Full, incremental |
+| `journal_entries` | `general-ledger/journal-entry` | Yes | Full, incremental |
+| `journal_entry_lines` | `general-ledger/journal-entry-line` | Yes | Full |
+| `reporting_periods` | `general-ledger/reporting-period` | No | Full, incremental |
+| `budgets` | `general-ledger/budget` | No | Full |
+| `budget_details` | `general-ledger/budget-detail` | No | Full |
+
+### Accounts receivable
+
+Join invoices to customers on `customer_key` and invoice lines to invoices on `invoice_key`. For applied payments, use `ar_payment_details.ar_payment_key` and `ar_invoice_key`. A detail can apply to a line, advance, or adjustment instead.
+
+| Resource | Query object | Default | Modes |
+|---|---|---|---|
+| `customers` | `accounts-receivable/customer` | Yes | Full |
+| `invoices` | `accounts-receivable/invoice` | Yes | Full |
+| `invoice_lines` | `accounts-receivable/invoice-line` | Yes | Full |
+| `ar_payments` | `accounts-receivable/payment` | Yes | Full |
+| `ar_payment_lines` | `accounts-receivable/payment-line` | No | Full |
+| `ar_payment_details` | `accounts-receivable/payment-detail` | Yes | Full |
+| `ar_adjustments` | `accounts-receivable/adjustment` | No | Full |
+| `ar_adjustment_lines` | `accounts-receivable/adjustment-line` | No | Full |
+| `ar_advances` | `accounts-receivable/advance` | No | Full |
+| `ar_advance_lines` | `accounts-receivable/advance-line` | No | Full |
+| `ar_terms` | `accounts-receivable/term` | No | Full, incremental |
+
+### Accounts payable
+
+Join bills to vendors on `vendor_key` and bill lines to bills on `bill_key`. Use `ap_payment_details.ap_payment_key` and `bill_key` to trace applications. Sum detail amounts separately from payment totals to avoid double counting.
+
+| Resource | Query object | Default | Modes |
+|---|---|---|---|
+| `vendors` | `accounts-payable/vendor` | Yes | Full |
+| `bills` | `accounts-payable/bill` | Yes | Full |
+| `bill_lines` | `accounts-payable/bill-line` | Yes | Full |
+| `ap_payments` | `accounts-payable/payment` | Yes | Full |
+| `ap_payment_lines` | `accounts-payable/payment-line` | No | Full |
+| `ap_payment_details` | `accounts-payable/payment-detail` | Yes | Full |
+| `ap_adjustments` | `accounts-payable/adjustment` | No | Full |
+| `ap_adjustment_lines` | `accounts-payable/adjustment-line` | No | Full |
+| `ap_advances` | `accounts-payable/advance` | No | Full |
+| `ap_advance_lines` | `accounts-payable/advance-line` | No | Full |
+| `ap_terms` | `accounts-payable/term` | No | Full, incremental |
+
+### Cash management
+
+Read bank transactions, deposits, transfers, and credit card activity separately. Use `deposit_key`, `funds_transfer_key`, or `credit_card_txn_key` to match lines to headers.
+
+| Resource | Query object | Default | Modes |
+|---|---|---|---|
+| `bank_accounts` | `cash-management/bank-account` | No | Full |
+| `bank_transactions` | `cash-management/bank-transaction` | No | Full |
+| `deposits` | `cash-management/deposit` | No | Full |
+| `deposit_lines` | `cash-management/deposit-line` | No | Full |
+| `deposit_details` | `cash-management/deposit-detail` | No | Full |
+| `funds_transfers` | `cash-management/funds-transfer` | No | Full |
+| `funds_transfer_lines` | `cash-management/funds-transfer-line` | No | Full |
+| `credit_card_transactions` | `cash-management/credit-card-txn` | No | Full |
+| `credit_card_transaction_lines` | `cash-management/credit-card-txn-line` | No | Full |
+
+## Modes
+
+All tables support full reads. Use replace mode to reflect deletions.
+For the tables marked incremental, the first run reads all rows. Later runs
+filter on `audit.modifiedDateTime` at or after the saved maximum minus five
+minutes. Filament advances the checkpoint at the end of a successful scan.
+Use upserts on `key` to handle overlap. Incremental reads miss deletions and
+changes that do not update the object's own timestamp.
+
+Use separate pipelines for incremental headers and full line reads. For
+example, changes to a journal line may leave the journal entry timestamp
+unchanged. Invoices, bills, customers, and vendors use full reads to capture
+changes in amounts due after payments.
+
+## Behavior
+
+- **Pagination** requests up to 500 rows in ascending key order. Filament
+  follows `ia::meta.next` until Sage returns null. Changes during a scan can
+  shift rows between pages. Interrupted scans restart from the first page.
+- **Currency** fields distinguish base and transaction amounts. Group by
+  currency before summing. For payment applications, get the base currency
+  code from the payment header.
+- **Request rate** is limited to one request per second per connector instance.
+- **Scope** excludes custom fields, attachments, recurring definitions, and
+  asynchronous financial reports such as the trial balance. Purchasing,
+  order entry, payroll, and inventory movements are outside this preview.
