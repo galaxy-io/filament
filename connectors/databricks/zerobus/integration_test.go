@@ -156,6 +156,13 @@ func TestZerobusExactlyOnceIntegration(t *testing.T) {
 		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
 		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2, Nullable: true},
 		{Name: "ratio", Logical: rowmodel.LogicalFloat64, Nullable: true},
+		{Name: "flag", Logical: rowmodel.LogicalBool, Nullable: true},
+		{Name: "small", Logical: rowmodel.LogicalInt16, Nullable: true},
+		{Name: "count", Logical: rowmodel.LogicalInt32, Nullable: true},
+		{Name: "f", Logical: rowmodel.LogicalFloat32, Nullable: true},
+		{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+		{Name: "raw", Logical: rowmodel.LogicalBytes, Nullable: true},
+		{Name: "at_ntz", Logical: rowmodel.LogicalTimestamp, Nullable: true},
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -235,9 +242,9 @@ func TestZerobusExactlyOnceIntegration(t *testing.T) {
 	t.Logf("expect ids 1-8 once each in %s.%s.%s, with day null for ids 4 and 8", env("DBZ_CATALOG"), env("DBZ_SCHEMA"), resource)
 }
 
-// eosBatch builds n rows with ids from first on. Every third ratio is NaN or
-// infinity, and every fourth day is null, which leaves its field out of the
-// record.
+// eosBatch builds n rows with ids from first on, one column of each type the
+// sink maps. Every third ratio is NaN or infinity, and every fourth day is
+// null, which leaves its field out of the record.
 func eosBatch(t *testing.T, rs rowmodel.Schema, first int64, n int) *arrowbatch.Batch {
 	t.Helper()
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(rs))
@@ -252,6 +259,13 @@ func eosBatch(t *testing.T, rs rowmodel.Schema, first int64, n int) *arrowbatch.
 		rb.Field(2).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
 		rb.Field(3).(*array.Decimal128Builder).Append(decimal128.FromI64(1234 + first + i))
 		rb.Field(4).(*array.Float64Builder).Append([]float64{0.5, math.NaN(), math.Inf(-1)}[(first+i)%3])
+		rb.Field(5).(*array.BooleanBuilder).Append((first+i)%2 == 0)
+		rb.Field(6).(*array.Int16Builder).Append(int16(-(first + i)))
+		rb.Field(7).(*array.Int32Builder).Append(int32(first + i))
+		rb.Field(8).(*array.Float32Builder).Append(float32(first+i) / 4)
+		rb.Field(9).(*array.StringBuilder).Append(fmt.Sprintf("user %d", first+i))
+		rb.Field(10).(*array.BinaryBuilder).Append([]byte{byte(first + i), 0})
+		rb.Field(11).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000 + first + i))
 	}
 	b := arrowbatch.NewBatch(rb.NewRecord(), arrowbatch.Operations{})
 	b.Resource = rs.Resource

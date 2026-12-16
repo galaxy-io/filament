@@ -704,6 +704,7 @@ func BenchmarkRecordEncoders(b *testing.B) {
 		enc  recordEncoder
 	}{{"json", jsonEnc}, {"proto", protoEnc}} {
 		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
 			var buf []byte
 			for b.Loop() {
 				if buf, err = bc.enc.AppendRow(buf[:0], rec, 0); err != nil {

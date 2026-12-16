@@ -1,6 +1,7 @@
 package protorow
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -46,6 +47,9 @@ func decode(t *testing.T, md protoreflect.MessageDescriptor, record []byte) *dyn
 	}
 	return msg
 }
+
+// show prints a value with its Go type, so NaN compares equal to NaN.
+func show(v any) string { return fmt.Sprintf("%T %v", v, v) }
 
 // Every Filament type lands in the field type and form Zerobus reads into its
 // Delta column, and a null leaves the field out.
@@ -95,25 +99,13 @@ func TestEncoderUsesZerobusForms(t *testing.T) {
 	md := decoder(t, enc)
 	msg := decode(t, md, record)
 	fields := md.Fields()
-	for i, want := range []any{true, int32(-3), int32(math.MinInt32), int64(1 << 60), float32(math.Inf(-1)), nil, "-12.34", `{"a":1}`, []byte{0, 0xff}, int32(20432), int64(1765400000000000), int64(1765400000000001)} {
+	for i, want := range []any{true, int32(-3), int32(math.MinInt32), int64(1 << 60), float32(math.Inf(-1)), math.NaN(), "-12.34", `{"a":1}`, []byte{0, 0xff}, int32(20432), int64(1765400000000000), int64(1765400000000001)} {
 		fd := fields.Get(i)
 		if fd.Number() != protoreflect.FieldNumber(i+1) || string(fd.Name()) != model.Fields[i].Name {
 			t.Fatalf("field %d = %d %s", i, fd.Number(), fd.Name())
 		}
-		got := msg.Get(fd).Interface()
-		switch w := want.(type) {
-		case nil:
-			if f, ok := got.(float64); !ok || !math.IsNaN(f) {
-				t.Fatalf("%s = %v, want NaN", fd.Name(), got)
-			}
-		case []byte:
-			if string(got.([]byte)) != string(w) {
-				t.Fatalf("%s = %v, want %v", fd.Name(), got, w)
-			}
-		default:
-			if got != want {
-				t.Fatalf("%s = %v (%T), want %v (%T)", fd.Name(), got, got, want, want)
-			}
+		if got, w := show(msg.Get(fd).Interface()), show(want); !msg.Has(fd) || got != w {
+			t.Fatalf("%s = %s (set %v), want %s", fd.Name(), got, msg.Has(fd), w)
 		}
 	}
 	name := fields.ByName("name")
@@ -122,6 +114,50 @@ func TestEncoderUsesZerobusForms(t *testing.T) {
 	}
 	if id := fields.ByName("id"); id.Cardinality() != protoreflect.Required {
 		t.Fatalf("non-nullable id has cardinality %v", id.Cardinality())
+	}
+}
+
+// Zero values of nullable columns are written, so they don't land as NULL, and
+// invalid UTF-8 becomes U+FFFD, since Zerobus refuses a string that isn't UTF-8.
+func TestEncoderWritesZeroValuesAndValidText(t *testing.T) {
+	model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{
+		{Name: "flag", Logical: rowmodel.LogicalBool, Nullable: true},
+		{Name: "count", Logical: rowmodel.LogicalInt32, Nullable: true},
+		{Name: "ratio", Logical: rowmodel.LogicalFloat64, Nullable: true},
+		{Name: "note", Logical: rowmodel.LogicalString, Nullable: true},
+		{Name: "raw", Logical: rowmodel.LogicalBytes, Nullable: true},
+	}}
+	schema := arrowbatch.Schema(model)
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer rb.Release()
+	rb.Field(0).(*array.BooleanBuilder).AppendValues([]bool{false, true}, nil)
+	rb.Field(1).(*array.Int32Builder).AppendValues([]int32{0, 1}, nil)
+	rb.Field(2).(*array.Float64Builder).AppendValues([]float64{0, 1}, nil)
+	rb.Field(3).(*array.StringBuilder).AppendValues([]string{"", "a\xffb\xc3"}, nil)
+	rb.Field(4).(*array.BinaryBuilder).AppendValues([][]byte{{}, {1}}, nil)
+	rec := rb.NewRecord()
+	defer rec.Release()
+	enc, err := New(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := decoder(t, enc)
+	zero, err := enc.AppendRow(nil, rec, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := decode(t, md, zero)
+	for i := range model.Fields {
+		if fd := md.Fields().Get(i); !msg.Has(fd) {
+			t.Fatalf("zero %s left out of the record", fd.Name())
+		}
+	}
+	text, err := enc.AppendRow(nil, rec, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decode(t, md, text).Get(md.Fields().ByName("note")).String(); got != "a\uFFFDb\uFFFD" {
+		t.Fatalf("note = %q, want the invalid bytes as U+FFFD", got)
 	}
 }
 
@@ -162,5 +198,8 @@ func TestEncoderEdges(t *testing.T) {
 
 	if _, err := New(arrowbatch.Schema(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "t", Logical: rowmodel.LogicalTime}}})); err == nil {
 		t.Fatal("time of day accepted")
+	}
+	if _, err := New(arrow.NewSchema([]arrow.Field{{Name: "big", Type: arrow.BinaryTypes.LargeString}}, nil)); err == nil {
+		t.Fatal("an Arrow type the sink never produces accepted")
 	}
 }

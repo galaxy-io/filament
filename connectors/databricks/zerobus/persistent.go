@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
-	"github.com/galaxy-io/filament"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/databricks/internal/connection"
 	"github.com/galaxy-io/filament/connectors/databricks/internal/protorow"
@@ -25,9 +25,8 @@ const (
 )
 
 // evidenceFormat names the payload the sink certifies for a persistent stream.
-// Its version is the stream's record type, which a stream keeps for life:
-// version 1 streams, which earlier releases created, take JSON records, and
-// version 2 streams take protobuf records.
+// Its version is the stream's record type, which a stream keeps for life: 1 is
+// JSON records, 2 is protobuf records.
 const (
 	evidenceFormat = "databrickszerobus.persistent"
 	evidenceJSON   = 1
@@ -62,6 +61,15 @@ type recordEncoder interface {
 type encoders struct {
 	proto *protorow.Encoder
 	json  *rowEncoder
+}
+
+// forVersion returns the encoder of a stream of evidence version v, and the
+// descriptor the stream opens with, nil for JSON.
+func (e encoders) forVersion(v int) (recordEncoder, []byte) {
+	if v == evidenceJSON {
+		return e.json, nil
+	}
+	return e.proto, e.proto.Descriptor()
 }
 
 // errResumeRetryable reports a resume the SDK marks retryable, such as one of
@@ -265,21 +273,16 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	table := s.qualify(destination)
 	certified, resuming := p.evidence[destination]
 	if !resuming {
-		stream, err := s.client.OpenPersistent(ctx, table, "", enc.proto.Descriptor())
+		records, descriptor := enc.forVersion(evidenceProto)
+		stream, err := s.client.OpenPersistent(ctx, table, "", descriptor)
 		if err != nil {
 			return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: open persistent stream for %s: %w", table, err))
 		}
-		w := &persistentWrite{stream: stream, enc: enc.proto, version: evidenceProto, last: -1, next: 0}
+		w := &persistentWrite{stream: stream, enc: records, version: evidenceProto, last: -1, next: 0}
 		p.writes[destination] = w
 		return w, nil
 	}
-	var (
-		rows       recordEncoder = enc.proto
-		descriptor               = enc.proto.Descriptor()
-	)
-	if certified.version == evidenceJSON {
-		rows, descriptor = enc.json, nil
-	}
+	records, descriptor := enc.forVersion(certified.version)
 	stream, err := s.resumePersistent(ctx, table, certified.Stream, descriptor)
 	if err != nil {
 		return nil, err
@@ -292,7 +295,7 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 		_ = stream.Close()
 		return nil, fmt.Errorf("databrickszerobus sink: stream for %s committed offset %d, behind the certified %d", table, watermark, certified.Offset)
 	}
-	w := &persistentWrite{stream: stream, enc: rows, version: certified.version, last: certified.Offset, next: watermark + 1}
+	w := &persistentWrite{stream: stream, enc: records, version: certified.version, last: certified.Offset, next: watermark + 1}
 	// Rows past the certified offset landed in an epoch that was never
 	// certified. Its replay holds them first when the replay repeats.
 	if landed := watermark - certified.Offset; landed > 0 {
