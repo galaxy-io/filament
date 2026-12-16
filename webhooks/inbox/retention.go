@@ -167,10 +167,11 @@ func (i *Inbox) nextFor(ctx context.Context, filter string, seq uint64) (*jetstr
 // every message is older.
 func (i *Inbox) firstAfter(ctx context.Context, cutoff time.Time, last uint64) (uint64, error) {
 	newest, err := i.stream.GetMsg(ctx, last)
-	if err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {
+	purged := errors.Is(err, jetstream.ErrMsgNotFound)
+	if err != nil && !purged {
 		return 0, err
 	}
-	if err == nil && !newest.Time.After(cutoff) {
+	if !purged && !newest.Time.After(cutoff) {
 		return last + 1, nil
 	}
 	start := cutoff.Add(time.Nanosecond)
@@ -180,6 +181,12 @@ func (i *Inbox) firstAfter(ctx context.Context, cutoff time.Time, last uint64) (
 	})
 	if err != nil {
 		return 0, err
+	}
+	// With the newest message purged, there may be none after cutoff. Next
+	// reports that as a timeout, which a slow server looks like too, so ask the
+	// server how many there are.
+	if purged && consumer.CachedInfo().NumPending == 0 {
+		return last + 1, nil
 	}
 	msg, err := consumer.Next(jetstream.FetchMaxWait(time.Second))
 	if errors.Is(err, jetstream.ErrNoMessages) {
