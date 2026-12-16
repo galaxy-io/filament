@@ -17,6 +17,9 @@ import (
 	"github.com/galaxy-io/filament/events"
 )
 
+// dispatchCleanupTimeout bounds the delete of a run whose dispatch failed.
+const dispatchCleanupTimeout = 5 * time.Second
+
 // Submit registers a run and dispatches its run.requested trigger, returning the
 // assigned id. It is idempotent on the request's IdempotencyKey: a run already
 // filed under the derived id is returned as-is, without re-persisting or
@@ -92,8 +95,11 @@ func Submit(ctx context.Context, bus eventbus.Bus, ds filament.DataStore, submis
 	}
 	if err := dispatch(ctx, bus, req.Tenant, id, now); err != nil {
 		// A row with no trigger would sit Requested forever — reap it and
-		// surface the failure so the caller retries the whole submit.
-		if derr := ds.DeleteRun(ctx, req.Tenant, id); derr != nil {
+		// surface the failure so the caller retries the whole submit. The caller's
+		// context may be what failed the dispatch, so cleanup must outlive it.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), dispatchCleanupTimeout)
+		defer cancel()
+		if derr := ds.DeleteRun(cleanup, req.Tenant, id); derr != nil {
 			err = errors.Join(err, fmt.Errorf("runs: delete undispatched run %q: %w", id, derr))
 		}
 		return "", err
