@@ -73,7 +73,7 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
       <Tab title="Web app">
         Choose **New pipeline** and pick both connections. Select `customers`, `products` and `orders`. Set the read mode to **Full** and the write mode to **Replace**, then choose **Create pipeline**. Choose **Run**, then **Run now**.
 
-        <div className="shot-slot">The Select resources step with three tables set to full and replace</div>
+        <img className="shot" src="/images/screenshots/pipeline-select-resources.png" alt="The Select resources step of the New pipeline wizard, shown with a sample source" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
@@ -102,7 +102,7 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
       <Tab title="Web app">
         Create a second pipeline with only `orders`. Set its read mode to **Incremental** and its write mode to **Upsert**, then run it.
 
-        <div className="shot-slot">The Select resources step with orders set to incremental and upsert</div>
+        <img className="shot" src="/images/screenshots/pipeline-select-resources.png" alt="The Select resources step of the New pipeline wizard, shown with a sample source" />
       </Tab>
       <Tab title="CLI">
         ```sh Terminal
