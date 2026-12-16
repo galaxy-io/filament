@@ -198,6 +198,7 @@
               "pages/connectors/sources/qbo",
               "pages/connectors/sources/reddit_ads",
               "pages/connectors/sources/resend",
+              "pages/connectors/sources/salesforce",
               "pages/connectors/sources/servicetitan",
               "pages/connectors/sources/slack",
               "pages/connectors/sources/sentry",

@@ -1,0 +1,237 @@
+# API contract: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/
+version: 1
+name: salesforce
+display_name: Salesforce
+description: CRM platform that manages accounts, contacts, leads, opportunities, and service cases for sales, service, and marketing teams.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-salesforce-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-salesforce-light.svg
+api_version: "v68.0"
+config:
+  my_domain:
+    type: string
+    required: true
+    pattern: '^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.salesforce\.com\z'
+    help: Your org's My Domain URL, such as https://yourname-dev-ed.my.salesforce.com. No trailing slash.
+  client_id:
+    type: string
+    required: true
+    help: Consumer key of the External Client App with the Client Credentials Flow enabled
+  client_secret:
+    type: secret
+    required: true
+    pattern: '^[\x21-\x7e]+\z'
+    help: Consumer secret of the same app, without spaces or line breaks
+connection:
+  base_url: "{{ config.my_domain }}"
+  auth:
+    oauth2:
+      token_url: "{{ config.my_domain }}/services/oauth2/token"
+      grant_type: client_credentials
+      client_id: config.client_id
+      client_secret: config.client_secret
+  headers:
+    Accept: application/json
+  timeout_seconds: 120
+  rate_limit:
+    requests_per_second: 5
+defaults:
+  method: GET
+  response:
+    records: $.records
+    pagination:
+      # nextRecordsUrl is a relative path and is absent once done is true.
+      next_url: nextRecordsUrl
+field_sets:
+  audit:
+    CreatedDate: timestamptz?
+    LastModifiedDate: timestamptz?
+    SystemModstamp: timestamptz
+resources:
+  # users is first so the connection probe reads a table every Run As user can see.
+  - name: users
+    path: /services/data/v68.0/query
+    query:
+      q: SELECT FIELDS(STANDARD) FROM User
+    primary_key: [Id]
+    use_fields: [audit]
+    fields:
+      Id: string
+      Username: string?
+      Name: string?
+      Email: string?
+      Title: string?
+      Department: string?
+      IsActive: bool?
+      ProfileId: string?
+      UserRoleId: string?
+      TimeZoneSidKey: string?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: SystemModstamp
+      start_param: q
+      inject_into: query
+      comparator: time
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: users_system_modstamp
+      overlap_seconds: 60
+      commit_on_complete: true
+      value_prefix: "SELECT FIELDS(STANDARD) FROM User WHERE SystemModstamp >= "
+      value_suffix: " ORDER BY SystemModstamp ASC"
+
+  - name: accounts
+    path: /services/data/v68.0/query
+    query:
+      q: SELECT FIELDS(STANDARD) FROM Account
+    primary_key: [Id]
+    use_fields: [audit]
+    fields:
+      Id: string
+      Name: string?
+      Type: string?
+      Industry: string?
+      OwnerId: string?
+      ParentId: string?
+      Website: string?
+      Phone: string?
+      BillingCountry: string?
+      NumberOfEmployees: int64?
+      AnnualRevenue: float64?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: SystemModstamp
+      start_param: q
+      inject_into: query
+      comparator: time
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: accounts_system_modstamp
+      overlap_seconds: 60
+      commit_on_complete: true
+      value_prefix: "SELECT FIELDS(STANDARD) FROM Account WHERE SystemModstamp >= "
+      value_suffix: " ORDER BY SystemModstamp ASC"
+
+  - name: contacts
+    path: /services/data/v68.0/query
+    query:
+      q: SELECT FIELDS(STANDARD) FROM Contact
+    primary_key: [Id]
+    use_fields: [audit]
+    fields:
+      Id: string
+      AccountId: string?
+      FirstName: string?
+      LastName: string?
+      Name: string?
+      Email: string?
+      Phone: string?
+      Title: string?
+      OwnerId: string?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: SystemModstamp
+      start_param: q
+      inject_into: query
+      comparator: time
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: contacts_system_modstamp
+      overlap_seconds: 60
+      commit_on_complete: true
+      value_prefix: "SELECT FIELDS(STANDARD) FROM Contact WHERE SystemModstamp >= "
+      value_suffix: " ORDER BY SystemModstamp ASC"
+
+  - name: leads
+    path: /services/data/v68.0/query
+    query:
+      q: SELECT FIELDS(STANDARD) FROM Lead
+    primary_key: [Id]
+    use_fields: [audit]
+    fields:
+      Id: string
+      FirstName: string?
+      LastName: string?
+      Name: string?
+      Company: string?
+      Email: string?
+      Status: string?
+      LeadSource: string?
+      IsConverted: bool?
+      ConvertedAccountId: string?
+      ConvertedContactId: string?
+      ConvertedOpportunityId: string?
+      OwnerId: string?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: SystemModstamp
+      start_param: q
+      inject_into: query
+      comparator: time
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: leads_system_modstamp
+      overlap_seconds: 60
+      commit_on_complete: true
+      value_prefix: "SELECT FIELDS(STANDARD) FROM Lead WHERE SystemModstamp >= "
+      value_suffix: " ORDER BY SystemModstamp ASC"
+
+  - name: opportunities
+    path: /services/data/v68.0/query
+    query:
+      q: SELECT FIELDS(STANDARD) FROM Opportunity
+    primary_key: [Id]
+    use_fields: [audit]
+    fields:
+      Id: string
+      AccountId: string?
+      Name: string?
+      StageName: string?
+      Amount: float64?
+      Probability: float64?
+      CloseDate: date?
+      Type: string?
+      LeadSource: string?
+      IsClosed: bool?
+      IsWon: bool?
+      ForecastCategoryName: string?
+      OwnerId: string?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: SystemModstamp
+      start_param: q
+      inject_into: query
+      comparator: time
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: opportunities_system_modstamp
+      overlap_seconds: 60
+      commit_on_complete: true
+      value_prefix: "SELECT FIELDS(STANDARD) FROM Opportunity WHERE SystemModstamp >= "
+      value_suffix: " ORDER BY SystemModstamp ASC"
+
+  - name: cases
+    path: /services/data/v68.0/query
+    query:
+      q: SELECT FIELDS(STANDARD) FROM Case
+    primary_key: [Id]
+    use_fields: [audit]
+    fields:
+      Id: string
+      CaseNumber: string?
+      AccountId: string?
+      ContactId: string?
+      Subject: string?
+      Status: string?
+      Priority: string?
+      Origin: string?
+      Type: string?
+      IsClosed: bool?
+      ClosedDate: timestamptz?
+      OwnerId: string?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: SystemModstamp
+      start_param: q
+      inject_into: query
+      comparator: time
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: cases_system_modstamp
+      overlap_seconds: 60
+      commit_on_complete: true
+      value_prefix: "SELECT FIELDS(STANDARD) FROM Case WHERE SystemModstamp >= "
+      value_suffix: " ORDER BY SystemModstamp ASC"

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "salesforce",
+  "default_version": "v68.0",
+  "versions": {
+    "v68.0": {
+      "is_preview": true
+    }
+  }
+}
