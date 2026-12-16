@@ -70,11 +70,11 @@ func (c *fakeClient) OpenStream(_ context.Context, table string, _ []byte) (inge
 }
 
 // OpenPersistent hands out streams of the fake persistent server.
-func (c *fakeClient) OpenPersistent(_ context.Context, table, id string) (persistentStream, error) {
+func (c *fakeClient) OpenPersistent(_ context.Context, table, id string, descriptor []byte) (persistentStream, error) {
 	if c.persistent == nil {
 		return nil, errors.New("no persistent server")
 	}
-	return c.persistent.open(table, id)
+	return c.persistent.open(table, id, descriptor)
 }
 
 // Close counts the close call.

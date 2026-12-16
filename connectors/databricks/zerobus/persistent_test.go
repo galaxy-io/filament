@@ -16,16 +16,18 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/databricks/internal/connection"
+	"github.com/galaxy-io/filament/connectors/databricks/internal/protorow"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // fakePersistentServer keeps persistent streams the way Zerobus does: records
-// commit on flush or close, a resume reports the last committed offset, and a
-// stream one session holds refuses another.
+// commit on flush or close, a resume reports the last committed offset, a
+// stream one session holds refuses another, and a stream keeps its record type.
 type fakePersistentServer struct {
 	streams map[string]*fakeServerStream
 	created int
@@ -39,23 +41,27 @@ type fakePersistentServer struct {
 
 type fakeServerStream struct {
 	table     string
-	committed []string
+	json      bool
+	committed [][]byte
 	open      bool
 }
 
-func (f *fakePersistentServer) open(table, id string) (persistentStream, error) {
+func (f *fakePersistentServer) open(table, id string, descriptor []byte) (persistentStream, error) {
 	if f.streams == nil {
 		f.streams = map[string]*fakeServerStream{}
 	}
 	if id == "" {
 		f.created++
 		id = fmt.Sprintf("stream-%d", f.created)
-		f.streams[id] = &fakeServerStream{table: table, open: true}
+		f.streams[id] = &fakeServerStream{table: table, json: descriptor == nil, open: true}
 		return &fakePersistent{server: f, id: id}, nil
 	}
 	st, ok := f.streams[id]
 	if !ok || st.table != table {
 		return nil, errors.New("no such stream")
+	}
+	if st.json != (descriptor == nil) {
+		return nil, errors.New("record type mismatch: code 4039")
 	}
 	if f.busy > 0 || st.open {
 		if f.busy > 0 {
@@ -67,22 +73,50 @@ func (f *fakePersistentServer) open(table, id string) (persistentStream, error) 
 	return &fakePersistent{server: f, id: id, resumed: true}, nil
 }
 
-// rows returns the committed records of the stream for table.
-func (f *fakePersistentServer) rows(table string) []string {
-	var out []string
+// userIDs returns the ids of the committed records of every stream for table,
+// in the order the streams were created.
+func (f *fakePersistentServer) userIDs(t *testing.T, table string) []int64 {
+	t.Helper()
+	var out []int64
 	for i := 1; i <= f.created; i++ {
-		if st := f.streams[fmt.Sprintf("stream-%d", i)]; st != nil && st.table == table {
-			out = append(out, st.committed...)
+		st := f.streams[fmt.Sprintf("stream-%d", i)]
+		if st == nil || st.table != table {
+			continue
+		}
+		for _, r := range st.committed {
+			out = append(out, recordID(t, r, st.json))
 		}
 	}
 	return out
+}
+
+// recordID reads the id of a users record: field 1 of a protobuf record, or
+// the id key of a JSON one.
+func recordID(t *testing.T, record []byte, isJSON bool) int64 {
+	t.Helper()
+	if isJSON {
+		var row struct{ ID int64 }
+		if err := json.Unmarshal(record, &row); err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	num, typ, n := protowire.ConsumeTag(record)
+	if n < 0 || num != 1 || typ != protowire.VarintType {
+		t.Fatalf("record %x does not start with the id", record)
+	}
+	v, m := protowire.ConsumeVarint(record[n:])
+	if m < 0 {
+		t.Fatalf("record %x has a malformed id", record)
+	}
+	return int64(v)
 }
 
 type fakePersistent struct {
 	server  *fakePersistentServer
 	id      string
 	resumed bool
-	pending []string
+	pending [][]byte
 }
 
 func (s *fakePersistent) stream() *fakeServerStream { return s.server.streams[s.id] }
@@ -92,8 +126,8 @@ func (s *fakePersistent) Watermark() (int64, bool) {
 	return int64(n - 1), s.resumed && n > 0
 }
 
-func (s *fakePersistent) IngestJSON(record string) (int64, error) {
-	s.pending = append(s.pending, record)
+func (s *fakePersistent) Ingest(record []byte) (int64, error) {
+	s.pending = append(s.pending, append([]byte(nil), record...))
 	return int64(len(s.stream().committed)+len(s.pending)-1) + s.server.skew, nil
 }
 
@@ -212,19 +246,6 @@ func ids(from, to int64) []int64 {
 	return out
 }
 
-func userIDs(t *testing.T, records []string) []int64 {
-	t.Helper()
-	var out []int64
-	for _, r := range records {
-		var row struct{ ID int64 }
-		if err := json.Unmarshal([]byte(r), &row); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, row.ID)
-	}
-	return out
-}
-
 func offsetOf(t *testing.T, evidence map[string]filament.ResumedEvidence) streamEvidence {
 	t.Helper()
 	var e streamEvidence
@@ -244,8 +265,8 @@ func TestExactlyOnceReplaySkipsLandedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	certified := first.commit(true)
-	if e := offsetOf(t, certified); e.Table != "main.sales.users" || e.Stream != "stream-1" || e.Offset != 2 {
-		t.Fatalf("first evidence = %+v", e)
+	if e := offsetOf(t, certified); e.Table != "main.sales.users" || e.Stream != "stream-1" || e.Offset != 2 || certified["users"].Evidence.Version != evidenceProto {
+		t.Fatalf("first evidence = %+v, version %d", e, certified["users"].Evidence.Version)
 	}
 	lost := openEOS(t, server, certified)
 	if err := lost.apply(ids(4, 6), 3); err != nil {
@@ -257,7 +278,7 @@ func TestExactlyOnceReplaySkipsLandedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := replay.commit(true)
-	if got, want := userIDs(t, server.rows("main.sales.users")), ids(1, 8); !reflect.DeepEqual(got, want) {
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 8); !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
 	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 7 || server.created != 1 {
@@ -292,7 +313,7 @@ func TestExactlyOnceShortReplayCarriesTheSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = rest.commit(true)
-	if got, want := userIDs(t, server.rows("main.sales.users")), ids(1, 9); !reflect.DeepEqual(got, want) {
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 9); !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
 }
@@ -316,7 +337,7 @@ func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := replay.commit(false)
-	if got, want := userIDs(t, server.rows("main.sales.users")), []int64{1, 2, 3, 4, 3}; !reflect.DeepEqual(got, want) {
+	if got, want := server.userIDs(t, "main.sales.users"), []int64{1, 2, 3, 4, 3}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
 	if e := offsetOf(t, next); e.Offset != 4 {
@@ -324,11 +345,32 @@ func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
 	}
 }
 
+// A version 1 stream, which an earlier release created with JSON records,
+// resumes with JSON records, since Zerobus refuses another record type. The
+// replay skips what landed as with any stream.
+func TestExactlyOnceResumesAJSONStreamWithJSON(t *testing.T) {
+	server := &fakePersistentServer{created: 1, streams: map[string]*fakeServerStream{"stream-1": {table: "main.sales.users", json: true, committed: [][]byte{
+		[]byte(`{"id":1,"name":"u1"}`), []byte(`{"id":2,"name":"u2"}`), []byte(`{"id":3,"name":"u3"}`),
+	}}}}
+	certified := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceJSON, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":1}`)}, Repeats: true}}
+	replay := openEOS(t, server, certified)
+	if err := replay.apply(ids(3, 5), 3); err != nil {
+		t.Fatal(err)
+	}
+	next := replay.commit(true)
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 5); !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 4 || next["users"].Evidence.Version != evidenceJSON || server.created != 1 {
+		t.Fatalf("evidence = %+v, version %d, streams created %d", e, next["users"].Evidence.Version, server.created)
+	}
+}
+
 // Evidence that names another table opens a new stream. A malformed payload
 // or an unknown version fails before any write.
 func TestExactlyOnceEvidenceForAnotherTable(t *testing.T) {
 	server := &fakePersistentServer{}
-	other := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{"table":"main.sales.people","stream":"stream-9","offset":4}`)}, Repeats: true}}
+	other := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceProto, Payload: []byte(`{"table":"main.sales.people","stream":"stream-9","offset":4}`)}, Repeats: true}}
 	w := openEOS(t, server, other)
 	if err := w.apply(ids(1, 1), 1); err != nil {
 		t.Fatal(err)
@@ -338,7 +380,7 @@ func TestExactlyOnceEvidenceForAnotherTable(t *testing.T) {
 	}
 	s := &Sink{persistent: newPersistentState(), catalog: "main", schema: "sales"}
 	for name, r := range map[string]filament.ResumedEvidence{
-		"malformed": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{`)}},
+		"malformed": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceProto, Payload: []byte(`{`)}},
 		"version":   {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: 9, Payload: []byte(`{}`)}},
 	} {
 		if err := s.ResumeEvidence(context.Background(), map[string]filament.ResumedEvidence{"users": r}); err == nil {
@@ -535,7 +577,7 @@ func TestExactlyOnceGuardsFailTheEpoch(t *testing.T) {
 			}
 			certified := first.commit(true)
 			if tc.behind {
-				certified["users"] = filament.ResumedEvidence{Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":5}`)}, Repeats: true}
+				certified["users"] = filament.ResumedEvidence{Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceProto, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":5}`)}, Repeats: true}
 			}
 			server.skew, server.flushErr = tc.skew, tc.flush
 			w := openEOS(t, server, certified)
@@ -598,7 +640,7 @@ func TestRowEncoderUsesZerobusForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := enc.appendRow(nil, rec, 0)
+	got, err := enc.AppendRow(nil, rec, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,8 +663,54 @@ func TestRowEncoderUsesZerobusForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range []string{`{"d":"NaN","f":"Infinity"}`, `{"d":"-Infinity","f":2.5}`} {
-		if got, err := fenc.appendRow(nil, frec, i); err != nil || string(got) != want {
+		if got, err := fenc.AppendRow(nil, frec, i); err != nil || string(got) != want {
 			t.Fatalf("float row %d = %s, %v, want %s", i, got, err, want)
 		}
+	}
+}
+
+// BenchmarkRecordEncoders compares the client cost and size of the JSON and
+// protobuf record of one row with the integration test's column types.
+func BenchmarkRecordEncoders(b *testing.B) {
+	model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+		{Name: "day", Logical: rowmodel.LogicalDate, Nullable: true},
+		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2, Nullable: true},
+		{Name: "ratio", Logical: rowmodel.LogicalFloat64, Nullable: true},
+	}}
+	schema := arrowbatch.Schema(model)
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer rb.Release()
+	rb.Field(0).(*array.Int64Builder).Append(1797437854)
+	rb.Field(1).(*array.StringBuilder).Append("customer-42")
+	rb.Field(2).(*array.Date32Builder).Append(arrow.Date32(20432))
+	rb.Field(3).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
+	rb.Field(4).(*array.Decimal128Builder).Append(decimal128.FromI64(123456))
+	rb.Field(5).(*array.Float64Builder).Append(0.125)
+	rec := rb.NewRecord()
+	defer rec.Release()
+	jsonEnc, err := newRowEncoder(schema)
+	if err != nil {
+		b.Fatal(err)
+	}
+	protoEnc, err := protorow.New(schema)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, bc := range []struct {
+		name string
+		enc  recordEncoder
+	}{{"json", jsonEnc}, {"proto", protoEnc}} {
+		b.Run(bc.name, func(b *testing.B) {
+			var buf []byte
+			for b.Loop() {
+				if buf, err = bc.enc.AppendRow(buf[:0], rec, 0); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(buf)), "bytes/record")
+		})
 	}
 }
