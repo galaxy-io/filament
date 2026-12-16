@@ -11,6 +11,7 @@ use (
 	./connectors/redshift
 	./connectors/snowflake
 	./connectors/sqlserver
+	./connectors/sqs
 	./identity/keycloak
 	./identity/zitadel
 	./secret/aws

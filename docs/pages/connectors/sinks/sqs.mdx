@@ -1,0 +1,46 @@
+---
+title: "Amazon SQS sink connector"
+sidebarTitle: "Amazon SQS"
+description: "Publish acknowledged JSON records to Amazon SQS Standard and FIFO queues"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-sqs-dark.svg"
+---
+
+Connector ID `sqs`
+
+`connectors/sqs` registers the `sqs` sink. It encodes each input row as JSON and publishes batches to an existing Amazon SQS Standard or FIFO queue using `SendMessageBatch`. This connector is in preview.
+
+## Configuration
+
+| Field | Scope | Required | Description |
+|---|---|---|---|
+| `region` | Connection | Yes | AWS region hosting the target queue |
+| `endpoint` | Connection | No | Custom SQS endpoint URL for LocalStack or VPC endpoints |
+| `auth_method` | Connection | No | `instance_profile` (default) or `iam_credentials` |
+| `access_key_id` | Connection | Conditional | Secret AWS access key ID when `auth_method` is `iam_credentials` |
+| `secret_access_key` | Connection | Conditional | Secret AWS secret access key when `auth_method` is `iam_credentials` |
+| `session_token` | Connection | No | Optional secret AWS session token for temporary credentials |
+| `queue_url` | Pipeline | Yes | Destination SQS queue URL. URLs ending in `.fifo` enable FIFO mode |
+| `message_group_id` | Pipeline | No | FIFO `MessageGroupId` template. Defaults to `{resource}` |
+| `group_id_field` | Pipeline | No | Optional string column name overriding `message_group_id` per row on FIFO queues |
+| `max_retries` | Pipeline | No | Retry attempts (0 through 20) for throttled batch entries. Defaults to `5` |
+| `publish_timeout` | Pipeline | No | Positive duration per `SendMessageBatch` call. Defaults to `30s` |
+
+Connection testing calls `ListQueues` to verify AWS credentials, region, and endpoint reachability.
+
+## Operations and attributes
+
+The sink accepts `insert`, `update`, and `delete` operations in append mode. Every published SQS message carries three string message attributes.
+
+| Attribute | Value |
+|---|---|
+| `filament_resource` | Destination resource name |
+| `filament_operation` | `insert`, `update`, or `delete` |
+| `filament_timestamp` | UTC RFC 3339 nano timestamp when the batch was encoded |
+
+## Batching, ordering, and deduplication
+
+Messages are published in `SendMessageBatch` chunks of up to 10 entries and 1 MiB (1,048,576 bytes) total payload. Any row whose body and attributes exceed 1 MiB fails the batch before any message is sent.
+
+When `SendMessageBatch` returns retryable failures (such as `RequestThrottled`), only the failed entries are retried in order before advancing to the next chunk so FIFO group ordering is preserved. Non-retryable sender faults fail the batch immediately.
+
+On `.fifo` queues, each entry sets `MessageGroupId` from `group_id_field` (when present and non-empty) or the expanded `message_group_id` template (`{resource}` and `{tenant}` are supported). Using `group_id_field` avoids the per-group throughput cap of a single group per resource. Each FIFO entry also sets `MessageDeduplicationId` to a SHA-256 hex digest of the run namespace, queue URL, resource, and event ID (or row payload), providing best-effort deduplication within SQS's 5-minute deduplication window.

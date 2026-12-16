@@ -15,6 +15,7 @@ require (
 	github.com/galaxy-io/filament/connectors/redshift v0.0.0
 	github.com/galaxy-io/filament/connectors/snowflake v0.0.0
 	github.com/galaxy-io/filament/connectors/sqlserver v0.0.0
+	github.com/galaxy-io/filament/connectors/sqs v0.0.0
 	github.com/galaxy-io/filament/identity/keycloak v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/filament/identity/zitadel v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/filament/secret/aws v0.0.0-00010101000000-000000000000
@@ -328,6 +329,8 @@ replace github.com/galaxy-io/filament/connectors/redshift => ../connectors/redsh
 replace github.com/galaxy-io/filament/connectors/snowflake => ../connectors/snowflake
 
 replace github.com/galaxy-io/filament/connectors/sqlserver => ../connectors/sqlserver
+
+replace github.com/galaxy-io/filament/connectors/sqs => ../connectors/sqs
 
 replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.2.0
 
