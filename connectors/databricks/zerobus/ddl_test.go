@@ -73,6 +73,21 @@ func TestExecuteTimesOutWhileRunning(t *testing.T) {
 	}
 }
 
+// TestDecodeStatementNon2xxKeepsAPIError checks that a request the API refuses
+// before any statement exists reports the reason it gives at the top level.
+func TestDecodeStatementNon2xxKeepsAPIError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error_code":403,"message":"Source IP address is blocked by an IP access list"}`))
+	}))
+	defer srv.Close()
+	exec := &statementExecutor{workspaceURL: srv.URL, client: srv.Client()}
+	err := exec.Execute(context.Background(), "wh-1", "CREATE TABLE t")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403: Source IP address is blocked") {
+		t.Fatalf("expected the API's reason with HTTP 403, got %v", err)
+	}
+}
+
 // TestDecodeStatementNon2xxIsError checks a non-2xx response surfaces the HTTP status as an error.
 func TestDecodeStatementNon2xxIsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -195,6 +195,9 @@ type statementResponse struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	} `json:"status"`
+	// Message is the API's own error, which a request refused before any
+	// statement exists, such as by an IP access list, carries instead.
+	Message string `json:"message"`
 }
 
 // Execute submits the statement through the Statement Execution API and waits
@@ -283,7 +286,11 @@ func decodeStatement(resp *http.Response) (statementResponse, error) {
 	var out statementResponse
 	decErr := json.NewDecoder(resp.Body).Decode(&out)
 	if resp.StatusCode/100 != 2 {
-		return statementResponse{}, fmt.Errorf("statement execution HTTP %d: %s", resp.StatusCode, out.Status.Error.Message)
+		msg := out.Status.Error.Message
+		if msg == "" {
+			msg = out.Message
+		}
+		return statementResponse{}, fmt.Errorf("statement execution HTTP %d: %s", resp.StatusCode, msg)
 	}
 	if decErr != nil {
 		return statementResponse{}, fmt.Errorf("decode statement response: %w", decErr)
