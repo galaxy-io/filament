@@ -122,7 +122,7 @@ func (s *Sink) encode(b *arrowbatch.Batch) ([]encodedEntry, encoded, error) {
 			if ids != nil && !ids.IsNull(i) && ids.Value(i) != "" {
 				dedupInput, _ = json.Marshal([]string{s.namespace, s.cfg.queueURL, b.Resource, ids.Value(i)})
 			} else {
-				dedupInput, _ = json.Marshal([]string{s.namespace, s.cfg.queueURL, b.Resource, string(payload)})
+				dedupInput, _ = json.Marshal([]string{s.namespace, s.cfg.queueURL, b.Resource, b.SeqString(), strconv.Itoa(i), string(payload)})
 			}
 			sum := sha256.Sum256(dedupInput)
 			entry.MessageDeduplicationId = aws.String(hex.EncodeToString(sum[:]))

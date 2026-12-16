@@ -288,3 +288,38 @@ func TestSubmittedBatchFailureMarksUncertain(t *testing.T) {
 		t.Fatalf("expected uncertain Close error after submitted batch failure, got %v", closeErr)
 	}
 }
+
+func TestFIFOIdenticalRowsWithoutEventIDGetDistinctDedupIDs(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "name", Type: arrow.BinaryTypes.String, Nullable: false},
+	}, nil)
+	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer b.Release()
+	b.Field(0).(*array.StringBuilder).Append("same-payload")
+	b.Field(0).(*array.StringBuilder).Append("same-payload")
+	rec := b.NewRecordBatch()
+	batch := arrowbatch.NewBatch(rec, arrowbatch.Operations{})
+	batch.Resource = "orders"
+	batch.Seq = 42
+	defer batch.Release()
+
+	s := New()
+	s.namespace = `["t1","p1","c1"]`
+	s.cfg = config{
+		queueURL:       "https://sqs.us-east-1.amazonaws.com/123456789012/events.fifo",
+		isFIFO:         true,
+		messageGroupID: "{resource}",
+	}
+	entries, _, err := s.encode(batch)
+	if err != nil {
+		t.Fatalf("encode() error = %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(entries))
+	}
+	id0 := aws.ToString(entries[0].entry.MessageDeduplicationId)
+	id1 := aws.ToString(entries[1].entry.MessageDeduplicationId)
+	if id0 == "" || id0 == id1 {
+		t.Fatalf("expected distinct MessageDeduplicationId for identical rows without event ID, got %q and %q", id0, id1)
+	}
+}
