@@ -73,31 +73,25 @@ func TestExecuteTimesOutWhileRunning(t *testing.T) {
 	}
 }
 
-// TestDecodeStatementNon2xxKeepsAPIError checks that a request the API refuses
-// before any statement exists reports the reason it gives at the top level.
-func TestDecodeStatementNon2xxKeepsAPIError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"error_code":403,"message":"Source IP address is blocked by an IP access list"}`))
-	}))
-	defer srv.Close()
-	exec := &statementExecutor{workspaceURL: srv.URL, client: srv.Client()}
-	err := exec.Execute(context.Background(), "wh-1", "CREATE TABLE t")
-	if err == nil || !strings.Contains(err.Error(), "HTTP 403: Source IP address is blocked") {
-		t.Fatalf("expected the API's reason with HTTP 403, got %v", err)
-	}
-}
-
-// TestDecodeStatementNon2xxIsError checks a non-2xx response surfaces the HTTP status as an error.
+// TestDecodeStatementNon2xxIsError checks a non-2xx response surfaces the HTTP
+// status as an error, with the reason the API gives: a refused request carries
+// it at the top level, a statement in status.error.
 func TestDecodeStatementNon2xxIsError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"status":{"error":{"message":"denied"}}}`))
-	}))
-	defer srv.Close()
-	exec := &statementExecutor{workspaceURL: srv.URL, client: srv.Client()}
-	err := exec.Execute(context.Background(), "wh-1", "CREATE TABLE t")
-	if err == nil || !strings.Contains(err.Error(), "403") {
-		t.Fatalf("expected HTTP 403 error, got %v", err)
+	for _, tc := range []struct{ name, body, want string }{
+		{"top-level message", `{"error_code":403,"message":"Source IP address is blocked by an IP access list"}`, "statement execution HTTP 403: Source IP address is blocked by an IP access list"},
+		{"statement error", `{"status":{"error":{"message":"denied"}}}`, "statement execution HTTP 403: denied"},
+		{"empty body", ``, "statement execution HTTP 403"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			exec := &statementExecutor{workspaceURL: srv.URL, client: srv.Client()}
+			if err := exec.Execute(context.Background(), "wh-1", "CREATE TABLE t"); err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
