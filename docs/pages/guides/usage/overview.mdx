@@ -39,7 +39,7 @@ Everything in Filament goes through one API. The web app, the CLI and the SDKs a
   </Card>
 </CardGroup>
 
-## The same thing, four ways
+## The same thing, five ways
 
 Each of these lists your pipelines.
 
@@ -62,6 +62,19 @@ Each of these lists your pipelines.
 
     for pipeline in filament.pipeline.list().pipelines or []:
         print(pipeline.id, pipeline.name)
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```ts TypeScript
+    import { FilamentClient } from "@galaxy-io/filament-ts";
+
+    const filament = new FilamentClient({
+      baseUrl: "http://localhost:8080",
+      auth: false,
+    });
+
+    const { pipelines } = await filament.pipeline.list({});
+    for (const pipeline of pipelines ?? []) console.log(pipeline.id, pipeline.name);
     ```
   </Tab>
   <Tab title="API">

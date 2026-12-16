@@ -28,6 +28,16 @@ a[href*="docs.getgalaxy.io"] .nav-dropdown-products-selector-item-title::after {
 a[href*="alchemy.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/alchemy-light.svg) !important; }
 a[href*="latchkey.getgalaxy.io"] .nav-dropdown-products-selector-item-title { background-image: url(/assets/products/latchkey-light.svg) !important; }
 
+/* Syntax colors. The shared theme paints every token in ink, so the code
+   theme's token colors are mapped onto the Galaxy palette here. */
+#content pre.shiki span[style*="#D73A49"] { color: #015FFF !important; }            /* keywords */
+#content pre.shiki span[style*="#6F42C1"] { color: #6B4FD8 !important; }            /* functions and commands */
+#content pre.shiki span[style*="#032F62"] { color: #1F7A53 !important; }            /* strings */
+#content pre.shiki span[style*="#005CC5"] { color: #0149C7 !important; }            /* constants, flags and numbers */
+#content pre.shiki span[style*="#E36209"] { color: #B4530A !important; }            /* parameters */
+#content pre.shiki span[style*="#22863A"] { color: #1F7A53 !important; }            /* keys and tags */
+#content pre.shiki span[style*="#6A737D"] { color: var(--gx-subtle) !important; font-style: normal; } /* comments */
+
 /* Numbered lists get the same small number box as steps. */
 #content ol { list-style: none !important; counter-reset: gx-ol; padding-left: 0 !important; }
 #content ol > li { counter-increment: gx-ol; position: relative; padding-left: 38px !important; margin: 10px 0 !important; }

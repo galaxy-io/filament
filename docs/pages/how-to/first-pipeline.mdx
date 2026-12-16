@@ -1,7 +1,7 @@
 ---
 title: "Quickstart: run your first Filament pipeline"
 sidebarTitle: "Quickstart"
-description: "Install Filament and move data end to end in five minutes, from the web app, the CLI or Python. No database, Docker or account needed."
+description: "Install Filament and move data end to end in five minutes, from the web app, the CLI, Python or TypeScript. No database, Docker or account needed."
 ---
 
 You install Filament, then move sample rows from a source to a sink. Pick the way you like to work. The web app, the CLI and the SDKs all do the same thing.
@@ -56,6 +56,28 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
         ).connection
         ```
       </Tab>
+      <Tab title="TypeScript">
+        ```sh Terminal
+        npm install @galaxy-io/filament-ts
+        ```
+
+        ```ts quickstart.ts
+        import { FilamentClient } from "@galaxy-io/filament-ts";
+
+        const filament = new FilamentClient({
+          baseUrl: "http://localhost:8080",
+          auth: false,
+        });
+
+        const { connection: source } = await filament.connection.create({
+          name: "demo", kind: "CONNECTOR_KIND_SOURCE", connector: "sample",
+        });
+
+        const { connection: sink } = await filament.connection.create({
+          name: "console", kind: "CONNECTOR_KIND_SINK", connector: "stdout",
+        });
+        ```
+      </Tab>
     </Tabs>
   </Step>
 
@@ -103,6 +125,24 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
         )
         ```
       </Tab>
+      <Tab title="TypeScript">
+        ```ts quickstart.ts
+        const { pipeline } = await filament.pipeline.create({ name: "demo-to-console" });
+
+        await filament.pipeline.version.create({
+          pipelineId: pipeline!.id,
+          graph: {
+            nodes: [
+              { id: "source", kind: "CONNECTOR_KIND_SOURCE", connectionId: source!.id },
+              { id: "sink", kind: "CONNECTOR_KIND_SINK", connectionId: sink!.id },
+            ],
+            edges: ["users", "orders"].map((resource) => ({
+              fromNode: "source", toNode: "sink", resource,
+            })),
+          },
+        });
+        ```
+      </Tab>
     </Tabs>
   </Step>
 
@@ -126,6 +166,15 @@ You install Filament, then move sample rows from a source to a sink. Pick the wa
 
         for edge_run in submitted.edge_runs or []:
             print(edge_run.run.id, edge_run.run.status)
+        ```
+      </Tab>
+      <Tab title="TypeScript">
+        ```ts quickstart.ts
+        const submitted = await filament.pipeline.run({ pipelineId: pipeline!.id });
+
+        for (const edgeRun of submitted.edgeRuns ?? []) {
+          console.log(edgeRun.run?.id, edgeRun.run?.status);
+        }
         ```
       </Tab>
     </Tabs>

@@ -31,7 +31,10 @@ Everything Filament does is one HTTP call away. The API is plain JSON over `POST
     ```ts TypeScript
     import { FilamentClient } from "@galaxy-io/filament-ts";
 
-    const filament = new FilamentClient({ baseUrl: "http://localhost:8080", auth: false });
+    const filament = new FilamentClient({
+      baseUrl: "http://localhost:8080",
+      auth: false,
+    });
 
     const { connectors } = await filament.connector.list({});
     for (const connector of connectors ?? []) console.log(connector.name);
