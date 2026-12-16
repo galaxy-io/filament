@@ -170,6 +170,7 @@
               "pages/connectors/sources/attio",
               "pages/connectors/sources/calendly",
               "pages/connectors/sources/claude",
+              "pages/connectors/sources/clay",
               "pages/connectors/sources/clickup",
               "pages/connectors/sources/fhir",
               "pages/connectors/sources/fred",
