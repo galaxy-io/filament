@@ -150,6 +150,15 @@
                 "expanded": false,
                 "pages": [
                   {
+                    "group": "Iceberg",
+                    "expanded": true,
+                    "pages": [
+                      "pages/how-to/postgres-to-iceberg",
+                      "pages/how-to/iceberg-galaxy-data-lake",
+                      "pages/how-to/iceberg-table-maintenance"
+                    ]
+                  },
+                  {
                     "group": "Replicate a database",
                     "expanded": true,
                     "pages": [
