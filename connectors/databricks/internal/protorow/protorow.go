@@ -8,12 +8,14 @@
 // gives each Delta type: SMALLINT, INT and DATE are int32, BIGINT, TIMESTAMP and
 // TIMESTAMP_NTZ are int64, DECIMAL is a string of decimal text, BINARY is bytes,
 // and every column that lands as STRING is a string. DATE counts days and both
-// timestamps count microseconds since the epoch.
+// timestamps count microseconds since the epoch. A protobuf string must be valid
+// UTF-8, so each invalid byte of a string becomes U+FFFD, as in Filament's JSON.
 package protorow
 
 import (
 	"fmt"
 	"math"
+	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -54,7 +56,7 @@ func New(schema *arrow.Schema) (*Encoder, error) {
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", f.Name, err)
 		}
-		num := protowire.Number(i + 1)
+		num := protowire.Number(i + 1) //nolint:gosec // bounded by the column count
 		label := descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
 		if !f.Nullable {
 			label = descriptorpb.FieldDescriptorProto_LABEL_REQUIRED
@@ -105,15 +107,15 @@ func valueFor(f arrow.Field) (descriptorpb.FieldDescriptorProto_Type, appendValu
 		}, nil
 	case arrow.INT16:
 		return descriptorpb.FieldDescriptorProto_TYPE_INT32, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendVarint(dst, uint64(int64(col.(*array.Int16).Value(i))))
+			return appendInt(dst, int64(col.(*array.Int16).Value(i)))
 		}, nil
 	case arrow.INT32:
 		return descriptorpb.FieldDescriptorProto_TYPE_INT32, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendVarint(dst, uint64(int64(col.(*array.Int32).Value(i))))
+			return appendInt(dst, int64(col.(*array.Int32).Value(i)))
 		}, nil
 	case arrow.INT64:
 		return descriptorpb.FieldDescriptorProto_TYPE_INT64, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendVarint(dst, uint64(col.(*array.Int64).Value(i)))
+			return appendInt(dst, col.(*array.Int64).Value(i))
 		}, nil
 	case arrow.FLOAT32:
 		return descriptorpb.FieldDescriptorProto_TYPE_FLOAT, func(dst []byte, col arrow.Array, i int) []byte {
@@ -126,11 +128,12 @@ func valueFor(f arrow.Field) (descriptorpb.FieldDescriptorProto_Type, appendValu
 	case arrow.DECIMAL128:
 		scale := int(f.Type.(*arrow.Decimal128Type).Scale)
 		return descriptorpb.FieldDescriptorProto_TYPE_STRING, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendBytes(dst, arrowtext.AppendDecimal(nil, col.(*array.Decimal128).Value(i), scale))
+			var text [maxDecimalText]byte
+			return protowire.AppendBytes(dst, arrowtext.AppendDecimal(text[:0], col.(*array.Decimal128).Value(i), scale))
 		}, nil
 	case arrow.STRING:
 		return descriptorpb.FieldDescriptorProto_TYPE_STRING, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendString(dst, col.(*array.String).Value(i))
+			return appendText(dst, col.(*array.String).Value(i))
 		}, nil
 	case arrow.BINARY:
 		return descriptorpb.FieldDescriptorProto_TYPE_BYTES, func(dst []byte, col arrow.Array, i int) []byte {
@@ -138,22 +141,43 @@ func valueFor(f arrow.Field) (descriptorpb.FieldDescriptorProto_Type, appendValu
 		}, nil
 	case arrow.DATE32:
 		return descriptorpb.FieldDescriptorProto_TYPE_INT32, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendVarint(dst, uint64(int64(col.(*array.Date32).Value(i))))
+			return appendInt(dst, int64(col.(*array.Date32).Value(i)))
 		}, nil
 	case arrow.TIMESTAMP:
 		if unit := f.Type.(*arrow.TimestampType).Unit; unit != arrow.Microsecond {
 			return 0, nil, fmt.Errorf("timestamp unit %s, want microseconds", unit)
 		}
 		return descriptorpb.FieldDescriptorProto_TYPE_INT64, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendVarint(dst, uint64(int64(col.(*array.Timestamp).Value(i))))
+			return appendInt(dst, int64(col.(*array.Timestamp).Value(i)))
 		}, nil
 	case arrow.TIME64:
 		return 0, nil, fmt.Errorf("a time of day has no Delta equivalent for Zerobus")
 	default:
-		return descriptorpb.FieldDescriptorProto_TYPE_STRING, func(dst []byte, col arrow.Array, i int) []byte {
-			return protowire.AppendString(dst, col.ValueStr(i))
-		}, nil
+		return 0, nil, fmt.Errorf("type %s has no Zerobus record form", f.Type)
 	}
+}
+
+// maxDecimalText bounds the decimal text of a Decimal128: a sign, 39 digits, a
+// point and a leading zero, or up to 38 more zeros for a negative scale.
+const maxDecimalText = 80
+
+// appendInt appends v in the int32 and int64 wire form: its two's complement
+// as a varint.
+func appendInt(dst []byte, v int64) []byte {
+	return protowire.AppendVarint(dst, uint64(v)) //nolint:gosec // two's complement is the wire form
+}
+
+// appendText appends s as a string value, with each invalid UTF-8 byte
+// replaced by U+FFFD.
+func appendText(dst []byte, s string) []byte {
+	if utf8.ValidString(s) {
+		return protowire.AppendString(dst, s)
+	}
+	valid := make([]byte, 0, len(s)+8)
+	for _, r := range s {
+		valid = utf8.AppendRune(valid, r)
+	}
+	return protowire.AppendBytes(dst, valid)
 }
 
 // wireType is the wire encoding of a scalar field type.

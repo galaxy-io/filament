@@ -16,12 +16,11 @@ import (
 // jsonValue appends one non-null value of a column as JSON.
 type jsonValue func(dst []byte, col arrow.Array, i int) ([]byte, error)
 
-// rowEncoder renders Arrow rows as the JSON records of the persistent streams
-// earlier releases created. The server reads them against the Delta table:
-// DATE is days since
-// the epoch, TIMESTAMP and TIMESTAMP_NTZ are microseconds since the epoch,
-// DECIMAL is decimal text, BINARY is base64, and every column that lands as
-// STRING, JSON included, is a JSON string.
+// rowEncoder renders Arrow rows as the JSON records of a version 1 persistent
+// stream. The server reads them against the Delta table: DATE is days since the
+// epoch, TIMESTAMP and TIMESTAMP_NTZ are microseconds since the epoch, DECIMAL
+// is decimal text, BINARY is base64, and every column that lands as STRING,
+// JSON included, is a JSON string.
 type rowEncoder struct {
 	keys []string
 	vals []jsonValue

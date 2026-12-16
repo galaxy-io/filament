@@ -31,18 +31,18 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filamen
 			return err
 		}
 	}
+	arrowSchema := arrowbatch.Schema(schema)
 	var enc encoders
 	if s.persistent != nil {
 		var err error
-		rows := arrowbatch.Schema(schema)
-		if enc.proto, err = protorow.New(rows); err != nil {
+		if enc.proto, err = protorow.New(arrowSchema); err != nil {
 			return fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
 		}
-		if enc.json, err = newRowEncoder(rows); err != nil {
+		if enc.json, err = newRowEncoder(arrowSchema); err != nil {
 			return fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
 		}
 	}
-	if err := s.openArrowStream(ctx, resource, conformSchema(arrowbatch.Schema(schema))); err != nil {
+	if err := s.openArrowStream(ctx, resource, conformSchema(arrowSchema)); err != nil {
 		return err
 	}
 	if s.persistent != nil {
