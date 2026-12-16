@@ -60,7 +60,38 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
   </Step>
 
   <Step title="Prepare Snowflake">
-    Create the key pair, role, warehouse, database and service user as in [Prepare Snowflake](/pages/how-to/postgres-to-snowflake#prepare-snowflake). One service user can serve every pipeline.
+    Generate a key pair for the service user. The last command prints the public key.
+
+    ```sh Terminal
+    openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out filament_key.p8 -nocrypt
+    openssl rsa -in filament_key.p8 -pubout -out filament_key.pub
+    grep -v '^-----' filament_key.pub | tr -d '\n'
+    ```
+
+    As an account administrator, create the role, warehouse, database and user.
+
+    ```sql Snowflake
+    USE ROLE SECURITYADMIN;
+    CREATE ROLE IF NOT EXISTS FILAMENT_ROLE;
+    GRANT ROLE FILAMENT_ROLE TO ROLE SYSADMIN;
+
+    USE ROLE SYSADMIN;
+    CREATE WAREHOUSE IF NOT EXISTS FILAMENT_WAREHOUSE
+      WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
+    CREATE DATABASE IF NOT EXISTS FILAMENT_DATABASE;
+    GRANT USAGE ON WAREHOUSE FILAMENT_WAREHOUSE TO ROLE FILAMENT_ROLE;
+    GRANT USAGE, CREATE SCHEMA ON DATABASE FILAMENT_DATABASE TO ROLE FILAMENT_ROLE;
+
+    USE ROLE SECURITYADMIN;
+    CREATE USER IF NOT EXISTS FILAMENT_USER
+      TYPE = SERVICE DEFAULT_ROLE = FILAMENT_ROLE DEFAULT_WAREHOUSE = FILAMENT_WAREHOUSE;
+    GRANT ROLE FILAMENT_ROLE TO USER FILAMENT_USER;
+    ALTER USER FILAMENT_USER SET BINARY_INPUT_FORMAT = 'BASE64';
+    ALTER USER FILAMENT_USER SET TIMESTAMP_INPUT_FORMAT = 'AUTO';
+    ALTER USER FILAMENT_USER SET RSA_PUBLIC_KEY = '<PUBLIC_KEY_BODY>';
+    ```
+
+    Replace `<PUBLIC_KEY_BODY>` with the key you printed. Filament creates the destination schema, so `FILAMENT_ROLE` owns it.
   </Step>
 
   <Step title="Connect both ends">

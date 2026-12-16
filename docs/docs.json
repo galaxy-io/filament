@@ -162,21 +162,20 @@
                     "expanded": true,
                     "pages": [
                       "pages/how-to/postgres-to-iceberg",
-                      "pages/how-to/postgres-to-snowflake",
-                      "pages/how-to/postgres-to-bigquery",
                       "pages/how-to/postgres-to-clickhouse",
+                      "pages/how-to/postgres-to-bigquery",
                       "pages/how-to/mysql-to-iceberg",
-                      "pages/how-to/mysql-to-snowflake",
-                      "pages/how-to/mysql-to-clickhouse"
+                      "pages/how-to/mysql-to-clickhouse",
+                      "pages/how-to/mysql-to-snowflake"
                     ]
                   },
                   {
                     "group": "Sync apps and events",
                     "expanded": true,
                     "pages": [
-                      "pages/how-to/stripe-to-snowflake",
+                      "pages/how-to/webhooks-to-iceberg",
                       "pages/how-to/hubspot-to-clickhouse",
-                      "pages/how-to/webhooks-to-iceberg"
+                      "pages/how-to/stripe-to-snowflake"
                     ]
                   }
                 ]
@@ -296,19 +295,19 @@
                     "group": "Sinks",
                     "expanded": true,
                     "pages": [
+                      "pages/connectors/sinks/iceberg",
+                      "pages/connectors/sinks/clickhouse",
                       "pages/connectors/sinks/postgres",
                       "pages/connectors/sinks/mysql",
                       "pages/connectors/sinks/sqlserver",
                       "pages/connectors/sinks/kafka",
                       "pages/connectors/sinks/nats",
-                      "pages/connectors/sinks/clickhouse",
                       "pages/connectors/sinks/databricks-zerobus",
                       "pages/connectors/sinks/motherduck",
                       "pages/connectors/sinks/snowflake",
                       "pages/connectors/sinks/bigquery",
                       "pages/connectors/sinks/redshift",
                       "pages/connectors/sinks/meilisearch",
-                      "pages/connectors/sinks/iceberg",
                       "pages/connectors/sinks/gcs",
                       "pages/connectors/sinks/aws-s3",
                       "pages/connectors/sinks/standard-output"
@@ -441,6 +440,10 @@
     {
       "source": "/pages/connectors/sinks/stdout",
       "destination": "/pages/connectors/sinks/standard-output"
+    },
+    {
+      "source": "/pages/how-to/postgres-to-snowflake",
+      "destination": "/pages/how-to/postgres-to-iceberg"
     }
   ]
 }

@@ -21,11 +21,11 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
   <Card title="Iceberg" href="/pages/connectors/sinks/iceberg">
     Parquet tables in your lake.
   </Card>
-  <Card title="Snowflake" href="/pages/connectors/sinks/snowflake">
-    Typed warehouse tables.
-  </Card>
   <Card title="ClickHouse" href="/pages/connectors/sinks/clickhouse">
     MergeTree tables.
+  </Card>
+  <Card title="Snowflake" href="/pages/connectors/sinks/snowflake">
+    Typed warehouse tables.
   </Card>
 </CardGroup>
 
@@ -100,18 +100,18 @@ documented in
 
 | Sink | ID | Preview | Writes |
 |---|---|---|---|
+| [Iceberg](/pages/connectors/sinks/iceberg) | `iceberg` | No | Parquet tables. Data commits per resource at run end |
+| [ClickHouse](/pages/connectors/sinks/clickhouse) | `clickhouse` | No | MergeTree tables. Atomic replace via staging, no CDC |
 | [PostgreSQL](/pages/connectors/sinks/postgres) | `postgres` | No | Typed tables. Replace, append, upsert, and CDC merge |
 | [MySQL](/pages/connectors/sinks/mysql) | `mysql` | No | Typed tables. Same write policies as the PostgreSQL sink |
 | [SQL Server and Azure SQL](/pages/connectors/sinks/sqlserver) | `sqlserver`, `azuresql` | Yes | Typed tables through bulk copy. Same write policies as the PostgreSQL sink |
 | [NATS JetStream](/pages/connectors/sinks/nats) | `nats` | No | Acknowledged JSON messages. Bounded and continuous append |
 | [Kafka](/pages/connectors/sinks/kafka) | `kafka` | No | Acknowledged JSON or raw messages. Bounded and continuous append |
-| [ClickHouse](/pages/connectors/sinks/clickhouse) | `clickhouse` | No | MergeTree tables. Atomic replace via staging, no CDC |
 | [Databricks Zerobus](/pages/connectors/sinks/databricks-zerobus) | `databrickszerobus` | Yes | Delta tables through the Zerobus Ingest API. Append only, CDC as history rows. Worker `-libc` image only |
 | [MotherDuck](/pages/connectors/sinks/motherduck) | `motherduck` | Yes | Cloud DuckDB tables through the bulk appender. Worker `-libc` image only |
 | [Snowflake](/pages/connectors/sinks/snowflake) | `snowflake` | Yes | Typed tables loaded from staged Parquet batches |
 | [Amazon Redshift](/pages/connectors/sinks/redshift) | `redshift` | Yes | Typed tables loaded from S3-staged Parquet manifests |
 | [Meilisearch](/pages/connectors/sinks/meilisearch) | `meilisearch` | Yes | Search documents, one index per resource. Add or replace by primary key |
-| [Iceberg](/pages/connectors/sinks/iceberg) | `iceberg` | No | Parquet tables. Data commits per resource at run end |
 | [Google BigQuery](/pages/connectors/sinks/bigquery) | `bigquery` | No | Typed tables through the Storage Write API. Snapshot, incremental, and CDC |
 | [Amazon S3](/pages/connectors/sinks/aws-s3) | `s3` | No | NDJSON objects, one per resource per run |
 | [Google Cloud Storage](/pages/connectors/sinks/gcs) | `gcs` | Yes | NDJSON, JSON, or Parquet objects, one per resource per run |
