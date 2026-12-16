@@ -556,7 +556,8 @@ verifier:
       separator: ","               # between pairs, default ","
       prefix: ""                   # before each signature, such as "sha256=" or "v0="
       encoding: hex                # hex or base64
-    timestamp: {pair: t, tolerance_seconds: 300}   # or {header: X-Slack-Request-Timestamp}
+    timestamp: {pair: t, tolerance_seconds: 300}   # or {header: X-Slack-Request-Timestamp}, or {body: webhookTimestamp} (Linear)
+                                   # format: unix (default), unix_ms or http_date. A body timestamp is signed with the body
     signed: "{timestamp}.{body}"   # over {body}, {timestamp}, {delivery_id}. Default {body}
     delivery_id: {body: id}        # or {header: X-GitHub-Delivery}
     key: {prefix: whsec_, encoding: base64}         # how the stored secret becomes the key. Default raw
