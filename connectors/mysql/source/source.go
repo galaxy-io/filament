@@ -214,6 +214,19 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 		_ = resolved.Tunnel.Close()
 		return fmt.Errorf("mysql source: ping: %w", err)
 	}
+	// Under tls=preferred the driver falls back to plaintext, which the
+	// replication client cannot, so it follows what this connection got.
+	if s.binlogTLS != nil && mc.AllowFallbackToPlaintext {
+		var name, cipher string
+		if err := db.QueryRowContext(ctx, "SHOW SESSION STATUS LIKE 'Ssl_cipher'").Scan(&name, &cipher); err != nil {
+			_ = db.Close()
+			_ = resolved.Tunnel.Close()
+			return fmt.Errorf("mysql source: read the connection's TLS cipher: %w", err)
+		}
+		if cipher == "" {
+			s.binlogTLS = nil
+		}
+	}
 	s.db = db
 	return nil
 }
