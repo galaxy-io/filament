@@ -270,8 +270,10 @@ func TestTrackerNormalizesColonLessInitial(t *testing.T) {
 }
 
 func TestStructuredWatermarkBody(t *testing.T) {
-	spec := manifest.IncrementalSpec{CursorField: "changed", Comparator: "time", InjectInto: "body", StartParam: "filters", OverlapSeconds: 60,
-		BodyValue: []any{map[string]any{"gte": map[string]any{"audit.changed": "{{ state.value }}"}}}}
+	spec := manifest.IncrementalSpec{
+		CursorField: "changed", Comparator: "time", InjectInto: "body", StartParam: "filters", OverlapSeconds: 60,
+		BodyValue: []any{map[string]any{"gte": map[string]any{"audit.changed": "{{ state.value }}"}}},
+	}
 	for _, seed := range []string{"", "2026-01-02T00:01:00Z"} {
 		tracker, err := New(spec, "items", seed)
 		if err != nil {
