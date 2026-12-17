@@ -15,7 +15,25 @@ regression coverage. Live tenant reads have not been validated.
 Use `servicetitan@v2` to select API v2. `servicetitan` resolves to this
 default version.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **ServiceTitan** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-servicetitan.png" alt="The ServiceTitan source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-servicetitan --source-connector servicetitan
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Default | Description |
 |---|---|---|
@@ -33,6 +51,9 @@ page. It does not establish access to every API family. See the official
 [API documentation](https://developer.servicetitan.io/docs/apis).
 
 ## Resources
+
+<AccordionGroup>
+<Accordion title="Show all resources">
 
 The table lists the OAuth read scope required by each endpoint. Resource links
 open the corresponding ServiceTitan API reference. Enable the scopes for your
@@ -170,7 +191,7 @@ Saved reports from the Reporting API and the Marketing Ads module are outside
 this resource set. Transactional lists that duplicate an export feed are left
 out in favor of the export.
 
-### Forms and job cost
+**Forms and job cost**
 
 `form_submissions` holds one row per submission with `formId`, `formName`,
 `owners`, and the answered `units` kept as JSON, so readings and
@@ -183,7 +204,7 @@ codes and location hourly rates. `location_labor_rates` rows carry
 `intacct_business_units` maps business units to Intacct class, department and
 location.
 
-### Tasks
+**Tasks**
 
 `tasks` holds one row per task, including closed and inactive tasks. Comments,
 attachments, and subtasks stay as JSON on the task. ServiceTitan gives subtasks
@@ -194,7 +215,7 @@ files are not downloaded.
 `employeeTaskTypeId`, `employeeTaskSourceId`, and `employeeTaskResolutionId` on
 each task. `assignedToId` and `reportedById` refer to employees.
 
-### Accounting and inventory relationships
+**Accounting and inventory relationships**
 
 `journal_entries` provides `syncStatus`, including `OutOfSync`, plus
 `versionId` and `lastSyncVersionId` for checking whether an entry changed after
@@ -220,7 +241,11 @@ external data remain JSON. Vendor external data for a particular application
 requires an `externalDataApplicationGuid` selector, which this connector does
 not expose.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All 116 resources support full reads. Incremental reads are available for 54
 export and timestamp based resources. ServiceTitan export feeds use the opaque
@@ -231,7 +256,7 @@ submission's modification date. Use incremental upsert for
 mutable export records. The first incremental run reads the complete export
 before saving a checkpoint.
 
-Full reads are the only supported mode for these resources:
+Full reads are the only supported mode for these resources.
 
 - Accounting resources other than `invoices`, `invoice_items`, `payments`, and
   `inventory_bills_export`.
@@ -260,7 +285,10 @@ Use it for `technician_shifts`, which can be deleted upstream.
 `inventory_bills_export` and `inventory_receipts_export` support incremental
 reads. Their corresponding list resources support full reads only.
 
-## Behavior
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
 
 Export requests use `includeRecentChanges=false`, accepting ServiceTitan's
 approximately 15-minute export visibility delay. A saved export token advances
@@ -295,3 +323,6 @@ Export upserts use Filament's insertion-order version policy. If an export
 returns an older version after a newer one, the older record can replace the
 newer destination row. Keep separate tenants in separate destination tables or
 namespaces.
+
+</Accordion>
+</AccordionGroup>

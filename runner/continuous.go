@@ -332,6 +332,12 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 	if state.LastEpoch != nil {
 		epoch = state.LastEpoch.Epoch + 1
 	}
+	// certified follows the store's evidence snapshot, advanced by each
+	// certified epoch, so every Begin resumes from what is durable.
+	certified := filament.MergeEvidence(state.CommittedEvidence, nil)
+	// A replay only happens as an attempt starts, so whether it repeats is
+	// decided once, from the state the session opened with.
+	repeats := replayRepeats(cfg.Source.Spec(), state, spec.Resources)
 	for count := 0; cfg.MaxEpochs == 0 || count < cfg.MaxEpochs; count++ {
 		if stop.stopping.Load() {
 			return nil
@@ -343,7 +349,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := p.BindEpoch(ref); err != nil {
 			return err
 		}
-		if err := dst.Begin(runCtx); err != nil {
+		if err := beginEpoch(runCtx, spec, dst, certified, repeats); err != nil {
 			return err
 		}
 		*activeEpoch = &ref
@@ -368,8 +374,8 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		// Check source coverage before making destination effects durable.
 		// SealEpoch has verified every Apply receipt. Commit confirms durability
 		// for those exact writes; source epoch identity stays inside the runner.
-		for resource, total := range proof.Resources() {
-			commit.Certificate.Receipts = append(commit.Certificate.Receipts, filament.EpochReceipt{Resource: resource, Rows: total.Rows, Bytes: total.Bytes})
+		if commit.Certificate.Receipts, err = epochReceipts(spec, dst, proof.Resources()); err != nil {
+			return err
 		}
 		if err := commit.ValidateCompletion(cfg.Codecs); err != nil {
 			return err
@@ -392,6 +398,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		}
 		// Publish only certified progress, never tentative Apply results. A lost
 		// commit response verified above has the same durable outcome.
+		certified = filament.MergeEvidence(certified, commit.Certificate.Receipts)
 		publishCertified(cfg, dst, commit.Certificate.Receipts)
 		// Historical lookup alone does not authorize acknowledgement.
 		if err := cfg.Store.RenewLease(runCtx, lease, cfg.LeaseTTL); err != nil {
@@ -399,7 +406,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		}
 		// The epoch is certified, so a shutdown that cuts the acknowledgement
 		// short loses nothing: the next attempt acknowledges durable progress.
-		if err := session.Acknowledge(runCtx, coverage); err != nil {
+		if err := session.Acknowledge(readCtx, coverage); err != nil {
 			return stop.interrupted(runCtx, err)
 		}
 		measureBaselines(runCtx, cfg, coverage, time.Now())

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +25,9 @@ import (
 	"github.com/galaxy-io/filament"
 	pgsink "github.com/galaxy-io/filament/connectors/postgres/sink"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
+	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/runner"
+	"github.com/galaxy-io/filament/schema"
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
 
@@ -125,10 +128,7 @@ func TestContinuousCDCTransformToPostgres(t *testing.T) {
 		Membership:         map[string]filament.ReplicationStreamResourceStatus{"people": filament.ReplicationStreamResourceActive},
 	}}
 
-	// attempt runs one continuous attempt with transform until ready reports
-	// the destination caught up, then shuts it down the way a worker drains.
-	attempt := func(token int64, transform string, ready func([]person) bool) {
-		t.Helper()
+	config := func(token int64, transform string) runner.ContinuousConfig {
 		ref := filament.AttemptRef{RunID: filament.RunID(fmt.Sprintf("run-%d", token)), ExecutionID: fmt.Sprintf("execution-%d", token), StreamID: streamID, Generation: 1, Token: token}
 		version := fmt.Sprintf("version-%d", token)
 		store.admit(ref, version)
@@ -142,15 +142,22 @@ func TestContinuousCDCTransformToPostgres(t *testing.T) {
 			Options:        filament.RunOptions{Execution: filament.ExecutionContinuous},
 			Transform:      transform,
 		}
+		return runner.ContinuousConfig{
+			Enabled: true, Spec: spec, Store: store, Source: src, Sink: pgsink.New(),
+			NewSink: func() (filament.Sink, error) { return pgsink.New(), nil },
+			Codecs:  src, Boundary: filament.Boundary{MaxRecords: 100, MaxWait: 200 * time.Millisecond, MaxAge: 200 * time.Millisecond},
+			LeaseTTL: 30 * time.Second, DrainTimeout: 10 * time.Second,
+		}
+	}
+	// attempt runs one continuous attempt with transform until ready reports
+	// the destination caught up, then shuts it down the way a worker drains.
+	attempt := func(token int64, transform string, ready func([]person) bool) {
+		t.Helper()
+		cfg := config(token, transform)
 		runCtx, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() {
-			done <- runner.RunContinuous(runCtx, runner.ContinuousConfig{
-				Enabled: true, Spec: spec, Store: store, Source: src, Sink: pgsink.New(),
-				NewSink: func() (filament.Sink, error) { return pgsink.New(), nil },
-				Codecs:  src, Boundary: filament.Boundary{MaxRecords: 100, MaxWait: 200 * time.Millisecond, MaxAge: 200 * time.Millisecond},
-				LeaseTTL: 30 * time.Second, DrainTimeout: 10 * time.Second,
-			})
+			done <- runner.RunContinuous(runCtx, cfg)
 		}()
 		defer func() {
 			stop()
@@ -199,6 +206,55 @@ func TestContinuousCDCTransformToPostgres(t *testing.T) {
  UPDATE people SET name = 'alicia' WHERE id = 1;`)
 	v2 := `{"version":1,"resources":{"people":{"steps":[{"compute":{"name":{"lower":{"col":"name"}},"tag":"v2"}}]}}}`
 	attempt(2, v2, want(person{1, "alicia", "v2"}, person{2, "BOBBY", "v1"}, person{4, "DAVE", "v1"}, person{5, "erin", "v2"}))
+
+	// A removed required column must block the attempt before any replacement
+	// column or new row reaches the destination.
+	table := pgx.Identifier{namespace, "people"}.Sanitize()
+	exec("ALTER TABLE " + table + " ALTER COLUMN tag SET NOT NULL")
+	v3 := strings.Replace(v2, `"tag"`, `"label"`, 1)
+	checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	err = runner.RunContinuous(checkCtx, config(3, v3))
+	if !errors.Is(err, schema.ErrBlocked) || !strings.Contains(err.Error(), "tag") {
+		t.Fatalf("expected schema block for tag, got %v", err)
+	}
+	var added bool
+	if err := pg.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=$1 AND table_name='people' AND column_name='label')`, namespace).Scan(&added); err != nil || added {
+		t.Fatalf("replacement column added=%v err=%v", added, err)
+	}
+	// Once a default supplies the old column, new rows can use the new layout.
+	exec("ALTER TABLE " + table + " ALTER COLUMN tag SET DEFAULT 'legacy'")
+	exec("INSERT INTO people VALUES (6, 'frank')")
+	attempt(4, v3, func(rows []person) bool { return len(rows) == 5 && rows[4] == (person{6, "frank", "legacy"}) })
+	var label string
+	if err := pg.Pool().QueryRow(ctx, "SELECT label FROM "+table+" WHERE id=6").Scan(&label); err != nil || label != "v2" {
+		t.Fatalf("label=%q err=%v", label, err)
+	}
+}
+
+// A non-CDC transform can add a required column to an already populated table.
+func TestPostgresTransformRequiredAddition(t *testing.T) {
+	pg := testcontainers.SharedPostgres(t)
+	ctx := t.Context()
+	ns := "stream_" + uuid.NewString()[:8]
+	plan, err := filament.PlanContinuousWrite(filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Delivery: filament.DeliveryReplayableAtLeastOnce}}, pgsink.New().Spec(), filament.WriteAppend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := pgsink.New()
+	spec := filament.RunSpec{Run: "test", Transform: `{"version":1,"resources":{"events":{"steps":[{"compute":{"label":"new"}}]}}}`, Sink: filament.Ref{Config: map[string]any{"dsn": pg.DSN(), "schema": ns}}, Resources: []string{"events"}, WritePolicies: map[string]filament.WritePolicy{"events": plan.Policy}}
+	if err := sink.Open(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close(ctx)
+	table := pgx.Identifier{ns, "events"}.Sanitize()
+	if _, err := pg.Pool().Exec(ctx, "CREATE TABLE "+table+" (id bigint); INSERT INTO "+table+" VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	model := rowmodel.Schema{Resource: "events", Fields: []rowmodel.Field{{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "label", Logical: rowmodel.LogicalString}}}
+	if err := sink.EnsureSchema(ctx, "events", model); !errors.Is(err, schema.ErrBlocked) || !strings.Contains(err.Error(), "label") {
+		t.Fatalf("expected schema block for label, got %v", err)
+	}
 }
 
 // destination reads the transformed rows in id order.

@@ -67,6 +67,25 @@ func TestMySQLContinuousCDCSuite(t *testing.T) {
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "bigint"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
 }
 
+// Three large values fit in a 64 MiB window. The fourth only overflows
+// on replay, and its update belongs to the binlog.
+func TestMySQLContinuousCDCWindowOverflowReplay(t *testing.T) {
+	a := mysqlAdapter{db: suiteServer(t), key: "bigint", wide: true}
+	cdcsuite.RunWindowOverflow(t, a, func(table string, first, last int) {
+		t.Helper()
+		if _, err := a.db.DB.ExecContext(t.Context(), "UPDATE "+table+" SET value = REPEAT('a', 17000000) WHERE id BETWEEN ? AND ?", first, last); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestMySQLContinuousCDCWindowResizeReplay(t *testing.T) {
+	initial := mysqlAdapter{db: suiteServer(t), key: "bigint", pageSize: 2}
+	resumed := initial
+	resumed.pageSize = 1
+	cdcsuite.RunWindowResize(t, initial, resumed, 200)
+}
+
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})

@@ -167,6 +167,28 @@ func TestDropBaselineCursors(t *testing.T) {
 	}
 }
 
+func TestBaselineUnfinished(t *testing.T) {
+	position := func(c BaselineCursor) filament.Position {
+		t.Helper()
+		p, err := c.Position(testBaselineCodec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	committed := filament.DomainPositions{
+		logDomain:                         logPos(5),
+		BaselineDomain(logDomain, "done"): position(BaselineCursor{Generation: 1, Seq: 2, Anchor: []byte(`{}`), Done: true}),
+		BaselineDomain(logDomain, "open"): position(BaselineCursor{Generation: 1, Seq: 2, Anchor: []byte(`{}`)}),
+		BaselineDomain(logDomain, "bad"):  {Codec: testBaselineCodec, Value: []byte("not json")},
+	}
+	for table, want := range map[string]bool{"done": false, "open": true, "bad": true, "none": false} {
+		if got := BaselineUnfinished(committed, table); got != want {
+			t.Errorf("BaselineUnfinished(%s) = %v, want %v", table, got, want)
+		}
+	}
+}
+
 func TestPlanBaselines(t *testing.T) {
 	done := BaselineCursor{Generation: 2, Seq: 5, Done: true}
 	open := BaselineCursor{Generation: 1, Seq: 2}

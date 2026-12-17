@@ -159,11 +159,21 @@ func TestConnectionExecutionModesFollowIngestion(t *testing.T) {
 	}
 }
 
+type messageSplitSource struct{ splitSource }
+
+func (s messageSplitSource) Spec() filament.ConnectorSpec {
+	spec := s.splitSource.Spec()
+	spec.Name = "messagesplit"
+	spec.Stream.Input = filament.InputMessages
+	return spec
+}
+
 // A continuous edge validates its transform against the source schema the
 // way a bounded edge does, rather than refusing transforms outright.
 func TestValidatePipelineChecksContinuousTransform(t *testing.T) {
 	sources := registry.NewSources()
 	sources.Register("splitsource", func() filament.Source { return splitSource{} })
+	sources.Register("messagesplit", func() filament.Source { return messageSplitSource{} })
 	sinks := registry.NewSinks()
 	sinks.Register("leversink", func() filament.Sink { return leverSink{} })
 	api := New(worker.Local(sources, sinks), continuousMemory{Store: sqlite.NewMemory()}, nil, nil)
@@ -175,7 +185,8 @@ func TestValidatePipelineChecksContinuousTransform(t *testing.T) {
 		return resp.Msg.GetConnection().GetId()
 	}
 	src, snk := create(ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, "splitsource"), create(ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK, "leversink")
-	validate := func(expr any) *ingestionv1.EdgeValidation {
+	messages := create(ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, "messagesplit")
+	validate := func(src string, expr any) *ingestionv1.EdgeValidation {
 		t.Helper()
 		def, err := structpb.NewStruct(map[string]any{
 			"version":   1,
@@ -203,10 +214,17 @@ func TestValidatePipelineChecksContinuousTransform(t *testing.T) {
 		}
 		return edge
 	}
-	if edge := validate("vip"); len(edge.GetErrors()) > 0 {
+	if edge := validate(src, "vip"); len(edge.GetErrors()) > 0 {
 		t.Fatalf("valid transform refused: %v", edge.GetErrors())
 	}
-	edge := validate(map[string]any{"upper": map[string]any{"col": "missing"}})
+	payload := map[string]any{"upper": map[string]any{"col": "missing"}}
+	if edge := validate(messages, payload); len(edge.GetErrors()) != 0 {
+		t.Fatalf("inferred payload refused: %v", edge.GetErrors())
+	}
+	if edge := validate(messages, map[string]any{"upper": 42}); len(edge.GetErrors()) == 0 {
+		t.Fatal("accepted invalid expression on message stream")
+	}
+	edge := validate(src, payload)
 	if !slices.ContainsFunc(edge.GetErrors(), func(e *ingestionv1.ValidationError) bool { return e.GetField() != "execution_mode" }) {
 		t.Fatalf("unknown column not reported: %v", edge.GetErrors())
 	}

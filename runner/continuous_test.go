@@ -61,6 +61,7 @@ func (s *continuousTestStore) CommitEpoch(_ context.Context, r filament.EpochCom
 	}
 	c := filament.CommittedEpoch{Certificate: r.Certificate.Clone(), CommittedAt: time.Now()}
 	s.cert = &c
+	s.state.CommittedEvidence = filament.MergeEvidence(s.state.CommittedEvidence, r.Certificate.Receipts)
 	s.revisions = append(s.revisions, r.Certificate.Ref.MembershipRevision)
 	if len(r.Certificate.Coverage.Activated) > 0 {
 		s.state.MembershipRevision++
@@ -100,19 +101,22 @@ type continuousTestSource struct {
 	// observed records the revisions MembershipChanged reported.
 	observed []int64
 	filament.Source
-	store  *continuousTestStore
-	writer arrowbatch.RowWriter
-	ack    int
-	block  bool
-	opened chan struct{}
+	store      *continuousTestStore
+	writer     arrowbatch.RowWriter
+	ack        int
+	ackStarted chan struct{}
+	block      bool
+	opened     chan struct{}
+	// ordering is the ordering the source's stream capabilities promise.
+	ordering []filament.Ordering
 }
 
 func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error) {
 	return streamkit.OpaqueCodec{}, nil
 }
 
-func (*continuousTestSource) Spec() filament.ConnectorSpec {
-	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Delivery: filament.DeliveryReplayableAtLeastOnce}}
+func (s *continuousTestSource) Spec() filament.ConnectorSpec {
+	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Ordering: s.ordering, Delivery: filament.DeliveryReplayableAtLeastOnce}}
 }
 
 func (*continuousTestSource) Configure(context.Context, filament.Config) error { return nil }
@@ -177,7 +181,12 @@ func (s *continuousTestSource) MembershipChanged(revision int64) {
 	s.observed = append(s.observed, revision)
 }
 
-func (s *continuousTestSource) Acknowledge(context.Context, filament.Coverage) error {
+func (s *continuousTestSource) Acknowledge(ctx context.Context, _ filament.Coverage) error {
+	if s.ackStarted != nil {
+		close(s.ackStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	if s.store.cert == nil {
@@ -457,6 +466,31 @@ func (s *blockingCommitSink) Commit(ctx context.Context) error {
 		return err
 	}
 	return s.continuousTestSink.Commit(ctx)
+}
+
+func TestContinuousShutdownInterruptsAcknowledgement(t *testing.T) {
+	cfg, store, src, _ := continuousFixture(t)
+	src.ackStarted = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- RunContinuous(ctx, cfg) }()
+	select {
+	case <-src.ackStarted:
+		cancel()
+	case err := <-done:
+		t.Fatalf("ended before acknowledgement: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("acknowledgement never started")
+	}
+	select {
+	case err := <-done:
+		if err != nil || store.cert == nil || store.state.Attempt.Termination != filament.AttemptClean {
+			t.Fatalf("shutdown after certification: %v, attempt=%+v", err, store.state.Attempt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not interrupt acknowledgement")
+	}
 }
 
 func TestContinuousShutdownFinishesCommitInProgress(t *testing.T) {

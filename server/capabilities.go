@@ -272,7 +272,7 @@ func (a *Server) validateEdge(ctx context.Context, edge *ingestionv1.PipelineEdg
 
 	a.resourceBreakdown(ctx, edge, from, *srcConn, snkSpec, chosen, supportedReadModes, probes, ev)
 	validateEdgeSelections(ctx, edge, from, *srcConn, srcSpec, chosen, probes, ev)
-	a.validateEdgeTransform(ctx, filament.TenantID(tenant), edge, from, *srcConn, filament.IsCDCIngestion(chosen), probes, ev)
+	a.validateEdgeTransform(ctx, filament.TenantID(tenant), edge, from, *srcConn, filament.IsCDCIngestion(chosen), false, probes, ev)
 	return nil
 }
 
@@ -407,7 +407,7 @@ func edgeColumns(edge *ingestionv1.PipelineEdge, resource string) []string {
 // every resource it names, so a definition the source no longer satisfies
 // fails validation rather than the run. Issues carry the definition path the
 // builder uses to place them.
-func (a *Server) validateEdgeTransform(ctx context.Context, tenant filament.TenantID, edge *ingestionv1.PipelineEdge, from *ingestionv1.PipelineNode, srcConn filament.Connection, cdc bool, probes *nodeInspections, ev *ingestionv1.EdgeValidation) {
+func (a *Server) validateEdgeTransform(ctx context.Context, tenant filament.TenantID, edge *ingestionv1.PipelineEdge, from *ingestionv1.PipelineNode, srcConn filament.Connection, cdc, messages bool, probes *nodeInspections, ev *ingestionv1.EdgeValidation) {
 	if !compile.HasTransform(edge) {
 		return
 	}
@@ -445,6 +445,11 @@ func (a *Server) validateEdgeTransform(ctx context.Context, tenant filament.Tena
 			return
 		}
 		if _, _, err := transform.Analyze(def, rowmodel.InputFor(*inspection.Schema, edgeColumns(edge, resource), cdc), transform.WithContracts(contracts)); err != nil {
+			// Message discovery can expose only metadata until the first batch.
+			var issues *transform.Errors
+			if messages && errors.As(err, &issues) && issues.OnlyMissingColumns() {
+				continue
+			}
 			transformErrors(ev, err)
 		}
 	}
@@ -912,7 +917,7 @@ func (a *Server) validateContinuousEdge(ctx context.Context, tenant filament.Ten
 	// bounded CDC run does.
 	ref := filament.Ref{Connector: srcConn.Connector, Config: compile.MergeConfig(srcConn.Config, convert.StructMap(from.Config))}
 	cdc := filament.ReplicationFor(srcSpec, filament.NewConfig(ref.Config)) == filament.ReplicationCDC
-	a.validateEdgeTransform(ctx, tenant, edge, from, *srcConn, cdc, probes, ev)
+	a.validateEdgeTransform(ctx, tenant, edge, from, *srcConn, cdc, srcSpec.Stream != nil && srcSpec.Stream.Input == filament.InputMessages, probes, ev)
 	var resources []string
 	if edge.Resource != "" {
 		resources = []string{edge.Resource}
