@@ -42,7 +42,9 @@ const PipelineSettingsPage: FC = () => {
         <PipelineSettingsPageSchedule />
         <PipelineSettingsPageNotifications />
         <PipelineSettingsPageResourceFailures key={String(data.pipeline.failOnError)} />
-        <PipelineSettingsPageConformance key={String(data.pipeline.disableConformance)} />
+        <PipelineSettingsPageConformance
+          key={`${data.pipeline.id}:${data.pipeline.disableConformance}`}
+        />
         <PipelineSettingsPageAdvanced />
         <PipelineSettingsPageDanger />
       </Flex>

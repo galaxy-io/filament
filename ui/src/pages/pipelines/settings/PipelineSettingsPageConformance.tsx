@@ -5,6 +5,8 @@ import { create } from "@bufbuild/protobuf";
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import CheckboxInput from "@galaxy-io/dls/inputs/CheckboxInput";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
+import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
+import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
 import { useToast } from "@galaxy-io/dls/toast/useToast";
 import Widget from "@galaxy-io/dls/widget/Widget";
@@ -25,7 +27,7 @@ const PipelineSettingsPageConformance: FC = () => {
   const { id } = usePipelineParams();
   const { toast } = useToast();
   const { data } = useSuspenseGetPipelineQuery({ input: createGetPipelineInput(id) });
-  const { mutate: updatePipeline, isPending: isSaving } = useUpdatePipelineMutation();
+  const { mutate: updatePipeline, isPending: isSaving, error, reset } = useUpdatePipelineMutation();
   const pipeline = data.pipeline;
   const [disableConformance, setDisableConformance] = useState(
     () => pipeline?.disableConformance ?? false,
@@ -45,12 +47,6 @@ const PipelineSettingsPageConformance: FC = () => {
       }),
       {
         onSuccess: () => toast({ header: "Type conformance saved", variant: ToastVariant.SUCCESS }),
-        onError: (error) =>
-          toast({
-            header: "Save failed",
-            description: getErrorMessage(error, "Failed to save type conformance"),
-            variant: ToastVariant.ERROR,
-          }),
       },
     );
   };
@@ -64,12 +60,23 @@ const PipelineSettingsPageConformance: FC = () => {
           isChecked={disableConformance}
           onChange={setDisableConformance}
         />
+        {error && (
+          <Flex direction={FlexDirection.COLUMN} gap={4} fillWidth>
+            <Text variant={TextVariant.ERROR}>Failed to save type conformance</Text>
+            <Text size={TextSize.BODY_SM} family={FontFamily.MONO}>
+              {getErrorMessage(error, "Save failed")}
+            </Text>
+          </Flex>
+        )}
         <Flex justifyContent={JustifyContent.END} gap={8} fillWidth>
           <Button
             label="Cancel"
             variant={ButtonVariant.SECONDARY}
             isDisabled={!hasChanges || isSaving}
-            onClick={() => setDisableConformance(pipeline.disableConformance ?? false)}
+            onClick={() => {
+              reset();
+              setDisableConformance(pipeline.disableConformance ?? false);
+            }}
           />
           <Button label="Save" isDisabled={!hasChanges} isLoading={isSaving} onClick={handleSave} />
         </Flex>

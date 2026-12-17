@@ -65,11 +65,9 @@ const PipelineHistoryRunInfoAlteredColumn: FC<PipelineHistoryRunInfoAlteredColum
         </Box>
       }
     >
-      <Flex>
-        <Text size={TextSize.BODY_SM} family={FontFamily.MONO}>
-          {formatNumber(resource.alteredValues)}
-        </Text>
-      </Flex>
+      <Text size={TextSize.BODY_SM} family={FontFamily.MONO} hasTooltip>
+        {formatNumber(resource.alteredValues)}
+      </Text>
     </Tooltip>
   );
 };
