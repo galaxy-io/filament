@@ -284,6 +284,12 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 			bounds[0] = first
 		}
 		for _, bound := range bounds {
+			if selector, ok := bound.(FieldConstraint); ok {
+				bound = selector.ForField(f, dest)
+				if bound == nil {
+					continue
+				}
+			}
 			if column, ok := bound.(ColumnConstraint); ok && dest.Name != "" {
 				bound = column.ForColumn(dest)
 			}

@@ -916,6 +916,36 @@ func TestCloseRetainsUncertainPublication(t *testing.T) {
 	}
 }
 
+func TestWideDecimalStorage(t *testing.T) {
+	for _, native := range []string{"bignumeric", ""} {
+		model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{{Name: "v", Logical: rowmodel.LogicalDecimal, Precision: 77, Scale: 38, Native: native, Nullable: true}}}
+		plan, err := conform.Compile(model, conform.Profile{}, typeProfile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+		defer b.Release()
+		b.Field(0).(*array.StringBuilder).AppendValues([]string{"1e38", "6e38"}, nil)
+		rec := b.NewRecordBatch()
+		defer rec.Release()
+		out, counts, err := plan.Apply(nil, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if out.Column(0).ValueStr(0) != "1e38" {
+			t.Fatal(out)
+		}
+		if native == "" {
+			if len(counts) != 0 || out.Column(0).ValueStr(1) != "6e38" {
+				t.Fatal(out, counts)
+			}
+		} else if !out.Column(0).IsNull(1) || len(counts) != 1 || counts[0].Rule != conform.RuleDecimalOverflow || counts[0].Values != 1 {
+			t.Fatal(out, counts)
+		}
+	}
+}
+
 func TestBigNumericLimits(t *testing.T) {
 	const upper = "578960446186580977117854925043439539266.34992332820282019728792003956564819967"
 	const lower = "-578960446186580977117854925043439539266.34992332820282019728792003956564819968"

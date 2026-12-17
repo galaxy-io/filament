@@ -10,6 +10,15 @@ import (
 // maxVarcharBytes is the size of VARCHAR(MAX).
 const maxVarcharBytes = 65535
 
+type decimalText struct{ conform.Text }
+
+func (t decimalText) ForField(field, _ rowmodel.Field) conform.Constraint {
+	if target, _ := columnTypes(field); target != "VARCHAR(MAX)" {
+		return nil
+	}
+	return t.Text
+}
+
 // typeProfile is what Redshift's types hold. A decimal of up to 38 digits is
 // a DECIMAL with at most 37 fraction digits, and any other is text in a
 // VARCHAR, so its digits and its NaN or infinity spelling survive as
@@ -25,7 +34,7 @@ var typeProfile = func() conform.Profile {
 	}
 	text := conform.Text{MaxBytes: maxVarcharBytes}
 	return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{
-		rowmodel.LogicalDecimal:     {conform.Decimal{Int64At19: true, MaxPrecision: maxDecimalPrecision, MaxScale: maxDecimalPrecision - 1, Text: true}},
+		rowmodel.LogicalDecimal:     {conform.Decimal{Int64At19: true, MaxPrecision: maxDecimalPrecision, MaxScale: maxDecimalPrecision - 1, Text: true}, decimalText{text}},
 		rowmodel.LogicalInt16:       {conform.Number{}},
 		rowmodel.LogicalInt32:       {conform.Number{}},
 		rowmodel.LogicalInt64:       {conform.Number{}},

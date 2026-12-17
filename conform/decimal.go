@@ -146,13 +146,13 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		int64Limit:  dst.Int64At19 && prec == 19,
 		int256Limit: dst.Int256At77 && prec == 77,
 	}
-	step.verbatim = step.outText && dst.Text
+	step.verbatim = step.outText && dst.Text && !step.int256Limit
 	if step.inText && !step.verbatim {
 		// Text is the only storage that carries a special value or a
 		// spelling that is not plain digits.
 		step.nan = !step.outText || ((src.NaN || src.Text) && !dst.NaN)
 		step.inf = !step.outText || ((src.Infinity || src.Text) && !dst.Infinity)
-		step.plain = src.Text
+		step.plain = src.Text && !dst.Text
 	}
 	if !resize && !step.int64Limit && !step.int256Limit && landed.Native == f.Native && !step.nan && !step.inf && !step.plain {
 		return nil, nil

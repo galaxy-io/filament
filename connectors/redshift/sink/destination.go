@@ -2,6 +2,8 @@ package redshift
 
 import (
 	"context"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/connectors/internal/dbprofile"
@@ -27,7 +29,31 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 		if err := rows.Scan(&c.Name, &c.Type, &c.Nullable, &c.Bytes, &c.Precision, &c.Scale, &c.Key); err != nil {
 			return d, err
 		}
-		c.Add(&d)
+		addColumn(&d, c)
 	}
 	return d, rows.Err()
+}
+
+func addColumn(d *conform.Destination, c dbprofile.Column) {
+	switch strings.ToLower(c.Type) {
+	case "character", "char", "bpchar":
+		d.Add(c.Name, conform.Text{Charset: ascii{}, MaxBytes: c.Bytes, NUL: true})
+		c.Bytes = 0
+	}
+	c.Add(d)
+}
+
+// Only Redshift CHAR requires single-byte UTF-8.
+type ascii struct{}
+
+func (ascii) Prefix(v string, maxBytes int) int {
+	for i := 0; i < len(v); i++ {
+		if v[i] >= utf8.RuneSelf {
+			return -1
+		}
+	}
+	if maxBytes > 0 {
+		return min(len(v), maxBytes)
+	}
+	return len(v)
 }

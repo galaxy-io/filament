@@ -7,6 +7,18 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+type decimalStorage struct{ conform.Decimal }
+
+func (d decimalStorage) ForField(field, live rowmodel.Field) conform.Constraint {
+	// A wide portable decimal lands as STRING. Only unparameterized
+	// BIGNUMERIC uses the partial 77th digit.
+	if live.Name != "" {
+		field = live
+	}
+	d.Int256At77 = columnType(field) == "BIGNUMERIC"
+	return d.Decimal
+}
+
 // typeProfile is what BigQuery's types hold. A decimal of up to 38 digits is
 // a NUMERIC or BIGNUMERIC and any other is text in a STRING, so its digits
 // and its NaN or infinity spelling survive as written. FLOAT64 holds every
@@ -21,7 +33,7 @@ var typeProfile = func() conform.Profile {
 	}
 	text := conform.Text{NUL: true}
 	return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{
-		rowmodel.LogicalDecimal:     {conform.Decimal{KeepNative: true, Int256At77: true, MaxPrecision: bigNumericPrecision, MaxScale: maxDecimalPrecision, Text: true}},
+		rowmodel.LogicalDecimal:     {decimalStorage{conform.Decimal{KeepNative: true, MaxPrecision: bigNumericPrecision, MaxScale: maxDecimalPrecision, Text: true}}},
 		rowmodel.LogicalFloat32:     {special},
 		rowmodel.LogicalFloat64:     {special},
 		rowmodel.LogicalDate:        {calendar},
