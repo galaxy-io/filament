@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/galaxy-io/filament/conform"
@@ -17,8 +18,8 @@ func TestRowBudget(t *testing.T) {
 			{Name: "a", Logical: tc.logical, Length: tc.length},
 			{Name: "b", Logical: tc.logical, Length: tc.length},
 		}}
-		got := columnTypes(model, false)
-		checked, err := physicalSchema("wide", model)
+		got := rowLayout{16384, "Dynamic"}.columnTypes(model, false)
+		checked, err := physicalSchema("wide", model, got)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -27,6 +28,32 @@ func TestRowBudget(t *testing.T) {
 				t.Fatalf("types %v checked %v", got, checked.Fields)
 			}
 		}
+	}
+}
+
+func TestInlineRowBudget(t *testing.T) {
+	for _, tc := range []struct {
+		logical rowmodel.LogicalType
+		length  int
+		want    string
+	}{{rowmodel.LogicalBytes, 200, "longblob"}, {rowmodel.LogicalString, 50, "longtext"}} {
+		model := rowmodel.Schema{PrimaryKey: []string{"c0"}}
+		for i := range 50 {
+			model.Fields = append(model.Fields, rowmodel.Field{Name: "c" + strconv.Itoa(i), Logical: tc.logical, Length: tc.length})
+		}
+		for _, pageSize := range []int{4096, 8192, 16384, 32768} {
+			got := rowLayout{pageSize, "Dynamic"}.columnTypes(model, false)
+			if got[0] != columnType(model.Fields[0], false) || (got[1] == tc.want) != (pageSize < 32768) {
+				t.Fatal(pageSize, got)
+			}
+		}
+	}
+	model := rowmodel.Schema{}
+	for range 16 {
+		model.Fields = append(model.Fields, rowmodel.Field{Logical: rowmodel.LogicalBytes, Length: 600})
+	}
+	if (rowLayout{16384, "Compact"}).columnTypes(model, false)[0] != "longblob" || (rowLayout{16384, "Dynamic"}).columnTypes(model, false)[0] != "varbinary(600)" {
+		t.Fatal("expected row format to affect spill budget")
 	}
 }
 

@@ -44,7 +44,7 @@ func validIdentifier(value string) bool {
 }
 
 // Checked mode uses compiler-owned SQL types, never arbitrary native DDL.
-func physicalSchema(resource string, model rowmodel.Schema) (rowmodel.Schema, error) {
+func physicalSchema(resource string, model rowmodel.Schema, types []string) (rowmodel.Schema, error) {
 	if err := schema.Validate(model); err != nil {
 		return rowmodel.Schema{}, blocked(resource, err.Error())
 	}
@@ -52,7 +52,6 @@ func physicalSchema(resource string, model rowmodel.Schema) (rowmodel.Schema, er
 		return rowmodel.Schema{}, blocked(resource, "complete schema and valid table name required")
 	}
 	out := rowmodel.Schema{Resource: resource, Engine: engine, PrimaryKey: slices.Clone(model.PrimaryKey)}
-	types := columnTypes(model, false)
 	for i, f := range model.Fields {
 		typ := types[i]
 		logical := physicalLogical(typ)
@@ -301,7 +300,7 @@ func (t *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 			return model, err
 		}
 		if strings.HasPrefix(f.Native, "enum(") {
-			labels, err := dbprofile.EnumLabels(f.Native)
+			labels, err := dbprofile.MySQLEnumLabels(f.Native)
 			if err != nil {
 				return model, err
 			}

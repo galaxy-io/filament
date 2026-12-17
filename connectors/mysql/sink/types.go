@@ -22,31 +22,51 @@ import (
 // engine is the source engine whose native type spellings this sink reuses.
 const engine = "mysql"
 
-// columnTypes budgets portable declarations together. Reserve space for
-// the null bitmap, merge ordinals, and the widest representation of each
-// non-variable field. Keep native MySQL declarations as supplied.
-func columnTypes(model rowmodel.Schema, sameEngine bool) []string {
+type rowLayout struct {
+	pageSize int
+	format   string
+}
+
+// Budget both the SQL row and the clustered index record. Count short
+// variable fields in full. Longer ones may spill to a 20-byte reference,
+// with a 768-byte prefix on older row formats.
+func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []string {
 	types := make([]string, len(model.Fields))
-	left := 65535 - 16 - (len(model.Fields)+7)/8
+	overhead := 16 + (len(model.Fields)+7)/8
+	left := 65535 - overhead
+	inline := min(layout.pageSize/2, 16384) - 128 - overhead
+	external := 20
+	if !strings.EqualFold(layout.format, "dynamic") {
+		external += 768
+	}
 	for i, f := range model.Fields {
 		types[i] = columnType(f, sameEngine)
+		width := 12
 		switch {
 		case sameEngine && f.Native != "":
-			// The native schema has its own charset and storage layout.
+			// A native declaration can have its own charset and layout.
 			left = -1
+			continue
 		case strings.HasPrefix(types[i], "varchar("):
-			left -= 4*f.Length + 2
+			width = 4*f.Length + 2
 		case strings.HasPrefix(types[i], "varbinary("):
-			left -= f.Length + 2
+			width = f.Length + 2
 		case f.Logical == rowmodel.LogicalUUID:
-			left -= 36 * 4
+			width = 36 * 4
 		case f.Logical == rowmodel.LogicalDecimal:
-			left -= 30
-		default:
+			width = 30
+		case types[i] == "longtext" || types[i] == "longblob" || types[i] == "json":
 			left -= 12
+			inline -= external + 2
+			continue
 		}
+		left -= width
+		if width > 255+2 && !slices.Contains(model.PrimaryKey, f.Name) {
+			width = min(width, external+2)
+		}
+		inline -= width
 	}
-	if left >= 0 {
+	if left >= 0 && inline >= 0 {
 		return types
 	}
 	for i, f := range model.Fields {

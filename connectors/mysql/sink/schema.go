@@ -11,6 +11,25 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// Only portable bounded fields can change their DDL based on the row
+// layout. Use the existing table's format or the server default for CREATE.
+func (t *Sink) rowLayout(ctx context.Context, resource string, model rowmodel.Schema) (rowLayout, error) {
+	var layout rowLayout
+	for _, f := range model.Fields {
+		if f.Length <= 0 || (f.Logical != rowmodel.LogicalString && f.Logical != rowmodel.LogicalBytes) {
+			continue
+		}
+		err := t.db.QueryRowContext(ctx, `SELECT @@innodb_page_size, COALESCE(
+ (SELECT ROW_FORMAT FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?),
+ @@innodb_default_row_format)`, t.database, resource).Scan(&layout.pageSize, &layout.format)
+		if err != nil {
+			return layout, fmt.Errorf("mysql sink: inspect row layout: %w", err)
+		}
+		break
+	}
+	return layout, nil
+}
+
 // EnsureSchema creates resource's typed table from schema (MySQL column types, NOT
 // NULL, primary key), empties it for full-snapshot replace semantics, and prepares
 // the resource's load and delete statements. Checked mode validates the full
@@ -19,25 +38,23 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	if t.db == nil {
 		return fmt.Errorf("mysql sink: ensure schema before open")
 	}
+	layout, err := t.rowLayout(ctx, resource, schema)
+	if err != nil {
+		return err
+	}
+	types := layout.columnTypes(schema, t.evolution == "" && schema.Engine == engine)
 	var checked rowmodel.Schema
 	if t.evolution != "" {
-		var err error
-		checked, err = physicalSchema(resource, schema)
+		checked, err = physicalSchema(resource, schema, types)
 		if err != nil {
 			return err
 		}
 	}
 	qualified := quoteIdent(t.database) + "." + quoteIdent(resource)
-	same := schema.Engine == engine
-
 	cols := make([]string, len(schema.Fields))   // `name` type [NOT NULL] for DDL
 	idents := make([]string, len(schema.Fields)) // quoted names
-	types := columnTypes(schema, same)
 	for i, f := range schema.Fields {
 		idents[i] = quoteIdent(f.Name)
-		if t.evolution != "" {
-			types[i] = checked.Fields[i].Native
-		}
 		cols[i] = idents[i] + " " + types[i]
 		if !f.Nullable {
 			cols[i] += " NOT NULL"

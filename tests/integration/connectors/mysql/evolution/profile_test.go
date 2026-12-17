@@ -3,9 +3,11 @@
 package evolution_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/conform/conformtest"
 	"github.com/galaxy-io/filament/rowmodel"
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
@@ -24,6 +26,40 @@ func TestWidePortableTable(t *testing.T) {
 		if err := s.EnsureSchema(ctx, "items", model); err != nil {
 			t.Fatal(policy, err)
 		}
+	}
+}
+
+func TestInlineRowBudget(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	for _, policy := range []string{"disabled", "nullable_add"} {
+		ctx, s, _, _ := driftSink(t, db, policy, filament.IngestionFullAppend)
+		model := rowmodel.Schema{Resource: "items"}
+		for i := range 50 {
+			model.Fields = append(model.Fields, rowmodel.Field{Name: "v" + strconv.Itoa(i), Logical: rowmodel.LogicalBytes, Length: 200})
+		}
+		if err := s.EnsureSchema(ctx, "items", model); err != nil {
+			t.Fatal(policy, err)
+		}
+		live, err := s.DestinationColumns(ctx, "items")
+		if err != nil || len(live.Fields) != 50 || live.Fields[0].Native != "longblob" {
+			t.Fatalf("expected off-page storage: %v %v", live, err)
+		}
+	}
+}
+
+func TestEnumBackslash(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	ctx, s, _, table := driftSink(t, db, "disabled", filament.IngestionFullAppend)
+	if _, err := db.RootDB.ExecContext(ctx, "CREATE TABLE "+table+` (label enum('A\\b','can''t'))`); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.DestinationColumns(ctx, "items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := live.Extra["label"][0].(conform.Enum).Labels
+	if len(labels) != 2 || labels[0] != `A\b` || labels[1] != "can't" {
+		t.Fatalf("%q", labels)
 	}
 }
 

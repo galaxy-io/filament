@@ -11,6 +11,16 @@ var errEnum = errors.New("invalid enum declaration")
 // EnumLabels parses quoted SQL labels and ClickHouse's numbered labels.
 // Preserve case, embedded quotes, commas, and empty strings.
 func EnumLabels(typ string) ([]string, error) {
+	return enumLabels(typ, false)
+}
+
+// MySQLEnumLabels decodes the quoted escapes in information_schema.COLUMNS.
+// DuckDB uses the same surrounding syntax but keeps literal backslashes.
+func MySQLEnumLabels(typ string) ([]string, error) {
+	return enumLabels(typ, true)
+}
+
+func enumLabels(typ string, mysql bool) ([]string, error) {
 	name, body, ok := strings.Cut(typ, "(")
 	if !ok || !strings.HasSuffix(body, ")") {
 		return nil, errEnum
@@ -19,7 +29,7 @@ func EnumLabels(typ string) ([]string, error) {
 	rest := strings.TrimSpace(strings.TrimSuffix(body, ")"))
 	var labels []string
 	for strings.HasPrefix(rest, "'") {
-		label, tail, err := quotedLabel(rest[1:], numbered)
+		label, tail, err := quotedLabel(rest[1:], numbered, mysql)
 		if err != nil {
 			return nil, err
 		}
@@ -46,7 +56,7 @@ func EnumLabels(typ string) ([]string, error) {
 	return nil, errEnum
 }
 
-func quotedLabel(s string, escapes bool) (string, string, error) {
+func quotedLabel(s string, numbered, mysql bool) (string, string, error) {
 	var label strings.Builder
 	for s != "" {
 		c := s[0]
@@ -57,7 +67,26 @@ func quotedLabel(s string, escapes bool) (string, string, error) {
 				return label.String(), s, nil
 			}
 			s = s[1:]
-		case c == '\\' && escapes:
+		case c == '\\' && mysql:
+			if s == "" {
+				return "", "", errEnum
+			}
+			c, s = s[0], s[1:]
+			switch c {
+			case '0':
+				c = 0
+			case 'b':
+				c = '\b'
+			case 'n':
+				c = '\n'
+			case 'r':
+				c = '\r'
+			case 't':
+				c = '\t'
+			case 'Z':
+				c = 26
+			}
+		case c == '\\' && numbered:
 			if strings.HasPrefix(s, "0") {
 				label.WriteByte(0)
 				s = s[1:]
