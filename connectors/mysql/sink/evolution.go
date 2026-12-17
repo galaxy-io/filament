@@ -320,7 +320,7 @@ func addLiveColumn(model *conform.Destination, f rowmodel.Field) error {
 	f.Native = normalizeType(f.Native)
 	f.Logical = physicalLogical(f.Native)
 	if f.Logical == rowmodel.LogicalTimestampTZ {
-		model.Add(f.Name, conform.Temporal{Min: new(time.Unix(1, 0)), Max: new(time.Unix(2147483647, 499999000))})
+		model.Add(f.Name, conform.Temporal{Min: new(time.Unix(1, 0)), Max: new(time.Unix(2147483647, 999_999_000))})
 	}
 	if bounds, ok := integerBounds(f.Native); ok {
 		model.Add(f.Name, bounds)
