@@ -44,10 +44,10 @@ func (s *Source) gtidMode(ctx context.Context) (bool, error) {
 // gtidExecuted reads the server's executed-transaction set — the GTID watermark.
 func (s *Source) gtidExecuted(ctx context.Context) (gomysql.GTIDSet, error) {
 	var raw string
-	if err := s.db.QueryRowContext(ctx, "SELECT @@global.gtid_executed").Scan(&raw); err != nil {
+	if err := s.db.QueryRowContext(ctx, s.flavor.executedGTIDQuery()).Scan(&raw); err != nil {
 		return nil, fmt.Errorf("mysql cdc: read gtid_executed: %w", err)
 	}
-	set, err := gomysql.ParseMysqlGTIDSet(strings.ReplaceAll(raw, "\n", ""))
+	set, err := s.flavor.parseGTIDSet(raw)
 	if err != nil {
 		return nil, fmt.Errorf("mysql cdc: parse gtid_executed %q: %w", raw, err)
 	}
@@ -72,7 +72,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 	// the cycle cursor and the floor is exactly the set delivered to it.
 	mark := func(at gomysql.GTIDSet) func(string) (string, error) {
 		return func(resource string) (string, error) {
-			set, err := unionGTID(at, floors[resource])
+			set, err := s.flavor.unionGTID(at, floors[resource])
 			if err != nil {
 				return "", err
 			}
@@ -200,7 +200,7 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 // bootstrap floor is visible to the snapshot opened after it; everything else is
 // replayed by the stream.
 func (s *Source) gtidBootstrap(ctx context.Context, run *cdcRun, cps map[string]filament.Checkpoint, bootstrap []string) (map[string]gomysql.GTIDSet, gomysql.GTIDSet, error) {
-	floors, err := gtidFloors(cps)
+	floors, err := s.flavor.gtidFloors(cps)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -229,7 +229,7 @@ func gtidCursor(set gomysql.GTIDSet) string { return gtidCursorPrefix + set.Stri
 
 // gtidFloors decodes each resource's checkpointed GTID cursor: the set of
 // transactions already delivered to it.
-func gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet, error) {
+func (f flavor) gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet, error) {
 	floors := make(map[string]gomysql.GTIDSet, len(cps))
 	for resource, cp := range cps {
 		if cp == nil {
@@ -239,7 +239,7 @@ func gtidFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.GTIDSet,
 		if !ok || !strings.HasPrefix(cursor, gtidCursorPrefix) {
 			return nil, fmt.Errorf("mysql cdc: checkpoint for %q is not a gtid cursor", resource)
 		}
-		set, err := gomysql.ParseMysqlGTIDSet(strings.TrimPrefix(cursor, gtidCursorPrefix))
+		set, err := f.parseGTIDSet(strings.TrimPrefix(cursor, gtidCursorPrefix))
 		if err != nil {
 			return nil, fmt.Errorf("mysql cdc: parse gtid cursor %q: %w", cursor, err)
 		}
@@ -273,7 +273,7 @@ func oldestGTID(floors map[string]gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 // unionGTID returns the transactions in either a or b. Sets from one server
 // form a chain, so one usually contains the other and is returned as is;
 // otherwise the two are merged into a new set.
-func unionGTID(a, b gomysql.GTIDSet) (gomysql.GTIDSet, error) {
+func (f flavor) unionGTID(a, b gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 	switch {
 	case b == nil || a.Contain(b):
 		return a, nil
@@ -281,7 +281,7 @@ func unionGTID(a, b gomysql.GTIDSet) (gomysql.GTIDSet, error) {
 		return b, nil
 	}
 	merged := a.Clone()
-	if err := merged.Update(b.String()); err != nil {
+	if err := f.mergeGTIDSet(merged, b); err != nil {
 		return nil, fmt.Errorf("mysql cdc: merge gtid sets %q and %q: %w", a.String(), b.String(), err)
 	}
 	return merged, nil

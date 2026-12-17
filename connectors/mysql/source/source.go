@@ -46,6 +46,7 @@ const (
 // created per run: Configure opens the pool, Extract pages the tables, Teardown
 // closes the pool.
 type Source struct {
+	flavor            flavor
 	db                *sql.DB
 	conn              mysqlconnection.Resolved // what the pool was opened with; the CDC bootstrap opens its lock session from it
 	reverseTunnelHost string

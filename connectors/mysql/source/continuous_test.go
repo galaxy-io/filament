@@ -214,7 +214,7 @@ func TestPositionHoldsTheCertifiedSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := parsePosition(at)
+	got, err := flavorMySQL.parsePosition(at)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -934,7 +934,7 @@ func posCmp(a, b gomysql.Position) int {
 func (s *Source) binlogConfig() replication.BinlogSyncerConfig {
 	cfg := replication.BinlogSyncerConfig{
 		ServerID:   s.serverID,
-		Flavor:     "mysql",
+		Flavor:     s.flavor.name(),
 		Host:       s.binlogHost,
 		Port:       s.binlogPort,
 		User:       s.binlogUser,

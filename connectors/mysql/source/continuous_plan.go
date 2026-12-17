@@ -45,7 +45,7 @@ func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlannin
 	return filament.ReplicationStreamPlan{
 		Resources:        append([]string(nil), request.Resources...),
 		ConsumerName:     "filament_" + strings.ReplaceAll(request.ReplicationStreamID, "-", ""),
-		ConsumerConfig:   map[string]any{"kind": "mysql_gtid", "server_id": int64(serverID)},
+		ConsumerConfig:   map[string]any{"kind": s.flavor.name() + "_gtid", "server_id": int64(serverID)},
 		ContinuityConfig: map[string]any{"database": request.Config.String("database")},
 	}, nil
 }

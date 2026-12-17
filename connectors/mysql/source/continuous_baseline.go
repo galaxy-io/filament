@@ -167,12 +167,12 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 
 // since is where the binlog's changes to the next window's keys are recorded
 // from.
-func (c baselineCursor) since() (*gomysql.MysqlGTIDSet, error) {
-	set, err := gomysql.ParseMysqlGTIDSet(c.Since)
+func (c baselineCursor) since(f flavor) (gomysql.GTIDSet, error) {
+	set, err := f.parseGTIDSet(c.Since)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: baseline cursor since %q: %w", c.Since, err)
 	}
-	return set.(*gomysql.MysqlGTIDSet), nil
+	return set, nil
 }
 
 // keyKind is how a key column orders, when Go can tell.
@@ -226,6 +226,7 @@ func orderKey(kinds []keyKind, values [][]byte) ([]byte, error) {
 // baselineTable is a table whose baseline the session reads, and how its
 // binlog changes are owned meanwhile.
 type baselineTable struct {
+	flavor flavor
 	name   string
 	dec    *rowDecoder
 	pks    []pkColumn
@@ -241,7 +242,7 @@ type baselineTable struct {
 	next, hi []byte
 	// since is where changed records the keys up to hi that the binlog
 	// changed.
-	since   *gomysql.MysqlGTIDSet
+	since   gomysql.GTIDSet
 	changed map[string]bool
 	held    *heldWindow
 	// rowBytes is how many bytes a held row takes, as the last window held
@@ -265,7 +266,7 @@ func (t *baselineTable) plan(c baselineCursor) error {
 	if c.Merge {
 		return nil
 	}
-	t.since, err = c.since()
+	t.since, err = c.since(t.flavor)
 	return err
 }
 
@@ -282,7 +283,7 @@ type heldWindow struct {
 	// every transaction the snapshot sees is before it. through is
 	// gtid_executed then, which the binlog reaches about as soon.
 	end     gomysql.Position
-	through *gomysql.MysqlGTIDSet
+	through gomysql.GTIDSet
 }
 
 // superseded reports whether the binlog changed a held row or the first
@@ -293,7 +294,7 @@ func (h *heldWindow) superseded(changed map[string]bool) bool {
 
 // owns reports whether the binlog applies a change to a row in transaction
 // txn, and records a key of the planned window that it changes.
-func (t *baselineTable) owns(op rowmodel.Operation, row []any, txn *gomysql.MysqlGTIDSet) (bool, error) {
+func (t *baselineTable) owns(op rowmodel.Operation, row []any, txn gomysql.GTIDSet) (bool, error) {
 	if t.cursor == nil {
 		return op == rowmodel.OpDelete && t.retains, nil
 	}
@@ -378,11 +379,11 @@ func (b *baselineWork) table(name string) *baselineTable {
 }
 
 // since lists the sets the session's pending windows record changes from.
-func (b *baselineWork) since() []*gomysql.MysqlGTIDSet {
+func (b *baselineWork) since() []gomysql.GTIDSet {
 	if b == nil {
 		return nil
 	}
-	var sets []*gomysql.MysqlGTIDSet
+	var sets []gomysql.GTIDSet
 	for _, t := range b.tables {
 		if t.since != nil {
 			sets = append(sets, t.since)
@@ -409,7 +410,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		if err != nil {
 			return nil, nil, err
 		}
-		t := &baselineTable{name: p.Name, dec: dec, pks: dec.pks, keyIdx: keyIdx, retains: opts.Retains[p.Name], appends: opts.Appends[p.Name]}
+		t := &baselineTable{flavor: s.flavor, name: p.Name, dec: dec, pks: dec.pks, keyIdx: keyIdx, retains: opts.Retains[p.Name], appends: opts.Appends[p.Name]}
 		if t.collations, err = s.keyCollations(ctx, s.db, p.Name); err != nil {
 			return nil, nil, err
 		}
@@ -595,7 +596,7 @@ func (s *binlogSession) Awaiting(table string) (filament.Position, bool) {
 	if t == nil || t.held == nil || s.committed.Contain(t.held.through) {
 		return filament.Position{}, false
 	}
-	return gtidPosition(t.held.through), true
+	return s.flavor.position(t.held.through), true
 }
 
 // holdWindow reads t's next window at a snapshot that sees every transaction
@@ -630,7 +631,7 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 	if h.end, err = s.source.masterPosition(ctx); err != nil {
 		return err
 	}
-	h.through = through.(*gomysql.MysqlGTIDSet)
+	h.through = through
 	t.held = h
 	return nil
 }
