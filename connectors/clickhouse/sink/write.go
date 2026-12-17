@@ -3,6 +3,10 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -53,9 +57,20 @@ func (s *Sink) write(ctx context.Context, b *arrowbatch.Batch) (filament.WriteRe
 
 	rows := b.Rows()
 	cols := rows.Columns()
+	targets := batchIn.Columns()
+	zones := make([]*time.Location, len(cols))
 	fns := make([]valueFn, len(cols))
 	for i, f := range rows.Schema().Fields() {
 		fns[i] = valueFor(f)
+		if ts, ok := f.Type.(*arrow.TimestampType); ok && ts.TimeZone == "" {
+			zone, err := timestampZone(string(targets[i].Type()), s.serverZone)
+			if err != nil {
+				return filament.WriteReceipt{}, fmt.Errorf("clickhouse sink: column %q: %w", f.Name, err)
+			}
+			if zone != time.UTC {
+				zones[i] = zone
+			}
+		}
 	}
 	values := make([]any, len(cols))
 	for i := range b.NumRows() {
@@ -65,6 +80,15 @@ func (s *Sink) write(ctx context.Context, b *arrowbatch.Batch) (filament.WriteRe
 				continue
 			}
 			values[c] = fns[c](col, i)
+			if zone := zones[c]; zone != nil && values[c] != nil {
+				t := values[c].(time.Time)
+				local := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone)
+				_, offset := local.Zone()
+				if !local.Add(time.Duration(offset) * time.Second).Equal(t) {
+					return filament.WriteReceipt{}, fmt.Errorf("clickhouse sink: row %d column %q: wall time does not exist in %s", i, targets[c].Name(), zone)
+				}
+				values[c] = local
+			}
 		}
 		if err := batchIn.Append(values...); err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("clickhouse sink: append %s seq %d row %d: %w", b.Resource, b.Seq, i, err)
@@ -79,4 +103,17 @@ func (s *Sink) write(ctx context.Context, b *arrowbatch.Batch) (filament.WriteRe
 		URI: fmt.Sprintf("clickhouse://%s.%s", s.database, b.Resource), Bytes: arrowbatch.Bytes(rows),
 		Rows: b.NumRows(), WriteCRC: writeCRC,
 	}, nil
+}
+
+// Existing DateTime columns may inherit the server zone or declare their own.
+// Only naive timestamps use this zone. Zoned timestamps already name an instant.
+func timestampZone(typ string, server *time.Location) (*time.Location, error) {
+	if _, rest, ok := strings.Cut(typ, "'"); ok {
+		name, _, _ := strings.Cut(rest, "'")
+		return time.LoadLocation(name)
+	}
+	if server == nil {
+		return nil, fmt.Errorf("unknown server timezone")
+	}
+	return server, nil
 }

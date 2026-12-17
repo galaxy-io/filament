@@ -58,6 +58,11 @@ func quotedLabel(s string, escapes bool) (string, string, error) {
 			}
 			s = s[1:]
 		case c == '\\' && escapes:
+			if strings.HasPrefix(s, "0") {
+				label.WriteByte(0)
+				s = s[1:]
+				continue
+			}
 			r, _, tail, err := strconv.UnquoteChar("\\"+s, 39)
 			if err != nil {
 				return "", "", errEnum

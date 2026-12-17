@@ -13,8 +13,8 @@ func TestEnumLabels(t *testing.T) {
 }
 
 func TestNumberedEnum(t *testing.T) {
-	labels, err := EnumLabels(`Enum8('it\'s' = -2, 'a,b' = 4)`)
-	if err != nil || len(labels) != 2 || labels[0] != "it's" || labels[1] != "a,b" {
+	labels, err := EnumLabels(`Enum8('it\'s' = -2, 'a,b' = 4, 'a\0b' = 5, '\\0' = 6)`)
+	if err != nil || len(labels) != 4 || labels[0] != "it's" || labels[1] != "a,b" || labels[2] != "a\x00b" || labels[3] != "\\0" {
 		t.Fatalf("%q %v", labels, err)
 	}
 }

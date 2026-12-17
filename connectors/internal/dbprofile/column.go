@@ -48,7 +48,7 @@ func (c Column) Add(d *conform.Destination) {
 		f.Logical = rowmodel.LogicalFloat64
 	case "binary", "varbinary", "bytea", "blob":
 		f.Logical, f.Length = rowmodel.LogicalBytes, max(c.Bytes, 0)
-	case "text", "varchar", "nvarchar", "nchar", "char", "character varying", "character", "string":
+	case "text", "varchar", "nvarchar", "nchar", "char", "character varying", "character", "string", "fixedstring":
 		f.Logical = rowmodel.LogicalString
 		if c.Characters > 0 || c.Bytes > 0 || c.UTF16 > 0 {
 			d.Add(c.Name, conform.Text{MaxChars: max(c.Characters, 0), MaxBytes: max(c.Bytes, 0), MaxUTF16: max(c.UTF16, 0), NUL: true, InvalidUTF8: true})

@@ -33,6 +33,10 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 		c.Nullable = strings.HasPrefix(c.Type, "Nullable(")
 		c.Type = unwrap(c.Type, "Nullable")
 		switch {
+		case strings.HasPrefix(c.Type, "FixedString("):
+			if _, err := fmt.Sscanf(c.Type, "FixedString(%d)", &c.Bytes); err != nil {
+				return d, err
+			}
 		case strings.HasPrefix(c.Type, "Decimal("):
 			if _, err := fmt.Sscanf(c.Type, "Decimal(%d, %d)", &c.Precision, &c.Scale); err != nil {
 				return d, err
@@ -49,6 +53,9 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 			d.Add(c.Name, conform.Enum{Labels: labels})
 		}
 		c.Add(&d)
+		if c.Type == "DateTime" || strings.HasPrefix(c.Type, "DateTime(") {
+			d.Fields[len(d.Fields)-1].Resolution = 1_000_000
+		}
 	}
 	return d, rows.Err()
 }

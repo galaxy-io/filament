@@ -24,7 +24,7 @@ func TestLiveColumnFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(ctx, "CREATE TABLE default.fitting (id Int64, amount Nullable(Decimal(8,2)), at DateTime64(3,'UTC')) ENGINE=MergeTree ORDER BY id")
+	_, err = db.ExecContext(ctx, "CREATE TABLE default.fitting (id Int64, amount Nullable(Decimal(8,2)), at DateTime64(3,'UTC'), wall DateTime64(6,'Europe/Berlin'), instant DateTime('Europe/Berlin'), plain DateTime, label FixedString(2)) ENGINE=MergeTree ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,15 @@ func TestLiveColumnFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := rowmodel.Schema{Resource: "fitting", PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 3, Nullable: true}, {Name: "at", Logical: rowmodel.LogicalTimestamp}}}
+	model := rowmodel.Schema{Resource: "fitting", PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 3, Nullable: true},
+		{Name: "at", Logical: rowmodel.LogicalTimestamp},
+		{Name: "wall", Logical: rowmodel.LogicalTimestamp},
+		{Name: "instant", Logical: rowmodel.LogicalTimestampTZ},
+		{Name: "plain", Logical: rowmodel.LogicalTimestamp},
+		{Name: "label", Logical: rowmodel.LogicalString},
+	}}
 	plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +58,7 @@ func TestLiveColumnFit(t *testing.T) {
 	if err := s.Begin(ctx); err != nil {
 		t.Fatal(err)
 	}
-	raw := testutil.BuildBatch("fitting", model, [][]any{{int64(1), decimal128.FromI64(1235), int64(1704067200123456)}}, nil)
+	raw := testutil.BuildBatch("fitting", model, [][]any{{int64(1), decimal128.FromI64(1235), int64(1704067200123456), int64(1704067200123456), int64(1704067200123456), int64(1704067200123456), "abc"}}, nil)
 	defer raw.Release()
 	rows, changes, err := plan.Apply(nil, raw.Rows())
 	if err != nil {
@@ -58,7 +66,7 @@ func TestLiveColumnFit(t *testing.T) {
 	}
 	batch := raw.WithRows(rows)
 	defer batch.Release()
-	if len(changes) != 2 {
+	if len(changes) != 5 {
 		t.Fatalf("changes: %v", changes)
 	}
 	if _, err := s.Apply(ctx, batch, filament.ApplyOptions{Policy: policy}); err != nil {
@@ -68,10 +76,15 @@ func TestLiveColumnFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var amount string
-	var millis int64
-	if err := db.QueryRowContext(ctx, "SELECT toString(amount), toUnixTimestamp64Milli(at) FROM default.fitting").Scan(&amount, &millis); err != nil {
+	var millis, wall, instant int64
+	var label string
+	if err := db.QueryRowContext(ctx, "SELECT toString(amount), toUnixTimestamp64Milli(at), toUnixTimestamp64Micro(wall), toInt64(toUnixTimestamp(instant)), label FROM default.fitting").Scan(&amount, &millis, &wall, &instant, &label); err != nil {
 		t.Fatal(err)
 	}
+	if wall != 1704063600123456 || instant != 1704067200 || label != "ab" {
+		t.Fatalf("wall %d instant %d label %q", wall, instant, label)
+	}
+
 	if amount != "1.24" || millis != 1704067200123 {
 		t.Fatalf("got %s at %d", amount, millis)
 	}
