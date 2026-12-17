@@ -319,11 +319,20 @@ func (t *Sink) directTypes(ctx context.Context, resource string, schema rowmodel
 // COPYs land in the destination table, so the copier must render for these
 // types, not the staged ones: binary COPY of a text "5" into a pos_int
 // (integer domain) column fails with 08P01, while the text form lands.
+// A user-defined type is returned schema-qualified: format_type omits the
+// schema when the type is visible on the search_path, so an enum named
+// jsonb in an app schema would come back as plain "jsonb" and the copier
+// would pick the built-in jsonb binary renderer for it. Qualified, it
+// matches no built-in spelling and rides the text format. Built-in
+// spellings stay unqualified so built-in binary COPY still works.
 func (t *Sink) destinationTypes(ctx context.Context, resource string, fields []rowmodel.Field, staged []string) ([]string, error) {
-	const q = `SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod)
+	const q = `SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+		ty.typnamespace = 'pg_catalog'::regnamespace, tn.nspname
 		FROM pg_catalog.pg_attribute a
 		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+		JOIN pg_catalog.pg_namespace tn ON tn.oid = ty.typnamespace
 		WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped`
 	query := t.pool.Query
 	if t.session.active != nil {
@@ -336,9 +345,13 @@ func (t *Sink) destinationTypes(ctx context.Context, resource string, fields []r
 	defer rows.Close()
 	byName := make(map[string]string)
 	for rows.Next() {
-		var name, typ string
-		if err := rows.Scan(&name, &typ); err != nil {
+		var name, typ, typeSchema string
+		var builtin bool
+		if err := rows.Scan(&name, &typ, &builtin, &typeSchema); err != nil {
 			return nil, fmt.Errorf("resolve destination types: %w", err)
+		}
+		if !builtin {
+			typ = qualifyCastTarget(typeSchema, typ)
 		}
 		byName[name] = typ
 	}
@@ -543,6 +556,34 @@ func (tbl *table) castSelects(idx []int) []string {
 	return selects
 }
 
+// mergeSelects returns the merge fold's inner and outer SELECT lists. Key
+// casts run in the inner DISTINCT ON select, where matching and
+// deduplication need the destination type. Non-key casts run in the outer
+// INSERT SELECT, after the _op filter has removed delete rows: a delete
+// carries NULL for its non-key columns, and casting that NULL to a
+// NOT NULL domain in the inner select would fail the whole merge before
+// the delete row is filtered out.
+func (tbl *table) mergeSelects() (inner, outer []string) {
+	key := make([]bool, len(tbl.idents))
+	for _, i := range tbl.keyIdx {
+		key[i] = true
+	}
+	inner = make([]string, len(tbl.idents))
+	outer = make([]string, len(tbl.idents))
+	for i, id := range tbl.idents {
+		inner[i], outer[i] = id, id
+		if i >= len(tbl.castTo) || tbl.castTo[i] == "" {
+			continue
+		}
+		if key[i] {
+			inner[i] = "CAST(" + id + " AS " + tbl.castTo[i] + ")"
+		} else {
+			outer[i] = "CAST(" + id + " AS " + tbl.castTo[i] + ")"
+		}
+	}
+	return inner, outer
+}
+
 // mergeSQL folds the merge temp table into the destination. The last row per
 // key decides: a delete removes the key, anything else inserts it or updates
 // it by primary key. The DELETE runs as its own statement before the upsert,
@@ -551,9 +592,12 @@ func (tbl *table) castSelects(idx []int) []string {
 // the same value of a unique non-key column would fail on the deleted row. The
 // two statements go in one string, one round trip in the caller's transaction.
 // Staged columns whose destination type is user-defined and takes no
-// assignment cast are cast to it in both arms' SELECT lists, so an enum or
-// domain column folds and an enum or domain primary key deletes instead of
-// failing with 42804 or comparing across types.
+// assignment cast are cast to it, so an enum or domain column folds and an
+// enum or domain primary key deletes instead of failing with 42804 or
+// comparing across types. Key casts run in the inner selects; non-key
+// casts run in the outer INSERT SELECT, after delete rows are filtered,
+// so a delete carrying NULL non-key values never casts them (see
+// mergeSelects).
 func mergeSQL(tbl *table) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}
@@ -573,10 +617,11 @@ func mergeSQL(tbl *table) string {
 	last := func(selected string) string {
 		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, tbl.mergeTemp, keyList)
 	}
+	inner, outer := tbl.mergeSelects()
 	q := fmt.Sprintf("DELETE FROM %s AS t USING %s WHERE %s AND s._op = %s; "+
 		"INSERT INTO %s (%s) SELECT %s FROM %s WHERE s._op <> %s ON CONFLICT (%s) DO ",
 		tbl.qualified, last(strings.Join(tbl.castSelects(tbl.keyIdx), ", ")), strings.Join(match, " AND "), del,
-		tbl.qualified, cols, cols, last(strings.Join(tbl.castSelects(nil), ", ")), del, keyList)
+		tbl.qualified, cols, strings.Join(outer, ", "), last(strings.Join(inner, ", ")), del, keyList)
 	if len(sets) == 0 {
 		return q + "NOTHING"
 	}

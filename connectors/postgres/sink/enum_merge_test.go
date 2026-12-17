@@ -76,6 +76,40 @@ func TestMergePreexistingEnumAndDomainColumns(t *testing.T) {
 		mergeCount(t, ctx, s, "t_dom", 1)
 	})
 
+	t.Run("delete with NOT NULL domain non-key column", func(t *testing.T) {
+		ctx, s, policy := mergeSink(t)
+		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_dom_nn"}.Sanitize()+` (id integer PRIMARY KEY, c_pos `+pgx.Identifier{s.schema, "pos_int_nn"}.Sanitize()+`)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "t_dom_nn", Engine: engine, Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt32, Native: "integer"},
+			{Name: "c_pos", Logical: rowmodel.LogicalString, Native: pgx.Identifier{s.schema, "pos_int_nn"}.Sanitize()},
+		}, PrimaryKey: []string{"id"}}
+		if err := s.EnsureSchema(ctx, "t_dom_nn", model); err != nil {
+			t.Fatal(err)
+		}
+		if err := mergeApply(t, ctx, s, policy, "t_dom_nn", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("5") }); err != nil {
+			t.Fatal(err)
+		}
+		mergeCount(t, ctx, s, "t_dom_nn", 1)
+		// A CDC delete carries only its key, so the non-key column is
+		// NULL. The merge must filter the delete row out before casting
+		// non-key columns: casting that NULL to the NOT NULL domain in
+		// the inner select fails the whole merge and rolls the delete
+		// back.
+		if err := mergeApply(t, ctx, s, policy, "t_dom_nn", model, rowmodel.OpDelete, func(b *arrowbatch.Builder) { b.Int32(1); b.Null() }); err != nil {
+			t.Fatal(err)
+		}
+		mergeCount(t, ctx, s, "t_dom_nn", 0)
+		// The insert path still casts and still enforces the domain.
+		if err := mergeApply(t, ctx, s, policy, "t_dom_nn", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(2); b.String("7") }); err != nil {
+			t.Fatal(err)
+		}
+		if got := mergeOne(t, ctx, s, `SELECT c_pos::text FROM `+pgx.Identifier{s.schema, "t_dom_nn"}.Sanitize()+` WHERE id = 2`); got != "7" {
+			t.Fatalf("c_pos = %q, want 7", got)
+		}
+	})
+
 	t.Run("enum primary key", func(t *testing.T) {
 		ctx, s, policy := mergeSink(t)
 		if _, err := s.pool.Exec(ctx, `CREATE TABLE `+pgx.Identifier{s.schema, "t_enum_pk"}.Sanitize()+` (m `+pgx.Identifier{s.schema, "mood"}.Sanitize()+` PRIMARY KEY, v integer)`); err != nil {
@@ -354,6 +388,7 @@ func mergeSink(t *testing.T) (context.Context, *Sink, filament.WritePolicy) {
 	for _, ddl := range []string{
 		`CREATE TYPE ` + pgx.Identifier{s.schema, "mood"}.Sanitize() + ` AS ENUM ('calm', 'alert', 'panic')`,
 		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "pos_int"}.Sanitize() + ` AS integer CHECK (VALUE > 0)`,
+		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "pos_int_nn"}.Sanitize() + ` AS integer NOT NULL CHECK (VALUE > 0)`,
 		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "short_text"}.Sanitize() + ` AS varchar(3)`,
 		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "tags"}.Sanitize() + ` AS text[]`,
 	} {

@@ -174,9 +174,12 @@ func TestFoldCastsStagedColumnsToDestinationTypes(t *testing.T) {
 		t.Fatalf("upsert enum\n got %s\nwant %s", got, want)
 	}
 	merge := mergeSQL(enum)
+	// The non-key cast runs in the outer INSERT SELECT, after the _op
+	// filter removes delete rows: a delete carries NULL for m, and the
+	// inner select must not cast it.
 	wantMerge := `DELETE FROM "public"."t_enum" AS t USING (SELECT DISTINCT ON ("id") "id", _op FROM "_filament_t_enum_merge" ORDER BY "id", _ord DESC) AS s ` +
 		`WHERE t."id" = s."id" AND s._op = 2; ` +
-		`INSERT INTO "public"."t_enum" ("id", "m") SELECT "id", "m" FROM (SELECT DISTINCT ON ("id") "id", CAST("m" AS "public"."mood"), _op FROM "_filament_t_enum_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`INSERT INTO "public"."t_enum" ("id", "m") SELECT "id", CAST("m" AS "public"."mood") FROM (SELECT DISTINCT ON ("id") "id", "m", _op FROM "_filament_t_enum_merge" ORDER BY "id", _ord DESC) AS s ` +
 		`WHERE s._op <> 2 ON CONFLICT ("id") DO UPDATE SET "m" = excluded."m"`
 	if merge != wantMerge {
 		t.Fatalf("merge enum\n got %s\nwant %s", merge, wantMerge)
@@ -196,6 +199,17 @@ func TestFoldCastsStagedColumnsToDestinationTypes(t *testing.T) {
 	if got != want {
 		t.Fatalf("upsert domain\n got %s\nwant %s", got, want)
 	}
+	// Same placement for a domain non-key column: the cast sits outside
+	// the DISTINCT ON subquery, behind the delete filter, so a delete
+	// with a NULL c_pos never casts it into the NOT NULL domain.
+	merge = mergeSQL(domain)
+	wantMerge = `DELETE FROM "public"."t_dom" AS t USING (SELECT DISTINCT ON ("id") "id", _op FROM "_filament_t_dom_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`WHERE t."id" = s."id" AND s._op = 2; ` +
+		`INSERT INTO "public"."t_dom" ("id", "c_pos") SELECT "id", CAST("c_pos" AS "public"."pos_int") FROM (SELECT DISTINCT ON ("id") "id", "c_pos", _op FROM "_filament_t_dom_merge" ORDER BY "id", _ord DESC) AS s ` +
+		`WHERE s._op <> 2 ON CONFLICT ("id") DO UPDATE SET "c_pos" = excluded."c_pos"`
+	if merge != wantMerge {
+		t.Fatalf("merge domain\n got %s\nwant %s", merge, wantMerge)
+	}
 
 	enumKey := &table{
 		qualified: `"public"."t_enum_pk"`,
@@ -212,7 +226,8 @@ func TestFoldCastsStagedColumnsToDestinationTypes(t *testing.T) {
 		t.Fatalf("upsert enum key\n got %s\nwant %s", got, want)
 	}
 	// The folded delete casts the staged key to the enum type, so the
-	// match compares enum to enum instead of failing across types.
+	// match compares enum to enum instead of failing across types. The
+	// key cast stays in the inner select for dedup and matching.
 	merge = mergeSQL(enumKey)
 	wantMerge = `DELETE FROM "public"."t_enum_pk" AS t USING (SELECT DISTINCT ON ("m") CAST("m" AS "public"."mood"), _op FROM "_filament_t_enum_pk_merge" ORDER BY "m", _ord DESC) AS s ` +
 		`WHERE t."m" = s."m" AND s._op = 2; ` +
@@ -220,6 +235,21 @@ func TestFoldCastsStagedColumnsToDestinationTypes(t *testing.T) {
 		`WHERE s._op <> 2 ON CONFLICT ("m") DO UPDATE SET "v" = excluded."v"`
 	if merge != wantMerge {
 		t.Fatalf("merge enum key\n got %s\nwant %s", merge, wantMerge)
+	}
+}
+
+// TestBinaryStringQualifiedUserType covers the destinationTypes minor: a
+// user-defined type that shares a built-in name arrives schema-qualified
+// from destinationTypes, so it must not pick the built-in binary renderer.
+// The unqualified built-in spelling still does.
+func TestBinaryStringQualifiedUserType(t *testing.T) {
+	if binaryString("jsonb") == nil {
+		t.Fatal("built-in jsonb lost its binary renderer")
+	}
+	for _, typ := range []string{`"app"."jsonb"`, `"app"."uuid"`, `"app"."numeric"`, `"app"."text"`} {
+		if binaryString(typ) != nil {
+			t.Fatalf("%s must not pick a built-in binary renderer", typ)
+		}
 	}
 }
 
