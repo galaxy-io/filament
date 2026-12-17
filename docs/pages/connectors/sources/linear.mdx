@@ -1,60 +1,301 @@
 ---
 title: "Linear source connector"
 sidebarTitle: "Linear"
-description: "Read teams, users, projects, and issues from Linear's GraphQL API with Filament, the open-source data movement engine."
+description: "Read issues, projects, initiatives, cycles, documents, customer requests, and workspace data from Linear's GraphQL API with Filament, the open-source data movement engine."
 icon: "https://cdn.getgalaxy.io/sources/source-icon-linear-dark.svg"
 ---
 
 Connector ID `linear`
 
-The Linear source reads teams, users, projects, and issues through Linear's
-GraphQL API. It is built with an
+The Linear source reads a whole workspace through Linear's
+[GraphQL API](https://linear.app/developers/graphql). It covers issues and their
+history, comments, attachments and relations, cycles, projects, initiatives,
+documents, customer requests, releases, and the teams, people, states, labels,
+views and templates that describe them. It can also receive the data change
+events Linear pushes to a [webhook](#webhooks). It is built with an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
-Its resources are stable, though future releases may add columns.
+The original `teams`, `users`, `projects` and `issues` resources are stable.
+The other resources and the webhooks follow Linear's published schema and have
+not yet been validated against a live workspace. Future releases may add columns.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Linear** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-linear.png" alt="The Linear source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-linear --source-connector linear
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
 
 ## Configuration
 
+
 | Field | Scope | Default | Description |
 |---|---|---|---|
+| `ingestion` | Connection | `api` | `api` reads the Linear API. `webhooks` receives data change events and needs no API key. `both` does both. See [Webhooks](#webhooks). |
 | `api_key` | Connection | | Required. Secret. Linear API key. |
+
+Create a personal API key in Linear's API settings. The key reads what its
+owner can see, so private teams appear
+only when the owner belongs to them. Use a workspace admin's key for
+`audit_entries` and `organization_invites`. Connection testing reads one page
+of teams.
 
 ## Resources
 
-Each resource has its own GraphQL query, reads 100 rows per page, and includes
-archived records. Issue relationships such as team, state, assignee, creator,
-and project are available both as flat ID columns and compact JSON objects.
-Issue rows include up to the first 50 labels.
+<AccordionGroup>
+<Accordion title="Show all resources">
+
+Every resource sends `POST /graphql` and reads one workspace-wide query with
+`includeArchived: true`. Each query selects every current scalar field of its
+type and the ID of every to-one relationship, so a relationship such as an
+issue's cycle arrives as `cycle_id`. Deprecated fields, settings that only an
+admin can read, and values that depend on who owns the key, such as favorites,
+are left out. Every resource ends with `raw`, the selected fields the manifest
+does not project.
+
+The default selection holds every resource except issue history, releases and
+the workspace administration tables. Those are opt-in because of their cost or
+the access they need.
+
+**Issues**
+
+<div className="gx-table-fit">
+
+| Resource | GraphQL query | Parent |
+|---|---|---|
+| `issues` | `issues` | |
+| `issue_history` | `issue.history` | `issues` |
+| `issue_relations` | `issueRelations` | |
+| `comments` | `comments` | |
+| `attachments` | `attachments` | |
+| `cycles` | `cycles` | |
+
+</div>
+
+`issues` keeps its team, state, assignee, creator and project as both ID
+columns and compact JSON objects, and holds the first 50 labels in `labels`.
+`label_ids` lists every label. `issue_history` has one row per change Linear
+recorded on an issue, with `from_*` and `to_*` columns for state, assignee,
+cycle, project, team, parent, priority, estimate, due date and SLA, and the
+added and removed label and release IDs. It reads one issue at a time and is
+opt-in. A large workspace needs one request per issue on its first run, which
+spends Linear's hourly request budget. Comments cover issues, project updates,
+initiative updates and documents. Reactions have no workspace-wide query, so
+they arrive only through webhooks and as `reaction_data` totals.
+
+**Projects and initiatives**
+
+<div className="gx-table-fit">
+
+| Resource | GraphQL query | Parent |
+|---|---|---|
+| `projects` | `projects` | |
+| `project_milestones` | `projectMilestones` | |
+| `project_updates` | `projectUpdates` | |
+| `project_statuses` | `projectStatuses` | |
+| `project_labels` | `projectLabels` | |
+| `project_relations` | `projectRelations` | |
+| `initiatives` | `initiatives` | |
+| `initiative_updates` | `initiativeUpdates` | |
+| `initiative_to_projects` | `initiativeToProjects` | |
+| `initiative_relations` | `initiativeRelations` | |
+| `initiative_labels` | `initiativeLabels` | |
+
+</div>
+
+`projects` holds up to 50 team IDs in `teams`, 50 member IDs in `members` and
+50 links in `external_links`, and every label in `label_ids`. `initiatives`
+holds up to 50 links in `links` and every label in `label_ids`. A project's
+initiatives are rows of `initiative_to_projects`.
+
+**Documents and customers**
+
+<div className="gx-table-fit">
+
+| Resource | GraphQL query | Parent |
+|---|---|---|
+| `documents` | `documents` | |
+| `customers` | `customers` | |
+| `customer_needs` | `customerNeeds` | |
+| `customer_statuses` | `customerStatuses` | |
+| `customer_tiers` | `customerTiers` | |
+
+</div>
+
+`customer_needs` are Linear's customer requests, linked to an issue or project.
+The customer resources need customer requests to be available in the workspace.
+
+**Releases**
+
+<div className="gx-table-fit">
+
+| Resource | GraphQL query | Parent |
+|---|---|---|
+| `release_pipelines` | `releasePipelines` | |
+| `release_stages` | `releaseStages` | |
+| `releases` | `releases` | |
+| `release_notes` | `releaseNotes` | |
+| `issue_to_releases` | `issueToReleases` | |
+
+</div>
+
+The release resources are opt-in and need releases to be enabled in the
+workspace. `release_pipelines` holds up to 50 team IDs in `teams`.
+
+**Workspace**
+
+<div className="gx-table-fit">
+
+| Resource | GraphQL query | Parent |
+|---|---|---|
+| `teams` | `teams` | |
+| `users` | `users` | |
+| `team_memberships` | `teamMemberships` | |
+| `workflow_states` | `workflowStates` | |
+| `issue_labels` | `issueLabels` | |
+| `organization` | `organization` | |
+| `templates` | `templates` | |
+| `custom_views` | `customViews` | |
+| `emojis` | `emojis` | |
+| `external_users` | `externalUsers` | |
+| `integrations` | `integrations` | |
+| `time_schedules` | `timeSchedules` | |
+| `triage_responsibilities` | `triageResponsibilities` | |
+| `organization_invites` | `organizationInvites` | |
+| `audit_entries` | `auditEntries` | |
+
+</div>
+
+`users` includes disabled users. `organization` is one row for the workspace.
+The last seven resources are opt-in. `audit_entries` and `organization_invites`
+need an admin key, and Linear keeps audit entries only for its retention period.
+
+**Not included**
+
+The connector leaves out notifications, favorites and view preferences, which
+belong to the key's owner, and webhook, OAuth application and API usage
+settings. Agent sessions are scoped to the app that created them. Issue
+subscribers, issue sharing and project update reminders are not read. Roadmaps
+are deprecated in favor of initiatives.
+
+</Accordion>
+</AccordionGroup>
+
+## Webhooks
+
+
+With `ingestion` set to `webhooks` or `both`, the connection offers resources
+that hold the data change events Linear pushes to a
+[webhook](https://linear.app/developers/webhooks). A `webhooks` connection
+needs no API key and offers only these resources. With `both`, one pipeline can
+hold them and API resources together. Its schedule and **Run** read the API
+resources, and **Start stream** reads the webhook resources continuously.
+Webhooks also need the server settings described in the
+[webhook source](/pages/connectors/sources/webhook#setup).
+
+Linear shows the signing secret only after it has the delivery URL, and the URL
+exists only once the connection does. After you create the connection, Filament
+shows its delivery URL. In Linear's API settings, a workspace admin creates a
+new webhook. Set the URL, choose all public teams or one team, and select the
+events to send. Copy the signing secret Linear shows
+into **Signing key** and save it. To finish later, choose **Set up later** and
+then **Add** in the connection's **Secrets** section. Each webhook has its own
+secret and a connection verifies one, so point one webhook at each connection.
+
+Linear signs each request with HMAC-SHA256 over the body. Filament rejects a
+request whose signature does not verify or whose `webhookTimestamp` is more
+than a minute from the server's clock, as Linear's SDK does. The
+`Linear-Delivery` header names each delivery, and a request that repeats one
+the inbox still holds is stored once. One URL receives every event type, and
+Filament routes each one by its `Linear-Event` header.
+
+| Resource | Event type | Mirrors |
+|---|---|---|
+| `issues_webhook` | `Issue` | `issues` |
+| `comments_webhook` | `Comment` | `comments` |
+| `attachments_webhook` | `Attachment` | `attachments` |
+| `issue_labels_webhook` | `IssueLabel` | `issue_labels` |
+| `reactions_webhook` | `Reaction` | |
+| `cycles_webhook` | `Cycle` | `cycles` |
+| `projects_webhook` | `Project` | `projects` |
+| `project_updates_webhook` | `ProjectUpdate` | `project_updates` |
+| `initiatives_webhook` | `Initiative` | `initiatives` |
+| `initiative_updates_webhook` | `InitiativeUpdate` | `initiative_updates` |
+| `documents_webhook` | `Document` | `documents` |
+| `customers_webhook` | `Customer` | `customers` |
+| `customer_needs_webhook` | `CustomerNeed` | `customer_needs` |
+| `users_webhook` | `User` | `users` |
+| `audit_entries_webhook` | `AuditEntry` | `audit_entries` |
+| `events_webhook` | Every other type | |
+
+Each mirroring resource reads the event's `data` into the same column names and
+types as its API resource, for the fields Linear's webhook payload carries. It
+adds `delivery_id` from `Linear-Delivery`, `action` (`create`, `update` or
+`remove`), `actor`, `updated_from` with the previous values of an update,
+`event_created_at`, `webhook_timestamp` in Unix milliseconds, `webhook_id` and
+`organization_id`. `reactions_webhook` holds the
+reaction's emoji, user and the comment, issue or update it belongs to. Upsert on
+`id` keeps the latest event per record, and a removed record keeps its last
+state with `action` set to `remove`.
+
+`events_webhook` takes issue SLA changes, OAuth app revocations, app user
+notifications, permission changes, agent session events and any type Linear adds
+later. It has one row per delivery, keyed by `delivery_id`, with `type`,
+`entity_id`, `url`, `data`, the envelope columns and `raw`.
+
+Delivery is at least once. Linear retries a failed delivery after a minute, an
+hour and six hours. Linear does not document whether a retry keeps its
+`Linear-Delivery` value, so a retry can arrive as a second delivery. Upsert on
+the primary key absorbs it. A delivery whose body does not match its resource is
+skipped and counted, as the [webhook source](/pages/connectors/sources/webhook)
+describes. Webhook events carry fewer fields than the API, so run API reads
+alongside them to fill the rest.
 
 ## Modes
 
-All resources support full reads. If interrupted, a full read resumes after
-the last completed page.
 
-All four resources are incremental, following the same pattern.
+Every resource supports full reads. Resources whose Linear query filters on
+`updatedAt` also read incrementally. These are `teams`, `users`,
+`workflow_states`, `issue_labels`, `custom_views`, `emojis`, `audit_entries`,
+`issues`, `comments`, `attachments`, `cycles`, `projects`,
+`project_milestones`, `project_updates`, `project_labels`, `initiatives`,
+`initiative_updates`, `initiative_labels`, `documents`, `customers`,
+`customer_needs`, and the four release resources other than `issue_to_releases`.
 
-| Resource | Cursor field | Request parameter | Checkpoint key |
-|---|---|---|---|
-| `teams` | `updated_at` | `variables.updatedAfter` (body) | `teams_updated_at` |
-| `users` | `updated_at` | `variables.updatedAfter` (body) | `users_updated_at` |
-| `projects` | `updated_at` | `variables.updatedAfter` (body) | `projects_updated_at` |
-| `issues` | `updated_at` | `variables.updatedAfter` (body) | `issues_updated_at` |
+Each incremental resource orders by `updatedAt`, sends the saved `updated_at`
+value as `variables.updatedAfter` with an exclusive `gt` filter, and saves its
+watermark under `<resource>_updated_at`. The first run uses
+`1970-01-01T00:00:00Z`, so it also backfills existing records. Archived records
+are included, so an archived record arrives with `archived_at` set. A deleted
+record does not reappear, so incremental upserts keep it.
 
-The first incremental run uses `1970-01-01T00:00:00Z`, so it also backfills
-existing records. Later runs send the saved `updated_at` value as
-`updatedAfter`. The manifest fixes the cursor field, but the pipeline can add a
-lookback window if needed.
+`issue_history` reads the history of each issue whose `updated_at` is newer than
+its own watermark, so later runs read only issues that changed. The other
+resources, such as `issue_relations`, `team_memberships` and
+`initiative_to_projects`, have no update filter and always read in full. Use
+full replace for them to drop removed links.
 
-## Behavior
+## Go deeper
 
-- **Auth**: the API key is sent as a raw `Authorization` header value, with
-  no `Bearer` prefix. This is Linear's personal-key convention.
-- **Pagination**: Relay-style cursors. `pageInfo.endCursor` from each
-  response feeds `variables.after` in the next request body, terminating when
-  `pageInfo.hasNextPage` is false.
-- **Errors**: GraphQL returns HTTP 200 for query failures, so the manifest
-  declares an error envelope. Any response with an `errors` array fails the
-  run with the first error's message.
-- **Rate limiting**: no client-side limiter is configured. The engine backs
-  off on 429 responses using `Retry-After`.
-- Every resource carries a `raw` remainder column preserving fields the
-  manifest does not project.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Sends the API key as the raw `Authorization` header value, with no `Bearer` prefix. This is Linear's personal-key convention. |
+| **Pagination** | Uses Relay-style cursors. `pageInfo.endCursor` from each response feeds `variables.after` in the next request body, ending when `pageInfo.hasNextPage` is false. Most resources read 100 rows per page. `issues` and `initiatives` read 50 and `projects` reads 25, which keeps each query under Linear's 10,000 point complexity limit. |
+| **Errors** | Arrive with HTTP 200 from GraphQL, so the manifest declares an error envelope. Any response with an `errors` array fails the resource with the first error's message. A resource the key cannot read, or a feature the workspace lacks, fails rather than returning no rows. |
+| **Rate limits** | Allow an API key 2,500 requests and 3,000,000 complexity points an hour, and more on Business and Enterprise plans. No client-side limiter is configured. The engine backs off on 429 responses using `Retry-After`. See [rate limiting](https://linear.app/developers/rate-limiting). |
+| **Parents** | Are read for their children. Selecting `issue_history` reads its parent `issues` even when `issues` is not selected. |
+
+</Accordion>
+</AccordionGroup>

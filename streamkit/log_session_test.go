@@ -928,3 +928,19 @@ func TestLogSessionEndsWhereATurnWaits(t *testing.T) {
 		t.Fatalf("an unawaited read ended at %d", n)
 	}
 }
+
+func TestLogSessionPumpFailureOnShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s := &LogSession[fakeEvent]{}
+	if !errors.Is(s.pumpFailure(ctx), context.Canceled) {
+		t.Fatal("clean pump shutdown lost cancellation")
+	}
+	if err := s.pumpFailure(t.Context()); err == nil || errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected closure: %v", err)
+	}
+	s.pumpErr = errors.New("transport failed")
+	if !errors.Is(s.pumpFailure(ctx), s.pumpErr) {
+		t.Fatal("shutdown masked a transport failure")
+	}
+}

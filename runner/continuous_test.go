@@ -61,6 +61,7 @@ func (s *continuousTestStore) CommitEpoch(_ context.Context, r filament.EpochCom
 	}
 	c := filament.CommittedEpoch{Certificate: r.Certificate.Clone(), CommittedAt: time.Now()}
 	s.cert = &c
+	s.state.CommittedEvidence = filament.MergeEvidence(s.state.CommittedEvidence, r.Certificate.Receipts)
 	s.revisions = append(s.revisions, r.Certificate.Ref.MembershipRevision)
 	if len(r.Certificate.Coverage.Activated) > 0 {
 		s.state.MembershipRevision++
@@ -100,19 +101,22 @@ type continuousTestSource struct {
 	// observed records the revisions MembershipChanged reported.
 	observed []int64
 	filament.Source
-	store  *continuousTestStore
-	writer arrowbatch.RowWriter
-	ack    int
-	block  bool
-	opened chan struct{}
+	store      *continuousTestStore
+	writer     arrowbatch.RowWriter
+	ack        int
+	ackStarted chan struct{}
+	block      bool
+	opened     chan struct{}
+	// ordering is the ordering the source's stream capabilities promise.
+	ordering []filament.Ordering
 }
 
 func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error) {
 	return streamkit.OpaqueCodec{}, nil
 }
 
-func (*continuousTestSource) Spec() filament.ConnectorSpec {
-	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Delivery: filament.DeliveryReplayableAtLeastOnce}}
+func (s *continuousTestSource) Spec() filament.ConnectorSpec {
+	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Ordering: s.ordering, Delivery: filament.DeliveryReplayableAtLeastOnce}}
 }
 
 func (*continuousTestSource) Configure(context.Context, filament.Config) error { return nil }
@@ -177,7 +181,12 @@ func (s *continuousTestSource) MembershipChanged(revision int64) {
 	s.observed = append(s.observed, revision)
 }
 
-func (s *continuousTestSource) Acknowledge(context.Context, filament.Coverage) error {
+func (s *continuousTestSource) Acknowledge(ctx context.Context, _ filament.Coverage) error {
+	if s.ackStarted != nil {
+		close(s.ackStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	if s.store.cert == nil {
@@ -457,6 +466,31 @@ func (s *blockingCommitSink) Commit(ctx context.Context) error {
 		return err
 	}
 	return s.continuousTestSink.Commit(ctx)
+}
+
+func TestContinuousShutdownInterruptsAcknowledgement(t *testing.T) {
+	cfg, store, src, _ := continuousFixture(t)
+	src.ackStarted = make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- RunContinuous(ctx, cfg) }()
+	select {
+	case <-src.ackStarted:
+		cancel()
+	case err := <-done:
+		t.Fatalf("ended before acknowledgement: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("acknowledgement never started")
+	}
+	select {
+	case err := <-done:
+		if err != nil || store.cert == nil || store.state.Attempt.Termination != filament.AttemptClean {
+			t.Fatalf("shutdown after certification: %v, attempt=%+v", err, store.state.Attempt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not interrupt acknowledgement")
+	}
 }
 
 func TestContinuousShutdownFinishesCommitInProgress(t *testing.T) {
@@ -943,6 +977,48 @@ func TestContinuousBoundaryAmortizesFreshSessions(t *testing.T) {
 	}
 	if _, err := continuousBoundary(filament.RunOptions{}, configured, filament.NewConfig(nil)); err == nil {
 		t.Fatal("expected configured boundary error")
+	}
+}
+
+// A stream applies its route's transform, and its destination takes the
+// transformed layout whether the planned schema is complete or the first batch
+// supplies the columns the transform reads.
+func TestContinuousAppliesTransform(t *testing.T) {
+	planned := rowmodel.Schema{Resource: "events", Fields: []rowmodel.Field{{Name: "value", Logical: rowmodel.LogicalString}}}
+	for _, tc := range []struct {
+		name   string
+		schema rowmodel.Schema
+		calls  int
+	}{
+		// The transform cannot compile before the first batch, so only the
+		// pipeline prepares the destination.
+		{"inferred", rowmodel.Schema{}, 1},
+		{"planned", planned, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _, _, sink := continuousFixture(t)
+			cfg.Spec.Transform = `{"version":1,"resources":{"events":{"steps":[{"rename":{"value":"label"}}]}}}`
+			cfg.Schemas["events"] = tc.schema
+			typed := &inferredSchemaSink{continuousTestSink: sink}
+			cfg.Sink = typed
+			if err := RunContinuous(t.Context(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if len(typed.ensured.Fields) == 0 || typed.ensured.Fields[0].Name != "label" || typed.calls != tc.calls || sink.commits != 2 {
+				t.Fatalf("ensured %v in %d calls, commits=%d", typed.ensured.Fields, typed.calls, sink.commits)
+			}
+		})
+	}
+}
+
+// A transform that calls alchemy fails the attempt before any destination
+// write on a worker without alchemy.
+func TestContinuousTransformWithoutAlchemyFails(t *testing.T) {
+	cfg, store, src, sink := continuousFixture(t)
+	cfg.Spec.Transform = `{"version":1,"resources":{"events":{"steps":[{"alchemy":{"function":"fn","version":1}}]}}}`
+	err := RunContinuous(t.Context(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "alchemy is not configured") || sink.rows != 0 || src.ack != 0 || store.cert != nil {
+		t.Fatalf("err=%v rows=%d ack=%d", err, sink.rows, src.ack)
 	}
 }
 

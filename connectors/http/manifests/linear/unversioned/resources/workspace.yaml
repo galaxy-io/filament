@@ -1,0 +1,727 @@
+# Workspace structure and reference data: teams, people, workflow states,
+# labels, views, templates and administration.
+# https://linear.app/developers/graphql
+resources:
+  - name: teams
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      key: string?
+      name: string
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      active_cycle_id: {path: activeCycle.id, type: string, nullable: true}
+      ai_discussion_summaries_enabled: {path: aiDiscussionSummariesEnabled, type: bool, nullable: true}
+      ai_thread_summaries_enabled: {path: aiThreadSummariesEnabled, type: bool, nullable: true}
+      all_members_can_join: {path: allMembersCanJoin, type: bool, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      auto_archive_period: {path: autoArchivePeriod, type: float64, nullable: true}
+      auto_close_child_issues: {path: autoCloseChildIssues, type: bool, nullable: true}
+      auto_close_parent_issues: {path: autoCloseParentIssues, type: bool, nullable: true}
+      auto_close_period: {path: autoClosePeriod, type: float64, nullable: true}
+      auto_close_state_id: {path: autoCloseStateId, type: string, nullable: true}
+      color: string?
+      cycle_cooldown_time: {path: cycleCooldownTime, type: float64, nullable: true}
+      cycle_duration: {path: cycleDuration, type: float64, nullable: true}
+      cycle_issue_auto_assign_completed: {path: cycleIssueAutoAssignCompleted, type: bool, nullable: true}
+      cycle_issue_auto_assign_started: {path: cycleIssueAutoAssignStarted, type: bool, nullable: true}
+      cycle_lock_to_active: {path: cycleLockToActive, type: bool, nullable: true}
+      cycle_start_day: {path: cycleStartDay, type: float64, nullable: true}
+      cycles_enabled: {path: cyclesEnabled, type: bool, nullable: true}
+      default_issue_estimate: {path: defaultIssueEstimate, type: float64, nullable: true}
+      default_issue_state_id: {path: defaultIssueState.id, type: string, nullable: true}
+      default_project_template_id: {path: defaultProjectTemplate.id, type: string, nullable: true}
+      description: string?
+      display_name: {path: displayName, type: string, nullable: true}
+      group_issue_history: {path: groupIssueHistory, type: bool, nullable: true}
+      icon: string?
+      inherit_issue_estimation: {path: inheritIssueEstimation, type: bool, nullable: true}
+      inherit_workflow_statuses: {path: inheritWorkflowStatuses, type: bool, nullable: true}
+      initiatives_enabled: {path: initiativesEnabled, type: bool, nullable: true}
+      integrations_settings_id: {path: integrationsSettings.id, type: string, nullable: true}
+      issue_estimation_allow_zero: {path: issueEstimationAllowZero, type: bool, nullable: true}
+      issue_estimation_extended: {path: issueEstimationExtended, type: bool, nullable: true}
+      issue_estimation_type: {path: issueEstimationType, type: string, nullable: true}
+      led_initiative_count: {path: ledInitiativeCount, type: int64, nullable: true}
+      parent_id: {path: parent.id, type: string, nullable: true}
+      require_priority_to_leave_triage: {path: requirePriorityToLeaveTriage, type: bool, nullable: true}
+      retired_at: {path: retiredAt, type: timestamptz, nullable: true}
+      scim_group_name: {path: scimGroupName, type: string, nullable: true}
+      scim_managed: {path: scimManaged, type: bool, nullable: true}
+      set_issue_sort_order_on_state_change: {path: setIssueSortOrderOnStateChange, type: string, nullable: true}
+      timezone: string?
+      triage_enabled: {path: triageEnabled, type: bool, nullable: true}
+      triage_issue_state_id: {path: triageIssueState.id, type: string, nullable: true}
+      triage_responsibility_id: {path: triageResponsibility.id, type: string, nullable: true}
+      upcoming_cycle_count: {path: upcomingCycleCount, type: float64, nullable: true}
+      visibility: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Teams($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            teams(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id activeCycle { id } aiDiscussionSummariesEnabled aiThreadSummariesEnabled allMembersCanJoin
+                archivedAt autoArchivePeriod autoCloseChildIssues autoCloseParentIssues autoClosePeriod
+                autoCloseStateId color createdAt cycleCooldownTime cycleDuration cycleIssueAutoAssignCompleted
+                cycleIssueAutoAssignStarted cycleLockToActive cycleStartDay cyclesEnabled defaultIssueEstimate
+                defaultIssueState { id } defaultProjectTemplate { id } description displayName groupIssueHistory
+                icon inheritIssueEstimation inheritWorkflowStatuses initiativesEnabled
+                integrationsSettings { id } issueEstimationAllowZero issueEstimationExtended issueEstimationType
+                key ledInitiativeCount name parent { id } requirePriorityToLeaveTriage retiredAt scimGroupName
+                scimManaged setIssueSortOrderOnStateChange timezone triageEnabled triageIssueState { id }
+                triageResponsibility { id } upcomingCycleCount updatedAt visibility
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.teams.nodes
+      pagination:
+        cursor:
+          response: data.teams.pageInfo.endCursor
+          request: body.variables.after
+          more: data.teams.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: teams_updated_at
+      comparator: time
+  - name: users
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      display_name: {path: displayName, type: string, nullable: true}
+      email: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      active: bool?
+      admin: bool?
+      app: bool?
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      avatar_background_color: {path: avatarBackgroundColor, type: string, nullable: true}
+      avatar_url: {path: avatarUrl, type: string, nullable: true}
+      can_access_any_public_team: {path: canAccessAnyPublicTeam, type: bool, nullable: true}
+      description: string?
+      disable_reason: {path: disableReason, type: string, nullable: true}
+      github_user_id: {path: gitHubUserId, type: string, nullable: true}
+      guest: bool?
+      initials: string?
+      is_assignable: {path: isAssignable, type: bool, nullable: true}
+      is_mentionable: {path: isMentionable, type: bool, nullable: true}
+      last_seen: {path: lastSeen, type: timestamptz, nullable: true}
+      owner: bool?
+      status_emoji: {path: statusEmoji, type: string, nullable: true}
+      status_label: {path: statusLabel, type: string, nullable: true}
+      status_until_at: {path: statusUntilAt, type: timestamptz, nullable: true}
+      timezone: string?
+      title: string?
+      url: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Users($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            users(first: $first, after: $after, includeArchived: true, includeDisabled: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id active admin app archivedAt avatarBackgroundColor avatarUrl canAccessAnyPublicTeam createdAt
+                description disableReason displayName email gitHubUserId guest initials isAssignable
+                isMentionable lastSeen name owner statusEmoji statusLabel statusUntilAt timezone title updatedAt
+                url
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.users.nodes
+      pagination:
+        cursor:
+          response: data.users.pageInfo.endCursor
+          request: body.variables.after
+          more: data.users.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: users_updated_at
+      comparator: time
+  - name: team_memberships
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      owner: bool?
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      user_id: {path: user.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query TeamMemberships($first: Int!, $after: String) {
+            teamMemberships(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt owner sortOrder team { id } updatedAt user { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.teamMemberships.nodes
+      pagination:
+        cursor:
+          response: data.teamMemberships.pageInfo.endCursor
+          request: body.variables.after
+          more: data.teamMemberships.pageInfo.hasNextPage
+          null_terminates: true
+  - name: workflow_states
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      description: string?
+      inherited_from_id: {path: inheritedFrom.id, type: string, nullable: true}
+      name: string?
+      position: float64?
+      team_id: {path: team.id, type: string, nullable: true}
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query WorkflowStates($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            workflowStates(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color createdAt description inheritedFrom { id } name position team { id } type
+                updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.workflowStates.nodes
+      pagination:
+        cursor:
+          response: data.workflowStates.pageInfo.endCursor
+          request: body.variables.after
+          more: data.workflowStates.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: workflow_states_updated_at
+      comparator: time
+  - name: issue_labels
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      description: string?
+      group_type: {path: groupType, type: string, nullable: true}
+      inherited_from_id: {path: inheritedFrom.id, type: string, nullable: true}
+      is_group: {path: isGroup, type: bool, nullable: true}
+      last_applied_at: {path: lastAppliedAt, type: timestamptz, nullable: true}
+      name: string?
+      parent_id: {path: parent.id, type: string, nullable: true}
+      retired_by_id: {path: retiredBy.id, type: string, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query IssueLabels($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            issueLabels(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color createdAt creator { id } description groupType inheritedFrom { id } isGroup
+                lastAppliedAt name parent { id } retiredBy { id } team { id } updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.issueLabels.nodes
+      pagination:
+        cursor:
+          response: data.issueLabels.pageInfo.endCursor
+          request: body.variables.after
+          more: data.issueLabels.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: issue_labels_updated_at
+      comparator: time
+  - name: organization
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      ai_discussion_summaries_enabled: {path: aiDiscussionSummariesEnabled, type: bool, nullable: true}
+      ai_thread_summaries_enabled: {path: aiThreadSummariesEnabled, type: bool, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      customers_enabled: {path: customersEnabled, type: bool, nullable: true}
+      default_feed_summary_schedule: {path: defaultFeedSummarySchedule, type: string, nullable: true}
+      default_home_view: {path: defaultHomeView, type: string, nullable: true}
+      default_home_view_target_id: {path: defaultHomeViewTargetId, type: string, nullable: true}
+      deletion_requested_at: {path: deletionRequestedAt, type: timestamptz, nullable: true}
+      feed_enabled: {path: feedEnabled, type: bool, nullable: true}
+      fiscal_year_start_month: {path: fiscalYearStartMonth, type: float64, nullable: true}
+      git_branch_format: {path: gitBranchFormat, type: string, nullable: true}
+      git_linkback_descriptions_enabled: {path: gitLinkbackDescriptionsEnabled, type: bool, nullable: true}
+      git_linkback_messages_enabled: {path: gitLinkbackMessagesEnabled, type: bool, nullable: true}
+      git_public_linkback_messages_enabled: {path: gitPublicLinkbackMessagesEnabled, type: bool, nullable: true}
+      hipaa_compliance_enabled: {path: hipaaComplianceEnabled, type: bool, nullable: true}
+      initiative_update_reminder_frequency_in_weeks: {path: initiativeUpdateReminderFrequencyInWeeks, type: float64, nullable: true}
+      initiative_update_reminders_day: {path: initiativeUpdateRemindersDay, type: string, nullable: true}
+      initiative_update_reminders_hour: {path: initiativeUpdateRemindersHour, type: float64, nullable: true}
+      logo_url: {path: logoUrl, type: string, nullable: true}
+      name: string?
+      previous_url_keys: {path: previousUrlKeys, type: json, nullable: true}
+      project_update_reminder_frequency_in_weeks: {path: projectUpdateReminderFrequencyInWeeks, type: float64, nullable: true}
+      project_update_reminders_day: {path: projectUpdateRemindersDay, type: string, nullable: true}
+      project_update_reminders_hour: {path: projectUpdateRemindersHour, type: float64, nullable: true}
+      pull_request_issue_mode: {path: pullRequestIssueMode, type: string, nullable: true}
+      pull_request_tour_enabled: {path: pullRequestTourEnabled, type: bool, nullable: true}
+      release_channel: {path: releaseChannel, type: string, nullable: true}
+      releases_enabled: {path: releasesEnabled, type: bool, nullable: true}
+      roadmap_enabled: {path: roadmapEnabled, type: bool, nullable: true}
+      saml_enabled: {path: samlEnabled, type: bool, nullable: true}
+      scim_enabled: {path: scimEnabled, type: bool, nullable: true}
+      slack_project_channel_integration_id: {path: slackProjectChannelIntegration.id, type: string, nullable: true}
+      slack_project_channel_prefix: {path: slackProjectChannelPrefix, type: string, nullable: true}
+      suggested_branch_name_enabled: {path: suggestedBranchNameEnabled, type: bool, nullable: true}
+      trial_ends_at: {path: trialEndsAt, type: timestamptz, nullable: true}
+      trial_starts_at: {path: trialStartsAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      url_key: {path: urlKey, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Organization {
+            organization {
+              id aiDiscussionSummariesEnabled aiThreadSummariesEnabled archivedAt createdAt customersEnabled
+              defaultFeedSummarySchedule defaultHomeView defaultHomeViewTargetId deletionRequestedAt
+              feedEnabled fiscalYearStartMonth gitBranchFormat gitLinkbackDescriptionsEnabled
+              gitLinkbackMessagesEnabled gitPublicLinkbackMessagesEnabled hipaaComplianceEnabled
+              initiativeUpdateReminderFrequencyInWeeks initiativeUpdateRemindersDay
+              initiativeUpdateRemindersHour logoUrl name previousUrlKeys projectUpdateReminderFrequencyInWeeks
+              projectUpdateRemindersDay projectUpdateRemindersHour pullRequestIssueMode pullRequestTourEnabled
+              releaseChannel releasesEnabled roadmapEnabled samlEnabled scimEnabled
+              slackProjectChannelIntegration { id } slackProjectChannelPrefix suggestedBranchNameEnabled
+              trialEndsAt trialStartsAt updatedAt urlKey
+            }
+          }
+    response:
+      records: $.data.organization
+      cardinality: one
+      pagination: none
+  - name: templates
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      content: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      description: string?
+      has_form_fields: {path: hasFormFields, type: bool, nullable: true}
+      icon: string?
+      inherited_from_id: {path: inheritedFrom.id, type: string, nullable: true}
+      last_applied_at: {path: lastAppliedAt, type: timestamptz, nullable: true}
+      last_updated_by_id: {path: lastUpdatedBy.id, type: string, nullable: true}
+      name: string?
+      pipeline_id: {path: pipeline.id, type: string, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      template_data: {path: templateData, type: json, nullable: true}
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Templates {
+            templates {
+              id archivedAt color content createdAt creator { id } description hasFormFields icon
+              inheritedFrom { id } lastAppliedAt lastUpdatedBy { id } name pipeline { id } sortOrder
+              team { id } templateData type updatedAt
+            }
+          }
+    response:
+      records: $.data.templates
+      pagination: none
+  - name: custom_views
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      color: string?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      description: string?
+      feed_item_filter_data: {path: feedItemFilterData, type: json, nullable: true}
+      filter_data: {path: filterData, type: json, nullable: true}
+      filter_timezone: {path: filterTimezone, type: string, nullable: true}
+      icon: string?
+      initiative_filter_data: {path: initiativeFilterData, type: json, nullable: true}
+      model_name: {path: modelName, type: string, nullable: true}
+      name: string?
+      owner_id: {path: owner.id, type: string, nullable: true}
+      project_filter_data: {path: projectFilterData, type: json, nullable: true}
+      shared: bool?
+      slug_id: {path: slugId, type: string, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      updated_by_id: {path: updatedBy.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query CustomViews($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            customViews(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt color createdAt creator { id } description feedItemFilterData filterData
+                filterTimezone icon initiativeFilterData modelName name owner { id } projectFilterData shared
+                slugId team { id } updatedAt updatedBy { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.customViews.nodes
+      pagination:
+        cursor:
+          response: data.customViews.pageInfo.endCursor
+          request: body.variables.after
+          more: data.customViews.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: custom_views_updated_at
+      comparator: time
+  - name: emojis
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      name: string?
+      source: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Emojis($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            emojis(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt createdAt creator { id } name source updatedAt url
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.emojis.nodes
+      pagination:
+        cursor:
+          response: data.emojis.pageInfo.endCursor
+          request: body.variables.after
+          more: data.emojis.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: emojis_updated_at
+      comparator: time
+  - name: external_users
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      avatar_url: {path: avatarUrl, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      display_name: {path: displayName, type: string, nullable: true}
+      email: string?
+      last_seen: {path: lastSeen, type: timestamptz, nullable: true}
+      name: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query ExternalUsers($first: Int!, $after: String) {
+            externalUsers(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt avatarUrl createdAt displayName email lastSeen name updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.externalUsers.nodes
+      pagination:
+        cursor:
+          response: data.externalUsers.pageInfo.endCursor
+          request: body.variables.after
+          more: data.externalUsers.pageInfo.hasNextPage
+          null_terminates: true
+  - name: integrations
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      service: string?
+      team_id: {path: team.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Integrations($first: Int!, $after: String) {
+            integrations(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt creator { id } service team { id } updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.integrations.nodes
+      pagination:
+        cursor:
+          response: data.integrations.pageInfo.endCursor
+          request: body.variables.after
+          more: data.integrations.pageInfo.hasNextPage
+          null_terminates: true
+  - name: time_schedules
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      external_id: {path: externalId, type: string, nullable: true}
+      external_url: {path: externalUrl, type: string, nullable: true}
+      integration_id: {path: integration.id, type: string, nullable: true}
+      name: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query TimeSchedules($first: Int!, $after: String) {
+            timeSchedules(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt externalId externalUrl integration { id } name updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.timeSchedules.nodes
+      pagination:
+        cursor:
+          response: data.timeSchedules.pageInfo.endCursor
+          request: body.variables.after
+          more: data.timeSchedules.pageInfo.hasNextPage
+          null_terminates: true
+  - name: triage_responsibilities
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      action: string?
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      current_user_id: {path: currentUser.id, type: string, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      time_schedule_id: {path: timeSchedule.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query TriageResponsibilities($first: Int!, $after: String) {
+            triageResponsibilities(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id action archivedAt createdAt currentUser { id } team { id } timeSchedule { id } updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.triageResponsibilities.nodes
+      pagination:
+        cursor:
+          response: data.triageResponsibilities.pageInfo.endCursor
+          request: body.variables.after
+          more: data.triageResponsibilities.pageInfo.hasNextPage
+          null_terminates: true
+  - name: organization_invites
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      accepted_at: {path: acceptedAt, type: timestamptz, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      email: string?
+      expires_at: {path: expiresAt, type: timestamptz, nullable: true}
+      external: bool?
+      invitee_id: {path: invitee.id, type: string, nullable: true}
+      inviter_id: {path: inviter.id, type: string, nullable: true}
+      metadata: json?
+      role: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query OrganizationInvites($first: Int!, $after: String) {
+            organizationInvites(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id acceptedAt archivedAt createdAt email expiresAt external invitee { id } inviter { id }
+                metadata role updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.organizationInvites.nodes
+      pagination:
+        cursor:
+          response: data.organizationInvites.pageInfo.endCursor
+          request: body.variables.after
+          more: data.organizationInvites.pageInfo.hasNextPage
+          null_terminates: true
+  - name: audit_entries
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      actor_id: {path: actorId, type: string, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      country_code: {path: countryCode, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      ip: string?
+      metadata: json?
+      request_information: {path: requestInformation, type: json, nullable: true}
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query AuditEntries($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            auditEntries(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id actorId archivedAt countryCode createdAt ip metadata requestInformation type updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.auditEntries.nodes
+      pagination:
+        cursor:
+          response: data.auditEntries.pageInfo.endCursor
+          request: body.variables.after
+          more: data.auditEntries.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: audit_entries_updated_at
+      comparator: time

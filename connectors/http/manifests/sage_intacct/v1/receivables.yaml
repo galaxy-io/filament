@@ -1,0 +1,738 @@
+resources:
+  - name: customers
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/customer
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - name
+          - status
+          - currency
+          - notes
+          - isOnHold
+          - creditLimit
+          - totalDue
+          - discountPercent
+          - lastInvoiceCreatedDate
+          - lastStatementGeneratedDate
+          - customerType.key
+          - parent.key
+          - salesRepresentative.key
+          - defaultRevenueGLAccount.key
+          - shippingMethod.key
+          - term.key
+          - territory.key
+          - vendor.key
+          - accountGroup.key
+          - accountLabel.key
+          - priceList.key
+          - priceSchedule.key
+          - overrideOffsetGLAccount.key
+          - entity.key
+        orderBy: [{key: asc}]
+    fields:
+      name: string?
+      status: string?
+      currency: string?
+      notes: string?
+      is_on_hold: {path: isOnHold, type: bool, nullable: true}
+      credit_limit: {path: creditLimit, type: decimal, nullable: true}
+      total_due: {path: totalDue, type: decimal, nullable: true}
+      discount_percent: {path: discountPercent, type: string, nullable: true}
+      last_invoice_created_date: {path: lastInvoiceCreatedDate, type: date, nullable: true}
+      last_statement_generated_date: {path: lastStatementGeneratedDate, type: date, nullable: true}
+      customer_type_key: {path: customerType\.key, type: string, nullable: true}
+      parent_key: {path: parent\.key, type: string, nullable: true}
+      sales_representative_key: {path: salesRepresentative\.key, type: string, nullable: true}
+      default_revenue_gl_account_key: {path: defaultRevenueGLAccount\.key, type: string, nullable: true}
+      shipping_method_key: {path: shippingMethod\.key, type: string, nullable: true}
+      term_key: {path: term\.key, type: string, nullable: true}
+      territory_key: {path: territory\.key, type: string, nullable: true}
+      vendor_key: {path: vendor\.key, type: string, nullable: true}
+      account_group_key: {path: accountGroup\.key, type: string, nullable: true}
+      account_label_key: {path: accountLabel\.key, type: string, nullable: true}
+      price_list_key: {path: priceList\.key, type: string, nullable: true}
+      price_schedule_key: {path: priceSchedule\.key, type: string, nullable: true}
+      override_offset_gl_account_key: {path: overrideOffsetGLAccount\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+  - name: invoices
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/invoice
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - recordType
+          - referenceNumber
+          - invoiceDate
+          - invoiceNumber
+          - dueDate
+          - dueInDays
+          - discountCutOffDate
+          - totalBaseAmount
+          - totalBaseAmountDue
+          - totalTxnAmount
+          - totalTxnAmountDue
+          - salesDocument.key
+          - recurringSchedule.key
+          - customer.key
+          - term.key
+          - invoiceSummary.key
+          - projectContract.key
+          - entity.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRate.date
+          - currency.exchangeRate.rate
+          - currency.exchangeRate.typeId
+          - paymentInformation.fullyPaidDate
+          - paymentInformation.daysToPay
+          - paymentInformation.daysPaidAfterDue
+          - paymentInformation.totalBaseAmountPaid
+          - paymentInformation.totalBaseAmountSelectedForPayment
+          - paymentInformation.totalTxnAmountSelectedForPayment
+          - paymentInformation.totalTxnAmountPaid
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      record_type: {path: recordType, type: string, nullable: true}
+      reference_number: {path: referenceNumber, type: string, nullable: true}
+      invoice_date: {path: invoiceDate, type: date, nullable: true}
+      invoice_number: {path: invoiceNumber, type: string, nullable: true}
+      due_date: {path: dueDate, type: date, nullable: true}
+      due_in_days: {path: dueInDays, type: int64, nullable: true}
+      discount_cut_off_date: {path: discountCutOffDate, type: date, nullable: true}
+      total_base_amount: {path: totalBaseAmount, type: decimal, nullable: true}
+      total_base_amount_due: {path: totalBaseAmountDue, type: decimal, nullable: true}
+      total_txn_amount: {path: totalTxnAmount, type: decimal, nullable: true}
+      total_txn_amount_due: {path: totalTxnAmountDue, type: decimal, nullable: true}
+      sales_document_key: {path: salesDocument\.key, type: string, nullable: true}
+      recurring_schedule_key: {path: recurringSchedule\.key, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      term_key: {path: term\.key, type: string, nullable: true}
+      invoice_summary_key: {path: invoiceSummary\.key, type: string, nullable: true}
+      project_contract_key: {path: projectContract\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRate\.typeId, type: string, nullable: true}
+      fully_paid_date: {path: paymentInformation\.fullyPaidDate, type: date, nullable: true}
+      days_to_pay: {path: paymentInformation\.daysToPay, type: int64, nullable: true}
+      days_paid_after_due: {path: paymentInformation\.daysPaidAfterDue, type: int64, nullable: true}
+      total_base_amount_paid: {path: paymentInformation\.totalBaseAmountPaid, type: decimal, nullable: true}
+      total_base_amount_selected_for_payment: {path: paymentInformation\.totalBaseAmountSelectedForPayment, type: decimal, nullable: true}
+      total_txn_amount_selected_for_payment: {path: paymentInformation\.totalTxnAmountSelectedForPayment, type: decimal, nullable: true}
+      total_txn_amount_paid: {path: paymentInformation\.totalTxnAmountPaid, type: decimal, nullable: true}
+  - name: invoice_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/invoice-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - memo
+          - lineNumber
+          - createdDate
+          - baseAmount
+          - txnAmount
+          - isSubtotal
+          - glAccount.key
+          - overrideOffsetGLAccount.key
+          - allocation.key
+          - baseLocation.key
+          - accountLabel.key
+          - projectContract.key
+          - projectContractLine.key
+          - invoice.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRate.date
+          - currency.exchangeRate.rate
+          - currency.exchangeRate.typeId
+          - paymentInformation.totalBaseAmountPaid
+          - paymentInformation.totalTxnAmountPaid
+          - paymentInformation.totalBaseAmountSelectedForPayment
+          - paymentInformation.totalTxnAmountSelectedForPayment
+        orderBy: [{key: asc}]
+    fields:
+      memo: string?
+      line_number: {path: lineNumber, type: decimal, nullable: true}
+      created_date: {path: createdDate, type: date, nullable: true}
+      base_amount: {path: baseAmount, type: decimal, nullable: true}
+      txn_amount: {path: txnAmount, type: decimal, nullable: true}
+      is_subtotal: {path: isSubtotal, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      override_offset_gl_account_key: {path: overrideOffsetGLAccount\.key, type: string, nullable: true}
+      allocation_key: {path: allocation\.key, type: string, nullable: true}
+      base_location_key: {path: baseLocation\.key, type: string, nullable: true}
+      account_label_key: {path: accountLabel\.key, type: string, nullable: true}
+      project_contract_key: {path: projectContract\.key, type: string, nullable: true}
+      project_contract_line_key: {path: projectContractLine\.key, type: string, nullable: true}
+      invoice_key: {path: invoice\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRate\.typeId, type: string, nullable: true}
+      total_base_amount_paid: {path: paymentInformation\.totalBaseAmountPaid, type: decimal, nullable: true}
+      total_txn_amount_paid: {path: paymentInformation\.totalTxnAmountPaid, type: decimal, nullable: true}
+      total_base_amount_selected_for_payment: {path: paymentInformation\.totalBaseAmountSelectedForPayment, type: decimal, nullable: true}
+      total_txn_amount_selected_for_payment: {path: paymentInformation\.totalTxnAmountSelectedForPayment, type: decimal, nullable: true}
+  - name: ar_payments
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/payment
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - recordType
+          - referenceNumber
+          - paymentMethod
+          - paidDate
+          - documentNumber
+          - financialEntity.key
+          - multiEntityPayment.key
+          - paymentSummary.key
+          - undepositedGLAccount.key
+          - customer.key
+          - entity.key
+          - baseCurrency.currency
+          - baseCurrency.amountToPay
+          - baseCurrency.totalAmount
+          - baseCurrency.totalPaid
+          - baseCurrency.totalDue
+          - txnCurrency.currency
+          - txnCurrency.amountToPay
+          - txnCurrency.totalAmount
+          - txnCurrency.totalPaid
+          - txnCurrency.totalDue
+          - exchangeRate.date
+          - exchangeRate.rate
+          - exchangeRate.typeId
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      record_type: {path: recordType, type: string, nullable: true}
+      reference_number: {path: referenceNumber, type: string, nullable: true}
+      payment_method: {path: paymentMethod, type: string, nullable: true}
+      paid_date: {path: paidDate, type: date, nullable: true}
+      document_number: {path: documentNumber, type: string, nullable: true}
+      financial_entity_key: {path: financialEntity\.key, type: string, nullable: true}
+      multi_entity_payment_key: {path: multiEntityPayment\.key, type: string, nullable: true}
+      payment_summary_key: {path: paymentSummary\.key, type: string, nullable: true}
+      undeposited_gl_account_key: {path: undepositedGLAccount\.key, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      base_currency: {path: baseCurrency\.currency, type: string, nullable: true}
+      base_currency_amount_to_pay: {path: baseCurrency\.amountToPay, type: decimal, nullable: true}
+      base_currency_total_amount: {path: baseCurrency\.totalAmount, type: decimal, nullable: true}
+      base_currency_total_paid: {path: baseCurrency\.totalPaid, type: decimal, nullable: true}
+      base_currency_total_due: {path: baseCurrency\.totalDue, type: decimal, nullable: true}
+      txn_currency: {path: txnCurrency\.currency, type: string, nullable: true}
+      txn_currency_amount_to_pay: {path: txnCurrency\.amountToPay, type: decimal, nullable: true}
+      txn_currency_total_amount: {path: txnCurrency\.totalAmount, type: decimal, nullable: true}
+      txn_currency_total_paid: {path: txnCurrency\.totalPaid, type: decimal, nullable: true}
+      txn_currency_total_due: {path: txnCurrency\.totalDue, type: decimal, nullable: true}
+      exchange_rate_date: {path: exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: exchangeRate\.typeId, type: string, nullable: true}
+  - name: ar_payment_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/payment-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - memo
+          - lineNumber
+          - allocation.key
+          - arPayment.key
+          - glAccount.key
+          - offsetGLAccount.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - baseCurrency.currency
+          - baseCurrency.amount
+          - baseCurrency.totalPaid
+          - baseCurrency.totalSelected
+          - txnCurrency.currency
+          - txnCurrency.amount
+          - txnCurrency.totalPaid
+          - txnCurrency.totalSelected
+          - exchangeRate.date
+          - exchangeRate.rate
+          - exchangeRate.typeId
+        orderBy: [{key: asc}]
+    fields:
+      memo: string?
+      line_number: {path: lineNumber, type: decimal, nullable: true}
+      allocation_key: {path: allocation\.key, type: string, nullable: true}
+      ar_payment_key: {path: arPayment\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      offset_gl_account_key: {path: offsetGLAccount\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      base_currency: {path: baseCurrency\.currency, type: string, nullable: true}
+      base_currency_amount: {path: baseCurrency\.amount, type: decimal, nullable: true}
+      base_currency_total_paid: {path: baseCurrency\.totalPaid, type: decimal, nullable: true}
+      base_currency_total_selected: {path: baseCurrency\.totalSelected, type: decimal, nullable: true}
+      txn_currency: {path: txnCurrency\.currency, type: string, nullable: true}
+      txn_currency_amount: {path: txnCurrency\.amount, type: decimal, nullable: true}
+      txn_currency_total_paid: {path: txnCurrency\.totalPaid, type: decimal, nullable: true}
+      txn_currency_total_selected: {path: txnCurrency\.totalSelected, type: decimal, nullable: true}
+      exchange_rate_date: {path: exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: exchangeRate\.typeId, type: string, nullable: true}
+  - name: ar_payment_details
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/payment-detail
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - paymentDate
+          - discountDate
+          - inlineTxn.key
+          - inlineTxnLine.key
+          - postedAdvance.key
+          - postedAdvanceLine.key
+          - postedOverPayment.key
+          - postedOverPaymentLine.key
+          - negativeInvoice.key
+          - negativeInvoiceLine.key
+          - arAdjustment.key
+          - arAdjustmentLine.key
+          - arInvoice.key
+          - arInvoiceLine.key
+          - arAdvance.key
+          - arAdvanceLine.key
+          - arPostedOverPayment.key
+          - arPostedOverPaymentLine.key
+          - arPayment.key
+          - arPaymentLine.key
+          - positiveAdjustment.key
+          - positiveAdjustmentLine.key
+          - baseCurrency.paymentAmount
+          - baseCurrency.inlineAmount
+          - baseCurrency.adjustmentAmount
+          - baseCurrency.postedAdvanceAmount
+          - baseCurrency.negativeInvoiceAmount
+          - baseCurrency.postedOverPaymentAmount
+          - txnCurrency.currency
+          - txnCurrency.paymentAmount
+          - txnCurrency.inlineAmount
+          - txnCurrency.adjustmentAmount
+          - txnCurrency.postedAdvanceAmount
+          - txnCurrency.postedOverPaymentAmount
+          - txnCurrency.negativeInvoiceAmount
+        orderBy: [{key: asc}]
+    fields:
+      payment_date: {path: paymentDate, type: date, nullable: true}
+      discount_date: {path: discountDate, type: date, nullable: true}
+      inline_txn_key: {path: inlineTxn\.key, type: string, nullable: true}
+      inline_txn_line_key: {path: inlineTxnLine\.key, type: string, nullable: true}
+      posted_advance_key: {path: postedAdvance\.key, type: string, nullable: true}
+      posted_advance_line_key: {path: postedAdvanceLine\.key, type: string, nullable: true}
+      posted_over_payment_key: {path: postedOverPayment\.key, type: string, nullable: true}
+      posted_over_payment_line_key: {path: postedOverPaymentLine\.key, type: string, nullable: true}
+      negative_invoice_key: {path: negativeInvoice\.key, type: string, nullable: true}
+      negative_invoice_line_key: {path: negativeInvoiceLine\.key, type: string, nullable: true}
+      ar_adjustment_key: {path: arAdjustment\.key, type: string, nullable: true}
+      ar_adjustment_line_key: {path: arAdjustmentLine\.key, type: string, nullable: true}
+      ar_invoice_key: {path: arInvoice\.key, type: string, nullable: true}
+      ar_invoice_line_key: {path: arInvoiceLine\.key, type: string, nullable: true}
+      ar_advance_key: {path: arAdvance\.key, type: string, nullable: true}
+      ar_advance_line_key: {path: arAdvanceLine\.key, type: string, nullable: true}
+      ar_posted_over_payment_key: {path: arPostedOverPayment\.key, type: string, nullable: true}
+      ar_posted_over_payment_line_key: {path: arPostedOverPaymentLine\.key, type: string, nullable: true}
+      ar_payment_key: {path: arPayment\.key, type: string, nullable: true}
+      ar_payment_line_key: {path: arPaymentLine\.key, type: string, nullable: true}
+      positive_adjustment_key: {path: positiveAdjustment\.key, type: string, nullable: true}
+      positive_adjustment_line_key: {path: positiveAdjustmentLine\.key, type: string, nullable: true}
+      base_currency_payment_amount: {path: baseCurrency\.paymentAmount, type: decimal, nullable: true}
+      base_currency_inline_amount: {path: baseCurrency\.inlineAmount, type: decimal, nullable: true}
+      base_currency_adjustment_amount: {path: baseCurrency\.adjustmentAmount, type: decimal, nullable: true}
+      base_currency_posted_advance_amount: {path: baseCurrency\.postedAdvanceAmount, type: decimal, nullable: true}
+      base_currency_negative_invoice_amount: {path: baseCurrency\.negativeInvoiceAmount, type: decimal, nullable: true}
+      base_currency_posted_over_payment_amount: {path: baseCurrency\.postedOverPaymentAmount, type: decimal, nullable: true}
+      txn_currency: {path: txnCurrency\.currency, type: string, nullable: true}
+      txn_currency_payment_amount: {path: txnCurrency\.paymentAmount, type: decimal, nullable: true}
+      txn_currency_inline_amount: {path: txnCurrency\.inlineAmount, type: decimal, nullable: true}
+      txn_currency_adjustment_amount: {path: txnCurrency\.adjustmentAmount, type: decimal, nullable: true}
+      txn_currency_posted_advance_amount: {path: txnCurrency\.postedAdvanceAmount, type: decimal, nullable: true}
+      txn_currency_posted_over_payment_amount: {path: txnCurrency\.postedOverPaymentAmount, type: decimal, nullable: true}
+      txn_currency_negative_invoice_amount: {path: txnCurrency\.negativeInvoiceAmount, type: decimal, nullable: true}
+  - name: ar_adjustments
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/adjustment
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - txnType
+          - createdDate
+          - adjustmentNumber
+          - glPostingDate
+          - documentNumber
+          - customer.key
+          - adjustmentSummary.key
+          - entity.key
+          - baseCurrency.currency
+          - baseCurrency.totalPaid
+          - baseCurrency.totalSelected
+          - baseCurrency.totalDue
+          - baseCurrency.totalAmountEntered
+          - baseCurrency.paidDate
+          - txnCurrency.currency
+          - txnCurrency.totalEntered
+          - txnCurrency.totalSelected
+          - txnCurrency.totalPaid
+          - txnCurrency.totalDue
+          - exchangeRate.date
+          - exchangeRate.rate
+          - exchangeRate.typeId
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      txn_type: {path: txnType, type: string, nullable: true}
+      created_date: {path: createdDate, type: date, nullable: true}
+      adjustment_number: {path: adjustmentNumber, type: string, nullable: true}
+      gl_posting_date: {path: glPostingDate, type: date, nullable: true}
+      document_number: {path: documentNumber, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      adjustment_summary_key: {path: adjustmentSummary\.key, type: int64, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      base_currency: {path: baseCurrency\.currency, type: string, nullable: true}
+      base_currency_total_paid: {path: baseCurrency\.totalPaid, type: decimal, nullable: true}
+      base_currency_total_selected: {path: baseCurrency\.totalSelected, type: decimal, nullable: true}
+      base_currency_total_due: {path: baseCurrency\.totalDue, type: decimal, nullable: true}
+      base_currency_total_amount_entered: {path: baseCurrency\.totalAmountEntered, type: decimal, nullable: true}
+      base_currency_paid_date: {path: baseCurrency\.paidDate, type: date, nullable: true}
+      txn_currency: {path: txnCurrency\.currency, type: string, nullable: true}
+      txn_currency_total_entered: {path: txnCurrency\.totalEntered, type: decimal, nullable: true}
+      txn_currency_total_selected: {path: txnCurrency\.totalSelected, type: decimal, nullable: true}
+      txn_currency_total_paid: {path: txnCurrency\.totalPaid, type: decimal, nullable: true}
+      txn_currency_total_due: {path: txnCurrency\.totalDue, type: decimal, nullable: true}
+      exchange_rate_date: {path: exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: exchangeRate\.typeId, type: string, nullable: true}
+  - name: ar_adjustment_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/adjustment-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - memo
+          - lineNumber
+          - adjustmentType
+          - accountLabel.key
+          - arAdjustment.key
+          - glAccount.key
+          - overrideOffsetGLAccount.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - baseCurrency.currency
+          - baseCurrency.amount
+          - txnCurrency.currency
+          - txnCurrency.amount
+          - exchangeRate.date
+          - exchangeRate.rate
+          - exchangeRate.typeId
+        orderBy: [{key: asc}]
+    fields:
+      memo: string?
+      line_number: {path: lineNumber, type: string, nullable: true}
+      adjustment_type: {path: adjustmentType, type: string, nullable: true}
+      account_label_key: {path: accountLabel\.key, type: string, nullable: true}
+      ar_adjustment_key: {path: arAdjustment\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      override_offset_gl_account_key: {path: overrideOffsetGLAccount\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      base_currency: {path: baseCurrency\.currency, type: string, nullable: true}
+      base_currency_amount: {path: baseCurrency\.amount, type: decimal, nullable: true}
+      txn_currency: {path: txnCurrency\.currency, type: string, nullable: true}
+      txn_currency_amount: {path: txnCurrency\.amount, type: decimal, nullable: true}
+      exchange_rate_date: {path: exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: exchangeRate\.typeId, type: string, nullable: true}
+  - name: ar_advances
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/advance
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - state
+          - description
+          - recordType
+          - referenceNumber
+          - createdDate
+          - totalEntered
+          - txnTotalEntered
+          - advanceNumber
+          - deposit.key
+          - advanceSummary.key
+          - customer.key
+          - glAccount.key
+          - entity.key
+          - paymentInformation.paymentDate
+          - paymentInformation.totalPaid
+          - paymentInformation.totalSelected
+          - paymentInformation.txnTotalSelected
+          - paymentInformation.txnTotalPaid
+          - paymentInformation.totalDue
+          - paymentInformation.totalTxnAmountDue
+          - paymentInformation.paymentMethod
+          - paymentInformation.receiptDate
+          - paymentInformation.currency.baseCurrency
+          - paymentInformation.currency.txnCurrency
+        orderBy: [{key: asc}]
+    fields:
+      state: string?
+      description: string?
+      record_type: {path: recordType, type: string, nullable: true}
+      reference_number: {path: referenceNumber, type: string, nullable: true}
+      created_date: {path: createdDate, type: date, nullable: true}
+      total_entered: {path: totalEntered, type: decimal, nullable: true}
+      txn_total_entered: {path: txnTotalEntered, type: decimal, nullable: true}
+      advance_number: {path: advanceNumber, type: string, nullable: true}
+      deposit_key: {path: deposit\.key, type: string, nullable: true}
+      advance_summary_key: {path: advanceSummary\.key, type: string, nullable: true}
+      customer_key: {path: customer\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      entity_key: {path: entity\.key, type: string, nullable: true}
+      payment_date: {path: paymentInformation\.paymentDate, type: date, nullable: true}
+      total_paid: {path: paymentInformation\.totalPaid, type: decimal, nullable: true}
+      total_selected: {path: paymentInformation\.totalSelected, type: decimal, nullable: true}
+      txn_total_selected: {path: paymentInformation\.txnTotalSelected, type: decimal, nullable: true}
+      txn_total_paid: {path: paymentInformation\.txnTotalPaid, type: decimal, nullable: true}
+      total_due: {path: paymentInformation\.totalDue, type: decimal, nullable: true}
+      total_txn_amount_due: {path: paymentInformation\.totalTxnAmountDue, type: decimal, nullable: true}
+      payment_method: {path: paymentInformation\.paymentMethod, type: string, nullable: true}
+      receipt_date: {path: paymentInformation\.receiptDate, type: date, nullable: true}
+      base_currency: {path: paymentInformation\.currency\.baseCurrency, type: string, nullable: true}
+      txn_currency: {path: paymentInformation\.currency\.txnCurrency, type: string, nullable: true}
+  - name: ar_advance_lines
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, timestamps, dimensions, currencies, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/advance-line
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - memo
+          - lineNumber
+          - baseAmount
+          - txnAmount
+          - baseLocation.key
+          - accountLabel.key
+          - glAccount.key
+          - arAdvance.key
+          - dimensions.location.key
+          - dimensions.department.key
+          - dimensions.class.key
+          - dimensions.project.key
+          - dimensions.customer.key
+          - dimensions.vendor.key
+          - dimensions.employee.key
+          - dimensions.item.key
+          - dimensions.warehouse.key
+          - dimensions.task.key
+          - dimensions.costType.key
+          - dimensions.contract.key
+          - currency.baseCurrency
+          - currency.txnCurrency
+          - currency.exchangeRate.date
+          - currency.exchangeRate.rate
+          - currency.exchangeRate.typeId
+          - paymentInformation.totalPaid
+          - paymentInformation.txnTotalPaid
+          - paymentInformation.totalSelected
+          - paymentInformation.txnTotalSelected
+        orderBy: [{key: asc}]
+    fields:
+      memo: string?
+      line_number: {path: lineNumber, type: int64, nullable: true}
+      base_amount: {path: baseAmount, type: decimal, nullable: true}
+      txn_amount: {path: txnAmount, type: decimal, nullable: true}
+      base_location_key: {path: baseLocation\.key, type: string, nullable: true}
+      account_label_key: {path: accountLabel\.key, type: string, nullable: true}
+      gl_account_key: {path: glAccount\.key, type: string, nullable: true}
+      ar_advance_key: {path: arAdvance\.key, type: string, nullable: true}
+      dimension_warehouse_key: {path: dimensions\.warehouse\.key, type: string, nullable: true}
+      dimension_task_key: {path: dimensions\.task\.key, type: string, nullable: true}
+      dimension_cost_type_key: {path: dimensions\.costType\.key, type: string, nullable: true}
+      dimension_contract_key: {path: dimensions\.contract\.key, type: string, nullable: true}
+      exchange_rate_date: {path: currency\.exchangeRate\.date, type: date, nullable: true}
+      exchange_rate: {path: currency\.exchangeRate\.rate, type: decimal, nullable: true}
+      exchange_rate_type_id: {path: currency\.exchangeRate\.typeId, type: string, nullable: true}
+      total_paid: {path: paymentInformation\.totalPaid, type: decimal, nullable: true}
+      txn_total_paid: {path: paymentInformation\.txnTotalPaid, type: decimal, nullable: true}
+      total_selected: {path: paymentInformation\.totalSelected, type: decimal, nullable: true}
+      txn_total_selected: {path: paymentInformation\.txnTotalSelected, type: decimal, nullable: true}
+  - name: ar_terms
+    path: /services/core/query
+    primary_key: [key]
+    restart_on_resume: true
+    use_fields: [identity, audit, remainder]
+    body:
+      encoding: json
+      template:
+        object: accounts-receivable/term
+        fields:
+          - key
+          - id
+          - audit.createdDateTime
+          - audit.modifiedDateTime
+          - status
+          - description
+          - due.days
+          - due.from
+          - discount.days
+          - discount.amount
+          - discount.from
+          - discount.unit
+          - discount.graceDays
+          - discount.value
+          - discount.calculateOn
+        orderBy: [{key: asc}]
+    incremental:
+      cursor_field: modified_at
+      checkpoint_key: ar_terms.modified_at
+      inject_into: body
+      start_param: filters
+      body_value: [{$gte: {audit.modifiedDateTime: "{{ state.value }}"}}]
+      comparator: time
+      overlap_seconds: 300
+      commit_on_complete: true
+    fields:
+      status: string?
+      description: string?
+      due_days: {path: due\.days, type: int64, nullable: true}
+      due_from: {path: due\.from, type: string, nullable: true}
+      discount_days: {path: discount\.days, type: int64, nullable: true}
+      discount_amount: {path: discount\.amount, type: int64, nullable: true}
+      discount_from: {path: discount\.from, type: string, nullable: true}
+      discount_unit: {path: discount\.unit, type: string, nullable: true}
+      discount_grace_days: {path: discount\.graceDays, type: int64, nullable: true}
+      discount_value: {path: discount\.value, type: string, nullable: true}
+      discount_calculate_on: {path: discount\.calculateOn, type: string, nullable: true}

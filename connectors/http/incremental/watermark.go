@@ -290,7 +290,11 @@ func (t *Tracker) Apply(req *http.Request) (map[string]any, error) {
 	case "header":
 		req.Header.Set(t.spec.StartParam, v)
 	case "body":
-		return map[string]any{t.spec.StartParam: v}, nil
+		value, err := t.spec.RenderBodyValue(v)
+		if err != nil {
+			return nil, fmt.Errorf("incremental body value: %w", err)
+		}
+		return map[string]any{t.spec.StartParam: value}, nil
 	}
 	return nil, nil
 }

@@ -14,7 +14,25 @@ It targets [Reddit Ads API v3](https://ads-api.reddit.com/docs/v3/). Use
 The connector is in preview. Its API contracts and shared engine have been
 checked locally, but live account reads have not been validated.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Reddit Ads** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-reddit_ads.png" alt="The Reddit Ads source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-reddit-ads --source-connector reddit_ads
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -42,7 +60,7 @@ and [authenticate your developer application](https://ads-api.reddit.com/docs/v3
    should grant access. Replace the app ID, state, and redirect URL with your own.
    `duration=permanent` is required for a refresh token.
 
-   ```text
+   ```text Output
    https://www.reddit.com/api/v1/authorize?client_id=APP_ID&response_type=code&state=STATE&redirect_uri=REDIRECT_URL&duration=permanent&scope=adsread
    ```
 
@@ -52,7 +70,7 @@ and [authenticate your developer application](https://ads-api.reddit.com/docs/v3
 4. Exchange the code for tokens with HTTP Basic authentication using the app ID
    and secret.
 
-   ```bash
+   ```bash Terminal
    curl -X POST https://www.reddit.com/api/v1/access_token \
      -A 'filament:APP_ID:1.0' \
      -u 'APP_ID:APP_SECRET' \
@@ -67,11 +85,16 @@ Every ad account Filament reads is reached through those businesses.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 The default selection includes `businesses`, `ad_accounts`, `campaigns`,
 `ad_groups`, `ads`, and the account, campaign, ad group, and ad daily reports.
 All other resources are opt-in.
 
-### Accounts and campaigns
+**Accounts and campaigns**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent | Key |
 |---|---|---|---|
@@ -82,13 +105,17 @@ All other resources are opt-in.
 | `ads` | `GET /ad_accounts/{ad_account_id}/ads` | `ad_accounts` | `id` |
 | `funding_instruments` | `GET /ad_accounts/{ad_account_id}/funding_instruments` | `ad_accounts` | `ad_account_id`, `id` |
 
+</div>
+
 `ad_accounts` lists the accounts a business owns. Reddit does not return ad
 accounts that another business shares with it. `ads` returns one ad for each Max
 campaign. `funding_instruments` requests `mode=ALL`, so active, upcoming, and
 inactive instruments are all included. An instrument can fund several ad
 accounts, so its key includes the ad account.
 
-### Audiences, tracking, and lead forms
+**Audiences, tracking, and lead forms**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent | Key |
 |---|---|---|---|
@@ -98,11 +125,15 @@ accounts, so its key includes the ad account.
 | `apps` | `GET /ad_accounts/{ad_account_id}/apps` | `ad_accounts` | `ad_account_id`, `id` |
 | `lead_gen_forms` | `GET /ad_accounts/{ad_account_id}/lead_gen_forms` | `ad_accounts` | `id` |
 
+</div>
+
 Pixels belong to a business and can serve several ad accounts, so each row is
 scoped to the ad account it was read from. `lead_gen_forms` holds form
 definitions. The v3 API does not list submitted leads.
 
-### Profiles, posts, and catalogs
+**Profiles, posts, and catalogs**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent | Key |
 |---|---|---|---|
@@ -111,7 +142,11 @@ definitions. The v3 API does not list submitted leads.
 | `product_catalogs` | `GET /businesses/{business_id}/product_catalogs` | `businesses` | `id` |
 | `product_sets` | `GET /product_catalogs/{catalog_id}/product_sets` | `product_catalogs` | `id` |
 
-### Reference data
+</div>
+
+**Reference data**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Key |
 |---|---|---|
@@ -122,7 +157,9 @@ definitions. The v3 API does not list submitted leads.
 | `languages` | `GET /targeting/languages` | `code` |
 | `third_party_audiences` | `GET /targeting/third_party_audiences` | `id` |
 
-### Daily reports
+</div>
+
+**Daily reports**
 
 Each report calls `POST /ad_accounts/{ad_account_id}/reports` for every ad
 account with a fixed set of breakdowns and follows `pagination.next_url` with
@@ -160,7 +197,7 @@ Every resource ends with `raw`, which holds fields the manifest does not project
 IDs remain strings, timestamps carry time zones, and nested settings such as
 targeting, schedules, and delivery status remain JSON.
 
-### Coverage boundaries
+**Coverage boundaries**
 
 Single-object lookups repeat data the lists already return. Structured posts
 repeat `posts`. Business-level pixels and funding instruments repeat the ad
@@ -178,7 +215,11 @@ December 8, 2026 Reddit limits hourly reports to seven days and allows only one
 of the keyword, community, interest, and language breakdowns per request. See
 [upcoming reporting API changes](https://ads-api.reddit.com/docs/v3/guides/programs/reporting/upcoming-reporting-api-changes).
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 Entity and reference resources use full reads. Reddit's list endpoints have no modified-since
 filter, so each run reads every object again. Use upsert on the declared keys
@@ -209,31 +250,19 @@ days are already settled. An ad account that becomes visible after the first
 run, such as one moved into an authorized business, is read only from the
 current lookback onward. Its earlier history needs a full resync of the report.
 
-## Behavior
+## Go deeper
 
-- **Auth** uses OAuth 2.0 with the refresh token grant against
-  `https://www.reddit.com/api/v1/access_token` and HTTP Basic client
-  authentication. Access tokens last one hour or one day. Filament saves any
-  replacement refresh token Reddit returns. Requests go to
-  `https://ads-api.reddit.com/api/v3` with a `filament:<app ID>:1.0`
-  user agent, because Reddit heavily throttles generic user agents.
-- **Pagination** follows `pagination.next_url` until Reddit omits it, as Reddit
-  instructs. Requests ask for 500 rows, or 100 for businesses and posts and
-  1000 for reports. Industries, interests, and product catalogs return one page.
-- **Rate limits** are per authorized user and per endpoint group. Reporting
-  allows 60 requests a minute, so the connector sends at most one request a
-  second. Groups with lower quotas, such as funding instruments, pixels, and
-  lead forms, rely on the shared retry handling for 429 responses, which honors
-  `Retry-After`. See [rate limiting](https://ads-api.reddit.com/docs/v3/guides/quick-start/rate-limiting).
-- **Parents** are fetched for selected child resources even when the parent is
-  not selected for output. A run with many ad accounts makes one request per
-  account for each selected child resource and report.
-- **Recovery** restarts child and report reads. A report's watermark can
-  advance during a run as rows from finished ad accounts are written, because
-  the engine cannot hold back the checkpoint of a per-account resource. A run
-  that fails partway then restarts from that watermark less the lookback. An
-  account that failed loses any days older than the lookback that it had not
-  read, which matters mostly on the first backfill. A full read of the report
-  recovers them.
-- **Errors** remain visible. Missing permissions and rejected report requests
-  fail the read instead of producing empty data.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Uses OAuth 2.0 with the refresh token grant against `https://www.reddit.com/api/v1/access_token` and HTTP Basic client authentication. Access tokens last one hour or one day. Filament saves any replacement refresh token Reddit returns. Requests go to `https://ads-api.reddit.com/api/v3` with a `filament:<app ID>:1.0` user agent, because Reddit heavily throttles generic user agents. |
+| **Pagination** | Follows `pagination.next_url` until Reddit omits it, as Reddit instructs. Requests ask for 500 rows, or 100 for businesses and posts and 1000 for reports. Industries, interests, and product catalogs return one page. |
+| **Rate limits** | Are per authorized user and per endpoint group. Reporting allows 60 requests a minute, so the connector sends at most one request a second. Groups with lower quotas, such as funding instruments, pixels, and lead forms, rely on the shared retry handling for 429 responses, which honors `Retry-After`. See [rate limiting](https://ads-api.reddit.com/docs/v3/guides/quick-start/rate-limiting). |
+| **Parents** | Are fetched for selected child resources even when the parent is not selected for output. A run with many ad accounts makes one request per account for each selected child resource and report. |
+| **Recovery** | Restarts child and report reads. A report's watermark can advance during a run as rows from finished ad accounts are written, because the engine cannot hold back the checkpoint of a per-account resource. A run that fails partway then restarts from that watermark less the lookback. An account that failed loses any days older than the lookback that it had not read, which matters mostly on the first backfill. A full read of the report recovers them. |
+| **Errors** | Remain visible. Missing permissions and rejected report requests fail the read instead of producing empty data. |
+
+</Accordion>
+</AccordionGroup>
