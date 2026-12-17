@@ -141,6 +141,24 @@ func columnType(f rowmodel.Field, keepNative bool) string {
 	if keepNative && f.Native != "" {
 		return f.Native
 	}
+	if f.Logical == rowmodel.LogicalString && f.Length > 0 {
+		return "varchar(" + strconv.Itoa(f.Length) + ")"
+	}
+	if f.Resolution > 1 {
+		digits := 6
+		for tick := f.Resolution; tick > 1; tick /= 10 {
+			digits--
+		}
+		suffix := "(" + strconv.Itoa(digits) + ")"
+		switch f.Logical {
+		case rowmodel.LogicalTime:
+			return "time" + suffix
+		case rowmodel.LogicalTimestamp:
+			return "timestamp" + suffix
+		case rowmodel.LogicalTimestampTZ:
+			return "timestamptz" + suffix
+		}
+	}
 	switch f.Logical {
 	case rowmodel.LogicalBool:
 		return "boolean"

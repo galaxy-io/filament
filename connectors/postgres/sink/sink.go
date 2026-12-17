@@ -33,6 +33,7 @@ type Sink struct {
 	session             writeSession
 
 	pool              *pgxpool.Pool
+	serverVersion     int
 	run               filament.RunID
 	schema            string
 	dsn               string
@@ -183,6 +184,10 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec) error {
 		return fmt.Errorf("postgres sink: open pool: %w", err)
 	}
 	t.pool = pool
+	if err := t.pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&t.serverVersion); err != nil {
+		t.release()
+		return fmt.Errorf("postgres sink: read server version: %w", err)
+	}
 	if _, err := t.pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{t.schema}.Sanitize()); err != nil {
 		t.release()
 		return fmt.Errorf("postgres sink: create schema %q: %w", t.schema, err)

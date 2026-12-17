@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
 )
@@ -66,6 +67,14 @@ func normalizeType(s string) string {
 	if !strings.Contains(s, "(") {
 		return baseType(s)
 	}
+	if strings.HasPrefix(s, "time") {
+		if start, end := strings.IndexByte(s, '('), strings.IndexByte(s, ')'); start >= 0 && end > start {
+			return baseType(s) + s[start:end+1]
+		}
+	}
+	if strings.HasPrefix(s, "character varying(") {
+		s = "varchar" + strings.TrimPrefix(s, "character varying")
+	}
 	if strings.HasPrefix(s, "decimal(") {
 		s = "numeric(" + strings.TrimPrefix(s, "decimal(")
 	}
@@ -88,7 +97,7 @@ func physicalLogical(native string) rowmodel.LogicalType {
 		return rowmodel.LogicalFloat64
 	case "numeric":
 		return rowmodel.LogicalDecimal
-	case "text":
+	case "text", "varchar":
 		return rowmodel.LogicalString
 	case "bytea":
 		return rowmodel.LogicalBytes
@@ -248,4 +257,66 @@ func (t postgresSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel
 	}
 	_, err := t.tx.Exec(ctx, "ALTER TABLE "+pgx.Identifier{t.namespace, t.resource}.Sanitize()+" "+strings.Join(clauses, ", "))
 	return err
+}
+
+// DestinationColumns reads sizing and protection metadata independently of
+// schema policy. Reconciliation still verifies the table under its lock.
+func (t *Sink) DestinationColumns(ctx context.Context, resource string) (conform.Destination, error) {
+	model := conform.Destination{Schema: rowmodel.Schema{Resource: resource, Engine: engine}, FoldNames: false}
+	rows, err := t.pool.Query(ctx, `SELECT a.attname, pg_catalog.format_type(a.atttypid,a.atttypmod), NOT a.attnotnull,
+ EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.contype='p' AND a.attnum=ANY(k.conkey)), ARRAY(SELECT e.enumlabel::text FROM pg_catalog.pg_enum e WHERE e.enumtypid IN (a.atttypid,ty.typelem) ORDER BY e.enumsortorder)
+ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid JOIN pg_catalog.pg_type ty ON ty.oid=a.atttypid
+ WHERE n.nspname=$1 AND c.relname=$2 AND a.attnum>0 AND NOT a.attisdropped`, t.schema, resource)
+	if err != nil {
+		return model, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f rowmodel.Field
+		var key bool
+		var labels []string
+		if err := rows.Scan(&f.Name, &f.Native, &f.Nullable, &key, &labels); err != nil {
+			return model, err
+		}
+
+		if key {
+			model.PrimaryKey = append(model.PrimaryKey, f.Name)
+		}
+		f.Native = normalizeType(f.Native)
+		f.Logical = physicalLogical(f.Native)
+		if strings.HasSuffix(f.Native, "[]") {
+			f.Logical = rowmodel.LogicalArray
+		}
+		switch {
+		case f.Logical == rowmodel.LogicalTime || f.Logical == rowmodel.LogicalTimestamp || f.Logical == rowmodel.LogicalTimestampTZ:
+			digits := 6
+			if _, mod, ok := strings.Cut(f.Native, "("); ok {
+				if _, err := fmt.Sscanf(mod, "%d)", &digits); err != nil {
+					return model, err
+				}
+			}
+			f.Resolution = 1
+			for i := digits; i < 6; i++ {
+				f.Resolution *= 10
+			}
+		case strings.HasPrefix(f.Native, "varchar("):
+			if _, err := fmt.Sscanf(f.Native, "varchar(%d)", &f.Length); err != nil {
+				return model, err
+			}
+		case strings.HasPrefix(f.Native, "numeric("):
+			if _, err := fmt.Sscanf(f.Native, "numeric(%d,%d)", &f.Precision, &f.Scale); err != nil {
+				return model, err
+			}
+		}
+		if f.Logical == rowmodel.LogicalArray {
+			if elem := arrayBound(f, labels); elem != nil {
+				model.Add(f.Name, elem)
+			}
+		} else if len(labels) > 0 {
+			model.Add(f.Name, conform.Enum{Labels: labels})
+		}
+		model.Fields = append(model.Fields, f)
+	}
+	return model, rows.Err()
 }
