@@ -115,6 +115,10 @@ func (w *warehouse) epoch(t *testing.T, def *transform.Definition, write func(*p
 	if err := sink.EnsureSchema(ctx, "events", events); err != nil {
 		t.Fatal(err)
 	}
+	live, err := sink.DestinationColumns(ctx, "events")
+	if err != nil || len(live.Fields) != len(events.Fields) {
+		t.Fatalf("live table: %+v, %v", live, err)
+	}
 	if err := sink.Begin(ctx); err != nil {
 		t.Fatal(err)
 	}
