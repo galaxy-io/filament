@@ -535,3 +535,109 @@ func TestPlanIncrementalResetsSalesWatermarkWhenVendorChanges(t *testing.T) {
 		t.Fatalf("expected reset sales watermark %v on vendor_number change, got %v (err=%v)", initialWatermark, markChanged, err)
 	}
 }
+
+func TestAnalyticsDedupeAcrossOngoingAndSnapshotRequests(t *testing.T) {
+	pemKey, _ := generateTestP8Key(t)
+	// Snapshot request (older processingDate 2026-11-15) has stale Counts=10 and a CA row later removed by correction on 2026-11-14,
+	// plus an older historical partition 2026-11-12 (Counts=9) that only exists in the historical snapshot.
+	snapshotSeg := gzipBytes(t,
+		"Date\tApp Name\tInstall Status\tTerritory\tCounts\n"+
+			"2026-11-12\tGalaxy App\tSuccess\tUS\t9\n"+
+			"2026-11-14\tGalaxy App\tSuccess\tUS\t10\n"+
+			"2026-11-14\tGalaxy App\tFailed\tCA\t3\n")
+	// Ongoing request (newer processingDate 2026-11-16) restates 2026-11-14 (Counts=25, CA row removed) and adds 2026-11-15 (Counts=40).
+	ongoingSeg := gzipBytes(t,
+		"Date\tApp Name\tInstall Status\tTerritory\tCounts\n"+
+			"2026-11-14\tGalaxy App\tSuccess\tUS\t25\n"+
+			"2026-11-15\tGalaxy App\tSuccess\tUS\t40\n")
+
+	for _, tc := range []struct {
+		name         string
+		requestsJSON string
+	}{
+		{
+			name:         "ongoing_first_then_snapshot",
+			requestsJSON: `{"data":[{"id":"req-ongoing","type":"analyticsReportRequests","attributes":{"accessType":"ONGOING"}},{"id":"req-snap","type":"analyticsReportRequests","attributes":{"accessType":"ONE_TIME_SNAPSHOT"}}]}`,
+		},
+		{
+			name:         "snapshot_first_then_ongoing",
+			requestsJSON: `{"data":[{"id":"req-snap","type":"analyticsReportRequests","attributes":{"accessType":"ONE_TIME_SNAPSHOT"}},{"id":"req-ongoing","type":"analyticsReportRequests","attributes":{"accessType":"ONGOING"}}]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var serverURL string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/v1/apps/app-1/analyticsReportRequests":
+					_, _ = w.Write([]byte(tc.requestsJSON))
+				case "/v1/analyticsReportRequests/req-ongoing/reports":
+					_, _ = w.Write([]byte(`{"data":[{"id":"rep-ongoing","type":"analyticsReports","attributes":{"category":"PERFORMANCE","name":"App Installs Performance"}}]}`))
+				case "/v1/analyticsReportRequests/req-snap/reports":
+					_, _ = w.Write([]byte(`{"data":[{"id":"rep-snap","type":"analyticsReports","attributes":{"category":"PERFORMANCE","name":"App Installs Performance"}}]}`))
+				case "/v1/analyticsReports/rep-ongoing/instances":
+					_, _ = w.Write([]byte(`{"data":[{"id":"inst-ongoing","type":"analyticsReportInstances","attributes":{"processingDate":"2026-11-16"}}]}`))
+				case "/v1/analyticsReports/rep-snap/instances":
+					_, _ = w.Write([]byte(`{"data":[{"id":"inst-snap","type":"analyticsReportInstances","attributes":{"processingDate":"2026-11-15"}}]}`))
+				case "/v1/analyticsReportInstances/inst-ongoing/segments":
+					_, _ = fmt.Fprintf(w, `{"data":[{"id":"seg-ongoing","type":"analyticsReportSegments","attributes":{"url":"%s/download/ongoing.gz"}}]}`, serverURL)
+				case "/v1/analyticsReportInstances/inst-snap/segments":
+					_, _ = fmt.Fprintf(w, `{"data":[{"id":"seg-snap","type":"analyticsReportSegments","attributes":{"url":"%s/download/snap.gz"}}]}`, serverURL)
+				case "/download/ongoing.gz":
+					w.Header().Set("Content-Type", "application/a-gzip")
+					_, _ = w.Write(ongoingSeg)
+				case "/download/snap.gz":
+					w.Header().Set("Content-Type", "application/a-gzip")
+					_, _ = w.Write(snapshotSeg)
+				default:
+					http.Error(w, "unexpected path: "+req.URL.Path, http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			serverURL = server.URL
+
+			s := New()
+			cfg := filament.NewConfig(map[string]any{
+				"issuer_id":   "issuer-1",
+				"key_id":      "KEY1234567",
+				"private_key": pemKey,
+				"app_ids":     "app-1",
+			})
+			if err := s.Configure(t.Context(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Teardown(t.Context()) }()
+			s.client.baseURL, s.client.limiter = server.URL, rate.NewLimiter(rate.Inf, 1)
+			s.now = func() time.Time { return testTime }
+
+			var visited []recordRow
+			r, err := lookupResource("analytics_reports")
+			if err != nil {
+				t.Fatal(err)
+			}
+			exhausted, _, err := s.walkResource(t.Context(), r, 0, time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC), func(row recordRow) error {
+				visited = append(visited, row)
+				return nil
+			})
+			if err != nil || !exhausted {
+				t.Fatalf("walkResource exhausted=%v err=%v", exhausted, err)
+			}
+			// Expected: 2026-11-15 (Counts=40 from ongoing), 2026-11-14 (Counts=25 from ongoing, NO CA row and NO stale Counts=10), and 2026-11-12 (Counts=9 from snapshot) = 3 unique rows.
+			if len(visited) != 3 {
+				t.Fatalf("visited rows = %d, want 3 (got %+v)", len(visited), visited)
+			}
+			seenIDs := map[string]bool{}
+			for _, row := range visited {
+				if seenIDs[row.id] {
+					t.Fatalf("duplicate primary key emitted across requests: %s", row.id)
+				}
+				seenIDs[row.id] = true
+				if strings.Contains(string(row.attributes), `"Territory":"CA"`) {
+					t.Fatalf("expected removed correction row (CA on 2026-11-14) from snapshot request to be suppressed, got %s", string(row.attributes))
+				}
+				if strings.Contains(row.id, ":2026-11-14:") && !strings.Contains(string(row.attributes), `"Counts":"25"`) {
+					t.Fatalf("expected latest processingDate metrics (Counts=25) for 2026-11-14, got %s", string(row.attributes))
+				}
+			}
+		})
+	}
+}

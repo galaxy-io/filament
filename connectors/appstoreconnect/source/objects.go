@@ -249,6 +249,23 @@ func (s *Source) walkCustomerReviews(ctx context.Context, r resource, limit int,
 	return true, nil
 }
 
+type analyticsReportKey struct {
+	category string
+	name     string
+}
+
+type analyticsInstanceRef struct {
+	id        string
+	procDate  time.Time
+	isOngoing bool
+}
+
+type analyticsReportGroup struct {
+	category  string
+	name      string
+	instances []analyticsInstanceRef
+}
+
 func (s *Source) walkAnalyticsReports(ctx context.Context, r resource, limit int, lower, upper time.Time, visit func(recordRow) error) (bool, error) {
 	appIDs, err := s.listAppIDs(ctx, r.name)
 	if err != nil {
@@ -256,34 +273,87 @@ func (s *Source) walkAnalyticsReports(ctx context.Context, r resource, limit int
 	}
 	emitted := 0
 	for _, appID := range appIDs {
-		reqPath := "/v1/apps/" + url.PathEscape(appID) + "/analyticsReportRequests?limit=200"
-		for reqPath != "" {
-			var reqPage jsonAPIPage
-			if err := s.client.requestJSON(ctx, r.name, reqPath, &reqPage); err != nil {
-				return false, err
-			}
-			for _, reqObj := range reqPage.Data {
-				done, err := s.walkAnalyticsRequestReports(ctx, r.name, appID, reqObj.ID, limit, &emitted, lower, upper, visit)
-				if err != nil || !done {
-					return done, err
-				}
-			}
-			nextReq, err := normalizeNextLink(reqPage.Links.Next, reqPath)
-			if err != nil {
-				return false, err
-			}
-			reqPath = nextReq
+		done, err := s.walkAppAnalyticsReports(ctx, r.name, appID, limit, &emitted, lower, upper, visit)
+		if err != nil || !done {
+			return done, err
 		}
 	}
 	return true, nil
 }
 
-func (s *Source) walkAnalyticsRequestReports(ctx context.Context, resName, appID, requestID string, limit int, emitted *int, lower, upper time.Time, visit func(recordRow) error) (bool, error) {
+func (s *Source) walkAppAnalyticsReports(ctx context.Context, resName, appID string, limit int, emitted *int, lower, upper time.Time, visit func(recordRow) error) (bool, error) {
+	var groupOrder []analyticsReportKey
+	groups := make(map[analyticsReportKey]*analyticsReportGroup)
+
+	reqPath := "/v1/apps/" + url.PathEscape(appID) + "/analyticsReportRequests?limit=200"
+	for reqPath != "" {
+		var reqPage jsonAPIPage
+		if err := s.client.requestJSON(ctx, resName, reqPath, &reqPage); err != nil {
+			return false, err
+		}
+		for _, reqObj := range reqPage.Data {
+			var reqAttrs struct {
+				AccessType string `json:"accessType"`
+				Stopped    bool   `json:"stoppedDueToInactivity"`
+			}
+			_ = json.Unmarshal(reqObj.Attributes, &reqAttrs)
+			isOngoing := strings.EqualFold(reqAttrs.AccessType, "ONGOING") && !reqAttrs.Stopped
+			if err := s.collectRequestReportInstances(ctx, resName, reqObj.ID, isOngoing, lower, upper, groups, &groupOrder); err != nil {
+				return false, err
+			}
+		}
+		nextReq, err := normalizeNextLink(reqPage.Links.Next, reqPath)
+		if err != nil {
+			return false, err
+		}
+		reqPath = nextReq
+	}
+
+	for _, key := range groupOrder {
+		group := groups[key]
+		if len(group.instances) == 0 {
+			continue
+		}
+		// Process instances across all requests for this (app, category, report name) from newest
+		// processingDate to oldest (preferring active ONGOING over ONE_TIME_SNAPSHOT on same-day ties)
+		// so that overlapping requests cannot re-emit stale metrics or removed correction rows.
+		slices.SortStableFunc(group.instances, func(a, b analyticsInstanceRef) int {
+			if cmp := b.procDate.Compare(a.procDate); cmp != 0 {
+				return cmp
+			}
+			if a.isOngoing != b.isOngoing {
+				if a.isOngoing {
+					return -1
+				}
+				return 1
+			}
+			return 0
+		})
+		supersededEventDates := make(map[string]struct{})
+		seenInstanceIDs := make(map[string]struct{}, len(group.instances))
+		for _, inst := range group.instances {
+			if _, dup := seenInstanceIDs[inst.id]; dup {
+				continue
+			}
+			seenInstanceIDs[inst.id] = struct{}{}
+			done, instanceDates, err := s.walkAnalyticsInstanceSegments(ctx, resName, appID, inst.id, group.category, group.name, inst.procDate, limit, emitted, supersededEventDates, visit)
+			if err != nil || !done {
+				return done, err
+			}
+			for d := range instanceDates {
+				supersededEventDates[d] = struct{}{}
+			}
+		}
+	}
+	return true, nil
+}
+
+func (s *Source) collectRequestReportInstances(ctx context.Context, resName, requestID string, isOngoing bool, lower, upper time.Time, groups map[analyticsReportKey]*analyticsReportGroup, groupOrder *[]analyticsReportKey) error {
 	repPath := "/v1/analyticsReportRequests/" + url.PathEscape(requestID) + "/reports?limit=200"
 	for repPath != "" {
 		var repPage jsonAPIPage
 		if err := s.client.requestJSON(ctx, resName, repPath, &repPage); err != nil {
-			return false, err
+			return err
 		}
 		for _, repObj := range repPage.Data {
 			var repAttrs struct {
@@ -291,32 +361,38 @@ func (s *Source) walkAnalyticsRequestReports(ctx context.Context, resName, appID
 				Name     string `json:"name"`
 			}
 			_ = json.Unmarshal(repObj.Attributes, &repAttrs)
-			done, err := s.walkAnalyticsReportInstances(ctx, resName, appID, repObj.ID, repAttrs.Category, repAttrs.Name, limit, emitted, lower, upper, visit)
-			if err != nil || !done {
-				return done, err
+			instances, err := s.listAnalyticsReportInstances(ctx, resName, repObj.ID, isOngoing, lower, upper)
+			if err != nil {
+				return err
 			}
+			key := analyticsReportKey{category: repAttrs.Category, name: repAttrs.Name}
+			group, ok := groups[key]
+			if !ok {
+				group = &analyticsReportGroup{
+					category: repAttrs.Category,
+					name:     repAttrs.Name,
+				}
+				groups[key] = group
+				*groupOrder = append(*groupOrder, key)
+			}
+			group.instances = append(group.instances, instances...)
 		}
 		nextRep, err := normalizeNextLink(repPage.Links.Next, repPath)
 		if err != nil {
-			return false, err
+			return err
 		}
 		repPath = nextRep
 	}
-	return true, nil
+	return nil
 }
 
-type analyticsInstanceRef struct {
-	id       string
-	procDate time.Time
-}
-
-func (s *Source) walkAnalyticsReportInstances(ctx context.Context, resName, appID, reportID, category, name string, limit int, emitted *int, lower, upper time.Time, visit func(recordRow) error) (bool, error) {
+func (s *Source) listAnalyticsReportInstances(ctx context.Context, resName, reportID string, isOngoing bool, lower, upper time.Time) ([]analyticsInstanceRef, error) {
 	var instances []analyticsInstanceRef
 	instPath := "/v1/analyticsReports/" + url.PathEscape(reportID) + "/instances?filter[granularity]=DAILY&limit=200"
 	for instPath != "" {
 		var instPage jsonAPIPage
 		if err := s.client.requestJSON(ctx, resName, instPath, &instPage); err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, instObj := range instPage.Data {
 			var instAttrs struct {
@@ -325,38 +401,24 @@ func (s *Source) walkAnalyticsReportInstances(ctx context.Context, resName, appI
 			_ = json.Unmarshal(instObj.Attributes, &instAttrs)
 			procDate, err := parseDateOrRFC3339(instAttrs.ProcessingDate)
 			if err != nil {
-				return false, fmt.Errorf("instance %s invalid processingDate %q: %w", instObj.ID, instAttrs.ProcessingDate, err)
+				return nil, fmt.Errorf("instance %s invalid processingDate %q: %w", instObj.ID, instAttrs.ProcessingDate, err)
 			}
 			if !procDate.Before(upper) || (!lower.IsZero() && procDate.Before(lower)) {
 				continue
 			}
-			instances = append(instances, analyticsInstanceRef{id: instObj.ID, procDate: procDate})
+			instances = append(instances, analyticsInstanceRef{
+				id:        instObj.ID,
+				procDate:  procDate,
+				isOngoing: isOngoing,
+			})
 		}
 		nextInst, err := normalizeNextLink(instPage.Links.Next, instPath)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		instPath = nextInst
 	}
-	if len(instances) == 0 {
-		return true, nil
-	}
-	// Process instances from newest processingDate to oldest so that for each event date
-	// only the latest instance's complete dataset is emitted (Apple data completeness & corrections).
-	slices.SortStableFunc(instances, func(a, b analyticsInstanceRef) int {
-		return b.procDate.Compare(a.procDate)
-	})
-	supersededEventDates := make(map[string]struct{})
-	for _, inst := range instances {
-		done, instanceDates, err := s.walkAnalyticsInstanceSegments(ctx, resName, appID, inst.id, category, name, inst.procDate, limit, emitted, supersededEventDates, visit)
-		if err != nil || !done {
-			return done, err
-		}
-		for d := range instanceDates {
-			supersededEventDates[d] = struct{}{}
-		}
-	}
-	return true, nil
+	return instances, nil
 }
 
 func (s *Source) walkAnalyticsInstanceSegments(ctx context.Context, resName, appID, instanceID, category, name string, procDate time.Time, limit int, emitted *int, supersededEventDates map[string]struct{}, visit func(recordRow) error) (bool, map[string]struct{}, error) {
