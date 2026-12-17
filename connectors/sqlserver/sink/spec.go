@@ -18,6 +18,7 @@ func (t *Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-" + logo + "-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-" + logo + "-light.svg",
 		Version:      "1",
+		Types:        typeProfile,
 		IsPreview:    true,
 		Config: filament.ConfigSchema{Fields: append(t.profile.Fields(), []filament.ConfigField{
 			{Name: "schema", Type: filament.FieldString, Default: defaultSchema, Scope: filament.ScopePipeline, Help: "Destination schema, created when missing. Empty takes the normalized name of the pipeline's source connection, or dbo when the pipeline has none or several."},

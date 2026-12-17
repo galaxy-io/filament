@@ -16,6 +16,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	sink "github.com/galaxy-io/filament/connectors/sqlserver/sink"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
@@ -139,7 +140,26 @@ func TestSQLServerSink(t *testing.T) {
 			},
 			{int64(2), nil, nil, nil, nil, math.NaN(), nil, nil, nil, nil, int32(-800000), nil, int64(math.MaxInt64), nil, nil, nil},
 		}
-		if err := apply(t, s, policy, testutil.BuildBatch("types", sinkTypesSchema, rows, nil)); err != nil {
+		live, err := s.DestinationColumns(ctx, "types")
+		if err != nil || !slices.Equal(live.PrimaryKey, []string{"id"}) {
+			t.Fatalf("live columns: %+v, %v", live, err)
+		}
+		plan, err := conform.Compile(sinkTypesSchema, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := testutil.BuildBatch("types", sinkTypesSchema, rows, nil)
+		defer raw.Release()
+		fitted, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := raw.WithRows(fitted)
+		if len(changes) != 3 {
+			batch.Release()
+			t.Fatalf("expected float, date and timestamp changes, got %v", changes)
+		}
+		if err := apply(t, s, policy, batch); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Commit(ctx); err != nil {
