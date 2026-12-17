@@ -7,8 +7,25 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/conform/conformtest"
+	"github.com/galaxy-io/filament/rowmodel"
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
+
+func TestWidePortableTable(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	for _, policy := range []string{"disabled", "nullable_add"} {
+		ctx, s, _, _ := driftSink(t, db, policy, filament.IngestionFullAppend)
+		model := rowmodel.Schema{Resource: "items", Fields: []rowmodel.Field{
+			{Name: "a", Logical: rowmodel.LogicalString, Length: 16000},
+			{Name: "b", Logical: rowmodel.LogicalString, Length: 16000},
+			{Name: "c", Logical: rowmodel.LogicalBytes, Length: 40000},
+			{Name: "d", Logical: rowmodel.LogicalBytes, Length: 40000},
+		}}
+		if err := s.EnsureSchema(ctx, "items", model); err != nil {
+			t.Fatal(policy, err)
+		}
+	}
+}
 
 func TestDestinationColumns(t *testing.T) {
 	db := testcontainers.SharedMySQL(t)

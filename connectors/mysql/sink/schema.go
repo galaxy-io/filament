@@ -32,10 +32,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 
 	cols := make([]string, len(schema.Fields))   // `name` type [NOT NULL] for DDL
 	idents := make([]string, len(schema.Fields)) // quoted names
-	types := make([]string, len(schema.Fields))
+	types := columnTypes(schema, same)
 	for i, f := range schema.Fields {
 		idents[i] = quoteIdent(f.Name)
-		types[i] = columnType(f, same)
 		if t.evolution != "" {
 			types[i] = checked.Fields[i].Native
 		}

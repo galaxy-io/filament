@@ -7,6 +7,44 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestRowBudget(t *testing.T) {
+	for _, tc := range []struct {
+		logical rowmodel.LogicalType
+		length  int
+		want    string
+	}{{rowmodel.LogicalString, 16000, "longtext"}, {rowmodel.LogicalBytes, 40000, "longblob"}} {
+		model := rowmodel.Schema{Resource: "wide", Fields: []rowmodel.Field{
+			{Name: "a", Logical: tc.logical, Length: tc.length},
+			{Name: "b", Logical: tc.logical, Length: tc.length},
+		}}
+		got := columnTypes(model, false)
+		checked, err := physicalSchema("wide", model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, typ := range got {
+			if typ != tc.want || checked.Fields[i].Native != typ {
+				t.Fatalf("types %v checked %v", got, checked.Fields)
+			}
+		}
+	}
+}
+
+func TestSignedDisplayWidths(t *testing.T) {
+	for typ, want := range map[string]rowmodel.LogicalType{"smallint(5)": rowmodel.LogicalInt16, "int(10)": rowmodel.LogicalInt32, "bigint(19)": rowmodel.LogicalInt64, "tinyint(1)": rowmodel.LogicalBool} {
+		var live conform.Destination
+		if err := addLiveColumn(&live, rowmodel.Field{Name: "n", Native: typ}); err != nil {
+			t.Fatal(err)
+		}
+		if live.Fields[0].Logical != want {
+			t.Fatal(live.Fields)
+		}
+	}
+	if normalizeType("int(10) unsigned") != "int(10) unsigned" {
+		t.Fatal("lost unsigned modifier")
+	}
+}
+
 func TestPortableColumnBounds(t *testing.T) {
 	for _, tc := range []struct {
 		field rowmodel.Field

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,8 +52,9 @@ func physicalSchema(resource string, model rowmodel.Schema) (rowmodel.Schema, er
 		return rowmodel.Schema{}, blocked(resource, "complete schema and valid table name required")
 	}
 	out := rowmodel.Schema{Resource: resource, Engine: engine, PrimaryKey: slices.Clone(model.PrimaryKey)}
-	for _, f := range model.Fields {
-		typ := columnType(f, false)
+	types := columnTypes(model, false)
+	for i, f := range model.Fields {
+		typ := types[i]
 		logical := physicalLogical(typ)
 		if !validIdentifier(f.Name) || logical == rowmodel.LogicalUnknown || (logical != f.Logical && f.Logical != rowmodel.LogicalTimestampTZ) {
 			return out, blocked(resource, fmt.Sprintf("unsupported field %q of type %q", f.Name, f.Logical))
@@ -72,8 +74,10 @@ func normalizeType(typ string) string {
 	typ = strings.ToLower(strings.TrimSpace(typ))
 	// Integer display widths do not affect storage. tinyint(1) retains bool meaning.
 	for _, base := range []string{"smallint", "int", "bigint"} {
-		if typ == base+"(6)" || typ == base+"(11)" || typ == base+"(20)" {
-			return base
+		if width, ok := strings.CutPrefix(typ, base+"("); ok && strings.HasSuffix(width, ")") {
+			if _, err := strconv.ParseUint(strings.TrimSuffix(width, ")"), 10, 8); err == nil {
+				return base
+			}
 		}
 	}
 	return typ

@@ -6,6 +6,7 @@ package mysql
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,47 @@ import (
 
 // engine is the source engine whose native type spellings this sink reuses.
 const engine = "mysql"
+
+// columnTypes budgets portable declarations together. Reserve space for
+// the null bitmap, merge ordinals, and the widest representation of each
+// non-variable field. Keep native MySQL declarations as supplied.
+func columnTypes(model rowmodel.Schema, sameEngine bool) []string {
+	types := make([]string, len(model.Fields))
+	left := 65535 - 16 - (len(model.Fields)+7)/8
+	for i, f := range model.Fields {
+		types[i] = columnType(f, sameEngine)
+		switch {
+		case sameEngine && f.Native != "":
+			// The native schema has its own charset and storage layout.
+			left = -1
+		case strings.HasPrefix(types[i], "varchar("):
+			left -= 4*f.Length + 2
+		case strings.HasPrefix(types[i], "varbinary("):
+			left -= f.Length + 2
+		case f.Logical == rowmodel.LogicalUUID:
+			left -= 36 * 4
+		case f.Logical == rowmodel.LogicalDecimal:
+			left -= 30
+		default:
+			left -= 12
+		}
+	}
+	if left >= 0 {
+		return types
+	}
+	for i, f := range model.Fields {
+		if (sameEngine && f.Native != "") || slices.Contains(model.PrimaryKey, f.Name) {
+			continue
+		}
+		switch f.Logical {
+		case rowmodel.LogicalString:
+			types[i] = "longtext"
+		case rowmodel.LogicalBytes:
+			types[i] = "longblob"
+		}
+	}
+	return types
+}
 
 // columnType picks a destination column type: the source's own spelling when it
 // came from MySQL, else a portable mapping from the logical type.
