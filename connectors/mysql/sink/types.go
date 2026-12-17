@@ -8,10 +8,12 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -24,6 +26,22 @@ const engine = "mysql"
 func columnType(f rowmodel.Field, sameEngine bool) string {
 	if sameEngine && f.Native != "" {
 		return f.Native
+	}
+	if f.Logical == rowmodel.LogicalString && f.Length > 0 {
+		return "varchar(" + strconv.Itoa(f.Length) + ")"
+	}
+	if f.Resolution > 1 {
+		digits := 6
+		for tick := f.Resolution; tick > 1; tick /= 10 {
+			digits--
+		}
+		suffix := "(" + strconv.Itoa(digits) + ")"
+		switch f.Logical {
+		case rowmodel.LogicalTime:
+			return "time" + suffix
+		case rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ:
+			return "datetime" + suffix
+		}
 	}
 	switch f.Logical {
 	case rowmodel.LogicalBool:
@@ -44,6 +62,9 @@ func columnType(f rowmodel.Field, sameEngine bool) string {
 		}
 		return "decimal(65,30)"
 	case rowmodel.LogicalBytes:
+		if f.Length > 0 {
+			return "varbinary(" + strconv.Itoa(f.Length) + ")"
+		}
 		return "longblob"
 	case rowmodel.LogicalDate:
 		return "date"
@@ -67,6 +88,39 @@ var (
 	minDays = arrowtext.DateToDays(1, 1, 1)
 	maxDays = arrowtext.DateToDays(9999, 12, 31)
 )
+
+const maxTime = 838*time.Hour + 59*time.Minute + 59*time.Second
+
+// typeProfile is what MySQL's types hold short of the engine's: a decimal of
+// at most 65 digits and 30 fraction digits with a declared precision, no
+// float special values, and the calendar above. A TIME reaches 838:59:59,
+// and the sink writes none before midnight. Text is valid UTF-8, a JSON
+// column parses its document and a UUID lands in a char(36).
+var typeProfile = func() conform.Profile {
+	calendar := conform.Temporal{
+		Min: new(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)),
+		Max: new(time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)),
+	}
+	text := conform.Text{NUL: true}
+	return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{
+		rowmodel.LogicalInt16:       {conform.Number{}},
+		rowmodel.LogicalInt32:       {conform.Number{}},
+		rowmodel.LogicalInt64:       {conform.Number{}},
+		rowmodel.LogicalDecimal:     {conform.Decimal{MaxPrecision: 65, MaxScale: 30, DefaultPrecision: 65, DefaultScale: 30}},
+		rowmodel.LogicalFloat32:     {conform.Float{}, conform.Number{}},
+		rowmodel.LogicalFloat64:     {conform.Float{}, conform.Number{}},
+		rowmodel.LogicalDate:        {calendar, conform.Resolution{}},
+		rowmodel.LogicalTime:        {conform.Time{Max: maxTime}, conform.Resolution{}},
+		rowmodel.LogicalTimestamp:   {calendar, conform.Resolution{}},
+		rowmodel.LogicalTimestampTZ: {calendar, conform.Resolution{}},
+		rowmodel.LogicalString:      {text},
+		rowmodel.LogicalArray:       {text},
+		rowmodel.LogicalUnknown:     {text},
+		rowmodel.LogicalJSON:        {text, conform.JSON{EscapedNUL: true}},
+		rowmodel.LogicalUUID:        {conform.Text{MaxBytes: 36, NUL: true}},
+		rowmodel.LogicalBytes:       {conform.Binary{}},
+	}}
+}()
 
 // valueFn appends one value's LOAD DATA text.
 type valueFn func(dst []byte, col arrow.Array, i int) []byte
