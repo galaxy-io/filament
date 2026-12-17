@@ -41,6 +41,8 @@ const (
 type Decimal struct {
 	// MaxPrecision and MaxScale are the widest declared decimal the type
 	// holds. A zero MaxPrecision leaves a declared decimal unbounded.
+	// With a positive MaxPrecision, MaxScale bounds the absolute scale,
+	// so a zero MaxScale permits only scale zero.
 	MaxPrecision               int
 	MaxScale                   int
 	KeepNative                 bool   // Carry the live type name when it selects a distinct storage family.
@@ -254,8 +256,7 @@ func (s decimalStep) resizeFixed(mem memory.Allocator, col *array.Decimal128) (a
 		}
 		v := col.Value(i)
 		if drop < 0 {
-			// A negative scale lands at scale zero: the same value, spelled
-			// with the zeros its scale implied.
+			// Increasing the scale spells out zeros it previously implied.
 			if v != (decimal128.Num{}) && (-drop >= prec || !v.FitsInPrecision(prec+drop)) {
 				count.overflow++
 				b.AppendNull()
@@ -686,7 +687,7 @@ func (d Decimal) size(f rowmodel.Field) (int, int, error) {
 	case prec > 0 && d.MaxPrecision > 0:
 		// Whole digits outrank fraction digits: the scale gives way first.
 		whole := prec - scale
-		scale = min(scale, d.MaxScale, max(0, d.MaxPrecision-whole))
+		scale = max(-d.MaxScale, min(scale, d.MaxScale, max(0, d.MaxPrecision-whole)))
 		prec = max(1, min(d.MaxPrecision, whole+scale))
 	}
 

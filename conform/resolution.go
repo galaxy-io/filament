@@ -78,14 +78,15 @@ func (s resolutionStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Arra
 	}
 	unit := dt.TimeUnit().Multiplier()
 	period := time.Duration(s.field.Resolution) * time.Microsecond
+	// Every representable input already lies on the destination grid.
+	if unit%period == 0 {
+		col.Retain()
+		return col, nil, nil
+	}
 	if period%unit != 0 {
 		return nil, nil, fmt.Errorf("resolution %s cannot be represented in %s", period, col.DataType())
 	}
 	tick := int64(period / unit)
-	if tick == 1 {
-		col.Retain()
-		return col, nil, nil
-	}
 	switch c := col.(type) {
 	case *array.Timestamp:
 		return truncateFraction(array.NewTimestampBuilder(mem, c.DataType().(*arrow.TimestampType)), c, c.Value, tick)

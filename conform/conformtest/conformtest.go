@@ -2,6 +2,7 @@
 package conformtest
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -68,10 +69,41 @@ func Declares(t *testing.T, profile conform.Profile) {
 		rowmodel.LogicalDecimal, rowmodel.LogicalFloat32, rowmodel.LogicalFloat64,
 		rowmodel.LogicalDate, rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ,
 	} {
-		if len(profile.Types[logical]) == 0 {
-			t.Errorf("%s: the profile declares no bound", logical)
+		if err := checkBound(profile, logical); err != nil {
+			t.Errorf("%s: %v", logical, err)
 		}
 	}
+}
+
+// Let the planner follow lossless type changes before checking the value
+// domain. A resolution or storage width alone cannot bound that domain.
+func checkBound(profile conform.Profile, logical rowmodel.LogicalType) error {
+	f := rowmodel.Field{Name: "v", Logical: logical, Nullable: true}
+	if logical == rowmodel.LogicalDecimal {
+		f.Precision = 1
+	}
+	plan, err := conform.Compile(rowmodel.Schema{Fields: []rowmodel.Field{f}}, conform.Profile{}, profile)
+	if err != nil {
+		return err
+	}
+	landed := plan.Schema().Fields[0].Logical
+	var want conform.Kind
+	switch landed {
+	case rowmodel.LogicalDecimal:
+		want = conform.KindDecimal
+	case rowmodel.LogicalFloat32, rowmodel.LogicalFloat64:
+		want = conform.KindFloat
+	case rowmodel.LogicalDate, rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ:
+		want = conform.KindTemporal
+	default:
+		return fmt.Errorf("unexpected storage type %q", landed)
+	}
+	for _, bound := range profile.Types[landed] {
+		if bound.Kind() == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("missing %q constraint on %q", want, landed)
 }
 
 // LiveDecimal verifies a real catalog entry and its rounding plan without

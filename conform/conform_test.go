@@ -728,6 +728,9 @@ func TestLiveColumns(t *testing.T) {
 	if distinct != 7 {
 		t.Fatalf("distinct %d: %+v", distinct, changes)
 	}
+	// Exclude the existing null so every violation comes from narrowing 32768.
+	narrow := rec.NewSlice(0, 2)
+	defer narrow.Release()
 	for _, cause := range []string{conform.CauseKey, conform.CauseNotNull, conform.CauseDisabled} {
 		live := dst.Clone()
 		var opts []conform.Option
@@ -744,10 +747,10 @@ func TestLiveColumns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = strict.Apply(mem, rec)
+		_, _, err = strict.Apply(mem, narrow)
 		var violation *conform.ViolationError
-		if !errors.As(err, &violation) || violation.Cause != cause {
-			t.Fatalf("want %s, got %v", cause, err)
+		if !errors.As(err, &violation) || violation.Cause != cause || violation.Rule != conform.RuleIntegerRange || violation.Column != "units" {
+			t.Fatalf("want integer narrowing violation for %s, got %v", cause, err)
 		}
 	}
 }

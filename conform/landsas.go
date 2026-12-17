@@ -98,17 +98,32 @@ func (s landsAsStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, 
 	case *array.Float32:
 		return widen(array.NewFloat64Builder(mem), c, n, func(i int) float64 { return float64(c.Value(i)) }), nil, nil
 	case *array.Time64:
-		unit := c.DataType().(*arrow.Time64Type).Unit.Multiplier()
-		if unit != time.Microsecond && unit != time.Nanosecond {
-			return nil, nil, fmt.Errorf("unsupported time64 unit %s", unit)
-		}
-		var text []byte
-		return widen(array.NewStringBuilder(mem), c, n, func(i int) string {
-			text = appendTimeText(text[:0], int64(c.Value(i)), unit)
-			return string(text)
-		}), nil, nil
+		return timeAsText(mem, c)
 	}
 	return nil, nil, fmt.Errorf("a %q column is stored as %s", s.field.Logical, col.DataType())
+}
+
+func timeAsText(mem memory.Allocator, c *array.Time64) (arrow.Array, []Alteration, error) {
+	unit := c.DataType().(*arrow.Time64Type).Unit.Multiplier()
+	if unit != time.Microsecond && unit != time.Nanosecond {
+		return nil, nil, fmt.Errorf("unsupported time64 unit %s", unit)
+	}
+	b := array.NewStringBuilder(mem)
+	defer b.Release()
+	b.Reserve(c.Len())
+	var text []byte
+	for i, value := range c.Time64Values() {
+		if c.IsNull(i) {
+			b.AppendNull()
+			continue
+		}
+		if value < 0 {
+			return nil, nil, fmt.Errorf("cannot represent a negative time of day as text")
+		}
+		text = appendTimeText(text[:0], int64(value), unit)
+		b.BinaryBuilder.Append(text)
+	}
+	return b.NewArray(), nil, nil
 }
 
 func appendTimeText(dst []byte, value int64, unit time.Duration) []byte {

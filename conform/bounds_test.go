@@ -15,6 +15,35 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestDecimalScaleLowerBound(t *testing.T) {
+	mem := checked(t)
+	f := nullable("v", rowmodel.LogicalDecimal)
+	f.Precision, f.Scale = 5, -6
+	schema, rec := record(t, mem, column{f, []any{decimal128.FromI64(12345)}})
+	for _, tc := range []struct {
+		maxPrec, maxScale int
+		prec, scale       int
+		coefficient       int64
+	}{
+		{10, 2, 9, -2, 123450000},
+		{11, 0, 11, 0, 12345000000},
+		{0, 0, 5, -6, 12345},
+	} {
+		dst := profile(f.Logical, conform.Decimal{AnyScale: true, MaxPrecision: tc.maxPrec, MaxScale: tc.maxScale})
+		p, err := conform.Compile(schema, conform.Profile{}, dst, conform.WithMode(conform.Enforce))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Schema().Fields[0]; got.Precision != tc.prec || got.Scale != tc.scale {
+			t.Errorf("%+v: landed as (%d,%d)", tc, got.Precision, got.Scale)
+		}
+		out, changes := apply(t, mem, p, rec)
+		if len(changes) != 0 || out.Column(0).(*array.Decimal128).Value(0) != decimal128.FromI64(tc.coefficient) {
+			t.Errorf("%+v: unexpected fit %v, changes %v", tc, out.Column(0), changes)
+		}
+	}
+}
+
 func TestExtremeDecimalExponents(t *testing.T) {
 	mem := checked(t)
 	schema, rec := record(t, mem, column{nullable("v", rowmodel.LogicalDecimal), []any{

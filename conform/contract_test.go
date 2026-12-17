@@ -129,7 +129,9 @@ func TestStorageResolution(t *testing.T) {
 		reject  bool
 	}{
 		{rowmodel.LogicalTimestamp, &arrow.TimestampType{Unit: arrow.Millisecond}, 1000, 1234, 1234, false},
-		{rowmodel.LogicalTimestamp, &arrow.TimestampType{Unit: arrow.Millisecond}, 1, 1234, 0, true},
+		{rowmodel.LogicalTimestamp, &arrow.TimestampType{Unit: arrow.Second}, 1, 1234, 1234, false},
+		{rowmodel.LogicalTimestamp, &arrow.TimestampType{Unit: arrow.Millisecond}, 1, 1234, 1234, false},
+		{rowmodel.LogicalTimestamp, &arrow.TimestampType{Unit: arrow.Millisecond}, 400, 1234, 0, true},
 		{rowmodel.LogicalTimestamp, &arrow.TimestampType{Unit: arrow.Nanosecond}, 1000, -1, -1000000, false},
 		{rowmodel.LogicalTime, &arrow.Time64Type{Unit: arrow.Nanosecond}, 1000, 1234567, 1000000, false},
 		{rowmodel.LogicalTime, &arrow.Time64Type{Unit: arrow.Nanosecond}, 1, 1234, 1000, false},
@@ -163,6 +165,9 @@ func TestStorageResolution(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got int64
+		if tc.in == tc.out && out.Column(0) != rec.Column(0) {
+			t.Errorf("copied aligned %s input", tc.typ)
+		}
 		switch col := out.Column(0).(type) {
 		case *array.Timestamp:
 			got = int64(col.Value(0))

@@ -107,6 +107,32 @@ func TestNanosecondTimeText(t *testing.T) {
 	}
 }
 
+func TestNegativeTimeText(t *testing.T) {
+	mem := checked(t)
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{nullable("v", rowmodel.LogicalTime)}}
+	p, err := conform.Compile(schema, conform.Profile{}, profile(rowmodel.LogicalTime, conform.LandsAs{Logical: rowmodel.LogicalString}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range []arrow.TimeUnit{arrow.Nanosecond, arrow.Microsecond} {
+		dt := &arrow.Time64Type{Unit: unit}
+		b := array.NewRecordBuilder(mem, arrow.NewSchema([]arrow.Field{{Name: "v", Type: dt}}, nil))
+		defer b.Release()
+		for _, v := range []arrow.Time64{-1, -arrow.Time64(time.Second / unit.Multiplier()), math.MinInt64} {
+			b.Field(0).(*array.Time64Builder).Append(v)
+			rec := b.NewRecordBatch()
+			out, _, err := p.Apply(mem, rec)
+			rec.Release()
+			if out != nil {
+				out.Release()
+			}
+			if err == nil {
+				t.Errorf("accepted negative %s time %d", unit, v)
+			}
+		}
+	}
+}
+
 func TestTemporalSnapshotsAndIntersection(t *testing.T) {
 	mem := checked(t)
 	schema, rec := record(t, mem, column{nullable("v", rowmodel.LogicalTimestamp), []any{time.UnixMicro(450), time.UnixMicro(1450), time.UnixMicro(-1)}})
