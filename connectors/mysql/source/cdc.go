@@ -300,6 +300,9 @@ func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.Binl
 			if err := r.statement(ctx, s, e); err != nil {
 				return false, err
 			}
+		case *replication.ExecuteLoadQueryEvent:
+			// A LOAD DATA logged as a statement has an event of its own.
+			return false, errStatementChange()
 		case *replication.RowsEvent:
 			full, err := r.pushRowsEvent(ctx, s, ev.Header.EventType, e, cursor)
 			if err != nil {

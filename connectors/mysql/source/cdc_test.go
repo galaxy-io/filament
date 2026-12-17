@@ -152,3 +152,16 @@ func TestStatementKeepsDecodersAcrossTransactions(t *testing.T) {
 		t.Fatal("DDL kept the cached decoder")
 	}
 }
+
+func TestCheckStatementFormat(t *testing.T) {
+	for _, query := range []string{"INSERT INTO orders VALUES (1)", "SELECT `app`.`add_order`()"} {
+		if err := checkStatementFormat(statementTokens(query)); err == nil {
+			t.Errorf("%q was read past", query)
+		}
+	}
+	for _, query := range []string{"BEGIN", "CREATE TABLE copy AS SELECT * FROM orders", "ALTER TABLE orders ADD note text"} {
+		if err := checkStatementFormat(statementTokens(query)); err != nil {
+			t.Errorf("%q: %v", query, err)
+		}
+	}
+}
