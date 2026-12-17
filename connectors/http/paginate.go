@@ -78,19 +78,11 @@ func (c *Connector) paginate(
 		}
 
 		verify := res.Pagination.VerifyBoundary && pageCount > 0
-		empty := !strictCursor && matchesEmptyResponse(resp, raw, res.Response.Empty)
-		if verify && (resp.StatusCode == http.StatusNoContent || empty) {
-			return totalRecords, pageCount, fmt.Errorf("missing page boundary on %s at offset %d", res.Name, state.Offset)
+		empty, err := checkPageResponse(res, extractor, resp, raw, strictCursor, verify, state.Offset)
+		if err != nil {
+			return totalRecords, pageCount, err
 		}
 		if empty {
-			return totalRecords, pageCount + 1, nil
-		}
-
-		if err := extractor.CheckError(raw); err != nil {
-			return totalRecords, pageCount, fmt.Errorf("response error on %s: %w", res.Name, err)
-		}
-
-		if !strictCursor && resp.StatusCode == http.StatusNoContent {
 			return totalRecords, pageCount + 1, nil
 		}
 		token, more := "", false
@@ -100,19 +92,9 @@ func (c *Connector) paginate(
 				return totalRecords, pageCount, err
 			}
 		}
-		records, err := extractor.Records(raw)
+		pageRecords, records, err := decodePageRecords(extractor, raw, res.Name, state.Offset, verify, prevRecords)
 		if err != nil {
-			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
-		}
-
-		// The offset paginator counts the overlap, but only new records
-		// may reach the sink, child captures or watermark tracker.
-		pageRecords := records
-		if verify {
-			if len(records) == 0 || len(prevRecords) == 0 || !reflect.DeepEqual(prevRecords[len(prevRecords)-1], records[0]) {
-				return totalRecords, pageCount, fmt.Errorf("page boundary changed on %s at offset %d", res.Name, state.Offset)
-			}
-			records = records[1:]
+			return totalRecords, pageCount, err
 		}
 
 		// A page identical to the one before it means the walk is not
@@ -166,6 +148,38 @@ func (c *Connector) paginate(
 			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
 		}
 	}
+}
+
+// checkPageResponse reports whether an empty response ends the scan.
+// Verified continuations must include the overlapping row even on the last page.
+func checkPageResponse(res manifest.Resource, extractor *response.Extractor, resp *http.Response, raw []byte, strictCursor, verify bool, offset int) (bool, error) {
+	empty := !strictCursor && matchesEmptyResponse(resp, raw, res.Response.Empty)
+	if verify && (resp.StatusCode == http.StatusNoContent || empty) {
+		return false, fmt.Errorf("missing page boundary on %s at offset %d", res.Name, offset)
+	}
+	if empty {
+		return true, nil
+	}
+	if err := extractor.CheckError(raw); err != nil {
+		return false, fmt.Errorf("response error on %s: %w", res.Name, err)
+	}
+	return !strictCursor && resp.StatusCode == http.StatusNoContent, nil
+}
+
+// decodePageRecords returns the entire page for offset calculations and
+// the new rows for emission and watermark tracking.
+func decodePageRecords(extractor *response.Extractor, raw []byte, name string, offset int, verify bool, previous []map[string]any) (page, records []map[string]any, err error) {
+	page, err = extractor.Records(raw)
+	if err != nil {
+		return nil, nil, resourceScoped(fmt.Errorf("decode %s: %w", name, err))
+	}
+	if !verify {
+		return page, page, nil
+	}
+	if len(previous) == 0 || len(page) == 0 || !reflect.DeepEqual(previous[len(previous)-1], page[0]) {
+		return nil, nil, fmt.Errorf("page boundary changed on %s at offset %d", name, offset)
+	}
+	return page, page[1:], nil
 }
 
 // sameRecords reports whether a page carries exactly the previous page's
