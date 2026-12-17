@@ -35,13 +35,30 @@ Steps run in order. Each one sees the columns as the step before left them.
 <div className="gx-points">
   <div>
     <div className="gx-point-label">When you save</div>
-    <p>Filament checks the steps against the source's current schema. An unknown column or a type mismatch fails the save, not a run.</p>
+    <p>Filament checks the steps against the source's current schema. For continuous message streams, payload columns may only become available in the first batch.</p>
   </div>
   <div>
     <div className="gx-point-label">When a run starts</div>
     <p>Filament checks again. A table whose source changed since the save fails before any of its rows move.</p>
   </div>
 </div>
+
+## Continuous runs
+
+Filament applies the transformation to each batch in every epoch. In CDC
+streams, columns outside the primary key can be null. In message streams,
+Filament checks inferred columns when the first batch arrives and checks
+again when the stream accepts a new layout.
+
+In a strictly ordered stream, switching resources flushes the pending Alchemy
+batch. Later batches wait for earlier calls to finish so writes stay in order.
+If a transformation fails, the next attempt resumes from the last certified
+position.
+
+A new transformation applies to future writes. Existing rows keep their
+previous values. To recopy a CDC table, include it in `resync_resources`.
+If the new output conflicts with required destination columns, migrate the
+destination schema before restarting the stream.
 
 ## What a transformation can't do
 

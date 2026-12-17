@@ -206,39 +206,15 @@ class Filament:
             raise ApiError(
                 body="The client must be instantiated with either 'token' or both 'client_id' and 'client_secret'"
             )
-        self._auth: typing.Optional[AuthClient] = None
-        self._service_account: typing.Optional[ServiceAccountClient] = None
-        self._member: typing.Optional[MemberClient] = None
         self._connection: typing.Optional[ConnectionClient] = None
         self._pipeline: typing.Optional[PipelineClient] = None
         self._connector: typing.Optional[ConnectorClient] = None
         self._ingestion_v1ingestionservice: typing.Optional[IngestionV1IngestionserviceClient] = None
         self._run: typing.Optional[RunClient] = None
         self._metrics: typing.Optional[MetricsClient] = None
-
-    @property
-    def auth(self):
-        if self._auth is None:
-            from .auth.client import AuthClient  # noqa: E402
-
-            self._auth = AuthClient(client_wrapper=self._client_wrapper)
-        return self._auth
-
-    @property
-    def service_account(self):
-        if self._service_account is None:
-            from .service_account.client import ServiceAccountClient  # noqa: E402
-
-            self._service_account = ServiceAccountClient(client_wrapper=self._client_wrapper)
-        return self._service_account
-
-    @property
-    def member(self):
-        if self._member is None:
-            from .member.client import MemberClient  # noqa: E402
-
-            self._member = MemberClient(client_wrapper=self._client_wrapper)
-        return self._member
+        self._auth: typing.Optional[AuthClient] = None
+        self._service_account: typing.Optional[ServiceAccountClient] = None
+        self._member: typing.Optional[MemberClient] = None
 
     @property
     def connection(self):
@@ -287,6 +263,30 @@ class Filament:
 
             self._metrics = MetricsClient(client_wrapper=self._client_wrapper)
         return self._metrics
+
+    @property
+    def auth(self):
+        if self._auth is None:
+            from .auth.client import AuthClient  # noqa: E402
+
+            self._auth = AuthClient(client_wrapper=self._client_wrapper)
+        return self._auth
+
+    @property
+    def service_account(self):
+        if self._service_account is None:
+            from .service_account.client import ServiceAccountClient  # noqa: E402
+
+            self._service_account = ServiceAccountClient(client_wrapper=self._client_wrapper)
+        return self._service_account
+
+    @property
+    def member(self):
+        if self._member is None:
+            from .member.client import MemberClient  # noqa: E402
+
+            self._member = MemberClient(client_wrapper=self._client_wrapper)
+        return self._member
 
 
 def _make_default_async_client(
@@ -484,39 +484,15 @@ class AsyncFilament:
             raise ApiError(
                 body="The client must be instantiated with either 'token' or both 'client_id' and 'client_secret'"
             )
-        self._auth: typing.Optional[AsyncAuthClient] = None
-        self._service_account: typing.Optional[AsyncServiceAccountClient] = None
-        self._member: typing.Optional[AsyncMemberClient] = None
         self._connection: typing.Optional[AsyncConnectionClient] = None
         self._pipeline: typing.Optional[AsyncPipelineClient] = None
         self._connector: typing.Optional[AsyncConnectorClient] = None
         self._ingestion_v1ingestionservice: typing.Optional[AsyncIngestionV1IngestionserviceClient] = None
         self._run: typing.Optional[AsyncRunClient] = None
         self._metrics: typing.Optional[AsyncMetricsClient] = None
-
-    @property
-    def auth(self):
-        if self._auth is None:
-            from .auth.client import AsyncAuthClient  # noqa: E402
-
-            self._auth = AsyncAuthClient(client_wrapper=self._client_wrapper)
-        return self._auth
-
-    @property
-    def service_account(self):
-        if self._service_account is None:
-            from .service_account.client import AsyncServiceAccountClient  # noqa: E402
-
-            self._service_account = AsyncServiceAccountClient(client_wrapper=self._client_wrapper)
-        return self._service_account
-
-    @property
-    def member(self):
-        if self._member is None:
-            from .member.client import AsyncMemberClient  # noqa: E402
-
-            self._member = AsyncMemberClient(client_wrapper=self._client_wrapper)
-        return self._member
+        self._auth: typing.Optional[AsyncAuthClient] = None
+        self._service_account: typing.Optional[AsyncServiceAccountClient] = None
+        self._member: typing.Optional[AsyncMemberClient] = None
 
     @property
     def connection(self):
@@ -567,6 +543,30 @@ class AsyncFilament:
 
             self._metrics = AsyncMetricsClient(client_wrapper=self._client_wrapper)
         return self._metrics
+
+    @property
+    def auth(self):
+        if self._auth is None:
+            from .auth.client import AsyncAuthClient  # noqa: E402
+
+            self._auth = AsyncAuthClient(client_wrapper=self._client_wrapper)
+        return self._auth
+
+    @property
+    def service_account(self):
+        if self._service_account is None:
+            from .service_account.client import AsyncServiceAccountClient  # noqa: E402
+
+            self._service_account = AsyncServiceAccountClient(client_wrapper=self._client_wrapper)
+        return self._service_account
+
+    @property
+    def member(self):
+        if self._member is None:
+            from .member.client import AsyncMemberClient  # noqa: E402
+
+            self._member = AsyncMemberClient(client_wrapper=self._client_wrapper)
+        return self._member
 
 
 def _get_base_url(*, base_url: typing.Optional[str] = None, environment: FilamentEnvironment) -> str:

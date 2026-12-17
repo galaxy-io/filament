@@ -186,12 +186,13 @@ not included.
 ## OpenAPI and code generation
 
 
-Run `buf generate` (or `just proto`) from the repository root to regenerate
-the Go bindings and `api/openapi.json`. The pinned
+Run `just proto` from the repository root to regenerate the Go bindings,
+`api/openapi.json` and `api/auth.openapi.json`. The pinned
 [protoc-gen-connect-openapi](https://github.com/sudorandom/protoc-gen-connect-openapi)
-plugin in `buf.gen.yaml` exports OpenAPI 3.1 for the existing unary Connect
-JSON endpoints. Buf runs this plugin remotely. Generation requires network
-access to the Buf Schema Registry.
+plugin in `buf.gen.yaml` and `buf.gen.auth.yaml` exports OpenAPI 3.1 for the
+existing unary Connect JSON endpoints. Buf runs this plugin remotely.
+Generation requires network access to the Buf Schema Registry and to GitHub,
+where `auth.v1` is fetched from.
 
 The specification describes request and response types, Connect headers,
 and error responses. Fern uses it to generate the SDKs, with method
@@ -205,8 +206,10 @@ versions.
 
 ## How it is built
 Filament's API is [ConnectRPC](https://connectrpc.com), generated from the
-protobuf definitions in `protos/ingestion/v1/`, `protos/metrics/v1/`, and
-`protos/auth/v1/`.
+protobuf definitions in `protos/ingestion/v1/` and `protos/metrics/v1/`.
+`auth.v1` comes from the identity module in
+[galaxy-io/modules](https://github.com/galaxy-io/modules), at the release the
+server requires.
 `ingestion.v1.IngestionService` (connectors, connections, pipelines, runs) and
 `metrics.v1.MetricsService` (dashboard aggregations) share one listener with
 `auth.v1.AuthService` (authentication and team management). The built-in web
