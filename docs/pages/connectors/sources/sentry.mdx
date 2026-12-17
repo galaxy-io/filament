@@ -9,7 +9,25 @@ Connector ID `sentry`
 
 The Sentry source reads organizations, projects, teams, organization members, releases, and issues from the Sentry REST API. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). This connector is in preview. It targets API version `0`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Sentry** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-sentry.png" alt="The Sentry source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-sentry --source-connector sentry
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -20,7 +38,10 @@ Connection testing sends `GET /organizations/?per_page=1`.
 
 ## Resources
 
+
 All resources are selected by default. Top-level resources list organizations. Child resources fan out across their respective parent entities.
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Primary Key | Parent |
 |---|---|---|---|
@@ -30,6 +51,8 @@ All resources are selected by default. Top-level resources list organizations. C
 | `organization_members` | `GET /organizations/{organization_slug}/members/` | `organization_id`, `id` | `organizations` |
 | `releases` | `GET /organizations/{organization_slug}/releases/` | `organization_id`, `version` | `organizations` |
 | `issues` | `GET /organizations/{organization_slug}/issues/` | `organization_id`, `id` | `organizations` |
+
+</div>
 
 `organizations` lists all Sentry organizations accessible to the authenticated token.
 
@@ -45,18 +68,28 @@ All resources are selected by default. Top-level resources list organizations. C
 
 ## Modes
 
+
 All resources run in full read mode. Use **full upsert** to refresh rows or **full replace** to reconcile active records.
 
-## Limitations
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Limitations">
 
 Individual raw events are excluded because high error volume can produce millions of rows per project. The `issues` resource provides aggregated exception metrics and lifecycle states.
 
 The `issues` resource uses full read mode. Issues are mutable entities whose lifecycle states, assignments, and resolution statuses change over time without advancing event timestamps. Full read reconciles active issue states without silent omissions.
 
-## Behavior
+</Accordion>
+<Accordion title="Behavior">
 
-- **Auth**. Every request sends an `Authorization: Bearer` header containing the configured token.
-- **Pagination**. Requests use standard RFC 5988 `Link` headers (`rel="next"`). The paginator checks the `results="false"` directive to stop pagination when collections end.
-- **Rate limiting**. Requests pace at 5 requests per second with adaptive backoff honoring `X-Sentry-Rate-Limit-Remaining` and `X-Sentry-Rate-Limit-Reset` headers. HTTP 429 responses back off using `Retry-After`.
-- **Trailing slashes**. All endpoint URLs preserve trailing slashes to avoid redirection errors.
+| | |
+| --- | --- |
+| **Auth** | Every request sends an `Authorization: Bearer` header containing the configured token. |
+| **Pagination** | Requests use standard RFC 5988 `Link` headers (`rel="next"`). The paginator checks the `results="false"` directive to stop pagination when collections end. |
+| **Rate limiting** | Requests pace at 5 requests per second with adaptive backoff honoring `X-Sentry-Rate-Limit-Remaining` and `X-Sentry-Rate-Limit-Reset` headers. HTTP 429 responses back off using `Retry-After`. |
+| **Trailing slashes** | All endpoint URLs preserve trailing slashes to avoid redirection errors. |
 - Every resource includes a `raw` remainder column preserving unmapped upstream payload fields.
+
+</Accordion>
+</AccordionGroup>

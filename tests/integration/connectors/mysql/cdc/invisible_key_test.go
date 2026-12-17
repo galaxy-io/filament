@@ -20,7 +20,7 @@ import (
 // is on gets an invisible my_row_id key, which a run reads and keys on. A
 // stream refuses a table with no primary key, visible or not.
 func TestMySQLInvisiblePrimaryKey(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conn, err := db.DB.Conn(ctx)

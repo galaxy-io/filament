@@ -15,11 +15,10 @@ import (
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 )
 
-// A window holds its rows until the binlog reaches it, so wide rows make
-// windows of fewer rows: 300 rows of half a MiB do not fit one window of a
-// thousand.
+// The planner always requests at least one page. This 150 MiB page
+// must split at read time while still delivering each key exactly once.
 func TestMySQLContinuousWideRowsMakeSmallerWindows(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	for _, statement := range []string{
@@ -32,7 +31,7 @@ func TestMySQLContinuousWideRowsMakeSmallerWindows(t *testing.T) {
 		}
 	}
 	src := mysqlsource.New()
-	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "page_size": 10})); err != nil {
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "page_size": 300})); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = src.Teardown(context.Background()) }()

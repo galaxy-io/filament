@@ -15,7 +15,25 @@ It runs the same reader as the [SQL Server source](/pages/connectors/sources/sql
 and differs only in how it connects. Snapshot reads, types, incremental reads,
 change data capture and permissions work as that page describes.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Azure SQL** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-azuresql.png" alt="The Azure SQL source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-azuresql --source-connector azuresql
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -45,6 +63,7 @@ shard at a consistent point in time.
 
 ## Authentication
 
+
 `sql` signs in with a SQL login and password. The other types sign in with
 Microsoft Entra ID.
 
@@ -58,7 +77,7 @@ Microsoft Entra ID.
 An Entra principal needs a database user before it can connect. Create one
 while signed in as an Entra administrator of the server.
 
-```sql
+```sql SQL
 CREATE USER [filament-app] FROM EXTERNAL PROVIDER;
 ALTER ROLE db_datareader ADD MEMBER [filament-app];
 ```
@@ -66,7 +85,10 @@ ALTER ROLE db_datareader ADD MEMBER [filament-app];
 In `url` mode set the `fedauth` parameter to any workflow go-mssqldb supports,
 such as `sqlserver://myserver.database.windows.net?database=app&fedauth=ActiveDirectoryManagedIdentity`.
 
-## Change data capture
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Change data capture">
 
 The capture process differs by deployment. On Azure SQL Database it is a
 built-in scheduler, and CDC needs a vCore database or an S3 or higher DTU tier.
@@ -74,7 +96,7 @@ On Azure SQL Managed Instance it is a SQL Agent job. Enabling CDC on the
 database takes `db_owner` on Azure SQL Database and `sysadmin` on Managed
 Instance.
 
-```sql
+```sql SQL
 EXEC sys.sp_cdc_enable_db;
 ```
 
@@ -85,3 +107,6 @@ Server 2022.
 
 Everything else follows [change data capture](/pages/connectors/sources/sqlserver#change-data-capture)
 on the SQL Server page.
+
+</Accordion>
+</AccordionGroup>

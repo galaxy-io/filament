@@ -173,12 +173,12 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		default:
 			// The statement is its own transaction: it is checked against the
 			// floors before it folds.
-			if err := run.statement(s, e); err != nil {
+			if err := run.statement(ctx, s, e); err != nil {
 				return false, err
 			}
 			return false, g.fold()
 		}
-		return false, run.statement(s, e)
+		return false, run.statement(ctx, s, e)
 	case *replication.GenericEvent:
 		if isXAPrepare(ev) {
 			run.xa = false

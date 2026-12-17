@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "HTTP Connector Manifest v1",
   "type": "object",
-  "required": ["version", "name", "display_name", "description", "dark_logo_url", "light_logo_url", "connection"],
+  "required": ["version", "name", "display_name", "description", "dark_logo_url", "light_logo_url"],
   "anyOf": [{ "required": ["resources"] }, { "required": ["includes"] }],
   "additionalProperties": false,
   "properties": {
@@ -81,7 +81,6 @@
     },
     "connection": {
       "type": "object",
-      "required": ["base_url"],
       "additionalProperties": false,
       "properties": {
         "base_url": { "type": "string", "format": "uri" },
@@ -143,16 +142,21 @@
     },
     "webhook": {
       "type": "object",
-      "required": ["verifier"],
+      "oneOf": [
+        { "required": ["verifier"] },
+        { "required": ["verify"] }
+      ],
       "additionalProperties": false,
       "properties": {
-        "verifier": {
+        "verifier": { "$ref": "#/$defs/webhook_verifier" },
+        "verify": { "$ref": "#/$defs/webhook_verifier" },
+        "delivery_id": { "$ref": "#/$defs/webhook_value" },
+        "deduplicate": {
           "type": "object",
-          "required": ["profile"],
+          "required": ["by"],
           "additionalProperties": false,
           "properties": {
-            "profile": { "type": "string", "minLength": 1 },
-            "params": { "type": "object" }
+            "by": { "enum": ["delivery_id", "body", "none"] }
           }
         },
         "route": {
@@ -410,6 +414,15 @@
         }
       }
     },
+    "webhook_verifier": {
+      "type": "object",
+      "required": ["profile"],
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "type": "string", "minLength": 1 },
+        "params": { "type": "object" }
+      }
+    },
     "webhook_value": {
       "type": "object",
       "additionalProperties": false,
@@ -540,6 +553,7 @@
               "scale": { "type": "integer", "minimum": 0, "maximum": 38 },
               "rounding": { "type": "string", "enum": ["half_even"] },
               "max_string": { "type": "string", "minLength": 1 },
+              "delivery": { "type": "string", "enum": ["id", "provider_id", "received_at"] },
               "shape": { "type": "object", "additionalProperties": { "type": "string" } },
               "mode": { "type": "string", "enum": ["raw", "remainder", ""] },
               "nullable": { "type": "boolean" }
@@ -634,7 +648,8 @@
                 "size": { "type": "string" },
                 "page_size": { "type": "integer", "minimum": 1 },
                 "total_pages": { "type": "string" },
-                "more": { "type": "string", "minLength": 1 }
+                "more": { "type": "string", "minLength": 1 },
+                "start": { "type": "integer", "enum": [0, 1] }
               }
             },
             "last_record": {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1460,8 +1461,17 @@ func TestSourceLinearHTTPAPIManifestExtractIssuesWithGraphQLPagination(t *testin
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
-	if len(discovered.Resources) != 4 {
-		t.Fatalf("resources = %#v, want manifest resources", discovered.Resources)
+	var names []string
+	for _, resource := range discovered.Resources {
+		names = append(names, resource.Name)
+	}
+	for _, want := range []string{"teams", "users", "projects", "issues"} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("resources = %v, want %s", names, want)
+		}
+	}
+	if slices.Contains(names, "issues_webhook") {
+		t.Fatalf("resources = %v, an API connection lists webhook resources", names)
 	}
 	schema, err := src.Schema(ctx, "issues")
 	if err != nil {
@@ -1651,7 +1661,15 @@ resources:
 func writeLinearTestManifest(t *testing.T, baseURL string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "linear.yaml")
-	data := strings.Replace(string(catalogManifest(t, "linear", "unversioned")), "https://api.linear.app", baseURL, 1)
+	dir, err := fs.Sub(catalogFS, "manifests/linear/unversioned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	composed, err := manifest.ReadFS(dir, "manifest.yaml")
+	if err != nil {
+		t.Fatalf("compose linear manifest: %v", err)
+	}
+	data := strings.Replace(string(composed), "https://api.linear.app", baseURL, 1)
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatalf("write linear manifest: %v", err)
 	}

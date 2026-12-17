@@ -21,7 +21,7 @@ import (
 // An insert that sorts before the landed keys under the new collation, and
 // after them by bytes, reaches the destination.
 func TestMySQLContinuousKeyCollationChange(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	const table = "collation_change"
@@ -111,7 +111,7 @@ func TestMySQLContinuousMergedKeyCollationChange(t *testing.T) {
 		down bool
 	}{{"running", false}, {"down", true}} {
 		t.Run(c.name, func(t *testing.T) {
-			db := testcontainers.MySQLContainer(t)
+			db := testcontainers.SharedMySQL(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			const table = "merged_collation"
@@ -193,5 +193,32 @@ func TestMySQLContinuousMergedKeyCollationChange(t *testing.T) {
 			}
 			awaitSource(t, ctx, db.DB, table, session, out)
 		})
+	}
+}
+
+func TestMySQLContinuousTextKeyRequiresUTF8(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const table = "text_key"
+	if _, err := db.DB.ExecContext(ctx, "CREATE TABLE text_key (id varchar(20) COLLATE utf8mb4_0900_bin PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	src := mysqlsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN + "&charset=latin1", "replication": "cdc"})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+		Resources: []string{table}, Membership: map[string]filament.ReplicationStreamResourceStatus{table: filament.ReplicationStreamResourcePending}, MembershipRevision: 1,
+		Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: table, Generation: 1, Token: 1},
+		CheckAuthority: func(context.Context) error { return nil },
+	})
+	if err == nil {
+		_ = session.Close(ctx)
+		t.Fatal("accepted latin1 for a utf8mb4 text key")
+	}
+	if !strings.Contains(err.Error(), "charset=utf8mb4") {
+		t.Fatal(err)
 	}
 }

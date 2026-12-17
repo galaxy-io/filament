@@ -31,7 +31,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
+	"iter"
 	"strconv"
 	"strings"
 	"sync"
@@ -225,7 +225,7 @@ func (r *cdcRun) clearSchema() {
 // so a streamed table's among them are refused, a TRUNCATE or partition
 // statement that moves a streamed table's rows is refused, and any other statement may be DDL: the schema cache is dropped
 // so the next row event reads column lists that may have changed.
-func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
+func (r *cdcRun) statement(ctx context.Context, s *Source, e *replication.QueryEvent) error {
 	switch xaKindOf(string(e.Query)) {
 	case xaOpen:
 		r.xa = true
@@ -239,10 +239,15 @@ func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
 	if txnControl(string(e.Query)) {
 		return nil
 	}
-	for _, t := range rowlessTables(string(e.Query), string(e.Schema)) {
-		if t.db == s.database && r.tracked[t.table] && !r.skip(t.table) {
-			return t.err(t.table)
+	streamed := func(yield func(string) bool) {
+		for table := range r.tracked {
+			if !r.skip(table) && !yield(table) {
+				return
+			}
 		}
+	}
+	if err := s.refuseRowless(ctx, statementTokens(string(e.Query)), string(e.Schema), streamed); err != nil {
+		return err
 	}
 	r.clearSchema()
 	return nil
@@ -292,7 +297,7 @@ func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.Binl
 		}
 		switch e := ev.Event.(type) {
 		case *replication.QueryEvent:
-			if err := r.statement(s, e); err != nil {
+			if err := r.statement(ctx, s, e); err != nil {
 				return false, err
 			}
 		case *replication.RowsEvent:
@@ -413,7 +418,7 @@ func partialImage(e *replication.RowsEvent) bool {
 }
 
 func errPartialImage(table string) error {
-	return fmt.Errorf("mysql: %s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync it", table)
+	return fmt.Errorf("mysql: %s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync from a new position", table)
 }
 
 // xaKind says what an XA statement does to the transaction being read. A
@@ -454,20 +459,8 @@ func isXAPrepare(ev *replication.BinlogEvent) bool {
 }
 
 func errXA(table string) error {
-	return fmt.Errorf("mysql: %s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync it", table)
+	return fmt.Errorf("mysql: %s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync from a new position", table)
 }
-
-// tableName matches a table name, quoted or not, with its schema or without.
-const tableName = "(?:`([^`]+)`|([^\\s.`;]+))(?:\\.(?:`([^`]+)`|([^\\s.`;]+)))?"
-
-var (
-	truncatePattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*TRUNCATE\\s+(?:TABLE\\s+)?" + tableName)
-	// partitionPattern matches an ALTER TABLE that drops, empties, swaps,
-	// discards or imports partitions, which move rows without row events.
-	partitionPattern = regexp.MustCompile("(?is)^\\s*(?:/\\*.*?\\*/\\s*)*ALTER\\s+(?:ONLINE\\s+|IGNORE\\s+)*TABLE\\s+" + tableName + "\\s.*?\\b(?:DROP|TRUNCATE|EXCHANGE|DISCARD|IMPORT)\\s+PARTITION\\b")
-	// exchangePattern matches the table an EXCHANGE PARTITION swaps rows with.
-	exchangePattern = regexp.MustCompile("(?is)\\bEXCHANGE\\s+PARTITION\\b.*?\\bWITH\\s+TABLE\\s+" + tableName)
-)
 
 // rowless is a table whose rows a statement removed or replaced without row
 // events, in the schema the statement names or else its default schema.
@@ -477,43 +470,45 @@ type rowless struct {
 	partition bool
 }
 
-// rowlessTables returns the tables whose rows query removes or replaces
-// without row events: the table a TRUNCATE empties, or the table a partition
-// statement changes and the table an EXCHANGE PARTITION swaps rows with.
-func rowlessTables(query, schema string) []rowless {
-	name := func(m []string) (string, string) {
-		first, second := m[1]+m[2], m[3]+m[4]
-		if second == "" {
-			return schema, first
-		}
-		return first, second
+// refuseRowless fails at a TRUNCATE or partition statement that moves the
+// rows of one of tables, which the binlog does not carry. The binlog keeps the
+// statement as it was written, so on a server whose table names ignore case
+// it may name the table in another case.
+func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema string, tables iter.Seq[string]) error {
+	if err := checkStatementFormat(tokens); err != nil {
+		return err
 	}
-	if m := truncatePattern.FindStringSubmatch(query); m != nil {
-		db, table := name(m)
-		return []rowless{{db: db, table: table}}
-	}
-	m := partitionPattern.FindStringSubmatch(query)
-	if m == nil {
+	moved := rowlessTables(tokens, schema)
+	if len(moved) == 0 {
 		return nil
 	}
-	db, table := name(m)
-	tables := []rowless{{db: db, table: table, partition: true}}
-	if m := exchangePattern.FindStringSubmatch(query); m != nil {
-		db, table := name(m)
-		tables = append(tables, rowless{db: db, table: table, partition: true})
+	var lowerCase int
+	if err := s.db.QueryRowContext(ctx, "SELECT @@lower_case_table_names").Scan(&lowerCase); err != nil {
+		return fmt.Errorf("mysql: read lower_case_table_names: %w", err)
 	}
-	return tables
+	same := func(a, b string) bool { return a == b || (lowerCase != 0 && strings.EqualFold(a, b)) }
+	for _, t := range moved {
+		if !same(t.db, s.database) {
+			continue
+		}
+		for name := range tables {
+			if same(name, t.table) {
+				return t.err(name)
+			}
+		}
+	}
+	return nil
 }
 
 func (r rowless) err(table string) error {
 	if r.partition {
-		return fmt.Errorf("mysql: a partition statement moved rows of %s, which the binlog logs without the rows; resync the table", table)
+		return fmt.Errorf("mysql: a partition statement moved rows of %s, which the binlog logs without the rows; resync from a new position", table)
 	}
-	return fmt.Errorf("mysql: %s was truncated, which the binlog logs as a statement without the rows it deleted; resync the table", table)
+	return fmt.Errorf("mysql: %s was truncated, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
 }
 
 func errPartialJSON(table string) error {
-	return fmt.Errorf("mysql: %s has a partial JSON update in the binlog, which cannot be read whole; set binlog_row_value_options to '' on the server and in every session that writes the table, then resync it", table)
+	return fmt.Errorf("mysql: %s has a partial JSON update in the binlog, which cannot be read whole; set binlog_row_value_options to '' on the server and in every session that writes the table, then resync from a new position", table)
 }
 
 // binlogEvents returns the events a compressed transaction carries, or ev.

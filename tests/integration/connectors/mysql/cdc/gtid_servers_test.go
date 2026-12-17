@@ -22,7 +22,7 @@ import (
 // stream must order such sets by containment, carry them through its cursors
 // across restarts, and wait for every UUID before landing a window.
 func TestMySQLContinuousGTIDsFromSeveralServers(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	const table, rows, windows = "servers_rows", 20000, 20

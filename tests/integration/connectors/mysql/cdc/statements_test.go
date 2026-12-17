@@ -21,7 +21,7 @@ import (
 // partition statements that drop, empty or swap partitions log no rows. A streamed table changed either way is refused rather than
 // left out of step with the source. XA on other tables reads as before.
 func TestMySQLStatementsWithoutRows(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(t *testing.T, statements ...string) {
@@ -54,6 +54,19 @@ func TestMySQLStatementsWithoutRows(t *testing.T) {
 		// refused is what the refusal says, empty for none.
 		refused string
 	}{
+		{"spaced", func(int) []string { return []string{"TRUNCATE TABLE test . %t"} }, "truncated"},
+		{"comment", func(int) []string {
+			return []string{partition("%t"), "ALTER TABLE %t DROP /* maintenance */ PARTITION p0"}
+		}, "partition statement"},
+		{"case", func(n int) []string {
+			return []string{partition("%t"), fmt.Sprintf("ALTER TABLE STMT_%d DROP PARTITION p0", n)}
+		}, "partition statement"},
+		{"literal", func(int) []string {
+			return []string{"CREATE TABLE %o_literal (v varchar(64) DEFAULT ') START TRANSACTION')"}
+		}, ""},
+		{"statement", func(int) []string {
+			return []string{"SET SESSION binlog_format='STATEMENT'", "INSERT INTO %t VALUES (6, 'lost')", "SET SESSION binlog_format='ROW'"}
+		}, "statement"},
 		{"xa elsewhere", func(n int) []string {
 			return append(xa(fmt.Sprintf("o%d", n), "INSERT INTO %o VALUES (5, 'x')", false), xa(fmt.Sprintf("p%d", n), "INSERT INTO %o VALUES (6, 'x')", true)...)
 		}, ""},
@@ -203,7 +216,7 @@ func (s *statementStream) until(t *testing.T, ctx context.Context, id string) er
 // change's column count, so only the layout check can tell. Statements that
 // leave the streamed tables alone are read past.
 func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	root, err := db.RootDB.Conn(ctx)
@@ -236,7 +249,7 @@ func TestMySQLContinuousDDLFromAnotherSchema(t *testing.T) {
 // A server whose table names ignore case takes a TRUNCATE that names a
 // streamed table in another case, and logs it as written.
 func TestMySQLContinuousTruncateInAnotherCase(t *testing.T) {
-	db := testcontainers.MySQLContainer(t, "--lower-case-table-names=1")
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	for _, statement := range []string{"CREATE TABLE orders (id bigint PRIMARY KEY, v text NOT NULL)", "INSERT INTO orders VALUES (1, 'a')"} {
@@ -259,7 +272,7 @@ func TestMySQLContinuousTruncateInAnotherCase(t *testing.T) {
 // CREATE TABLE ... SELECT logs the new table's rows in its own transaction,
 // which ends at their XID, not at the statement.
 func TestMySQLContinuousCreateTableSelect(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {
@@ -293,7 +306,7 @@ func TestMySQLContinuousCreateTableSelect(t *testing.T) {
 // like any other, on a streamed table or elsewhere, and its tagged GTID is
 // certified, so a restart resumes past it.
 func TestMySQLContinuousTaggedTransactions(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	root := rootConn(t, ctx, db)
@@ -346,7 +359,7 @@ func TestMySQLContinuousTaggedTransactions(t *testing.T) {
 // of one type has as many columns, so only the names a binlog with
 // binlog_row_metadata=FULL logs tell it was logged in the old order.
 func TestMySQLContinuousResumeAcrossReorder(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {
@@ -382,7 +395,7 @@ func TestMySQLContinuousResumeAcrossReorder(t *testing.T) {
 // one type. A stream refuses to open without it, and refuses a change logged
 // after the server was set back.
 func TestMySQLContinuousRequiresRowMetadata(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(statements ...string) {
@@ -415,5 +428,46 @@ func TestMySQLContinuousRequiresRowMetadata(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "binlog_row_metadata is MINIMAL") {
 		t.Fatalf("open = %v, want a refusal without binlog_row_metadata=FULL", err)
+	}
+}
+
+// A lost dump connection after an XID must end the session. Reopening from
+// the certified set skips that transaction and delivers the next one.
+func TestMySQLContinuousDisconnectAfterCommit(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.DB.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE reconnect (id bigint PRIMARY KEY, v text NOT NULL)")
+	first := openStream(t, ctx, db, "reconnect", 62502, nil)
+	exec("INSERT INTO reconnect VALUES (1, 'first')")
+	if err := first.until(t, ctx, "1"); err != nil {
+		t.Fatal(err)
+	}
+	var id uint64
+	if err := db.RootDB.QueryRowContext(ctx, "SELECT ID FROM information_schema.PROCESSLIST WHERE COMMAND LIKE 'Binlog Dump%'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RootDB.ExecContext(ctx, fmt.Sprintf("KILL CONNECTION %d", id)); err != nil {
+		t.Fatal(err)
+	}
+	exec("INSERT INTO reconnect VALUES (2, 'second')")
+	if err := first.until(t, ctx, "2"); err == nil || ctx.Err() != nil {
+		t.Fatalf("want a disconnect before row 2, got %v", err)
+	}
+	if len(first.positions) == 0 {
+		t.Fatal("missing certified position")
+	}
+	next := openStream(t, ctx, db, "reconnect", 62503, first.positions)
+	if err := next.until(t, ctx, "2"); err != nil {
+		t.Fatal(err)
+	}
+	if rows := testutil.DataRecords(next.out.Records); len(rows) != 1 || rows[0].ID != "2" {
+		t.Fatalf("resumed rows = %+v, want only row 2", rows)
 	}
 }

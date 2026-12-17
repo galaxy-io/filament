@@ -1,6 +1,8 @@
 package webhooks
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,12 +10,40 @@ import (
 )
 
 // Ingress tells the receiver how to handle a delivery beyond verifying it.
-// Today that is how to find the resource of a delivery sent to the endpoint's
-// single URL. A connector declares it as data, saving an endpoint copies it
-// like the verifier parameters, and the store keeps it as one JSON object, so
-// a new kind of ingress handling is a new field here and needs no migration.
+// It carries delivery identity, deduplication and routing. Saving an endpoint
+// copies these settings from the connector spec into one stored JSON object.
 type Ingress struct {
-	Route *Route `json:"route,omitempty"`
+	Route       *Route        `json:"route,omitempty"`
+	DeliveryID  *ValueSource  `json:"delivery_id,omitempty"`
+	Deduplicate Deduplication `json:"deduplicate,omitempty"`
+}
+
+// Deduplication controls how the inbox recognizes repeated deliveries. Empty
+// preserves the delivery ID returned by a legacy verifier.
+type Deduplication string
+
+// Deduplication modes: by the delivery ID, or not at all.
+const (
+	// DeduplicateDeliveryID recognizes a retry by the sender's delivery ID.
+	DeduplicateDeliveryID Deduplication = "delivery_id"
+	// DeduplicateNone stores every accepted request as its own delivery.
+	DeduplicateNone Deduplication = "none"
+	// DeduplicateBody identifies a delivery by its resource and the SHA-256
+	// of its body, for a sender that has no delivery ID but resends the same
+	// bytes. An identical body sent again while the inbox retains the
+	// original is the same delivery, and a changed body is a new one.
+	DeduplicateBody Deduplication = "body"
+)
+
+// BodyDeliveryID is the delivery ID DeduplicateBody gives a request. The
+// resource is part of it because the inbox deduplicates per endpoint, so the
+// same body sent to two resources stays two deliveries.
+func BodyDeliveryID(resource string, body []byte) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(resource))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // RouteAny maps every event type that has no resource of its own.
@@ -62,6 +92,24 @@ func (r *Route) validate() error {
 
 // Validate checks the ingress configuration.
 func (i Ingress) Validate() error {
+	switch i.Deduplicate {
+	case "":
+		if i.DeliveryID != nil {
+			return errors.New("delivery_id requires a deduplication policy")
+		}
+	case DeduplicateDeliveryID, DeduplicateNone:
+	case DeduplicateBody:
+		if i.DeliveryID != nil {
+			return errors.New("deduplicating by body takes no delivery_id: the body identifies the delivery")
+		}
+	default:
+		return fmt.Errorf("unknown deduplication policy %q", i.Deduplicate)
+	}
+	if i.DeliveryID != nil {
+		if err := i.DeliveryID.validate("delivery_id"); err != nil {
+			return err
+		}
+	}
 	if i.Route != nil {
 		return i.Route.validate()
 	}
@@ -69,7 +117,9 @@ func (i Ingress) Validate() error {
 }
 
 // IsZero reports whether the ingress configures nothing.
-func (i Ingress) IsZero() bool { return i.Route == nil }
+func (i Ingress) IsZero() bool {
+	return i.Route == nil && i.DeliveryID == nil && i.Deduplicate == ""
+}
 
 // ParseIngress decodes stored ingress configuration. Empty input is none.
 func ParseIngress(raw []byte) (Ingress, error) {

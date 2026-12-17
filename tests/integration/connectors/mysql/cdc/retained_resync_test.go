@@ -19,7 +19,7 @@ import (
 // before a column change, by name. An update that moved a row to another key
 // deletes the key it moved from, or the destination keeps the row under both.
 func TestMySQLContinuousRetainedResyncAfterKeyUpdate(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	const table = "moved"

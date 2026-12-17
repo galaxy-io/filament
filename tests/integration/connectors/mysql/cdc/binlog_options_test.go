@@ -22,7 +22,7 @@ import (
 // other. A JSON diff is refused, because the binlog library decodes only its
 // first change.
 func TestMySQLBinlogSessionOptions(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	writer := func(t *testing.T, options ...string) *sql.Conn {
@@ -188,7 +188,7 @@ func TestMySQLBinlogSessionOptions(t *testing.T) {
 // changes. Read whole, the missing values would land as NULL over the values
 // the row still holds, so a change logged that way is refused.
 func TestMySQLPartialRowImages(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	exec := func(t *testing.T, image string, statements ...string) {

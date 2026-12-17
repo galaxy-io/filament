@@ -138,14 +138,14 @@ func TestBaselineCursorRoundTrip(t *testing.T) {
 	c := baselineCursor{
 		Generation: 2, Seq: 3,
 		baselineAnchor:   baselineAnchor{ID: "x", Keys: []string{"id"}, Types: []string{"bigint"}},
-		baselineProgress: baselineProgress{Next: []string{"99"}, Hi: []string{"199"}, Since: "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"},
+		baselineProgress: baselineProgress{ByteLimit: 8 << 20, Next: []string{"99"}, Hi: []string{"199"}, Since: "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"},
 	}
 	g, err := c.generic()
 	if err != nil {
 		t.Fatal(err)
 	}
 	back, err := cursorFrom(g)
-	if err != nil || back.Since != c.Since || back.Hi[0] != "199" {
+	if err != nil || back.ByteLimit != c.ByteLimit || back.Since != c.Since || back.Hi[0] != "199" {
 		t.Fatalf("round trip = %+v %v", back, err)
 	}
 	c.Merge = true
@@ -284,6 +284,19 @@ func TestUnsignCorrectsNarrowUnsignedIntegers(t *testing.T) {
 	}
 	if _, err := orderKey([]keyKind{keyUnsigned}, [][]byte{[]byte("-1")}); err == nil {
 		t.Fatal("a negative unsigned key was ordered")
+	}
+}
+
+func TestReplaySchemaChangeProtectsAppend(t *testing.T) {
+	s := &binlogSession{}
+	table := &baselineTable{name: "orders", appends: true, cursor: &baselineCursor{}, kinds: []keyKind{keySigned}, dec: &rowDecoder{}}
+	event := &replication.RowsEvent{Table: &replication.TableMapEvent{ColumnType: []byte{gomysql.MYSQL_TYPE_LONG}}}
+	if err := s.replay(table, replication.WRITE_ROWS_EVENTv2, event); err == nil || table.cursor == nil {
+		t.Fatalf("append replay lost its cursor or accepted a schema change: %v", err)
+	}
+	table.appends = false
+	if err := s.replay(table, replication.WRITE_ROWS_EVENTv2, event); err != nil || table.cursor != nil {
+		t.Fatalf("replaceable baseline did not restart: %v", err)
 	}
 }
 

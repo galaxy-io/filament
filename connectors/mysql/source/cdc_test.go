@@ -115,6 +115,9 @@ func TestStatementKinds(t *testing.T) {
 		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
 		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true}, {"archive", "orders_old", true}}},
 		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true}, {"app", "staging", true}}},
+		{"TRUNCATE TABLE `app` . `a``b`", "", []rowless{{"app", "a`b", false}}},
+		{"ALTER TABLE orders DROP /* maintenance */ PARTITION p0", "app", []rowless{{"app", "orders", true}}},
+		{"ALTER TABLE orders COMMENT = 'DROP PARTITION p1'", "app", nil},
 		// Statements that keep the rows, or name a column like a partition.
 		{"DELETE FROM orders", "app", nil},
 		{"ALTER TABLE orders REORGANIZE PARTITION p1 INTO (PARTITION p1a VALUES LESS THAN (10), PARTITION p1b VALUES LESS THAN (20))", "app", nil},
@@ -123,7 +126,7 @@ func TestStatementKinds(t *testing.T) {
 		{"ALTER TABLE orders DROP `partition`", "app", nil},
 		{"ALTER TABLE orders REMOVE PARTITIONING", "app", nil},
 	} {
-		if got := rowlessTables(c.query, c.schema); !slices.Equal(got, c.want) {
+		if got := rowlessTables(statementTokens(c.query), c.schema); !slices.Equal(got, c.want) {
 			t.Errorf("rowlessTables(%q) = %v, want %v", c.query, got, c.want)
 		}
 	}
@@ -135,14 +138,14 @@ func TestStatementKeepsDecodersAcrossTransactions(t *testing.T) {
 	s := &Source{database: "app"}
 	r := &cdcRun{tracked: map[string]bool{"orders": true}, tables: map[string]*cdcTable{"orders": {dec: &rowDecoder{}}}}
 	for _, q := range []string{"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT a", "ROLLBACK TO a"} {
-		if err := r.statement(s, &replication.QueryEvent{Query: []byte(q), Schema: []byte("app")}); err != nil {
+		if err := r.statement(t.Context(), s, &replication.QueryEvent{Query: []byte(q), Schema: []byte("app")}); err != nil {
 			t.Fatal(err)
 		}
 		if r.tables["orders"].dec == nil {
 			t.Fatalf("%s dropped the cached decoder", q)
 		}
 	}
-	if err := r.statement(s, &replication.QueryEvent{Query: []byte("ALTER TABLE orders ADD c int"), Schema: []byte("app")}); err != nil {
+	if err := r.statement(t.Context(), s, &replication.QueryEvent{Query: []byte("ALTER TABLE orders ADD c int"), Schema: []byte("app")}); err != nil {
 		t.Fatal(err)
 	}
 	if r.tables["orders"].dec != nil {

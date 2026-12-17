@@ -23,7 +23,7 @@ import (
 // next worker starts, that worker must refuse the stream rather than land a
 // window it cannot correct, and a resync must copy the table whole again.
 func TestMySQLContinuousBaselinePurgedWhileDown(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	const table, rows = "purged_rows", 20000

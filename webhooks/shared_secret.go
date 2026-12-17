@@ -33,6 +33,10 @@ type sharedSecretHeader struct {
 }
 
 func newSharedSecretHeader(params json.RawMessage) (Verifier, error) {
+	return buildSharedSecretHeader(params, nil)
+}
+
+func buildSharedSecretHeader(params json.RawMessage, ingressID *ValueSource) (Verifier, error) {
 	var p SharedSecretParams
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
@@ -40,11 +44,12 @@ func newSharedSecretHeader(params json.RawMessage) (Verifier, error) {
 	if p.Header == "" {
 		p.Header = "Authorization"
 	}
-	if err := p.DeliveryID.validate("delivery_id"); err != nil {
+	id, err := verifierID(p.DeliveryID, ingressID)
+	if err != nil {
 		return nil, err
 	}
 	return sharedSecretHeader{
-		header: textproto.CanonicalMIMEHeaderKey(p.Header), prefix: p.Prefix, id: p.DeliveryID.canonical(),
+		header: textproto.CanonicalMIMEHeaderKey(p.Header), prefix: p.Prefix, id: id,
 	}, nil
 }
 
@@ -66,5 +71,5 @@ func (v sharedSecretHeader) Verify(header http.Header, body []byte, keys [][]byt
 		return "", ErrUnauthorized
 	}
 	// The body is only read once the sender is authenticated.
-	return deliveryID(v.id, header, body)
+	return optionalDeliveryID(v.id, header, body)
 }
