@@ -635,7 +635,7 @@ func TestPassThroughColumnsAndBadInput(t *testing.T) {
 func TestMalformedDecimalTextLandsAsNull(t *testing.T) {
 	mem := checked(t)
 
-	bad := []any{"", "abc", "1.2.3", "1e", "e5", "1e999999999", "--1"}
+	bad := []any{"", "abc", "1.2.3", "1e", "e5", "1e999999999x", "--1"}
 	schema, rec := record(t, mem, column{rowmodel.Field{Name: "amount", Logical: rowmodel.LogicalDecimal, Nullable: true}, bad})
 	plan, err := conform.Compile(schema, conform.Profile{}, profile(rowmodel.LogicalDecimal, conform.Decimal{DefaultPrecision: 38, DefaultScale: 9}))
 	if err != nil {

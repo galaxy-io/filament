@@ -94,6 +94,20 @@ type plannedStep struct {
 	step Step
 }
 
+// A budget belongs to one application, never to the shared plan.
+type batchBudget struct{ decimalExpansion int }
+
+type budgetedStep interface {
+	applyBatch(memory.Allocator, arrow.Array, *batchBudget) (arrow.Array, []Alteration, error)
+}
+
+func (b *batchBudget) apply(step Step, mem memory.Allocator, col arrow.Array) (arrow.Array, []Alteration, error) {
+	if s, ok := step.(budgetedStep); ok {
+		return s.applyBatch(mem, col, b)
+	}
+	return step.Apply(mem, col)
+}
+
 // Plan is the compiled conformance of one resource: the schema it lands as
 // and the column steps that fit its batches. A Plan never changes after
 // Compile returns and may be applied from many goroutines at once.
@@ -214,6 +228,14 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 		if extra := c.destination.Extra[dest.Name]; len(extra) > 0 {
 			bounds = slices.Concat(bounds, extra)
 		}
+		// Check the stored timestamp after truncating fractional digits,
+		// regardless of the order in which the connector declared the bounds.
+		if idx := slices.IndexFunc(bounds, func(b Constraint) bool { return b.Kind() == KindResolution }); idx > 0 {
+			bounds = slices.Clone(bounds)
+			resolution := bounds[idx]
+			copy(bounds[1:], bounds[:idx])
+			bounds[0] = resolution
+		}
 		for _, bound := range bounds {
 			if column, ok := bound.(ColumnConstraint); ok && dest.Name != "" {
 				bound = column.ForColumn(dest)
@@ -231,10 +253,9 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 			}
 			steps = append(steps, step)
 			f = step.Field()
+			// Source guarantees describe the original values only.
+			from = Profile{}
 			if f.Logical != logical {
-				// A source guarantee about columns of the new type says
-				// nothing about values converted from the original type.
-				from = Profile{}
 				break
 			}
 		}
@@ -278,12 +299,13 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 	}()
 
 	var altered []ColumnAlteration
+	var budget batchBudget
 	start := 0
 	for i, s := range p.steps {
 		if i == 0 || p.steps[i-1].idx != s.idx {
 			start = len(altered)
 		}
-		out, alterations, err := s.step.Apply(mem, cols[s.idx])
+		out, alterations, err := budget.apply(s.step, mem, cols[s.idx])
 		if err != nil {
 			return nil, nil, fmt.Errorf("conformance: column %q of %q: %w", p.in.Fields[s.idx].Name, p.in.Resource, err)
 		}
@@ -384,11 +406,17 @@ func markRepeated(before, after arrow.Array, counts []ColumnAlteration) {
 		} else {
 			return
 		}
+	case *array.Time64:
+		if b, ok := after.(*array.Time64); ok {
+			changed = changedValues(a, b)
+		} else {
+			return
+		}
 	default:
 		return
 	}
 	for i := range counts {
-		first := min(changed, counts[i].Values)
+		first := min(changed, counts[i].Values-counts[i].Repeated)
 		counts[i].Repeated = counts[i].Values - first
 		changed -= first
 	}

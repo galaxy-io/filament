@@ -1,9 +1,10 @@
 package conform
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -17,7 +18,7 @@ const KindJSON Kind = "json"
 
 // Rule identities of the JSON rule.
 const (
-	// RuleJSONInvalid: the text is not a JSON document.
+	// RuleJSONInvalid covers invalid syntax, Unicode and unsupported numbers.
 	RuleJSONInvalid = "json.invalid"
 	// RuleJSONNUL: the document has the escape \u0000 in a string, which the
 	// destination's JSON type refuses.
@@ -31,6 +32,10 @@ type JSON struct {
 	// EscapedNUL reports that a string in the document may hold the escape
 	// \u0000.
 	EscapedNUL bool
+	// Numeric limits apply to tokens outside strings after accounting for
+	// the exponent. Zero leaves the corresponding side unbounded.
+	MaxIntegerDigits  int
+	MaxFractionDigits int
 }
 
 // Kind implements Constraint.
@@ -52,17 +57,14 @@ func (jsonRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	step := jsonStep{field: f, parse: src == nil, nul: (src == nil || src.EscapedNUL) && !dst.EscapedNUL}
-	if !step.parse && !step.nul {
-		return nil, nil
-	}
-	return step, nil
+	return jsonStep{field: f, parse: src == nil, dst: *dst}, nil
 }
 
 // jsonStep nulls the documents the destination cannot parse or store.
 type jsonStep struct {
-	field      rowmodel.Field
-	parse, nul bool
+	field rowmodel.Field
+	parse bool
+	dst   JSON
 }
 
 func (s jsonStep) Field() rowmodel.Field { return s.field }
@@ -76,15 +78,16 @@ func (s jsonStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 	// it and ValueBytes start at the column's own first value.
 	text, ends := c.ValueBytes(), c.ValueOffsets()
 	var invalid, nul []int
+	var number decimalText
 	for i := range c.Len() {
 		if c.IsNull(i) {
 			continue
 		}
 		doc := text[ends[i]-ends[0] : ends[i+1]-ends[0]]
-		switch {
-		case s.parse && !json.Valid(doc):
+		switch s.check(doc, &number) {
+		case RuleJSONInvalid:
 			invalid = append(invalid, i)
-		case s.nul && escapedNUL(doc):
+		case RuleJSONNUL:
 			nul = append(nul, i)
 		}
 	}
@@ -93,22 +96,82 @@ func (s jsonStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 	return withNulls(mem, col, append(invalid, nul...)), out, nil
 }
 
-// escapedNUL reports whether doc spells the escape \u0000. A backslash that
-// is itself escaped does not start one.
-func escapedNUL(doc []byte) bool {
-	const escape = `\u0000`
-	for {
-		i := bytes.Index(doc, []byte(escape))
-		if i < 0 {
-			return false
-		}
-		slashes := 0
-		for j := i - 1; j >= 0 && doc[j] == '\\'; j-- {
-			slashes++
-		}
-		if slashes%2 == 0 {
-			return true
-		}
-		doc = doc[i+len(escape):]
+// A syntax guarantee does not guarantee paired surrogates or that numeric
+// tokens fit. Walk escapes and numbers without decoding strings or floats.
+func (s jsonStep) check(doc []byte, number *decimalText) string {
+	if !utf8.Valid(doc) || (s.parse && !json.Valid(doc)) {
+		return RuleJSONInvalid
 	}
+	bounded := s.dst.MaxIntegerDigits > 0 || s.dst.MaxFractionDigits > 0
+	quoted := false
+	for i := 0; i < len(doc); i++ {
+		switch {
+		case doc[i] == '"':
+			quoted = !quoted
+		case quoted && doc[i] == '\\':
+			width, rule := s.escape(doc[i:])
+			if rule != "" {
+				return rule
+			}
+			i += width - 1
+		case bounded && !quoted && doc[i] >= '0' && doc[i] <= '9':
+			start := i
+			for i+1 < len(doc) && numberByte(doc[i+1]) {
+				i++
+			}
+			if number.parse(string(doc[start:i+1])) != nil || !s.dst.holdsNumber(number) {
+				return RuleJSONInvalid
+			}
+		}
+	}
+	return ""
+}
+
+// escape consumes one complete escape or UTF-16 surrogate pair. Consuming
+// escaped backslashes here keeps literal text such as \\ud800 intact.
+func (s jsonStep) escape(doc []byte) (int, string) {
+	if len(doc) < 2 {
+		return 0, RuleJSONInvalid
+	}
+	if doc[1] != 'u' {
+		return 2, ""
+	}
+	code, ok := unicodeEscape(doc[1:])
+	if !ok || (code >= 0xdc00 && code <= 0xdfff) {
+		return 0, RuleJSONInvalid
+	}
+	if code == 0 && !s.dst.EscapedNUL {
+		return 0, RuleJSONNUL
+	}
+	if code < 0xd800 || code > 0xdbff {
+		return 6, ""
+	}
+	if len(doc) < 12 || doc[6] != '\\' {
+		return 0, RuleJSONInvalid
+	}
+	low, ok := unicodeEscape(doc[7:])
+	if !ok || low < 0xdc00 || low > 0xdfff {
+		return 0, RuleJSONInvalid
+	}
+	return 12, ""
+}
+
+func unicodeEscape(doc []byte) (uint64, bool) {
+	if len(doc) < 5 || doc[0] != 'u' {
+		return 0, false
+	}
+	value, err := strconv.ParseUint(string(doc[1:5]), 16, 16)
+	return value, err == nil
+}
+
+func numberByte(b byte) bool {
+	return b >= '0' && b <= '9' || b == '.' || b == 'e' || b == 'E' || b == '+' || b == '-'
+}
+
+func (j JSON) holdsNumber(d *decimalText) bool {
+	if j.MaxFractionDigits > 0 && d.scale > j.MaxFractionDigits {
+		return false
+	}
+	n := len(d.significant())
+	return n == 0 || j.MaxIntegerDigits == 0 || n-d.scale <= j.MaxIntegerDigits
 }

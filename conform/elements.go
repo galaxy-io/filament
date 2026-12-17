@@ -52,19 +52,19 @@ type elementsStep struct {
 
 func (s elementsStep) Field() rowmodel.Field { return s.field }
 
-func (s elementsStep) fit(mem memory.Allocator, v string) (string, []Alteration, error) {
+func (s elementsStep) fit(mem memory.Allocator, v string, budget *batchBudget) (string, []Alteration, error) {
 	leaves, encode, err := s.codec.Decode(mem, v)
 	if err != nil {
 		return "", nil, fmt.Errorf("cannot decode array elements")
 	}
 	defer leaves.Release()
-	out, counts, err := s.inner.Apply(mem, leaves)
+	out, counts, err := budget.apply(s.inner, mem, leaves)
 	if err != nil {
 		return "", nil, err
 	}
 	defer out.Release()
-	if len(counts) == 0 {
-		return v, nil, nil
+	if out == leaves {
+		return v, counts, nil
 	}
 	result, err := encode(out)
 	if err != nil {
@@ -74,6 +74,10 @@ func (s elementsStep) fit(mem memory.Allocator, v string) (string, []Alteration,
 }
 
 func (s elementsStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []Alteration, error) {
+	return s.applyBatch(mem, col, &batchBudget{})
+}
+
+func (s elementsStep) applyBatch(mem memory.Allocator, col arrow.Array, budget *batchBudget) (arrow.Array, []Alteration, error) {
 	c, ok := col.(*array.String)
 	if !ok {
 		return nil, nil, fmt.Errorf("expected serialized array, got %s", col.DataType())
@@ -87,13 +91,13 @@ func (s elementsStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array,
 			b.AppendNull()
 			continue
 		}
-		v, counts, err := s.fit(mem, c.Value(i))
+		v, counts, err := s.fit(mem, c.Value(i), budget)
 		if err != nil {
 			return nil, nil, err
 		}
 		b.Append(v)
 		// Count one affected outer value per rule, even if several leaves changed.
-		for _, a := range counts {
+		for j, a := range counts {
 			idx := 0
 			for idx < len(totals) && (totals[idx].Rule != a.Rule || totals[idx].Action != a.Action) {
 				idx++
@@ -102,6 +106,9 @@ func (s elementsStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array,
 				totals = append(totals, Alteration{Rule: a.Rule, Action: a.Action})
 			}
 			totals[idx].Values++
+			if j > 0 {
+				totals[idx].Repeated++
+			}
 		}
 	}
 	return b.NewArray(), totals, nil

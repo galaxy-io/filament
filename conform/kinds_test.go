@@ -234,14 +234,15 @@ func TestJSONThatDoesNotParseLandsAsNull(t *testing.T) {
 		t.Errorf("sliced alterations: got %v", got)
 	}
 
-	// A destination that holds the escape keeps it, and a source that emits
-	// only documents is not parsed again.
+	// A destination that holds the escape keeps it. A declared source can
+	// skip syntax validation but still needs Unicode checks.
 	plan, err = conform.Compile(schema, profile(rowmodel.LogicalJSON, conform.JSON{EscapedNUL: true}), profile(rowmodel.LogicalJSON, conform.JSON{EscapedNUL: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.Identity() {
-		t.Error("a JSON source into a JSON type that holds the escape must plan nothing")
+	accepted, _ := apply(t, mem, plan, rec)
+	if accepted.Column(0).IsNull(3) {
+		t.Error("escaped NUL should be preserved")
 	}
 }
 

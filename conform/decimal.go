@@ -2,6 +2,7 @@ package conform
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -64,6 +65,9 @@ type Decimal struct {
 	// only the decimals of 38 digits or fewer. A source declares it when it
 	// may emit a spelling other than plain digits and the special values.
 	Text bool
+	// Exponent allows a numeric destination to parse exponent notation
+	// directly when the value fits without rounding.
+	Exponent bool
 	// AnyScale reports that the type holds a negative scale and a scale
 	// above its precision. Otherwise such a decimal lands at the equivalent
 	// size with a scale from zero to its precision, which loses nothing.
@@ -117,7 +121,8 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 
 	landed := f
 	landed.Precision, landed.Scale = prec, scale
-	landed.DecimalAsText = dst.FixedPrecision > 0 && (scale < 0 || scale > prec)
+	landed.DecimalAsText = scale > maxFixedPrecision || scale < -maxFixedPrecision ||
+		(dst.FixedPrecision > 0 && (scale < 0 || scale > prec))
 	resize := prec != max(f.Precision, 0) || scale != f.Scale || landed.DecimalAsText != f.DecimalAsText
 	if resize {
 		// The native spelling names the size the column no longer has.
@@ -134,6 +139,7 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		scale:      scale,
 		from:       f.Scale,
 		resize:     resize,
+		exponent:   dst.Exponent,
 		int64Limit: dst.Int64At19 && prec == 19,
 	}
 	step.verbatim = step.outText && dst.Text
@@ -166,29 +172,37 @@ type decimalStep struct {
 	// plain rewrites text to plain digits and nulls text that is not a
 	// number. verbatim keeps every text as written, for a destination that
 	// stores the text itself.
-	plain, verbatim bool
+	plain, verbatim, exponent bool
 }
 
 func (s decimalStep) Field() rowmodel.Field { return s.field }
 
 func (s decimalStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []Alteration, error) {
+	return s.applyBatch(mem, col, &batchBudget{})
+}
+
+func (s decimalStep) applyBatch(mem memory.Allocator, col arrow.Array, budget *batchBudget) (arrow.Array, []Alteration, error) {
 	switch c := col.(type) {
 	case *array.Decimal128:
 		if s.inText {
 			break
 		}
 		if s.outText {
-			return s.fixedToText(mem, c)
+			return s.fixedToText(mem, c, budget)
 		}
 		return s.resizeFixed(mem, c)
 	case *array.String:
 		if !s.inText {
 			break
 		}
+		if s.verbatim {
+			col.Retain()
+			return col, nil, nil
+		}
 		if !s.resize && !s.plain {
 			return s.specials(mem, c)
 		}
-		return s.resizeText(mem, c)
+		return s.resizeText(mem, c, budget)
 	}
 	return nil, nil, fmt.Errorf("a decimal(%d,%d) column is stored as %s", s.field.Precision, s.field.Scale, col.DataType())
 }
@@ -228,7 +242,11 @@ func (s decimalStep) resizeFixed(mem memory.Allocator, col *array.Decimal128) (a
 	n := col.Len()
 	b.Reserve(n)
 	var count decimalCount
-	drop, prec := int32(s.from-s.scale), int32(s.prec) //nolint:gosec // both are at most 38
+	// Arrow permits int32 source scales. Beyond 38 places every nonzero
+	// coefficient either rounds to zero or overflows the landed precision.
+	delta := int64(s.from) - int64(s.scale)
+	drop := int32(min(max(delta, -maxFixedPrecision), maxFixedPrecision+1))
+	prec := int32(s.prec) //nolint:gosec // at most 38
 	for i := range n {
 		if col.IsNull(i) {
 			b.AppendNull()
@@ -278,7 +296,7 @@ func (s decimalStep) resizeFixed(mem memory.Allocator, col *array.Decimal128) (a
 
 // fixedToText renders decimal128 values as text, for a size past 38 digits
 // or for an existing destination column wider than decimal128.
-func (s decimalStep) fixedToText(mem memory.Allocator, col *array.Decimal128) (arrow.Array, []Alteration, error) {
+func (s decimalStep) fixedToText(mem memory.Allocator, col *array.Decimal128, budget *batchBudget) (arrow.Array, []Alteration, error) {
 	b := array.NewStringBuilder(mem)
 	defer b.Release()
 	n := col.Len()
@@ -300,6 +318,9 @@ func (s decimalStep) fixedToText(mem memory.Allocator, col *array.Decimal128) (a
 		if overflow {
 			b.AppendNull()
 			continue
+		}
+		if err := budget.reserveDecimal(&d, len(text)); err != nil {
+			return nil, nil, err
 		}
 		text = d.appendText(text[:0])
 		b.BinaryBuilder.Append(text)
@@ -333,7 +354,7 @@ func (s decimalStep) specials(mem memory.Allocator, col *array.String) (arrow.Ar
 
 // resizeText fits text decimals to the landed size, as decimal128 when that
 // holds it and as text otherwise.
-func (s decimalStep) resizeText(mem memory.Allocator, col *array.String) (arrow.Array, []Alteration, error) {
+func (s decimalStep) resizeText(mem memory.Allocator, col *array.String, budget *batchBudget) (arrow.Array, []Alteration, error) {
 	var (
 		fixed *array.Decimal128Builder
 		text  *array.StringBuilder
@@ -378,10 +399,6 @@ func (s decimalStep) resizeText(mem memory.Allocator, col *array.String) (arrow.
 			continue
 		}
 		if err := d.parse(value); err != nil {
-			if s.verbatim {
-				text.Append(value)
-				continue
-			}
 			count.invalid++
 			out.AppendNull()
 			continue
@@ -403,7 +420,10 @@ func (s decimalStep) resizeText(mem memory.Allocator, col *array.String) (arrow.
 		switch {
 		case fixed != nil:
 			fixed.Append(v)
-		case rounded || s.plain:
+		case rounded || (s.plain && (!s.exponent || !strings.ContainsAny(value, "eE"))):
+			if err := budget.reserveDecimal(&d, len(value)); err != nil {
+				return nil, nil, err
+			}
 			rendered = d.appendText(rendered[:0])
 			text.BinaryBuilder.Append(rendered)
 		default:
@@ -434,9 +454,55 @@ func special(s string) string {
 	return ""
 }
 
-// maxExponent bounds the exponent of a decimal text, so a hostile value such
-// as 1e999999999 cannot ask for a gigabyte of zeros.
-const maxExponent = 100_000
+// Bound additional plain-text bytes across all columns of one batch. Digits
+// already present in the input do not consume the expansion allowance.
+const maxDecimalExpansion = 16 << 20
+
+func (b *batchBudget) reserveDecimal(d *decimalText, input int) error {
+	n := len(d.significant())
+	// Limit generated zeros only after rounding and overflow checks.
+	const maxPadding = 100_000
+	if d.scale-n > maxPadding || (n > 0 && d.scale < -maxPadding) {
+		return fmt.Errorf("plain decimal requires more than %d padding digits", maxPadding)
+	}
+	size := max(1, n-d.scale)
+	if d.scale > 0 {
+		size += 1 + d.scale
+	} else if n == 0 {
+		size = 1
+	}
+	if d.neg {
+		size++
+	}
+	growth := max(0, size-input)
+	if growth > maxDecimalExpansion-b.decimalExpansion {
+		return fmt.Errorf("decimal expansion exceeds %d bytes per batch", maxDecimalExpansion)
+	}
+	b.decimalExpansion += growth
+	return nil
+}
+
+// Saturate exponents beyond any representable column while still checking
+// every character. Leave room for the mantissa length and target scale.
+func decimalExponent(s string) (int, bool) {
+	negative := strings.HasPrefix(s, "-")
+	if negative || strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	exp := 0
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		if exp < math.MaxInt/100 {
+			exp = exp*10 + int(s[i]-'0')
+		}
+	}
+	if negative {
+		exp = -exp
+	}
+	return exp, s != ""
+}
 
 // decimalText is a decimal parsed from text: digits × 10^-scale. Its buffer
 // is reused from one value to the next.
@@ -467,21 +533,18 @@ func (d *decimalText) parse(s string) error {
 		case c == '.' && !point:
 			point = true
 		case (c == 'e' || c == 'E') && len(d.digits) > 0:
-			exp, err := strconv.Atoi(s[i+1:])
-			if err != nil || exp > maxExponent || exp < -maxExponent {
-				return fmt.Errorf("%q is not a decimal", s)
+			exp, ok := decimalExponent(s[i+1:])
+			if !ok {
+				return fmt.Errorf("invalid decimal exponent")
 			}
 			d.scale -= exp
 			i = len(s)
 		default:
-			return fmt.Errorf("%q is not a decimal", s)
+			return fmt.Errorf("invalid decimal digit")
 		}
 	}
 	if len(d.digits) == 0 {
-		return fmt.Errorf("%q is not a decimal", s)
-	}
-	for ; d.scale < 0; d.scale++ {
-		d.digits = append(d.digits, '0')
+		return fmt.Errorf("missing decimal digits")
 	}
 	return nil
 }
@@ -513,10 +576,6 @@ func (d *decimalText) fit(prec, scale int) (rounded, overflow bool) {
 	}
 	digits := len(d.significant())
 	overflow = digits != 0 && digits-d.scale > prec-scale
-	// Spell rounded hundreds and thousands in plain notation for text sinks.
-	for ; d.scale < 0; d.scale++ {
-		d.digits = append(d.digits, '0')
-	}
 	return rounded, overflow
 }
 
@@ -547,6 +606,9 @@ func (d *decimalText) significant() []byte {
 // digits there.
 func (d *decimalText) num(scale int) decimal128.Num {
 	digits := d.significant()
+	if len(digits) == 0 {
+		return decimal128.Num{}
+	}
 	// 19 digits always fit a uint64, so at most two chunks cover 38.
 	const chunk = 19
 	var n decimal128.Num
@@ -571,15 +633,22 @@ func (d *decimalText) appendText(dst []byte) []byte {
 		dst = append(dst, '-')
 	}
 	digits := d.significant()
+	if d.scale <= 0 {
+		if len(digits) == 0 {
+			return append(dst, '0')
+		}
+		dst = append(dst, digits...)
+		for range -d.scale {
+			dst = append(dst, '0')
+		}
+		return dst
+	}
 	whole := len(digits) - d.scale
 	if whole <= 0 {
 		dst = append(dst, '0')
 	} else {
 		dst = append(dst, digits[:whole]...)
 		digits = digits[whole:]
-	}
-	if d.scale == 0 {
-		return dst
 	}
 	dst = append(dst, '.')
 	for range -whole {

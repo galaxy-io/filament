@@ -83,7 +83,7 @@ func (textRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		nul:      src.NUL && !dst.NUL,
 		encoding: src.InvalidUTF8 && !dst.InvalidUTF8,
 	}
-	if dst.MaxBytes > 0 && (src.MaxBytes == 0 || src.MaxBytes > dst.MaxBytes) {
+	if dst.MaxBytes > 0 && (step.encoding || src.MaxBytes == 0 || src.MaxBytes > dst.MaxBytes) {
 		step.max = dst.MaxBytes
 	}
 	chars := dst.MaxChars
@@ -133,7 +133,13 @@ func (s textStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 	b := array.NewStringBuilder(mem)
 	defer b.Release()
 	b.Reserve(n)
-	var length, nul, encoding, dropped, spaces int
+	encoding := Alteration{Rule: RuleTextEncoding, Action: ActionReplace}
+	nul := Alteration{Rule: RuleTextNUL, Action: ActionStrip}
+	length := Alteration{Rule: RuleTextLength, Action: ActionTruncate}
+	if !s.cut {
+		length.Action = ActionNull
+	}
+	spaces := Alteration{Rule: RuleTextSpaces, Action: ActionStrip}
 	for i := range n {
 		if c.IsNull(i) {
 			b.AppendNull()
@@ -144,42 +150,41 @@ func (s textStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 			b.Append(v)
 			continue
 		}
+		changed := false
+		record := func(a *Alteration) {
+			a.Values++
+			if changed {
+				a.Repeated++
+			}
+			changed = true
+		}
 		if s.encoding && !utf8.ValidString(v) {
 			v = strings.ToValidUTF8(v, "�")
-			encoding++
+			record(&encoding)
 		}
 		if s.nul && strings.IndexByte(v, 0) >= 0 {
 			v = strings.ReplaceAll(v, "\x00", "")
-			nul++
+			record(&nul)
 		}
 		if limit := s.limit(v); limit < len(v) {
+			record(&length)
 			if !s.cut {
-				dropped++
 				b.AppendNull()
 				continue
 			}
 			v = prefix(v, limit)
-			length++
 		}
 		if s.trim && strings.HasSuffix(v, " ") {
 			v = strings.TrimRight(v, " ")
-			spaces++
+			record(&spaces)
 		}
 		b.Append(v)
 	}
 	var out []Alteration
-	if spaces > 0 {
-		out = append(out, Alteration{Rule: RuleTextSpaces, Action: ActionStrip, Values: int64(spaces)})
-	}
-	if length > 0 {
-		out = append(out, Alteration{Rule: RuleTextLength, Action: ActionTruncate, Values: int64(length)})
-	}
-	out = append(out, nulled(RuleTextLength, dropped)...)
-	if nul > 0 {
-		out = append(out, Alteration{Rule: RuleTextNUL, Action: ActionStrip, Values: int64(nul)})
-	}
-	if encoding > 0 {
-		out = append(out, Alteration{Rule: RuleTextEncoding, Action: ActionReplace, Values: int64(encoding)})
+	for _, a := range [...]Alteration{encoding, nul, length, spaces} {
+		if a.Values > 0 {
+			out = append(out, a)
+		}
 	}
 	return b.NewArray(), out, nil
 }

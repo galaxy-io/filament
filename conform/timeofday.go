@@ -71,6 +71,12 @@ func (s timeStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 	}
 	unit := c.DataType().(*arrow.Time64Type).Unit.Multiplier()
 	lo, hi := arrow.Time64(s.min/unit), arrow.Time64(s.max/unit)
+	if s.min%unit > 0 {
+		lo++
+	}
+	if s.max%unit < 0 {
+		hi--
+	}
 	var rows []int
 	for i, v := range c.Time64Values() {
 		if (v < lo || v > hi) && c.IsValid(i) {

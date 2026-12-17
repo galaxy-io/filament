@@ -113,18 +113,21 @@ func (s temporalStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array,
 	return withNulls(mem, col, rows), nulled(RuleTemporalRange, len(rows)), nil
 }
 
-// bounds returns the range in units since the Unix epoch. A bound the unit
-// cannot reach is open, because no stored value can pass it.
+// bounds returns an inverted interval when no finite stored value can fit.
 func (s temporalStep) bounds(unit time.Duration) (lo, hi int64) {
 	lo, hi = math.MinInt64, math.MaxInt64
 	if s.min != nil {
 		if v, ok := sinceEpoch(*s.min, unit, true); ok {
 			lo = v
+		} else if s.min.Unix() >= 0 {
+			return 1, 0
 		}
 	}
 	if s.max != nil {
 		if v, ok := sinceEpoch(*s.max, unit, false); ok {
 			hi = v
+		} else if s.max.Unix() < 0 {
+			return 1, 0
 		}
 	}
 	return lo, hi
@@ -143,15 +146,22 @@ func sinceEpoch(t time.Time, unit time.Duration, isMin bool) (int64, bool) {
 		}
 		return v, true
 	}
-	if sec > math.MaxInt64/perSecond-1 || sec < math.MinInt64/perSecond+1 {
+	sub := nsec / int64(unit)
+	if isMin && nsec%int64(unit) != 0 {
+		sub++
+	}
+	// Keep the partial seconds at both ends of the int64 range. The
+	// fractional part can bring an otherwise overflowing second into range.
+	if sec < 0 {
+		sec++
+		sub -= perSecond
+		if sec < math.MinInt64/perSecond || sec*perSecond < math.MinInt64-sub {
+			return 0, false
+		}
+	} else if sec > math.MaxInt64/perSecond || sec*perSecond > math.MaxInt64-sub {
 		return 0, false
 	}
-	sub := nsec / int64(unit)
-	v := sec*perSecond + sub
-	if isMin && nsec%int64(unit) != 0 {
-		v++
-	}
-	return v, true
+	return sec*perSecond + sub, true
 }
 
 func floorDiv(a, b int64) int64 {
