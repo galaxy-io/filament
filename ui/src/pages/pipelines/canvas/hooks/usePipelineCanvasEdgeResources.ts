@@ -32,7 +32,6 @@ interface PipelineCanvasEdgeResourcesOptions {
 export interface PipelineCanvasEdgeResources {
   isContinuous: boolean;
   hasReadLevers: boolean;
-  isTransformable: boolean;
   isLoadingColumns: boolean;
   sourceConnectionId: Connection["id"];
   resource: Resource["name"];
@@ -66,7 +65,6 @@ export const usePipelineCanvasEdgeResources = (
   const sourceConnectionId = sourceConnection?.id ?? "";
   const isCdc = sourceConnection?.replication === ReplicationMode.CDC;
   const hasReadLevers = !isCdc && !isContinuous;
-  const isTransformable = !isContinuous;
   const resource = getCanvasEdgeResource(edge);
   const isQueryable = enabled && sourceConnectionId !== "" && resource !== "";
 
@@ -91,7 +89,6 @@ export const usePipelineCanvasEdgeResources = (
   return {
     isContinuous,
     hasReadLevers,
-    isTransformable,
     isLoadingColumns: isQueryable && isLoading,
     sourceConnectionId,
     resource,

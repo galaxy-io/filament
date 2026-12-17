@@ -36,7 +36,10 @@ type schemaPreparation struct {
 }
 
 type registeredSchema struct {
-	model       rowmodel.Schema
+	model rowmodel.Schema
+	// output is the layout the writers hand the sink: model, or the plan's
+	// result shaped the same way when the resource is transformed.
+	output      rowmodel.Schema
 	preparation *schemaPreparation
 	arrow       *arrow.Schema
 	plan        *transform.Plan // nil → the resource bypasses the transformer pool
@@ -71,15 +74,9 @@ func (in *inlet) Builder(resource string, part int, supplied rowmodel.Schema) (a
 	// The plan compiles against the source layout before CDC and audit
 	// shaping, the same schema validation and ensureSchema compile against.
 	layout := schema
-	if p.audit != nil && p.audit.CDCAppend {
-		schema = rowmodel.AsCDCAppendHistory(schema)
-	}
-	if p.audit != nil {
-		var err error
-		schema, err = rowmodel.WithAuditFields(schema, p.audit.CDC)
-		if err != nil {
-			return nil, fmt.Errorf("pipeline: %w", err)
-		}
+	schema, err := p.shape(schema)
+	if err != nil {
+		return nil, err
 	}
 	want := arrowbatch.Schema(schema)
 	registered, ok := p.schemas[resource]
@@ -93,14 +90,22 @@ func (in *inlet) Builder(resource string, part int, supplied rowmodel.Schema) (a
 		if err != nil {
 			return nil, err
 		}
-		registered = registeredSchema{model: schema, arrow: want, preparation: &schemaPreparation{}, plan: plan}
+		output := schema
+		if plan != nil {
+			if output, err = p.shape(plan.Schema()); err != nil {
+				return nil, err
+			}
+		}
+		registered = registeredSchema{model: schema, output: output, arrow: want, preparation: &schemaPreparation{}, plan: plan}
 		p.schemas[resource] = registered
 	}
 	if _, exists := p.builders[key]; exists {
 		return nil, fmt.Errorf("pipeline: builder already open for %q part %d", resource, part)
 	}
 	out := p.batchCh
-	if registered.plan != nil {
+	// A stream keeps one order across resources, so with any transform every
+	// batch takes the transform stage, planned or not, and none overtakes another.
+	if registered.plan != nil || (p.stream != nil && p.transform != nil) {
 		out = p.transformCh
 	}
 	b := arrowbatch.NewBuilder(want, p.alloc, p.opts, &slot{p: p, out: out, resource: resource, part: part, gate: gate})
@@ -109,6 +114,22 @@ func (in *inlet) Builder(resource string, part int, supplied rowmodel.Schema) (a
 		return b, nil
 	}
 	return &auditWriter{RowWriter: b, run: p.run, audit: *p.audit}, nil
+}
+
+// shape adds CDC history and run lineage to a source or transformed layout,
+// the shape every batch of the resource is written in.
+func (p *Pipeline) shape(schema rowmodel.Schema) (rowmodel.Schema, error) {
+	if p.audit == nil {
+		return schema, nil
+	}
+	if p.audit.CDCAppend {
+		schema = rowmodel.AsCDCAppendHistory(schema)
+	}
+	schema, err := rowmodel.WithAuditFields(schema, p.audit.CDC)
+	if err != nil {
+		return rowmodel.Schema{}, fmt.Errorf("pipeline: %w", err)
+	}
+	return schema, nil
 }
 
 func schemaChanged(resource string) error {

@@ -4,11 +4,14 @@ package sqlserver_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
@@ -122,6 +125,29 @@ func TestSQLServerCDC(t *testing.T) {
 	// The subtests run in order against one database: later ones build on the
 	// tables and capture instances earlier ones leave behind, so run the test
 	// as a whole rather than one subtest with -run.
+
+	// Change tables do not record the rows a partition switch moves, so
+	// capture the source enables refuses one.
+	t.Run("managed capture blocks partition switches", func(t *testing.T) {
+		exec(t,
+			"CREATE PARTITION FUNCTION parted_fn (bigint) AS RANGE LEFT FOR VALUES (100)",
+			"CREATE PARTITION SCHEME parted_scheme AS PARTITION parted_fn ALL TO ([PRIMARY])",
+			"CREATE TABLE dbo.parted (id bigint PRIMARY KEY, v int NOT NULL) ON parted_scheme (id)",
+			"CREATE TABLE dbo.parted_out (id bigint PRIMARY KEY, v int NOT NULL)",
+			"INSERT INTO dbo.parted VALUES (1, 1), (200, 2)",
+		)
+		extract(t, configure(t, nil), filament.ChangeExtractOpts{Resources: []string{"parted"}})
+		var switching bool
+		if err := ms.DB.QueryRowContext(ctx, "SELECT partition_switch FROM cdc.change_tables WHERE source_object_id = OBJECT_ID('dbo.parted')").Scan(&switching); err != nil || switching {
+			t.Fatalf("partition_switch = %v, %v", switching, err)
+		}
+		_, err := ms.DB.ExecContext(ctx, "ALTER TABLE dbo.parted SWITCH PARTITION 1 TO dbo.parted_out")
+		// CDC's DDL trigger raises the refusal, and the batch then aborts.
+		var sqlErr mssql.Error
+		if !errors.As(err, &sqlErr) || !slices.ContainsFunc(sqlErr.All, func(e mssql.Error) bool { return e.Number == 22843 }) {
+			t.Fatalf("partition switch of a table the source captures = %v, want error 22843", err)
+		}
+	})
 
 	t.Run("snapshot, then changes in commit order across tables", func(t *testing.T) {
 		src := configure(t, nil) // manage_capture enables both tables

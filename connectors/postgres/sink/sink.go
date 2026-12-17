@@ -28,6 +28,7 @@ import (
 type Sink struct {
 	evolution           schema.Policy
 	transactionalWrites bool
+	transformedWrite    bool
 	writeMu             sync.Mutex
 	session             writeSession
 
@@ -126,6 +127,7 @@ func (t *Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 // Open reads dsn/schema and opens a pool sized for the run's write parallelism. It
 // does no DDL — tables are created per resource by EnsureSchema before extraction.
 func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
+	t.transformedWrite = run.Transform != ""
 	t.transactionalWrites = false
 	for _, policy := range run.WritePolicies {
 		if policy.Capability.Durability == filament.DurabilityAfterCommit {
