@@ -159,6 +159,13 @@ func (o isoOutcome) resourceCompleted(resource string) bool {
 
 func runIsolated(t *testing.T, src filament.Source, sink *isoSink, isolate bool, resources ...string) isoOutcome {
 	t.Helper()
+	return runToTerminal(t, src, sink, filament.RunOptions{IsolateResourceFailures: isolate, BatchMaxRows: 2}, resources...)
+}
+
+// runToTerminal runs one bounded full-replace run and returns every fact up
+// to its terminal.
+func runToTerminal(t *testing.T, src filament.Source, sink filament.Sink, opts filament.RunOptions, resources ...string) isoOutcome {
+	t.Helper()
 	bus := inproc.New()
 	defer func() { _ = bus.Close() }()
 	sub, err := bus.Subscribe(events.AllPattern(), eventbus.SubOpts{})
@@ -193,7 +200,7 @@ func runIsolated(t *testing.T, src filament.Source, sink *isoSink, isolate bool,
 		Tenant: "t1", Run: "iso", Source: filament.Ref{Connector: "iso"}, Sink: filament.Ref{Connector: "iso-sink"},
 		Resources:      resources,
 		IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionFullReplace},
-		Options:        filament.RunOptions{IsolateResourceFailures: isolate, BatchMaxRows: 2},
+		Options:        opts,
 	}); err != nil {
 		t.Fatal(err)
 	}

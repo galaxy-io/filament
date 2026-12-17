@@ -78,7 +78,7 @@ func replaces(spec filament.RunSpec, resource string) bool {
 
 // settleQuarantine resolves quarantined resources before the sink commits the
 // rest: it aborts each one's sink writes, then publishes its resource.failed.
-// An isolating sink is told about every failed resource, written or not, so
+// An isolating sink is told about every prepared failure, written or not, so
 // a commit-time replacement is never published empty over existing data. A
 // sink that does not isolate only ever has unwritten resources quarantined.
 // An abort that fails leaves the destination uncertain, so it fails the run.
@@ -109,6 +109,9 @@ func settleQuarantine(
 	}
 	_, schematized := sink.(filament.Schematized)
 	for _, resource := range names {
+		if quarantined[resource].Unprepared {
+			continue
+		}
 		if !quarantined[resource].Applied && !sinkIsolates {
 			// ensureSchemas registered the destination before extraction, and
 			// a sink that cannot abort it may publish the replacement empty.
