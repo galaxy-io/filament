@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -60,5 +61,33 @@ func TestSpecDeclaresSourcePolicy(t *testing.T) {
 	}
 	if spec.Stream == nil || spec.Stream.Input != filament.InputMessages {
 		t.Fatal("rabbitmq must declare a message stream")
+	}
+}
+
+func TestCheckResumeCovered(t *testing.T) {
+	tests := []struct {
+		name     string
+		next     int64
+		first    int64
+		firstErr error
+		wantErr  bool
+	}{
+		{name: "fresh frontier", next: 0, first: 15},
+		{name: "exact resume offset retained", next: 10, first: 10},
+		{name: "resume inside retained chunk", next: 12, first: 10},
+		{name: "retention deleted resume offset", next: 10, first: 15, wantErr: true},
+		{name: "stream empty after certified reads", next: 10, first: -1, firstErr: errors.New("FirstOffset not found for orders"), wantErr: true},
+		{name: "fresh frontier on empty stream", next: 0, first: -1, firstErr: errors.New("FirstOffset not found for orders")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkResumeCovered("orders", tc.next, tc.first, tc.firstErr)
+			if tc.wantErr && err == nil {
+				t.Fatal("expected retention gap error, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }

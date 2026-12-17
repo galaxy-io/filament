@@ -113,6 +113,22 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 			}
 			initial = false
 		}
+		if !initial && next > 0 {
+			// A numeric subscribe offset that retention has deleted clamps to
+			// the first retained message instead of erroring, so resuming
+			// blind would silently skip the deleted offsets and certify past
+			// them. Fail closed like the Kafka and NATS sources do.
+			stats, err := s.env.StreamStats(name)
+			if err != nil {
+				cleanup()
+				return nil, fmt.Errorf("rabbitmq: stream stats for %s: %w", name, err)
+			}
+			first, firstErr := stats.FirstOffset()
+			if err := checkResumeCovered(name, next, first, firstErr); err != nil {
+				cleanup()
+				return nil, err
+			}
+		}
 		state := &streamState{domain: domain, next: next, initial: initial, deliveries: ss.deliveries}
 		handler := func(cc rmq.ConsumerContext, msg *amqp.Message) {
 			d := delivery{stream: name, offset: cc.Consumer.GetOffset(), msg: msg}
@@ -280,4 +296,23 @@ func (s *session) Close(ctx context.Context) error {
 		return err
 	}
 	return s.closeErr
+}
+
+// checkResumeCovered reports whether the retained stream still covers a
+// certified resume position. Position 0 is the initial frontier, where
+// starting at the first retained message is the intended fresh read, so it
+// is always covered. Past that, a first retained offset beyond the resume
+// position, or an empty stream, means retention deleted messages that were
+// never certified as read.
+func checkResumeCovered(name string, next, first int64, firstErr error) error {
+	if next <= 0 {
+		return nil
+	}
+	if firstErr != nil {
+		return fmt.Errorf("rabbitmq: retained input no longer covers resume position for stream %q: certified next offset %d, stream has no retained messages", name, next)
+	}
+	if first > next {
+		return fmt.Errorf("rabbitmq: retained input no longer covers resume position for stream %q: certified next offset %d, first retained offset %d", name, next, first)
+	}
+	return nil
 }
