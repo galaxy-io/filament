@@ -199,7 +199,7 @@ func (s decimalStep) applyBatch(mem memory.Allocator, col arrow.Array, budget *b
 			col.Retain()
 			return col, nil, nil
 		}
-		if !s.resize && !s.plain {
+		if !s.resize && !s.plain && !s.int64Limit {
 			return s.specials(mem, c)
 		}
 		return s.resizeText(mem, c, budget)
@@ -313,7 +313,7 @@ func (s decimalStep) fixedToText(mem memory.Allocator, col *array.Decimal128, bu
 		if err := d.parse(string(text)); err != nil {
 			return nil, nil, err
 		}
-		rounded, overflow := d.fit(s.prec, s.scale)
+		_, rounded, overflow := s.fitDecimal(&d)
 		count.record(rounded, overflow)
 		if overflow {
 			b.AppendNull()
@@ -326,6 +326,19 @@ func (s decimalStep) fixedToText(mem memory.Allocator, col *array.Decimal128, bu
 		b.BinaryBuilder.Append(text)
 	}
 	return b.NewArray(), count.alterations(), nil
+}
+
+// Check the signed coefficient after rounding, independent of Arrow storage.
+func (s decimalStep) fitDecimal(d *decimalText) (coefficient decimal128.Num, rounded, overflow bool) {
+	if s.prec <= 0 {
+		return coefficient, false, false
+	}
+	rounded, overflow = d.fit(s.prec, s.scale)
+	if !overflow && (!s.outText || s.int64Limit) {
+		coefficient = d.num(s.scale)
+		overflow = s.int64Limit && !coefficient.BigInt().IsInt64()
+	}
+	return coefficient, rounded, overflow
 }
 
 // specials nulls the special values of a text decimal that keeps its size.
@@ -403,15 +416,7 @@ func (s decimalStep) resizeText(mem memory.Allocator, col *array.String, budget 
 			out.AppendNull()
 			continue
 		}
-		var rounded, overflow bool
-		if s.prec > 0 {
-			rounded, overflow = d.fit(s.prec, s.scale)
-		}
-		var v decimal128.Num
-		if fixed != nil && !overflow {
-			v = d.num(s.scale)
-			overflow = s.int64Limit && !v.BigInt().IsInt64()
-		}
+		coefficient, rounded, overflow := s.fitDecimal(&d)
 		count.record(rounded, overflow)
 		if overflow {
 			out.AppendNull()
@@ -419,7 +424,7 @@ func (s decimalStep) resizeText(mem memory.Allocator, col *array.String, budget 
 		}
 		switch {
 		case fixed != nil:
-			fixed.Append(v)
+			fixed.Append(coefficient)
 		case rounded || (s.plain && (!s.exponent || !strings.ContainsAny(value, "eE"))):
 			if err := budget.reserveDecimal(&d, len(value)); err != nil {
 				return nil, nil, err

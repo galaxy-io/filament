@@ -17,8 +17,8 @@ const KindUUID Kind = "uuid"
 // RuleUUIDInvalid is the rule identity of text that is not a UUID.
 const RuleUUIDInvalid = "uuid.invalid"
 
-// UUID says the type parses what it stores, so text that is not a UUID lands
-// as null. A source declares it to say every value it emits is one.
+// UUID requires the standard 36-character spelling. A source declares it
+// when it emits that spelling. Other valid spellings convert losslessly.
 type UUID struct{}
 
 // Kind implements Constraint.
@@ -57,11 +57,46 @@ func (s uuidStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 	if !ok {
 		return nil, nil, fmt.Errorf("a UUID column is stored as %s", col.DataType())
 	}
-	var rows []int
+	var invalid []int
+	normalize := false
 	for i := range c.Len() {
-		if c.IsValid(i) && uuid.Validate(c.Value(i)) != nil {
-			rows = append(rows, i)
+		if c.IsNull(i) {
+			continue
+		}
+		v := c.Value(i)
+		if uuid.Validate(v) != nil {
+			invalid = append(invalid, i)
+		} else if len(v) != 36 {
+			normalize = true
 		}
 	}
-	return withNulls(mem, col, rows), nulled(RuleUUIDInvalid, len(rows)), nil
+	counts := nulled(RuleUUIDInvalid, len(invalid))
+	if !normalize {
+		return withNulls(mem, col, invalid), counts, nil
+	}
+
+	b := array.NewStringBuilder(mem)
+	defer b.Release()
+	b.Reserve(c.Len())
+	for i := range c.Len() {
+		if len(invalid) > 0 && i == invalid[0] {
+			invalid = invalid[1:]
+			b.AppendNull()
+			continue
+		}
+		if c.IsNull(i) {
+			b.AppendNull()
+			continue
+		}
+		v := c.Value(i)
+		if len(v) != 36 {
+			id, err := uuid.Parse(v)
+			if err != nil {
+				return nil, nil, fmt.Errorf("cannot normalize validated UUID")
+			}
+			v = id.String()
+		}
+		b.Append(v)
+	}
+	return b.NewArray(), counts, nil
 }

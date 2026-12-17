@@ -3,6 +3,7 @@ package conform
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -37,10 +38,10 @@ func (resolutionRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	if dst.Micros <= 1 {
+	if dst.Micros == 0 {
 		return nil, nil
 	}
-	if 1000000%dst.Micros != 0 {
+	if dst.Micros < 0 || 1000000%dst.Micros != 0 {
 		return nil, fmt.Errorf("invalid temporal resolution %d", dst.Micros)
 	}
 	f.Native = ""
@@ -52,7 +53,20 @@ type resolutionStep struct{ field rowmodel.Field }
 
 func (s resolutionStep) Field() rowmodel.Field { return s.field }
 func (s resolutionStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []Alteration, error) {
-	tick := int64(s.field.Resolution)
+	dt, ok := col.DataType().(arrow.TemporalWithUnit)
+	if !ok || (dt.ID() != arrow.TIMESTAMP && dt.ID() != arrow.TIME64) {
+		return nil, nil, fmt.Errorf("unsupported temporal storage %s", col.DataType())
+	}
+	unit := dt.TimeUnit().Multiplier()
+	period := time.Duration(s.field.Resolution) * time.Microsecond
+	if period%unit != 0 {
+		return nil, nil, fmt.Errorf("resolution %s cannot be represented in %s", period, col.DataType())
+	}
+	tick := int64(period / unit)
+	if tick == 1 {
+		col.Retain()
+		return col, nil, nil
+	}
 	switch c := col.(type) {
 	case *array.Timestamp:
 		return truncateFraction(array.NewTimestampBuilder(mem, c.DataType().(*arrow.TimestampType)), c, c.Value, tick)

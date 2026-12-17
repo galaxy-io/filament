@@ -75,7 +75,8 @@ func WithSourceSchema(schema rowmodel.Schema) Option {
 	return func(c *compiler) { c.source = schema }
 }
 
-// WithOutputColumn resolves source flags against the transformed layout.
+// WithOutputColumn resolves source flags once at compile time. Supply
+// WithSourceSchema when the transform renames or drops input columns.
 func WithOutputColumn(resolve func(string) string) Option {
 	return func(c *compiler) { c.outputColumn = resolve }
 }
@@ -113,7 +114,7 @@ func (b *batchBudget) apply(step Step, mem memory.Allocator, col arrow.Array) (a
 // Compile returns and may be applied from many goroutines at once.
 type Plan struct {
 	sourceKeys, sourceRequired map[string]bool
-	outputColumn               func(string) string
+	outputColumns              map[string]string
 	in                         rowmodel.Schema
 	out                        rowmodel.Schema
 	mode                       Mode
@@ -140,26 +141,7 @@ func Compile(schema rowmodel.Schema, from, to Profile, opts ...Option) (*Plan, e
 	p := &Plan{in: schema.Clone(), out: schema.Clone(), mode: c.mode, keys: make(map[string]bool, len(schema.PrimaryKey)), fields: make(map[int]arrow.Field)}
 	p.required = make(map[string]bool)
 
-	p.outputColumn = c.outputColumn
-	output := func(name string) string {
-		if c.outputColumn != nil {
-			return c.outputColumn(name)
-		}
-		return name
-	}
-	p.sourceKeys, p.sourceRequired = map[string]bool{}, map[string]bool{}
-	for _, k := range c.source.PrimaryKey {
-		p.sourceKeys[k] = true
-		p.keys[output(k)] = true
-	}
-	for _, f := range c.source.Fields {
-		p.sourceRequired[f.Name] = !f.Nullable
-		if !f.Nullable {
-			p.required[output(f.Name)] = true
-		}
-	}
-	delete(p.keys, "")
-	delete(p.required, "")
+	p.protectSource(c)
 	for _, k := range schema.PrimaryKey {
 		p.keys[k] = true
 	}
@@ -197,6 +179,38 @@ func Compile(schema rowmodel.Schema, from, to Profile, opts ...Option) (*Plan, e
 	return p, nil
 }
 
+func (p *Plan) protectSource(c compiler) {
+	if c.outputColumn != nil {
+		p.outputColumns = make(map[string]string, len(c.source.Fields))
+		if len(c.source.Fields) == 0 {
+			c.source = p.in
+		}
+	}
+	output := func(name string) string {
+		if c.outputColumn == nil {
+			return name
+		}
+		if _, ok := p.outputColumns[name]; !ok {
+			p.outputColumns[name] = c.outputColumn(name)
+		}
+		return p.outputColumns[name]
+	}
+	p.sourceKeys, p.sourceRequired = map[string]bool{}, map[string]bool{}
+	for _, k := range c.source.PrimaryKey {
+		p.sourceKeys[k] = true
+		p.keys[output(k)] = true
+	}
+	for _, f := range c.source.Fields {
+		name := output(f.Name)
+		p.sourceRequired[f.Name] = !f.Nullable
+		if !f.Nullable {
+			p.required[name] = true
+		}
+	}
+	delete(p.keys, "")
+	delete(p.required, "")
+}
+
 // lookup prefers an exact match. A folded name must identify a single column.
 func (d Destination) lookup(live map[string]rowmodel.Field, name string) (rowmodel.Field, bool, error) {
 	dest, found := live[name]
@@ -215,6 +229,29 @@ func (d Destination) lookup(live map[string]rowmodel.Field, name string) (rowmod
 	return dest, found, nil
 }
 
+// A live width also applies when no connector constraint specializes it.
+// A width alone makes no promises about encoding or NUL characters.
+func withLiveWidth(bounds []Constraint, logical rowmodel.LogicalType, dest rowmodel.Field) []Constraint {
+	if logical != dest.Logical || dest.Length <= 0 {
+		return bounds
+	}
+	var width Constraint
+	switch logical {
+	case rowmodel.LogicalString:
+		width = Text{NUL: true, InvalidUTF8: true}
+	case rowmodel.LogicalBytes:
+		width = Binary{}
+	default:
+		return bounds
+	}
+	for _, b := range bounds {
+		if b.Kind() == width.Kind() {
+			return bounds
+		}
+	}
+	return append(slices.Clip(bounds), width)
+}
+
 // fit chains the steps that fit one field, and returns the field as it lands.
 // A step that changes the logical type restarts the walk under the new type's
 // constraints.
@@ -228,6 +265,7 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 		if extra := c.destination.Extra[dest.Name]; len(extra) > 0 {
 			bounds = slices.Concat(bounds, extra)
 		}
+		bounds = withLiveWidth(bounds, logical, dest)
 		// Check the stored timestamp after truncating fractional digits,
 		// regardless of the order in which the connector declared the bounds.
 		if idx := slices.IndexFunc(bounds, func(b Constraint) bool { return b.Kind() == KindResolution }); idx > 0 {
@@ -327,6 +365,10 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 	}
 	fields := slices.Clone(rec.Schema().Fields())
 	for i, f := range p.fields {
+		// Time and timestamp steps preserve the input array's storage unit.
+		if f.Type.ID() == arrow.TIMESTAMP || f.Type.ID() == arrow.TIME64 {
+			f.Type = cols[i].DataType()
+		}
 		fields[i] = f
 	}
 	metadata := rec.Schema().Metadata()
@@ -340,11 +382,13 @@ func (p *Plan) Admit(altered []ColumnAlteration) error {
 		if a.Values == 0 {
 			continue
 		}
-		if p.outputColumn != nil {
+		if p.outputColumns != nil {
 			if err := p.check(a, p.sourceKeys, p.sourceRequired); err != nil {
 				return err
 			}
-			a.Column = p.outputColumn(a.Column)
+			if name, ok := p.outputColumns[a.Column]; ok {
+				a.Column = name
+			}
 			if a.Column == "" {
 				continue
 			}

@@ -38,18 +38,15 @@ func (landsAsRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
 	if dst.Logical == f.Logical {
 		return nil, nil
 	}
+	if !widens(f.Logical, dst.Logical) {
+		return nil, fmt.Errorf("%q cannot land as %q without loss", f.Logical, dst.Logical)
+	}
 	landed := f
 	landed.Logical = dst.Logical
 	// The native spelling names the type the column no longer is.
 	landed.Native = ""
 	step := landsAsStep{field: landed, want: arrowbatch.Type(landed)}
-	if arrow.TypeEqual(arrowbatch.Type(f), step.want) {
-		step.shared = true
-		return step, nil
-	}
-	if !widens(f.Logical, dst.Logical) {
-		return nil, fmt.Errorf("%q cannot land as %q without loss", f.Logical, dst.Logical)
-	}
+	step.shared = arrow.TypeEqual(arrowbatch.Type(f), step.want)
 	return step, nil
 }
 
@@ -62,8 +59,7 @@ func widens(from, to rowmodel.LogicalType) bool {
 		return to == rowmodel.LogicalInt64
 	case rowmodel.LogicalFloat32:
 		return to == rowmodel.LogicalFloat64
-	case rowmodel.LogicalTime:
-		// A time of day as its text, for a destination with no time type.
+	case rowmodel.LogicalTime, rowmodel.LogicalUUID, rowmodel.LogicalJSON, rowmodel.LogicalArray, rowmodel.LogicalUnknown:
 		return to == rowmodel.LogicalString
 	}
 	return false
