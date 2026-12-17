@@ -58,21 +58,35 @@ type harness struct {
 	bus        eventbus.Bus
 }
 
-// heldSink waits in its first write until told to go on.
-type heldSink struct {
-	*pgsink.Sink
+// gate holds one write until told to go on.
+type gate struct {
 	reached, resume chan struct{}
 	once            sync.Once
 }
 
-func (s *heldSink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
-	s.once.Do(func() {
-		close(s.reached)
-		select {
-		case <-s.resume:
-		case <-ctx.Done():
-		}
-	})
+// gatedSink takes the armed gate when a run opens it, never when the catalog
+// builds a sink to read its spec, then waits in that run's first write.
+type gatedSink struct {
+	*pgsink.Sink
+	armed *atomic.Pointer[gate]
+	gate  *gate
+}
+
+func (s *gatedSink) Open(ctx context.Context, run filament.RunSpec) error {
+	s.gate = s.armed.Swap(nil)
+	return s.Sink.Open(ctx, run)
+}
+
+func (s *gatedSink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	if g := s.gate; g != nil {
+		g.once.Do(func() {
+			close(g.reached)
+			select {
+			case <-g.resume:
+			case <-ctx.Done():
+			}
+		})
+	}
 	return s.Sink.Apply(ctx, batch, opts)
 }
 
@@ -113,18 +127,15 @@ func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
 	}
 
 	var failing atomic.Bool
-	var held atomic.Pointer[heldSink]
+	var armed atomic.Pointer[gate]
 	sources := registry.NewSources()
 	sources.Register("postgres", func() filament.Source { return pgsource.New() })
 	sinks := registry.NewSinks()
 	sinks.Register("postgres", func() filament.Sink {
-		if sink := held.Swap(nil); sink != nil {
-			return sink
+		if failing.Load() {
+			return testutil.NewFlakySink(pgsink.New(), 2)
 		}
-		if !failing.Load() {
-			return pgsink.New()
-		}
-		return testutil.NewFlakySink(pgsink.New(), 2)
+		return &gatedSink{Sink: pgsink.New(), armed: &armed}
 	})
 
 	bus := inproc.New()
@@ -161,9 +172,9 @@ func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
 		source:  source.Pool(), sink: control.Pool(),
 		failWrites: failing.Store,
 		holdWrites: func() (<-chan struct{}, func()) {
-			sink := &heldSink{Sink: pgsink.New(), reached: make(chan struct{}), resume: make(chan struct{})}
-			held.Store(sink)
-			return sink.reached, sync.OnceFunc(func() { close(sink.resume) })
+			g := &gate{reached: make(chan struct{}), resume: make(chan struct{})}
+			armed.Store(g)
+			return g.reached, sync.OnceFunc(func() { close(g.resume) })
 		},
 		bus: bus,
 	}, source.DSN(), control.DSN()
