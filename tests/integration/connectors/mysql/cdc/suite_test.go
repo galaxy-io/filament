@@ -29,7 +29,8 @@ type mysqlAdapter struct {
 	// composite leads the key with a constant column.
 	composite bool
 	// pageSize sets the window size, a hundred pages of it, 1 when zero.
-	pageSize int
+	pageSize  int
+	windowMiB int
 	// partition ends the table's definition, to partition it.
 	partition string
 	// wide makes value a longtext that holds 20 KB in every fourth row.
@@ -86,6 +87,15 @@ func TestMySQLContinuousCDCWindowResizeReplay(t *testing.T) {
 	cdcsuite.RunWindowResize(t, initial, resumed, 200)
 }
 
+// The first 400 wide rows occupy about 2 MiB. Retrying their landed
+// window with a 1 MiB cap must keep the original cut until certification.
+func TestMySQLContinuousCDCWindowByteResizeReplay(t *testing.T) {
+	initial := mysqlAdapter{db: suiteServer(t), key: "bigint", pageSize: 4, wide: true, windowMiB: 8}
+	resumed := initial
+	resumed.windowMiB = 1
+	cdcsuite.RunWindowResize(t, initial, resumed, 400)
+}
+
 // A collated text key merges every window.
 func TestMySQLContinuousCDCSuiteCollatedKey(t *testing.T) {
 	cdcsuite.Run(t, mysqlAdapter{db: suiteServer(t), key: "varchar(20)", idOf: "LPAD(%s, 12, '0')"}, cdcsuite.Options{Rows: 600, StallUnordered: true})
@@ -105,10 +115,13 @@ func suiteServer(t *testing.T) *testcontainers.MySQL {
 func (a mysqlAdapter) NewSource(t *testing.T, ctx context.Context) filament.StreamSource {
 	t.Helper()
 	src := mysqlsource.New()
-	// A window reads a hundred pages of a row each.
-	if err := src.Configure(ctx, filament.NewConfig(map[string]any{
+	cfg := map[string]any{
 		"dsn": a.db.DSN, "replication": "cdc", "page_size": max(a.pageSize, 1), "server_id": int(serverIDs.Add(1)),
-	})); err != nil {
+	}
+	if a.windowMiB != 0 {
+		cfg["window_mib"] = a.windowMiB
+	}
+	if err := src.Configure(ctx, filament.NewConfig(cfg)); err != nil {
 		t.Fatal(err)
 	}
 	return src
