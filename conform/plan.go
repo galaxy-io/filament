@@ -430,7 +430,8 @@ func (p *Plan) ApplyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrow
 }
 
 // Admit applies the plan's policy to alterations made outside it, such as a
-// source that had to null a value its storage type cannot carry.
+// source that had to null a value its storage type cannot carry. On success,
+// renamed columns are reported under their output names.
 func (p *Plan) Admit(altered []ColumnAlteration) error {
 	for _, a := range altered {
 		if a.Values == 0 {
@@ -449,6 +450,13 @@ func (p *Plan) Admit(altered []ColumnAlteration) error {
 		}
 		if err := p.admit(a); err != nil {
 			return err
+		}
+	}
+	if p.outputColumns != nil {
+		for i, a := range altered {
+			if name := p.outputColumns[a.Column]; name != "" {
+				altered[i].Column = name
+			}
 		}
 	}
 	return nil

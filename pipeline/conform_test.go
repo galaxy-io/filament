@@ -248,6 +248,29 @@ func TestLandedSchemaMatchesWhatBatchesCarry(t *testing.T) {
 	}
 }
 
+func TestFlaggedNullReportsOutputName(t *testing.T) {
+	c := &collector{}
+	p := New(Config{
+		Tenant: "t1", Run: "r1", Sink: &landedSink{}, Emit: c.emit,
+		WritePolicies: defaultWritePolicies([]row{rec("bad", 0)}),
+		Conformance:   &Conformance{},
+		Transform: &transform.Definition{Resources: map[string]transform.Resource{
+			"bad": {Steps: []transform.Step{
+				{Rename: map[string]string{"ratio": "middle"}},
+				{Rename: map[string]string{"middle": "new"}},
+			}},
+		}},
+	})
+	p.Start(t.Context())
+	p.CloseIngest(pushFlagged(p.Records(), "bad", 1))
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if got := conformed(c, "bad"); len(got) != 1 || got["new/decimal.nan/null"] != 1 {
+		t.Fatalf("alterations: %v", got)
+	}
+}
+
 func TestFlaggedNullFollowsRenames(t *testing.T) {
 	src := rowmodel.Schema{Resource: "orders", Fields: []rowmodel.Field{{Name: "old", Logical: rowmodel.LogicalTime, Nullable: true}}}
 	def := &transform.Definition{Resources: map[string]transform.Resource{"orders": {Steps: []transform.Step{{Rename: map[string]string{"old": "middle"}}, {Rename: map[string]string{"middle": "new"}}}}}}
