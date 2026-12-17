@@ -390,6 +390,11 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
 		return nil
 	}
+	if err := confirmReplicationStream(ctx, deps, spec, plan); err != nil {
+		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), resources, false)
+		abortSink(ctx, deps, snk)
+		return nil
+	}
 	if err := snk.Commit(ctx); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit sink %q: %w", spec.Sink.Connector, err)), resources, false)
 		abortSink(ctx, deps, snk)
@@ -524,6 +529,11 @@ func finishControlled(
 	action := "abort_and_restart"
 	committed := plan.RequiresCDC || checkpointCoverage == filament.CheckpointCoverageAll
 	if committed {
+		if err := confirmReplicationStream(ctx, deps, spec, plan); err != nil {
+			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), resources, false)
+			abortSink(ctx, deps, sink)
+			return
+		}
 		if err := sink.Commit(ctx); err != nil {
 			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit paused sink %q: %w", spec.Sink.Connector, err)), resources, false)
 			abortSink(ctx, deps, sink)

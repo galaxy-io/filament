@@ -20,9 +20,12 @@ import (
 	"github.com/galaxy-io/filament/internal/streamrelease"
 )
 
-// connectionReleaseWait bounds releasing replication consumers while a
-// connection is deleted.
-const connectionReleaseWait = 10 * time.Second
+// Deleting a connection waits this long to release its replication consumers,
+// and then this long to name the ones left.
+const (
+	connectionReleaseWait = 10 * time.Second
+	connectionReportWait  = 5 * time.Second
+)
 
 // CreateConnection separates schema-declared secret fields from ordinary
 // config, writes their values to the configured secret provider, and persists
@@ -370,8 +373,11 @@ func (a *Server) releaseConnectionStreams(ctx context.Context, conn filament.Con
 			failures[stream.ID] = err
 		}
 	}
-	// What is left includes streams a run is reading and continuous ones.
-	left, err := store.ListConnectionReplicationStreams(ctx, tenant, id)
+	// What is left includes streams a run is reading and continuous ones. It
+	// gets its own limit, so a release that used all of its time is still named.
+	reportCtx, cancelReport := context.WithTimeout(ctx, connectionReportWait)
+	defer cancelReport()
+	left, err := store.ListConnectionReplicationStreams(reportCtx, tenant, id)
 	if err != nil {
 		a.warnUnreleased(id, "", err)
 		return
@@ -379,7 +385,7 @@ func (a *Server) releaseConnectionStreams(ctx context.Context, conn filament.Con
 	if len(left) == 0 {
 		return
 	}
-	if keeps, err := releaser.KeepsConsumers(ctx, conn.Connector); err == nil && !keeps {
+	if keeps, err := releaser.KeepsConsumers(reportCtx, conn.Connector); err == nil && !keeps {
 		return
 	}
 	for _, stream := range left {

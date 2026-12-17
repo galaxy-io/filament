@@ -314,6 +314,8 @@ type releaseStore struct {
 	cleaned bool
 	// inUse keeps the stream out of the release list, as a running run does.
 	inUse bool
+	// unbounded records a release call made without a deadline.
+	unbounded *bool
 }
 
 func (s *releaseStore) RetireReleasableReplicationStreams(context.Context, filament.ReplicationStreamReleaseFilter) (int, error) {
@@ -327,11 +329,18 @@ func (s *releaseStore) ListUnreleasedReplicationStreams(context.Context, filamen
 	return []filament.ReplicationStream{s.stream}, nil
 }
 
-func (s *releaseStore) ListConnectionReplicationStreams(context.Context, filament.TenantID, string) ([]filament.ReplicationStream, error) {
+func (s *releaseStore) ListConnectionReplicationStreams(ctx context.Context, _ filament.TenantID, _ string) ([]filament.ReplicationStream, error) {
+	noteDeadline(ctx, s.unbounded)
 	if s.cleaned {
 		return nil, nil
 	}
 	return []filament.ReplicationStream{s.stream}, nil
+}
+
+func noteDeadline(ctx context.Context, unbounded *bool) {
+	if _, ok := ctx.Deadline(); !ok {
+		*unbounded = true
+	}
 }
 
 // warnings records the consumer name of each warning.
@@ -357,9 +366,10 @@ func (s *releaseStore) MarkReplicationStreamCleaned(context.Context, string) err
 
 type releaseSource struct {
 	filament.Source
-	fail     error
-	password *string
-	cfg      filament.Config
+	fail      error
+	password  *string
+	cfg       filament.Config
+	unbounded *bool
 }
 
 func (s *releaseSource) Spec() filament.ConnectorSpec {
@@ -370,7 +380,8 @@ func (s *releaseSource) Spec() filament.ConnectorSpec {
 
 func (s *releaseSource) Validate(filament.Config) error { return nil }
 
-func (s *releaseSource) Configure(_ context.Context, cfg filament.Config) error {
+func (s *releaseSource) Configure(ctx context.Context, cfg filament.Config) error {
+	noteDeadline(ctx, s.unbounded)
 	if cfg.String("password") == "" {
 		return errors.New("password is required")
 	}
@@ -406,11 +417,12 @@ func TestDeleteConnectionReleasesReplicationStreams(t *testing.T) {
 				t.Fatal(err)
 			}
 			var password string
+			var unbounded bool
 			sources := registry.NewSources()
 			sources.Register("release-fixture", func() filament.Source {
-				return &releaseSource{fail: tt.fail, password: &password}
+				return &releaseSource{fail: tt.fail, password: &password, unbounded: &unbounded}
 			})
-			store := &releaseStore{Store: db, inUse: tt.inUse}
+			store := &releaseStore{Store: db, inUse: tt.inUse, unbounded: &unbounded}
 			log := &warnings{}
 			api := New(worker.Local(sources, registry.NewSinks()), store, nil, nil, WithSecrets(secrets), WithLogger(log))
 
@@ -432,6 +444,10 @@ func TestDeleteConnectionReleasesReplicationStreams(t *testing.T) {
 			}
 			if !tt.inUse && password != "hunter2" {
 				t.Fatalf("the release saw password %q", password)
+			}
+			// A stalled worker or source must not hold up the delete.
+			if unbounded {
+				t.Fatal("a release call had no time limit")
 			}
 			if store.cleaned != tt.cleaned {
 				t.Fatalf("cleaned = %v", store.cleaned)

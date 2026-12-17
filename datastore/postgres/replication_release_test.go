@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -250,6 +251,39 @@ func TestStore_AdmissionReplacesAnAbandonedStream(t *testing.T) {
 				t.Fatalf("%d streams to release", len(streams))
 			}
 		})
+	}
+}
+
+// A run can finish after its stream was given up. Its position is refused, and
+// the successor keeps the one it already saved for the same table.
+func TestStore_RetiredStreamTakesNoPosition(t *testing.T) {
+	ctx := context.Background()
+	f := newReleaseFixture(t, filament.RunFailed)
+	f.savePosition(t)
+	f.exec(t, "UPDATE replication_streams SET status = 1, retired_at = now() WHERE id = $1", f.stream.ID)
+
+	successor := f.stream
+	successor.ID, successor.ConsumerName = uuid.NewString(), "successor"
+	run := admissionRun(f.version, f.stream.Route, filament.RunRequested)
+	if err := f.store.CreateRunWithReplicationStream(ctx, run, successor); err != nil {
+		t.Fatal(err)
+	}
+	next := releaseFixture{store: f.store, stream: successor, version: f.version, run: run}
+	next.savePosition(t)
+
+	key := filament.ResourceCheckpointKey{
+		PipelineID: pipelineOne, PipelineVersionID: f.version, Route: f.stream.Route,
+		Resource: "events", ReplicationStreamID: f.stream.ID,
+	}
+	err := f.store.SaveResourceCheckpoint(ctx, tenantA, filament.ResourceCheckpointState{
+		Key: key, Run: f.run.Run, Checkpoint: checkpoint.NewStreamDelta("events", "0/20", 2),
+	})
+	if !errors.Is(err, filament.ErrStreamRetired) {
+		t.Fatalf("save on a retired stream: %v, want ErrStreamRetired", err)
+	}
+	key.ReplicationStreamID = successor.ID
+	if _, err := f.store.LoadResourceCheckpoint(ctx, tenantA, key); err != nil {
+		t.Fatalf("the successor lost its position: %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,11 +17,14 @@ import (
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/arrowbatch"
 	pgsink "github.com/galaxy-io/filament/connectors/postgres/sink"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/datastore/postgres"
+	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/host"
 	"github.com/galaxy-io/filament/eventbus/inproc"
+	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/internal/modules/engine"
 	"github.com/galaxy-io/filament/internal/modules/orchestrator"
@@ -30,6 +34,7 @@ import (
 	"github.com/galaxy-io/filament/registry"
 	secretpg "github.com/galaxy-io/filament/secret/postgres"
 	"github.com/galaxy-io/filament/server"
+	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
 	"github.com/galaxy-io/filament/worker"
@@ -47,6 +52,28 @@ type harness struct {
 	sink    *pgxpool.Pool
 	// failWrites makes every sink opened from now on fail its second batch.
 	failWrites func(bool)
+	// holdWrites makes the next sink wait in its first write. It reports when
+	// that write is reached and resumes it when the returned func is called.
+	holdWrites func() (reached <-chan struct{}, resume func())
+	bus        eventbus.Bus
+}
+
+// heldSink waits in its first write until told to go on.
+type heldSink struct {
+	*pgsink.Sink
+	reached, resume chan struct{}
+	once            sync.Once
+}
+
+func (s *heldSink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	s.once.Do(func() {
+		close(s.reached)
+		select {
+		case <-s.resume:
+		case <-ctx.Done():
+		}
+	})
+	return s.Sink.Apply(ctx, batch, opts)
 }
 
 func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
@@ -86,10 +113,14 @@ func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
 	}
 
 	var failing atomic.Bool
+	var held atomic.Pointer[heldSink]
 	sources := registry.NewSources()
 	sources.Register("postgres", func() filament.Source { return pgsource.New() })
 	sinks := registry.NewSinks()
 	sinks.Register("postgres", func() filament.Sink {
+		if sink := held.Swap(nil); sink != nil {
+			return sink
+		}
 		if !failing.Load() {
 			return pgsink.New()
 		}
@@ -129,6 +160,12 @@ func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
 		store:   store,
 		source:  source.Pool(), sink: control.Pool(),
 		failWrites: failing.Store,
+		holdWrites: func() (<-chan struct{}, func()) {
+			sink := &heldSink{Sink: pgsink.New(), reached: make(chan struct{}), resume: make(chan struct{})}
+			held.Store(sink)
+			return sink.reached, sync.OnceFunc(func() { close(sink.resume) })
+		},
+		bus: bus,
 	}, source.DSN(), control.DSN()
 }
 
@@ -188,6 +225,37 @@ func (h *harness) run(t *testing.T, ctx context.Context, pipelineID, token strin
 			t.Fatalf("run status = %v (error %q), want %v", final.Status, final.Error, want)
 		}
 	}
+}
+
+// outcome waits for the run that was reaped to report for itself.
+func (h *harness) outcome(t *testing.T, ctx context.Context, run filament.RunID) filament.RunState {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		state, err := h.store.LoadRun(ctx, filament.DefaultTenantID, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A completed run keeps the reaper's error text, so either one moving
+		// shows the run has reported.
+		if state.Status != filament.RunFailed || state.Error != "reaped: no progress" {
+			return state
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the reaped run never reported an outcome")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// positions counts the saved positions of a pipeline's tables.
+func (h *harness) positions(t *testing.T, ctx context.Context, pipelineID string) (n int) {
+	t.Helper()
+	if err := h.store.Pool().QueryRow(ctx,
+		"SELECT count(*) FROM pipeline_resource_checkpoints WHERE pipeline_id = $1", pipelineID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // consumers counts Filament's slots and publications on the source.
@@ -301,5 +369,60 @@ func TestDeletedConnectionReleasesSlot(t *testing.T) {
 	}
 	if slots, publications := h.consumers(t, ctx); slots != 0 || publications != 0 {
 		t.Fatalf("deleting the connection left %d slot(s) and %d publication(s)", slots, publications)
+	}
+}
+
+// Without a workload probe the reaper can fail a run that is still executing,
+// and the sweep then gives its stream up. That run must not save a position on
+// the retired stream: no later run would resume from it.
+func TestRunThatOutlivesItsStreamDoesNotCommit(t *testing.T) {
+	ctx, h, pipelineID, _ := setup(t)
+
+	reached, resume := h.holdWrites()
+	defer resume()
+	resp, err := h.api.RunPipeline(ctx, connect.NewRequest(&ingestionv1.RunPipelineRequest{
+		PipelineId: pipelineID, ClientToken: "outlives",
+		Options: &ingestionv1.RunOptions{BatchMaxRows: 100},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := filament.RunID(resp.Msg.GetEdgeRuns()[0].GetRun().GetId())
+	select {
+	case <-reached:
+	case <-ctx.Done():
+		t.Fatal("the run never wrote")
+	}
+
+	// What the reaper publishes for a run that stopped reporting.
+	if err := events.Emit(ctx, h.bus, events.RunFailed,
+		events.Envelope{Tenant: filament.DefaultTenantID, Run: run, At: time.Now()},
+		events.RunFailedEvent{Error: "reaped: no progress", ErrorType: telemetry.ErrorTypeWorkerLost},
+	); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitStatus(t, ctx, h.store, filament.DefaultTenantID, run, filament.RunFailed)
+	// The sweep retires the stream even when the slot cannot be dropped yet.
+	retired, err := h.store.RetireReleasableReplicationStreams(ctx, filament.ReplicationStreamReleaseFilter{})
+	if err != nil || retired != 1 {
+		t.Fatalf("retired %d streams, %v", retired, err)
+	}
+	resume()
+
+	// Wait for the run's own outcome, which follows the reaper's.
+	state := h.outcome(t, ctx, run)
+	if state.Status != filament.RunFailed {
+		t.Fatalf("the run that lost its stream ended as %v (error %q)", state.Status, state.Error)
+	}
+	if saved := h.positions(t, ctx, pipelineID); saved != 0 {
+		t.Fatalf("%d position(s) saved on a retired stream", saved)
+	}
+
+	h.run(t, ctx, pipelineID, "retries", filament.RunCompleted)
+	if rows := h.sinkRows(t, ctx); rows != sourceRows {
+		t.Fatalf("the retry delivered %d rows, want %d", rows, sourceRows)
+	}
+	if slots, _ := h.sweep(t, ctx); slots != 1 {
+		t.Fatalf("%d slot(s) on the source, want only the retry's", slots)
 	}
 }

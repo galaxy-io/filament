@@ -103,6 +103,10 @@ type ReplicationStreamStore interface {
 	ListReplicationStreamResources(ctx context.Context, streamID string) ([]ReplicationStreamResource, error)
 }
 
+// ErrStreamRetired means a position was offered to a retired replication
+// stream, which takes none. Offering it again cannot succeed.
+var ErrStreamRetired = errors.New("replication stream is retired")
+
 // ReplicationStreamReleaseStore is the optional capability behind releasing
 // source-side consumers outside a run, such as the slot a failed first run
 // leaves behind. A stream is retired before its consumer is released, so a

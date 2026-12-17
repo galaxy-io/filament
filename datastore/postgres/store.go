@@ -644,7 +644,8 @@ func (s *Store) SaveResourceCheckpoint(ctx context.Context, tenant filament.Tena
 			Cursor:              cursor, LastRunID: string(state.Run),
 		})
 		if err == nil && rows == 0 {
-			return fmt.Errorf("save resource checkpoint %q/%q: %w", state.Key.ReplicationStreamID, state.Key.Resource, filament.ErrNotFound)
+			return fmt.Errorf("save resource checkpoint %q/%q: %w", state.Key.ReplicationStreamID, state.Key.Resource,
+				s.refusedStreamCheckpoint(ctx, tenant, state.Key.ReplicationStreamID))
 		}
 	} else {
 		rows, err = s.q.SaveResourceCheckpoint(ctx, sqlcgen.SaveResourceCheckpointParams{
@@ -661,6 +662,20 @@ func (s *Store) SaveResourceCheckpoint(ctx context.Context, tenant filament.Tena
 		return fmt.Errorf("save resource checkpoint for pipeline %q: %w", state.Key.PipelineID, filament.ErrNotFound)
 	}
 	return nil
+}
+
+// refusedStreamCheckpoint says why a stream took no position.
+func (s *Store) refusedStreamCheckpoint(ctx context.Context, tenant filament.TenantID, streamID string) error {
+	stream, err := s.q.GetReplicationStream(ctx, streamID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return filament.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("datastore/postgres: inspect replication stream: %w", err)
+	case stream.TenantID == string(tenant) && filament.ReplicationStreamStatus(stream.Status) == filament.ReplicationStreamRetired:
+		return filament.ErrStreamRetired
+	}
+	return filament.ErrNotFound
 }
 
 // LoadResourceCheckpoint returns durable cross-run progress for one route and

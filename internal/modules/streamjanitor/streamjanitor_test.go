@@ -147,6 +147,7 @@ func TestSweepIsNotBlockedByOneSource(t *testing.T) {
 	store := &fakeStore{streams: stuck}
 	hang := make(chan struct{})
 	var stuckCalls atomic.Int32
+	entered := make(chan struct{}, len(stuck))
 	m := mount(t, module.Deps{DataStore: store, Worker: fakeWorker{cleanup: func(ctx context.Context, stream filament.ReplicationStream) error {
 		if _, bounded := ctx.Deadline(); !bounded {
 			t.Error("a release has no time limit")
@@ -155,12 +156,18 @@ func TestSweepIsNotBlockedByOneSource(t *testing.T) {
 			return nil
 		}
 		stuckCalls.Add(1)
+		entered <- struct{}{}
 		<-hang
 		return errors.New("timed out")
 	}}})
 
 	if err := m.dispatch(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stuck source was never called")
 	}
 	// A stream retired while that release hangs goes out on the next pass.
 	store.add(filament.ReplicationStream{ID: "healthy", SourceConnectionID: "healthy"})
