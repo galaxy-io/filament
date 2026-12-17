@@ -57,7 +57,7 @@ func TestClickHouseColumnType(t *testing.T) {
 		{name: "int64 nullable", field: filament.SchemaField{Logical: filament.LogicalInt64, Nullable: true}, want: "Nullable(Int64)"},
 		{name: "decimal bounded", field: filament.SchemaField{Logical: filament.LogicalDecimal, Precision: 12, Scale: 2}, want: "Decimal(12, 2)"},
 		{name: "decimal unbounded", field: filament.SchemaField{Logical: filament.LogicalDecimal, Native: "numeric"}, want: "Decimal(38, 9)"},
-		{name: "timestamp", field: filament.SchemaField{Logical: filament.LogicalTimestamp}, want: "DateTime64(6)"},
+		{name: "timestamp", field: filament.SchemaField{Logical: filament.LogicalTimestamp}, want: "DateTime64(6, 'UTC')"},
 		{name: "timestamptz", field: filament.SchemaField{Logical: filament.LogicalTimestampTZ}, want: "DateTime64(6, 'UTC')"},
 		{name: "json text", field: filament.SchemaField{Logical: filament.LogicalJSON}, want: "String"},
 		{name: "array text", field: filament.SchemaField{Logical: filament.LogicalArray}, want: "String"},
@@ -222,8 +222,8 @@ func TestValuesPreserveTypes(t *testing.T) {
 	if values[6] != `{"ok":true}` || values[7] != "hi" {
 		t.Fatalf("structured values = %#v", values[6:8])
 	}
-	if values[8] != "2024-01-01 00:00:00" {
-		t.Fatalf("naive timestamp = %#v, want wall-clock text", values[8])
+	if values[8] != time.Unix(1704067200, 0).UTC() {
+		t.Fatalf("naive timestamp = %#v, want UTC wall clock", values[8])
 	}
 	if got := values[9].(time.Time); got.Unix() != 1704067200 || got.Location() != time.UTC {
 		t.Fatalf("instant = %v", got)
