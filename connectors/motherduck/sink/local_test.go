@@ -20,6 +20,20 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestLocalIdentifierMatching(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "names.duckdb")
+	queryLocal(t, path, `CREATE TABLE "ÄOrders" (upper_id BIGINT PRIMARY KEY)`)
+	queryLocal(t, path, `CREATE TABLE "äOrders" (lower_id BIGINT PRIMARY KEY)`)
+	s := openLocalSink(t, ctx, path, "names", writePolicy(filament.WriteAppend, nil), 1, integrationSchema())
+	for name, want := range map[string]string{"Äorders": "upper_id", "äORDERS": "lower_id"} {
+		live, err := s.DestinationColumns(ctx, name)
+		if err != nil || len(live.Fields) != 1 || live.Fields[0].Name != want || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != want {
+			t.Fatalf("%s: %+v %v", name, live, err)
+		}
+	}
+}
+
 func TestLocalAppendIntegration(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "append.duckdb")

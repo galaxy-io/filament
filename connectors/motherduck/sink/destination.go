@@ -13,13 +13,21 @@ import (
 	"github.com/galaxy-io/filament/connectors/internal/dbprofile"
 )
 
+// DuckDB folds only ASCII letters when resolving identifiers. SQL lower
+// would also merge distinct identifiers such as Ä and ä.
+func identifierMatch(column, value string) string {
+	const alphabet = ", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+	return "translate(" + column + alphabet + " = translate(" + value + alphabet
+}
+
 func (s *Sink) tableFilter(resource string) string {
 	database := "current_database()"
 	if s.database != "" {
 		database = quoteLiteral(s.database)
 	}
-	return "lower(schema_name)=lower(" + quoteLiteral(s.schema) + ") AND lower(table_name)=lower(" +
-		quoteLiteral(resource) + ") AND lower(database_name)=lower(" + database + ")"
+	return identifierMatch("schema_name", quoteLiteral(s.schema)) + " AND " +
+		identifierMatch("table_name", quoteLiteral(resource)) + " AND " +
+		identifierMatch("database_name", database)
 }
 
 // DestinationColumns reads the existing table before the runner plans its writes.
