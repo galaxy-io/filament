@@ -183,10 +183,36 @@ func checkSchema(actual, desired rowmodel.Schema, policy schema.Policy) (schema.
 	return diff, err
 }
 
+// Earlier portable mappings used text and unsized temporal types. Keep
+// those exact types for existing columns so the write-time check still
+// detects subsequent drift. Never relax a bounded live column.
+func preserveLegacyTypes(desired *rowmodel.Schema, actual rowmodel.Schema) {
+	live := make(map[string]string, len(actual.Fields))
+	for _, f := range actual.Fields {
+		live[f.Name] = f.Native
+	}
+	for i, f := range desired.Fields {
+		base, _, sized := strings.Cut(f.Native, "(")
+		if !sized {
+			continue
+		}
+		switch base {
+		case "varchar":
+			base = "text"
+		case "time", "timestamp", "timestamptz":
+		default:
+			continue
+		}
+		if live[f.Name] == base {
+			desired.Fields[i].Native = base
+		}
+	}
+}
+
 // reconcileSchema converges from the actual table on every retry. Additions and
 // replace-mode truncation share one transaction, after the entire diff is allowed.
 // There is no separately persisted migration phase that can disagree with DDL.
-func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, createSQL string) error {
+func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, createSQL string) error {
 	var tx pgx.Tx
 	own := t.session.active == nil
 	if own {
@@ -211,8 +237,13 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, cre
 	if _, err := tx.Exec(ctx, "LOCK TABLE ONLY "+qualified+" IN ACCESS EXCLUSIVE MODE"); err != nil {
 		return err
 	}
-	target := postgresSchemaTarget{tx: tx, namespace: t.schema, resource: desired.Resource}
-	if err := schema.Reconcile(ctx, target, desired, t.evolution); err != nil {
+	actual, err := inspectSchema(ctx, tx, t.schema, desired.Resource)
+	if err != nil {
+		return err
+	}
+	preserveLegacyTypes(desired, actual)
+	target := &postgresSchemaTarget{tx: tx, namespace: t.schema, resource: desired.Resource, initial: &actual}
+	if err := schema.Reconcile(ctx, target, *desired, t.evolution); err != nil {
 		return err
 	}
 
@@ -250,9 +281,16 @@ func (t *Sink) validateTable(ctx context.Context, tx pgx.Tx, tbl *table) error {
 type postgresSchemaTarget struct {
 	tx                  pgx.Tx
 	namespace, resource string
+	initial             *rowmodel.Schema
 }
 
-func (t postgresSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, error) {
+func (t *postgresSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, error) {
+	// Reuse the locked inspection once. Verification after DDL must read again.
+	if t.initial != nil {
+		initial := t.initial
+		t.initial = nil
+		return *initial, nil
+	}
 	return inspectSchema(ctx, t.tx, t.namespace, t.resource)
 }
 

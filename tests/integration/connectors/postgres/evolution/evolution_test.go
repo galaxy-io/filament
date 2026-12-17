@@ -136,6 +136,60 @@ func TestPostgresReconcileBlocksBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestPostgresLegacyTypes(t *testing.T) {
+	pg := testcontainers.SharedPostgres(t)
+	for _, policy := range []string{"strict", "nullable_add"} {
+		t.Run(policy, func(t *testing.T) {
+			ctx, s, spec, ns := driftSink(t, pg, policy, filament.IngestionFullAppend, false)
+			model := driftModel()
+			model.Fields[1].Length = 24
+			model.Fields = append(model.Fields,
+				rowmodel.Field{Name: "tod", Logical: rowmodel.LogicalTime, Resolution: 1000},
+				rowmodel.Field{Name: "at", Logical: rowmodel.LogicalTimestamp, Resolution: 1000},
+				rowmodel.Field{Name: "instant", Logical: rowmodel.LogicalTimestampTZ, Resolution: 1000},
+			)
+			values := []any{int64(1), "abc", int64(123000), int64(123000), int64(123000)}
+			if policy == "nullable_add" {
+				model.Fields = append(model.Fields, rowmodel.Field{Name: "added", Logical: rowmodel.LogicalString, Length: 12, Nullable: true})
+				values = append(values, "new")
+			}
+			q := items(ns)
+			if _, err := pg.Pool().Exec(ctx, "CREATE TABLE "+q+" (id bigint PRIMARY KEY,name text,tod time NOT NULL,at timestamp NOT NULL,instant timestamptz NOT NULL)"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.EnsureSchema(ctx, "items", model); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Begin(ctx); err != nil {
+				t.Fatal(err)
+			}
+			batch := testutil.BuildBatch("items", model, [][]any{values}, nil)
+			defer batch.Release()
+			if _, err := s.Apply(ctx, batch, filament.ApplyOptions{Policy: spec.WritePolicies["items"]}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			live, err := s.DestinationColumns(ctx, "items")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range live.Fields {
+				if f.Name == "name" && f.Native != "text" || f.Name == "added" && f.Length != 12 || f.Resolution > 1 {
+					t.Fatal(f)
+				}
+			}
+			if _, err := pg.Pool().Exec(ctx, "ALTER TABLE "+q+" ALTER COLUMN name TYPE varchar(5)"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.EnsureSchema(ctx, "items", model); !errors.Is(err, schema.ErrBlocked) {
+				t.Fatalf("accepted narrower live type: %v", err)
+			}
+		})
+	}
+}
+
 func TestPostgresReconcileNullableAddAndRetry(t *testing.T) {
 	pg := testcontainers.SharedPostgres(t)
 	ctx, s, spec, ns := driftSink(t, pg, "nullable_add", filament.IngestionFullAppend, false)
