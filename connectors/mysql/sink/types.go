@@ -27,12 +27,14 @@ func columnType(f rowmodel.Field, sameEngine bool) string {
 	if sameEngine && f.Native != "" {
 		return f.Native
 	}
-	if f.Logical == rowmodel.LogicalString && f.Length > 0 {
+	// Reserve the two-byte length prefix and budget four bytes per utf8mb4 character.
+	const maxInlineBytes = 65535 - 2
+	if f.Logical == rowmodel.LogicalString && f.Length > 0 && f.Length <= maxInlineBytes/4 {
 		return "varchar(" + strconv.Itoa(f.Length) + ")"
 	}
 	if f.Resolution > 1 {
 		digits := 6
-		for tick := f.Resolution; tick > 1; tick /= 10 {
+		for tick := f.Resolution; digits > 0 && tick%10 == 0; tick /= 10 {
 			digits--
 		}
 		suffix := "(" + strconv.Itoa(digits) + ")"
@@ -62,7 +64,7 @@ func columnType(f rowmodel.Field, sameEngine bool) string {
 		}
 		return "decimal(65,30)"
 	case rowmodel.LogicalBytes:
-		if f.Length > 0 {
+		if f.Length > 0 && f.Length <= maxInlineBytes {
 			return "varbinary(" + strconv.Itoa(f.Length) + ")"
 		}
 		return "longblob"

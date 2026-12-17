@@ -17,6 +17,25 @@ func TestTypeProfileKeepsEveryColumnType(t *testing.T) {
 	})
 }
 
+func TestTemporalColumnTypes(t *testing.T) {
+	for tick, want := range map[int]string{125: "timestamp(6)", 200: "timestamp(6)", 500: "timestamp(6)", 1000: "timestamp(3)"} {
+		if got := columnType(rowmodel.Field{Logical: rowmodel.LogicalTimestamp, Resolution: tick}, false); got != want {
+			t.Errorf("tick %d: got %s, want %s", tick, got, want)
+		}
+	}
+	for typ, want := range map[string]string{
+		"time(2) without time zone":      "time(2)",
+		"timestamp(3) without time zone": "timestamp(3)",
+		"timestamp(4) with time zone":    "timestamptz(4)",
+	} {
+		for _, suffix := range []string{"", "[]"} {
+			if got := normalizeType(typ + suffix); got != want+suffix {
+				t.Errorf("%s: got %s, want %s", typ+suffix, got, want+suffix)
+			}
+		}
+	}
+}
+
 // numeric gained its infinities in Postgres 14. An older server lands one as
 // null, and a sink that is not open yet answers with the spec's profile.
 func TestTypeProfileFollowsTheServerVersion(t *testing.T) {

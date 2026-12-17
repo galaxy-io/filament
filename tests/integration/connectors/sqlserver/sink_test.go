@@ -127,6 +127,37 @@ func TestSQLServerSink(t *testing.T) {
 		return s.EnsureSchema(ctx, resource, schema)
 	}
 
+	t.Run("legacy datetime bounds", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+		CREATE TABLE landing.legacy_dates (dt datetime NULL, sm smalldatetime NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "legacy_dates", Fields: []rowmodel.Field{
+			{Name: "dt", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+			{Name: "sm", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+		}}
+		s, _ := open(t, filament.IngestionFullAppend, model.Resource, model)
+		live, err := s.DestinationColumns(ctx, model.Resource)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := func(year int) int64 { return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro() }
+		raw := testutil.BuildBatch(model.Resource, model, [][]any{{start(1), start(1899)}, {start(1753), start(1900)}, {start(9999), start(2080)}}, nil)
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if len(changes) != 2 || !out.Column(0).IsNull(0) || out.Column(0).NullN() != 1 || !out.Column(1).IsValid(1) || out.Column(1).NullN() != 2 {
+			t.Fatalf("legacy dates: %v %v", out, changes)
+		}
+	})
+
 	t.Run("every type round trips", func(t *testing.T) {
 		s, policy := open(t, filament.IngestionFullReplace, "types", sinkTypesSchema)
 		at := time.Date(2026, 8, 1, 12, 34, 56, 123456000, time.UTC).UnixMicro()

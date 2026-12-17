@@ -2,6 +2,7 @@ package sqlserver
 
 import (
 	"context"
+	"time"
 
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/connectors/internal/dbprofile"
@@ -32,6 +33,16 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 			c.UTF16 = size / 2
 		case "varchar", "char", "binary", "varbinary":
 			c.Bytes = size
+		case "datetime":
+			d.Add(c.Name, conform.Temporal{
+				Min: new(time.Date(1753, 1, 1, 0, 0, 0, 0, time.UTC)),
+				Max: new(time.Date(9999, 12, 31, 23, 59, 59, 997_000_000, time.UTC)),
+			})
+		case "smalldatetime":
+			d.Add(c.Name, conform.Temporal{
+				Min: new(time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)),
+				Max: new(time.Date(2079, 6, 6, 23, 59, 29, 998_000_000, time.UTC)),
+			})
 		case "tinyint":
 			c.Type = "uint8"
 		}

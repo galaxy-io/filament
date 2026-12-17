@@ -7,6 +7,26 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestPortableColumnBounds(t *testing.T) {
+	for _, tc := range []struct {
+		field rowmodel.Field
+		want  string
+	}{
+		{rowmodel.Field{Logical: rowmodel.LogicalString, Length: 12}, "varchar(12)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalString, Length: 16384}, "longtext"},
+		{rowmodel.Field{Logical: rowmodel.LogicalBytes, Length: 12}, "varbinary(12)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalBytes, Length: 100000}, "longblob"},
+		{rowmodel.Field{Logical: rowmodel.LogicalTimestamp, Resolution: 2}, "datetime(6)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalTimestamp, Resolution: 125}, "datetime(6)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalTime, Resolution: 500}, "time(4)"},
+		{rowmodel.Field{Logical: rowmodel.LogicalTime, Resolution: 1000}, "time(3)"},
+	} {
+		if got := columnType(tc.field, false); got != tc.want {
+			t.Errorf("%+v: got %s, want %s", tc.field, got, tc.want)
+		}
+	}
+}
+
 // The profile describes MySQL's bounds to the pipeline. It must not move any
 // column the sink already materializes, or existing tables would drift.
 func TestTypeProfileKeepsEveryColumnType(t *testing.T) {

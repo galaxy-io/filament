@@ -64,6 +64,9 @@ func physicalSchema(resource string, source rowmodel.Schema) (rowmodel.Schema, e
 
 func normalizeType(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if elem, ok := strings.CutSuffix(s, "[]"); ok {
+		return normalizeType(elem) + "[]"
+	}
 	if !strings.Contains(s, "(") {
 		return baseType(s)
 	}

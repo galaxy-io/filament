@@ -146,7 +146,11 @@ func columnType(f rowmodel.Field, keepNative bool) string {
 	}
 	if f.Resolution > 1 {
 		digits := 6
-		for tick := f.Resolution; tick > 1; tick /= 10 {
+		for tick := f.Resolution; tick > 1 && digits > 0; tick /= 10 {
+			if tick%10 != 0 {
+				digits = 6
+				break
+			}
 			digits--
 		}
 		suffix := "(" + strconv.Itoa(digits) + ")"
