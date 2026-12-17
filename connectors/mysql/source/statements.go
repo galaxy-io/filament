@@ -80,13 +80,20 @@ func createSelect(tokens []string) bool {
 	return false
 }
 
+// errStatementChange refuses a change logged as the statement that made it,
+// without the rows.
+func errStatementChange() error {
+	return errors.New("mysql: statement-based change in the binlog without row events; set binlog_format to ROW in every writer session and resync from a new position")
+}
+
 // A writer can override binlog_format for its own session. Statement DML
-// may touch several tables, so the default schema cannot rule it out.
+// may touch several tables, so the default schema cannot rule it out. A stored
+// function that writes is logged as the SELECT that called it.
 func checkStatementFormat(tokens []string) error {
 	if len(tokens) > 0 {
 		switch strings.ToUpper(tokens[0]) {
-		case "INSERT", "REPLACE", "UPDATE", "DELETE", "LOAD", "WITH", "CALL":
-			return errors.New("mysql: statement-based change in the binlog without row events; set binlog_format to ROW in every writer session and resync from a new position")
+		case "INSERT", "REPLACE", "UPDATE", "DELETE", "LOAD", "WITH", "CALL", "SELECT":
+			return errStatementChange()
 		}
 	}
 	return nil
