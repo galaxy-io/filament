@@ -32,6 +32,9 @@ type boundarySink struct {
 	policy    schema.Policy
 	// commitBytes is the last committed sink's CommitBytes report.
 	commitBytes map[string]int64
+	// evidence is the certified evidence the runner last handed over, kept for
+	// the fresh instance a single-write sink gets at the next Begin.
+	evidence map[string]filament.ResumedEvidence
 }
 
 func newBoundarySink(sink filament.Sink, factory func() (filament.Sink, error)) filament.Sink {
@@ -101,8 +104,30 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 				}
 			}
 		}
+		if err := resumeEvidence(ctx, s.current, s.evidence); err != nil {
+			return fmt.Errorf("prepare sink boundary: %w", err)
+		}
 	}
 	return s.current.Begin(ctx)
+}
+
+// holdEvidence keeps certified evidence for the sinks this boundary opens and
+// hands it to the open one. Between writes there is no live sink, so the next
+// Begin hands it to the fresh one.
+func (s *boundarySink) holdEvidence(ctx context.Context, certified map[string]filament.ResumedEvidence) error {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.evidence = cloneResumed(certified)
+	if s.current == nil {
+		return nil
+	}
+	return resumeEvidence(ctx, s.current, s.evidence)
+}
+
+// evidenceContract returns the current sink's evidence contract when it keeps
+// evidence for this write.
+func (s *boundarySink) evidenceContract() (filament.EvidenceSink, bool) {
+	return keepsEvidence(s.current)
 }
 
 // Apply passes KnownNewKeys only to a sink with the baseline contract. The

@@ -7,6 +7,7 @@ overrides:
   adm-zip: ^0.6.1
 
 allowBuilds:
+  esbuild: true
   "@scarf/scarf": false
   keytar: false
   puppeteer: false
