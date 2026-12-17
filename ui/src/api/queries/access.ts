@@ -128,6 +128,16 @@ export const useNewPipelineAccess = () => {
   return { canUpdate: allowed?.[0], canInvoke: allowed?.[1] };
 };
 
+/**
+ * Whether the caller may bind a source's webhook endpoint to the pipeline the
+ * create wizard makes, which updates the connection and the new pipeline.
+ */
+export const useCanBindWebhook = (connectionId?: Connection["id"]) => {
+  const { canUpdate } = useConnectionAccess({ connectionId });
+  const { canUpdate: canUpdateNewPipeline } = useNewPipelineAccess();
+  return both(canUpdate, canUpdateNewPipeline);
+};
+
 export const usePipelineAccess = ({
   pipelineId,
   transport,

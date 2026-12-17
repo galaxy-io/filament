@@ -29,6 +29,7 @@ import { useConnectionCanCreatePipeline } from "@/pages/connections/hooks/useCon
 import { useFilamentFlowOpen } from "@/module/hooks";
 import { Flow } from "@/module/types";
 
+import { useCanBindWebhook } from "@/api/queries/access";
 import { createGetPipelineInput, useGetPipelineQuery } from "@/api/queries/pipelines";
 import { createGetWebhookEndpointInput, useGetWebhookEndpointQuery } from "@/api/queries/webhooks";
 
@@ -46,7 +47,10 @@ interface ConnectionDrawerWebhookProps {
 
 const ConnectionDrawerWebhook: FC<ConnectionDrawerWebhookProps> = ({ connection, webhook }) => {
   const openFlow = useFilamentFlowOpen();
-  const canCreatePipeline = useConnectionCanCreatePipeline(connection);
+  const canCreateFromSource = useConnectionCanCreatePipeline(connection);
+  // This pipeline exists to route the webhooks, so it binds the endpoint.
+  const canBindWebhook = useCanBindWebhook(connection.id);
+  const canCreatePipeline = canCreateFromSource && canBindWebhook !== false;
   const { data, error, isError, isFetched, isLoading } = useGetWebhookEndpointQuery({
     input: createGetWebhookEndpointInput(connection.id),
     options: { retry: false },
