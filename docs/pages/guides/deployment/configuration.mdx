@@ -286,6 +286,10 @@ true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 When `AUTH_PROVIDER` is unset, the API and web application are unauthenticated.
 </Warning>
 
+With Zitadel or Keycloak, signing in needs a Filament role in the identity
+provider. Before this release, a Zitadel session needed none, so give each
+Zitadel user without a role one before upgrading.
+
 #### Gateway headers
 
 With `AUTH_PROVIDER=proxy`, Filament trusts identity from an authenticating gateway in front of it, such as oauth2-proxy or Pomerium. Sign-in happens at the gateway. The gateway sets these headers on every request.
