@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	authn "github.com/galaxy-io/modules/identity"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/galaxy-io/filament"
@@ -29,7 +30,6 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/uiconfig"
 	ctlpg "github.com/galaxy-io/filament/datastore/postgres"
 	"github.com/galaxy-io/filament/eventbus"
-	authn "github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/internal/modules/orchestrator"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/ui"
