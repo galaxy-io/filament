@@ -123,6 +123,10 @@ func (t *Sink) Commit(ctx context.Context) error {
 		return err
 	}
 	if !t.transactionalWrites {
+		if err := t.commitReplacements(ctx); err != nil {
+			t.session.lifecycle.Fail(err)
+			return errors.Join(err, t.replacements.rollback(ctx))
+		}
 		return t.session.lifecycle.MarkCommitted()
 	}
 	e := t.session.active
@@ -144,7 +148,7 @@ func (t *Sink) Abort(ctx context.Context) error {
 		return err
 	}
 	if !t.transactionalWrites {
-		if err := t.abortSnapshot(ctx); err != nil {
+		if err := t.replacements.rollback(ctx); err != nil {
 			return err
 		}
 		return t.session.lifecycle.MarkAborted()
@@ -179,7 +183,7 @@ func (t *Sink) Close(ctx context.Context) error {
 		return err
 	}
 	var err error
-	if t.session.active != nil {
+	if t.session.active != nil || t.replacements.tx != nil {
 		err = t.Abort(ctx)
 	}
 	t.release()

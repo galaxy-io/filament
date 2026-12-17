@@ -22,7 +22,7 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 			t.session.lifecycle.Fail(result)
 		}
 	}()
-	if err := t.session.lifecycle.CheckApply(); err != nil {
+	if err := t.session.lifecycle.CheckApplyResource(b.Resource); err != nil {
 		return filament.WriteReceipt{}, err
 	}
 	if t.transactionalWrites {
@@ -38,6 +38,9 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if tbl == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: no schema ensured for resource %q", b.Resource)
 	}
+	if t.modeFor(b.Resource) != opts.Policy.Capability.Mode {
+		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: write mode changed for resource %q", b.Resource)
+	}
 	switch opts.Policy.Capability.Mode {
 	case filament.WriteReplace:
 		policy := opts.Policy
@@ -45,7 +48,7 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)
 		}
-		return t.write(ctx, tbl, b)
+		return t.stageReplacement(ctx, tbl, b)
 	case filament.WriteAppend:
 		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)
