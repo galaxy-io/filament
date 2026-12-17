@@ -48,7 +48,7 @@ func decodeTable(resp *http.Response, d *conform.Destination) error {
 			Type      string `json:"type_name"`
 			Precision int    `json:"type_precision"`
 			Scale     int    `json:"type_scale"`
-			Nullable  bool
+			Nullable  *bool
 		}
 		Constraints []struct {
 			Key *struct {
@@ -65,7 +65,7 @@ func decodeTable(resp *http.Response, d *conform.Destination) error {
 		}
 	}
 	for _, f := range table.Columns {
-		c := dbprofile.Column{Name: f.Name, Type: f.Type, Precision: f.Precision, Scale: f.Scale, Nullable: f.Nullable}
+		c := dbprofile.Column{Name: f.Name, Type: f.Type, Precision: f.Precision, Scale: f.Scale, Nullable: f.Nullable == nil || *f.Nullable}
 		if c.Type == "BYTE" {
 			c.Type = "int8"
 		}

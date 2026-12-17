@@ -27,7 +27,7 @@ func TestLocalAppendIntegration(t *testing.T) {
 	policy := writePolicy(filament.WriteAppend, nil)
 	sink := openLocalSink(t, ctx, path, "append-run", policy, 1, schema)
 
-	live, err := sink.DestinationColumns(ctx, "events")
+	live, err := sink.DestinationColumns(ctx, "EvEnTs")
 	if err != nil || len(live.Fields) != len(schema.Fields) {
 		t.Fatalf("live columns: %+v, %v", live, err)
 	}

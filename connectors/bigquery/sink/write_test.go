@@ -990,12 +990,12 @@ func TestBigNumericLimits(t *testing.T) {
 
 func TestDestinationMetadata(t *testing.T) {
 	s, fake := newFixture(t, filament.IngestionFullAppend, "costs")
-	fake.tables["costs"] = json.RawMessage(`{"schema":{"fields":[{"name":"id","type":"STRING","mode":"REQUIRED","maxLength":"6"},{"name":"cost","type":"BIGNUMERIC","precision":"50","scale":"14"}]},"tableConstraints":{"primaryKey":{"columns":["id"]}}}`)
+	fake.tables["costs"] = json.RawMessage(`{"schema":{"fields":[{"name":"id","type":"STRING","mode":"REQUIRED","maxLength":"6"},{"name":"count","type":"INTEGER"},{"name":"cost","type":"BIGNUMERIC","precision":"50","scale":"14"}]},"tableConstraints":{"primaryKey":{"columns":["id"]}}}`)
 	live, err := s.DestinationColumns(t.Context(), "costs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(live.Fields) != 2 || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != "id" || live.Fields[0].Nullable || len(live.Extra["id"]) != 1 {
+	if len(live.Fields) != 3 || live.Fields[1].Logical != rowmodel.LogicalInt64 || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != "id" || live.Fields[0].Nullable || len(live.Extra["id"]) != 1 {
 		t.Fatalf("table: %+v", live)
 	}
 	plan, err := conform.Compile(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "cost", Logical: rowmodel.LogicalDecimal}}}, conform.Profile{}, typeProfile, conform.WithColumns(live))

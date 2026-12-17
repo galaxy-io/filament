@@ -100,12 +100,12 @@ func TestDecodeStatementNon2xxIsError(t *testing.T) {
 }
 
 func TestCatalogColumnSizes(t *testing.T) {
-	const body = `{"columns":[{"name":"id","type_name":"LONG","nullable":false},{"name":"cost","type_name":"DECIMAL","type_precision":12,"type_scale":3,"nullable":true}],"table_constraints":[{"primary_key_constraint":{"child_columns":["id"]}}]}`
+	const body = `{"columns":[{"name":"id","type_name":"LONG","nullable":false},{"name":"cost","type_name":"DECIMAL","type_precision":12,"type_scale":3,"nullable":true},{"name":"note","type_name":"STRING"}],"table_constraints":[{"primary_key_constraint":{"child_columns":["id"]}}]}`
 	var d conform.Destination
 	if err := decodeTable(&http.Response{Body: io.NopCloser(strings.NewReader(body))}, &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Fields) != 2 || len(d.PrimaryKey) != 1 || d.PrimaryKey[0] != "id" || d.Fields[0].Nullable || d.Fields[1].Scale != 3 || d.Fields[1].Precision != 12 {
+	if len(d.Fields) != 3 || !d.Fields[2].Nullable || !d.Fields[1].Nullable || len(d.PrimaryKey) != 1 || d.PrimaryKey[0] != "id" || d.Fields[0].Nullable || d.Fields[1].Scale != 3 || d.Fields[1].Precision != 12 {
 		t.Fatalf("table: %+v", d)
 	}
 }

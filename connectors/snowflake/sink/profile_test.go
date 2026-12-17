@@ -38,12 +38,12 @@ func TestSessionTimezone(t *testing.T) {
 
 func TestDescribeColumn(t *testing.T) {
 	var d conform.Destination
-	for _, typ := range []string{"VARCHAR(20000000)", "NUMBER(12, 3)", "TIMESTAMP_TZ(3)", "BINARY(9000000)", "VECTOR(FLOAT, 3)"} {
+	for _, typ := range []string{"VARCHAR(20000000)", "NUMBER(12, 3)", "TIMESTAMP_TZ(3)", "BINARY(9000000)", "VECTOR(FLOAT, 3)", "VARCHAR(16777216) COLLATE 'fr'"} {
 		if err := describeColumn(&d, dbprofile.Column{Name: typ}, typ); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(d.Fields) != 5 || d.Fields[4].Native != "VECTOR" {
+	if len(d.Fields) != 6 || d.Fields[5].Length != 16777216 || d.Fields[4].Native != "VECTOR" {
 		t.Fatal(d.Fields)
 	}
 	if err := describeColumn(&d, dbprofile.Column{Name: "bad"}, "NUMBER(bad)"); err == nil {

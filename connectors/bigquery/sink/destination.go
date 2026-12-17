@@ -34,6 +34,8 @@ func addMetadata(d *conform.Destination, m *bigquery.TableMetadata) {
 			d.Add(f.Name, conform.Unsupported{Reason: "nested BigQuery field"})
 		}
 		switch f.Type {
+		case bigquery.IntegerFieldType:
+			c.Type = "bigint"
 		case bigquery.NumericFieldType, bigquery.BigNumericFieldType:
 			c.Type = "decimal"
 			c.Precision, c.Scale = int(f.Precision), int(f.Scale)

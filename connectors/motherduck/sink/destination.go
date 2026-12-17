@@ -13,6 +13,15 @@ import (
 	"github.com/galaxy-io/filament/connectors/internal/dbprofile"
 )
 
+func (s *Sink) tableFilter(resource string) string {
+	database := "current_database()"
+	if s.database != "" {
+		database = quoteLiteral(s.database)
+	}
+	return "lower(schema_name)=lower(" + quoteLiteral(s.schema) + ") AND lower(table_name)=lower(" +
+		quoteLiteral(resource) + ") AND lower(database_name)=lower(" + database + ")"
+}
+
 // DestinationColumns reads the existing table before the runner plans its writes.
 func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform.Destination, error) {
 	d := conform.Destination{FoldNames: true}
@@ -27,12 +36,7 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 	defer s.put(conn)
 	query := `SELECT c.column_name,c.data_type,c.is_nullable,COALESCE(c.numeric_precision,0),COALESCE(c.numeric_scale,0),
  EXISTS (SELECT 1 FROM duckdb_constraints() k WHERE k.table_oid=c.table_oid AND k.database_oid=c.database_oid AND k.constraint_type='PRIMARY KEY' AND list_contains(k.constraint_column_names,c.column_name))
- FROM duckdb_columns() c WHERE schema_name=` + quoteLiteral(s.schema) + " AND table_name=" + quoteLiteral(resource)
-	if s.database != "" {
-		query += " AND database_name=" + quoteLiteral(s.database)
-	} else {
-		query += " AND database_name=current_database()"
-	}
+ FROM duckdb_columns() c WHERE ` + s.tableFilter(resource)
 	rows, err := conn.conn.(driver.QueryerContext).QueryContext(ctx, query, nil)
 	if err != nil {
 		return d, err

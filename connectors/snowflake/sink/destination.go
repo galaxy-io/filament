@@ -64,8 +64,12 @@ func describeColumn(d *conform.Destination, c dbprofile.Column, typ string) erro
 		return nil
 	}
 	if has {
-		size, scale, pair := strings.Cut(strings.TrimSuffix(mod, ")"), ",")
-		n, err := strconv.Atoi(size)
+		modifier, _, closed := strings.Cut(mod, ")")
+		if !closed {
+			return fmt.Errorf("unterminated Snowflake type for column %q", c.Name)
+		}
+		size, scale, pair := strings.Cut(modifier, ",")
+		n, err := strconv.Atoi(strings.TrimSpace(size))
 		if err != nil {
 			return fmt.Errorf("invalid Snowflake size for column %q", c.Name)
 		}
