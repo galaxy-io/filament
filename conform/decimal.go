@@ -61,6 +61,8 @@ type Decimal struct {
 	// these say.
 	NaN      bool
 	Infinity bool
+	// InfinityUnboundedOnly limits infinity support to decimals without a declared precision.
+	InfinityUnboundedOnly bool
 	// Text reports that a decimal which travels as text, one with no
 	// declared precision or with more than 38 digits, is kept as that text.
 	// It then holds every spelling: any length, the special values, exponent
@@ -77,6 +79,10 @@ type Decimal struct {
 	// size with a scale from zero to its precision, which loses nothing.
 	AnyScale      bool
 	ExtendedScale bool // Live database columns may round to negative scales or scales above precision.
+}
+
+func (d Decimal) holdsInfinity(precision int) bool {
+	return d.Infinity && (!d.InfinityUnboundedOnly || precision <= 0)
 }
 
 // Kind implements Constraint.
@@ -151,7 +157,7 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		// Text is the only storage that carries a special value or a
 		// spelling that is not plain digits.
 		step.nan = !step.outText || ((src.NaN || src.Text) && !dst.NaN)
-		step.inf = !step.outText || ((src.Infinity || src.Text) && !dst.Infinity)
+		step.inf = !step.outText || ((src.holdsInfinity(f.Precision) || src.Text) && !dst.holdsInfinity(prec))
 		step.plain = src.Text && !dst.Text
 	}
 	if !resize && !step.int64Limit && !step.int256Limit && landed.Native == f.Native && !step.nan && !step.inf && !step.plain {

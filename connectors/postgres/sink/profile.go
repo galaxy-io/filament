@@ -13,7 +13,7 @@ const maxFieldBytes = 1<<30 - 1
 
 // typeProfile is what Postgres's types hold. numeric takes a declared
 // precision of up to 1000 digits or none at all, and holds NaN and, since
-// Postgres 14, the infinities. It parses its input, so the text of a wide
+// Postgres 14, the infinities in unconstrained numeric. The text of a wide
 // decimal must be plain digits. real and double precision hold every IEEE
 // value. Dates and timestamps start at Julian day zero and hold the infinity
 // sentinels. A timestamp ends in 294276 AD, past what the engine's
@@ -34,7 +34,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalInt16:   {conform.Number{}},
 		rowmodel.LogicalInt32:   {conform.Number{}},
 		rowmodel.LogicalInt64:   {conform.Number{}},
-		rowmodel.LogicalDecimal: {conform.Decimal{ExtendedScale: true, MaxPrecision: 1000, MaxScale: 1000, Unbounded: true, NaN: true, Infinity: true}},
+		rowmodel.LogicalDecimal: {conform.Decimal{ExtendedScale: true, MaxPrecision: 1000, MaxScale: 1000, Unbounded: true, NaN: true, Infinity: true, InfinityUnboundedOnly: true}},
 		rowmodel.LogicalFloat32: {special, conform.Number{}},
 		rowmodel.LogicalFloat64: {special, conform.Number{}},
 		rowmodel.LogicalDate: {conform.Temporal{
@@ -70,6 +70,8 @@ func profileFor(serverVersion int) conform.Profile {
 		return typeProfile
 	}
 	types := maps.Clone(typeProfile.Types)
-	types[rowmodel.LogicalDecimal] = []conform.Constraint{conform.Decimal{ExtendedScale: true, MaxPrecision: 1000, MaxScale: 1000, Unbounded: true, NaN: true}}
+	numeric := types[rowmodel.LogicalDecimal][0].(conform.Decimal)
+	numeric.Infinity = false
+	types[rowmodel.LogicalDecimal] = []conform.Constraint{numeric}
 	return conform.Profile{Types: types}
 }

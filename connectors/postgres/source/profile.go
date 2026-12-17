@@ -27,7 +27,7 @@ var typeProfile = func() conform.Profile {
 	}
 	text := conform.Text{MaxBytes: maxFieldBytes, InvalidUTF8: true}
 	return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{
-		rowmodel.LogicalDecimal: {conform.Decimal{MaxPrecision: 1000, MaxScale: 1000, Unbounded: true, NaN: true, Infinity: true, AnyScale: true}},
+		rowmodel.LogicalDecimal: {conform.Decimal{MaxPrecision: 1000, MaxScale: 1000, Unbounded: true, NaN: true, Infinity: true, InfinityUnboundedOnly: true, AnyScale: true}},
 		rowmodel.LogicalFloat32: {special},
 		rowmodel.LogicalFloat64: {special},
 		rowmodel.LogicalDate: {conform.Temporal{
