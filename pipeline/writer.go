@@ -109,7 +109,8 @@ func (p *Pipeline) truncate(ctx context.Context, sink filament.BaselineSink, res
 }
 
 func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch *filament.EpochRef, gate *resourceGate) (ok bool) {
-	defer b.Release()
+	// Conformance may replace the batch, so release whichever one is current.
+	defer func() { b.Release() }()
 	// A sink that panics fails the run, not the worker. A panic is a bug, not a
 	// data condition, so it is never scoped to one resource.
 	defer func() {
@@ -130,6 +131,12 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		return true
 	}
 
+	// Fit the batch to the sink's types before anything reads it: the contract
+	// check, the read-side CRC and the sink all see the fitted rows.
+	if b, ok = p.conformBatch(b); !ok {
+		return false
+	}
+
 	// Validate the negotiated contract before invoking any destination effect.
 	if p.stream != nil {
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
@@ -144,15 +151,9 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		p.reject(b, p.dropCause(gate))
 		return false
 	}
-	if p.prepareSchema != nil {
-		p.registryMu.Lock()
-		registered := p.schemas[b.Resource]
-		p.registryMu.Unlock()
-		registered.preparation.once.Do(func() { registered.preparation.err = p.prepareSchema(ctx, b.Resource, registered.output.Clone()) })
-		if err := registered.preparation.err; err != nil {
-			p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("prepare schema for %s: %w", b.Resource, err))})
-			return false
-		}
+	if err := p.prepare(ctx, b.Resource); err != nil {
+		p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("prepare schema for %s: %w", b.Resource, err))})
+		return false
 	}
 	readCRC := b.IntegrityCRC()
 	opts := filament.ApplyOptions{Policy: policy}
@@ -211,6 +212,21 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		events.ChunkDivergenceEvent{CRC: readCRC}))
 	p.drop(b, Failure{Resource: b.Resource, Scope: ScopeIntegrity, Err: sinkWriteError(fmt.Errorf("write %s seq %d: CRC divergence: read %08x, write %08x", b.Resource, b.Seq, readCRC, receipt.WriteCRC))})
 	return false
+}
+
+// prepare materializes a resource's landed schema once, before its first
+// Apply, and returns that first result to every later batch.
+func (p *Pipeline) prepare(ctx context.Context, resource string) error {
+	if p.prepareSchema == nil {
+		return nil
+	}
+	p.registryMu.Lock()
+	registered := p.schemas[resource]
+	p.registryMu.Unlock()
+	registered.preparation.once.Do(func() {
+		registered.preparation.err = p.prepareSchema(ctx, resource, registered.landed())
+	})
+	return registered.preparation.err
 }
 
 // knownNewKeys reports whether a batch's rows may land as plain inserts: its
