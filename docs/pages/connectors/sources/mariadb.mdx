@@ -129,7 +129,8 @@ these changes to a CDC table, fix the cause and resync the table.
   rows it removes
 - A change inside an XA transaction
 - A change logged as a statement, or without all its columns, by a session that
-  changed `binlog_format` or `binlog_row_image`
+  changed `binlog_format` or `binlog_row_image`. A statement does not say which
+  tables it changed, so resync every table on the pipeline
 
 A run also refuses these.
 

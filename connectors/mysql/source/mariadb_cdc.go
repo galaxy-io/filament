@@ -121,8 +121,9 @@ func (s *Source) checkCapturable(ctx context.Context, table string, dec *rowDeco
 	}
 	for _, f := range dec.schema.Fields {
 		switch {
-		// The attribute as MariaDB prints it. An enum or set may name a member
-		// COMPRESSED.
+		// An enum or set has neither attribute, and its members may read like one.
+		case strings.HasPrefix(f.Native, "enum(") || strings.HasPrefix(f.Native, "set("):
+		// The attribute as MariaDB prints it.
 		case strings.Contains(f.Native, "/*M!100301 COMPRESSED*/"):
 			return fmt.Errorf("mariadb cdc: %q has the compressed column %q, which the binlog carries in a form that cannot be read; remove COMPRESSED from the column, or leave the table off the CDC pipeline", table, f.Name)
 		case strings.Contains(f.Native, "mariadb-5.3"):

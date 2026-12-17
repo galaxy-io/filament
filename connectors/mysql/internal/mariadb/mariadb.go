@@ -33,9 +33,11 @@ type Querier interface {
 // stores JSON as longtext with a column check of json_valid on itself, which is
 // the only trace of the declaration it keeps.
 func JSONColumns(ctx context.Context, q Querier, database, table string) (map[string]bool, error) {
-	const query = `SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
-WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? AND LEVEL = 'Column'`
-	rows, err := q.QueryContext(ctx, query, database, table)
+	// A column check is named for its column.
+	const query = `SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS c
+JOIN information_schema.COLUMNS k ON k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.COLUMN_NAME = c.CONSTRAINT_NAME
+WHERE c.CONSTRAINT_SCHEMA = ? AND c.TABLE_NAME = ? AND c.LEVEL = 'Column' AND k.DATA_TYPE = 'longtext'`
+	rows, err := q.QueryContext(ctx, query, database, table, database, table)
 	if err != nil {
 		return nil, fmt.Errorf("check constraints of %q: %w", table, err)
 	}
@@ -46,9 +48,20 @@ WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? AND LEVEL = 'Column'`
 		if err := rows.Scan(&column, &clause); err != nil {
 			return nil, fmt.Errorf("check constraints of %q: %w", table, err)
 		}
-		if clause == "json_valid(`"+strings.ReplaceAll(column, "`", "``")+"`)" {
+		if isJSONCheck(clause, column) {
 			out[column] = true
 		}
 	}
 	return out, rows.Err()
+}
+
+// isJSONCheck reports whether clause is json_valid of column alone. The server
+// quotes the name as the reading session's sql_mode says.
+func isJSONCheck(clause, column string) bool {
+	for _, quote := range []string{"`", `"`} {
+		if clause == "json_valid("+quote+strings.ReplaceAll(column, quote, quote+quote)+quote+")" {
+			return true
+		}
+	}
+	return false
 }

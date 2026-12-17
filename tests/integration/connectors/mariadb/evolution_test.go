@@ -71,6 +71,7 @@ func TestMariaDBUnsupportedTableFeatures(t *testing.T) {
 			{Name: "id", Logical: rowmodel.LogicalInt64},
 			{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
 			{Name: "doc", Logical: rowmodel.LogicalJSON, Nullable: true},
+			{Name: "raw", Logical: rowmodel.LogicalBytes, Nullable: true},
 		}}
 		for _, change := range []string{
 			"MODIFY COLUMN id BIGINT UNSIGNED NOT NULL",
@@ -81,6 +82,8 @@ func TestMariaDBUnsupportedTableFeatures(t *testing.T) {
 			"MODIFY COLUMN name LONGTEXT DEFAULT 'NULL'",
 			"MODIFY COLUMN name LONGTEXT CHECK (name <> '')",
 			"MODIFY COLUMN doc LONGTEXT",
+			// Only a longtext column with this check is a JSON column.
+			"MODIFY COLUMN raw LONGBLOB CHECK (json_valid(raw))",
 		} {
 			database := "drift_" + uuid.NewString()[:8]
 			if err := ensure(ctx, t, db, database, model); err != nil {
@@ -91,6 +94,20 @@ func TestMariaDBUnsupportedTableFeatures(t *testing.T) {
 			}
 			if err := ensure(ctx, t, db, database, model); !errors.Is(err, schema.ErrBlocked) {
 				t.Errorf("%s: admitted: %v", change, err)
+			}
+		}
+	})
+}
+
+// The server prints a check with the quotes of the reading session's sql_mode.
+func TestMariaDBReconcileWithANSIQuotes(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		global(ctx, t, db, "sql_mode", "ANSI_QUOTES,STRICT_TRANS_TABLES")
+		database := "ansi_" + uuid.NewString()[:8]
+		model := evolutionModel()
+		for range 2 {
+			if err := ensure(ctx, t, db, database, model); err != nil {
+				t.Fatal(err)
 			}
 		}
 	})

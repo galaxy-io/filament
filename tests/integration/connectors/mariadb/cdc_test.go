@@ -421,6 +421,22 @@ func TestMariaDBChangeCaptureWithPreferredTLS(t *testing.T) {
 	})
 }
 
+// An enum's members are data, even ones that read like the attributes of a
+// column that cannot be captured.
+func TestMariaDBChangeCaptureReadsMembersNamingAttributes(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		exec(ctx, t, db.DB, "CREATE TABLE members (id int PRIMARY KEY, v enum('mariadb-5.3','current')); INSERT INTO members VALUES (1, 'mariadb-5.3')")
+		c := newCapture(t, db, "members")
+		if got, want := c.run(ctx), []string{"members insert 1"}; !slices.Equal(got, want) {
+			t.Fatalf("bootstrap = %v, want %v", got, want)
+		}
+		exec(ctx, t, db.DB, "INSERT INTO members VALUES (2, 'mariadb-5.3')")
+		if got, want := c.run(ctx), []string{"members insert 2"}; !slices.Equal(got, want) {
+			t.Fatalf("changes = %v, want %v", got, want)
+		}
+	})
+}
+
 func TestMariaDBChangeCaptureWithoutSnapshot(t *testing.T) {
 	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
 		exec(ctx, t, db.DB, "CREATE TABLE later (id int PRIMARY KEY); INSERT INTO later VALUES (1)")

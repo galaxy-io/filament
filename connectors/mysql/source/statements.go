@@ -7,15 +7,15 @@ import (
 // statementTokens splits a statement as this server runs it. MariaDB also
 // executes the text of its own comments, which open with M!.
 func (f flavor) statementTokens(q string) []string {
-	if f == flavorMariaDB {
-		q = strings.ReplaceAll(q, "/*M!", "/*!")
-	}
-	return statementTokens(q)
+	return tokenize(q, f == flavorMariaDB)
 }
 
 // statementTokens keeps quoted names and strings intact so their contents
 // never match keywords. MySQL retains comments in binlog query events.
-func statementTokens(q string) []string {
+func statementTokens(q string) []string { return tokenize(q, false) }
+
+// tokenize splits q, reading the text of M! comments too when mariadb is set.
+func tokenize(q string, mariadb bool) []string {
 	var tokens []string
 	for q != "" {
 		switch {
@@ -25,9 +25,13 @@ func statementTokens(q string) []string {
 			_, q, _ = strings.Cut(q, "\n")
 		case strings.HasPrefix(q, "/*"):
 			body, rest, _ := strings.Cut(q[2:], "*/")
-			if sql, ok := strings.CutPrefix(body, "!"); ok {
+			sql, ok := strings.CutPrefix(body, "!")
+			if !ok && mariadb {
+				sql, ok = strings.CutPrefix(body, "M!")
+			}
+			if ok {
 				// Version comments can contain executable clauses.
-				tokens = append(tokens, statementTokens(strings.TrimLeft(sql, "0123456789"))...)
+				tokens = append(tokens, tokenize(strings.TrimLeft(sql, "0123456789"), mariadb)...)
 			}
 			q = rest
 		case q[0] == '\'' || q[0] == '"' || q[0] == '`':
