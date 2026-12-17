@@ -21,7 +21,7 @@ var typeProfile = func() conform.Profile {
 	}
 	text := conform.Text{NUL: true}
 	return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{
-		rowmodel.LogicalDecimal:     {conform.Decimal{KeepNative: true, MaxPrecision: maxBigNumericIntegral + maxBigNumericScale, MaxScale: maxDecimalPrecision, Text: true}},
+		rowmodel.LogicalDecimal:     {conform.Decimal{KeepNative: true, Int256At77: true, MaxPrecision: bigNumericPrecision, MaxScale: maxDecimalPrecision, Text: true}},
 		rowmodel.LogicalFloat32:     {special},
 		rowmodel.LogicalFloat64:     {special},
 		rowmodel.LogicalDate:        {calendar},

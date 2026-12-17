@@ -40,7 +40,7 @@ func addMetadata(d *conform.Destination, m *bigquery.TableMetadata) {
 			if c.Precision == 0 {
 				c.Precision, c.Scale = 38, 9
 				if f.Type == bigquery.BigNumericFieldType {
-					c.Precision, c.Scale = 76, 38
+					c.Precision, c.Scale = bigNumericPrecision, maxBigNumericScale
 				}
 			}
 			if f.Type == bigquery.BigNumericFieldType {
