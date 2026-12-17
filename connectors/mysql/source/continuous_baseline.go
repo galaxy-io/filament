@@ -49,6 +49,15 @@ import (
 // landing name, and lands a subset of the same rows, as the contract for
 // KnownNewKeys requires.
 //
+// A window lands its whole range or nothing, because a replay that stopped at
+// a count of rows or bytes could stop at another key than the landing it
+// repeats. Rows that gained their keys since the range was planned can make it
+// too large to hold. They are the binlog's, so the window is read again
+// without them once the binlog has delivered them. If the rows left are too
+// large too, the epoch lands none and certifies a cut, the key the next
+// window stops at. The rows a replay may land only ever shrink, so a range that
+// was landed whole is never cut later.
+//
 // Comparing a binlog key to a window's range happens in Go, which knows the
 // order of integers and of bytes but not of a collation. A table whose key is
 // anything else reads windows that merge every row, at the binlog's position.
@@ -93,11 +102,16 @@ type baselineAnchor struct {
 // baselineProgress is the cursor's opaque token. Next is the last key landed,
 // empty before the first window. Hi is the last key of the next window, empty
 // when it runs to the end of the table, and Since the GTID set it was planned
-// at. Merged windows have no planned range.
+// at. Cut is where the next window stops short of Hi, whose changes the binlog
+// applies all the same, or empty when it does not. Merged windows have no
+// planned range.
 type baselineProgress struct {
 	Next  []string `json:"next,omitempty"`
+	Cut   []string `json:"cut,omitempty"`
 	Hi    []string `json:"hi,omitempty"`
 	Since string   `json:"since,omitempty"`
+	// RowLimit stays fixed through cuts and replays even if page_size changes.
+	RowLimit int `json:"row_limit,omitempty"`
 }
 
 // baselineCursor is the decoded streamkit.BaselineCursor of one table.
@@ -107,6 +121,14 @@ type baselineCursor struct {
 	baselineAnchor
 	baselineProgress
 	Done bool
+}
+
+// through is the last key the next window reads, empty for the table's end.
+func (c baselineCursor) through() []string {
+	if len(c.Cut) > 0 {
+		return c.Cut
+	}
+	return c.Hi
 }
 
 func (c baselineCursor) generic() (streamkit.BaselineCursor, error) {
@@ -123,12 +145,12 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 	if c.ID == "" || len(c.Keys) == 0 || len(c.Keys) != len(c.Types) || g.Owed {
 		return c, errors.New("mysql: baseline cursor out of range")
 	}
-	for _, key := range [][]string{c.Next, c.Hi} {
+	for _, key := range [][]string{c.Next, c.Cut, c.Hi} {
 		if len(key) != 0 && len(key) != len(c.Keys) {
 			return c, errors.New("mysql: baseline cursor key out of range")
 		}
 	}
-	if c.Merge != (c.Since == "") {
+	if c.Merge != (c.Since == "") || c.RowLimit < 0 {
 		return c, errors.New("mysql: baseline cursor out of range")
 	}
 	return c, nil
@@ -241,9 +263,10 @@ func (t *baselineTable) plan(c baselineCursor) error {
 // heldWindow is a window's rows and their order keys, kept until the binlog
 // reaches every transaction its snapshot could see.
 type heldWindow struct {
-	rows [][][]byte
-	keys []string
-	more bool // only a prefix of the planned range fit
+	rows        [][][]byte
+	keys        []string
+	more        bool   // only a prefix of the window's range fit
+	overflowKey string // first row that did not fit
 	// bytes is what the rows take.
 	bytes int64
 	// end is where the binlog ended once the window's snapshot was open:
@@ -251,6 +274,12 @@ type heldWindow struct {
 	// gtid_executed then, which the binlog reaches about as soon.
 	end     gomysql.Position
 	through *gomysql.MysqlGTIDSet
+}
+
+// superseded reports whether the binlog changed a held row or the first
+// row that did not fit. Either change can let the rest of the range fit.
+func (h *heldWindow) superseded(changed map[string]bool) bool {
+	return changed[h.overflowKey] || slices.ContainsFunc(h.keys, func(key string) bool { return changed[key] })
 }
 
 // owns reports whether the binlog applies a change to a row in transaction
@@ -524,18 +553,29 @@ func (s *binlogSession) estimateRowBytes(ctx context.Context, t *baselineTable) 
 }
 
 // Ready reads a window of a table whose keys Go orders, and holds it until the
-// binlog has read every transaction its snapshot could see.
+// binlog has read every transaction its snapshot could see. A window that did
+// not fit is read again if the binlog changed a row that affected the cut.
+// Each read leaves out every change the binlog has delivered, so
+// the loop ends.
 func (s *binlogSession) Ready(ctx context.Context, table string) (bool, error) {
 	t := s.baseline.table(table)
 	if t == nil || t.cursor == nil || t.kinds == nil {
 		return true, nil
 	}
-	if t.held == nil {
-		if err := s.holdWindow(ctx, t); err != nil {
-			return false, err
+	for {
+		if t.held == nil {
+			if err := s.holdWindow(ctx, t); err != nil {
+				return false, err
+			}
 		}
+		if s.inflight != "" || s.read.Name == "" || s.read.Compare(t.held.end) < 0 {
+			return false, nil
+		}
+		if !t.held.more || !t.held.superseded(t.changed) {
+			return true, nil
+		}
+		t.held = nil
 	}
-	return s.inflight == "" && s.read.Name != "" && s.read.Compare(t.held.end) >= 0, nil
 }
 
 // Awaiting names the log position the held window of table waits for the
@@ -549,19 +589,25 @@ func (s *binlogSession) Awaiting(table string) (filament.Position, bool) {
 	return gtidPosition(t.held.through), true
 }
 
-// holdWindow reads t's planned range at a snapshot that sees every
-// transaction the binlog delivered.
+// holdWindow reads t's next window at a snapshot that sees every transaction
+// the binlog delivered, without the rows the binlog is known to have changed.
 func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error {
 	c := t.cursor
+	limit := c.RowLimit
+	if limit == 0 {
+		// Older cursors lack a row limit. Let the byte cap decide the cut.
+		// Every held row costs at least one column header.
+		limit = windowBytes / heldRowBytes
+	}
 	h := &heldWindow{}
 	err := s.inSnapshot(ctx, func(q querier) error {
-		where, args := rangeWhere(t.pks, c.Next, c.Hi)
-		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), s.source.windowRows()+1), args...)
+		where, args := rangeWhere(t.pks, c.Next, c.through())
+		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), limit+len(t.changed)+1), args...)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-		return h.read(rows, t, s.source.windowRows())
+		return h.read(rows, t, limit)
 	})
 	if err != nil {
 		return fmt.Errorf("mysql continuous: baseline %s: %w", t.name, err)
@@ -596,12 +642,16 @@ func (h *heldWindow) read(rows *sql.Rows, t *baselineTable, limit int) error {
 		if err != nil {
 			return err
 		}
+		if t.changed[string(key)] {
+			continue
+		}
 		size := int64(len(key) + 40) // key string and row slice headers
 		for _, v := range raw {
 			size += int64(len(v)) + heldRowBytes
 		}
 		if len(h.rows) >= limit || (len(h.rows) > 0 && h.bytes+size > windowBytes) {
 			h.more = true
+			h.overflowKey = string(key)
 			break
 		}
 		h.bytes += size
@@ -745,14 +795,22 @@ func (s *binlogSession) planNext(ctx context.Context, w *streamkit.BaselineWindo
 		return c, err
 	}
 	c.Since = string(w.At.Value)
+	c.RowLimit = s.source.windowRows()
 	return c, t.plan(c)
 }
 
-// landWindow lands the held rows no change reached, and plans the next range.
+// landWindow lands the held rows no change reached, and plans the next range. A
+// window that did not fit lands nothing and is cut to the rows it holds.
 func (s *binlogSession) landWindow(ctx context.Context, w *streamkit.BaselineWindow, t *baselineTable, c baselineCursor) (baselineCursor, error) {
 	h := t.held
 	if h == nil {
 		return c, errors.New("window landed before it was read")
+	}
+	if h.more {
+		c.Cut = t.keyOf(h.rows[len(h.rows)-1])
+		// The next window is the rows held.
+		h.more = false
+		return c, nil
 	}
 	if err := w.KnownNewKeys(ctx, landingName(t.name, c)); err != nil {
 		return c, err
@@ -772,17 +830,13 @@ func (s *binlogSession) landWindow(ctx context.Context, w *streamkit.BaselineWin
 			return c, err
 		}
 	}
-	if h.more {
+	if len(c.Cut) > 0 {
 		// The binlog already owns the full planned range. Preserve Hi, Since
 		// and the changed keys for its unread suffix, including across restarts.
-		last := h.rows[len(h.rows)-1]
-		c.Next = make([]string, len(t.keyIdx))
-		for i, idx := range t.keyIdx {
-			c.Next[i] = t.pks[i].checkpointValue(last[idx])
-		}
-		t.next = []byte(h.keys[len(h.keys)-1])
+		c.Next, c.Cut = c.Cut, nil
+		t.next, err = t.cursorKey(c.Next)
 		t.held = nil
-		return c, nil
+		return c, err
 	}
 	if len(c.Hi) == 0 {
 		c.Done = true
@@ -793,6 +847,15 @@ func (s *binlogSession) landWindow(ctx context.Context, w *streamkit.BaselineWin
 	}
 	c.Next = c.Hi
 	return s.planNext(ctx, w, t, c)
+}
+
+// keyOf is a held row's key as a cursor stores it.
+func (t *baselineTable) keyOf(row [][]byte) []string {
+	key := make([]string, len(t.keyIdx))
+	for i, idx := range t.keyIdx {
+		key[i] = t.pks[i].checkpointValue(row[idx])
+	}
+	return key
 }
 
 // mergeWindow lands the next page of t's rows after Next, which merge.
@@ -869,7 +932,7 @@ func (s *binlogSession) planWindow(ctx context.Context, t *baselineTable, next [
 // landingName names a window's rows: its anchor and the range the epoch before
 // it certified.
 func landingName(table string, c baselineCursor) string {
-	text, _ := json.Marshal([2][]string{c.Next, c.Hi})
+	text, _ := json.Marshal([2][]string{c.Next, c.through()})
 	return fmt.Sprintf("%s@%s/%x", table, c.ID, sha256.Sum256(text))
 }
 

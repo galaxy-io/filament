@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -24,6 +23,7 @@ import (
 	"github.com/galaxy-io/filament/connectors/http/internal/scalar"
 	"github.com/galaxy-io/filament/connectors/http/internal/timestamps"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
+	"github.com/galaxy-io/filament/connectors/http/obs"
 	"github.com/galaxy-io/filament/connectors/http/pagination"
 	"github.com/galaxy-io/filament/oauth"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -1441,23 +1441,6 @@ func (s *incrementalRecordSink) Checkpoint(resource, token string) error {
 	return target.Checkpoint(resource, token)
 }
 
-// Bind opaque state to the manifest and non-secret connection identity. Token
-// credentials may rotate without invalidating a tenant's export continuation.
-func (s *Source) responseCursorIdentity(res manifest.Resource) string {
-	config := map[string]string{}
-	for key, value := range s.connector.creds {
-		if s.connector.manifest.Config[key].Type != "secret" {
-			config[key] = value
-		}
-	}
-	data, _ := json.Marshal(struct {
-		Resource manifest.Resource
-		BaseURL  string
-		Config   map[string]string
-	}{res, s.connector.manifest.Connection.BaseURL, config})
-	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
 func (s *Source) planResponseCursor(resource string, res manifest.Resource, previous filament.Checkpoint, config filament.ResourceCursorConfig) (filament.Checkpoint, error) {
 	if config.Field != "" || config.LookbackSeconds != 0 {
 		return nil, fmt.Errorf("incremental %q uses source-managed state", resource)
@@ -1467,9 +1450,20 @@ func (s *Source) planResponseCursor(resource string, res manifest.Resource, prev
 	cols := []string{spec.DurableCheckpointKey()}
 	// Bind saved tokens to the exact request and continuation contract.
 	identity := s.responseCursorIdentity(res)
+	if identity == "" {
+		return nil, fmt.Errorf("incremental %q cannot encode response cursor identity", resource)
+	}
 	cp := checkpoint.KeysetCheckpoint{Mode: checkpoint.ModeIncremental, Cols: cols, Types: []string{"string"}, Meta: map[string]string{"response_cursor": identity}, Shards: []checkpoint.KeysetShard{{Key: watermarkKey(spec.Initial)}}}
-	if old, ok := checkpoint.ParseKeyset(previous); ok && old.Mode == checkpoint.ModeIncremental && slices.Equal(old.Cols, cols) && len(old.Shards) == 1 && old.Meta["response_cursor"] == identity {
-		cp.Shards = old.Shards
+	if previous != nil && len(previous.Raw()) != 0 {
+		old, ok := checkpoint.ParseKeyset(previous)
+		switch {
+		case !ok || old.Mode != checkpoint.ModeIncremental || !slices.Equal(old.Cols, cols) || len(old.Shards) != 1:
+			obs.Logger(s.connector.logger).Warn("discarding incompatible response cursor checkpoint, starting fresh export", "resource", resource)
+		case old.Meta["response_cursor"] == identity || s.matchesLegacyResponseCursor(res, old.Meta["response_cursor"]):
+			cp.Shards = old.Shards
+		default:
+			obs.Logger(s.connector.logger).Warn("response cursor identity changed, discarding saved position and starting fresh export", "resource", resource)
+		}
 	}
 	return cp.ToCheckpoint(resource), nil
 }
