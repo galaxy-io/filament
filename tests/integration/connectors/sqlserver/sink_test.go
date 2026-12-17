@@ -127,6 +127,42 @@ func TestSQLServerSink(t *testing.T) {
 		return s.EnsureSchema(ctx, resource, schema)
 	}
 
+	t.Run("column code pages and CLR metadata", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+		CREATE TABLE landing.code_pages (
+			place geography NULL,
+			west varchar(20) COLLATE Latin1_General_100_CI_AS NULL,
+			unicode_text varchar(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NULL,
+			east varchar(3) COLLATE Japanese_CI_AS NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "code_pages", Fields: []rowmodel.Field{
+			{Name: "west", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "unicode_text", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "east", Logical: rowmodel.LogicalString, Nullable: true},
+		}}
+		s, _ := open(t, filament.IngestionFullAppend, model.Resource, model)
+		live, err := s.DestinationColumns(ctx, model.Resource)
+		if err != nil || len(live.Fields) != 4 {
+			t.Fatalf("columns: %v %v", live, err)
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := strings.Repeat("é", 20)
+		raw := testutil.BuildBatch(model.Resource, model, [][]any{{v, v, "日本"}, {"日", "x", "a日"}}, nil)
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if len(changes) != 3 || out.Column(0).ValueStr(0) != v || !out.Column(0).IsNull(1) || out.Column(1).ValueStr(0) != strings.Repeat("é", 10) || out.Column(2).ValueStr(0) != "日" || out.Column(2).ValueStr(1) != "a日" {
+			t.Fatalf("code pages: %v %v", out, changes)
+		}
+	})
+
 	t.Run("legacy datetime bounds", func(t *testing.T) {
 		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
 		CREATE TABLE landing.legacy_dates (dt datetime NULL, sm smalldatetime NULL)`); err != nil {

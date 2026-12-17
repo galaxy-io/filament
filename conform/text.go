@@ -25,17 +25,28 @@ const (
 	RuleTextSpaces = "text.trailing_spaces"
 	// RuleTextNUL: the NUL characters were removed.
 	RuleTextNUL = "text.nul"
-	// RuleTextEncoding: bytes that are not UTF-8 were replaced with U+FFFD.
+	// RuleTextEncoding reports UTF-8 repairs and values nulled because
+	// a destination character set cannot represent them.
 	RuleTextEncoding = "text.encoding"
 )
+
+// Charset measures a string in a destination encoding. Prefix returns the
+// UTF-8 offset of the longest encodable prefix within maxBytes (zero means
+// unlimited), or -1 for an unrepresentable character. It must be safe for
+// concurrent calls.
+type Charset interface {
+	Prefix(v string, maxBytes int) int
+}
 
 // Text bounds a type that travels as text: a string, or JSON, a UUID or an
 // array in its text form. The zero Text holds valid UTF-8 of any length with
 // no NUL character.
 type Text struct {
 	TrimSpaces bool // A fixed CHAR strips trailing spaces on read.
-	// MaxBytes is the longest value the type holds, in bytes of UTF-8. Zero
-	// is no limit.
+	// Charset measures a destination code page. Nil means UTF-8.
+	// A character outside the code page nulls the value.
+	Charset Charset
+	// MaxBytes limits the encoded size. Zero is unbounded.
 	MaxBytes     int
 	MaxUTF16     int // Maximum UTF-16 code units, zero when unbounded.
 	DefaultChars int // Character limit when the destination does not declare one.
@@ -83,7 +94,10 @@ func (textRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		nul:      src.NUL && !dst.NUL,
 		encoding: src.InvalidUTF8 && !dst.InvalidUTF8,
 	}
-	if dst.MaxBytes > 0 && (step.encoding || src.MaxBytes == 0 || src.MaxBytes > dst.MaxBytes) {
+	if dst.Charset != nil {
+		step.charset = dst.Charset
+		step.max = dst.MaxBytes
+	} else if dst.MaxBytes > 0 && (src.Charset != nil || step.encoding || src.MaxBytes == 0 || src.MaxBytes > dst.MaxBytes) {
 		step.max = dst.MaxBytes
 	}
 	chars := dst.MaxChars
@@ -94,7 +108,7 @@ func (textRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		step.chars = chars
 	}
 	step.units = dst.MaxUTF16
-	if step.max == 0 && step.chars == 0 && step.units == 0 && !step.trim && !step.nul && !step.encoding {
+	if step.charset == nil && step.max == 0 && step.chars == 0 && step.units == 0 && !step.trim && !step.nul && !step.encoding {
 		return nil, nil
 	}
 	return step, nil
@@ -105,6 +119,7 @@ type textStep struct {
 	field rowmodel.Field
 	// max is the byte limit to enforce, or zero for none.
 	max, chars, units int
+	charset           Charset
 	// cut reports that a value over the limit is cut rather than nulled.
 	cut                 bool
 	nul, encoding, trim bool
@@ -112,19 +127,22 @@ type textStep struct {
 
 func (s textStep) Field() rowmodel.Field { return s.field }
 
+func (s textStep) firstAltered(c *array.String) int {
+	for i := range c.Len() {
+		if c.IsValid(i) && s.alters(c.Value(i)) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s textStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []Alteration, error) {
 	c, ok := col.(*array.String)
 	if !ok {
 		return nil, nil, fmt.Errorf("a %q column is stored as %s", s.field.Logical, col.DataType())
 	}
 	n := c.Len()
-	first := -1
-	for i := range n {
-		if c.IsValid(i) && s.alters(c.Value(i)) {
-			first = i
-			break
-		}
-	}
+	first := s.firstAltered(c)
 	if first < 0 {
 		col.Retain()
 		return col, nil, nil
@@ -134,6 +152,7 @@ func (s textStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 	defer b.Release()
 	b.Reserve(n)
 	encoding := Alteration{Rule: RuleTextEncoding, Action: ActionReplace}
+	unencodable := Alteration{Rule: RuleTextEncoding, Action: ActionNull}
 	nul := Alteration{Rule: RuleTextNUL, Action: ActionStrip}
 	length := Alteration{Rule: RuleTextLength, Action: ActionTruncate}
 	if !s.cut {
@@ -166,7 +185,13 @@ func (s textStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 			v = strings.ReplaceAll(v, "\x00", "")
 			record(&nul)
 		}
-		if limit := s.limit(v); limit < len(v) {
+		limit := s.limit(v)
+		if limit < 0 {
+			record(&unencodable)
+			b.AppendNull()
+			continue
+		}
+		if limit < len(v) {
 			record(&length)
 			if !s.cut {
 				b.AppendNull()
@@ -181,7 +206,7 @@ func (s textStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, []A
 		b.Append(v)
 	}
 	var out []Alteration
-	for _, a := range [...]Alteration{encoding, nul, length, spaces} {
+	for _, a := range [...]Alteration{encoding, nul, unencodable, length, spaces} {
 		if a.Values > 0 {
 			out = append(out, a)
 		}
@@ -215,7 +240,7 @@ func prefix(v string, limit int) string {
 
 func (s textStep) limit(v string) int {
 	limit := len(v)
-	if s.max > 0 {
+	if s.max > 0 && s.charset == nil {
 		limit = min(limit, s.max)
 	}
 	if s.units > 0 && limit > s.units {
@@ -241,10 +266,14 @@ func (s textStep) limit(v string) int {
 				break
 			}
 			if left == 0 {
-				return i
+				limit = i
+				break
 			}
 			left--
 		}
+	}
+	if s.charset != nil {
+		return s.charset.Prefix(v[:limit], s.max)
 	}
 	return limit
 }
