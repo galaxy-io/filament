@@ -1,0 +1,72 @@
+package dbprofile
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+var errEnum = errors.New("invalid enum declaration")
+
+// EnumLabels parses quoted SQL labels and ClickHouse's numbered labels.
+// Preserve case, embedded quotes, commas, and empty strings.
+func EnumLabels(typ string) ([]string, error) {
+	name, body, ok := strings.Cut(typ, "(")
+	if !ok || !strings.HasSuffix(body, ")") {
+		return nil, errEnum
+	}
+	numbered := name == "Enum8" || name == "Enum16"
+	rest := strings.TrimSpace(strings.TrimSuffix(body, ")"))
+	var labels []string
+	for strings.HasPrefix(rest, "'") {
+		label, tail, err := quotedLabel(rest[1:], numbered)
+		if err != nil {
+			return nil, err
+		}
+		labels = append(labels, label)
+		rest = strings.TrimSpace(tail)
+		if numbered {
+			if !strings.HasPrefix(rest, "=") {
+				return nil, errEnum
+			}
+			index, _, _ := strings.Cut(rest[1:], ",")
+			if _, err := strconv.ParseInt(strings.TrimSpace(index), 10, 16); err != nil {
+				return nil, errEnum
+			}
+			rest = rest[len(index)+1:]
+		}
+		if rest == "" {
+			return labels, nil
+		}
+		if !strings.HasPrefix(rest, ",") {
+			return nil, errEnum
+		}
+		rest = strings.TrimSpace(rest[1:])
+	}
+	return nil, errEnum
+}
+
+func quotedLabel(s string, escapes bool) (string, string, error) {
+	var label strings.Builder
+	for s != "" {
+		c := s[0]
+		s = s[1:]
+		switch {
+		case c == 39:
+			if !strings.HasPrefix(s, "'") {
+				return label.String(), s, nil
+			}
+			s = s[1:]
+		case c == '\\' && escapes:
+			r, _, tail, err := strconv.UnquoteChar("\\"+s, 39)
+			if err != nil {
+				return "", "", errEnum
+			}
+			label.WriteRune(r)
+			s = tail
+			continue
+		}
+		label.WriteByte(c)
+	}
+	return "", "", errEnum
+}
