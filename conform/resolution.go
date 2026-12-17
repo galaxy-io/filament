@@ -26,9 +26,28 @@ func (Resolution) Kind() Kind { return KindResolution }
 
 // ForColumn applies the live destination resolution constraint.
 func (r Resolution) ForColumn(f rowmodel.Field) Constraint {
-	r.Micros = max(r.Micros, f.Resolution)
-	return r
+	if r.Micros == 0 {
+		return Resolution{Micros: f.Resolution}
+	}
+	if f.Resolution == 0 {
+		return r
+	}
+	// Both grids must divide a second. Validate before multiplying so
+	// malformed catalog metadata cannot overflow the common tick.
+	if !validTick(r.Micros) {
+		return r
+	}
+	if !validTick(f.Resolution) {
+		return Resolution{Micros: f.Resolution}
+	}
+	a, b := r.Micros, f.Resolution
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return Resolution{Micros: r.Micros / a * f.Resolution}
 }
+
+func validTick(micros int) bool { return micros > 0 && 1000000%micros == 0 }
 
 type resolutionRule struct{}
 
@@ -41,7 +60,7 @@ func (resolutionRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
 	if dst.Micros == 0 {
 		return nil, nil
 	}
-	if dst.Micros < 0 || 1000000%dst.Micros != 0 {
+	if !validTick(dst.Micros) {
 		return nil, fmt.Errorf("invalid temporal resolution %d", dst.Micros)
 	}
 	f.Native = ""

@@ -729,17 +729,17 @@ func TestLiveColumns(t *testing.T) {
 		t.Fatalf("distinct %d: %+v", distinct, changes)
 	}
 	for _, cause := range []string{conform.CauseKey, conform.CauseNotNull, conform.CauseDisabled} {
-		opts := []conform.Option{conform.WithDestination(dst)}
+		live := dst.Clone()
+		var opts []conform.Option
 		switch cause {
 		case conform.CauseKey:
-			dst.PrimaryKey = []string{"units"}
-			opts[0] = conform.WithDestination(dst)
-			dst.PrimaryKey = nil
+			live.PrimaryKey = []string{"units"}
 		case conform.CauseNotNull:
-			dst.Fields[0].Nullable = false
+			live.Fields[0].Nullable = false
 		case conform.CauseDisabled:
 			opts = append(opts, conform.WithMode(conform.Enforce))
 		}
+		opts = append(opts, conform.WithDestination(live))
 		strict, err := conform.Compile(schema, conform.Profile{}, to, opts...)
 		if err != nil {
 			t.Fatal(err)

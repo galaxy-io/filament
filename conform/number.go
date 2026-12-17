@@ -42,10 +42,10 @@ func (numberRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
 	if dst.Target == "" || dst.Target == f.Logical {
 		return nil, nil
 	}
-	if widens(f.Logical, dst.Target) {
+	if widensNumber(f.Logical, dst.Target) {
 		return (landsAsRule{}).Plan(f, nil, LandsAs{Logical: dst.Target})
 	}
-	if !widens(dst.Target, f.Logical) || dst.Target == rowmodel.LogicalTime {
+	if !widensNumber(dst.Target, f.Logical) {
 		return nil, fmt.Errorf("cannot safely fit %q into existing %q", f.Logical, dst.Target)
 	}
 	f.Logical, f.Native = dst.Target, ""

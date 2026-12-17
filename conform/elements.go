@@ -97,7 +97,11 @@ func (s elementsStep) applyBatch(mem memory.Allocator, col arrow.Array, budget *
 		}
 		b.Append(v)
 		// Count one affected outer value per rule, even if several leaves changed.
-		for j, a := range counts {
+		attributed := false
+		for _, a := range counts {
+			if a.Values == 0 {
+				continue
+			}
 			idx := 0
 			for idx < len(totals) && (totals[idx].Rule != a.Rule || totals[idx].Action != a.Action) {
 				idx++
@@ -106,9 +110,10 @@ func (s elementsStep) applyBatch(mem memory.Allocator, col arrow.Array, budget *
 				totals = append(totals, Alteration{Rule: a.Rule, Action: a.Action})
 			}
 			totals[idx].Values++
-			if j > 0 {
+			if attributed {
 				totals[idx].Repeated++
 			}
+			attributed = true
 		}
 	}
 	return b.NewArray(), totals, nil

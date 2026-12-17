@@ -54,15 +54,13 @@ func (temporalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 	if err != nil {
 		return nil, err
 	}
-	step := temporalStep{field: f, min: dst.Min, max: dst.Max, infinity: dst.Infinity}
-	// A side the source already stays inside needs no check.
-	if src != nil {
-		if src.Min != nil && dst.Min != nil && !src.Min.Before(*dst.Min) {
-			step.min = nil
-		}
-		if src.Max != nil && dst.Max != nil && !src.Max.After(*dst.Max) {
-			step.max = nil
-		}
+	step := temporalStep{field: f, infinity: dst.Infinity}
+	// Snapshot just the bounds the source does not already guarantee.
+	if dst.Min != nil && (src == nil || src.Min == nil || src.Min.Before(*dst.Min)) {
+		step.min = new(*dst.Min)
+	}
+	if dst.Max != nil && (src == nil || src.Max == nil || src.Max.After(*dst.Max)) {
+		step.max = new(*dst.Max)
 	}
 	step.sentinels = !dst.Infinity && (src == nil || src.Infinity)
 	if step.min == nil && step.max == nil && !step.sentinels {

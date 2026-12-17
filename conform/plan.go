@@ -18,6 +18,9 @@ import (
 // may not alter.
 var ErrViolation = errors.New("conformance violation")
 
+// RuleNotNull identifies an existing null refused by the destination.
+const RuleNotNull = "not_null"
+
 // Why a plan may not alter a value.
 const (
 	// CauseDisabled: the plan was compiled in Enforce mode.
@@ -120,6 +123,7 @@ type Plan struct {
 	mode                       Mode
 	keys                       map[string]bool
 	required                   map[string]bool
+	liveRequired               []int
 
 	steps []plannedStep
 	// fields are the Arrow fields of the columns the steps rewrite, by index.
@@ -159,6 +163,9 @@ func Compile(schema rowmodel.Schema, from, to Profile, opts ...Option) (*Plan, e
 			p.keys[f.Name] = true
 		}
 		p.required[f.Name] = p.required[f.Name] || !f.Nullable || (exists && !dest.Nullable)
+		if exists && !dest.Nullable {
+			p.liveRequired = append(p.liveRequired, i)
+		}
 		steps, landed, err := c.fit(f, from, to, dest)
 		if err != nil {
 			return nil, fmt.Errorf("conformance: column %q of %q: %w", f.Name, schema.Resource, err)
@@ -266,13 +273,15 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 			bounds = slices.Concat(bounds, extra)
 		}
 		bounds = withLiveWidth(bounds, logical, dest)
-		// Check the stored timestamp after truncating fractional digits,
-		// regardless of the order in which the connector declared the bounds.
-		if idx := slices.IndexFunc(bounds, func(b Constraint) bool { return b.Kind() == KindResolution }); idx > 0 {
+		// Normalize UUIDs before measuring text and truncate times before
+		// checking the destination range, including column-specific bounds.
+		if idx := slices.IndexFunc(bounds, func(b Constraint) bool {
+			return b.Kind() == KindResolution || b.Kind() == KindUUID
+		}); idx > 0 {
 			bounds = slices.Clone(bounds)
-			resolution := bounds[idx]
+			first := bounds[idx]
 			copy(bounds[1:], bounds[:idx])
-			bounds[0] = resolution
+			bounds[0] = first
 		}
 		for _, bound := range bounds {
 			if column, ok := bound.(ColumnConstraint); ok && dest.Name != "" {
@@ -308,7 +317,7 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 func (p *Plan) Schema() rowmodel.Schema { return p.out.Clone() }
 
 // Identity reports that the plan changes nothing, so Apply can be skipped.
-func (p *Plan) Identity() bool { return len(p.fields) == 0 }
+func (p *Plan) Identity() bool { return len(p.fields) == 0 && len(p.liveRequired) == 0 }
 
 // Apply fits rec and returns a record the caller owns, with what it altered.
 // The leading columns of rec must match the schema the plan was compiled
@@ -319,7 +328,15 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 	if err := p.checkInput(rec.Schema()); err != nil {
 		return nil, nil, err
 	}
-	if p.Identity() {
+	for _, idx := range p.liveRequired {
+		if n := nullCount(rec.Column(idx)); n > 0 {
+			return nil, nil, &ViolationError{
+				Resource: p.in.Resource, Column: p.in.Fields[idx].Name,
+				Rule: RuleNotNull, Cause: CauseNotNull, Values: int64(n),
+			}
+		}
+	}
+	if len(p.fields) == 0 {
 		rec.Retain()
 		return rec, nil, nil
 	}
@@ -347,6 +364,11 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 		if err != nil {
 			return nil, nil, fmt.Errorf("conformance: column %q of %q: %w", p.in.Fields[s.idx].Name, p.in.Resource, err)
 		}
+		// A rule may null a leaf while keeping its enclosing column valid.
+		required := p.required
+		if len(alterations) > 0 && required[p.in.Fields[s.idx].Name] && nullCount(out) == nullCount(cols[s.idx]) {
+			required = nil
+		}
 		cols[s.idx].Release()
 		cols[s.idx] = out
 		for _, a := range alterations {
@@ -354,12 +376,14 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 				continue
 			}
 			ca := ColumnAlteration{Column: p.in.Fields[s.idx].Name, Alteration: a}
-			if err := p.admit(ca); err != nil {
+			if err := p.check(ca, p.keys, required); err != nil {
 				return nil, nil, err
 			}
 			altered = append(altered, ca)
 		}
-		if p.in.Fields[s.idx].Logical != rowmodel.LogicalDecimal && len(altered)-start > 1 && (i+1 == len(p.steps) || p.steps[i+1].idx != s.idx) {
+		// Attribute overlap while the arrays still have comparable storage.
+		// A later lossless cast may turn the time into a string.
+		if len(alterations) > 0 && p.in.Fields[s.idx].Logical != rowmodel.LogicalDecimal && len(altered)-start > 1 {
 			markRepeated(rec.Column(s.idx), out, altered[start:])
 		}
 	}

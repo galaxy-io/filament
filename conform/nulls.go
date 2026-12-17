@@ -30,9 +30,23 @@ func withNulls(mem memory.Allocator, col arrow.Array, rows []int) arrow.Array {
 		bitutil.ClearBit(bits, offset+i)
 	}
 	buffers := append([]*memory.Buffer{bitmap}, data.Buffers()[1:]...)
-	out := array.NewData(data.DataType(), n, buffers, data.Children(), col.NullN()+len(rows), offset)
+	nulls := n - bitutil.CountSetBits(bits, offset, n)
+	out := array.NewData(data.DataType(), n, buffers, data.Children(), nulls, offset)
 	defer out.Release()
 	return array.MakeFromData(out)
+}
+
+// NullN on an Arrow array lazily writes to shared data for slices. Read the
+// stored count directly and leave unknown counts uncached.
+func nullCount(col arrow.Array) int {
+	data := col.Data()
+	if n := data.NullN(); n >= 0 {
+		return n
+	}
+	if len(col.NullBitmapBytes()) == 0 {
+		return 0
+	}
+	return col.Len() - bitutil.CountSetBits(col.NullBitmapBytes(), data.Offset(), col.Len())
 }
 
 // nulled is the alteration list of a step whose only action is to null.

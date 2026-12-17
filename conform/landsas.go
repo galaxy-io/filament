@@ -53,14 +53,20 @@ func (landsAsRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
 // widens reports the storage casts landsAsStep performs.
 func widens(from, to rowmodel.LogicalType) bool {
 	switch from {
+	case rowmodel.LogicalTime, rowmodel.LogicalUUID, rowmodel.LogicalJSON, rowmodel.LogicalArray, rowmodel.LogicalUnknown:
+		return to == rowmodel.LogicalString
+	}
+	return widensNumber(from, to)
+}
+
+func widensNumber(from, to rowmodel.LogicalType) bool {
+	switch from {
 	case rowmodel.LogicalInt16:
 		return to == rowmodel.LogicalInt32 || to == rowmodel.LogicalInt64
 	case rowmodel.LogicalInt32:
 		return to == rowmodel.LogicalInt64
 	case rowmodel.LogicalFloat32:
 		return to == rowmodel.LogicalFloat64
-	case rowmodel.LogicalTime, rowmodel.LogicalUUID, rowmodel.LogicalJSON, rowmodel.LogicalArray, rowmodel.LogicalUnknown:
-		return to == rowmodel.LogicalString
 	}
 	return false
 }
@@ -93,13 +99,32 @@ func (s landsAsStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Array, 
 		return widen(array.NewFloat64Builder(mem), c, n, func(i int) float64 { return float64(c.Value(i)) }), nil, nil
 	case *array.Time64:
 		unit := c.DataType().(*arrow.Time64Type).Unit.Multiplier()
+		if unit != time.Microsecond && unit != time.Nanosecond {
+			return nil, nil, fmt.Errorf("unsupported time64 unit %s", unit)
+		}
 		var text []byte
 		return widen(array.NewStringBuilder(mem), c, n, func(i int) string {
-			text = arrowtext.AppendTimeOfDay(text[:0], int64(time.Duration(c.Value(i))*unit/time.Microsecond))
+			text = appendTimeText(text[:0], int64(c.Value(i)), unit)
 			return string(text)
 		}), nil, nil
 	}
 	return nil, nil, fmt.Errorf("a %q column is stored as %s", s.field.Logical, col.DataType())
+}
+
+func appendTimeText(dst []byte, value int64, unit time.Duration) []byte {
+	if unit == time.Microsecond {
+		return arrowtext.AppendTimeOfDay(dst, value)
+	}
+	seconds, fraction := value/int64(time.Second), value%int64(time.Second)
+	dst = arrowtext.AppendTimeOfDay(dst, seconds*arrowtext.MicrosPerSecond)
+	if fraction == 0 {
+		return dst
+	}
+	dst = arrowtext.AppendPadded(append(dst, '.'), fraction, 9)
+	for dst[len(dst)-1] == '0' {
+		dst = dst[:len(dst)-1]
+	}
+	return dst
 }
 
 // widenBuilder is the part of an Arrow primitive builder widen needs.
