@@ -145,6 +145,10 @@ func (a *Server) UpdateConnection(ctx context.Context, req *connect.Request[inge
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("connection replication mode is immutable; create a new connection to change from %s to %s", before, after))
 		}
 	}
+	disable, err := a.webhookEndpointToDisable(ctx, tenantID, stored, filament.NewConfig(cfg))
+	if err != nil {
+		return nil, err
+	}
 	// A newly submitted value gets a versioned ref. The old value remains active
 	// until the optimistic connection update succeeds.
 	written, err := a.storeSecretFields(ctx, schema, stored.Tenant, in.GetId(), in.GetVersion()+1, cfg, refs, true)
@@ -165,7 +169,7 @@ func (a *Server) UpdateConnection(ctx context.Context, req *connect.Request[inge
 		return nil, connect.NewError(connect.CodeAborted, err)
 	}
 	a.deleteReplacedSecretRefs(ctx, stored.SecretRefs, next.SecretRefs)
-	if err := a.disableWebhookEndpointWhenOff(ctx, tenantID, stored, filament.NewConfig(cfg)); err != nil {
+	if err := a.disableWebhookEndpoint(ctx, tenantID, disable); err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&ingestionv1.UpdateConnectionResponse{Connection: a.connectionForResponse(ctx, next)}), nil

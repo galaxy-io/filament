@@ -108,5 +108,21 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- end }}
+          {{- if and .Values.auth.enabled (ne .Values.latchkey.mode "off") }}
+          volumeMounts:
+            - name: latchkey-token
+              mountPath: /var/run/secrets/latchkey
+              readOnly: true
+          {{- end }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
+      {{- if and .Values.auth.enabled (ne .Values.latchkey.mode "off") }}
+      volumes:
+        - name: latchkey-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.latchkey.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+      {{- end }}
