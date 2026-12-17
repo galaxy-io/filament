@@ -10,12 +10,13 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 )
 
-var _ filament.ResourceIsolatingSink = (*Sink)(nil)
+var _ filament.ResourceCommitPreparer = (*Sink)(nil)
 
 // A bounded write uses one private transaction for all replacements. No
 // destination needs to stay locked while the source is being read.
@@ -26,9 +27,10 @@ type replacementWrite struct {
 }
 
 type replacement struct {
-	target *table
-	stage  string
-	rows   int64
+	target    *table
+	stage     string
+	rows      int64
+	published bool
 }
 
 // IsolatesResources permits resource failures during a bounded snapshot.
@@ -46,6 +48,9 @@ func (t *Sink) AbortResource(_ context.Context, resource string) error {
 	}
 	if err := t.session.lifecycle.CheckApply(); err != nil {
 		return err
+	}
+	if r := t.replacements.tables[resource]; r != nil && r.published {
+		return fmt.Errorf("postgres sink: cannot exclude published replacement %q", resource)
 	}
 	delete(t.replacements.tables, resource)
 	return nil
@@ -76,10 +81,30 @@ func (t *Sink) replacementTx(ctx context.Context) (pgx.Tx, error) {
 	return w.tx, nil
 }
 
+// Only data and integrity errors are local, and only after a successful
+// rollback. Cancellation, transaction failures and connection loss are fatal.
+func replacementSavepoint(ctx context.Context, tx pgx.Tx, name string, write func(pgx.Tx) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := write(sp); err != nil {
+		if rollback := sp.Rollback(ctx); rollback != nil {
+			return errors.Join(err, rollback)
+		}
+		var pgErr *pgconn.PgError
+		if ctx.Err() == nil && errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")) {
+			return &filament.ResourceError{Resource: name, Err: err}
+		}
+		return err
+	}
+	return sp.Commit(ctx)
+}
+
 func (t *Sink) stageReplacement(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	c, err := tbl.copierFor(b.Rows())
 	if err != nil {
-		return filament.WriteReceipt{}, err
+		return filament.WriteReceipt{}, &filament.ResourceError{Resource: b.Resource, Err: err}
 	}
 	payload, crc := c.encode(b.Rows(), 0, b.NumRows(), false, nil)
 	if err := verifyCopyChecksum(payload, crc); err != nil {
@@ -97,21 +122,29 @@ func (t *Sink) stageReplacement(ctx context.Context, tbl *table, b *arrowbatch.B
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
-	if r.stage == "" {
-		t.replacements.next++
-		r.stage = fmt.Sprintf("pg_temp.filament_replace_%d", t.replacements.next)
-		if err := r.createStage(ctx, tx); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("stage %q: %w", b.Resource, err)
+	next := *r
+	err = replacementSavepoint(ctx, tx, b.Resource, func(tx pgx.Tx) error {
+		if next.stage == "" {
+			t.replacements.next++
+			next.stage = fmt.Sprintf("pg_temp.filament_replace_%d", t.replacements.next)
+			if err := next.createStage(ctx, tx); err != nil {
+				return fmt.Errorf("stage %q: %w", b.Resource, err)
+			}
 		}
-	}
-	tag, err := tx.Conn().PgConn().CopyFrom(ctx, bytes.NewReader(payload), c.sql(r.stage, tbl.idents))
+		tag, err := tx.Conn().PgConn().CopyFrom(ctx, bytes.NewReader(payload), c.sql(next.stage, tbl.idents))
+		if err != nil {
+			return copyError("stage copy", b.Resource, b.Seq, err)
+		}
+		if tag.RowsAffected() != int64(b.NumRows()) {
+			return fmt.Errorf("postgres sink: staged row count mismatch for %q", b.Resource)
+		}
+		next.rows += tag.RowsAffected()
+		return nil
+	})
 	if err != nil {
-		return filament.WriteReceipt{}, copyError("stage copy", b.Resource, b.Seq, err)
+		return filament.WriteReceipt{}, err
 	}
-	if tag.RowsAffected() != int64(b.NumRows()) {
-		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: staged row count mismatch for %q", b.Resource)
-	}
-	r.rows += tag.RowsAffected()
+	*r = next
 	return t.receipt(b, b.NumRows(), int64(len(payload)), writeIntegrity{arrow: b.IntegrityCRC(), encoded: crc}), nil
 }
 
@@ -151,6 +184,48 @@ func (r *replacement) createStage(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
+// PrepareResourceCommit checks constraints on the real tables while the
+// runner can still quarantine a rejected destination. Nothing is durable yet.
+func (t *Sink) PrepareResourceCommit(ctx context.Context) ([]filament.ResourceError, error) {
+	if err := t.session.lifecycle.CheckApply(); err != nil {
+		return nil, err
+	}
+	w := &t.replacements
+	if len(w.tables) == 0 {
+		return nil, nil
+	}
+	tx, err := t.replacementTx(ctx)
+	if err != nil {
+		t.session.lifecycle.Fail(err)
+		return nil, err
+	}
+	var failures []filament.ResourceError
+	for _, name := range slices.Sorted(maps.Keys(w.tables)) {
+		r := w.tables[name]
+		if r.published {
+			continue
+		}
+		if err := t.session.lifecycle.ResourceFailure(name); err != nil {
+			return nil, err
+		}
+		err := replacementSavepoint(ctx, tx, name, func(sp pgx.Tx) error {
+			return t.publishReplacement(ctx, sp, r)
+		})
+		if err == nil {
+			r.published = true
+			continue
+		}
+		var local *filament.ResourceError
+		if !errors.As(err, &local) {
+			t.session.lifecycle.Fail(err)
+			return nil, err
+		}
+		_ = t.session.lifecycle.FailResource(name, local.Err)
+		failures = append(failures, *local)
+	}
+	return failures, nil
+}
+
 func (t *Sink) commitReplacements(ctx context.Context) error {
 	w := &t.replacements
 	if len(w.tables) == 0 {
@@ -163,6 +238,12 @@ func (t *Sink) commitReplacements(ctx context.Context) error {
 	// Lock in deterministic order. A failure publishing any table rolls back
 	// every truncation, including those of intentionally empty sources.
 	for _, name := range slices.Sorted(maps.Keys(w.tables)) {
+		if err := t.session.lifecycle.ResourceFailure(name); err != nil {
+			return err
+		}
+		if w.tables[name].published {
+			continue
+		}
 		if err := t.publishReplacement(ctx, tx, w.tables[name]); err != nil {
 			return fmt.Errorf("publish replacement %q: %w", name, err)
 		}

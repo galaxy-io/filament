@@ -76,6 +76,48 @@ func replaces(spec filament.RunSpec, resource string) bool {
 	return policy.Capability.Mode == filament.WriteReplace
 }
 
+// prepareResourceCommit gives staged sinks one last opportunity to report
+// destination constraints through the same arbiter as batch failures.
+func prepareResourceCommit(ctx context.Context, deps Deps, spec filament.RunSpec, sink filament.Sink, em *emitter, p *pipeline.Pipeline, resources []string, quarantined map[string]pipeline.Quarantine) error {
+	preparer, ok := sink.(filament.ResourceCommitPreparer)
+	if !ok || !spec.Options.IsolateResourceFailures || !preparer.IsolatesResources() {
+		return nil
+	}
+	failures, err := preparer.PrepareResourceCommit(ctx)
+	if err != nil || len(failures) == 0 {
+		return err
+	}
+	healthy := healthyResources(resources, quarantined)
+	byDestination := make(map[string]string, len(healthy))
+	for _, name := range healthy {
+		dest := destinationOf(spec, name)
+		if _, exists := byDestination[dest]; exists {
+			return fmt.Errorf("cannot isolate shared destination %q", dest)
+		}
+		byDestination[dest] = name
+	}
+	for _, failure := range failures {
+		name, ok := byDestination[failure.Resource]
+		if !ok {
+			return fmt.Errorf("unexpected destination failure: %w", &failure)
+		}
+		if err := p.FailPublication(name, &failure); err != nil {
+			return err
+		}
+	}
+	rejected := p.Quarantined()
+	for name := range quarantined {
+		delete(rejected, name)
+	}
+	for name, failure := range rejected {
+		quarantined[name] = failure
+	}
+	if allQuarantined(resources, quarantined) {
+		return errEveryResourceFailed(quarantined)
+	}
+	return settleQuarantine(ctx, deps, spec, sink, em, healthy, rejected)
+}
+
 // settleQuarantine resolves quarantined resources before the sink commits the
 // rest: it aborts each one's sink writes, then publishes its resource.failed.
 // An isolating sink is told about every prepared failure, written or not, so

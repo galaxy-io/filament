@@ -166,6 +166,12 @@ func (p *Pipeline) FailPreparation(resource string, err error) error {
 	return p.quarantine(Failure{Resource: resource, Scope: ScopeResource, Err: err}, true)
 }
 
+// FailPublication lets a sink reject a staged resource after Wait, while
+// the runner can still abort its writes under the normal failure policy.
+func (p *Pipeline) FailPublication(resource string, err error) error {
+	return p.quarantine(Failure{Resource: resource, Scope: ScopeResource, Err: err}, false)
+}
+
 // quarantine closes f's resource gate when policy allows, returning nil, or
 // returns the error that must stop the run instead.
 func (p *Pipeline) quarantine(f Failure, unprepared bool) error {

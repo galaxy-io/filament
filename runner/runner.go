@@ -401,6 +401,11 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
 		return nil
 	}
+	if err := prepareResourceCommit(ctx, deps, spec, snk, em, p, resources, quarantined); err != nil {
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), resources, quarantined, false)
+		abortSink(ctx, deps, snk)
+		return nil
+	}
 	if err := snk.Commit(ctx); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit sink %q: %w", spec.Sink.Connector, err)), resources, false)
 		abortSink(ctx, deps, snk)

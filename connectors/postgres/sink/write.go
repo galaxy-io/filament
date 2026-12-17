@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
 
@@ -18,9 +19,15 @@ import (
 // the change stream in order.
 func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	defer func() {
-		if result != nil {
-			t.session.lifecycle.Fail(result)
+		if result == nil {
+			return
 		}
+		var local *filament.ResourceError
+		if t.IsolatesResources() && errors.As(result, &local) && local.Resource == b.Resource {
+			result = t.session.lifecycle.FailResource(b.Resource, result)
+			return
+		}
+		t.session.lifecycle.Fail(result)
 	}()
 	if err := t.session.lifecycle.CheckApplyResource(b.Resource); err != nil {
 		return filament.WriteReceipt{}, err
@@ -46,7 +53,7 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		policy := opts.Policy
 		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)
+			return filament.WriteReceipt{}, &filament.ResourceError{Resource: b.Resource, Err: err}
 		}
 		return t.stageReplacement(ctx, tbl, b)
 	case filament.WriteAppend:

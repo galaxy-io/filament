@@ -91,9 +91,11 @@ but the staging writes share one connection.
 At commit, Filament takes exclusive locks in table name order, rechecks any
 configured schema policy, truncates each successful target and inserts its
 staged rows. A successful empty source clears its target. These operations
-share a transaction. A publication error rolls back all of its replacements.
-An isolated resource failure skips that destination, preserving its previous
-rows even when earlier batches reached staging.
+share a transaction. With resource isolation enabled, a data or constraint
+error during staging or insertion rolls back that destination and keeps its
+previous rows. The remaining tables can still commit. A session error, failed
+savepoint rollback, deferred constraint failure at commit or exceeded failure
+limit rolls back all replacements.
 
 **Schema drift rules**
 
