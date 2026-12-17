@@ -4,6 +4,7 @@ package evolution_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/galaxy-io/filament"
@@ -26,6 +27,38 @@ func TestWidePortableTable(t *testing.T) {
 		}}
 		if err := s.EnsureSchema(ctx, "items", model); err != nil {
 			t.Fatal(policy, err)
+		}
+	}
+}
+
+func TestRetainedColumnBudget(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	ctx, s, _, table := driftSink(t, db, "disabled", filament.IngestionFullAppend)
+	defs := []string{"id bigint PRIMARY KEY"}
+	for i := range 16 {
+		defs = append(defs, "old"+strconv.Itoa(i)+" varchar(1000) NULL")
+	}
+	if _, err := db.RootDB.ExecContext(ctx, "CREATE TABLE "+table+" ("+strings.Join(defs, ",")+") ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4"); err != nil {
+		t.Fatal(err)
+	}
+	model := rowmodel.Schema{Resource: "items", PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "label", Logical: rowmodel.LogicalString, Length: 1000, Nullable: true},
+		{Name: "payload", Logical: rowmodel.LogicalBytes, Length: 2000, Nullable: true},
+	}}
+	if err := s.EnsureSchema(ctx, "items", model); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.DestinationColumns(ctx, "items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live.Fields) != 19 {
+		t.Fatal(live.Fields)
+	}
+	for _, f := range live.Fields {
+		if f.Name == "label" && f.Native != "longtext" || f.Name == "payload" && f.Native != "longblob" {
+			t.Fatal(f)
 		}
 	}
 }

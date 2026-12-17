@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -55,10 +56,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	idents := make([]string, len(schema.Fields)) // quoted names
 	for i, f := range schema.Fields {
 		idents[i] = quoteIdent(f.Name)
-		cols[i] = idents[i] + " " + types[i]
-		if !f.Nullable {
-			cols[i] += " NOT NULL"
-		}
+		cols[i] = columnDefinition(f, types[i])
 	}
 
 	ddl := "CREATE TABLE IF NOT EXISTS " + qualified + " (\n\t" + strings.Join(cols, ",\n\t") //nolint:gosec // identifiers backtick-quoted via quoteIdent; no user values
@@ -226,6 +224,29 @@ func (t *Sink) columnSet(ctx context.Context, resource string) (map[string]bool,
 	return out, rows.Err()
 }
 
+func columnDefinition(f rowmodel.Field, typ string) string {
+	def := quoteIdent(f.Name) + " " + typ
+	if !f.Nullable {
+		def += " NOT NULL"
+	}
+	return def
+}
+
+// The input row budget excludes retained columns. Their widths are unknown
+// here, so use LOBs for portable non-key additions to the permanent table.
+func legacyAddition(model rowmodel.Schema, f rowmodel.Field, def string) string {
+	if f.Length <= 0 || (model.Engine == engine && f.Native != "") || slices.Contains(model.PrimaryKey, f.Name) {
+		return def
+	}
+	switch f.Logical {
+	case rowmodel.LogicalString:
+		return columnDefinition(f, "longtext")
+	case rowmodel.LogicalBytes:
+		return columnDefinition(f, "longblob")
+	}
+	return def
+}
+
 func (t *Sink) legacySchema(ctx context.Context, resource string, schema rowmodel.Schema, qualified, ddl string, cols []string) error {
 	if _, err := t.db.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("create %s: %w", qualified, err)
@@ -245,11 +266,21 @@ func (t *Sink) legacySchema(ctx context.Context, resource string, schema rowmode
 	if err != nil {
 		return fmt.Errorf("columns %s: %w", qualified, err)
 	}
+	retained := len(existing)
+	for _, f := range schema.Fields {
+		if existing[f.Name] {
+			retained--
+		}
+	}
 	for i, f := range schema.Fields {
 		if existing[f.Name] {
 			continue
 		}
-		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+qualified+" ADD COLUMN "+cols[i]); err != nil {
+		def := cols[i]
+		if retained > 0 {
+			def = legacyAddition(schema, f, def)
+		}
+		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+qualified+" ADD COLUMN "+def); err != nil {
 			return fmt.Errorf("add column on %s: %w", qualified, err)
 		}
 	}
