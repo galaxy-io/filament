@@ -115,10 +115,13 @@ func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq ui
 		}
 	}
 
+	// Epoch commits own continuous progress. A tracker snapshot can predate
+	// the latest commit even when the tracker serializes its own saves.
+	continuous := r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous
 	for _, rs := range r.Resources {
 		rs.Run = r.Run
 		rs.Tenant = r.Tenant
-		if err := upsertResource(ctx, q, rs); err != nil {
+		if err := saveResource(ctx, q, rs, continuous); err != nil {
 			return err
 		}
 	}
@@ -559,19 +562,24 @@ func (s *Store) UpsertResource(ctx context.Context, rs filament.ResourceState) e
 }
 
 func upsertResource(ctx context.Context, q *sqlcgen.Queries, rs filament.ResourceState) error {
+	return saveResource(ctx, q, rs, false)
+}
+
+func saveResource(ctx context.Context, q *sqlcgen.Queries, rs filament.ResourceState, preserveProgress bool) error {
 	conformance, err := filament.EncodeConformed(rs.Conformed)
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: upsert resource: %w", err)
 	}
 	rows, err := q.UpsertResource(ctx, sqlcgen.UpsertResourceParams{
-		Conformance:  conformance,
-		RunID:        string(rs.Run),
-		ResourceName: rs.Resource,
-		TenantID:     string(rs.Tenant),
-		Status:       int16(rs.Status), //nolint:gosec // small enum
-		Records:      rs.Records,
-		Bytes:        rs.Bytes,
-		Error:        rs.Error,
+		PreserveProgress: preserveProgress,
+		Conformance:      conformance,
+		RunID:            string(rs.Run),
+		ResourceName:     rs.Resource,
+		TenantID:         string(rs.Tenant),
+		Status:           int16(rs.Status), //nolint:gosec // small enum
+		Records:          rs.Records,
+		Bytes:            rs.Bytes,
+		Error:            rs.Error,
 	})
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: upsert resource: %w", err)

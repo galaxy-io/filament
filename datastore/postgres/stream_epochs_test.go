@@ -527,12 +527,22 @@ func TestEpochConformanceCommittedOnce(t *testing.T) {
 	f := newRuntimeFixture(t)
 	a := f.start(t)
 	for n := int64(1); n <= 2; n++ {
+		stale, err := f.store.LoadRun(t.Context(), tenantA, a.Lease.Attempt.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req := f.epochPosition(t, a, n, rowmodel.Position{Codec: "counter", Value: []byte(fmt.Sprint(n))}, "source", 2)
 		if _, err := f.store.CommitEpoch(t.Context(), req); err != nil {
 			t.Fatal(err)
 		}
 		req.Completion = filament.EpochCompletion{}
 		if _, err := f.store.CommitEpoch(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.SaveRun(t.Context(), stale); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.SaveRunProgress(t.Context(), stale, uint64(n)); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := f.store.ListResources(t.Context(), tenantA, a.Lease.Attempt.RunID)
@@ -542,6 +552,9 @@ func TestEpochConformanceCommittedOnce(t *testing.T) {
 		var got int64
 		for _, r := range rows {
 			if r.Resource == "events" {
+				if r.Records != 2*n {
+					t.Fatalf("got %d records after epoch %d", r.Records, n)
+				}
 				got = r.AlteredValues()
 			}
 		}

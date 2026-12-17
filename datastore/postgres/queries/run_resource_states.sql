@@ -3,10 +3,10 @@ INSERT INTO run_resource_states (run_id, resource_name, tenant_id, status, recor
 VALUES (@run_id, @resource_name, @tenant_id, @status, @records, @bytes, nullif(@error::text, ''), nullif(@conformance::text, '')::jsonb, now())
 ON CONFLICT (run_id, resource_name) DO UPDATE SET
     status = EXCLUDED.status,
-    records = EXCLUDED.records,
-    bytes = EXCLUDED.bytes,
+    records = CASE WHEN @preserve_progress::boolean THEN run_resource_states.records ELSE EXCLUDED.records END,
+    bytes = CASE WHEN @preserve_progress::boolean THEN run_resource_states.bytes ELSE EXCLUDED.bytes END,
     error = EXCLUDED.error,
-    conformance = EXCLUDED.conformance,
+    conformance = CASE WHEN @preserve_progress::boolean THEN run_resource_states.conformance ELSE EXCLUDED.conformance END,
     updated_at = now()
 WHERE run_resource_states.tenant_id = EXCLUDED.tenant_id;
 

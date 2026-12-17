@@ -123,23 +123,24 @@ INSERT INTO run_resource_states (run_id, resource_name, tenant_id, status, recor
 VALUES ($1, $2, $3, $4, $5, $6, nullif($7::text, ''), nullif($8::text, '')::jsonb, now())
 ON CONFLICT (run_id, resource_name) DO UPDATE SET
     status = EXCLUDED.status,
-    records = EXCLUDED.records,
-    bytes = EXCLUDED.bytes,
+    records = CASE WHEN $9::boolean THEN run_resource_states.records ELSE EXCLUDED.records END,
+    bytes = CASE WHEN $9::boolean THEN run_resource_states.bytes ELSE EXCLUDED.bytes END,
     error = EXCLUDED.error,
-    conformance = EXCLUDED.conformance,
+    conformance = CASE WHEN $9::boolean THEN run_resource_states.conformance ELSE EXCLUDED.conformance END,
     updated_at = now()
 WHERE run_resource_states.tenant_id = EXCLUDED.tenant_id
 `
 
 type UpsertResourceParams struct {
-	RunID        string
-	ResourceName string
-	TenantID     string
-	Status       int16
-	Records      int64
-	Bytes        int64
-	Error        string
-	Conformance  string
+	RunID            string
+	ResourceName     string
+	TenantID         string
+	Status           int16
+	Records          int64
+	Bytes            int64
+	Error            string
+	Conformance      string
+	PreserveProgress bool
 }
 
 func (q *Queries) UpsertResource(ctx context.Context, arg UpsertResourceParams) (int64, error) {
@@ -152,6 +153,7 @@ func (q *Queries) UpsertResource(ctx context.Context, arg UpsertResourceParams) 
 		arg.Bytes,
 		arg.Error,
 		arg.Conformance,
+		arg.PreserveProgress,
 	)
 	if err != nil {
 		return 0, err
