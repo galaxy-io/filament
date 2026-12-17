@@ -57,6 +57,12 @@ func describeColumn(d *conform.Destination, c dbprofile.Column, typ string) erro
 	base, mod, has := strings.Cut(typ, "(")
 	c.Type = base
 	c.Scale = 9
+	switch base {
+	case "NUMBER", "VARCHAR", "TEXT", "BINARY", "TIME", "TIMESTAMP_TZ", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ":
+	default:
+		c.Add(d)
+		return nil
+	}
 	if has {
 		size, scale, pair := strings.Cut(strings.TrimSuffix(mod, ")"), ",")
 		n, err := strconv.Atoi(size)

@@ -32,7 +32,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalFloat32:     {special, conform.Number{}},
 		rowmodel.LogicalFloat64:     {special, conform.Number{}},
 		rowmodel.LogicalDate:        {calendar},
-		rowmodel.LogicalTime:        {conform.Day},
+		rowmodel.LogicalTime:        {conform.DayThroughMidnight},
 		rowmodel.LogicalTimestamp:   {calendar},
 		rowmodel.LogicalTimestampTZ: {calendar},
 		rowmodel.LogicalString:      {text},

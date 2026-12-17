@@ -28,6 +28,11 @@ func TestLiveCatalogConformance(t *testing.T) {
 	}
 	defer pool.Close()
 	s := &Sink{pool: pool, schema: os.Getenv("FILAMENT_TEST_REDSHIFT_SCHEMA")}
+	if s.schema == "" {
+		if err := pool.QueryRow(ctx, "SELECT current_schema()").Scan(&s.schema); err != nil {
+			t.Fatal(err)
+		}
+	}
 	live, err := s.DestinationColumns(ctx, table)
 	if err != nil {
 		t.Fatal(err)
