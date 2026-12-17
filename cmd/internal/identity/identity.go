@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/galaxy-io/filament/identity"
-	"github.com/galaxy-io/filament/identity/keycloak"
+	"github.com/galaxy-io/modules/identity"
+	"github.com/galaxy-io/modules/identity/keycloak"
+	"github.com/galaxy-io/modules/identity/zitadel"
+
 	"github.com/galaxy-io/filament/identity/proxy"
-	"github.com/galaxy-io/filament/identity/zitadel"
 )
 
 // FromEnv selects the authenticator per AUTH_PROVIDER. Unset leaves filament
@@ -37,6 +38,7 @@ func FromEnv(ctx context.Context) (identity.Authenticator, error) {
 			return nil, errors.New("identity: AUTH_PAT is required for AUTH_PROVIDER=zitadel")
 		}
 		return zitadel.New(ctx, zitadel.Options{
+			App:      app,
 			Issuer:   os.Getenv("AUTH_ISSUER"),
 			PAT:      pat,
 			UIOrigin: uiOrigin(),
@@ -57,6 +59,7 @@ func FromEnv(ctx context.Context) (identity.Authenticator, error) {
 			return nil, errors.New("identity: AUTH_CLIENT_ID and AUTH_CLIENT_SECRET are required for AUTH_PROVIDER=keycloak")
 		}
 		return keycloak.New(ctx, keycloak.Options{
+			App:           app,
 			Issuer:        os.Getenv("AUTH_ISSUER"),
 			ClientID:      clientID,
 			ClientSecret:  clientSecret,
@@ -75,6 +78,10 @@ func FromEnv(ctx context.Context) (identity.Authenticator, error) {
 		return nil, fmt.Errorf("identity: unknown AUTH_PROVIDER %q (zitadel, keycloak, proxy)", provider)
 	}
 }
+
+// app names filament to the providers, which derive the session cookie,
+// stored attributes and project names from it.
+const app = "filament"
 
 func uiOrigin() string {
 	if origin := os.Getenv("AUTH_UI_ORIGIN"); origin != "" {
