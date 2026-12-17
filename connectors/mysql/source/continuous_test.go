@@ -128,7 +128,7 @@ func TestKeyKindOf(t *testing.T) {
 		{"binary", "binary(16)", "", 0},
 		{"datetime", "datetime(6)", "", 0},
 	} {
-		if got := keyKindOf(c.dataType, c.columnType, c.collation); got != c.want {
+		if got := flavorMySQL.keyKindOf(c.dataType, c.columnType, c.collation); got != c.want {
 			t.Errorf("keyKindOf(%s, %s) = %d, want %d", c.columnType, c.collation, got, c.want)
 		}
 	}

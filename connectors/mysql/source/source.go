@@ -128,7 +128,7 @@ func (s *Source) Validate(cfg filament.Config) error {
 		return s.errorf("connection has no database and \"database\" is unset")
 	}
 	if cfg.Has("window_mib") && cfg.Int("window_mib") <= 0 {
-		return fmt.Errorf("mysql source: window_mib must be positive")
+		return s.errorf("window_mib must be positive")
 	}
 	return nil
 }

@@ -148,19 +148,19 @@ func (c baselineCursor) generic() (streamkit.BaselineCursor, error) {
 func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 	c := baselineCursor{Generation: g.Generation, Seq: g.Seq, Done: g.Done}
 	if err := g.Decode(&c.baselineAnchor, &c.baselineProgress); err != nil {
-		return c, fmt.Errorf("mysql: baseline cursor: %w", err)
+		return c, fmt.Errorf("baseline cursor: %w", err)
 	}
 	if c.ID == "" || len(c.Keys) == 0 || len(c.Keys) != len(c.Types) || g.Owed {
-		return c, errors.New("mysql: baseline cursor out of range")
+		return c, errors.New("baseline cursor out of range")
 	}
 	for _, key := range [][]string{c.Next, c.Cut, c.Hi} {
 		if len(key) != 0 && len(key) != len(c.Keys) {
-			return c, errors.New("mysql: baseline cursor key out of range")
+			return c, errors.New("baseline cursor key out of range")
 		}
 	}
 	// Since is empty for a window planned while the server had logged nothing.
 	if (c.Merge && c.Since != "") || c.RowLimit < 0 || c.ByteLimit < 0 {
-		return c, errors.New("mysql: baseline cursor out of range")
+		return c, errors.New("baseline cursor out of range")
 	}
 	return c, nil
 }
@@ -170,7 +170,7 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 func (c baselineCursor) since(f flavor) (gomysql.GTIDSet, error) {
 	set, err := f.parseGTIDSet(c.Since)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: baseline cursor since %q: %w", c.Since, err)
+		return nil, f.errorf("baseline cursor since %q: %w", c.Since, err)
 	}
 	return set, nil
 }
@@ -309,7 +309,7 @@ func (t *baselineTable) owns(op rowmodel.Operation, row []any, txn gomysql.GTIDS
 	}
 	key, err := orderKey(t.kinds, values)
 	if err != nil {
-		return false, fmt.Errorf("mysql continuous: key of %s: %w", t.name, err)
+		return false, t.flavor.continuousErrorf("key of %s: %w", t.name, err)
 	}
 	if t.hi != nil && bytes.Compare(key, t.hi) > 0 {
 		return false, nil
@@ -320,8 +320,8 @@ func (t *baselineTable) owns(op rowmodel.Operation, row []any, txn gomysql.GTIDS
 	return true, nil
 }
 
-func errAppendRestart(name string) error {
-	return fmt.Errorf("mysql continuous: the schema of %s changed during its baseline; restarting the copy would duplicate appended rows; start a new copy into an empty destination", name)
+func (f flavor) errAppendRestart(name string) error {
+	return f.continuousErrorf("the schema of %s changed during its baseline; restarting the copy would duplicate appended rows; start a new copy into an empty destination", name)
 }
 
 // replay records the keys a transaction read again changes. A table whose
@@ -332,7 +332,7 @@ func (s *binlogSession) replay(t *baselineTable, typ replication.EventType, e *r
 	}
 	if loggedOther(t.dec, e) {
 		if t.appends {
-			return errAppendRestart(t.name)
+			return t.flavor.errAppendRestart(t.name)
 		}
 		t.cursor = nil
 		return nil
@@ -358,7 +358,7 @@ func (t *baselineTable) cursorKey(key []string) ([]byte, error) {
 		}
 		decoded, err := base64.RawStdEncoding.DecodeString(raw)
 		if err != nil {
-			return nil, fmt.Errorf("mysql: baseline cursor key: %w", err)
+			return nil, t.flavor.errorf("baseline cursor key: %w", err)
 		}
 		values[i] = decoded
 	}
@@ -420,7 +420,11 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 			}
 		}
 		if t.kinds == nil && t.appends {
-			return nil, nil, fmt.Errorf("mysql continuous: %s has a primary key MySQL orders by its collation, so its baseline merges rows the binlog may send again, which a destination that appends every change would keep twice; give the table a key that orders by its bytes, such as an integer or a utf8mb4_0900_bin string, or write it to a destination that merges", p.Name)
+			collation := "utf8mb4_0900_bin"
+			if s.flavor == flavorMariaDB {
+				collation = "utf8mb4_nopad_bin"
+			}
+			return nil, nil, s.flavor.continuousErrorf("%s has a primary key the server orders by its collation or type, so its baseline merges rows the binlog may send again, which a destination that appends every change would keep twice; give the table a key that orders by its bytes, such as an integer or a %s string, or write it to a destination that merges", p.Name, collation)
 		}
 		work.tables[p.Name] = t
 		if p.Cursor == nil {
@@ -428,11 +432,11 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		}
 		c, err := cursorFrom(*p.Cursor)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, s.flavor.continuousErrorf("%w", err)
 		}
 		if !slices.Equal(c.Keys, pkNames(t.pks)) || !slices.Equal(c.Types, pkTypes(t.pks)) || !slices.Equal(c.Collations, t.collations) || c.Merge != (t.kinds == nil) {
 			if t.appends {
-				return nil, nil, errAppendRestart(t.name)
+				return nil, nil, s.flavor.errAppendRestart(t.name)
 			}
 			planned[i].Cursor = nil
 			continue
@@ -456,24 +460,24 @@ func (s *Source) keyCollations(ctx context.Context, q querier, table string) ([]
 		WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.INDEX_NAME = 'PRIMARY'
 		ORDER BY s.SEQ_IN_INDEX`, s.database, table)
 	if err != nil {
-		return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+		return nil, s.flavor.continuousErrorf("key collations of %s: %w", table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var collations []string
 	for rows.Next() {
 		var collation, client, results string
 		if err := rows.Scan(&collation, &client, &results); err != nil {
-			return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+			return nil, s.flavor.continuousErrorf("key collations of %s: %w", table, err)
 		}
 		// Text cursor values round-trip through the client. A character set
 		// conversion can collapse distinct keys or change their binlog bytes.
 		if collation != "" && (client != "utf8mb4" || results != "utf8mb4") {
-			return nil, fmt.Errorf("mysql continuous: text key of %s requires charset=utf8mb4 for the connection and results", table)
+			return nil, s.flavor.continuousErrorf("text key of %s requires charset=utf8mb4 for the connection and results", table)
 		}
 		collations = append(collations, collation)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("mysql continuous: key collations of %s: %w", table, err)
+		return nil, s.flavor.continuousErrorf("key collations of %s: %w", table, err)
 	}
 	return collations, nil
 }
@@ -489,7 +493,7 @@ func (s *Source) keyKinds(ctx context.Context, table string, n int) ([]keyKind, 
 		WHERE s.TABLE_SCHEMA = ? AND s.TABLE_NAME = ? AND s.INDEX_NAME = 'PRIMARY'
 		ORDER BY s.SEQ_IN_INDEX`, s.database, table)
 	if err != nil {
-		return nil, fmt.Errorf("mysql continuous: key of %s: %w", table, err)
+		return nil, s.flavor.continuousErrorf("key of %s: %w", table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var kinds []keyKind
@@ -498,14 +502,14 @@ func (s *Source) keyKinds(ctx context.Context, table string, n int) ([]keyKind, 
 		var dataType, columnType, collation string
 		var full bool
 		if err := rows.Scan(&dataType, &columnType, &collation, &full); err != nil {
-			return nil, fmt.Errorf("mysql continuous: key of %s: %w", table, err)
+			return nil, s.flavor.continuousErrorf("key of %s: %w", table, err)
 		}
-		kind := keyKindOf(dataType, columnType, collation)
+		kind := s.flavor.keyKindOf(dataType, columnType, collation)
 		whole = whole && full && kind != 0
 		kinds = append(kinds, kind)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("mysql continuous: key of %s: %w", table, err)
+		return nil, s.flavor.continuousErrorf("key of %s: %w", table, err)
 	}
 	if !whole || len(kinds) != n {
 		return nil, nil
@@ -513,7 +517,7 @@ func (s *Source) keyKinds(ctx context.Context, table string, n int) ([]keyKind, 
 	return kinds, nil
 }
 
-func keyKindOf(dataType, columnType, collation string) keyKind {
+func (f flavor) keyKindOf(dataType, columnType, collation string) keyKind {
 	switch {
 	case isIntType(dataType) && isUnsignedType(columnType):
 		return keyUnsigned
@@ -521,7 +525,7 @@ func keyKindOf(dataType, columnType, collation string) keyKind {
 		return keySigned
 	case strings.EqualFold(dataType, "varbinary"):
 		return keyBytes
-	case strings.EqualFold(dataType, "varchar") && collation == "utf8mb4_0900_bin":
+	case strings.EqualFold(dataType, "varchar") && (collation == "utf8mb4_0900_bin" || (f == flavorMariaDB && collation == "utf8mb4_nopad_bin")):
 		return keyBytes
 	}
 	return 0
@@ -612,7 +616,7 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 		limit = int(byteLimit / heldRowBytes)
 	}
 	h := &heldWindow{}
-	err := s.inSnapshot(ctx, func(q querier) error {
+	at, err := s.inSnapshot(ctx, func(q querier) error {
 		where, args := rangeWhere(t.pks, c.Next, c.through())
 		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), limit+len(t.changed)+1), args...)
 		if err != nil {
@@ -622,13 +626,17 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 		return h.read(rows, t, limit, byteLimit)
 	})
 	if err != nil {
-		return fmt.Errorf("mysql continuous: baseline %s: %w", t.name, err)
+		return s.flavor.continuousErrorf("baseline %s: %w", t.name, err)
 	}
 	through, err := s.source.gtidExecuted(ctx)
 	if err != nil {
 		return err
 	}
-	if h.end, err = s.source.masterPosition(ctx); err != nil {
+	// A MariaDB snapshot names the position it sees up to. MySQL's cannot, so
+	// its window reads to where the binlog ends by now.
+	if s.flavor == flavorMariaDB {
+		h.end = at
+	} else if h.end, err = s.source.masterPosition(ctx); err != nil {
 		return err
 	}
 	h.through = through
@@ -698,23 +706,28 @@ func rangeWhere(pks []pkColumn, next, hi []string) (string, []any) {
 
 // inSnapshot runs read in a snapshot that sees every transaction the binlog
 // delivered. It waits for gtid_executed to admit them, as long as that takes:
-// a semi-synchronous commit waits for a replica or for its timeout.
-func (s *binlogSession) inSnapshot(ctx context.Context, read func(querier) error) error {
+// a semi-synchronous commit waits for a replica or for its timeout. It returns
+// the snapshot's binlog position where the server names one.
+func (s *binlogSession) inSnapshot(ctx context.Context, read func(querier) error) (gomysql.Position, error) {
+	var at gomysql.Position
+	if s.flavor == flavorMariaDB {
+		return s.inMariaDBSnapshot(ctx, read)
+	}
 	for {
 		executed, err := s.source.gtidExecuted(ctx)
 		if err != nil {
-			return err
+			return at, err
 		}
 		if executed.Contain(s.committed) {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return at, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	return s.source.withSnapshotTx(ctx, func(_ context.Context, q querier) error { return read(q) })
+	return at, s.source.withSnapshotTx(ctx, func(_ context.Context, q querier) error { return read(q) })
 }
 
 // ReadWindow lands t's next window, anchoring the baseline first when it has
@@ -723,14 +736,14 @@ func (s *binlogSession) ReadWindow(ctx context.Context, w *streamkit.BaselineWin
 	s.out = w.Out
 	t := s.baseline.table(w.Table)
 	if t == nil {
-		return streamkit.BaselineCursor{}, fmt.Errorf("mysql continuous: no baseline for %s", w.Table)
+		return streamkit.BaselineCursor{}, s.flavor.continuousErrorf("no baseline for %s", w.Table)
 	}
 	if w.Cursor == nil {
 		t.cursor, t.next, t.held = nil, nil, nil
 	}
 	c, err := s.readWindow(ctx, w, t)
 	if err != nil {
-		return streamkit.BaselineCursor{}, fmt.Errorf("mysql continuous: baseline %s: %w", t.name, err)
+		return streamkit.BaselineCursor{}, s.flavor.continuousErrorf("baseline %s: %w", t.name, err)
 	}
 	t.cursor = &c
 	if c.Done {
@@ -788,7 +801,7 @@ func (s *binlogSession) anchor(ctx context.Context, w *streamkit.BaselineWindow,
 		return c, err
 	}
 	// The binlog delivers every row of a table that is empty now.
-	err = s.inSnapshot(ctx, func(q querier) error {
+	_, err = s.inSnapshot(ctx, func(q querier) error {
 		rows, err := q.QueryContext(ctx, "SELECT 1 FROM "+s.source.qualified(t.name)+" LIMIT 1")
 		if err != nil {
 			return err
@@ -880,7 +893,7 @@ func (s *binlogSession) mergeWindow(ctx context.Context, t *baselineTable, c bas
 	limit := s.source.windowRows()
 	var n int
 	var last []string
-	err = s.inSnapshot(ctx, func(q querier) error {
+	_, err = s.inSnapshot(ctx, func(q querier) error {
 		where, args := rangeWhere(t.pks, c.Next, nil)
 		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), limit), args...)
 		if err != nil {
@@ -901,7 +914,7 @@ func (s *binlogSession) mergeWindow(ctx context.Context, t *baselineTable, c bas
 			return err
 		}
 		if !slices.Equal(collations, t.collations) {
-			return fmt.Errorf("mysql continuous: %s changed during the session", t.name)
+			return s.flavor.continuousErrorf("%s changed during the session", t.name)
 		}
 		return nil
 	})

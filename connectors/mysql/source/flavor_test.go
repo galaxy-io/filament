@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,7 @@ import (
 
 func TestMariaDBSourceSpec(t *testing.T) {
 	spec := NewMariaDB().Spec()
-	if spec.Name != "mariadb" || spec.Stream != nil {
+	if spec.Name != "mariadb" || spec.Stream == nil {
 		t.Fatalf("spec %s, stream %v", spec.Name, spec.Stream)
 	}
 	if want := []filament.ReadMode{filament.ModeFull, filament.ModeIncremental, filament.ModeCDC}; !slices.Equal(spec.Modes, want) {
@@ -25,13 +24,25 @@ func TestMariaDBSourceSpec(t *testing.T) {
 	}
 }
 
-func TestMariaDBSourceRefusesAContinuousStream(t *testing.T) {
-	ctx := context.Background()
-	_, planErr := NewMariaDB().PlanReplicationStream(filament.ReplicationStreamPlanningRequest{Execution: filament.ExecutionContinuous})
-	_, openErr := NewMariaDB().OpenStream(ctx, filament.StreamOpenOpts{})
-	for name, err := range map[string]error{"plan": planErr, "open": openErr} {
-		if !errors.Is(err, filament.ErrUnsupported) {
-			t.Errorf("%s: error = %v, want unsupported", name, err)
+func TestMariaDBStreamNamesItself(t *testing.T) {
+	plan, err := NewMariaDB().PlanReplicationStream(filament.ReplicationStreamPlanningRequest{
+		Execution:           filament.ExecutionContinuous,
+		ReplicationStreamID: "stream",
+		Resources:           []string{"orders"},
+		Config:              filament.NewConfig(map[string]any{"replication": "cdc"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind := plan.ConsumerConfig["kind"]; kind != "mariadb_gtid" {
+		t.Errorf("consumer kind = %v", kind)
+	}
+	for name := range map[string]int{MariaDBPositionCodec: 0, MariaDBBaselineCodec: 0} {
+		if _, err := NewMariaDB().Lookup(name, 0); err != nil {
+			t.Errorf("mariadb %s: %v", name, err)
+		}
+		if _, err := New().Lookup(name, 0); err == nil {
+			t.Errorf("mysql resolves %s", name)
 		}
 	}
 }
@@ -48,5 +59,18 @@ func TestGTIDReadErrorsNameTheServersVariable(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "read "+want) {
 			t.Errorf("%s: error = %v, want it to name %s", f.name(), err, want)
 		}
+	}
+}
+
+// A MariaDB binary collation orders a key by its bytes, so windows need not
+// merge. MySQL has no such collation.
+func TestMariaDBByteOrderedKeys(t *testing.T) {
+	for collation, want := range map[string]keyKind{"utf8mb4_nopad_bin": keyBytes, "utf8mb4_0900_bin": keyBytes, "utf8mb4_bin": 0} {
+		if got := flavorMariaDB.keyKindOf("varchar", "varchar(20)", collation); got != want {
+			t.Errorf("%s: kind = %d, want %d", collation, got, want)
+		}
+	}
+	if got := flavorMySQL.keyKindOf("varchar", "varchar(20)", "utf8mb4_nopad_bin"); got != 0 {
+		t.Errorf("mysql nopad: kind = %d, want 0", got)
 	}
 }

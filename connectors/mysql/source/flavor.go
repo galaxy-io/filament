@@ -38,6 +38,12 @@ func (f flavor) errorf(format string, args ...any) error {
 	return fmt.Errorf(f.name()+": "+format, args...)
 }
 
+// continuousErrorf prefixes a continuous stream's error with the connector's
+// name.
+func (f flavor) continuousErrorf(format string, args ...any) error {
+	return fmt.Errorf(f.name()+" continuous: "+format, args...)
+}
+
 // pageSizeQuery reads the InnoDB page size. MariaDB has no
 // performance_schema table of global variables.
 func (f flavor) pageSizeQuery() string {
@@ -49,10 +55,20 @@ func (f flavor) pageSizeQuery() string {
 }
 
 // positionCodec names the codec of a continuous stream's positions.
-func (f flavor) positionCodec() string { return PositionCodec }
+func (f flavor) positionCodec() string {
+	if f == flavorMariaDB {
+		return MariaDBPositionCodec
+	}
+	return PositionCodec
+}
 
 // baselineCodec names the codec of a continuous stream's baseline cursors.
-func (f flavor) baselineCodec() string { return BaselineCodec }
+func (f flavor) baselineCodec() string {
+	if f == flavorMariaDB {
+		return MariaDBBaselineCodec
+	}
+	return BaselineCodec
+}
 
 // executedGTIDVariable names the server's variable of the transactions it has
 // logged.

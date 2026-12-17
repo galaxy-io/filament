@@ -15,13 +15,11 @@ func (s *Source) Spec() filament.ConnectorSpec {
 	return spec
 }
 
-// asMariaDB turns the MySQL source's spec into the MariaDB source's. MariaDB
-// has no continuous stream here.
+// asMariaDB turns the MySQL source's spec into the MariaDB source's.
 func asMariaDB(spec *filament.ConnectorSpec) {
 	spec.Name, spec.DisplayName, spec.Version = mariadb.Name, "MariaDB", "1"
 	spec.Description = "Open source relational database, a fork of MySQL, that uses SQL to store, organize, and query application data in related tables."
 	spec.DarkLogoURL, spec.LightLogoURL = "", ""
-	spec.Stream = nil
 }
 
 func (s *Source) mysqlSpec() filament.ConnectorSpec {

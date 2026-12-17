@@ -15,7 +15,8 @@ const PositionCodec = "mysql.gtid.set"
 const BaselineCodec = "mysql.baseline"
 
 // GTIDCodec orders GTID sets by containment. Sets read from one server only
-// grow, so two positions of a stream always compare.
+// grow, so two positions of a stream always compare. A MariaDB set holds one
+// position per replication domain.
 type GTIDCodec struct{ flavor flavor }
 
 // Validate checks the codec version and GTID set syntax.
