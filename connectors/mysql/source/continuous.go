@@ -382,7 +382,7 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		return s.query(ctx, step, e)
 	case *replication.ExecuteLoadQueryEvent:
 		if !s.replaying {
-			return step, errStatementChange()
+			return step, s.flavor.errStatementChange()
 		}
 	}
 	if isXAPrepare(ev) {
@@ -538,10 +538,10 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 		return 0, fmt.Errorf("mysql continuous: rows of %s outside a transaction", name)
 	}
 	if partialImage(e) {
-		return 0, errPartialImage(name)
+		return 0, s.source.flavor.errPartialImage(name)
 	}
 	if s.xa {
-		return 0, errXA(name)
+		return 0, s.source.flavor.errXA(name)
 	}
 	// A change without column names could be in columns the table had before
 	// a reorder, which no count tells.
@@ -733,14 +733,14 @@ func namedKey(dec *rowDecoder, names []string, logged []any) string {
 // dropped like any other change it does not own.
 func (s *binlogSession) refusePartial(owner *baselineTable, name string, e *replication.RowsEvent) error {
 	if owner == nil {
-		return errPartialJSON(name)
+		return s.source.flavor.errPartialJSON(name)
 	}
 	_, err := appendChanges(owner.dec, replication.PARTIAL_UPDATE_ROWS_EVENT, e.Rows, func(op rowmodel.Operation, row []any) error {
 		owns, err := owner.owns(op, row, s.txn)
 		if err != nil || !owns {
 			return err
 		}
-		return errPartialJSON(name)
+		return s.source.flavor.errPartialJSON(name)
 	})
 	return err
 }

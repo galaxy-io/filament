@@ -29,7 +29,6 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"iter"
 	"strconv"
@@ -69,16 +68,18 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	if s.db == nil {
 		return s.errorf("extract changes before configure")
 	}
-	if s.flavor == flavorMariaDB {
-		return s.errorf("change data capture: %w", filament.ErrUnsupported)
-	}
 	if len(opts.Resources) == 0 {
 		return nil
 	}
-	if err := s.checkRowValueOptions(ctx); err != nil {
+	if s.flavor == flavorMariaDB {
+		if err := s.checkBinlog(ctx); err != nil {
+			return err
+		}
+	} else if err := s.checkRowValueOptions(ctx); err != nil {
 		return err
 	}
 	run := newCDCRun(sink, opts.Resources, opts.Limit)
+	run.flavor = s.flavor
 	bootstrap := resourcesWithoutCheckpoints(opts.Resources, opts.Checkpoints)
 	if err := run.prepare(ctx, s, bootstrap); err != nil {
 		return err
@@ -90,7 +91,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 		return s.extractChangesGTID(ctx, run, opts, bootstrap)
 	}
 
-	floors, err := positionFloors(opts.Checkpoints)
+	floors, err := s.flavor.positionFloors(opts.Checkpoints)
 	if err != nil {
 		return err
 	}
@@ -127,7 +128,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	defer syncer.Close()
 	streamer, err := syncer.StartSync(start)
 	if err != nil {
-		return fmt.Errorf("mysql cdc: start sync at %s: %w", posString(start), err)
+		return s.flavor.cdcErrorf("start sync at %s: %w", posString(start), err)
 	}
 
 	pos := start
@@ -138,7 +139,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	for {
 		ev, err := streamer.GetEvent(ctx)
 		if err != nil {
-			return fmt.Errorf("mysql cdc: read event at %s: %w", posString(pos), err)
+			return s.flavor.cdcErrorf("read event at %s: %w", posString(pos), err)
 		}
 		if rot, ok := ev.Event.(*replication.RotateEvent); ok {
 			pos = gomysql.Position{Name: string(rot.NextLogName), Pos: uint32(rot.Position)} //nolint:gosec // binlog positions fit uint32 by protocol
@@ -170,6 +171,10 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 // jumping cursor kinds mid-stream would need a file:pos → GTID translation the
 // binlog does not offer).
 func (s *Source) chooseGTID(ctx context.Context, cps map[string]filament.Checkpoint) (bool, error) {
+	// Every MariaDB binlog names its transactions by GTID.
+	if s.flavor == flavorMariaDB {
+		return true, nil
+	}
 	for _, cp := range cps {
 		if cursor, _, ok := checkpoint.ParseStream(cp); ok && !strings.HasPrefix(cursor, gtidCursorPrefix) {
 			return false, nil
@@ -179,6 +184,7 @@ func (s *Source) chooseGTID(ctx context.Context, cps map[string]filament.Checkpo
 }
 
 type cdcRun struct {
+	flavor    flavor
 	sink      arrowbatch.Inlet
 	resources []string
 	tracked   map[string]bool
@@ -249,7 +255,7 @@ func (r *cdcRun) statement(ctx context.Context, s *Source, e *replication.QueryE
 			}
 		}
 	}
-	if err := s.refuseRowless(ctx, statementTokens(string(e.Query)), string(e.Schema), streamed); err != nil {
+	if err := s.refuseRowless(ctx, s.flavor.statementTokens(string(e.Query)), string(e.Schema), streamed); err != nil {
 		return err
 	}
 	r.clearSchema()
@@ -269,13 +275,13 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 		return false, nil
 	}
 	if isPartialUpdate(typ) {
-		return false, errPartialJSON(table)
+		return false, r.flavor.errPartialJSON(table)
 	}
 	if partialImage(e) {
-		return false, errPartialImage(table)
+		return false, r.flavor.errPartialImage(table)
 	}
 	if r.xa {
-		return false, errXA(table)
+		return false, r.flavor.errXA(table)
 	}
 	t, err := r.table(ctx, s, table, len(e.Table.ColumnType))
 	if err != nil {
@@ -305,7 +311,7 @@ func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.Binl
 			}
 		case *replication.ExecuteLoadQueryEvent:
 			// A LOAD DATA logged as a statement has an event of its own.
-			return false, errStatementChange()
+			return false, r.flavor.errStatementChange()
 		case *replication.RowsEvent:
 			full, err := r.pushRowsEvent(ctx, s, ev.Header.EventType, e, cursor)
 			if err != nil {
@@ -348,7 +354,7 @@ func (r *cdcRun) pushRows(t *cdcTable, typ replication.EventType, table string, 
 	t.dec.unsign(rows)
 	push := func(op rowmodel.Operation, row []any) error {
 		if err := t.dec.appendBinlogRow(t.writer, row); err != nil {
-			return fmt.Errorf("mysql cdc: %s row: %w", table, err)
+			return r.flavor.cdcErrorf("%s row: %w", table, err)
 		}
 		r.seq++
 		return t.writer.EndRow(rowmodel.Meta{Op: op, LSN: cursor, Seq: r.seq})
@@ -388,20 +394,27 @@ func (r *cdcRun) pushRows(t *cdcTable, typ replication.EventType, table string, 
 			}
 			n += 2
 		}
+	default:
+		return 0, r.flavor.cdcErrorf("%s has changes in a %s, which cannot be read", table, typ)
 	}
 	return n, nil
 }
 
+// The compressed events are MariaDB's, logged when log_bin_compress is on. The
+// library hands over their rows already decompressed.
 func isWriteRows(t replication.EventType) bool {
-	return t == replication.WRITE_ROWS_EVENTv0 || t == replication.WRITE_ROWS_EVENTv1 || t == replication.WRITE_ROWS_EVENTv2
+	return t == replication.WRITE_ROWS_EVENTv0 || t == replication.WRITE_ROWS_EVENTv1 || t == replication.WRITE_ROWS_EVENTv2 ||
+		t == replication.MARIADB_WRITE_ROWS_COMPRESSED_EVENT_V1
 }
 
 func isDeleteRows(t replication.EventType) bool {
-	return t == replication.DELETE_ROWS_EVENTv0 || t == replication.DELETE_ROWS_EVENTv1 || t == replication.DELETE_ROWS_EVENTv2
+	return t == replication.DELETE_ROWS_EVENTv0 || t == replication.DELETE_ROWS_EVENTv1 || t == replication.DELETE_ROWS_EVENTv2 ||
+		t == replication.MARIADB_DELETE_ROWS_COMPRESSED_EVENT_V1
 }
 
 func isUpdateRows(t replication.EventType) bool {
-	return t == replication.UPDATE_ROWS_EVENTv0 || t == replication.UPDATE_ROWS_EVENTv1 || t == replication.UPDATE_ROWS_EVENTv2
+	return t == replication.UPDATE_ROWS_EVENTv0 || t == replication.UPDATE_ROWS_EVENTv1 || t == replication.UPDATE_ROWS_EVENTv2 ||
+		t == replication.MARIADB_UPDATE_ROWS_COMPRESSED_EVENT_V1
 }
 
 // isPartialUpdate reports an update logged with binlog_row_value_options set to
@@ -423,8 +436,8 @@ func partialImage(e *replication.RowsEvent) bool {
 	return false
 }
 
-func errPartialImage(table string) error {
-	return fmt.Errorf("mysql: %s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync from a new position", table)
+func (f flavor) errPartialImage(table string) error {
+	return f.errorf("%s has a change in the binlog that leaves out some of its columns, which would read as NULL; set binlog_row_image to FULL on the server and in every session that writes the table, then resync from a new position", table)
 }
 
 // xaKind says what an XA statement does to the transaction being read. A
@@ -464,16 +477,17 @@ func isXAPrepare(ev *replication.BinlogEvent) bool {
 	return ev.Header.EventType == replication.XA_PREPARE_LOG_EVENT
 }
 
-func errXA(table string) error {
-	return fmt.Errorf("mysql: %s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync from a new position", table)
+func (f flavor) errXA(table string) error {
+	return f.errorf("%s was changed in an XA transaction, which the binlog logs apart from its outcome; change the table outside XA transactions, then resync from a new position", table)
 }
 
 // rowless is a table whose rows a statement removed or replaced without row
 // events, in the schema the statement names or else its default schema.
 type rowless struct {
 	db, table string
-	// partition says a partition statement moved the rows, not a TRUNCATE.
-	partition bool
+	// partition says a partition statement moved the rows, and replaced that
+	// the table was created over, rather than truncated.
+	partition, replaced bool
 }
 
 // refuseRowless fails at a TRUNCATE or partition statement that moves the
@@ -481,7 +495,8 @@ type rowless struct {
 // statement as it was written, so on a server whose table names ignore case
 // it may name the table in another case.
 func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema string, tables iter.Seq[string]) error {
-	if err := checkStatementFormat(tokens); err != nil {
+	tokens = withoutSetStatement(tokens)
+	if err := s.flavor.checkStatementFormat(tokens); err != nil {
 		return err
 	}
 	moved := rowlessTables(tokens, schema)
@@ -490,7 +505,7 @@ func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema stri
 	}
 	var lowerCase int
 	if err := s.db.QueryRowContext(ctx, "SELECT @@lower_case_table_names").Scan(&lowerCase); err != nil {
-		return fmt.Errorf("mysql: read lower_case_table_names: %w", err)
+		return s.flavor.errorf("read lower_case_table_names: %w", err)
 	}
 	same := func(a, b string) bool { return a == b || (lowerCase != 0 && strings.EqualFold(a, b)) }
 	for _, t := range moved {
@@ -499,22 +514,25 @@ func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema stri
 		}
 		for name := range tables {
 			if same(name, t.table) {
-				return t.err(name)
+				return t.err(s.flavor, name)
 			}
 		}
 	}
 	return nil
 }
 
-func (r rowless) err(table string) error {
-	if r.partition {
-		return fmt.Errorf("mysql: a partition statement moved rows of %s, which the binlog logs without the rows; resync from a new position", table)
+func (r rowless) err(f flavor, table string) error {
+	if r.replaced {
+		return f.errorf("%s was replaced by CREATE OR REPLACE TABLE, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
 	}
-	return fmt.Errorf("mysql: %s was truncated, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
+	if r.partition {
+		return f.errorf("a partition statement moved rows of %s, which the binlog logs without the rows; resync from a new position", table)
+	}
+	return f.errorf("%s was truncated, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
 }
 
-func errPartialJSON(table string) error {
-	return fmt.Errorf("mysql: %s has a partial JSON update in the binlog, which cannot be read whole; set binlog_row_value_options to '' on the server and in every session that writes the table, then resync from a new position", table)
+func (f flavor) errPartialJSON(table string) error {
+	return f.errorf("%s has a partial JSON update in the binlog, which cannot be read whole; set binlog_row_value_options to '' on the server and in every session that writes the table, then resync from a new position", table)
 }
 
 // binlogEvents returns the events a compressed transaction carries, or ev.
@@ -530,20 +548,20 @@ func binlogEvents(ev *replication.BinlogEvent) []*replication.BinlogEvent {
 func (s *Source) checkRowValueOptions(ctx context.Context) error {
 	rows, err := s.db.QueryContext(ctx, "SHOW GLOBAL VARIABLES LIKE 'binlog_row_value_options'")
 	if err != nil {
-		return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+		return s.flavor.errorf("read binlog_row_value_options: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var name, value string
 	for rows.Next() {
 		if err := rows.Scan(&name, &value); err != nil {
-			return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+			return s.flavor.errorf("read binlog_row_value_options: %w", err)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("mysql: read binlog_row_value_options: %w", err)
+		return s.flavor.errorf("read binlog_row_value_options: %w", err)
 	}
 	if strings.Contains(strings.ToUpper(value), "PARTIAL_JSON") {
-		return errors.New("mysql: binlog_row_value_options is PARTIAL_JSON, which logs JSON updates as diffs the binlog library cannot read whole; set it to ''")
+		return s.flavor.errorf("binlog_row_value_options is PARTIAL_JSON, which logs JSON updates as diffs the binlog library cannot read whole; set it to ''")
 	}
 	return nil
 }
@@ -563,12 +581,17 @@ func (r *cdcRun) table(ctx context.Context, s *Source, table string, want int) (
 	if t.dec == nil {
 		dec, err := s.decoderFor(ctx, table)
 		if err != nil {
-			return nil, fmt.Errorf("mysql cdc: columns %q: %w", table, err)
+			return nil, s.flavor.cdcErrorf("columns %q: %w", table, err)
+		}
+		if s.flavor == flavorMariaDB {
+			if err := s.checkCapturable(ctx, table, dec); err != nil {
+				return nil, err
+			}
 		}
 		t.dec = dec
 	}
 	if want >= 0 && len(t.dec.types) != want {
-		return nil, fmt.Errorf("mysql cdc: %q has %d columns in the catalog but %d in the binlog event (concurrent DDL?); re-snapshot the table", table, len(t.dec.types), want)
+		return nil, s.flavor.cdcErrorf("%q has %d columns in the catalog but %d in the binlog event (concurrent DDL?); re-snapshot the table", table, len(t.dec.types), want)
 	}
 	if t.writer == nil {
 		w, err := r.sink.Builder(table, 0, t.dec.schema)
@@ -733,7 +756,7 @@ func (s *Source) requireInnoDB(ctx context.Context, resources []string) error {
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?`, s.database)
 	if err != nil {
-		return fmt.Errorf("mysql cdc: read table engines: %w", err)
+		return s.flavor.cdcErrorf("read table engines: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	engines := make(map[string]string)
@@ -741,16 +764,16 @@ func (s *Source) requireInnoDB(ctx context.Context, resources []string) error {
 		var name string
 		var eng sql.NullString
 		if err := rows.Scan(&name, &eng); err != nil {
-			return fmt.Errorf("mysql cdc: read table engines: %w", err)
+			return s.flavor.cdcErrorf("read table engines: %w", err)
 		}
 		engines[name] = eng.String
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("mysql cdc: read table engines: %w", err)
+		return s.flavor.cdcErrorf("read table engines: %w", err)
 	}
 	for _, resource := range resources {
 		if eng := engines[resource]; !strings.EqualFold(eng, "InnoDB") {
-			return fmt.Errorf("mysql cdc: %q uses the %s engine; the initial snapshot needs InnoDB (ALTER TABLE %s ENGINE=InnoDB, or leave it off the CDC pipeline)", resource, eng, quoteIdent(resource))
+			return s.flavor.cdcErrorf("%q uses the %s engine; the initial snapshot needs InnoDB (ALTER TABLE %s ENGINE=InnoDB, or leave it off the CDC pipeline)", resource, eng, quoteIdent(resource))
 		}
 	}
 	return nil
@@ -803,7 +826,7 @@ func (s *Source) snapshotBootstrap(ctx context.Context, run *cdcRun, resources [
 				}
 			}
 			if err != nil {
-				return fmt.Errorf("mysql cdc: initial snapshot %q: %w", resource, err)
+				return s.flavor.cdcErrorf("initial snapshot %q: %w", resource, err)
 			}
 		}
 		return nil
@@ -818,13 +841,13 @@ func (s *Source) snapshotBootstrap(ctx context.Context, run *cdcRun, resources [
 func (s *Source) lockTables(ctx context.Context, tables []string) (func(), error) {
 	lockDB, err := mysqlconnection.Open(ctx, s.conn)
 	if err != nil {
-		return nil, fmt.Errorf("mysql cdc: open lock session: %w", err)
+		return nil, s.flavor.cdcErrorf("open lock session: %w", err)
 	}
 	lockDB.SetMaxOpenConns(1)
 	conn, err := lockDB.Conn(ctx)
 	if err != nil {
 		_ = lockDB.Close()
-		return nil, fmt.Errorf("mysql cdc: open lock session: %w", err)
+		return nil, s.flavor.cdcErrorf("open lock session: %w", err)
 	}
 	var once sync.Once
 	unlock := func() {
@@ -836,7 +859,7 @@ func (s *Source) lockTables(ctx context.Context, tables []string) (func(), error
 	}
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_wait_timeout = %d", int(lockWait.Seconds()))); err != nil {
 		unlock()
-		return nil, fmt.Errorf("mysql cdc: lock session: %w", err)
+		return nil, s.flavor.cdcErrorf("lock session: %w", err)
 	}
 	locks := make([]string, len(tables))
 	for i, table := range tables {
@@ -844,7 +867,7 @@ func (s *Source) lockTables(ctx context.Context, tables []string) (func(), error
 	}
 	if _, err := conn.ExecContext(ctx, "LOCK TABLES "+strings.Join(locks, ", ")); err != nil {
 		unlock()
-		return nil, fmt.Errorf("mysql cdc: lock %d table(s) for the initial snapshot (needs the LOCK TABLES privilege; waits up to %s for in-flight writers): %w", len(tables), lockWait, err)
+		return nil, s.flavor.cdcErrorf("lock %d table(s) for the initial snapshot (needs the LOCK TABLES privilege; waits up to %s for in-flight writers): %w", len(tables), lockWait, err)
 	}
 	return unlock, nil
 }
@@ -859,7 +882,7 @@ func (w snapshotWriter) EndRow(rowmodel.Meta) error { return w.RowWriter.EndRow(
 // positionFloors decodes each resource's checkpointed file:pos cursor. A
 // resource's floor is where its stream resumes; events at or below it were
 // delivered by an earlier cycle.
-func positionFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.Position, error) {
+func (f flavor) positionFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.Position, error) {
 	floors := make(map[string]gomysql.Position, len(cps))
 	for resource, cp := range cps {
 		if cp == nil {
@@ -867,11 +890,11 @@ func positionFloors(cps map[string]filament.Checkpoint) (map[string]gomysql.Posi
 		}
 		cursor, _, ok := checkpoint.ParseStream(cp)
 		if !ok {
-			return nil, fmt.Errorf("mysql cdc: checkpoint for %q is not a stream cursor", resource)
+			return nil, f.cdcErrorf("checkpoint for %q is not a stream cursor", resource)
 		}
 		pos, err := parsePos(cursor)
 		if err != nil {
-			return nil, fmt.Errorf("mysql cdc: checkpoint for %q: %w", resource, err)
+			return nil, f.cdcErrorf("checkpoint for %q: %w", resource, err)
 		}
 		floors[resource] = pos
 	}

@@ -1,9 +1,17 @@
 package mysql
 
 import (
-	"errors"
 	"strings"
 )
+
+// statementTokens splits a statement as this server runs it. MariaDB also
+// executes the text of its own comments, which open with M!.
+func (f flavor) statementTokens(q string) []string {
+	if f == flavorMariaDB {
+		q = strings.ReplaceAll(q, "/*M!", "/*!")
+	}
+	return statementTokens(q)
+}
 
 // statementTokens keeps quoted names and strings intact so their contents
 // never match keywords. MySQL retains comments in binlog query events.
@@ -82,18 +90,18 @@ func createSelect(tokens []string) bool {
 
 // errStatementChange refuses a change logged as the statement that made it,
 // without the rows.
-func errStatementChange() error {
-	return errors.New("mysql: statement-based change in the binlog without row events; set binlog_format to ROW in every writer session and resync from a new position")
+func (f flavor) errStatementChange() error {
+	return f.errorf("statement-based change in the binlog without row events; set binlog_format to ROW in every writer session and resync from a new position")
 }
 
 // A writer can override binlog_format for its own session. Statement DML
 // may touch several tables, so the default schema cannot rule it out. A stored
 // function that writes is logged as the SELECT that called it.
-func checkStatementFormat(tokens []string) error {
+func (f flavor) checkStatementFormat(tokens []string) error {
 	if len(tokens) > 0 {
 		switch strings.ToUpper(tokens[0]) {
 		case "INSERT", "REPLACE", "UPDATE", "DELETE", "LOAD", "WITH", "CALL", "SELECT":
-			return errStatementChange()
+			return f.errStatementChange()
 		}
 	}
 	return nil
@@ -117,9 +125,50 @@ func statementTable(tokens []string, schema string) (rowless, []string) {
 	return rowless{db: schema, table: tableIdent(tokens[0])}, tokens[1:]
 }
 
+// withoutSetStatement drops MariaDB's SET STATEMENT var=value FOR prefix,
+// which runs the statement after FOR.
+func withoutSetStatement(tokens []string) []string {
+	if !startsWith(tokens, "SET", "STATEMENT") {
+		return tokens
+	}
+	depth := 0
+	for i, t := range tokens {
+		switch {
+		case t == "(":
+			depth++
+		case t == ")":
+			depth--
+		case depth == 0 && strings.EqualFold(t, "FOR"):
+			return tokens[i+1:]
+		}
+	}
+	return tokens
+}
+
+// replacedTable returns the table CREATE OR REPLACE TABLE creates over, which
+// MariaDB logs without the rows of the table it drops.
+func replacedTable(tokens []string, schema string) []rowless {
+	if !startsWith(tokens, "CREATE", "OR", "REPLACE", "TABLE") {
+		return nil
+	}
+	tokens = tokens[4:]
+	if startsWith(tokens, "IF", "NOT", "EXISTS") {
+		tokens = tokens[3:]
+	}
+	t, _ := statementTable(tokens, schema)
+	if t.table == "" {
+		return nil
+	}
+	t.replaced = true
+	return []rowless{t}
+}
+
 // rowlessTables returns both sides of an exchange and the affected table
 // for operations that remove or replace rows without logging row images.
 func rowlessTables(tokens []string, schema string) []rowless {
+	if replaced := replacedTable(tokens, schema); replaced != nil {
+		return replaced
+	}
 	if startsWith(tokens, "TRUNCATE") {
 		tokens = tokens[1:]
 		if startsWith(tokens, "TABLE") {
@@ -140,9 +189,23 @@ func rowlessTables(tokens []string, schema string) []rowless {
 	if !startsWith(tokens, "TABLE") {
 		return nil
 	}
-	t, rest := statementTable(tokens[1:], schema)
+	tokens = tokens[1:]
+	if startsWith(tokens, "IF", "EXISTS") {
+		tokens = tokens[2:]
+	}
+	t, rest := statementTable(tokens, schema)
 	t.partition = true
 	for i := 0; i+1 < len(rest); i++ {
+		// MariaDB's CONVERT moves a partition's rows out to a new table, or a
+		// table's rows in as a partition.
+		if startsWith(rest[i:], "CONVERT", "PARTITION") {
+			return []rowless{t}
+		}
+		if startsWith(rest[i:], "CONVERT", "TABLE") {
+			other, _ := statementTable(rest[i+2:], schema)
+			other.partition = true
+			return []rowless{t, other}
+		}
 		if !strings.EqualFold(rest[i+1], "PARTITION") {
 			continue
 		}

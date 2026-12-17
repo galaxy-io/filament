@@ -1,15 +1,15 @@
 ---
 title: "MariaDB source connector"
 sidebarTitle: "MariaDB"
-description: "Keyset snapshot and incremental watermark reads from MariaDB 10.11+"
+description: "Keyset snapshot, incremental watermark, and binlog CDC reads from MariaDB 10.11+"
 icon: "database"
 ---
 
 Connector ID `mariadb`
 
-The MariaDB source reads from MariaDB with resumable keyset snapshots and
-timestamp-watermark incremental reads. It is tested against MariaDB 10.11 and
-12.3. It refuses a server that is not MariaDB, so use the
+The MariaDB source reads from MariaDB with resumable keyset snapshots,
+timestamp-watermark incremental reads, and binlog CDC. It is tested against
+MariaDB 10.11 and 12.3. It refuses a server that is not MariaDB, so use the
 [MySQL source](/pages/connectors/sources/mysql) for MySQL.
 
 ## Connect it
@@ -39,10 +39,13 @@ timestamp-watermark incremental reads. It is tested against MariaDB 10.11 and
 | `password` | Connection | | Required in `fields` mode. Secret. |
 | `database_name` | Connection | | Database to connect to. Required in `fields` mode. |
 | `tls_mode` | Connection | `preferred` | One of `false`, `preferred`, `true`, `skip-verify`. |
+| `replication` | Connection | `standard` | `standard` for query-based full and incremental reads, `cdc` for binlog streaming. |
 | `database` | Pipeline | DSN database | Database to read tables from. Error when neither this nor the DSN sets one. |
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
 | `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
 | `max_conns` | Pipeline | | Maximum source connections. |
+| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must differ from every server and replica in the topology. |
+| `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
 
 The account needs `SELECT` on the tables it reads. Accounts that sign in with
 `mysql_native_password` or `ed25519` both work.
@@ -64,6 +67,81 @@ are not listed.
 Other types map as they do for MySQL. MariaDB stores a `json` column as
 `longtext` with a `json_valid` check. The source reads a column declared that
 way as `json`.
+
+## CDC
+
+CDC connects as a binlog replica and decodes insert, update, and delete events
+into the same columns the snapshot reader produces. Runs are bounded. Each
+captures the server's current GTID position as a watermark, streams from the
+checkpoint up to it, and returns, so they can run on a schedule. Continuous
+execution is not available.
+
+A checkpoint is a MariaDB GTID position, the last sequence number of each
+replication domain. It advances after a committed transaction, so a crash during
+a transaction replays the whole transaction. Use merge writes that converge by
+primary key.
+
+When a selected table has no CDC checkpoint, the run first reads it in full
+through a consistent snapshot, and the change stream then continues from the
+position captured just before that snapshot opened. To make the two agree, the
+run takes read locks on those tables in a side session for the instant between
+capturing the position and opening the snapshot. Writers of those tables wait
+for a couple of round trips and nothing else is blocked. The tables must use
+InnoDB, and binlog retention must cover the time the read takes.
+`snapshot_mode=none` skips that read, so the sink starts empty and fills in as
+rows change.
+
+### Requirements
+
+- The binary log turned on, with `binlog_format` set to `ROW` and
+  `binlog_row_image` set to `FULL`. MariaDB leaves the binary log off and
+  defaults `binlog_format` to `MIXED`
+- Binlog retention covering the resume window
+- A TCP connection (unix sockets are rejected for CDC)
+- `REPLICATION SLAVE` on `*.*`, and `SELECT` and `LOCK TABLES` on the CDC tables
+- A GTID sequence that only increases within a domain. Setting
+  `gtid_strict_mode=ON` makes the server enforce it
+
+```ini my.cnf
+[mariadb]
+log_bin
+binlog_format = ROW
+binlog_row_image = FULL
+gtid_strict_mode = ON
+binlog_expire_logs_seconds = 604800
+```
+
+```sql SQL
+CREATE USER 'filament'@'%' IDENTIFIED BY 'secret';
+GRANT SELECT, LOCK TABLES ON app.* TO 'filament'@'%';
+GRANT REPLICATION SLAVE ON *.* TO 'filament'@'%';
+```
+
+### What stops a run
+
+A run fails rather than skip or alter a change it cannot read. After any of
+these changes to a CDC table, fix the cause and resync the table.
+
+- A `TRUNCATE TABLE`, a `CREATE OR REPLACE TABLE`, or a partition statement that
+  drops, empties, converts or swaps rows. MariaDB logs the statement without the
+  rows it removes
+- A change inside an XA transaction
+- A change logged as a statement, or without all its columns, by a session that
+  changed `binlog_format` or `binlog_row_image`
+
+A run also refuses these.
+
+- A system-versioned table
+- A table with a `COMPRESSED` column
+- A table with `TIME`, `DATETIME` or `TIMESTAMP` columns in the format from
+  before MariaDB 10.1. Set `mysql56_temporal_format=ON` and run
+  `ALTER TABLE ... FORCE`
+- A server whose GTID position no longer covers the checkpoint, such as another
+  server, a lagging replica, or one whose sequence went back
+
+Compressed binlog events, from `log_bin_compress=ON`, are read like any other.
+A primary-key-changing update is emitted as a delete of the old row plus an
+insert of the new one.
 
 ## Go deeper
 

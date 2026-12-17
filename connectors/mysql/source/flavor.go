@@ -28,6 +28,16 @@ func (f flavor) name() string {
 	return "mysql"
 }
 
+// cdcErrorf prefixes a change capture error with the connector's name.
+func (f flavor) cdcErrorf(format string, args ...any) error {
+	return fmt.Errorf(f.name()+" cdc: "+format, args...)
+}
+
+// errorf prefixes a refusal to read on with the connector's name.
+func (f flavor) errorf(format string, args ...any) error {
+	return fmt.Errorf(f.name()+": "+format, args...)
+}
+
 // pageSizeQuery reads the InnoDB page size. MariaDB has no
 // performance_schema table of global variables.
 func (f flavor) pageSizeQuery() string {
@@ -44,17 +54,34 @@ func (f flavor) positionCodec() string { return PositionCodec }
 // baselineCodec names the codec of a continuous stream's baseline cursors.
 func (f flavor) baselineCodec() string { return BaselineCodec }
 
+// executedGTIDVariable names the server's variable of the transactions it has
+// logged.
+func (f flavor) executedGTIDVariable() string {
+	if f == flavorMariaDB {
+		return "gtid_binlog_pos"
+	}
+	return "gtid_executed"
+}
+
 // executedGTIDQuery reads the transactions the server has logged, the watermark
 // a binlog read runs to.
-func (f flavor) executedGTIDQuery() string { return "SELECT @@global.gtid_executed" }
+func (f flavor) executedGTIDQuery() string {
+	return "SELECT @@global." + f.executedGTIDVariable()
+}
 
 // parseGTIDSet reads a GTID set as the server prints one.
 func (f flavor) parseGTIDSet(text string) (gomysql.GTIDSet, error) {
+	if f == flavorMariaDB {
+		return gomysql.ParseMariadbGTIDSet(text)
+	}
 	return gomysql.ParseMysqlGTIDSet(strings.ReplaceAll(text, "\n", ""))
 }
 
 // mergeGTIDSet adds src's transactions to dst.
 func (f flavor) mergeGTIDSet(dst, src gomysql.GTIDSet) error {
+	if f == flavorMariaDB {
+		return mergeMariaDBGTIDSet(dst, src)
+	}
 	return dst.Update(src.String())
 }
 

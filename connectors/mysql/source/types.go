@@ -92,12 +92,19 @@ func typeFor(dataType, fullType string) mysqlType {
 
 // columnType classifies one column, adding the types MariaDB has and MySQL does
 // not. MariaDB reports a uuid, inet4 or inet6 value as text, and its geometry
-// and vector values are binary.
+// and vector values are binary. See mariadb_values.go for how the binlog
+// carries the fixed-width ones.
 func (f flavor) columnType(c column) mysqlType {
 	if f == flavorMariaDB {
 		switch strings.ToLower(c.dataType) {
 		case "uuid":
-			return mysqlType{logical: rowmodel.LogicalUUID, parse: parseText}
+			return mysqlType{logical: rowmodel.LogicalUUID, parse: parseText, binlog: binlogFixed(16, formatUUID)}
+		case "inet4":
+			return mysqlType{logical: rowmodel.LogicalString, parse: parseText, binlog: binlogFixed(4, formatInet4)}
+		case "inet6":
+			return mysqlType{logical: rowmodel.LogicalString, parse: parseText, binlog: binlogFixed(16, formatInet6)}
+		case "binary":
+			return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes, binlog: binlogFixed(declaredWidth(c.fullType), rawValue)}
 		case "vector", "geometry", "point", "linestring", "polygon",
 			"multipoint", "multilinestring", "multipolygon", "geometrycollection":
 			return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes}

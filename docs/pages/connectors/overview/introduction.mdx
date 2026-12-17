@@ -20,7 +20,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [PostgreSQL](/pages/connectors/sources/postgres) | `postgres` | No | Full, incremental, CDC |
 | [Kafka](/pages/connectors/sources/kafka) | `kafka` | No | Full (bounded), continuous messages |
 | [MySQL](/pages/connectors/sources/mysql) | `mysql` | No | Full, incremental, CDC |
-| [MariaDB](/pages/connectors/sources/mariadb) | `mariadb` | No | Full, incremental |
+| [MariaDB](/pages/connectors/sources/mariadb) | `mariadb` | No | Full, incremental, CDC |
 | [SQL Server](/pages/connectors/sources/sqlserver) | `sqlserver` | Yes | Full, incremental, CDC |
 | [Azure SQL](/pages/connectors/sources/azuresql) | `azuresql` | Yes | Full, incremental, CDC |
 | [NATS JetStream](/pages/connectors/sources/nats) | `nats` | No | Continuous retained-message consumption |
@@ -173,7 +173,7 @@ export const CONNECTORS = [
     "kind": "Source",
     "href": "/pages/connectors/sources/mariadb",
     "preview": false,
-    "note": "Full, incremental"
+    "note": "Full, incremental, CDC"
   },
   {
     "name": "SQL Server",

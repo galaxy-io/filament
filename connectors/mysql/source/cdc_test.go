@@ -104,19 +104,19 @@ func TestStatementKinds(t *testing.T) {
 		query, schema string
 		want          []rowless
 	}{
-		{"TRUNCATE TABLE orders", "app", []rowless{{"app", "orders", false}}},
-		{"truncate `orders`", "app", []rowless{{"app", "orders", false}}},
-		{"TRUNCATE app.orders", "admin", []rowless{{"app", "orders", false}}},
-		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", []rowless{{"app", "order items", false}}},
-		{"ALTER TABLE orders DROP PARTITION p2023", "app", []rowless{{"app", "orders", true}}},
-		{"alter table `app`.`orders` truncate partition p1, p2", "admin", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders TRUNCATE PARTITION ALL", "app", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders DISCARD PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true}, {"archive", "orders_old", true}}},
-		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true}, {"app", "staging", true}}},
-		{"TRUNCATE TABLE `app` . `a``b`", "", []rowless{{"app", "a`b", false}}},
-		{"ALTER TABLE orders DROP /* maintenance */ PARTITION p0", "app", []rowless{{"app", "orders", true}}},
+		{"TRUNCATE TABLE orders", "app", []rowless{{"app", "orders", false, false}}},
+		{"truncate `orders`", "app", []rowless{{"app", "orders", false, false}}},
+		{"TRUNCATE app.orders", "admin", []rowless{{"app", "orders", false, false}}},
+		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", []rowless{{"app", "order items", false, false}}},
+		{"ALTER TABLE orders DROP PARTITION p2023", "app", []rowless{{"app", "orders", true, false}}},
+		{"alter table `app`.`orders` truncate partition p1, p2", "admin", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders TRUNCATE PARTITION ALL", "app", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders DISCARD PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true, false}, {"archive", "orders_old", true, false}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true, false}, {"app", "staging", true, false}}},
+		{"TRUNCATE TABLE `app` . `a``b`", "", []rowless{{"app", "a`b", false, false}}},
+		{"ALTER TABLE orders DROP /* maintenance */ PARTITION p0", "app", []rowless{{"app", "orders", true, false}}},
 		{"ALTER TABLE orders COMMENT = 'DROP PARTITION p1'", "app", nil},
 		// Statements that keep the rows, or name a column like a partition.
 		{"DELETE FROM orders", "app", nil},
@@ -155,12 +155,12 @@ func TestStatementKeepsDecodersAcrossTransactions(t *testing.T) {
 
 func TestCheckStatementFormat(t *testing.T) {
 	for _, query := range []string{"INSERT INTO orders VALUES (1)", "SELECT `app`.`add_order`()"} {
-		if err := checkStatementFormat(statementTokens(query)); err == nil {
+		if err := flavorMySQL.checkStatementFormat(statementTokens(query)); err == nil {
 			t.Errorf("%q was read past", query)
 		}
 	}
 	for _, query := range []string{"BEGIN", "CREATE TABLE copy AS SELECT * FROM orders", "ALTER TABLE orders ADD note text"} {
-		if err := checkStatementFormat(statementTokens(query)); err != nil {
+		if err := flavorMySQL.checkStatementFormat(statementTokens(query)); err != nil {
 			t.Errorf("%q: %v", query, err)
 		}
 	}
