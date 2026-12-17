@@ -60,7 +60,9 @@ type Alteration struct {
 	Rule   string
 	Action Action
 	Values int64
-	// Repeated counts values also covered by another alteration in this column.
+	// Sum Values - Repeated across a column's alterations to count distinct
+	// changed cells. Overlap has no ordering guarantee. When rounding causes
+	// overflow, both rules count the value and decimal.scale carries the overlap.
 	Repeated int64
 }
 

@@ -15,6 +15,68 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestDefaultDecimalBounds(t *testing.T) {
+	f := nullable("amount", rowmodel.LogicalDecimal)
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{f}}
+	for _, tc := range []struct {
+		prec, scale int
+		valid       bool
+	}{
+		{10, 4, false},
+		{9, 2, false},
+		{8, 3, false},
+		{1, 2, false},
+		{8, -1, false},
+		{8, 2, true},
+	} {
+		dst := conform.Decimal{MaxPrecision: 8, MaxScale: 2, DefaultPrecision: tc.prec, DefaultScale: tc.scale}
+		p, err := conform.Compile(schema, conform.Profile{}, profile(f.Logical, dst))
+		if (err == nil) != tc.valid {
+			t.Errorf("default (%d,%d): %v", tc.prec, tc.scale, err)
+		}
+		if err == nil {
+			if got := p.Schema().Fields[0]; got.Precision != tc.prec || got.Scale != tc.scale {
+				t.Errorf("unexpected default shape: %+v", got)
+			}
+		}
+	}
+}
+
+func TestDecimalSpecialSpellings(t *testing.T) {
+	mem := checked(t)
+	f := nullable("amount", rowmodel.LogicalDecimal)
+	schema, rec := record(t, mem, column{f, []any{"+NaN", "-NaN", "nan", "NaN", "+Inf", "-inf", "INFINITY", "1.25"}})
+	values := text(rec.Column(0))
+	numeric := conform.Decimal{Unbounded: true, NaN: true, Infinity: true}
+	verbatim := conform.Decimal{Text: true}
+	for _, from := range []conform.Profile{{}, profile(f.Logical, verbatim)} {
+		for _, dst := range []conform.Decimal{numeric, verbatim} {
+			p, err := conform.Compile(schema, from, profile(f.Logical, dst), conform.WithMode(conform.Enforce))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, changes := apply(t, mem, p, rec)
+			if len(changes) != 0 || out.Column(0).NullN() != 0 {
+				t.Fatalf("unexpected loss: %v", changes)
+			}
+			want := values
+			if !dst.Text {
+				want = []string{"NaN", "NaN", "NaN", "NaN", "Infinity", "-Infinity", "Infinity", "1.25"}
+			}
+			equal(t, text(out.Column(0)), want)
+		}
+	}
+	dst := profile(f.Logical, conform.Decimal{Unbounded: true})
+	p, err := conform.Compile(schema, profile(f.Logical, verbatim), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, changes := apply(t, mem, p, rec)
+	if out.Column(0).NullN() != 7 || changes["amount/decimal.nan"] != 4 || changes["amount/decimal.infinity"] != 3 {
+		t.Fatalf("unsupported specials: %v", changes)
+	}
+}
+
 func TestDecimalScaleLowerBound(t *testing.T) {
 	mem := checked(t)
 	f := nullable("v", rowmodel.LogicalDecimal)
@@ -205,6 +267,9 @@ func TestTextRepairAndOverlaps(t *testing.T) {
 	}
 	out, counts := apply(t, mem, plan, rec)
 	equal(t, text(out.Column(0)), []string{"", "a"})
+	if !out.Column(0).IsValid(0) {
+		t.Fatal("expected a valid empty string after repair and truncation")
+	}
 	if counts["s/text.encoding"] != 1 || counts["s/text.length"] != 1 {
 		t.Fatal(counts)
 	}

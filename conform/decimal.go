@@ -65,7 +65,8 @@ type Decimal struct {
 	// It then holds every spelling: any length, the special values, exponent
 	// forms and text that is not a number. MaxPrecision and MaxScale bound
 	// only the decimals of 38 digits or fewer. A source declares it when it
-	// may emit a spelling other than plain digits and the special values.
+	// may emit a spelling other than plain digits and the canonical special
+	// values NaN, Infinity and -Infinity.
 	Text bool
 	// Exponent allows a numeric destination to parse exponent notation
 	// directly when the value fits without rounding.
@@ -123,8 +124,7 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 
 	landed := f
 	landed.Precision, landed.Scale = prec, scale
-	landed.DecimalAsText = scale > maxFixedPrecision || scale < -maxFixedPrecision ||
-		(dst.FixedPrecision > 0 && (scale < 0 || scale > prec))
+	landed.DecimalAsText = dst.requiresText(f, prec, scale)
 	resize := prec != max(f.Precision, 0) || scale != f.Scale || landed.DecimalAsText != f.DecimalAsText
 	if resize {
 		// The native spelling names the size the column no longer has.
@@ -148,14 +148,24 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 	if step.inText && !step.verbatim {
 		// Text is the only storage that carries a special value or a
 		// spelling that is not plain digits.
-		step.nan = !step.outText || (src.NaN && !dst.NaN)
-		step.inf = !step.outText || (src.Infinity && !dst.Infinity)
+		step.nan = !step.outText || ((src.NaN || src.Text) && !dst.NaN)
+		step.inf = !step.outText || ((src.Infinity || src.Text) && !dst.Infinity)
 		step.plain = src.Text
 	}
 	if !resize && !step.int64Limit && landed.Native == f.Native && !step.nan && !step.inf && !step.plain {
 		return nil, nil
 	}
 	return step, nil
+}
+
+// Keep extended fixed and default shapes on the text path. A scale beyond
+// Decimal128's multiplier range always requires text, even for inferred sizes.
+func (d Decimal) requiresText(source rowmodel.Field, prec, scale int) bool {
+	if scale > maxFixedPrecision || scale < -maxFixedPrecision {
+		return true
+	}
+	explicit := d.FixedPrecision > 0 || (source.Precision <= 0 && prec > 0)
+	return explicit && (scale < 0 || scale > prec)
 }
 
 // decimalStep fits a decimal column to the destination's size and special
@@ -397,7 +407,7 @@ func (s decimalStep) resizeText(mem memory.Allocator, col *array.String, budget 
 		switch special(value) {
 		case RuleDecimalNaN:
 			if !s.nan {
-				text.Append(value)
+				text.Append("NaN")
 				continue
 			}
 			count.nan++
@@ -405,7 +415,11 @@ func (s decimalStep) resizeText(mem memory.Allocator, col *array.String, budget 
 			continue
 		case RuleDecimalInfinity:
 			if !s.inf {
-				text.Append(value)
+				if value[0] == '-' {
+					text.Append("-Infinity")
+				} else {
+					text.Append("Infinity")
+				}
 				continue
 			}
 			count.inf++
@@ -663,6 +677,17 @@ func (d *decimalText) appendText(dst []byte) []byte {
 	return append(dst, digits...)
 }
 
+// Explicit and default shapes must fit as declared. Only inferred shapes
+// may be narrowed to meet destination bounds.
+func (d Decimal) checkedSize(prec, scale int) (int, int, error) {
+	extended := scale < 0 || scale > prec
+	exceeds := d.MaxPrecision > 0 && (prec > d.MaxPrecision || scale > d.MaxScale || scale < -d.MaxScale)
+	if (extended && !d.AnyScale && !d.ExtendedScale) || exceeds {
+		return 0, 0, fmt.Errorf("unsupported destination decimal(%d,%d)", prec, scale)
+	}
+	return prec, scale, nil
+}
+
 func (d Decimal) size(f rowmodel.Field) (int, int, error) {
 	prec, scale := max(f.Precision, 0), f.Scale
 	if prec > 0 && !d.AnyScale {
@@ -673,17 +698,14 @@ func (d Decimal) size(f rowmodel.Field) (int, int, error) {
 	}
 	switch {
 	case d.FixedPrecision > 0:
-		prec, scale = d.FixedPrecision, d.FixedScale
-		if (!d.AnyScale && !d.ExtendedScale && (scale < 0 || scale > prec)) || (d.MaxPrecision > 0 && (prec > d.MaxPrecision || scale > d.MaxScale || scale < -d.MaxScale)) {
-			return 0, 0, fmt.Errorf("unsupported destination decimal(%d,%d)", prec, scale)
-		}
+		return d.checkedSize(d.FixedPrecision, d.FixedScale)
 	case prec == 0 && (d.Unbounded || d.Text):
 	case prec > maxFixedPrecision && d.Text:
 	case prec == 0:
 		if d.DefaultPrecision <= 0 {
 			return 0, 0, fmt.Errorf("the destination holds no unbounded decimal and declares no default precision")
 		}
-		prec, scale = d.DefaultPrecision, d.DefaultScale
+		return d.checkedSize(d.DefaultPrecision, d.DefaultScale)
 	case prec > 0 && d.MaxPrecision > 0:
 		// Whole digits outrank fraction digits: the scale gives way first.
 		whole := prec - scale
