@@ -23,7 +23,7 @@ func folds(data any) bool {
 		events.RunCanceledEvent, events.RunPausedEvent,
 		events.RunPauseCommandedEvent, events.RunResumeCommandedEvent, events.RunCancelCommandedEvent,
 		events.ResourceStartedEvent, events.ResourceCompletedEvent, events.ResourceFailedEvent,
-		events.BatchWrittenEvent, events.HeartbeatEvent, events.CheckpointSavedEvent:
+		events.BatchWrittenEvent, events.BatchConformedEvent, events.HeartbeatEvent, events.CheckpointSavedEvent:
 		return true
 	}
 	return false
@@ -49,22 +49,28 @@ type batchTotals struct {
 	order     []string // resources in first-seen order, so saves are deterministic
 }
 
-type resourceTotals struct{ records, bytes int64 }
+type resourceTotals struct {
+	records, bytes int64
+	conformed      []filament.ConformedValues
+	deltas         []filament.ConformedValues
+	written        bool
+}
 
 func (b *batchTotals) empty() bool { return b.seq == 0 }
 
-// plus returns b with one more batch, leaving b untouched so a failed flush
-// can discard the new batch alone.
-func (b batchTotals) plus(env events.Envelope, seq uint64, d events.BatchWrittenEvent) batchTotals {
-	out := batchTotals{
-		env: env, seq: seq,
-		records: b.records + d.Records, bytes: b.bytes + d.Bytes,
-		resources: make(map[string]*resourceTotals, len(b.resources)+1),
-		order:     append([]string(nil), b.order...),
-	}
-	for name, t := range b.resources {
-		c := *t
-		out.resources[name] = &c
+// The sequential pump owns pending totals. Only a flush can fail, so
+// reserve a separate working copy for that path to allow redelivery.
+func (f *runFold) nextBatch(env events.Envelope, seq uint64, now time.Time) (batchTotals, bool) {
+	due := f.flushedAt.IsZero() || now.Sub(f.flushedAt) >= totalsFlushInterval
+	out := f.pending
+	out.env, out.seq = env, seq
+	if due || out.resources == nil {
+		out.resources = make(map[string]*resourceTotals, len(f.pending.resources)+1)
+		out.order = append([]string(nil), f.pending.order...)
+		for name, t := range f.pending.resources {
+			c := *t
+			out.resources[name] = &c
+		}
 	}
 	t := out.resources[env.Resource]
 	if t == nil {
@@ -72,9 +78,7 @@ func (b batchTotals) plus(env events.Envelope, seq uint64, d events.BatchWritten
 		out.resources[env.Resource] = t
 		out.order = append(out.order, env.Resource)
 	}
-	t.records += d.Records
-	t.bytes += d.Bytes
-	return out
+	return out, due
 }
 
 func (m *Module) fold(key runKey) *runFold {
@@ -119,6 +123,23 @@ func (m *Module) advance(ctx context.Context, tenant filament.TenantID, run fila
 	return m.ds.DedupSeen(ctx, string(tenant), run, seq)
 }
 
+// foldChanges keeps only the latest cumulative snapshot between flushes.
+// It never advances a cursor or forces a pending batch to the store early.
+func (m *Module) foldChanges(ctx context.Context, env events.Envelope, seq uint64, counts []filament.ConformedValues) error {
+	f := m.fold(runKey{env.Tenant, env.Run})
+	next, due := f.nextBatch(env, seq, m.clock())
+	next.resources[env.Resource].conformed = counts
+	if !due {
+		f.pending = next
+		f.hw = max(f.hw, seq)
+		return nil
+	}
+	if err := m.saveTotals(ctx, f, next); err != nil {
+		return err
+	}
+	return m.finishProgress(ctx, f, next)
+}
+
 // foldBatch adds a batch.written fact to the run's pending totals and saves
 // them when they are due: on the run's first batch, so progress shows at once,
 // then at most every totalsFlushInterval. Cursor folding stays per fact.
@@ -128,16 +149,22 @@ func (m *Module) advance(ctx context.Context, tenant filament.TenantID, run fila
 // engine's totals and corrects the stored ones.
 func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64, d events.BatchWrittenEvent) error {
 	f := m.fold(runKey{env.Tenant, env.Run})
-	next := f.pending.plus(env, seq, d)
+	next, due := f.nextBatch(env, seq, m.clock())
+	next.records += d.Records
+	next.bytes += d.Bytes
+	rt := next.resources[env.Resource]
+	rt.written = true
+	rt.records += d.Records
+	rt.bytes += d.Bytes
 	var dedupErr error
-	if f.flushedAt.IsZero() || m.clock().Sub(f.flushedAt) >= totalsFlushInterval {
+	if due {
 		if err := m.saveTotals(ctx, f, next); err != nil {
 			return err
 		}
 		// The totals are stored and the in-memory mark covers this fact, so a
 		// redelivery skips it. Finish its cursor before reporting a failed
 		// dedup write, or the redelivery would drop the cursor too.
-		_, dedupErr = m.advance(ctx, env.Tenant, env.Run, seq)
+		dedupErr = m.finishProgress(ctx, f, next)
 	} else {
 		f.pending = next
 		f.hw = max(f.hw, seq)
@@ -174,7 +201,16 @@ func (m *Module) flushTotals(ctx context.Context, tenant filament.TenantID, run 
 	if err := m.saveTotals(ctx, f, t); err != nil {
 		return err
 	}
-	_, err := m.advance(ctx, tenant, run, t.seq)
+	return m.finishProgress(ctx, f, t)
+}
+
+// Stores supporting an atomic progress save already committed the mark.
+func (m *Module) finishProgress(ctx context.Context, f *runFold, t batchTotals) error {
+	if _, ok := m.ds.(filament.RunProgressStore); ok {
+		f.hw = max(f.hw, t.seq)
+		return nil
+	}
+	_, err := m.advance(ctx, t.env.Tenant, t.env.Run, t.seq)
 	return err
 }
 
@@ -183,7 +219,7 @@ func (m *Module) flushTotals(ctx context.Context, tenant filament.TenantID, run 
 // dedup mark past every fact t covers.
 func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) error {
 	var pipeline string
-	if err := m.mutate(ctx, t.env, func(r *filament.RunState) {
+	if err := m.mutateProgress(ctx, t.env, t.seq, func(r *filament.RunState) {
 		r.Records += t.records
 		r.Bytes += t.bytes
 		for _, name := range t.order {
@@ -191,6 +227,7 @@ func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) erro
 			rs := resourceRef(r, name)
 			rs.Records += rt.records
 			rs.Bytes += rt.bytes
+			rt.deltas = mergeChanges(rs, rt.conformed)
 			if rs.Status == filament.RunRequested {
 				rs.Status = filament.RunRunning
 			}
@@ -203,7 +240,12 @@ func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) erro
 	f.flushedAt = m.clock()
 	for _, name := range t.order {
 		rt := t.resources[name]
-		m.observeBatch(ctx, events.Envelope{Resource: name}, pipeline, rt.records, rt.bytes)
+		if rt.written {
+			m.observeBatch(ctx, events.Envelope{Resource: name}, pipeline, rt.records, rt.bytes)
+		}
+		for _, a := range rt.deltas {
+			m.mx.ValuesConformed(ctx, pipeline, name, a.Rule, a.Action, a.Values)
+		}
 	}
 	return nil
 }
@@ -227,4 +269,27 @@ func raiseTotals(r *filament.RunState, records, bytes int64, resources []events.
 		rs.Records = max(rs.Records, total.Records)
 		rs.Bytes = max(rs.Bytes, total.Bytes)
 	}
+}
+
+// mergeChanges advances each counter monotonically. Persisting a snapshot
+// twice across a crash between SaveRun and DedupSeen has no effect.
+func mergeChanges(rs *filament.ResourceState, counts []filament.ConformedValues) []filament.ConformedValues {
+	var deltas []filament.ConformedValues
+	for _, a := range counts {
+		var old filament.ConformedValues
+		for _, v := range rs.Conformed {
+			if v.Column == a.Column && v.Rule == a.Rule && v.Action == a.Action {
+				old = v
+				break
+			}
+		}
+		if a.Values <= old.Values {
+			continue
+		}
+		a.Values -= old.Values
+		a.Repeated -= old.Repeated
+		rs.AddConformed(a.Column, a.Rule, a.Action, a.Values, a.Repeated)
+		deltas = append(deltas, a)
+	}
+	return deltas
 }
