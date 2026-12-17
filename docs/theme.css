@@ -30,13 +30,22 @@ a[href*="latchkey.getgalaxy.io"] .nav-dropdown-products-selector-item-title { ba
 
 /* Syntax colors. The shared theme paints every token in ink, so the code
    theme's token colors are mapped onto the Galaxy palette here. */
-#content pre.shiki span[style*="#D73A49"] { color: #015FFF !important; }            /* keywords */
-#content pre.shiki span[style*="#6F42C1"] { color: #6B4FD8 !important; }            /* functions and commands */
-#content pre.shiki span[style*="#032F62"] { color: #1F7A53 !important; }            /* strings */
-#content pre.shiki span[style*="#005CC5"] { color: #0149C7 !important; }            /* constants, flags and numbers */
-#content pre.shiki span[style*="#E36209"] { color: #B4530A !important; }            /* parameters */
-#content pre.shiki span[style*="#22863A"] { color: #1F7A53 !important; }            /* keys and tags */
-#content pre.shiki span[style*="#6A737D"] { color: var(--gx-subtle) !important; font-style: normal; } /* comments */
+/* A page opened by a click writes token colors as rgb(), a page loaded
+   directly writes them as hex, so each color is matched both ways. */
+#content pre.shiki span[style*="#D73A49"],
+#content pre.shiki span[style*="rgb(215, 58, 73)"] { color: #015FFF !important; }            /* keywords */
+#content pre.shiki span[style*="#6F42C1"],
+#content pre.shiki span[style*="rgb(111, 66, 193)"] { color: #6B4FD8 !important; }            /* functions and commands */
+#content pre.shiki span[style*="#032F62"],
+#content pre.shiki span[style*="rgb(3, 47, 98)"] { color: #1F7A53 !important; }            /* strings */
+#content pre.shiki span[style*="#005CC5"],
+#content pre.shiki span[style*="rgb(0, 92, 197)"] { color: #0149C7 !important; }            /* constants, flags and numbers */
+#content pre.shiki span[style*="#E36209"],
+#content pre.shiki span[style*="rgb(227, 98, 9)"] { color: #B4530A !important; }            /* parameters */
+#content pre.shiki span[style*="#22863A"],
+#content pre.shiki span[style*="rgb(34, 134, 58)"] { color: #1F7A53 !important; }            /* keys and tags */
+#content pre.shiki span[style*="#6A737D"],
+#content pre.shiki span[style*="rgb(106, 115, 125)"] { color: var(--gx-subtle) !important; font-style: normal; } /* comments */
 
 /* Numbered lists get the same small number box as steps. */
 #content ol { list-style: none !important; counter-reset: gx-ol; padding-left: 0 !important; margin-left: 0 !important; }
