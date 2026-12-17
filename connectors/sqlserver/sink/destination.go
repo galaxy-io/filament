@@ -40,11 +40,8 @@ func (p varcharCharset) Prefix(v string, maxBytes int) int {
 	var src [utf8.UTFMax]byte
 	var dst [8]byte
 	single, _ := p.Encoding.(*charmap.Charmap)
-	used := 0
+	used, limit := 0, len(v)
 	for i, r := range v {
-		if maxBytes > 0 && used == maxBytes {
-			return i
-		}
 		width := 1
 		switch {
 		case r < utf8.RuneSelf:
@@ -64,11 +61,12 @@ func (p varcharCharset) Prefix(v string, maxBytes int) int {
 			width = w
 		}
 		used += width
-		if maxBytes > 0 && used > maxBytes {
-			return i
+		// Validate the entire value even after finding the fitting prefix.
+		if maxBytes > 0 && used > maxBytes && limit == len(v) {
+			limit = i
 		}
 	}
-	return len(v)
+	return limit
 }
 
 // DestinationColumns reads the existing table before the runner plans its writes.

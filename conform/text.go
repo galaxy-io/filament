@@ -273,7 +273,7 @@ func (s textStep) limit(v string) int {
 		}
 	}
 	if s.charset != nil {
-		return s.charset.Prefix(v[:limit], s.max)
+		return min(limit, s.charset.Prefix(v, s.max))
 	}
 	return limit
 }
