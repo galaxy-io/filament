@@ -72,7 +72,7 @@ const PipelineSettingsPageConformance: FC = () => {
           <Button
             label="Cancel"
             variant={ButtonVariant.SECONDARY}
-            isDisabled={!hasChanges || isSaving}
+            isDisabled={(!hasChanges && !error) || isSaving}
             onClick={() => {
               reset();
               setDisableConformance(pipeline.disableConformance ?? false);
