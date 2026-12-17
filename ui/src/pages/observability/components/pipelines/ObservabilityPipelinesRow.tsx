@@ -5,11 +5,11 @@ import { styled } from "@linaria/react";
 import Beacon, { BeaconShape, BeaconSize } from "@galaxy-io/dls/beacons/Beacon";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
 import { FOCUS_RING, TRUNCATE } from "@galaxy-io/dls/styles/mixins";
+import RelativeTime from "@galaxy-io/dls/text/RelativeTime";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
-import Tooltip from "@galaxy-io/dls/tooltip/Tooltip";
-import { EMPTY_VALUE, formatNumber, formatRelativeTime } from "@galaxy-io/dls/utils/format";
+import { EMPTY_VALUE, formatNumber } from "@galaxy-io/dls/utils/format";
 
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 
@@ -33,8 +33,6 @@ import {
 import { ObservabilityPipelineHealth } from "@/pages/observability/types";
 
 import { createFilamentHref, FilamentPath } from "@/module/paths";
-
-import { formatTimestamp } from "@/utils/format";
 
 const ObservabilityPipelinesRowFrame = styled(ObservabilityPipelinesGrid)`
   position: relative;
@@ -102,15 +100,11 @@ const ObservabilityPipelinesRow: FC<ObservabilityPipelinesRowProps> = ({
     }
     return (
       <ObservabilityPipelinesRowRaised>
-        <Tooltip body={formatTimestamp(lastRun.requestedAt)}>
-          <Text
-            size={TextSize.BODY_SM}
-            variant={OBSERVABILITY_PIPELINE_HEALTH_TO_LAST_RUN_VARIANT_MAP[health]}
-            lineClamp={1}
-          >
-            {formatRelativeTime(lastRun.requestedAt)}
-          </Text>
-        </Tooltip>
+        <RelativeTime
+          value={lastRun.requestedAt}
+          size={TextSize.BODY_SM}
+          variant={OBSERVABILITY_PIPELINE_HEALTH_TO_LAST_RUN_VARIANT_MAP[health]}
+        />
       </ObservabilityPipelinesRowRaised>
     );
   };

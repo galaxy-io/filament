@@ -142,7 +142,7 @@ These are Filament's choices. galaxy-ui's component tables cover the rest.
 | Trend over time | `LineChart` · stacked series: `AreaChart` · counts per bucket: `BarChart` · KPIs: `BigNumberGroup` of `BigNumber`s · linked charts: `ChartGroupProvider` |
 | Panes beside a canvas or list | `ResizablePanels hasDividers storageKey`, the main pane fluid with a `min`. Collapse is a conditional panel plus a header outside the group |
 | A scrolling region | `FlexItem grow={1} minHeight={0}` › `ScrollArea` › `Box padding`, never `overflow: auto` (the DLS reset hides native scrollbars) · a bounded table never scrolls the page: `Flex direction={COLUMN} grow={1} basis={0} minHeight={0}` |
-| A time | lists: `formatRelativeTime` with `formatTimestamp` in the tooltip · detail views: `formatTimestamp` |
+| A time | lists: DLS `RelativeTime` (stays current, exact time on hover) · inside a string (a tooltip, a banner header): `formatRelativeTime` · detail views: `formatTimestamp` |
 | Any other value | DLS `utils/format` (`formatNumber`, `formatBytes`, `formatDuration`, all `bigint`-safe) · versions: `formatVersion` · entity names: the domain's `formatX` |
 
 ## Styling your own pieces

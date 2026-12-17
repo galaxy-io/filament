@@ -9,10 +9,9 @@ import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Grid, { GridAlignItems } from "@galaxy-io/dls/layout/Grid";
 import ScrollArea from "@galaxy-io/dls/layout/ScrollArea";
+import RelativeTime from "@galaxy-io/dls/text/RelativeTime";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily, Radius } from "@galaxy-io/dls/theme/enums";
-import Tooltip from "@galaxy-io/dls/tooltip/Tooltip";
-import { formatRelativeTime } from "@galaxy-io/dls/utils/format";
 
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
@@ -28,8 +27,6 @@ import type { ObservabilityPipelineEntry } from "@/pages/observability/types";
 
 import { useFilamentNavigate } from "@/module/hooks";
 import { FilamentPath } from "@/module/paths";
-
-import { formatTimestamp } from "@/utils/format";
 
 interface ObservabilityFailuresDetailsProps {
   entries: ObservabilityPipelineEntry[];
@@ -75,11 +72,11 @@ const ObservabilityFailuresDetails: FC<ObservabilityFailuresDetailsProps> = ({ e
                         <PipelineName pipelineId={pipeline.id} pipeline={pipeline} />
                       </FlexItem>
                       {pipeline.lastRun && (
-                        <Tooltip body={formatTimestamp(pipeline.lastRun.requestedAt)}>
-                          <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY}>
-                            {formatRelativeTime(pipeline.lastRun.requestedAt)}
-                          </Text>
-                        </Tooltip>
+                        <RelativeTime
+                          value={pipeline.lastRun.requestedAt}
+                          size={TextSize.BODY_SM}
+                          variant={TextVariant.TERTIARY}
+                        />
                       )}
                       <Button
                         label="View run"

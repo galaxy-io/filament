@@ -171,5 +171,5 @@ The voice is plain and technical, with no exceptions ([product.md](./product.md#
 - Inline validation is short and imperative with no period ("Name is required").
 - Missing values are `EMPTY_VALUE`. Arrows in summaries are `→`.
 - Ids, emails, numbers, commands and log lines are mono. Error text in tooltips is mono and selectable.
-- **Times.** In tables, cards and banners a time is `formatRelativeTime` with `formatTimestamp` (local date, time and zone) in a `tooltip`. In drawers, `KeyValueList` rows and run info it is `formatTimestamp` alone.
+- **Times.** In tables and cards a time is a DLS `RelativeTime`, which stays current and shows the exact time on hover. Where the time is part of a string (a banner header, a `tooltip`) it is `formatRelativeTime`, with `formatTimestamp` (local date, time and zone) for the exact form. In drawers, `KeyValueList` rows and run info it is `formatTimestamp` alone.
 - **Failures are stacked.** A plain one-line summary in `Text`, then the server's raw message in mono and selectable directly below, always visible. Never only "Run failed", never the raw message alone, never behind `IS_DEBUG`.

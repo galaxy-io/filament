@@ -74,10 +74,10 @@ ui/src
 │   ├── pipelines/           PipelineCard, PipelineFlow, PipelineName, …
 │   ├── runs/                PipelineRunStatus, PipelineRunStatusBeacon, PipelineRunDuration, …
 │   ├── fields/              schema-driven form fields (Field, FieldString, FieldSecret, …)
-│   └── BaseHeader · DocsLink · EmptyGraphic · IconTile · KeyValueList · ListSearch · RouterLink
+│   └── BaseHeader · DocsLink · EmptyGraphic · KeyValueList · ListSearch · RouterLink
 ├── layouts/main/            MainLayout (DLS AppFrame) and MainLayoutSidebar
 ├── api/queries/             one file per resource
-├── hooks/                   app-generic hooks (useConfirm, useOverlaySession, useOverlayRecord)
+├── hooks/                   app-generic hooks (useConfirm, useOverlayRecord)
 ├── utils/                   app-generic helpers (errors, format, naming, runs, select, sort, validation)
 ├── constants.ts             IS_DEBUG, docs and community URLs, debounce timings, ACTIVE_RUN_STATUSES
 └── gen/                     generated protobuf clients and messages
@@ -120,7 +120,7 @@ pages/pipelines
 - **Zero comments.** The only comment allowed in `ui/` TypeScript, TSX, CSS and config is a `biome-ignore` directive, plus the fixture's one `@ts-expect-error`. Encode a constraint in a name instead.
 - **No `index.ts` barrels.** Import the file.
 - **Hooks are named exports** in `hooks/useX.ts`, never default, prefixed with the feature. App-generic hooks stay unprefixed.
-- **No effects in `.tsx`.** An effect lives only in a named `hooks/useX.ts` that syncs one external system (`usePipelineCanvasSelectionReveal`, `usePipelineRunNow`).
+- **No effects in `.tsx`.** An effect lives only in a named `hooks/useX.ts` that syncs one external system (`usePipelineCanvasSelectionReveal`, `useObservabilityScrollTakeover`).
 
 ## Per-folder files
 
@@ -159,6 +159,7 @@ import { ArrowRightIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import { ModalSize } from "@galaxy-io/dls/modal/Modal";
 
 import { type Connection, ConnectionSchema } from "@/gen/ingestion/v1/connections_pb";
@@ -172,8 +173,6 @@ import ConnectionForm from "@/pages/connections/components/form/ConnectionForm";
 import { useFilamentLayoutSearch } from "@/module/hooks";
 
 import { useGetConnectionQuery } from "@/api/queries/connections";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { IS_DEBUG } from "@/constants";
 
@@ -201,7 +200,7 @@ import { getErrorMessage } from "@/utils/errors";
 - **Branch per enum member with `match`** from `ts-pattern`, so a new member fails to compile.
 - **Shared view state lives in the URL**, not in a context. See [routing.md](./routing.md).
 - **Reducer surfaces share one shape.** `XProvider.tsx` + `actions.ts` + `reducer.ts` + `types.ts` + `utils.ts` (with `createInitialXState`). The provider exports `useXState` and `useXActions` and keeps dispatch private. Cases are private `function` helpers behind a delegating `switch`. The model is `pages/pipelines/canvas/providers/canvas/`. See [forms.md](./forms.md).
-- **Overlays stay mounted.** They take `isOpen` and their record as props, and `useOverlaySession(isOpen)` gives a key that resets their state on every open.
+- **Overlays stay mounted.** They take `isOpen` and their record as props, and the DLS `useOverlaySession(isOpen)` gives a key that resets their state on every open.
 
 ## Styling inside the app
 
