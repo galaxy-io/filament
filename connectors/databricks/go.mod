@@ -10,6 +10,7 @@ require (
 )
 
 require (
+	github.com/galaxy-io/latchkey v0.5.0 // indirect
 	github.com/goccy/go-json v0.10.6 // indirect
 	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
