@@ -8,9 +8,10 @@ import Box, { BoxVariant } from "@galaxy-io/dls/layout/Box";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import ScrollArea from "@galaxy-io/dls/layout/ScrollArea";
 import { FOCUS_RING, HAIRLINE_WIDTH } from "@galaxy-io/dls/styles/mixins";
-import RelativeTime from "@galaxy-io/dls/text/RelativeTime";
-import { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
+import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { t } from "@galaxy-io/dls/theme/tokens/t";
+import Tooltip from "@galaxy-io/dls/tooltip/Tooltip";
+import { formatRelativeTime } from "@galaxy-io/dls/utils/format";
 import Widget from "@galaxy-io/dls/widget/Widget";
 
 import { RunStatus } from "@/gen/ingestion/v1/runs_pb";
@@ -27,6 +28,8 @@ import { useObservabilityPipelines } from "@/pages/observability/hooks/useObserv
 import { createFilamentHref, FilamentPath } from "@/module/paths";
 
 import { useListRunsQuery } from "@/api/queries/runs";
+
+import { formatTimestamp } from "@/utils/format";
 
 const ObservabilityScheduledRow = styled(RouterLink)`
   ${FOCUS_RING}
@@ -78,11 +81,11 @@ const ObservabilityScheduledWidget: FC = () => {
           <PipelineName pipelineId={run.pipelineId} pipeline={pipelinesById.get(run.pipelineId)} />
         </FlexItem>
         <FlexItem shrink={0}>
-          <RelativeTime
-            value={run.scheduledAt}
-            size={TextSize.BODY_SM}
-            variant={TextVariant.TERTIARY}
-          />
+          <Tooltip body={formatTimestamp(run.scheduledAt)}>
+            <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY}>
+              {formatRelativeTime(run.scheduledAt)}
+            </Text>
+          </Tooltip>
         </FlexItem>
       </ObservabilityScheduledRow>
     ));

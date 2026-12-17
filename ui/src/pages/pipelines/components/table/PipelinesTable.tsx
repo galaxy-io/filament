@@ -9,12 +9,11 @@ import EmptyLayout from "@galaxy-io/dls/layout/EmptyLayout";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import InfiniteTable from "@galaxy-io/dls/table/InfiniteTable";
 import type { TableColumn, TableColumnLayout, TableSort } from "@galaxy-io/dls/table/types";
-import RelativeTime from "@galaxy-io/dls/text/RelativeTime";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
 import { useToast } from "@galaxy-io/dls/toast/useToast";
-import { EMPTY_VALUE, formatNumber } from "@galaxy-io/dls/utils/format";
+import { EMPTY_VALUE, formatNumber, formatRelativeTime } from "@galaxy-io/dls/utils/format";
 
 import {
   type Pipeline,
@@ -84,7 +83,11 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
     header: "Last run",
     width: PIPELINES_TABLE_COLUMN_WIDTH_LAST_RUN,
     canSort: false,
-    cell: ({ row }) => <RelativeTime value={row.lastRun?.requestedAt} size={TextSize.BODY_SM} />,
+    cell: ({ row }) => (
+      <Text size={TextSize.BODY_SM} lineClamp={1}>
+        {row.lastRun ? formatRelativeTime(row.lastRun.requestedAt) : EMPTY_VALUE}
+      </Text>
+    ),
   },
   {
     id: "status",
