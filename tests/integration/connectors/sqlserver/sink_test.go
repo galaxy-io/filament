@@ -163,6 +163,49 @@ func TestSQLServerSink(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy text code page", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+		CREATE TABLE landing.legacy_text (note text COLLATE Latin1_General_100_CI_AS NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "legacy_text", Fields: []rowmodel.Field{{Name: "note", Logical: rowmodel.LogicalString, Nullable: true}}}
+		s, policy := open(t, filament.IngestionFullAppend, model.Resource, model)
+		live, err := s.DestinationColumns(ctx, model.Resource)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := strings.Repeat("é", 40)
+		raw := testutil.BuildBatch(model.Resource, model, [][]any{{v}, {"日"}}, nil)
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := raw.WithRows(out)
+		if len(changes) != 1 || changes[0].Rule != conform.RuleTextEncoding || changes[0].Action != conform.ActionNull || changes[0].Values != 1 {
+			batch.Release()
+			t.Fatal(changes)
+		}
+		if err := apply(t, s, policy, batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		var nulls int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT MAX(CONVERT(nvarchar(max),note)),SUM(CASE WHEN note IS NULL THEN 1 ELSE 0 END) FROM landing.legacy_text`).Scan(&got, &nulls); err != nil {
+			t.Fatal(err)
+		}
+		if got != v || nulls != 1 {
+			t.Fatalf("value %q, nulls %d", got, nulls)
+		}
+	})
+
 	t.Run("legacy datetime bounds", func(t *testing.T) {
 		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
 		CREATE TABLE landing.legacy_dates (dt datetime NULL, sm smalldatetime NULL)`); err != nil {

@@ -93,7 +93,11 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 		switch c.Type {
 		case "nvarchar", "nchar":
 			c.UTF16 = size / 2
-		case "varchar", "char":
+		case "varchar", "char", "text":
+			if c.Type == "text" {
+				// sys.columns reports the in-row pointer size for legacy text.
+				size = 1<<31 - 1
+			}
 			if codePage == 65001 {
 				c.Bytes = size
 				break
