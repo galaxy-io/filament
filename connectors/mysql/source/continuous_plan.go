@@ -22,7 +22,7 @@ func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlannin
 	if err := request.Execution.Validate(); err != nil {
 		return filament.ReplicationStreamPlan{}, err
 	}
-	if request.Execution != filament.ExecutionContinuous {
+	if request.Execution != filament.ExecutionContinuous || s.flavor == flavorMariaDB {
 		return filament.ReplicationStreamPlan{}, filament.ErrUnsupported
 	}
 	if request.Config == nil {

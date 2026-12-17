@@ -264,7 +264,7 @@ func TestUnsignCorrectsNarrowUnsignedIntegers(t *testing.T) {
 		{name: "b", dataType: "bigint", fullType: "bigint unsigned"},
 		{name: "signed", dataType: "int", fullType: "int"},
 	}
-	dec := newRowDecoder("t", cols, nil)
+	dec := newRowDecoder(flavorMySQL, "t", cols, nil)
 	rows := [][]any{
 		{int8(-56), int16(-25536), int32(-6777216), int32(-1294967296), int64(-1), int32(-5)},
 		{int8(7), int16(7), int32(7), int32(7), int64(7), nil},

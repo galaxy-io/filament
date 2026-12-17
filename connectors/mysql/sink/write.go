@@ -17,37 +17,37 @@ import (
 // applies the change stream in order.
 func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
 	if t.db == nil {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: write before open")
+		return filament.WriteReceipt{}, t.errorf("write before open")
 	}
 	tbl := t.tables[b.Resource]
 	if tbl == nil {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: no schema ensured for resource %q", b.Resource)
+		return filament.WriteReceipt{}, t.errorf("no schema ensured for resource %q", b.Resource)
 	}
 	switch opts.Policy.Capability.Mode {
 	case filament.WriteReplace:
 		policy := opts.Policy
 		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+			return filament.WriteReceipt{}, t.errorf("%w", err)
 		}
 		return t.write(ctx, tbl, b, false)
 	case filament.WriteAppend:
 		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+			return filament.WriteReceipt{}, t.errorf("%w", err)
 		}
 		return t.write(ctx, tbl, b, false)
 	case filament.WriteUpsert:
 		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+			return filament.WriteReceipt{}, t.errorf("%w", err)
 		}
 		return t.write(ctx, tbl, b, true)
 	case filament.WriteMerge:
 		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+			return filament.WriteReceipt{}, t.errorf("%w", err)
 		}
 		return t.writeMerge(ctx, tbl, b)
 	default:
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: write policy %q is not implemented", opts.Policy.Capability.Mode)
+		return filament.WriteReceipt{}, t.errorf("write policy %q is not implemented", opts.Policy.Capability.Mode)
 	}
 }
 
@@ -68,12 +68,12 @@ type execer interface {
 func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, sel []int, replace, staged bool, integrity *writeIntegrity) (int, int64, error) {
 	rows := b.Rows()
 	if int(rows.NumCols()) != len(tbl.idents) {
-		return 0, 0, fmt.Errorf("mysql sink: %s seq %d has %d columns, table has %d", b.Resource, b.Seq, rows.NumCols(), len(tbl.idents))
+		return 0, 0, tbl.flavor.sinkErrorf("%s seq %d has %d columns, table has %d", b.Resource, b.Seq, rows.NumCols(), len(tbl.idents))
 	}
-	target, idents, json := tbl.qualified, tbl.idents, tbl.json
+	target, idents, convert := tbl.qualified, tbl.idents, tbl.convert
 	var ops func(int) rowmodel.Operation
 	if staged {
-		target, idents, json, ops = tbl.mergeTemp, tbl.mergeIdents, tbl.mergeJSON, b.Op
+		target, idents, convert, ops = tbl.mergeTemp, tbl.mergeIdents, tbl.mergeConvert, b.Op
 	}
 	n := b.NumRows()
 	if sel != nil {
@@ -85,19 +85,19 @@ func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, sel [
 	name, done := register(payload)
 	defer done()
 	if err := verifyLoadChecksum(payload, expectedCRC); err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: verify load %s seq %d: %w", b.Resource, b.Seq, err)
+		return 0, 0, tbl.flavor.sinkErrorf("verify load %s seq %d: %w", b.Resource, b.Seq, err)
 	}
-	res, err := x.ExecContext(ctx, loadSQL(name, target, idents, json, replace))
+	res, err := x.ExecContext(ctx, loadSQL(name, target, idents, convert, replace))
 	if err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %w", b.Resource, b.Seq, err)
+		return 0, 0, tbl.flavor.sinkErrorf("load %s seq %d: %w", b.Resource, b.Seq, err)
 	}
 	if !replace { // with REPLACE a duplicate is the point and counts twice
 		if landed, err := res.RowsAffected(); err == nil && landed != int64(n) {
-			return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %d of %d rows landed (duplicate keys?)", b.Resource, b.Seq, landed, n)
+			return 0, 0, tbl.flavor.sinkErrorf("load %s seq %d: %d of %d rows landed (duplicate keys?)", b.Resource, b.Seq, landed, n)
 		}
 	}
 	if err := firstWarning(ctx, x); err != nil {
-		return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %w", b.Resource, b.Seq, err)
+		return 0, 0, tbl.flavor.sinkErrorf("load %s seq %d: %w", b.Resource, b.Seq, err)
 	}
 	return n, int64(len(payload)), nil
 }
@@ -129,7 +129,7 @@ func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, repla
 	}
 	conn, err := t.db.Conn(ctx)
 	if err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: write %s: %w", b.Resource, err)
+		return filament.WriteReceipt{}, t.errorf("write %s: %w", b.Resource, err)
 	}
 	defer func() { _ = conn.Close() }()
 	var integrity writeIntegrity
@@ -146,16 +146,16 @@ func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch, repla
 // makes the batch atomic. Applying the rows in order gives the same table.
 func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	if tbl.mergeDeleteSQL == "" {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge on keyless resource %q", b.Resource)
+		return filament.WriteReceipt{}, t.errorf("merge on keyless resource %q", b.Resource)
 	}
 	conn, err := t.db.Conn(ctx)
 	if err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: merge %s: %w", b.Resource, err)
+		return filament.WriteReceipt{}, t.errorf("merge %s: %w", b.Resource, err)
 	}
 	defer func() { _ = conn.Close() }()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: begin merge %s: %w", b.Resource, err)
+		return filament.WriteReceipt{}, t.errorf("begin merge %s: %w", b.Resource, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := t.validateTable(ctx, tx, tbl, b); err != nil {
@@ -172,7 +172,7 @@ func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) 
 		return filament.WriteReceipt{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: commit merge %s seq %d: %w", b.Resource, b.Seq, err)
+		return filament.WriteReceipt{}, t.errorf("commit merge %s seq %d: %w", b.Resource, b.Seq, err)
 	}
 	rows := b.NumRows()
 	t.written.Add(int64(rows))
@@ -235,10 +235,10 @@ func (tbl *table) mergeFold(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch
 // stage creates the session's merge temp table when missing and empties it.
 func (tbl *table) stage(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch) error {
 	if _, err := tx.ExecContext(ctx, tbl.mergeTempSQL); err != nil {
-		return fmt.Errorf("mysql sink: merge temp table %s: %w", b.Resource, err)
+		return tbl.flavor.sinkErrorf("merge temp table %s: %w", b.Resource, err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM "+tbl.mergeTemp); err != nil { //nolint:gosec // identifier backtick-quoted via quoteIdent
-		return fmt.Errorf("mysql sink: clear merge stage %s: %w", b.Resource, err)
+		return tbl.flavor.sinkErrorf("clear merge stage %s: %w", b.Resource, err)
 	}
 	return nil
 }
@@ -246,10 +246,10 @@ func (tbl *table) stage(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch) er
 // exec runs one merge statement and fails on any warning it raised.
 func (tbl *table) exec(ctx context.Context, tx *sql.Tx, b *arrowbatch.Batch, step, query string) error {
 	if _, err := tx.ExecContext(ctx, query); err != nil {
-		return fmt.Errorf("mysql sink: merge %s %s seq %d: %w", step, b.Resource, b.Seq, err)
+		return tbl.flavor.sinkErrorf("merge %s %s seq %d: %w", step, b.Resource, b.Seq, err)
 	}
 	if err := firstWarning(ctx, tx); err != nil {
-		return fmt.Errorf("mysql sink: merge %s %s seq %d: %w", step, b.Resource, b.Seq, err)
+		return tbl.flavor.sinkErrorf("merge %s %s seq %d: %w", step, b.Resource, b.Seq, err)
 	}
 	return nil
 }
@@ -261,7 +261,7 @@ type writeIntegrity struct {
 
 func (t *Sink) receipt(b *arrowbatch.Batch, rows int, nbytes int64, integrity writeIntegrity) filament.WriteReceipt {
 	return filament.WriteReceipt{
-		URI:        fmt.Sprintf("mysql://%s.%s", t.database, b.Resource),
+		URI:        fmt.Sprintf("%s://%s.%s", t.flavor.name(), t.database, b.Resource),
 		Bytes:      nbytes,
 		Rows:       rows,
 		WriteCRC:   integrity.arrow,

@@ -20,7 +20,7 @@ func (c *collect) Drained(rowmodel.Meta, int) error { return nil }
 // decodes them from a row event (the 1-based member index and the member
 // bitmap, as int64) and expects the member text the query path reads.
 func TestAppendBinlogRowEnumSet(t *testing.T) {
-	dec := newRowDecoder("t", []column{
+	dec := newRowDecoder(flavorMySQL, "t", []column{
 		{name: "size", dataType: "enum", fullType: "enum('small','Medium','it''s')"},
 		{name: "tags", dataType: "set", fullType: "set('a','b','c')"},
 		{name: "opts", dataType: "set", fullType: "set('','x')"},
@@ -63,7 +63,7 @@ func TestAppendBinlogRowEnumSet(t *testing.T) {
 // TestAppendBinlogRowBit feeds bit values as go-mysql decodes them (int64) and
 // expects the big-endian bytes the query path reads for bit(M).
 func TestAppendBinlogRowBit(t *testing.T) {
-	dec := newRowDecoder("t", []column{
+	dec := newRowDecoder(flavorMySQL, "t", []column{
 		{name: "flag", dataType: "bit", fullType: "bit(1)"},
 		{name: "mask", dataType: "bit", fullType: "bit(12)"},
 	}, nil)

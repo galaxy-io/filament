@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/galaxy-io/filament"
@@ -11,7 +10,7 @@ import (
 // Discover lists tables in the configured database with their primary keys and row estimates.
 func (s *Source) Discover(ctx context.Context, _ filament.DiscoverOpts) (filament.DiscoverResult, error) {
 	if s.db == nil {
-		return filament.DiscoverResult{}, fmt.Errorf("mysql source: discover before configure")
+		return filament.DiscoverResult{}, s.errorf("discover before configure")
 	}
 	const q = `
 SELECT
@@ -28,7 +27,7 @@ WHERE t.TABLE_SCHEMA = ? AND t.TABLE_TYPE = 'BASE TABLE'
 ORDER BY t.TABLE_NAME`
 	rows, err := s.db.QueryContext(ctx, q, s.database)
 	if err != nil {
-		return filament.DiscoverResult{}, fmt.Errorf("mysql source: discover tables: %w", err)
+		return filament.DiscoverResult{}, s.errorf("discover tables: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -37,7 +36,7 @@ ORDER BY t.TABLE_NAME`
 		var name, pkCSV string
 		var estimated int64
 		if err := rows.Scan(&name, &pkCSV, &estimated); err != nil {
-			return filament.DiscoverResult{}, fmt.Errorf("mysql source: scan table: %w", err)
+			return filament.DiscoverResult{}, s.errorf("scan table: %w", err)
 		}
 		var pk []string
 		if pkCSV != "" {
@@ -51,7 +50,7 @@ ORDER BY t.TABLE_NAME`
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return filament.DiscoverResult{}, fmt.Errorf("mysql source: discover rows: %w", err)
+		return filament.DiscoverResult{}, s.errorf("discover rows: %w", err)
 	}
 	return filament.DiscoverResult{Resources: resources}, nil
 }

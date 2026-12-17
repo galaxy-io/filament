@@ -90,6 +90,22 @@ func typeFor(dataType, fullType string) mysqlType {
 	}
 }
 
+// columnType classifies one column, adding the types MariaDB has and MySQL does
+// not. MariaDB reports a uuid, inet4 or inet6 value as text, and its geometry
+// and vector values are binary.
+func (f flavor) columnType(c column) mysqlType {
+	if f == flavorMariaDB {
+		switch strings.ToLower(c.dataType) {
+		case "uuid":
+			return mysqlType{logical: rowmodel.LogicalUUID, parse: parseText}
+		case "vector", "geometry", "point", "linestring", "polygon",
+			"multipoint", "multilinestring", "multipolygon", "geometrycollection":
+			return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes}
+		}
+	}
+	return withCharset(typeFor(c.dataType, c.fullType), c.dataType, c.charset)
+}
+
 // withCharset gives a text column's type the binlog renderer that decodes its
 // character set to UTF-8. Only the character and text types carry their bytes in
 // the column's character set. An enum or set takes its members from the

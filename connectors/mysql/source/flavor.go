@@ -7,17 +7,36 @@ import (
 	gomysql "github.com/go-mysql-org/go-mysql/mysql"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 )
 
 // flavor is the server a source reads, for the places where a server that
 // speaks MySQL's protocol differs from MySQL. The zero value is MySQL.
 type flavor uint8
 
-const flavorMySQL flavor = 0
+const (
+	flavorMySQL flavor = iota
+	flavorMariaDB
+)
 
 // name is the connector's name. It is also the binlog dialect the replication
 // client speaks and the engine of the schemas the source reports.
-func (f flavor) name() string { return "mysql" }
+func (f flavor) name() string {
+	if f == flavorMariaDB {
+		return mariadb.Name
+	}
+	return "mysql"
+}
+
+// pageSizeQuery reads the InnoDB page size. MariaDB has no
+// performance_schema table of global variables.
+func (f flavor) pageSizeQuery() string {
+	if f == flavorMariaDB {
+		return "SELECT @@global.innodb_page_size"
+	}
+	return `SELECT CAST(VARIABLE_VALUE AS UNSIGNED) FROM performance_schema.global_variables
+	WHERE VARIABLE_NAME = 'innodb_page_size'`
+}
 
 // positionCodec names the codec of a continuous stream's positions.
 func (f flavor) positionCodec() string { return PositionCodec }

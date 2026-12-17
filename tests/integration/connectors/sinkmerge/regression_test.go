@@ -105,6 +105,42 @@ func TestMySQLMergeKeepsTheKeyCollation(t *testing.T) {
 	}
 }
 
+// A MariaDB compressed or uuid key folds through the temp table, which repeats
+// the destination's declaration, and a case-sensitive text key stays one.
+func TestMariaDBMergeKeepsItsColumnDeclarations(t *testing.T) {
+	for _, version := range testcontainers.MariaDBVersions {
+		t.Run(version.Name, func(t *testing.T) {
+			maria := testcontainers.SharedMariaDB(t, version)
+			schema := rowmodel.Schema{Resource: "declared", Engine: "mariadb", PrimaryKey: []string{"id", "k"}, Fields: []rowmodel.Field{
+				{Name: "id", Logical: rowmodel.LogicalUUID, Native: "uuid"},
+				{Name: "k", Logical: rowmodel.LogicalString, Native: "varchar(10)"},
+				{Name: "note", Logical: rowmodel.LogicalString, Native: "varchar(200) /*M!100301 COMPRESSED*/", Nullable: true},
+				{Name: "host", Logical: rowmodel.LogicalString, Native: "inet6", Nullable: true},
+			}}
+			for _, ddl := range []string{
+				"CREATE DATABASE IF NOT EXISTS landing",
+				"CREATE TABLE landing.declared (id uuid NOT NULL, k varchar(10) NOT NULL, note varchar(200) COMPRESSED NULL, host inet6 NULL, PRIMARY KEY (id, k)) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+			} {
+				if _, err := maria.DB.ExecContext(context.Background(), ddl); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const id = "123e4567-e89b-12d3-a456-426614174000"
+			ins, del := rowmodel.OpInsert, rowmodel.OpDelete
+			err := mergeBatches(t, mysqlsink.NewMariaDB(), map[string]any{"dsn": maria.DSN, "database": "landing"}, schema,
+				[][][]any{{{id, "A", "one", "::1"}, {id, "a", "two", nil}, {id, "B", nil, nil}}, {{id, "b", "four", "2001:db8::2"}, {id, "B", nil, nil}}},
+				[][]rowmodel.Operation{{ins, ins, ins}, {ins, del}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := keys(t, maria.DB, "SELECT CONCAT_WS(' ', k, note, host) FROM landing.declared ORDER BY k")
+			if want := []string{"A one ::1", "a two", "b four 2001:db8::2"}; !slices.Equal(got, want) {
+				t.Fatalf("rows %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // A batch that deletes a row and inserts another with the deleted row's value
 // of a unique non-key column applies, as it would in order.
 func TestPostgresMergeDeletesBeforeItInserts(t *testing.T) {

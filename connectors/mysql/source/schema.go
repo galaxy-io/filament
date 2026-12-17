@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -32,21 +33,21 @@ func (s *Source) decoderFor(ctx context.Context, table string) (*rowDecoder, err
 	if err != nil {
 		return nil, err
 	}
-	return newRowDecoder(table, cols, pks), nil
+	return newRowDecoder(s.flavor, table, cols, pks), nil
 }
 
 // newRowDecoder classifies table's columns once: the RecordSchema it reports and
 // the parser for each column.
-func newRowDecoder(table string, cols []column, pks []pkColumn) *rowDecoder {
+func newRowDecoder(f flavor, table string, cols []column, pks []pkColumn) *rowDecoder {
 	d := &rowDecoder{
-		schema:   rowmodel.Schema{Resource: table, PrimaryKey: pkNames(pks), Engine: engine},
+		schema:   rowmodel.Schema{Resource: table, PrimaryKey: pkNames(pks), Engine: f.name()},
 		types:    make([]mysqlType, len(cols)),
 		pks:      pks,
 		unsigned: make([]uint8, len(cols)),
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
-		t := withCharset(typeFor(c.dataType, c.fullType), c.dataType, c.charset)
+		t := f.columnType(c)
 		parts[i], d.types[i] = "t."+quoteIdent(c.name), t
 		if isUnsignedType(c.fullType) {
 			d.unsigned[i] = intBits[strings.ToLower(c.dataType)]
@@ -202,6 +203,11 @@ ORDER BY c.ORDINAL_POSITION`
 	if len(cols) == 0 {
 		return nil, nil, fmt.Errorf("resource %q has no columns (missing table?)", table)
 	}
+	if s.flavor == flavorMariaDB {
+		if err := s.markJSON(ctx, table, cols); err != nil {
+			return nil, nil, err
+		}
+	}
 	var pks []pkColumn
 	maxOrder := 0
 	for _, c := range cols {
@@ -220,6 +226,21 @@ ORDER BY c.ORDINAL_POSITION`
 		}
 	}
 	return cols, pks, nil
+}
+
+// markJSON names the type of a MariaDB table's JSON columns, which the catalog
+// reports as longtext.
+func (s *Source) markJSON(ctx context.Context, table string, cols []column) error {
+	isJSON, err := mariadb.JSONColumns(ctx, s.db, s.database, table)
+	if err != nil {
+		return err
+	}
+	for i, c := range cols {
+		if isJSON[c.name] && c.dataType == "longtext" && utf8Charsets[c.charset] {
+			cols[i].dataType, cols[i].fullType = "json", "json"
+		}
+	}
+	return nil
 }
 
 // pkColumn is one primary-key column: its raw name and information_schema
@@ -289,8 +310,5 @@ func (s *Source) Schema(ctx context.Context, resource string) (rowmodel.Schema, 
 	if err != nil {
 		return rowmodel.Schema{}, err
 	}
-	return newRowDecoder(resource, cols, pks).schema, nil
+	return newRowDecoder(s.flavor, resource, cols, pks).schema, nil
 }
-
-// engine names this source in the schemas it reports.
-const engine = "mysql"

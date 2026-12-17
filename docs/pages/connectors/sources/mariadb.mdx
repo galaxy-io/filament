@@ -1,0 +1,109 @@
+---
+title: "MariaDB source connector"
+sidebarTitle: "MariaDB"
+description: "Keyset snapshot and incremental watermark reads from MariaDB 10.11+"
+icon: "database"
+---
+
+Connector ID `mariadb`
+
+The MariaDB source reads from MariaDB with resumable keyset snapshots and
+timestamp-watermark incremental reads. It is tested against MariaDB 10.11 and
+12.3. It refuses a server that is not MariaDB, so use the
+[MySQL source](/pages/connectors/sources/mysql) for MySQL.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **MariaDB** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-mariadb --source-connector mariadb
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `connection_method` | Connection | `fields` | `fields` or `url`. Unset with a `dsn` present implies `url`. |
+| `dsn` | Connection | | go-sql-driver DSN or `mariadb://`/`mysql://` URL. Required in `url` mode. Secret. |
+| `host` | Connection | | Server hostname. Required in `fields` mode. |
+| `port` | Connection | `3306` | Server port. |
+| `username` | Connection | | Required in `fields` mode. |
+| `password` | Connection | | Required in `fields` mode. Secret. |
+| `database_name` | Connection | | Database to connect to. Required in `fields` mode. |
+| `tls_mode` | Connection | `preferred` | One of `false`, `preferred`, `true`, `skip-verify`. |
+| `database` | Pipeline | DSN database | Database to read tables from. Error when neither this nor the DSN sets one. |
+| `page_size` | Pipeline | `1000` | Rows to target per read page. |
+| `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
+| `max_conns` | Pipeline | | Maximum source connections. |
+
+The account needs `SELECT` on the tables it reads. Accounts that sign in with
+`mysql_native_password` or `ed25519` both work.
+
+## Tables and types
+
+The source lists ordinary tables. Views, sequences and system-versioned tables
+are not listed.
+
+| MariaDB type | Logical type |
+|---|---|
+| `json` | `json` |
+| `uuid` | `uuid` |
+| `inet4`, `inet6` | `string` |
+| `vector` and the geometry types | `bytes`, in the server's binary form |
+| `tinyint(1)` | `bool` |
+| `bigint unsigned` | `decimal` |
+
+Other types map as they do for MySQL. MariaDB stores a `json` column as
+`longtext` with a `json_valid` check. The source reads a column declared that
+way as `json`.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Snapshot reads">
+
+Tables with a primary key use ordered keyset reads, and Filament saves the last
+key so an interrupted read can resume. Large tables can be divided into as many
+as 64 primary-key ranges. Integer keys use numeric boundaries. UUID, text, and
+datetime keys use sampled ranges with roughly equal row counts. Composite keys
+are also supported.
+
+Each range uses its own consistent, read-only snapshot. Parallel ranges may
+therefore observe the table at slightly different moments. A table without a
+primary key is read in a single streaming pass that a resume starts over.
+
+</Accordion>
+<Accordion title="Incremental reads">
+
+Incremental resources require a primary key and a non-null cursor column of a
+`DATETIME`, `TIMESTAMP` or integer type. Cursor selection, lookback and start
+values work as they do for the
+[MySQL source](/pages/connectors/sources/mysql#go-deeper).
+
+A cursor must be `NOT NULL`, and MariaDB does not allow `NOT NULL` on a
+generated column. When `updated_at` is `NULL` until a row's first update, fill
+the missing values and let the server maintain the column on every insert and
+update.
+
+```sql SQL
+UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
+ALTER TABLE users
+  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  ADD INDEX users_updated_at_idx (updated_at, id);
+```
+
+</Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [MariaDB sink](/pages/connectors/sinks/mariadb)
+- [Replication modes](/pages/guides/concepts/replication-modes)

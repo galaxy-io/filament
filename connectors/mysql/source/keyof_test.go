@@ -7,7 +7,7 @@ import "testing"
 // as the same string, so a key-changing update looked like an in-place
 // update and the old key's row was never deleted.
 func TestKeyOfSeparatesCollidingCompositeKeys(t *testing.T) {
-	dec := newRowDecoder("t", []column{
+	dec := newRowDecoder(flavorMySQL, "t", []column{
 		{name: "a", dataType: "varchar", fullType: "varchar(64)"},
 		{name: "b", dataType: "varchar", fullType: "varchar(64)"},
 	}, []pkColumn{{name: "a"}, {name: "b"}})

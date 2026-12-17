@@ -30,6 +30,9 @@ var _ filament.StreamSource = (*Source)(nil)
 // names the same transactions on every server of a topology, so a stream
 // survives a failover, where a binlog file and offset would not.
 func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (_ filament.StreamSession, result error) {
+	if s.flavor == flavorMariaDB {
+		return nil, s.errorf("continuous stream: %w", filament.ErrUnsupported)
+	}
 	lifecycle, err := stream.NewSourceLifecycle(opts.Attempt, opts.CheckAuthority)
 	if err != nil {
 		return nil, err

@@ -46,9 +46,9 @@ func driftSink(t *testing.T, policy string, mode filament.IngestionType) (contex
 func TestCheckedPhysicalSchema(t *testing.T) {
 	for _, f := range []rowmodel.Field{{Name: "bad", Logical: rowmodel.LogicalArray}, {Name: "bad", Logical: rowmodel.LogicalInt64, Native: "bigint unsigned"}, {Name: "bad", Logical: rowmodel.LogicalDecimal, Precision: 66}} {
 		model := driftModel()
-		model.Engine = engine
+		model.Engine = flavorMySQL.name()
 		model.Fields[1] = f
-		if _, err := physicalSchema("items", model); !errors.Is(err, schema.ErrBlocked) {
+		if _, err := physicalSchema(flavorMySQL, "items", model); !errors.Is(err, schema.ErrBlocked) {
 			t.Fatalf("unsupported field admitted: %+v %v", f, err)
 		}
 	}

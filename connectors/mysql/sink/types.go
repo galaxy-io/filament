@@ -16,11 +16,8 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
-// engine is the source engine whose native type spellings this sink reuses.
-const engine = "mysql"
-
-// columnType picks a destination column type: the source's own spelling when it
-// came from MySQL, else a portable mapping from the logical type.
+// columnType picks a destination column type: the source's own spelling when the
+// server takes it, else a portable mapping from the logical type.
 func columnType(f rowmodel.Field, sameEngine bool) string {
 	if sameEngine && f.Native != "" {
 		return f.Native

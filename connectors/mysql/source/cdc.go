@@ -67,7 +67,10 @@ var _ filament.ChangeSource = (*Source)(nil)
 // event below its resource's floor is skipped rather than re-delivered.
 func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts filament.ChangeExtractOpts) error {
 	if s.db == nil {
-		return fmt.Errorf("mysql source: extract changes before configure")
+		return s.errorf("extract changes before configure")
+	}
+	if s.flavor == flavorMariaDB {
+		return s.errorf("change data capture: %w", filament.ErrUnsupported)
 	}
 	if len(opts.Resources) == 0 {
 		return nil
