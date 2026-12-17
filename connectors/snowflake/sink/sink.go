@@ -70,6 +70,10 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	if err != nil {
 		return fmt.Errorf("snowflake sink: connection config: %w", err)
 	}
+	if resolved.DriverConfig.Params == nil {
+		resolved.DriverConfig.Params = make(map[string]*string)
+	}
+	resolved.DriverConfig.Params["TIMEZONE"] = new("UTC")
 	database := resolved.DriverConfig.Database
 	schema := resolved.DriverConfig.Schema
 	ddl, err := createSchemaDDL(database, schema)

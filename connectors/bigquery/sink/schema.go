@@ -250,6 +250,9 @@ func columnType(field rowmodel.Field) string {
 	case rowmodel.LogicalFloat32, rowmodel.LogicalFloat64:
 		return "FLOAT64"
 	case rowmodel.LogicalDecimal:
+		if field.Native == "bignumeric" && field.Precision > 0 && field.Scale >= 0 && field.Scale <= maxBigNumericScale && field.Precision-field.Scale <= maxBigNumericIntegral {
+			return fmt.Sprintf("BIGNUMERIC(%d,%d)", field.Precision, field.Scale)
+		}
 		return decimalType(field.Precision, field.Scale)
 	case rowmodel.LogicalBytes:
 		return "BYTES"

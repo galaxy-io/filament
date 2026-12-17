@@ -35,6 +35,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -906,5 +907,24 @@ func TestCloseRetainsUncertainPublication(t *testing.T) {
 	}
 	if err := sink.Close(context.Background()); err == nil {
 		t.Fatal("unknown publication reported clean")
+	}
+}
+
+func TestDestinationMetadata(t *testing.T) {
+	s, fake := newFixture(t, filament.IngestionFullAppend, "costs")
+	fake.tables["costs"] = json.RawMessage(`{"schema":{"fields":[{"name":"id","type":"STRING","mode":"REQUIRED","maxLength":"6"},{"name":"cost","type":"BIGNUMERIC","precision":"50","scale":"14"}]},"tableConstraints":{"primaryKey":{"columns":["id"]}}}`)
+	live, err := s.DestinationColumns(t.Context(), "costs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live.Fields) != 2 || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != "id" || live.Fields[0].Nullable || len(live.Extra["id"]) != 1 {
+		t.Fatalf("table: %+v", live)
+	}
+	plan, err := conform.Compile(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "cost", Logical: rowmodel.LogicalDecimal}}}, conform.Profile{}, typeProfile, conform.WithColumns(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := columnType(plan.Schema().Fields[0]); got != "BIGNUMERIC(50,14)" {
+		t.Fatal(got)
 	}
 }
