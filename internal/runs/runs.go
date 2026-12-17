@@ -99,19 +99,17 @@ func Submit(ctx context.Context, bus eventbus.Bus, ds filament.DataStore, submis
 		// context may be what failed the dispatch, so cleanup must outlive it.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), dispatchCleanupTimeout)
 		defer cancel()
-		// The trigger may also have been delivered before its acknowledgment was
-		// lost, so a run that progressed was dispatched and keeps its row.
-		state, lerr := ds.LoadRun(cleanup, req.Tenant, id)
+		deleted, derr := ds.DeleteRequestedRun(cleanup, req.Tenant, id)
 		switch {
-		case errors.Is(lerr, filament.ErrNotFound):
+		case derr != nil:
+			return "", errors.Join(err, fmt.Errorf("runs: delete undispatched run %q: %w", id, derr))
+		case deleted:
 			return "", err
-		case lerr != nil:
-			return "", errors.Join(err, fmt.Errorf("runs: inspect undispatched run %q: %w", id, lerr))
-		case progressed(state):
-			return id, nil
 		}
-		if derr := ds.DeleteRun(cleanup, req.Tenant, id); derr != nil {
-			err = errors.Join(err, fmt.Errorf("runs: delete undispatched run %q: %w", id, derr))
+		// The trigger may have been delivered before its acknowledgment was lost.
+		// A run that progressed was dispatched, and the delete kept its row.
+		if state, lerr := ds.LoadRun(cleanup, req.Tenant, id); lerr == nil && progressed(state) {
+			return id, nil
 		}
 		return "", err
 	}

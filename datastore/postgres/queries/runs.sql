@@ -52,6 +52,10 @@ WHERE runs.tenant_id = EXCLUDED.tenant_id AND runs.status = @from_status;
 -- name: DeleteRun :exec
 DELETE FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
 
+-- name: DeleteRequestedRun :execrows
+DELETE FROM runs
+WHERE tenant_id = @tenant_id AND id = @run_id AND status = @requested_status AND started_at IS NULL;
+
 -- name: LockRunStatus :one
 SELECT status FROM runs WHERE tenant_id = @tenant_id AND id = @run_id FOR UPDATE;
 

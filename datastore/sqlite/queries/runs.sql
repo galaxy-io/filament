@@ -56,6 +56,10 @@ ON CONFLICT (id) DO NOTHING;
 -- name: DeleteRun :exec
 DELETE FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
 
+-- name: DeleteRequestedRun :execrows
+DELETE FROM runs
+WHERE tenant_id = @tenant_id AND id = @run_id AND status = @requested_status AND started_at IS NULL;
+
 -- name: GetRunStatus :one
 SELECT status FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
 
