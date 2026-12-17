@@ -123,6 +123,31 @@ func (s *isoSink) Abort(context.Context) error {
 func (*isoSink) Begin(context.Context) error { return nil }
 func (*isoSink) Close(context.Context) error { return nil }
 
+type publicationFailureSink struct{ isoSink }
+
+func (*publicationFailureSink) PrepareResourceCommit(context.Context) ([]filament.ResourceError, error) {
+	return []filament.ResourceError{
+		{Resource: "orders", Err: errors.New("invalid amount")},
+		{Resource: "users", Err: errors.New("duplicate email")},
+	}, nil
+}
+
+func TestPublicationLimitPreservesResourceCauses(t *testing.T) {
+	sink := &publicationFailureSink{isoSink{isolation: true}}
+	opts := filament.RunOptions{IsolateResourceFailures: true, MaxFailedResources: 1}
+	out := runToTerminal(t, &isoSource{rows: 1}, sink, opts, "orders", "users", "healthy")
+	failed, ok := out.terminal(t).Data.(events.RunFailedEvent)
+	if !ok || !strings.Contains(failed.Error, "more than the limit") {
+		t.Fatalf("expected failure limit, got %+v", out.terminal(t).Data)
+	}
+	for name, cause := range map[string]string{"orders": "invalid amount", "users": "duplicate email"} {
+		fact, ok := out.resourceFailed(name)
+		if !ok || !strings.Contains(fact.Error, cause) || strings.Contains(fact.Error, "more than the limit") {
+			t.Errorf("%s failure = %q, want its own cause %q", name, fact.Error, cause)
+		}
+	}
+}
+
 type isoOutcome struct {
 	facts []events.Fact
 }

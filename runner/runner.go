@@ -402,7 +402,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		return nil
 	}
 	if err := prepareResourceCommit(ctx, deps, spec, snk, em, p, resources, quarantined); err != nil {
-		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), resources, quarantined, false)
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), resources, p.Quarantined(), false)
 		abortSink(ctx, deps, snk)
 		return nil
 	}
