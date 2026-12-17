@@ -19,7 +19,7 @@ const maxFieldBytes = 1<<30 - 1
 // may spell the escape \u0000.
 var typeProfile = func() conform.Profile {
 	special := conform.Float{NaN: true, Infinity: true}
-	first := time.Date(-4712, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := time.Date(-4713, 11, 24, 0, 0, 0, 0, time.UTC)
 	stamp := conform.Temporal{
 		Min:      &first,
 		Max:      new(time.Date(294276, 12, 31, 23, 59, 59, 999_999_000, time.UTC)),

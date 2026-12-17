@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/conform"
@@ -53,7 +54,11 @@ func (s *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 			d.Add(c.Name, conform.Enum{Labels: labels})
 		}
 		c.Add(&d)
-		if c.Type == "DateTime" || strings.HasPrefix(c.Type, "DateTime(") {
+		switch {
+		case c.Type == "Date":
+			d.Add(c.Name, conform.Temporal{Min: new(time.Unix(0, 0).UTC()), Max: new(time.Date(2149, 6, 6, 0, 0, 0, 0, time.UTC))})
+		case c.Type == "DateTime" || strings.HasPrefix(c.Type, "DateTime("):
+			d.Add(c.Name, conform.Temporal{Min: new(time.Unix(0, 0).UTC()), Max: new(time.Unix(1<<32-1, 0).UTC())})
 			d.Fields[len(d.Fields)-1].Resolution = 1_000_000
 		}
 	}

@@ -15,7 +15,7 @@ const maxFieldBytes = 1<<30 - 1
 // precision of up to 1000 digits or none at all, and holds NaN and, since
 // Postgres 14, the infinities. It parses its input, so the text of a wide
 // decimal must be plain digits. real and double precision hold every IEEE
-// value. Dates and timestamps start in 4713 BC and hold the infinity
+// value. Dates and timestamps start at Julian day zero and hold the infinity
 // sentinels. A timestamp ends in 294276 AD, past what the engine's
 // microsecond storage reaches, so only its lower bound can be crossed. A
 // time runs through 24:00. Text is valid UTF-8 with no NUL character, jsonb
@@ -23,7 +23,7 @@ const maxFieldBytes = 1<<30 - 1
 // value.
 var typeProfile = func() conform.Profile {
 	special := conform.Float{NaN: true, Infinity: true}
-	first := time.Date(-4712, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := time.Date(-4713, 11, 24, 0, 0, 0, 0, time.UTC)
 	stamp := conform.Temporal{
 		Min:      &first,
 		Max:      new(time.Date(294276, 12, 31, 23, 59, 59, 999_999_000, time.UTC)),

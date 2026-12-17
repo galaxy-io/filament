@@ -24,7 +24,7 @@ func TestLiveColumnFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(ctx, "CREATE TABLE default.fitting (id Int64, amount Nullable(Decimal(8,2)), at DateTime64(3,'UTC'), wall DateTime64(6,'Europe/Berlin'), instant DateTime('Europe/Berlin'), plain DateTime, label FixedString(2)) ENGINE=MergeTree ORDER BY id")
+	_, err = db.ExecContext(ctx, "CREATE TABLE default.fitting (id Int64, amount Nullable(Decimal(8,2)), at DateTime64(3,'UTC'), wall DateTime64(6,'Europe/Berlin'), instant DateTime('Europe/Berlin'), plain DateTime, label FixedString(2), d Nullable(Date), dt Nullable(DateTime)) ENGINE=MergeTree ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +39,30 @@ func TestLiveColumnFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ranges := rowmodel.Schema{Resource: "fitting", Fields: []rowmodel.Field{
+		{Name: "d", Logical: rowmodel.LogicalDate, Nullable: true},
+		{Name: "dt", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+	}}
+	rangePlan, err := conform.Compile(ranges, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const last = int64(1<<32-1) * 1_000_000
+	bounds := testutil.BuildBatch("fitting", ranges, [][]any{
+		{int32(-1), int64(-1_000_000)}, {int32(0), int64(0)}, {int32(65535), last}, {int32(65536), last + 1_000_000},
+	}, nil)
+	defer bounds.Release()
+	fit, counts, err := rangePlan.Apply(nil, bounds.Rows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fit.Release()
+	for _, col := range fit.Columns() {
+		if col.NullN() != 2 || col.IsValid(0) || col.IsValid(3) || len(counts) != 2 {
+			t.Fatalf("bounds %v %v", fit, counts)
+		}
+	}
+
 	model := rowmodel.Schema{Resource: "fitting", PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
 		{Name: "id", Logical: rowmodel.LogicalInt64},
 		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 3, Nullable: true},

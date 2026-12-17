@@ -75,6 +75,9 @@ func normalizeType(s string) string {
 			return baseType(s) + s[start:end+1]
 		}
 	}
+	if strings.HasPrefix(s, "character(") || strings.HasPrefix(s, "char(") {
+		s = "bpchar" + s[strings.IndexByte(s, '('):]
+	}
 	if strings.HasPrefix(s, "character varying(") {
 		s = "varchar" + strings.TrimPrefix(s, "character varying")
 	}
@@ -100,7 +103,7 @@ func physicalLogical(native string) rowmodel.LogicalType {
 		return rowmodel.LogicalFloat64
 	case "numeric":
 		return rowmodel.LogicalDecimal
-	case "text", "varchar":
+	case "text", "varchar", "bpchar":
 		return rowmodel.LogicalString
 	case "bytea":
 		return rowmodel.LogicalBytes
@@ -303,8 +306,9 @@ func (t *Sink) DestinationColumns(ctx context.Context, resource string) (conform
 			for i := digits; i < 6; i++ {
 				f.Resolution *= 10
 			}
-		case strings.HasPrefix(f.Native, "varchar("):
-			if _, err := fmt.Sscanf(f.Native, "varchar(%d)", &f.Length); err != nil {
+		case strings.HasPrefix(f.Native, "varchar("), strings.HasPrefix(f.Native, "bpchar("):
+			_, mod, _ := strings.Cut(f.Native, "(")
+			if _, err := fmt.Sscanf(mod, "%d)", &f.Length); err != nil {
 				return model, err
 			}
 		case strings.HasPrefix(f.Native, "numeric("):

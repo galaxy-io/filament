@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"testing"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
@@ -13,6 +14,18 @@ import (
 	source "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+func TestJulianDayZero(t *testing.T) {
+	for _, profile := range []conform.Profile{source.New().Spec().Types, sink.New().Spec().Types} {
+		for _, logical := range []rowmodel.LogicalType{rowmodel.LogicalDate, rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ} {
+			for _, bound := range profile.Types[logical] {
+				if calendar, ok := bound.(conform.Temporal); ok && !calendar.Min.Equal(time.Date(-4713, 11, 24, 0, 0, 0, 0, time.UTC)) {
+					t.Fatal(logical, calendar.Min)
+				}
+			}
+		}
+	}
+}
 
 // Postgres holds what Postgres emits, so a copy between two databases keeps
 // every column as declared. SQL_ASCII can emit invalid UTF-8 and json

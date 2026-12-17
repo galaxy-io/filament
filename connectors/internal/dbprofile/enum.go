@@ -63,11 +63,15 @@ func quotedLabel(s string, escapes bool) (string, string, error) {
 				s = s[1:]
 				continue
 			}
-			r, _, tail, err := strconv.UnquoteChar("\\"+s, 39)
+			r, multibyte, tail, err := strconv.UnquoteChar("\\"+s, 39)
 			if err != nil {
 				return "", "", errEnum
 			}
-			label.WriteRune(r)
+			if multibyte {
+				label.WriteRune(r)
+			} else {
+				label.WriteByte(byte(r)) //nolint:gosec // UnquoteChar returned a single byte
+			}
 			s = tail
 			continue
 		}
