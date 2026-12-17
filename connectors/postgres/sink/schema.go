@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -29,12 +31,6 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	if t.pool == nil {
 		return fmt.Errorf("postgres sink: ensure schema before open")
-	}
-	// Within write epochs, inferred columns must be installed atomically with
-	// the first batch, using the active epoch transaction (and its connection).
-	exec := t.pool.Exec
-	if t.transactionalWrites && t.session.active != nil {
-		exec = t.session.active.tx.Exec
 	}
 	qualified := pgx.Identifier{t.schema, resource}.Sanitize()
 	checked, builtin, err := t.prepareColumnTypes(ctx, resource, schema)
@@ -71,23 +67,8 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		if err := t.reconcileSchema(ctx, checked, ddl); err != nil {
 			return err
 		}
-	} else {
-		if _, err := exec(ctx, ddl); err != nil {
-			return fmt.Errorf("create %s: %w", qualified, err)
-		}
-		// Only explicit replace mode clears rows from earlier attempts.
-		if mode == filament.WriteReplace {
-			// TRUNCATE before any ADD COLUMN so a NOT NULL add lands on an empty table.
-			if _, err := exec(ctx, "TRUNCATE "+qualified); err != nil {
-				return fmt.Errorf("truncate %s: %w", qualified, err)
-			}
-		}
-		for i := range schema.Fields {
-			if _, err := exec(ctx, "ALTER TABLE "+qualified+" ADD COLUMN IF NOT EXISTS "+cols[i]); err != nil {
-				return fmt.Errorf("add column on %s: %w", qualified, err)
-			}
-		}
-
+	} else if err := t.ensureLegacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
+		return err
 	}
 
 	tbl := &table{
@@ -323,4 +304,65 @@ func (t *Sink) prepareColumnTypes(ctx context.Context, resource string, model ro
 		return rowmodel.Schema{}, builtin, err
 	}
 	return rowmodel.Schema{}, nil, nil
+}
+
+// ensureLegacySchema preserves additive DDL when no evolution policy is set.
+func (t *Sink) ensureLegacySchema(ctx context.Context, resource string, schema rowmodel.Schema, qualified, ddl string, cols []string) error {
+	// Within write epochs, inferred columns must be installed atomically with
+	// the first batch, using the active epoch transaction (and its connection).
+	exec := t.pool.Exec
+	if t.transactionalWrites && t.session.active != nil {
+		exec = t.session.active.tx.Exec
+	}
+	if _, err := exec(ctx, ddl); err != nil {
+		return fmt.Errorf("create %s: %w", qualified, err)
+	}
+	// Only explicit replace mode clears rows from earlier attempts.
+	if t.modeFor(resource) == filament.WriteReplace {
+		// TRUNCATE before any ADD COLUMN so a NOT NULL add lands on an empty table.
+		if _, err := exec(ctx, "TRUNCATE "+qualified); err != nil {
+			return fmt.Errorf("truncate %s: %w", qualified, err)
+		}
+	}
+	if t.transactionalWrites && t.transformedWrite {
+		if err := t.checkTransformColumns(ctx, resource, qualified, schema); err != nil {
+			return err
+		}
+	}
+	for i := range schema.Fields {
+		if _, err := exec(ctx, "ALTER TABLE "+qualified+" ADD COLUMN IF NOT EXISTS "+cols[i]); err != nil {
+			var pgErr *pgconn.PgError
+			if t.transactionalWrites && t.transformedWrite && errors.As(err, &pgErr) && pgErr.Code == "23502" {
+				return blocked(resource, fmt.Sprintf("cannot add required transform column %q to existing rows. Migrate the destination schema before resuming", schema.Fields[i].Name))
+			}
+			return fmt.Errorf("add column on %s: %w", qualified, err)
+		}
+	}
+
+	return nil
+}
+
+// COPY can omit a required column only if PostgreSQL supplies its value.
+// Check before adding replacement columns so a rename cannot partially migrate the table.
+func (t *Sink) checkTransformColumns(ctx context.Context, resource, qualified string, model rowmodel.Schema) error {
+	query := t.pool.QueryRow
+	if t.session.active != nil {
+		query = t.session.active.tx.QueryRow
+	}
+	names := make([]string, len(model.Fields))
+	for i, f := range model.Fields {
+		names[i] = f.Name
+	}
+	var missing string
+	err := query(ctx, `SELECT attname FROM pg_catalog.pg_attribute
+ WHERE attrelid = $1::text::regclass AND attnum > 0 AND NOT attisdropped
+ AND attnotnull AND NOT atthasdef AND attidentity = '' AND attgenerated = ''
+ AND NOT (attname::text = ANY($2::text[])) ORDER BY attnum LIMIT 1`, qualified, names).Scan(&missing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check required columns on %s: %w", qualified, err)
+	}
+	return blocked(resource, fmt.Sprintf("transform output omits required destination column %q. Restore the column or migrate the destination schema before resuming", missing))
 }

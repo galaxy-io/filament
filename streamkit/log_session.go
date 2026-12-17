@@ -409,7 +409,7 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 		case <-tracker.Wake():
 		case <-s.hushed:
 		case <-s.done:
-			return end, s.pumpFailure()
+			return end, s.pumpFailure(ctx)
 		case event := <-s.events:
 			completed, err := s.decode(ctx, out, tracker, event)
 			if err != nil {
@@ -501,7 +501,7 @@ func (s *LogSession[E]) Acknowledge(ctx context.Context, c filament.Coverage) er
 	select {
 	case s.acks <- request:
 	case <-s.done:
-		return s.pumpFailure()
+		return s.pumpFailure(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -526,7 +526,7 @@ func (s *LogSession[E]) reply(ctx context.Context, request logAck) error {
 	case err := <-request.done:
 		return err
 	default:
-		return s.pumpFailure()
+		return s.pumpFailure(ctx)
 	}
 }
 
@@ -549,9 +549,14 @@ func (s *LogSession[E]) Close(ctx context.Context) error {
 	}
 }
 
-func (s *LogSession[E]) pumpFailure() error {
+func (s *LogSession[E]) pumpFailure(ctx context.Context) error {
 	if s.pumpErr != nil {
 		return s.pumpErr
+	}
+	// Shutdown may make both done channels ready. Preserve cancellation
+	// when the pump stopped cleanly, whichever channel the select picked.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return fmt.Errorf("%s: log session closed", s.opts.Name)
 }
