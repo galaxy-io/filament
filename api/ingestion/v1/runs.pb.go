@@ -709,12 +709,17 @@ func (x *RunPipelineResponse) GetEdgeRuns() []*PipelineEdgeRun {
 
 // RunResourceState reports progress for one resource in a run.
 type RunResourceState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ResourceName  string                 `protobuf:"bytes,1,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
-	Status        RunStatus              `protobuf:"varint,2,opt,name=status,proto3,enum=ingestion.v1.RunStatus" json:"status,omitempty"`
-	Records       int64                  `protobuf:"varint,3,opt,name=records,proto3" json:"records,omitempty"`
-	Bytes         int64                  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	ResourceName string                 `protobuf:"bytes,1,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
+	Status       RunStatus              `protobuf:"varint,2,opt,name=status,proto3,enum=ingestion.v1.RunStatus" json:"status,omitempty"`
+	Records      int64                  `protobuf:"varint,3,opt,name=records,proto3" json:"records,omitempty"`
+	Bytes        int64                  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	Error        string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// altered_values counts the values changed to fit the sink's types. It is
+	// a distinct count. One value may appear under several rules.
+	AlteredValues int64 `protobuf:"varint,6,opt,name=altered_values,json=alteredValues,proto3" json:"altered_values,omitempty"`
+	// conformed breaks altered_values down by column and rule.
+	Conformed     []*ConformedValues `protobuf:"bytes,7,rep,name=conformed,proto3" json:"conformed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -784,6 +789,101 @@ func (x *RunResourceState) GetError() string {
 	return ""
 }
 
+func (x *RunResourceState) GetAlteredValues() int64 {
+	if x != nil {
+		return x.AlteredValues
+	}
+	return 0
+}
+
+func (x *RunResourceState) GetConformed() []*ConformedValues {
+	if x != nil {
+		return x.Conformed
+	}
+	return nil
+}
+
+// ConformedValues counts the values one conformance rule altered in one
+// column. It carries no row values.
+type ConformedValues struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Column string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	// rule names what was altered and why, such as decimal.nan.
+	Rule string `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
+	// action is what the rule did to the value, such as null or round.
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	Values int64  `protobuf:"varint,4,opt,name=values,proto3" json:"values,omitempty"`
+	// Sum values minus repeated across rules to get the distinct total.
+	RepeatedValues int64 `protobuf:"varint,5,opt,name=repeated_values,json=repeatedValues,proto3" json:"repeated_values,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ConformedValues) Reset() {
+	*x = ConformedValues{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConformedValues) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConformedValues) ProtoMessage() {}
+
+func (x *ConformedValues) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConformedValues.ProtoReflect.Descriptor instead.
+func (*ConformedValues) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ConformedValues) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *ConformedValues) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
+func (x *ConformedValues) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ConformedValues) GetValues() int64 {
+	if x != nil {
+		return x.Values
+	}
+	return 0
+}
+
+func (x *ConformedValues) GetRepeatedValues() int64 {
+	if x != nil {
+		return x.RepeatedValues
+	}
+	return 0
+}
+
 // RunInfo is the run-level persisted state exposed by the API.
 type RunInfo struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -818,13 +918,16 @@ type RunInfo struct {
 	// failed_resources names the resources that failed in this run. A completed
 	// run with failed resources isolated them and committed the rest.
 	FailedResources []string `protobuf:"bytes,22,rep,name=failed_resources,json=failedResources,proto3" json:"failed_resources,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// altered_values counts the values this run changed to fit the sink's
+	// types, across every resource. The run's resources carry the breakdown.
+	AlteredValues int64 `protobuf:"varint,23,opt,name=altered_values,json=alteredValues,proto3" json:"altered_values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunInfo) Reset() {
 	*x = RunInfo{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -836,7 +939,7 @@ func (x *RunInfo) String() string {
 func (*RunInfo) ProtoMessage() {}
 
 func (x *RunInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -849,7 +952,7 @@ func (x *RunInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunInfo.ProtoReflect.Descriptor instead.
 func (*RunInfo) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{7}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RunInfo) GetTenantId() string {
@@ -1006,6 +1109,13 @@ func (x *RunInfo) GetFailedResources() []string {
 	return nil
 }
 
+func (x *RunInfo) GetAlteredValues() int64 {
+	if x != nil {
+		return x.AlteredValues
+	}
+	return 0
+}
+
 type RunSnapshot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           *RunInfo               `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -1017,7 +1127,7 @@ type RunSnapshot struct {
 
 func (x *RunSnapshot) Reset() {
 	*x = RunSnapshot{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1029,7 +1139,7 @@ func (x *RunSnapshot) String() string {
 func (*RunSnapshot) ProtoMessage() {}
 
 func (x *RunSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1042,7 +1152,7 @@ func (x *RunSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSnapshot.ProtoReflect.Descriptor instead.
 func (*RunSnapshot) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{8}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RunSnapshot) GetRun() *RunInfo {
@@ -1075,7 +1185,7 @@ type GetRunRequest struct {
 
 func (x *GetRunRequest) Reset() {
 	*x = GetRunRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1087,7 +1197,7 @@ func (x *GetRunRequest) String() string {
 func (*GetRunRequest) ProtoMessage() {}
 
 func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1100,7 +1210,7 @@ func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunRequest.ProtoReflect.Descriptor instead.
 func (*GetRunRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{9}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetRunRequest) GetRunId() string {
@@ -1119,7 +1229,7 @@ type GetRunResponse struct {
 
 func (x *GetRunResponse) Reset() {
 	*x = GetRunResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1131,7 +1241,7 @@ func (x *GetRunResponse) String() string {
 func (*GetRunResponse) ProtoMessage() {}
 
 func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1144,7 +1254,7 @@ func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunResponse.ProtoReflect.Descriptor instead.
 func (*GetRunResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{10}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetRunResponse) GetSnapshot() *RunSnapshot {
@@ -1172,7 +1282,7 @@ type ListRunsRequest struct {
 
 func (x *ListRunsRequest) Reset() {
 	*x = ListRunsRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1184,7 +1294,7 @@ func (x *ListRunsRequest) String() string {
 func (*ListRunsRequest) ProtoMessage() {}
 
 func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1197,7 +1307,7 @@ func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunsRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{11}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListRunsRequest) GetPipelineId() string {
@@ -1266,7 +1376,7 @@ type ListRunsResponse struct {
 
 func (x *ListRunsResponse) Reset() {
 	*x = ListRunsResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +1388,7 @@ func (x *ListRunsResponse) String() string {
 func (*ListRunsResponse) ProtoMessage() {}
 
 func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +1401,7 @@ func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunsResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{12}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListRunsResponse) GetRuns() []*RunInfo {
@@ -1321,7 +1431,7 @@ type SignalRunRequest struct {
 
 func (x *SignalRunRequest) Reset() {
 	*x = SignalRunRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1443,7 @@ func (x *SignalRunRequest) String() string {
 func (*SignalRunRequest) ProtoMessage() {}
 
 func (x *SignalRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1456,7 @@ func (x *SignalRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalRunRequest.ProtoReflect.Descriptor instead.
 func (*SignalRunRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{13}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SignalRunRequest) GetRunId() string {
@@ -1381,7 +1491,7 @@ type SignalRunResponse struct {
 
 func (x *SignalRunResponse) Reset() {
 	*x = SignalRunResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1503,7 @@ func (x *SignalRunResponse) String() string {
 func (*SignalRunResponse) ProtoMessage() {}
 
 func (x *SignalRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1516,7 @@ func (x *SignalRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalRunResponse.ProtoReflect.Descriptor instead.
 func (*SignalRunResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{14}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SignalRunResponse) GetExecutionStatus() *ExecutionStatus {
@@ -1428,7 +1538,7 @@ type TailRunRequest struct {
 
 func (x *TailRunRequest) Reset() {
 	*x = TailRunRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1440,7 +1550,7 @@ func (x *TailRunRequest) String() string {
 func (*TailRunRequest) ProtoMessage() {}
 
 func (x *TailRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1453,7 +1563,7 @@ func (x *TailRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailRunRequest.ProtoReflect.Descriptor instead.
 func (*TailRunRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{15}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TailRunRequest) GetRunId() string {
@@ -1489,7 +1599,7 @@ type RunEventFields struct {
 
 func (x *RunEventFields) Reset() {
 	*x = RunEventFields{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1501,7 +1611,7 @@ func (x *RunEventFields) String() string {
 func (*RunEventFields) ProtoMessage() {}
 
 func (x *RunEventFields) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1514,7 +1624,7 @@ func (x *RunEventFields) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEventFields.ProtoReflect.Descriptor instead.
 func (*RunEventFields) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{16}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RunEventFields) GetRecords() int64 {
@@ -1592,7 +1702,7 @@ type RunEvent struct {
 
 func (x *RunEvent) Reset() {
 	*x = RunEvent{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1604,7 +1714,7 @@ func (x *RunEvent) String() string {
 func (*RunEvent) ProtoMessage() {}
 
 func (x *RunEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +1727,7 @@ func (x *RunEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEvent.ProtoReflect.Descriptor instead.
 func (*RunEvent) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{17}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RunEvent) GetTenantId() string {
@@ -1685,7 +1795,7 @@ type TailRunResponse struct {
 
 func (x *TailRunResponse) Reset() {
 	*x = TailRunResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1697,7 +1807,7 @@ func (x *TailRunResponse) String() string {
 func (*TailRunResponse) ProtoMessage() {}
 
 func (x *TailRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1710,7 +1820,7 @@ func (x *TailRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailRunResponse.ProtoReflect.Descriptor instead.
 func (*TailRunResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{18}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TailRunResponse) GetEvent() *RunEvent {
@@ -1760,13 +1870,21 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\x11pipeline_edge_key\x18\x01 \x01(\tR\x0fpipelineEdgeKey\x12'\n" +
 	"\x03run\x18\x02 \x01(\v2\x15.ingestion.v1.RunInfoR\x03run\"Q\n" +
 	"\x13RunPipelineResponse\x12:\n" +
-	"\tedge_runs\x18\x01 \x03(\v2\x1d.ingestion.v1.PipelineEdgeRunR\bedgeRuns\"\xae\x01\n" +
+	"\tedge_runs\x18\x01 \x03(\v2\x1d.ingestion.v1.PipelineEdgeRunR\bedgeRuns\"\x92\x02\n" +
 	"\x10RunResourceState\x12#\n" +
 	"\rresource_name\x18\x01 \x01(\tR\fresourceName\x12/\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x17.ingestion.v1.RunStatusR\x06status\x12\x18\n" +
 	"\arecords\x18\x03 \x01(\x03R\arecords\x12\x14\n" +
 	"\x05bytes\x18\x04 \x01(\x03R\x05bytes\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05error\"\xc0\x06\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12%\n" +
+	"\x0ealtered_values\x18\x06 \x01(\x03R\ralteredValues\x12;\n" +
+	"\tconformed\x18\a \x03(\v2\x1d.ingestion.v1.ConformedValuesR\tconformed\"\x96\x01\n" +
+	"\x0fConformedValues\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x12\n" +
+	"\x04rule\x18\x02 \x01(\tR\x04rule\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12\x16\n" +
+	"\x06values\x18\x04 \x01(\x03R\x06values\x12'\n" +
+	"\x0frepeated_values\x18\x05 \x01(\x03R\x0erepeatedValues\"\xe7\x06\n" +
 	"\aRunInfo\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1f\n" +
@@ -1795,7 +1913,8 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\x0eexecution_mode\x18\x13 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12H\n" +
 	"\x10execution_status\x18\x14 \x01(\v2\x1d.ingestion.v1.ExecutionStatusR\x0fexecutionStatus\x12\x1c\n" +
 	"\tresources\x18\x15 \x03(\tR\tresources\x12)\n" +
-	"\x10failed_resources\x18\x16 \x03(\tR\x0ffailedResources\"\x8b\x01\n" +
+	"\x10failed_resources\x18\x16 \x03(\tR\x0ffailedResources\x12%\n" +
+	"\x0ealtered_values\x18\x17 \x01(\x03R\ralteredValues\"\x8b\x01\n" +
 	"\vRunSnapshot\x12'\n" +
 	"\x03run\x18\x01 \x01(\v2\x15.ingestion.v1.RunInfoR\x03run\x12<\n" +
 	"\tresources\x18\x02 \x03(\v2\x1e.ingestion.v1.RunResourceStateR\tresources\x12\x15\n" +
@@ -1902,7 +2021,7 @@ func file_ingestion_v1_runs_proto_rawDescGZIP() []byte {
 }
 
 var file_ingestion_v1_runs_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_ingestion_v1_runs_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_ingestion_v1_runs_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_ingestion_v1_runs_proto_goTypes = []any{
 	(RunStatus)(0),              // 0: ingestion.v1.RunStatus
 	(RunSignal)(0),              // 1: ingestion.v1.RunSignal
@@ -1915,56 +2034,58 @@ var file_ingestion_v1_runs_proto_goTypes = []any{
 	(*PipelineEdgeRun)(nil),     // 8: ingestion.v1.PipelineEdgeRun
 	(*RunPipelineResponse)(nil), // 9: ingestion.v1.RunPipelineResponse
 	(*RunResourceState)(nil),    // 10: ingestion.v1.RunResourceState
-	(*RunInfo)(nil),             // 11: ingestion.v1.RunInfo
-	(*RunSnapshot)(nil),         // 12: ingestion.v1.RunSnapshot
-	(*GetRunRequest)(nil),       // 13: ingestion.v1.GetRunRequest
-	(*GetRunResponse)(nil),      // 14: ingestion.v1.GetRunResponse
-	(*ListRunsRequest)(nil),     // 15: ingestion.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),    // 16: ingestion.v1.ListRunsResponse
-	(*SignalRunRequest)(nil),    // 17: ingestion.v1.SignalRunRequest
-	(*SignalRunResponse)(nil),   // 18: ingestion.v1.SignalRunResponse
-	(*TailRunRequest)(nil),      // 19: ingestion.v1.TailRunRequest
-	(*RunEventFields)(nil),      // 20: ingestion.v1.RunEventFields
-	(*RunEvent)(nil),            // 21: ingestion.v1.RunEvent
-	(*TailRunResponse)(nil),     // 22: ingestion.v1.TailRunResponse
-	(ExecutionMode)(0),          // 23: ingestion.v1.ExecutionMode
-	(*WorkerConfiguration)(nil), // 24: ingestion.v1.WorkerConfiguration
-	(*PaginationRequest)(nil),   // 25: ingestion.v1.PaginationRequest
-	(*SortingRequest)(nil),      // 26: ingestion.v1.SortingRequest
-	(*PaginationResponse)(nil),  // 27: ingestion.v1.PaginationResponse
-	(*structpb.Struct)(nil),     // 28: google.protobuf.Struct
+	(*ConformedValues)(nil),     // 11: ingestion.v1.ConformedValues
+	(*RunInfo)(nil),             // 12: ingestion.v1.RunInfo
+	(*RunSnapshot)(nil),         // 13: ingestion.v1.RunSnapshot
+	(*GetRunRequest)(nil),       // 14: ingestion.v1.GetRunRequest
+	(*GetRunResponse)(nil),      // 15: ingestion.v1.GetRunResponse
+	(*ListRunsRequest)(nil),     // 16: ingestion.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),    // 17: ingestion.v1.ListRunsResponse
+	(*SignalRunRequest)(nil),    // 18: ingestion.v1.SignalRunRequest
+	(*SignalRunResponse)(nil),   // 19: ingestion.v1.SignalRunResponse
+	(*TailRunRequest)(nil),      // 20: ingestion.v1.TailRunRequest
+	(*RunEventFields)(nil),      // 21: ingestion.v1.RunEventFields
+	(*RunEvent)(nil),            // 22: ingestion.v1.RunEvent
+	(*TailRunResponse)(nil),     // 23: ingestion.v1.TailRunResponse
+	(ExecutionMode)(0),          // 24: ingestion.v1.ExecutionMode
+	(*WorkerConfiguration)(nil), // 25: ingestion.v1.WorkerConfiguration
+	(*PaginationRequest)(nil),   // 26: ingestion.v1.PaginationRequest
+	(*SortingRequest)(nil),      // 27: ingestion.v1.SortingRequest
+	(*PaginationResponse)(nil),  // 28: ingestion.v1.PaginationResponse
+	(*structpb.Struct)(nil),     // 29: google.protobuf.Struct
 }
 var file_ingestion_v1_runs_proto_depIdxs = []int32{
 	2,  // 0: ingestion.v1.ExecutionStatus.desired_state:type_name -> ingestion.v1.ExecutionDesiredState
 	3,  // 1: ingestion.v1.ExecutionStatus.observed_state:type_name -> ingestion.v1.ExecutionObservedState
 	5,  // 2: ingestion.v1.RunOptions.rate_limit:type_name -> ingestion.v1.RatePolicy
-	23, // 3: ingestion.v1.RunOptions.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	24, // 3: ingestion.v1.RunOptions.execution_mode:type_name -> ingestion.v1.ExecutionMode
 	6,  // 4: ingestion.v1.RunPipelineRequest.options:type_name -> ingestion.v1.RunOptions
-	24, // 5: ingestion.v1.RunPipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
-	11, // 6: ingestion.v1.PipelineEdgeRun.run:type_name -> ingestion.v1.RunInfo
+	25, // 5: ingestion.v1.RunPipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
+	12, // 6: ingestion.v1.PipelineEdgeRun.run:type_name -> ingestion.v1.RunInfo
 	8,  // 7: ingestion.v1.RunPipelineResponse.edge_runs:type_name -> ingestion.v1.PipelineEdgeRun
 	0,  // 8: ingestion.v1.RunResourceState.status:type_name -> ingestion.v1.RunStatus
-	0,  // 9: ingestion.v1.RunInfo.status:type_name -> ingestion.v1.RunStatus
-	23, // 10: ingestion.v1.RunInfo.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	4,  // 11: ingestion.v1.RunInfo.execution_status:type_name -> ingestion.v1.ExecutionStatus
-	11, // 12: ingestion.v1.RunSnapshot.run:type_name -> ingestion.v1.RunInfo
-	10, // 13: ingestion.v1.RunSnapshot.resources:type_name -> ingestion.v1.RunResourceState
-	12, // 14: ingestion.v1.GetRunResponse.snapshot:type_name -> ingestion.v1.RunSnapshot
-	0,  // 15: ingestion.v1.ListRunsRequest.status:type_name -> ingestion.v1.RunStatus
-	25, // 16: ingestion.v1.ListRunsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	26, // 17: ingestion.v1.ListRunsRequest.sorting:type_name -> ingestion.v1.SortingRequest
-	11, // 18: ingestion.v1.ListRunsResponse.runs:type_name -> ingestion.v1.RunInfo
-	27, // 19: ingestion.v1.ListRunsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	1,  // 20: ingestion.v1.SignalRunRequest.signal:type_name -> ingestion.v1.RunSignal
-	4,  // 21: ingestion.v1.SignalRunResponse.execution_status:type_name -> ingestion.v1.ExecutionStatus
-	28, // 22: ingestion.v1.RunEventFields.checkpoint:type_name -> google.protobuf.Struct
-	20, // 23: ingestion.v1.RunEvent.fields:type_name -> ingestion.v1.RunEventFields
-	21, // 24: ingestion.v1.TailRunResponse.event:type_name -> ingestion.v1.RunEvent
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	11, // 9: ingestion.v1.RunResourceState.conformed:type_name -> ingestion.v1.ConformedValues
+	0,  // 10: ingestion.v1.RunInfo.status:type_name -> ingestion.v1.RunStatus
+	24, // 11: ingestion.v1.RunInfo.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	4,  // 12: ingestion.v1.RunInfo.execution_status:type_name -> ingestion.v1.ExecutionStatus
+	12, // 13: ingestion.v1.RunSnapshot.run:type_name -> ingestion.v1.RunInfo
+	10, // 14: ingestion.v1.RunSnapshot.resources:type_name -> ingestion.v1.RunResourceState
+	13, // 15: ingestion.v1.GetRunResponse.snapshot:type_name -> ingestion.v1.RunSnapshot
+	0,  // 16: ingestion.v1.ListRunsRequest.status:type_name -> ingestion.v1.RunStatus
+	26, // 17: ingestion.v1.ListRunsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	27, // 18: ingestion.v1.ListRunsRequest.sorting:type_name -> ingestion.v1.SortingRequest
+	12, // 19: ingestion.v1.ListRunsResponse.runs:type_name -> ingestion.v1.RunInfo
+	28, // 20: ingestion.v1.ListRunsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	1,  // 21: ingestion.v1.SignalRunRequest.signal:type_name -> ingestion.v1.RunSignal
+	4,  // 22: ingestion.v1.SignalRunResponse.execution_status:type_name -> ingestion.v1.ExecutionStatus
+	29, // 23: ingestion.v1.RunEventFields.checkpoint:type_name -> google.protobuf.Struct
+	21, // 24: ingestion.v1.RunEvent.fields:type_name -> ingestion.v1.RunEventFields
+	22, // 25: ingestion.v1.TailRunResponse.event:type_name -> ingestion.v1.RunEvent
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_v1_runs_proto_init() }
@@ -1976,15 +2097,15 @@ func file_ingestion_v1_runs_proto_init() {
 	file_ingestion_v1_pagination_proto_init()
 	file_ingestion_v1_sorting_proto_init()
 	file_ingestion_v1_runs_proto_msgTypes[2].OneofWrappers = []any{}
-	file_ingestion_v1_runs_proto_msgTypes[11].OneofWrappers = []any{}
-	file_ingestion_v1_runs_proto_msgTypes[13].OneofWrappers = []any{}
+	file_ingestion_v1_runs_proto_msgTypes[12].OneofWrappers = []any{}
+	file_ingestion_v1_runs_proto_msgTypes[14].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ingestion_v1_runs_proto_rawDesc), len(file_ingestion_v1_runs_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

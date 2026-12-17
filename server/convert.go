@@ -103,6 +103,7 @@ func runInfoToProto(state filament.RunState) *ingestionv1.RunInfo {
 		SinkConnectionId:   state.Request.SinkConnectionID,
 		Resources:          state.Request.Resources,
 		FailedResources:    failedResources(state.Resources),
+		AlteredValues:      alteredValues(state.Resources),
 		CpuSeconds:         state.CPUSeconds,
 		MemoryPeakBytes:    state.MemoryPeakBytes,
 		CreatedAt:          epochMillis(state.CreatedAt),
@@ -120,6 +121,27 @@ func failedResources(resources []filament.ResourceState) []string {
 		if r.Status == filament.RunFailed {
 			out = append(out, r.Resource)
 		}
+	}
+	return out
+}
+
+// alteredValues totals the values a run changed to fit its sink's types.
+func alteredValues(resources []filament.ResourceState) int64 {
+	var total int64
+	for _, r := range resources {
+		total += r.AlteredValues()
+	}
+	return total
+}
+
+// conformedToProto renders a resource's alteration counts.
+func conformedToProto(counts []filament.ConformedValues) []*ingestionv1.ConformedValues {
+	if len(counts) == 0 {
+		return nil
+	}
+	out := make([]*ingestionv1.ConformedValues, len(counts))
+	for i, c := range counts {
+		out[i] = &ingestionv1.ConformedValues{Column: c.Column, Rule: c.Rule, Action: c.Action, Values: c.Values, RepeatedValues: c.Repeated}
 	}
 	return out
 }

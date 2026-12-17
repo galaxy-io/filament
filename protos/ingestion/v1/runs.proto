@@ -131,6 +131,24 @@ message RunResourceState {
   int64 records = 3;
   int64 bytes = 4;
   string error = 5;
+  // altered_values counts the values changed to fit the sink's types. It is
+  // a distinct count. One value may appear under several rules.
+  int64 altered_values = 6;
+  // conformed breaks altered_values down by column and rule.
+  repeated ConformedValues conformed = 7;
+}
+
+// ConformedValues counts the values one conformance rule altered in one
+// column. It carries no row values.
+message ConformedValues {
+  string column = 1;
+  // rule names what was altered and why, such as decimal.nan.
+  string rule = 2;
+  // action is what the rule did to the value, such as null or round.
+  string action = 3;
+  int64 values = 4;
+  // Sum values minus repeated across rules to get the distinct total.
+  int64 repeated_values = 5;
 }
 
 // RunInfo is the run-level persisted state exposed by the API.
@@ -166,6 +184,9 @@ message RunInfo {
   // failed_resources names the resources that failed in this run. A completed
   // run with failed resources isolated them and committed the rest.
   repeated string failed_resources = 22;
+  // altered_values counts the values this run changed to fit the sink's
+  // types, across every resource. The run's resources carry the breakdown.
+  int64 altered_values = 23;
 }
 
 message RunSnapshot {

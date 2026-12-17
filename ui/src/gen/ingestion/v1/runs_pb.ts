@@ -17,7 +17,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
  * Describes the file ingestion/v1/runs.proto.
  */
 export const file_ingestion_v1_runs: GenFile = /*@__PURE__*/
-  fileDesc("Chdpbmdlc3Rpb24vdjEvcnVucy5wcm90bxIMaW5nZXN0aW9uLnYxIsgBCg9FeGVjdXRpb25TdGF0dXMSOgoNZGVzaXJlZF9zdGF0ZRgBIAEoDjIjLmluZ2VzdGlvbi52MS5FeGVjdXRpb25EZXNpcmVkU3RhdGUSPAoOb2JzZXJ2ZWRfc3RhdGUYAiABKA4yJC5pbmdlc3Rpb24udjEuRXhlY3V0aW9uT2JzZXJ2ZWRTdGF0ZRIQCghyZXZpc2lvbhgDIAEoAxIOCgZyZWFzb24YBCABKAkSGQoRbGFzdF9jb21taXR0ZWRfYXQYBSABKAMiOAoKUmF0ZVBvbGljeRIbChNyZXF1ZXN0c19wZXJfc2Vjb25kGAEgASgBEg0KBWJ1cnN0GAIgASgFIpoCCgpSdW5PcHRpb25zEhIKCmZldGNoX3NpemUYASABKAUSFgoOYmF0Y2hfbWF4X3Jvd3MYAiABKAUSFwoPYmF0Y2hfbWF4X2J5dGVzGAMgASgDEiwKCnJhdGVfbGltaXQYBCABKAsyGC5pbmdlc3Rpb24udjEuUmF0ZVBvbGljeRIcChRzbmFwc2hvdF9wYXJhbGxlbGlzbRgFIAEoBRIYChBjaGVja3BvaW50X2V2ZXJ5GAYgASgFEjMKDmV4ZWN1dGlvbl9tb2RlGAcgASgOMhsuaW5nZXN0aW9uLnYxLkV4ZWN1dGlvbk1vZGUSGgoNZmFpbF9vbl9lcnJvchgIIAEoCEgAiAEBQhAKDl9mYWlsX29uX2Vycm9yItgBChJSdW5QaXBlbGluZVJlcXVlc3QSEwoLcGlwZWxpbmVfaWQYASABKAkSFAoMY2xpZW50X3Rva2VuGAIgASgJEikKB29wdGlvbnMYAyABKAsyGC5pbmdlc3Rpb24udjEuUnVuT3B0aW9ucxI/ChR3b3JrZXJfY29uZmlndXJhdGlvbhgEIAEoCzIhLmluZ2VzdGlvbi52MS5Xb3JrZXJDb25maWd1cmF0aW9uEhgKEHJlc3luY19yZXNvdXJjZXMYBSADKAkSEQoJcmVzb3VyY2VzGAYgAygJIlAKD1BpcGVsaW5lRWRnZVJ1bhIZChFwaXBlbGluZV9lZGdlX2tleRgBIAEoCRIiCgNydW4YAiABKAsyFS5pbmdlc3Rpb24udjEuUnVuSW5mbyJHChNSdW5QaXBlbGluZVJlc3BvbnNlEjAKCWVkZ2VfcnVucxgBIAMoCzIdLmluZ2VzdGlvbi52MS5QaXBlbGluZUVkZ2VSdW4igQEKEFJ1blJlc291cmNlU3RhdGUSFQoNcmVzb3VyY2VfbmFtZRgBIAEoCRInCgZzdGF0dXMYAiABKA4yFy5pbmdlc3Rpb24udjEuUnVuU3RhdHVzEg8KB3JlY29yZHMYAyABKAMSDQoFYnl0ZXMYBCABKAMSDQoFZXJyb3IYBSABKAkisQQKB1J1bkluZm8SEQoJdGVuYW50X2lkGAEgASgJEgoKAmlkGAIgASgJEhMKC3BpcGVsaW5lX2lkGAMgASgJEhsKE3BpcGVsaW5lX3ZlcnNpb25faWQYBCABKAkSJwoGc3RhdHVzGAUgASgOMhcuaW5nZXN0aW9uLnYxLlJ1blN0YXR1cxIPCgdyZWNvcmRzGAYgASgDEg0KBWJ5dGVzGAcgASgDEg0KBWVycm9yGAggASgJEhIKCnN0YXJ0ZWRfYXQYCSABKAMSEAoIZW5kZWRfYXQYCiABKAMSHAoUc291cmNlX2Nvbm5lY3Rpb25faWQYCyABKAkSGgoSc2lua19jb25uZWN0aW9uX2lkGAwgASgJEhMKC2NwdV9zZWNvbmRzGA0gASgBEhkKEW1lbW9yeV9wZWFrX2J5dGVzGA4gASgDEhIKCmNyZWF0ZWRfYXQYDyABKAMSFAoMc2NoZWR1bGVkX2F0GBAgASgDEhQKDHJlcXVlc3RlZF9hdBgRIAEoAxISCgp1cGRhdGVkX2F0GBIgASgDEjMKDmV4ZWN1dGlvbl9tb2RlGBMgASgOMhsuaW5nZXN0aW9uLnYxLkV4ZWN1dGlvbk1vZGUSNwoQZXhlY3V0aW9uX3N0YXR1cxgUIAEoCzIdLmluZ2VzdGlvbi52MS5FeGVjdXRpb25TdGF0dXMSEQoJcmVzb3VyY2VzGBUgAygJEhgKEGZhaWxlZF9yZXNvdXJjZXMYFiADKAkidAoLUnVuU25hcHNob3QSIgoDcnVuGAEgASgLMhUuaW5nZXN0aW9uLnYxLlJ1bkluZm8SMQoJcmVzb3VyY2VzGAIgAygLMh4uaW5nZXN0aW9uLnYxLlJ1blJlc291cmNlU3RhdGUSDgoGYXRfc2VxGAMgASgEIh8KDUdldFJ1blJlcXVlc3QSDgoGcnVuX2lkGAEgASgJIj0KDkdldFJ1blJlc3BvbnNlEisKCHNuYXBzaG90GAEgASgLMhkuaW5nZXN0aW9uLnYxLlJ1blNuYXBzaG90IqECCg9MaXN0UnVuc1JlcXVlc3QSEwoLcGlwZWxpbmVfaWQYASABKAkSIAoTcGlwZWxpbmVfdmVyc2lvbl9pZBgCIAEoCUgAiAEBEicKBnN0YXR1cxgDIAMoDjIXLmluZ2VzdGlvbi52MS5SdW5TdGF0dXMSMwoKcGFnaW5hdGlvbhgEIAEoCzIfLmluZ2VzdGlvbi52MS5QYWdpbmF0aW9uUmVxdWVzdBIQCghzaW5jZV9tcxgFIAEoAxIQCgh1bnRpbF9tcxgGIAEoAxIOCgZzZWFyY2gYByABKAkSLQoHc29ydGluZxgIIAEoCzIcLmluZ2VzdGlvbi52MS5Tb3J0aW5nUmVxdWVzdEIWChRfcGlwZWxpbmVfdmVyc2lvbl9pZCJtChBMaXN0UnVuc1Jlc3BvbnNlEiMKBHJ1bnMYASADKAsyFS5pbmdlc3Rpb24udjEuUnVuSW5mbxI0CgpwYWdpbmF0aW9uGAIgASgLMiAuaW5nZXN0aW9uLnYxLlBhZ2luYXRpb25SZXNwb25zZSKBAQoQU2lnbmFsUnVuUmVxdWVzdBIOCgZydW5faWQYASABKAkSJwoGc2lnbmFsGAIgASgOMhcuaW5nZXN0aW9uLnYxLlJ1blNpZ25hbBIeChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoA0gAiAEBQhQKEl9leHBlY3RlZF9yZXZpc2lvbiJMChFTaWduYWxSdW5SZXNwb25zZRI3ChBleGVjdXRpb25fc3RhdHVzGAEgASgLMh0uaW5nZXN0aW9uLnYxLkV4ZWN1dGlvblN0YXR1cyI3Cg5UYWlsUnVuUmVxdWVzdBIOCgZydW5faWQYASABKAkSFQoNc2hvdWxkX3JlcGxheRgCIAEoCCK1AQoOUnVuRXZlbnRGaWVsZHMSDwoHcmVjb3JkcxgBIAEoAxINCgVieXRlcxgCIAEoAxILCgN1cmkYAyABKAkSCwoDY3JjGAQgASgNEg0KBWVycm9yGAUgASgJEhYKDnJldHJ5X2FmdGVyX21zGAYgASgDEhUKDXBhcmVudHNfdG90YWwYByABKAMSKwoKY2hlY2twb2ludBgIIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QitQEKCFJ1bkV2ZW50EhEKCXRlbmFudF9pZBgBIAEoCRISCgpldmVudF90eXBlGAIgASgJEg4KBnJ1bl9pZBgDIAEoCRIQCghyZXNvdXJjZRgEIAEoCRILCgNzZXEYBSABKAQSEgoKY3JlYXRlZF9hdBgGIAEoAxIsCgZmaWVsZHMYByABKAsyHC5pbmdlc3Rpb24udjEuUnVuRXZlbnRGaWVsZHMSEQoJaXNfcmVwbGF5GAggASgIIjgKD1RhaWxSdW5SZXNwb25zZRIlCgVldmVudBgBIAEoCzIWLmluZ2VzdGlvbi52MS5SdW5FdmVudCrsAQoJUnVuU3RhdHVzEhoKFlJVTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIYChRSVU5fU1RBVFVTX1JFUVVFU1RFRBABEhYKElJVTl9TVEFUVVNfUlVOTklORxACEhgKFFJVTl9TVEFUVVNfQ09NUExFVEVEEAMSFQoRUlVOX1NUQVRVU19GQUlMRUQQBBIXChNSVU5fU1RBVFVTX0NBTkNFTEVEEAUSFQoRUlVOX1NUQVRVU19QQVVTRUQQBhIWChJSVU5fU1RBVFVTX1BBUlRJQUwQBxIYChRSVU5fU1RBVFVTX1NDSEVEVUxFRBAIKoABCglSdW5TaWduYWwSGgoWUlVOX1NJR05BTF9VTlNQRUNJRklFRBAAEhQKEFJVTl9TSUdOQUxfUEFVU0UQARIVChFSVU5fU0lHTkFMX1JFU1VNRRACEhUKEVJVTl9TSUdOQUxfQ0FOQ0VMEAMSEwoPUlVOX1NJR05BTF9TVE9QEAQqrgEKFUV4ZWN1dGlvbkRlc2lyZWRTdGF0ZRInCiNFWEVDVVRJT05fREVTSVJFRF9TVEFURV9VTlNQRUNJRklFRBAAEiMKH0VYRUNVVElPTl9ERVNJUkVEX1NUQVRFX0VOQUJMRUQQARIiCh5FWEVDVVRJT05fREVTSVJFRF9TVEFURV9QQVVTRUQQAhIjCh9FWEVDVVRJT05fREVTSVJFRF9TVEFURV9TVE9QUEVEEAMq8wIKFkV4ZWN1dGlvbk9ic2VydmVkU3RhdGUSKAokRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1VOU1BFQ0lGSUVEEAASJQohRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1NUQVJUSU5HEAESJAogRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1JVTk5JTkcQAhIlCiFFWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfRFJBSU5JTkcQAxIjCh9FWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfUEFVU0VEEAQSJAogRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1NUT1BQRUQQBRIlCiFFWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfUkVUUllJTkcQBhIkCiBFWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfQkxPQ0tFRBAHEiMKH0VYRUNVVElPTl9PQlNFUlZFRF9TVEFURV9GQUlMRUQQCGIGcHJvdG8z", [file_google_protobuf_struct, file_ingestion_v1_common, file_ingestion_v1_pagination, file_ingestion_v1_sorting]);
+  fileDesc("Chdpbmdlc3Rpb24vdjEvcnVucy5wcm90bxIMaW5nZXN0aW9uLnYxIsgBCg9FeGVjdXRpb25TdGF0dXMSOgoNZGVzaXJlZF9zdGF0ZRgBIAEoDjIjLmluZ2VzdGlvbi52MS5FeGVjdXRpb25EZXNpcmVkU3RhdGUSPAoOb2JzZXJ2ZWRfc3RhdGUYAiABKA4yJC5pbmdlc3Rpb24udjEuRXhlY3V0aW9uT2JzZXJ2ZWRTdGF0ZRIQCghyZXZpc2lvbhgDIAEoAxIOCgZyZWFzb24YBCABKAkSGQoRbGFzdF9jb21taXR0ZWRfYXQYBSABKAMiOAoKUmF0ZVBvbGljeRIbChNyZXF1ZXN0c19wZXJfc2Vjb25kGAEgASgBEg0KBWJ1cnN0GAIgASgFIpoCCgpSdW5PcHRpb25zEhIKCmZldGNoX3NpemUYASABKAUSFgoOYmF0Y2hfbWF4X3Jvd3MYAiABKAUSFwoPYmF0Y2hfbWF4X2J5dGVzGAMgASgDEiwKCnJhdGVfbGltaXQYBCABKAsyGC5pbmdlc3Rpb24udjEuUmF0ZVBvbGljeRIcChRzbmFwc2hvdF9wYXJhbGxlbGlzbRgFIAEoBRIYChBjaGVja3BvaW50X2V2ZXJ5GAYgASgFEjMKDmV4ZWN1dGlvbl9tb2RlGAcgASgOMhsuaW5nZXN0aW9uLnYxLkV4ZWN1dGlvbk1vZGUSGgoNZmFpbF9vbl9lcnJvchgIIAEoCEgAiAEBQhAKDl9mYWlsX29uX2Vycm9yItgBChJSdW5QaXBlbGluZVJlcXVlc3QSEwoLcGlwZWxpbmVfaWQYASABKAkSFAoMY2xpZW50X3Rva2VuGAIgASgJEikKB29wdGlvbnMYAyABKAsyGC5pbmdlc3Rpb24udjEuUnVuT3B0aW9ucxI/ChR3b3JrZXJfY29uZmlndXJhdGlvbhgEIAEoCzIhLmluZ2VzdGlvbi52MS5Xb3JrZXJDb25maWd1cmF0aW9uEhgKEHJlc3luY19yZXNvdXJjZXMYBSADKAkSEQoJcmVzb3VyY2VzGAYgAygJIlAKD1BpcGVsaW5lRWRnZVJ1bhIZChFwaXBlbGluZV9lZGdlX2tleRgBIAEoCRIiCgNydW4YAiABKAsyFS5pbmdlc3Rpb24udjEuUnVuSW5mbyJHChNSdW5QaXBlbGluZVJlc3BvbnNlEjAKCWVkZ2VfcnVucxgBIAMoCzIdLmluZ2VzdGlvbi52MS5QaXBlbGluZUVkZ2VSdW4iywEKEFJ1blJlc291cmNlU3RhdGUSFQoNcmVzb3VyY2VfbmFtZRgBIAEoCRInCgZzdGF0dXMYAiABKA4yFy5pbmdlc3Rpb24udjEuUnVuU3RhdHVzEg8KB3JlY29yZHMYAyABKAMSDQoFYnl0ZXMYBCABKAMSDQoFZXJyb3IYBSABKAkSFgoOYWx0ZXJlZF92YWx1ZXMYBiABKAMSMAoJY29uZm9ybWVkGAcgAygLMh0uaW5nZXN0aW9uLnYxLkNvbmZvcm1lZFZhbHVlcyJoCg9Db25mb3JtZWRWYWx1ZXMSDgoGY29sdW1uGAEgASgJEgwKBHJ1bGUYAiABKAkSDgoGYWN0aW9uGAMgASgJEg4KBnZhbHVlcxgEIAEoAxIXCg9yZXBlYXRlZF92YWx1ZXMYBSABKAMiyQQKB1J1bkluZm8SEQoJdGVuYW50X2lkGAEgASgJEgoKAmlkGAIgASgJEhMKC3BpcGVsaW5lX2lkGAMgASgJEhsKE3BpcGVsaW5lX3ZlcnNpb25faWQYBCABKAkSJwoGc3RhdHVzGAUgASgOMhcuaW5nZXN0aW9uLnYxLlJ1blN0YXR1cxIPCgdyZWNvcmRzGAYgASgDEg0KBWJ5dGVzGAcgASgDEg0KBWVycm9yGAggASgJEhIKCnN0YXJ0ZWRfYXQYCSABKAMSEAoIZW5kZWRfYXQYCiABKAMSHAoUc291cmNlX2Nvbm5lY3Rpb25faWQYCyABKAkSGgoSc2lua19jb25uZWN0aW9uX2lkGAwgASgJEhMKC2NwdV9zZWNvbmRzGA0gASgBEhkKEW1lbW9yeV9wZWFrX2J5dGVzGA4gASgDEhIKCmNyZWF0ZWRfYXQYDyABKAMSFAoMc2NoZWR1bGVkX2F0GBAgASgDEhQKDHJlcXVlc3RlZF9hdBgRIAEoAxISCgp1cGRhdGVkX2F0GBIgASgDEjMKDmV4ZWN1dGlvbl9tb2RlGBMgASgOMhsuaW5nZXN0aW9uLnYxLkV4ZWN1dGlvbk1vZGUSNwoQZXhlY3V0aW9uX3N0YXR1cxgUIAEoCzIdLmluZ2VzdGlvbi52MS5FeGVjdXRpb25TdGF0dXMSEQoJcmVzb3VyY2VzGBUgAygJEhgKEGZhaWxlZF9yZXNvdXJjZXMYFiADKAkSFgoOYWx0ZXJlZF92YWx1ZXMYFyABKAMidAoLUnVuU25hcHNob3QSIgoDcnVuGAEgASgLMhUuaW5nZXN0aW9uLnYxLlJ1bkluZm8SMQoJcmVzb3VyY2VzGAIgAygLMh4uaW5nZXN0aW9uLnYxLlJ1blJlc291cmNlU3RhdGUSDgoGYXRfc2VxGAMgASgEIh8KDUdldFJ1blJlcXVlc3QSDgoGcnVuX2lkGAEgASgJIj0KDkdldFJ1blJlc3BvbnNlEisKCHNuYXBzaG90GAEgASgLMhkuaW5nZXN0aW9uLnYxLlJ1blNuYXBzaG90IqECCg9MaXN0UnVuc1JlcXVlc3QSEwoLcGlwZWxpbmVfaWQYASABKAkSIAoTcGlwZWxpbmVfdmVyc2lvbl9pZBgCIAEoCUgAiAEBEicKBnN0YXR1cxgDIAMoDjIXLmluZ2VzdGlvbi52MS5SdW5TdGF0dXMSMwoKcGFnaW5hdGlvbhgEIAEoCzIfLmluZ2VzdGlvbi52MS5QYWdpbmF0aW9uUmVxdWVzdBIQCghzaW5jZV9tcxgFIAEoAxIQCgh1bnRpbF9tcxgGIAEoAxIOCgZzZWFyY2gYByABKAkSLQoHc29ydGluZxgIIAEoCzIcLmluZ2VzdGlvbi52MS5Tb3J0aW5nUmVxdWVzdEIWChRfcGlwZWxpbmVfdmVyc2lvbl9pZCJtChBMaXN0UnVuc1Jlc3BvbnNlEiMKBHJ1bnMYASADKAsyFS5pbmdlc3Rpb24udjEuUnVuSW5mbxI0CgpwYWdpbmF0aW9uGAIgASgLMiAuaW5nZXN0aW9uLnYxLlBhZ2luYXRpb25SZXNwb25zZSKBAQoQU2lnbmFsUnVuUmVxdWVzdBIOCgZydW5faWQYASABKAkSJwoGc2lnbmFsGAIgASgOMhcuaW5nZXN0aW9uLnYxLlJ1blNpZ25hbBIeChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoA0gAiAEBQhQKEl9leHBlY3RlZF9yZXZpc2lvbiJMChFTaWduYWxSdW5SZXNwb25zZRI3ChBleGVjdXRpb25fc3RhdHVzGAEgASgLMh0uaW5nZXN0aW9uLnYxLkV4ZWN1dGlvblN0YXR1cyI3Cg5UYWlsUnVuUmVxdWVzdBIOCgZydW5faWQYASABKAkSFQoNc2hvdWxkX3JlcGxheRgCIAEoCCK1AQoOUnVuRXZlbnRGaWVsZHMSDwoHcmVjb3JkcxgBIAEoAxINCgVieXRlcxgCIAEoAxILCgN1cmkYAyABKAkSCwoDY3JjGAQgASgNEg0KBWVycm9yGAUgASgJEhYKDnJldHJ5X2FmdGVyX21zGAYgASgDEhUKDXBhcmVudHNfdG90YWwYByABKAMSKwoKY2hlY2twb2ludBgIIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3QitQEKCFJ1bkV2ZW50EhEKCXRlbmFudF9pZBgBIAEoCRISCgpldmVudF90eXBlGAIgASgJEg4KBnJ1bl9pZBgDIAEoCRIQCghyZXNvdXJjZRgEIAEoCRILCgNzZXEYBSABKAQSEgoKY3JlYXRlZF9hdBgGIAEoAxIsCgZmaWVsZHMYByABKAsyHC5pbmdlc3Rpb24udjEuUnVuRXZlbnRGaWVsZHMSEQoJaXNfcmVwbGF5GAggASgIIjgKD1RhaWxSdW5SZXNwb25zZRIlCgVldmVudBgBIAEoCzIWLmluZ2VzdGlvbi52MS5SdW5FdmVudCrsAQoJUnVuU3RhdHVzEhoKFlJVTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIYChRSVU5fU1RBVFVTX1JFUVVFU1RFRBABEhYKElJVTl9TVEFUVVNfUlVOTklORxACEhgKFFJVTl9TVEFUVVNfQ09NUExFVEVEEAMSFQoRUlVOX1NUQVRVU19GQUlMRUQQBBIXChNSVU5fU1RBVFVTX0NBTkNFTEVEEAUSFQoRUlVOX1NUQVRVU19QQVVTRUQQBhIWChJSVU5fU1RBVFVTX1BBUlRJQUwQBxIYChRSVU5fU1RBVFVTX1NDSEVEVUxFRBAIKoABCglSdW5TaWduYWwSGgoWUlVOX1NJR05BTF9VTlNQRUNJRklFRBAAEhQKEFJVTl9TSUdOQUxfUEFVU0UQARIVChFSVU5fU0lHTkFMX1JFU1VNRRACEhUKEVJVTl9TSUdOQUxfQ0FOQ0VMEAMSEwoPUlVOX1NJR05BTF9TVE9QEAQqrgEKFUV4ZWN1dGlvbkRlc2lyZWRTdGF0ZRInCiNFWEVDVVRJT05fREVTSVJFRF9TVEFURV9VTlNQRUNJRklFRBAAEiMKH0VYRUNVVElPTl9ERVNJUkVEX1NUQVRFX0VOQUJMRUQQARIiCh5FWEVDVVRJT05fREVTSVJFRF9TVEFURV9QQVVTRUQQAhIjCh9FWEVDVVRJT05fREVTSVJFRF9TVEFURV9TVE9QUEVEEAMq8wIKFkV4ZWN1dGlvbk9ic2VydmVkU3RhdGUSKAokRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1VOU1BFQ0lGSUVEEAASJQohRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1NUQVJUSU5HEAESJAogRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1JVTk5JTkcQAhIlCiFFWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfRFJBSU5JTkcQAxIjCh9FWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfUEFVU0VEEAQSJAogRVhFQ1VUSU9OX09CU0VSVkVEX1NUQVRFX1NUT1BQRUQQBRIlCiFFWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfUkVUUllJTkcQBhIkCiBFWEVDVVRJT05fT0JTRVJWRURfU1RBVEVfQkxPQ0tFRBAHEiMKH0VYRUNVVElPTl9PQlNFUlZFRF9TVEFURV9GQUlMRUQQCGIGcHJvdG8z", [file_google_protobuf_struct, file_ingestion_v1_common, file_ingestion_v1_pagination, file_ingestion_v1_sorting]);
 
 /**
  * ExecutionStatus is the user-facing state of continuous execution, loaded from
@@ -285,6 +285,21 @@ export type RunResourceState = Message<"ingestion.v1.RunResourceState"> & {
    * @generated from field: string error = 5;
    */
   error: string;
+
+  /**
+   * altered_values counts the values changed to fit the sink's types. It is
+   * a distinct count. One value may appear under several rules.
+   *
+   * @generated from field: int64 altered_values = 6;
+   */
+  alteredValues: bigint;
+
+  /**
+   * conformed breaks altered_values down by column and rule.
+   *
+   * @generated from field: repeated ingestion.v1.ConformedValues conformed = 7;
+   */
+  conformed: ConformedValues[];
 };
 
 /**
@@ -293,6 +308,52 @@ export type RunResourceState = Message<"ingestion.v1.RunResourceState"> & {
  */
 export const RunResourceStateSchema: GenMessage<RunResourceState> = /*@__PURE__*/
   messageDesc(file_ingestion_v1_runs, 6);
+
+/**
+ * ConformedValues counts the values one conformance rule altered in one
+ * column. It carries no row values.
+ *
+ * @generated from message ingestion.v1.ConformedValues
+ */
+export type ConformedValues = Message<"ingestion.v1.ConformedValues"> & {
+  /**
+   * @generated from field: string column = 1;
+   */
+  column: string;
+
+  /**
+   * rule names what was altered and why, such as decimal.nan.
+   *
+   * @generated from field: string rule = 2;
+   */
+  rule: string;
+
+  /**
+   * action is what the rule did to the value, such as null or round.
+   *
+   * @generated from field: string action = 3;
+   */
+  action: string;
+
+  /**
+   * @generated from field: int64 values = 4;
+   */
+  values: bigint;
+
+  /**
+   * Sum values minus repeated across rules to get the distinct total.
+   *
+   * @generated from field: int64 repeated_values = 5;
+   */
+  repeatedValues: bigint;
+};
+
+/**
+ * Describes the message ingestion.v1.ConformedValues.
+ * Use `create(ConformedValuesSchema)` to create a new message.
+ */
+export const ConformedValuesSchema: GenMessage<ConformedValues> = /*@__PURE__*/
+  messageDesc(file_ingestion_v1_runs, 7);
 
 /**
  * RunInfo is the run-level persisted state exposed by the API.
@@ -423,6 +484,14 @@ export type RunInfo = Message<"ingestion.v1.RunInfo"> & {
    * @generated from field: repeated string failed_resources = 22;
    */
   failedResources: string[];
+
+  /**
+   * altered_values counts the values this run changed to fit the sink's
+   * types, across every resource. The run's resources carry the breakdown.
+   *
+   * @generated from field: int64 altered_values = 23;
+   */
+  alteredValues: bigint;
 };
 
 /**
@@ -430,7 +499,7 @@ export type RunInfo = Message<"ingestion.v1.RunInfo"> & {
  * Use `create(RunInfoSchema)` to create a new message.
  */
 export const RunInfoSchema: GenMessage<RunInfo> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 7);
+  messageDesc(file_ingestion_v1_runs, 8);
 
 /**
  * @generated from message ingestion.v1.RunSnapshot
@@ -457,7 +526,7 @@ export type RunSnapshot = Message<"ingestion.v1.RunSnapshot"> & {
  * Use `create(RunSnapshotSchema)` to create a new message.
  */
 export const RunSnapshotSchema: GenMessage<RunSnapshot> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 8);
+  messageDesc(file_ingestion_v1_runs, 9);
 
 /**
  * @generated from message ingestion.v1.GetRunRequest
@@ -474,7 +543,7 @@ export type GetRunRequest = Message<"ingestion.v1.GetRunRequest"> & {
  * Use `create(GetRunRequestSchema)` to create a new message.
  */
 export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 9);
+  messageDesc(file_ingestion_v1_runs, 10);
 
 /**
  * @generated from message ingestion.v1.GetRunResponse
@@ -491,7 +560,7 @@ export type GetRunResponse = Message<"ingestion.v1.GetRunResponse"> & {
  * Use `create(GetRunResponseSchema)` to create a new message.
  */
 export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 10);
+  messageDesc(file_ingestion_v1_runs, 11);
 
 /**
  * @generated from message ingestion.v1.ListRunsRequest
@@ -546,7 +615,7 @@ export type ListRunsRequest = Message<"ingestion.v1.ListRunsRequest"> & {
  * Use `create(ListRunsRequestSchema)` to create a new message.
  */
 export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 11);
+  messageDesc(file_ingestion_v1_runs, 12);
 
 /**
  * @generated from message ingestion.v1.ListRunsResponse
@@ -568,7 +637,7 @@ export type ListRunsResponse = Message<"ingestion.v1.ListRunsResponse"> & {
  * Use `create(ListRunsResponseSchema)` to create a new message.
  */
 export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 12);
+  messageDesc(file_ingestion_v1_runs, 13);
 
 /**
  * @generated from message ingestion.v1.SignalRunRequest
@@ -598,7 +667,7 @@ export type SignalRunRequest = Message<"ingestion.v1.SignalRunRequest"> & {
  * Use `create(SignalRunRequestSchema)` to create a new message.
  */
 export const SignalRunRequestSchema: GenMessage<SignalRunRequest> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 13);
+  messageDesc(file_ingestion_v1_runs, 14);
 
 /**
  * Continuous success confirms persisted intent, not completed worker drainage.
@@ -618,7 +687,7 @@ export type SignalRunResponse = Message<"ingestion.v1.SignalRunResponse"> & {
  * Use `create(SignalRunResponseSchema)` to create a new message.
  */
 export const SignalRunResponseSchema: GenMessage<SignalRunResponse> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 14);
+  messageDesc(file_ingestion_v1_runs, 15);
 
 /**
  * @generated from message ingestion.v1.TailRunRequest
@@ -643,7 +712,7 @@ export type TailRunRequest = Message<"ingestion.v1.TailRunRequest"> & {
  * Use `create(TailRunRequestSchema)` to create a new message.
  */
 export const TailRunRequestSchema: GenMessage<TailRunRequest> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 15);
+  messageDesc(file_ingestion_v1_runs, 16);
 
 /**
  * RunEventFields contains the optional measurements carried by a run event.
@@ -700,7 +769,7 @@ export type RunEventFields = Message<"ingestion.v1.RunEventFields"> & {
  * Use `create(RunEventFieldsSchema)` to create a new message.
  */
 export const RunEventFieldsSchema: GenMessage<RunEventFields> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 16);
+  messageDesc(file_ingestion_v1_runs, 17);
 
 /**
  * RunEvent is the event envelope forwarded by the run stream. event_type is the
@@ -756,7 +825,7 @@ export type RunEvent = Message<"ingestion.v1.RunEvent"> & {
  * Use `create(RunEventSchema)` to create a new message.
  */
 export const RunEventSchema: GenMessage<RunEvent> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 17);
+  messageDesc(file_ingestion_v1_runs, 18);
 
 /**
  * @generated from message ingestion.v1.TailRunResponse
@@ -773,7 +842,7 @@ export type TailRunResponse = Message<"ingestion.v1.TailRunResponse"> & {
  * Use `create(TailRunResponseSchema)` to create a new message.
  */
 export const TailRunResponseSchema: GenMessage<TailRunResponse> = /*@__PURE__*/
-  messageDesc(file_ingestion_v1_runs, 18);
+  messageDesc(file_ingestion_v1_runs, 19);
 
 /**
  * RunStatus is the persisted lifecycle state of a run.

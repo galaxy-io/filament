@@ -13,6 +13,12 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// RunProgressStore saves a batch fold and its bus high-water mark in the
+// same transaction. A duplicate sequence leaves the stored run untouched.
+type RunProgressStore interface {
+	SaveRunProgress(ctx context.Context, run RunState, seq uint64) error
+}
+
 // DataStore persists run, resource, checkpoint, and dedup state — the
 // control plane's system of record.
 type DataStore interface {

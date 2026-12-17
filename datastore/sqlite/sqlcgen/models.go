@@ -62,6 +62,7 @@ type Pipeline struct {
 	UpdatedAt           int64
 	ExecutionMode       int64
 	FailOnError         int64
+	DisableConformance  int64
 }
 
 type PipelineResourceCheckpoint struct {
@@ -191,6 +192,7 @@ type RunResourceState struct {
 	Error        sql.NullString
 	CreatedAt    int64
 	UpdatedAt    int64
+	Conformance  sql.NullString
 }
 
 type Schedule struct {

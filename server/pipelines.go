@@ -43,7 +43,8 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 	pipeline := &ingestionv1.Pipeline{
 		Id: id, TenantId: string(tenant), Name: req.Msg.GetName(), Description: req.Msg.GetDescription(),
 		WorkerConfiguration: workerConfiguration, ExecutionMode: execution,
-		FailOnError: proto.Bool(req.Msg.GetFailOnError()),
+		FailOnError:        proto.Bool(req.Msg.GetFailOnError()),
+		DisableConformance: proto.Bool(req.Msg.GetDisableConformance()),
 	}
 	var schedule *filament.ScheduleState
 	if config := req.Msg.GetSchedule(); config != nil {
@@ -428,7 +429,8 @@ func (a *Server) UpdatePipeline(ctx context.Context, req *connect.Request[ingest
 	pipeline := &ingestionv1.Pipeline{
 		Id: req.Msg.GetPipelineId(), TenantId: string(tenant), Name: req.Msg.GetName(), Description: req.Msg.GetDescription(),
 		WorkerConfiguration: req.Msg.GetWorkerConfiguration(), ExecutionMode: req.Msg.GetExecutionMode(),
-		FailOnError: req.Msg.FailOnError,
+		FailOnError:        req.Msg.FailOnError,
+		DisableConformance: req.Msg.DisableConformance,
 	}
 	next, err := a.store.UpdatePipeline(ctx, pipeline)
 	if errors.Is(err, filament.ErrNotFound) {

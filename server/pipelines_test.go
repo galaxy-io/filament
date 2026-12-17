@@ -437,6 +437,18 @@ func TestCompileRunsASubsetOfResources(t *testing.T) {
 	if err != nil || len(runs) != 1 || !runs[0].Submission.Request.Options.IsolateResourceFailures {
 		t.Fatalf("new pipeline should isolate by default: runs = %+v, error = %v", runs, err)
 	}
+	if runs[0].Submission.Request.Options.DisableConformance {
+		t.Fatalf("new pipeline should conform by default: %+v", runs[0].Submission.Request.Options)
+	}
+	if _, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
+		PipelineId: pipelineID, Name: "subset", DisableConformance: proto.Bool(true),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	runs, err = compileSubset(nil, nil)
+	if err != nil || len(runs) != 1 || !runs[0].Submission.Request.Options.DisableConformance || !runs[0].Submission.Request.Options.IsolateResourceFailures {
+		t.Fatalf("compiled disable-conformance setting: runs = %+v, error = %v", runs, err)
+	}
 	if _, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
 		PipelineId: pipelineID, Name: "subset", FailOnError: proto.Bool(true),
 	})); err != nil {
