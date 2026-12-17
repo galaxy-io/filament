@@ -118,7 +118,6 @@ const CreateConnectionSelectorAlchemyCard: FC<CreateConnectionSelectorAlchemyCar
         <Icon
           component={CheckCircleIcon}
           size={CREATE_CONNECTION_SELECTOR_ALCHEMY_STATUS_ICON_SIZE}
-          weight={IconWeight.FILL}
           variant={IconVariant.SUCCESS}
         />
         <Text variant={TextVariant.SECONDARY}>Available</Text>
