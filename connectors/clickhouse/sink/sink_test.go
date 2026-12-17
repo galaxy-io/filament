@@ -15,6 +15,18 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestWallTimeRange(t *testing.T) {
+	west := time.FixedZone("west", -4*3600)
+	last := time.Unix(0, math.MaxInt64).UTC()
+	edge := last.Add(-4 * time.Hour)
+	if got, err := wallTime(edge, west); err != nil || !got.Equal(last) {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := wallTime(edge.Add(time.Nanosecond), west); err == nil {
+		t.Fatal("accepted nanosecond overflow after zone conversion")
+	}
+}
+
 func TestSpecAdvertisesInitialWritePolicies(t *testing.T) {
 	spec := New().Spec()
 	if spec.Name != "clickhouse" || !spec.Capabilities.Schematized {

@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -81,11 +82,9 @@ func (s *Sink) write(ctx context.Context, b *arrowbatch.Batch) (filament.WriteRe
 			}
 			values[c] = fns[c](col, i)
 			if zone := zones[c]; zone != nil && values[c] != nil {
-				t := values[c].(time.Time)
-				local := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone)
-				_, offset := local.Zone()
-				if !local.Add(time.Duration(offset) * time.Second).Equal(t) {
-					return filament.WriteReceipt{}, fmt.Errorf("clickhouse sink: row %d column %q: wall time does not exist in %s", i, targets[c].Name(), zone)
+				local, err := wallTime(values[c].(time.Time), zone)
+				if err != nil {
+					return filament.WriteReceipt{}, fmt.Errorf("clickhouse sink: row %d column %q: %w", i, targets[c].Name(), err)
 				}
 				values[c] = local
 			}
@@ -103,6 +102,19 @@ func (s *Sink) write(ctx context.Context, b *arrowbatch.Batch) (filament.WriteRe
 		URI: fmt.Sprintf("clickhouse://%s.%s", s.database, b.Resource), Bytes: arrowbatch.Bytes(rows),
 		Rows: b.NumRows(), WriteCRC: writeCRC,
 	}, nil
+}
+
+func wallTime(t time.Time, zone *time.Location) (time.Time, error) {
+	local := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone)
+	_, offset := local.Zone()
+	if !local.Add(time.Duration(offset) * time.Second).Equal(t) {
+		return time.Time{}, fmt.Errorf("wall time does not exist in %s", zone)
+	}
+	// The driver calls UnixNano after the column zone has been applied.
+	if local.Before(time.Unix(0, math.MinInt64)) || local.After(time.Unix(0, math.MaxInt64)) {
+		return time.Time{}, fmt.Errorf("wall time in %s exceeds the driver's nanosecond range", zone)
+	}
+	return local, nil
 }
 
 // Existing DateTime columns may inherit the server zone or declare their own.
