@@ -4,7 +4,7 @@ Three kinds of form exist in Filament. Pick the lightest one that fits.
 
 | Form | State | Example |
 |---|---|---|
-| A few fields saved by one button | `useState<XState>` in the component | `pages/pipelines/settings/PipelineSettingsPageGeneral.tsx`, `pages/settings/components/team/SettingsTeamInviteModal.tsx`, `pages/pipelines/components/notifier/PipelineNotifierForm.tsx` |
+| A few fields saved by one button | `useState<XState>` in the component | `pages/pipelines/settings/PipelineSettingsPageGeneral.tsx`, `pages/pipelines/components/notifier/PipelineNotifierForm.tsx` |
 | Fields generated from a connector's schema | `ConnectionFormProvider` reducer + `components/fields/*` | `pages/connections/components/form/` |
 | A multi-step wizard or a graph editor with cross-field rules | a provider folder with actions, reducer and derived state | `pages/pipelines/components/create/`, `pages/pipelines/canvas/providers/canvas/` |
 
@@ -307,7 +307,7 @@ const CreatePipelineModal: FC<CreatePipelineModalProps> = ({ isOpen, onClose }) 
 - A closed overlay fetches nothing. `CreatePipelineModalProvider` passes `isOpen` to `useCreatePipelineResources`, which folds it into every `enabled`.
 - `ConnectionDrawer` needs no session key because it holds no form state. It fetches by `connectionId` with `enabled: !!connectionId, retry: false`.
 - Overlays close with `replace: true`.
-- Page-local dialogs follow the same contract. `SettingsTeamInviteModal` and `SettingsServiceAccountsCreateDialog` stay mounted with `isOpen`, and their page keys them with `useOverlaySession(isOpen)` so each open starts fresh.
+- Page-local dialogs follow the same contract. `PipelineRunModal` and `ConnectionDrawer` stay mounted with `isOpen`, and key their content with `useOverlaySession(isOpen)` so each open starts fresh.
 - An overlay that swaps between two `Modal`s on a URL record (the create-connection selector and configure steps) holds that record through the exit with `useOverlayRecord(isOpen, value)` from `hooks/useOverlayRecord.ts`. It takes primitives only, keeps the last value while closed, and follows the URL while open. A single `Modal` needs nothing, because the DLS keeps its last children through the exit.
 
 ## Effects
@@ -328,7 +328,7 @@ export const usePipelineRunNow = (isTicking: boolean) => {
 };
 ```
 
-The others are `usePipelineCanvasSelectionReveal` (the xyflow viewport), `usePipelineCanvasNodeIslandMeasurements`, `usePipelineCanvasRoutesVirtualizer` and the host's `useAuthLayoutAsideField`. State that only mirrors props or server data is never an effect. Seed it lazily, re-seed during render, or remount with `key`.
+The others are `usePipelineCanvasSelectionReveal` (the xyflow viewport), `usePipelineCanvasNodeIslandMeasurements` and `usePipelineCanvasRoutesVirtualizer`. State that only mirrors props or server data is never an effect. Seed it lazily, re-seed during render, or remount with `key`.
 
 ## Wizard composition
 

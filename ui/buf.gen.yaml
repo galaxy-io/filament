@@ -5,6 +5,7 @@ inputs:
     # worker.v1 is the in-cluster worker contract, not public API.
     exclude_paths:
       - ../protos/worker
+      - ../protos/auth
 plugins:
   - local: protoc-gen-es
     out: src/gen

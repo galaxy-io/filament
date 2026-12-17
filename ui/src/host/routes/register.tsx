@@ -1,12 +1,10 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
-import RegisterPage from "@/host/pages/auth/RegisterPage";
+import RegisterPage from "@galaxy-io/identity-ui/pages/RegisterPage";
+
+import { identity } from "@/host/identity/routes";
 
 export const Route = createFileRoute("/register")({
-  beforeLoad: ({ context }) => {
-    if (!context.authConfig.issuer || context.authConfig.inviteOnly) {
-      throw redirect({ to: "/" });
-    }
-  },
+  ...identity.registerRouteOptions,
   component: RegisterPage,
 });

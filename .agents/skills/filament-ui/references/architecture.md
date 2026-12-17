@@ -46,7 +46,7 @@ The package surface is the `exports` map in `ui/package.json`, and nothing else 
 | `./pages/<Page>` | `pages/**/<Page>.tsx` | `ObservabilityPage`, `PipelinesPage`, `PipelinePage`, `PipelineCanvasPage`, `PipelineHistoryPage`, `PipelineSettingsPage`, `SourcesPage`, `SinksPage`, `NotFoundPage` |
 | `./styles.css` | the build | every `filament-*` class plus xyflow's stylesheet |
 
-`vite.lib.config.ts` derives its entries from `exports`, so a new subpath is one line in `package.json`. `TeamPage` and `ServiceAccountsPage` stay standalone-only because the host owns identity.
+`vite.lib.config.ts` derives its entries from `exports`, so a new subpath is one line in `package.json`. Team and Service accounts are not in this package: the standalone host mounts them, with sign in, registration and invites, from `@galaxy-io/identity-ui`.
 
 ## Folder map
 
@@ -55,10 +55,8 @@ ui/src
 ├── host/                    standalone-only, never imported by library code
 │   ├── main.tsx · App.tsx · router.tsx · style.css · routeTree.gen.ts
 │   ├── api/                 transport, queryClient, TransportQueryClientProvider
-│   ├── auth/                session types, auth hooks, invite and login helpers
+│   ├── identity/            the @galaxy-io/identity-ui config and route options
 │   ├── layouts/app/         AppLayout, the account menu, the command palette
-│   ├── layouts/auth/        the login / register / invite shell
-│   ├── pages/auth/          LoginPage, RegisterPage, InvitePage
 │   └── routes/              file routes that spread the module's route options
 ├── module/                  the package surface and the contract every page relies on
 │   ├── FilamentLayout.tsx · FilamentErrorComponent.tsx · FilamentPendingComponent.tsx
@@ -70,8 +68,7 @@ ui/src
 │   ├── NotFoundPage.tsx
 │   ├── pipelines/           PipelinesPage, PipelinePage, PipelineCanvasPage, PipelineHistoryPage, PipelineSettingsPage
 │   ├── connections/         ConnectionsPage, SourcesPage, SinksPage
-│   ├── observability/       ObservabilityPage
-│   └── settings/            TeamPage, ServiceAccountsPage (standalone routes only)
+│   └── observability/       ObservabilityPage
 ├── components/              pieces two or more features use
 │   ├── connections/         ConnectorTile, ConnectorLogoTile, ConnectionKindChip, …
 │   ├── pipelines/           PipelineCard, PipelineFlow, PipelineName, …
@@ -148,7 +145,7 @@ pages/pipelines
 | Query hook | `useXQuery`, `useSuspenseXQuery`, `useXInfiniteQuery`, `useXMutation` | `useGetPipelineQuery`, `useDeletePipelineMutation` |
 | Module surface | one product prefix | `FilamentLayout`, `FilamentPath`, `useFilament*`, `filament*RouteOptions` |
 
-The prefix is the folder. Everything under `pages/pipelines` is `Pipeline*` or `Pipelines*`, canvas pieces are `PipelineCanvas*`, `pages/settings/components/team/` holds `SettingsTeam*`.
+The prefix is the folder. Everything under `pages/pipelines` is `Pipeline*` or `Pipelines*` and canvas pieces are `PipelineCanvas*`.
 
 ## Imports
 
