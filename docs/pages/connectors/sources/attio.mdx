@@ -13,13 +13,32 @@ and call transcripts. It is built with an
 Its resources and columns may change between releases.
 It targets API version `v2`.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Attio** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-attio.png" alt="The Attio source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-attio --source-connector attio
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
 | `api_key` | Connection | | Required. Secret. Attio workspace API key. |
 
 ## Resources
+
 
 | Resource | Parent | Notes |
 |---|---|---|
@@ -44,27 +63,30 @@ It targets API version `v2`.
 | `people`, `companies`, `deals`, `users`, `workspaces` | | Query the standard objects directly, without the `objects` fan-out |
 
 Some selections produce many API calls. `objects` feeds `records`, which feed
-`record_entries`, `files`, and `threads`; meetings similarly feed recordings
+`record_entries`, `files`, and `threads`. Meetings similarly feed recordings
 and transcripts. Selecting the three per-record children for 50,000 records
 requires at least 150,000 child requests. Select only the resources you need.
 
 ## Modes
+
 
 Full only. The manifest declares no `incremental` blocks, so every run re-reads
 every selected resource from the start. Full runs checkpoint their pagination
 cursor per top-level resource and resume from the last completed page. Child
 resources always restart with their parent.
 
-## Behavior
+## Go deeper
 
-- **Auth**: bearer token from `api_key` on every request.
-- **Pagination**: offset paging on the query endpoints (injected into the
-  POST body for `records` and `entries`, into the query string for attribute
-  and entry lists), cursor paging with null termination on views, files,
-  meetings, and call recordings, and single-page responses elsewhere.
-- **Rate limiting**: the manifest configures no client-side rate limit. The
-  engine still backs off on 429 responses, honoring `Retry-After` for up to 10
-  attempts, but deeply nested resources still send requests as fast as Attio
-  accepts them. Large workspaces may be throttled frequently.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `api_key` on every request. |
+| **Pagination** | Offset paging on the query endpoints (injected into the POST body for `records` and `entries`, into the query string for attribute and entry lists), cursor paging with null termination on views, files, meetings, and call recordings, and single-page responses elsewhere. |
+| **Rate limiting** | The manifest configures no client-side rate limit. The engine still backs off on 429 responses, honoring `Retry-After` for up to 10 attempts, but deeply nested resources still send requests as fast as Attio accepts them. Large workspaces may be throttled frequently. |
 - Every resource carries a `raw` remainder column preserving fields the
   manifest does not project.
+
+</Accordion>
+</AccordionGroup>

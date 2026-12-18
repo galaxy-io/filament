@@ -12,13 +12,31 @@ The Mailchimp source reads Marketing API 3.0 data through an
 The manifest has been checked against Mailchimp's official API schema,
 but has not been tested against a live account.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Mailchimp** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-mailchimp.png" alt="The Mailchimp source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-mailchimp --source-connector mailchimp
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
 | `auth_method` | Connection | `api_key` | Choose **API Key** or **OAuth Access Token**. Only the selected method's credential field is shown. |
 | `api_key` | Connection | | Secret. Required for API Key authentication. |
-| `access_token` | Connection | | Secret. Required for OAuth Access Token authentication; omit the Bearer prefix. |
+| `access_token` | Connection | | Secret. Required for OAuth Access Token authentication. Omit the Bearer prefix. |
 | `server` | Connection | | Required. Account data center prefix, such as `us6`. |
 
 For **API Key**, create a key in your Mailchimp account's **Extras → API keys**
@@ -28,7 +46,7 @@ For **OAuth Access Token**, complete Mailchimp's
 [authorization-code flow](https://mailchimp.com/developer/marketing/guides/access-user-data-oauth-2/)
 externally and provide the resulting access token. Retrieve the account's server
 prefix from the `dc` field returned by `GET https://login.mailchimp.com/oauth2/metadata`
-using that token. Mailchimp OAuth access tokens do not expire; they remain valid
+using that token. Mailchimp OAuth access tokens do not expire. They remain valid
 until revoked. Filament does not host the authorization redirect or exchange codes.
 
 Both methods send a Bearer credential to `https://<server>.api.mailchimp.com/3.0`.
@@ -39,11 +57,16 @@ continue to use API Key authentication by default.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 Lists (audiences), members, campaigns, reports, and merge-field definitions are
 selected by default. All other resources are optional, including commerce,
 automations, SMS campaigns, account administration, and per-member detail reads.
 Selecting a child resource also reads its parents, but only selected resources
 are written to the destination.
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -111,6 +134,8 @@ are written to the destination.
 | `sms_campaigns` | `GET /3.0/sms-campaigns` |  |
 | `sms_campaign_content` | `GET /3.0/sms-campaigns/{sms_campaign_id}/content` | `sms_campaigns` |
 
+</div>
+
 `members` includes contact status, merge fields, interests, tags, marketing
 permissions, and statistics. `campaign_content` reads HTML and plain text.
 Reports include delivery, engagement, and commerce summaries, with separate
@@ -119,10 +144,10 @@ optional resources for recipients, opens, clicks, and email activity.
 Commerce IDs are scoped to their store. Line items, product variants, images,
 and promo codes have separate paginated resources in addition to nested JSON
 returned by their parents. File and account-export resources contain metadata
-and URLs; they do not download files or create export jobs.
+and URLs. They do not download files or create export jobs.
 
 IDs are strings. Nested objects and arrays remain JSON. Most date fields remain
-strings so that empty provider values are preserved; the incremental member
+strings so that empty provider values are preserved. The incremental member
 cursor is a timestamp with a time zone. Each resource has a `raw` column for
 returned fields that are not projected separately.
 
@@ -132,7 +157,11 @@ member goals, or batch-operation jobs. Alternate lookup/search endpoints and
 campaign send checks are not separate resources. It does not send campaigns,
 modify subscriptions, or receive webhook events.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources support full reads. `members` also supports incremental reads
 using `last_changed` with the `since_last_changed` filter and a 60-second overlap.
@@ -150,23 +179,19 @@ Use full replace for `member_events`, `member_activity`, `member_activity_feed`,
 `signup_forms`, `report_locations`, and `report_product_activity`: these have no
 stable primary key declared. Keyed resources support full upsert or full replace.
 
-## Behavior
+## Go deeper
 
-- **Auth**: requests use Bearer authentication with the API key. The credential
-  inherits its owner's role and is revoked when that user loses account access.
-- **Pagination**: endpoints that document both `count` and `offset` are read in
-  pages of 100 until a short page. Other endpoints use their documented single
-  response. Offset pagination is not a consistent snapshot during concurrent edits.
-- **Dependencies**: optional per-member reads can require one request per contact.
-  Child reads use two concurrent requests. Hidden member indexing reads IDs only.
-- **Rate limiting**: Mailchimp permits ten simultaneous connections. The engine
-  retries HTTP 429 responses and honors `Retry-After`; it does not impose an
-  account-wide connection cap shared with other clients. Select smaller resource
-  groups if broad parallel reads exhaust that allowance. Permission errors remain
-  failures rather than becoming empty results.
-- **History**: `member_activity` returns the last 50 events per member, not an unlimited
-  event archive. Report arrays contain the activity returned by Mailchimp, with
-  no promise of events outside its retention or tracking settings.
-- **Access**: optional resources can require account features, historical classic
-  automations, or additional permissions. Static resource discovery does not validate those
-  permissions. Endpoint failures remain visible.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Requests use Bearer authentication with the API key. The credential inherits its owner's role and is revoked when that user loses account access. |
+| **Pagination** | Endpoints that document both `count` and `offset` are read in pages of 100 until a short page. Other endpoints use their documented single response. Offset pagination is not a consistent snapshot during concurrent edits. |
+| **Dependencies** | Optional per-member reads can require one request per contact. Child reads use two concurrent requests. Hidden member indexing reads IDs only. |
+| **Rate limiting** | Mailchimp permits ten simultaneous connections. The engine retries HTTP 429 responses and honors `Retry-After`. It does not impose an account-wide connection cap shared with other clients. Select smaller resource groups if broad parallel reads exhaust that allowance. Permission errors remain failures rather than becoming empty results. |
+| **History** | `member_activity` returns the last 50 events per member, not an unlimited event archive. Report arrays contain the activity returned by Mailchimp, with no promise of events outside its retention or tracking settings. |
+| **Access** | Optional resources can require account features, historical classic automations, or additional permissions. Static resource discovery does not validate those permissions. Endpoint failures remain visible. |
+
+</Accordion>
+</AccordionGroup>

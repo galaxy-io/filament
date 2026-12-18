@@ -16,7 +16,7 @@ export const file_auth_v1_service_accounts: GenFile = /*@__PURE__*/
 
 /**
  * ServiceAccount is a non-human identity used by automation such as the
- * filament CLI. Its client secret is never returned by list operations.
+ * app's CLI. Its client secret is never returned by list operations.
  *
  * @generated from message auth.v1.ServiceAccount
  */
@@ -117,7 +117,7 @@ export const CreateServiceAccountRequestSchema: GenMessage<CreateServiceAccountR
   messageDesc(file_auth_v1_service_accounts, 3);
 
 /**
- * CreateServiceAccountResponse returns client_secret exactly once. Filament
+ * CreateServiceAccountResponse returns client_secret exactly once. The app
  * does not persist it and Zitadel cannot retrieve it again.
  *
  * @generated from message auth.v1.CreateServiceAccountResponse

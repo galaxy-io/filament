@@ -12,8 +12,6 @@ use (
 	./connectors/snowflake
 	./connectors/sqlserver
 	./connectors/sqs
-	./identity/keycloak
-	./identity/zitadel
 	./secret/aws
 	./secret/gcp
 	./tests
