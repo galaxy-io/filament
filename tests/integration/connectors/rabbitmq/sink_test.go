@@ -56,17 +56,20 @@ func TestRabbitMQSink(t *testing.T) {
 			t.Fatalf("two resources stored %#v, want o1, o2, c1, c2", got)
 		}
 	})
-	t.Run("replay", func(t *testing.T) {
+	t.Run("restarted sequence", func(t *testing.T) {
 		name := "filament_" + uuid.NewString()
 		env := declare(t, uri, name)
 		defer env.Close()
 		rows := batch(t, []row{{id: "a", seq: 1, event: "same"}, {id: "b", seq: 2, event: "same"}})
 		apply(t, uri, name, rows, true)
 		apply(t, uri, name, rows, false)
-		apply(t, uri, name, batch(t, []row{{id: "c", seq: 3, event: "next"}}), false)
-		got := consume(t, env, name, 3)
-		if got[0]["id"] != "a" || got[1]["id"] != "b" || got[2]["id"] != "c" {
-			t.Fatalf("replay stored %#v, want a, b, c once each", got)
+		apply(t, uri, name, batch(t, []row{{id: "c", seq: 1, event: "next"}}), false)
+		got := consume(t, env, name, 5)
+		want := []string{"a", "b", "a", "b", "c"}
+		for i, id := range want {
+			if got[i]["id"] != id {
+				t.Fatalf("restarted sequence stored %#v, want %v", got, want)
+			}
 		}
 	})
 	t.Run("missing", func(t *testing.T) {

@@ -39,26 +39,19 @@ func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error
 		return out, fmt.Errorf("rabbitmq sink: operation count differs from row count")
 	}
 	rows := b.Rows()
-	sequences, err := sequenceColumn(rows)
-	if err != nil {
-		return out, err
-	}
-	d, err := s.destination(ctx, b.Resource, sequences != nil)
+	d, err := s.destination(ctx, b.Resource)
 	if err != nil {
 		return out, err
 	}
 	out.dest = d
-	// Sequenced batches resend their own ids. The broker compares them with its
-	// watermark, so the sink queries the watermark only when it must assign ids.
-	watermark := int64(-1)
-	if sequences == nil {
-		queried, queryErr := d.producer.GetLastPublishingId()
-		watermark, queryErr = watermarkFromQuery(queried, queryErr)
-		if queryErr != nil {
-			return out, fmt.Errorf("rabbitmq sink: last publishing id: %w", queryErr)
-		}
+	// Publishing ids continue past the broker watermark. _filament_sequence
+	// restarts when a CDC source reopens, so it is not a durable publishing id.
+	queried, err := d.producer.GetLastPublishingId()
+	watermark, err := watermarkFromQuery(queried, err)
+	if err != nil {
+		return out, fmt.Errorf("rabbitmq sink: last publishing id: %w", err)
 	}
-	ids, err := assignPublishingIDs(sequences, watermark, b.NumRows())
+	ids, err := assignPublishingIDs(watermark, b.NumRows())
 	if err != nil {
 		return out, err
 	}
@@ -94,8 +87,8 @@ func (s *Sink) encode(ctx context.Context, b *arrowbatch.Batch) (prepared, error
 			}
 		}
 		msg.ApplicationProperties = props
-		// Publishing ids are the sequence or the resumed counter, never a hash of
-		// the event id. The event id is metadata for consumers.
+		// Publishing ids continue from the producer watermark, never from
+		// _filament_sequence or a hash of the event id. The event id is metadata.
 		size := int64(len(payload) + len(eventID) + len(filament.OperationName(op)) + 64)
 		if size > s.cfg.maxInFlightBytes {
 			return prepared{}, fmt.Errorf("rabbitmq sink: row %d exceeds max_in_flight_bytes %d", i, s.cfg.maxInFlightBytes)
@@ -117,42 +110,6 @@ func messagesCRC(messages []*amqp.AMQP10) uint32 {
 		}
 	}
 	return crc
-}
-
-func sequenceColumn(rows arrow.RecordBatch) ([]int64, error) {
-	indices := rows.Schema().FieldIndices(rowmodel.AuditSequenceField)
-	if len(indices) == 0 {
-		return nil, nil
-	}
-	if len(indices) != 1 {
-		return nil, fmt.Errorf("rabbitmq sink: duplicate %s column", rowmodel.AuditSequenceField)
-	}
-	col, ok := rows.Column(indices[0]).(*array.Int64)
-	if !ok {
-		return nil, fmt.Errorf("rabbitmq sink: %s must be an int64 column", rowmodel.AuditSequenceField)
-	}
-	ids := make([]int64, int(rows.NumRows()))
-	anyValue := false
-	nullAt := -1
-	for i := range ids {
-		if col.IsNull(i) {
-			if nullAt < 0 {
-				nullAt = i
-			}
-			continue
-		}
-		anyValue = true
-		ids[i] = col.Value(i)
-	}
-	// A CDC snapshot writes a null sequence for every row. That batch has no
-	// publishing ids of its own and continues from the watermark.
-	if !anyValue {
-		return nil, nil
-	}
-	if nullAt >= 0 {
-		return nil, fmt.Errorf("rabbitmq sink: %s is null in row %d", rowmodel.AuditSequenceField, nullAt)
-	}
-	return ids, nil
 }
 
 func stringColumn(rows arrow.RecordBatch, name string) (*array.String, error) {

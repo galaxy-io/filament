@@ -32,19 +32,22 @@ func TestResolveStreamAndLimits(t *testing.T) {
 	}
 }
 
-func TestProducerNameIgnoresRunIdentity(t *testing.T) {
-	a := producerName("tenant", "pipeline", "connection", "orders", "orders", producerLaneSequence)
-	b := producerName("tenant", "pipeline", "connection", "orders", "orders", producerLaneSequence)
+func TestProducerNameIsolatesWrites(t *testing.T) {
+	a := producerName("tenant", "pipeline", "connection", "orders", "orders", "write-a", "exec-a")
+	b := producerName("tenant", "pipeline", "connection", "orders", "orders", "write-a", "exec-a")
 	if a != b || !strings.HasPrefix(a, "filament-") || len(a) != len("filament-")+16 {
 		t.Fatalf("name %q", a)
 	}
-	if producerName("tenant", "pipeline", "connection", "other", "orders", producerLaneSequence) == a {
+	if producerName("tenant", "pipeline", "connection", "other", "orders", "write-a", "exec-a") == a {
 		t.Fatal("stream did not change the producer name")
 	}
-	if producerName("tenant", "pipeline", "connection", "orders", "customers", producerLaneSequence) == a {
+	if producerName("tenant", "pipeline", "connection", "orders", "customers", "write-a", "exec-a") == a {
 		t.Fatal("resource did not change the producer name")
 	}
-	if producerName("tenant", "pipeline", "connection", "orders", "orders", producerLaneSynthetic) == a {
-		t.Fatal("snapshot lane did not change the producer name")
+	if producerName("tenant", "pipeline", "connection", "orders", "orders", "write-b", "exec-a") == a {
+		t.Fatal("write did not change the producer name")
+	}
+	if producerName("tenant", "pipeline", "connection", "orders", "orders", "write-a", "exec-b") == a {
+		t.Fatal("execution did not change the producer name")
 	}
 }
