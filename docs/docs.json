@@ -304,6 +304,7 @@
                       "pages/connectors/sinks/sqlserver",
                       "pages/connectors/sinks/kafka",
                       "pages/connectors/sinks/nats",
+                      "pages/connectors/sinks/rabbitmq",
                       "pages/connectors/sinks/databricks-zerobus",
                       "pages/connectors/sinks/motherduck",
                       "pages/connectors/sinks/snowflake",
