@@ -581,10 +581,22 @@
         "empty": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["status", "body_path", "body_equals"],
+          "required": ["status"],
+          "oneOf": [
+            {
+              "required": ["status_only"],
+              "properties": { "status": { "const": 404 }, "status_only": { "const": true } },
+              "not": { "anyOf": [{"required": ["body_path"]}, {"required": ["body_equals"]}] }
+            },
+            {
+              "required": ["body_path", "body_equals"],
+              "properties": { "status_only": { "const": false } }
+            }
+          ],
           "properties": {
             "status": { "type": "integer", "minimum": 400, "maximum": 499 },
             "body_path": { "type": "string", "minLength": 1 },
+            "status_only": { "type": "boolean" },
             "body_equals": {
               "type": "array",
               "minItems": 1,
