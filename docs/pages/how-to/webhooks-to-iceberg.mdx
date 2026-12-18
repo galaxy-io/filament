@@ -6,6 +6,7 @@ description: "Receive signed webhook events over HTTP with Filament and land eve
 
 Filament gives you an HTTP endpoint. Each event a sender posts to it is stored first, then written to your table as one row.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="A sender posts events to Filament's webhook endpoint, a continuous pipeline reads them, and the rows land in an Iceberg table">
   <div className="gx-flow-group">
     <div className="gx-flow-label">Your sender</div>
@@ -30,6 +31,15 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  A sender posts events to Filament's webhook endpoint, a continuous pipeline reads them, and the rows land in an Iceberg table.
+
+  1. Your sender: Any system (posts signed events)
+  2. Filament: Endpoint (stores deliveries), Pipeline (runs continuously)
+  3. Your lake: Iceberg (one row each)
+</Visibility>
 
 <Info>
   **Before you start**
@@ -117,6 +127,7 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
 
 ## Good to know
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Rows are only added</div>
@@ -139,6 +150,15 @@ Filament gives you an HTTP endpoint. Each event a sender posts to it is stored f
     <p>The source commits after 1,000 deliveries, 4 MiB or one second, whichever comes first. Iceberg then commits on its own interval, one minute by default.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Rows are only added**: Every event becomes a new row. A webhook never updates an earlier one.
+  - **A paused pipeline**: The endpoint keeps accepting deliveries and holds them, for up to 30 days by default. The pipeline picks them up when it starts again.
+  - **Duplicates**: A crash at the wrong moment can write a delivery twice. Remove duplicates by `delivery_id` when that matters.
+  - **Rotate the key**: Open the source and choose **Rotate** under **Secrets**. The old key keeps working for 72 hours.
+  - **How fast rows land**: The source commits after 1,000 deliveries, 4 MiB or one second, whichever comes first. Iceberg then commits on its own interval, one minute by default.
+</Visibility>
 
 ## Next steps
 
