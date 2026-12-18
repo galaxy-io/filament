@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
@@ -82,6 +83,61 @@ func TestAppendBinlogRowBit(t *testing.T) {
 	}
 	if got := rows.Column(1).(*array.Binary).Value(0); string(got) != "\x0a\x05" {
 		t.Errorf("mask = %x, want 0a05", got)
+	}
+}
+
+// TestAppendBinlogRowBinary feeds binary values as go-mysql decodes them from a
+// row event (fixed-width bytes as []byte or string, trailing 0x00 omitted by
+// the server) and expects the full declared width the query path reads.
+func TestAppendBinlogRowBinary(t *testing.T) {
+	dec := newRowDecoder("t", []column{
+		{name: "id", dataType: "binary", fullType: "binary(16)"},
+		{name: "full", dataType: "binary", fullType: "binary(16)"},
+		{name: "fullzero", dataType: "binary", fullType: "binary(16)"},
+		{name: "short", dataType: "binary", fullType: "binary(4)"},
+		{name: "varbin", dataType: "varbinary", fullType: "varbinary(16)"},
+		{name: "blob", dataType: "blob", fullType: "blob"},
+		{name: "nowidth", dataType: "binary", fullType: "binary"},
+	}, nil)
+	// Snapshot value for id: X'019A3C107B11722283339444A555B600'. The binlog
+	// carries it as the 15 bytes before the trailing 0x00, and go-mysql decodes
+	// the fixed-width column as a string.
+	const snapshotID = "\x01\x9a\x3c\x10\x7b\x11\x72\x22\x83\x33\x94\x44\xa5\x55\xb6\x00"
+	const full = "\x01\x9a\x3c\x10\x7b\x11\x72\x22\x83\x33\x94\x44\xa5\x55\xb6\xff"
+	const fullzero = "\x01\x9a\x3c\x10\x7b\x11\x72\x22\x83\x33\x94\x44\xa5\x55\xb6\x00"
+	row := []any{
+		snapshotID[:len(snapshotID)-1],
+		[]byte(full),
+		[]byte(fullzero),
+		[]byte{0xde, 0xad},
+		[]byte{0x01, 0x00},
+		[]byte{0x0a, 0x00},
+		"abc",
+	}
+	want := [][]byte{
+		[]byte(snapshotID),
+		[]byte(full),
+		[]byte(fullzero),
+		{0xde, 0xad, 0x00, 0x00},
+		{0x01, 0x00},
+		{0x0a, 0x00},
+		[]byte("abc"),
+	}
+	c := &collect{}
+	b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: 1}, c)
+	if err := dec.appendBinlogRow(b, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.EndRow(rowmodel.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	defer c.chunks[0].Release()
+	rows := c.chunks[0].Rows()
+	for i, name := range []string{"id", "full", "fullzero", "short", "varbin", "blob", "nowidth"} {
+		got := rows.Column(i).(*array.Binary).Value(0)
+		if !bytes.Equal(got, want[i]) {
+			t.Errorf("%s = %x, want %x", name, got, want[i])
+		}
 	}
 }
 

@@ -25,7 +25,8 @@ type mysqlType struct {
 	precision, scale int
 	parse            func(w arrowbatch.RowWriter, text []byte) error
 	// binlog renders a binlog row value as the text parse reads, for the types
-	// the binlog carries as integers (enum, set, bit); nil uses valueBytes.
+	// the binlog carries differently from the query path (enum, set, bit as
+	// integers, binary(N) with its trailing zeros stripped); nil uses valueBytes.
 	binlog func(v any) ([]byte, error)
 }
 
@@ -69,7 +70,9 @@ func typeFor(dataType, fullType string) mysqlType {
 		return mysqlType{logical: rowmodel.LogicalDecimal, parse: parseText}
 	case "json":
 		return mysqlType{logical: rowmodel.LogicalJSON, parse: parseText}
-	case "binary", "varbinary", "blob", "tinyblob", "mediumblob", "longblob":
+	case "binary":
+		return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes, binlog: binlogBinary(binaryWidth(full))}
+	case "varbinary", "blob", "tinyblob", "mediumblob", "longblob":
 		return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes}
 	case "bit":
 		return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes, binlog: binlogBit(bitWidth(full))}
@@ -157,6 +160,40 @@ func bitWidth(full string) int {
 		return 1
 	}
 	return m
+}
+
+// binaryWidth reads N out of a binary(N) declaration; 0 when absent or
+// unparseable, so the column stays raw rather than padding to a guessed width.
+func binaryWidth(full string) int {
+	open := strings.IndexByte(full, '(')
+	end := strings.IndexByte(full, ')')
+	if open < 0 || end < open {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(full[open+1 : end]))
+	if err != nil || n < 1 || n > 255 {
+		return 0
+	}
+	return n
+}
+
+// binlogBinary pads the binlog's BINARY(N) bytes with trailing zero bytes to
+// the declared width. MySQL omits trailing 0x00 from fixed-width binary values
+// in the binlog, while queries return all N bytes; padding matches the query
+// path. A zero width means the declaration had no width, so the value stays raw.
+func binlogBinary(width int) func(any) ([]byte, error) {
+	if width <= 0 {
+		return nil
+	}
+	return func(v any) ([]byte, error) {
+		b := valueBytes(v)
+		if len(b) >= width {
+			return b, nil
+		}
+		out := make([]byte, width)
+		copy(out, b)
+		return out, nil
+	}
 }
 
 // binlogEnum maps the binlog's 1-based member index to the member; 0 is the

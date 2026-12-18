@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -214,4 +215,51 @@ func TestParseDatetime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTypeForBinary verifies BINARY(N) gets a binlog renderer that pads to its
+// declared width, while varbinary/blob and widthless binary stay raw.
+func TestTypeForBinary(t *testing.T) {
+	if got := typeFor("binary", "binary(16)"); got.logical != rowmodel.LogicalBytes || got.parse == nil || got.binlog == nil {
+		t.Fatalf("typeFor(binary, binary(16)) = %+v, want LogicalBytes with parse and binlog hooks", got)
+	}
+	if got := typeFor("binary", "binary(16)"); !bytes.Equal(mustBinlog(t, got.binlog, []byte{0x01, 0x9a}), []byte{0x01, 0x9a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) {
+		t.Fatalf("binary(16) binlog did not zero-pad to 16 bytes")
+	}
+	for _, tc := range []struct{ dataType, fullType string }{
+		{"varbinary", "varbinary(16)"},
+		{"tinyblob", "tinyblob"},
+		{"blob", "blob"},
+		{"mediumblob", "mediumblob"},
+		{"longblob", "longblob"},
+		{"binary", "binary"},
+		{"binary", "binary()"},
+		{"binary", "binary(bad)"},
+		{"binary", "binary(0)"},
+	} {
+		if got := typeFor(tc.dataType, tc.fullType); got.logical != rowmodel.LogicalBytes || got.binlog != nil {
+			t.Errorf("typeFor(%q, %q) = %+v, want LogicalBytes with nil binlog", tc.dataType, tc.fullType, got)
+		}
+	}
+	if binlogBinary(0) != nil || binlogBinary(-1) != nil {
+		t.Error("binlogBinary with nonpositive width should be nil")
+	}
+	// A value already at or beyond the width passes through untouched, no truncation.
+	full := []byte{1, 2, 3, 4, 0x00}
+	if got := mustBinlog(t, binlogBinary(4), full); !bytes.Equal(got, full) {
+		t.Errorf("full-length binary(4) = %x, want %x", got, full)
+	}
+	long := []byte{1, 2, 3, 4, 5}
+	if got := mustBinlog(t, binlogBinary(4), long); !bytes.Equal(got, long) {
+		t.Errorf("oversized binary(4) = %x, want %x", got, long)
+	}
+}
+
+func mustBinlog(t *testing.T, fn func(any) ([]byte, error), v any) []byte {
+	t.Helper()
+	got, err := fn(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
