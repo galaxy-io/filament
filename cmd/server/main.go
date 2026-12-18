@@ -25,6 +25,7 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/boot"
 	"github.com/galaxy-io/filament/cmd/internal/health"
 	"github.com/galaxy-io/filament/cmd/internal/identity"
+	"github.com/galaxy-io/filament/cmd/internal/integrations/alchemy"
 	"github.com/galaxy-io/filament/cmd/internal/metricsstore"
 	"github.com/galaxy-io/filament/cmd/internal/persistence"
 	"github.com/galaxy-io/filament/cmd/internal/uiconfig"
@@ -50,6 +51,15 @@ func main() {
 	}
 }
 
+// identityFromEnv builds the authenticator, first refusing an Alchemy token
+// in a deployment that serves more than one tenant.
+func identityFromEnv(ctx context.Context) (authn.Authenticator, error) {
+	if err := alchemy.RequireOneTenant(os.Getenv); err != nil {
+		return nil, err
+	}
+	return identity.FromEnv(ctx)
+}
+
 func run(ctx context.Context, migrateOnly bool) error {
 	if migrateOnly {
 		return persistence.MigrateFromEnv(ctx)
@@ -68,7 +78,7 @@ func run(ctx context.Context, migrateOnly bool) error {
 
 	// A nil provider means auth is disabled: the API stays unauthenticated
 	// and the UI renders without a session.
-	identityProvider, err := identity.FromEnv(ctx)
+	identityProvider, err := identityFromEnv(ctx)
 	if err != nil {
 		return err
 	}

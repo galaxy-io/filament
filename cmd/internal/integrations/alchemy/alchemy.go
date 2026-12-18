@@ -3,6 +3,7 @@ package alchemy
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -32,8 +33,11 @@ func (c Config) Worker(next filament.Worker) filament.Worker {
 	return alchemysource.Worker(next, c.Client)
 }
 
-// FromEnv reads GALAXY_ALCHEMY_SERVER_URL, else GALAXY_ALCHEMY_URL (neither disables alchemy), ALCHEMY_BATCH_MAX_BYTES and ALCHEMY_MAX_IN_FLIGHT; only AUTH_PROVIDER=proxy forwards the tenant.
-func FromEnv(store filament.DataStore) (Config, error) {
+// FromEnv reads GALAXY_ALCHEMY_SERVER_URL, else GALAXY_ALCHEMY_URL (neither
+// disables alchemy), ALCHEMY_BATCH_MAX_BYTES and ALCHEMY_MAX_IN_FLIGHT. With
+// GALAXY_ALCHEMY_TOKEN_FILE set, every call carries that file's token, such as
+// a projected service account token Alchemy's proxy provider trusts.
+func FromEnv() (Config, error) {
 	url := cmp.Or(os.Getenv("GALAXY_ALCHEMY_SERVER_URL"), os.Getenv("GALAXY_ALCHEMY_URL"))
 	if url == "" {
 		return Config{}, nil
@@ -42,19 +46,43 @@ func FromEnv(store filament.DataStore) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg := alchemy.Config{URL: url, HTTPClient: &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}}
-	if os.Getenv("AUTH_PROVIDER") == "proxy" {
-		dir, ok := store.(filament.TenantDirectory)
-		if !ok {
-			return Config{}, fmt.Errorf("alchemy: datastore %q cannot map tenants to provider ids", store.Name())
+	transport := http.DefaultTransport
+	if path := os.Getenv("GALAXY_ALCHEMY_TOKEN_FILE"); path != "" {
+		if err := checkTokenURL(url); err != nil {
+			return Config{}, err
 		}
-		cfg.Credentials, cfg.Tenants = alchemy.ProxyCredentials{Service: "filament"}, dir
+		transport = alchemy.BearerFile{Path: path, Base: transport}
 	}
-	client, err := alchemy.New(cfg)
+	httpClient := &http.Client{
+		Transport: otelhttp.NewTransport(transport),
+		// Alchemy never redirects, and following one would carry the token
+		// to whatever host it names.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	client, err := alchemy.New(alchemy.Config{URL: url, HTTPClient: httpClient})
 	if err != nil {
 		return Config{}, err
 	}
 	return Config{Client: client, Functions: client, FunctionBatch: batch}, nil
+}
+
+// RequireOneTenant refuses GALAXY_ALCHEMY_TOKEN_FILE with Alchemy configured
+// unless this deployment serves one tenant: authentication off, or
+// AUTH_PROVIDER=proxy pinned by AUTH_PROXY_TENANT. Alchemy answers a token's caller in the one tenant it
+// serves, so calls for any other tenant would land there. The server reads
+// the authentication variables, so it checks this for every process.
+func RequireOneTenant(getenv func(string) string) error {
+	if getenv("GALAXY_ALCHEMY_TOKEN_FILE") == "" || cmp.Or(getenv("GALAXY_ALCHEMY_SERVER_URL"), getenv("GALAXY_ALCHEMY_URL")) == "" {
+		return nil
+	}
+	switch provider := getenv("AUTH_PROVIDER"); {
+	case provider == "":
+		return nil
+	case provider == "proxy" && getenv("AUTH_PROXY_TENANT") != "":
+		return nil
+	default:
+		return errors.New("alchemy: GALAXY_ALCHEMY_TOKEN_FILE needs a deployment that serves one tenant: authentication off, or AUTH_PROVIDER=proxy with AUTH_PROXY_TENANT")
+	}
 }
 
 func batchFromEnv() (pipeline.FunctionBatch, error) {

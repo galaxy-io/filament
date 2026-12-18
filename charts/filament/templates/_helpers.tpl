@@ -134,3 +134,23 @@ app.kubernetes.io/component: server
 {{- end -}}
 {{- join "," $pairs -}}
 {{- end -}}
+
+{{- define "filament.alchemyToken.enabled" -}}
+{{- if and .Values.alchemy.tokenAudience (.Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "filament.alchemyToken.volume" -}}
+- name: alchemy-token
+  projected:
+    sources:
+      - serviceAccountToken:
+          audience: {{ .Values.alchemy.tokenAudience | quote }}
+          expirationSeconds: 3600
+          path: token
+{{- end -}}
+
+{{- define "filament.alchemyToken.mount" -}}
+- name: alchemy-token
+  mountPath: /var/run/secrets/alchemy
+  readOnly: true
+{{- end -}}
