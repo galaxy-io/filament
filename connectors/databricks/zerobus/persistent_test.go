@@ -319,8 +319,9 @@ func TestExactlyOnceShortReplayCarriesTheSkip(t *testing.T) {
 }
 
 // Without Repeats the replay may hold other rows, so the sink lands all of
-// them again and reports the server's offsets.
-func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
+// them again, on a new stream. Rows that a frozen worker appends to the old
+// stream afterwards are then duplicates, and no later skip counts them.
+func TestExactlyOnceWithoutRepeatsLandsEveryRowOnANewStream(t *testing.T) {
 	server := &fakePersistentServer{}
 	first := openEOS(t, server, nil)
 	if err := first.apply(ids(1, 2), 2); err != nil {
@@ -336,12 +337,30 @@ func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
 	if err := replay.apply([]int64{3}, 1); err != nil {
 		t.Fatal(err)
 	}
-	next := replay.commit(false)
-	if got, want := server.userIDs(t, "main.sales.users"), []int64{1, 2, 3, 4, 3}; !reflect.DeepEqual(got, want) {
+	certified = replay.commit(false)
+	if e := offsetOf(t, certified); e.Stream != "stream-2" || e.Offset != 0 || server.created != 2 {
+		t.Fatalf("evidence after the replay = %+v, streams created %d; want a new stream", e, server.created)
+	}
+	// The next epoch finds nothing past the certified offset and resumes the
+	// new stream.
+	again := openEOS(t, server, certified)
+	if err := again.apply([]int64{5}, 1); err != nil {
+		t.Fatal(err)
+	}
+	certified = again.commit(true)
+	// The frozen worker's SDK lands its last row on the old stream again.
+	old := server.streams["stream-1"]
+	old.committed = append(old.committed, old.committed[len(old.committed)-1])
+	later := openEOS(t, server, certified)
+	if err := later.apply([]int64{6}, 1); err != nil {
+		t.Fatal(err)
+	}
+	next := later.commit(true)
+	if got, want := server.userIDs(t, "main.sales.users"), []int64{1, 2, 3, 4, 4, 3, 5, 6}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
-	if e := offsetOf(t, next); e.Offset != 4 {
-		t.Fatalf("evidence = %+v, want the server's last offset 4", e)
+	if e := offsetOf(t, next); e.Stream != "stream-2" || e.Offset != 2 || server.created != 2 {
+		t.Fatalf("evidence = %+v, streams created %d", e, server.created)
 	}
 }
 
