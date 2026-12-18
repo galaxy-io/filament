@@ -429,6 +429,8 @@ auth:
     # @default -- required when `auth.type=proxy`
     jwksUrl: ""
     # -- Audience every assertion must carry, stored as `AUTH_PROXY_AUDIENCE`.
+    # Give each deployment its own when one gateway signs for several without
+    # a tenant claim.
     audience: filament
     # -- The one tenant this deployment serves, stored as `AUTH_PROXY_TENANT`.
     # Assertions for any other tenant are refused. Empty serves every tenant

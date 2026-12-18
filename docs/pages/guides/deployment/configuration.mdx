@@ -217,7 +217,9 @@ worker service accounts, each as `system:serviceaccount:<namespace>:<name>`.
 Filament's `AUTH_PROXY_TENANT` and Alchemy's must name the same tenant. Nothing
 compares them, and a mismatch lets this tenant's people list and run the other
 tenant's functions. With authentication off, anyone who can reach Filament acts
-in Alchemy as Filament's service accounts.
+in Alchemy as Filament's service accounts. Pin only a deployment that holds one
+tenant's pipelines: schedules another tenant left behind keep running, and
+their Alchemy calls land in the pinned tenant.
 </Warning>
 
 The Helm chart's `alchemy.tokenAudience` mounts a token with that audience on
@@ -327,7 +329,7 @@ asymmetric key and living at most five minutes.
 | `aud` | Must include `AUTH_PROXY_AUDIENCE` |
 | `iat`, `exp` | Required |
 | `sub` | Stable user ID. Required unless `service` is set |
-| `tenant` | Tenant the caller belongs to. Without it, the call takes `AUTH_PROXY_TENANT` |
+| `tenant` | Tenant the caller belongs to. Without it, the call takes `AUTH_PROXY_TENANT`, so a gateway that signs for several deployments with one issuer and audience must always send it, or give each deployment its own audience |
 | `service` | Name of a trusted service calling on its own behalf |
 | `rpc` | Procedure the assertion is for, such as `/ingestion.v1.IngestionService/ListPipelines`. Required with `AUTH_PROXY_PROCEDURES` |
 

@@ -247,7 +247,7 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.keycloak.clientId | string | `"filament"` | Filament's confidential client, stored as `AUTH_CLIENT_ID`. |
 | auth.keycloak.clientSecret | string | required unless `keycloak.existingSecret` is set | The client's secret, stored as `AUTH_CLIENT_SECRET` in the dedicated Keycloak Secret. Supply a stable value; the chart never generates it. |
 | auth.keycloak.issuer | string | required when `auth.type=keycloak` and `keycloak.enabled=false` | Realm URL, `https://<host>/realms/<realm>`, stored as `AUTH_ISSUER`. Must match what the realm advertises. Derived from `keycloak.hostname` when vendored. Keycloak 26 or newer. |
-| auth.proxy.audience | string | `"filament"` | Audience every assertion must carry, stored as `AUTH_PROXY_AUDIENCE`. |
+| auth.proxy.audience | string | `"filament"` | Audience every assertion must carry, stored as `AUTH_PROXY_AUDIENCE`. Give each deployment its own when one gateway signs for several without a tenant claim. |
 | auth.proxy.issuer | string | required when `auth.type=proxy` | Issuer of the gateway's signed assertions, stored as `AUTH_ISSUER`. Must equal their `iss` claim. |
 | auth.proxy.jwksUrl | string | required when `auth.type=proxy` | The gateway's signing keys as a JSON Web Key Set URL, stored as `AUTH_PROXY_JWKS_URL`. |
 | auth.proxy.procedures | bool | `true` | Require each assertion to name the procedure it is used for, stored as `AUTH_PROXY_PROCEDURES`. |
