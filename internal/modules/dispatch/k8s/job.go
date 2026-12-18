@@ -134,7 +134,14 @@ func (m *Module) jobForSpec(spec filament.RunSpec) (*batchv1.Job, error) {
 		restartPolicy = "Never"
 	}
 
-	// The worker never calls the Kubernetes API, so its pod gets no token.
+	mounts := []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
+	volumes := []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	if aud := m.cfg.WorkerAlchemyTokenAudience; aud != "" {
+		mounts, volumes, env = withAlchemyToken(aud, mounts, volumes, env)
+	}
+
+	// The worker never calls the Kubernetes API, so its pod gets no token for
+	// it. An Alchemy token carries Alchemy's audience, which the API refuses.
 	noToken := false
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicy(restartPolicy),
@@ -154,9 +161,9 @@ func (m *Module) jobForSpec(spec filament.RunSpec) (*batchv1.Job, error) {
 			// Sinks that stage to disk (iceberg) use os.TempDir, which is
 			// /tmp on the distroless image. The root filesystem is read-only,
 			// so /tmp is the one writable path, scoped to the pod.
-			VolumeMounts: []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}},
+			VolumeMounts: mounts,
 		}},
-		Volumes:                       []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+		Volumes:                       volumes,
 		TerminationGracePeriodSeconds: m.cfg.WorkerTerminationGraceSecs,
 		ActiveDeadlineSeconds:         m.cfg.WorkerActiveDeadlineSeconds,
 	}
@@ -186,4 +193,26 @@ func (m *Module) jobForSpec(spec filament.RunSpec) (*batchv1.Job, error) {
 			},
 		},
 	}, nil
+}
+
+// alchemyTokenDir holds the worker's Alchemy token, read as
+// GALAXY_ALCHEMY_TOKEN_FILE. The kubelet rotates the token in place.
+const alchemyTokenDir = "/var/run/secrets/alchemy"
+
+// alchemyTokenTTL is how long each Alchemy token lives before the kubelet
+// rotates it.
+const alchemyTokenTTL = int64(3600)
+
+// withAlchemyToken adds a projected service account token for audience and
+// points GALAXY_ALCHEMY_TOKEN_FILE at it.
+func withAlchemyToken(audience string, mounts []corev1.VolumeMount, volumes []corev1.Volume, env []corev1.EnvVar) ([]corev1.VolumeMount, []corev1.Volume, []corev1.EnvVar) {
+	ttl := alchemyTokenTTL
+	volumes = append(volumes, corev1.Volume{Name: "alchemy-token", VolumeSource: corev1.VolumeSource{
+		Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
+			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: audience, ExpirationSeconds: &ttl, Path: "token"},
+		}}},
+	}})
+	mounts = append(mounts, corev1.VolumeMount{Name: "alchemy-token", MountPath: alchemyTokenDir, ReadOnly: true})
+	env = append(env, corev1.EnvVar{Name: "GALAXY_ALCHEMY_TOKEN_FILE", Value: alchemyTokenDir + "/token"})
+	return mounts, volumes, env
 }

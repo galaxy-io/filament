@@ -25,6 +25,7 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/boot"
 	"github.com/galaxy-io/filament/cmd/internal/health"
 	"github.com/galaxy-io/filament/cmd/internal/identity"
+	"github.com/galaxy-io/filament/cmd/internal/integrations/alchemy"
 	"github.com/galaxy-io/filament/cmd/internal/metricsstore"
 	"github.com/galaxy-io/filament/cmd/internal/persistence"
 	"github.com/galaxy-io/filament/cmd/internal/uiconfig"
@@ -70,6 +71,9 @@ func run(ctx context.Context, migrateOnly bool) error {
 	// and the UI renders without a session.
 	identityProvider, err := identity.FromEnv(ctx)
 	if err != nil {
+		return err
+	}
+	if err := alchemy.RequireOneTenant(os.Getenv); err != nil {
 		return err
 	}
 
