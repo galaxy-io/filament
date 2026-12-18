@@ -46,7 +46,7 @@ func FromEnv() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	var transport http.RoundTripper = http.DefaultTransport
+	transport := http.DefaultTransport
 	if path := os.Getenv("GALAXY_ALCHEMY_TOKEN_FILE"); path != "" {
 		transport = alchemy.BearerFile{Path: path, Base: transport}
 	}

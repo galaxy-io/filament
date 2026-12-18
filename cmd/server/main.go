@@ -51,6 +51,15 @@ func main() {
 	}
 }
 
+// identityFromEnv builds the authenticator, first refusing an Alchemy token
+// in a deployment that serves more than one tenant.
+func identityFromEnv(ctx context.Context) (authn.Authenticator, error) {
+	if err := alchemy.RequireOneTenant(os.Getenv); err != nil {
+		return nil, err
+	}
+	return identity.FromEnv(ctx)
+}
+
 func run(ctx context.Context, migrateOnly bool) error {
 	if migrateOnly {
 		return persistence.MigrateFromEnv(ctx)
@@ -69,11 +78,8 @@ func run(ctx context.Context, migrateOnly bool) error {
 
 	// A nil provider means auth is disabled: the API stays unauthenticated
 	// and the UI renders without a session.
-	identityProvider, err := identity.FromEnv(ctx)
+	identityProvider, err := identityFromEnv(ctx)
 	if err != nil {
-		return err
-	}
-	if err := alchemy.RequireOneTenant(os.Getenv); err != nil {
 		return err
 	}
 

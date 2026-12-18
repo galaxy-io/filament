@@ -197,7 +197,7 @@ func (m *Module) jobForSpec(spec filament.RunSpec) (*batchv1.Job, error) {
 
 // alchemyTokenDir holds the worker's Alchemy token, read as
 // GALAXY_ALCHEMY_TOKEN_FILE. The kubelet rotates the token in place.
-const alchemyTokenDir = "/var/run/secrets/alchemy"
+const alchemyTokenDir = "/var/run/secrets/alchemy" //nolint:gosec // a mount path, not a credential
 
 // alchemyTokenTTL is how long each Alchemy token lives before the kubelet
 // rotates it.
