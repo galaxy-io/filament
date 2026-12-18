@@ -62,16 +62,13 @@ The sink validates and serializes the complete batch before publishing. Messages
 
 RabbitMQ stores a message for a named producer only when its publishing id is strictly greater than the last id stored for that name. An id that is not greater is discarded with no error.
 
-The producer name is stable for a tenant, pipeline, sink connection, destination stream, resource, and whether the batch carries `_filament_sequence`. It does not include the run, attempt, or epoch, so a retry uses the same sequence. Resources that publish to one stream keep separate sequences. A snapshot, or any batch with no usable sequence, uses a different producer name from change rows, so its publishing ids cannot hide a later `_filament_sequence`. The sink calls `GetLastPublishingId` only when the batch has no usable sequence, and it keeps that watermark. This client returns `0` when the named producer has never published, and the protocol also uses `0` when the last stored id was `0`. The sink treats that `0` as a stored id, so the next new publishing id is `1`.
+The producer name identifies one destination write of one resource on one stream. It includes the tenant, pipeline, sink connection, and the write identity for that write. An overlapping write gets its own producer, so the two cannot assign the same publishing ids. Resources that publish to one stream keep separate producers. Batches inside one write share the producer and continue from its watermark.
 
-Publishing ids come from Filament order.
+Every batch takes its publishing ids from that producer's watermark. The sink calls `GetLastPublishingId` and assigns `watermark+1`, `watermark+2`, and so on. `_filament_sequence` is not the publishing id. A continuous CDC source starts that counter over when it reopens from a committed position, so reusing it would make the broker drop the new rows and still confirm them. This client returns `0` when the named producer has never published, and the protocol also uses `0` when the last stored id was `0`. The sink treats that `0` as a stored id, so the next publishing id is `1`.
 
-- When every row has a non-null, strictly increasing, non-negative `_filament_sequence`, those values are the publishing ids. The sink resends those same ids on a retry. The broker drops ids at or below the watermark and stores ids above it, including when one batch contains both.
-- When the column is absent, or every value is null, the sink assigns `watermark+1`, `watermark+2`, and so on. A CDC snapshot writes a null sequence because those rows have no stream position. That path is at least once. A later replay of the same rows can store another copy, because the new ids are greater than the watermark. A batch that mixes null and non-null sequences fails before any publish.
+Delivery is at least once. A later write uses a new producer, so a replay of the same rows can store another copy.
 
 Do not expect a hash of `_filament_event_id` to deduplicate. Those hashes are not increasing, so RabbitMQ would drop the messages.
-
-`_filament_sequence` must keep increasing for the life of a producer name. A resync that starts the sequence over uses the same producer name. The broker then drops every new id at or below the stored watermark and confirms the drop, so those messages are not stored again until the sequence passes that watermark. Full-refresh batches usually omit the column, so they continue past the watermark and append.
 
 ## Durability, replay, and failures
 
@@ -79,6 +76,6 @@ Do not expect a hash of `_filament_event_id` to deduplicate. Those hashes are no
 
 Messages become visible individually. Neither batches nor epochs are atomic. An abort does not delete acknowledged messages.
 
-A lost confirmation leaves the write outcome uncertain. The sink stops publishing, rejects the commit, and reports unproven destination quiescence on close. Local failures before publication can close cleanly. The sink does not provide owner fencing.
+A lost confirmation leaves the write outcome uncertain. The sink stops publishing, rejects the commit, and reports unproven destination quiescence on close. Local failures before publication can close cleanly.
 
 Write receipts report payload bytes and an encoded CRC32C over concatenated JSON message bodies. The checksum excludes application properties and protocol framing.

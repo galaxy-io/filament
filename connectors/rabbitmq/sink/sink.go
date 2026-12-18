@@ -36,6 +36,8 @@ type Sink struct {
 	tenant       string
 	pipeline     string
 	connection   string
+	write        string
+	execution    string
 	uncertain    error
 	lifecycle    sinkstate.Lifecycle
 }
@@ -98,6 +100,7 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.env, s.cfg = env, resolved
 	s.destinations = map[string]*destination{}
 	s.tenant, s.pipeline, s.connection = string(run.Tenant), run.PipelineID, run.SinkConnectionID
+	s.write, s.execution = string(run.SinkWriteIdentity()), run.ExecutionID
 	if !resolved.stream.perResource() {
 		name := resolved.stream.expand("resource")
 		if err := validStreamName(name); err != nil {
@@ -116,16 +119,12 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	return nil
 }
 
-func (s *Sink) destination(ctx context.Context, resource string, sequenced bool) (*destination, error) {
+func (s *Sink) destination(ctx context.Context, resource string) (*destination, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	name := s.cfg.stream.expand(resource)
-	lane := producerLaneSynthetic
-	if sequenced {
-		lane = producerLaneSequence
-	}
-	key := name + "\x00" + resource + "\x00" + lane
+	key := name + "\x00" + resource
 	if d, ok := s.destinations[key]; ok {
 		return d, nil
 	}
@@ -144,7 +143,7 @@ func (s *Sink) destination(ctx context.Context, resource string, sequenced bool)
 		queue = minProducerQueue
 	}
 	opts := stream.NewProducerOptions().
-		SetProducerName(producerName(s.tenant, s.pipeline, s.connection, name, resource, lane)).
+		SetProducerName(producerName(s.tenant, s.pipeline, s.connection, name, resource, s.write, s.execution)).
 		SetQueueSize(queue).
 		SetBatchSize(1).
 		SetSubEntrySize(1).
