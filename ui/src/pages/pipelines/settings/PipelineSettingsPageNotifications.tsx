@@ -2,6 +2,7 @@ import type { FC } from "react";
 
 import { create } from "@bufbuild/protobuf";
 
+import { useConfirm } from "@galaxy-io/dls/hooks/useConfirm";
 import ConfirmDialog from "@galaxy-io/dls/modal/ConfirmDialog";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
 import { useToast } from "@galaxy-io/dls/toast/useToast";
@@ -32,8 +33,6 @@ import {
   useSuspenseListPipelineNotifiersQuery,
   useUpdatePipelineNotifierMutation,
 } from "@/api/queries/notifiers";
-
-import { useConfirm } from "@/hooks/useConfirm";
 
 import { getErrorMessage } from "@/utils/errors";
 

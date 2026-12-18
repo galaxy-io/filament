@@ -4,6 +4,7 @@ import { styled } from "@linaria/react";
 import { PulseIcon } from "@phosphor-icons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
+import { useStickToBottom } from "@galaxy-io/dls/hooks/useStickToBottom";
 import EmptyLayout from "@galaxy-io/dls/layout/EmptyLayout";
 import Flex, { FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
@@ -18,7 +19,6 @@ import {
   PIPELINE_CANVAS_PANEL_ACTIVITY_ESTIMATED_LINE_HEIGHT,
   PIPELINE_CANVAS_PANEL_ACTIVITY_LINE_GAP,
 } from "@/pages/pipelines/canvas/panel/activity/constants";
-import { usePipelineCanvasPanelActivityStickToBottom } from "@/pages/pipelines/canvas/panel/activity/hooks/usePipelineCanvasPanelActivityStickToBottom";
 import PipelineCanvasPanelActivityLine from "@/pages/pipelines/canvas/panel/activity/PipelineCanvasPanelActivityLine";
 import {
   appendUnseenRunEvents,
@@ -49,11 +49,7 @@ const PipelineCanvasPanelActivity: FC<PipelineCanvasPanelActivityProps> = ({ run
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLElement>(null);
-  const isPinned = usePipelineCanvasPanelActivityStickToBottom(
-    bodyRef,
-    contentRef,
-    runIds.length > 0,
-  );
+  const isPinned = useStickToBottom(bodyRef, contentRef, runIds.length > 0);
 
   const [frozenEvents, setFrozenEvents] = useState<RunEvent[] | null>(null);
   if (!isPinned && frozenEvents === null) {
