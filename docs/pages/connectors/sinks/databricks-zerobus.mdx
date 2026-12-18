@@ -222,7 +222,7 @@ belongs to one. `Abort` closes streams without a final flush.
 ## Exactly-once delivery
 
 With `delivery` set to `exactly_once`, a continuous run writes each table
-through a Zerobus persistent stream, one JSON record per row. Filament
+through a Zerobus persistent stream, one protobuf record per row. Filament
 certifies the stream ID and the last durable offset with each epoch, in the
 same transaction as the source positions. When a worker stops after the sink
 committed an epoch and before Filament certified it, the next attempt replays
@@ -234,9 +234,10 @@ the first record, because that open is where Zerobus checks the schema against
 the Delta table. Without it a `DECIMAL` value with more scale than its column
 would be rounded instead of refused.
 
-Changing `delivery` on a running pipeline starts a new stream generation with
-no certified positions, so the baseline lands every table again. Set it before
-the first run.
+Any change to a sink setting, `delivery` included, or to the source or sink
+connection, even its name, starts a new stream generation with no
+certified positions. The baseline then lands every table again, so settle them
+before the first run.
 
 The skip applies only when the replay repeats the same rows in the same order.
 That takes a source that promises strict global order, such as the
@@ -245,26 +246,36 @@ baseline has finished. A replayed baseline window can hold fewer rows, and an
 unordered source such as Kafka or NATS can deliver them in another order, so in
 those cases the replay lands every row again.
 
-A table's first epoch opens a new stream, and Zerobus assigns its ID. That ID
-becomes durable only with the epoch's certificate, so a failure in that window
-can land the first epoch twice. Every later epoch resumes the same stream.
+The first epoch that writes a table opens a new stream, and Zerobus assigns its
+ID. That ID becomes durable only with the epoch's certificate, so a failure in
+that window can land the table's first rows twice. A later epoch resumes the
+same stream when its replay repeats the same rows. Otherwise, as with an
+unordered source or a table whose baseline had not finished when the attempt
+started, each epoch opens a new stream.
 
 The mode has costs.
 
-- JSON records are larger and slower than Arrow batches, and `ipc_compression`
-  does not apply.
-- Each epoch resumes the stream, which takes about a second.
+- Records go one per row, which is slower than Arrow batches, and
+  `ipc_compression` does not apply.
+- Each epoch resumes and closes each table's stream, which takes about 400 ms
+  per table.
 - Zerobus refuses to resume a stream another session still holds. The sink
   retries for about three minutes, then fails the attempt, which the runtime
   retries later.
 - Rows must reach the sink in order, so run with a single writer. A batch that
   arrives out of order fails the epoch.
 
-Records follow the Zerobus JSON forms. `DATE` is days since the epoch,
+Each record is a protobuf message with one field per column, named after the
+column. Filament builds its descriptor from the schema it checks against the
+table, so no `.proto` file is needed. `DATE` is days since the epoch,
 `TIMESTAMP` and `TIMESTAMP_NTZ` are microseconds since the epoch, `DECIMAL` is
-decimal text, `BINARY` is base64, and columns that land as `STRING`, JSON
-included, are JSON strings. JSON has no NaN or infinity, so those `DOUBLE` and
-`FLOAT` values are the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
+decimal text, and columns that land as `STRING`, JSON included, are strings.
+
+Zerobus supports only ASCII letters, digits and underscores in the column names
+of protobuf records, so a table with any other column name, such as
+`order-id`, gets a stream of JSON records instead. A stream keeps the record
+type it was created with, so a stream created with JSON records goes on taking
+JSON records.
 
 Persistent streams are in development in the Zerobus SDK, and their API can
 change in a minor release.
@@ -342,7 +353,7 @@ Flight stream, ingests every batch and flushes to durability on commit.
    durable, then closes it.
 
 Exactly-once delivery replaces the Arrow Flight stream with a persistent stream
-of JSON records, see [Exactly-once delivery](#exactly-once-delivery).
+of protobuf records, see [Exactly-once delivery](#exactly-once-delivery).
 
 </Accordion>
 <Accordion title="Write mechanics">
