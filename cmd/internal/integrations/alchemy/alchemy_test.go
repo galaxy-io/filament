@@ -109,3 +109,31 @@ func TestRequireOneTenant(t *testing.T) {
 		})
 	}
 }
+
+func TestFromEnvTokenURL(t *testing.T) {
+	t.Setenv("GALAXY_ALCHEMY_URL", "")
+	for raw, allowed := range map[string]bool{
+		"https://alchemy.example.com":                      true,
+		"http://alchemy-server:8780":                       true,
+		"http://alchemy-server.tenant-1.svc:8780":          true,
+		"http://alchemy-server.tenant-1.svc.cluster.local": true,
+		"http://localhost:8780":                            true,
+		"http://127.0.0.1:8780":                            true,
+		"http://[::1]:8780":                                true,
+		"http://alchemy.example.com":                       false,
+		"http://10.0.0.5:8780":                             false,
+		"http://alchemy.example.com.evil:8780/x.svc":       false,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("GALAXY_ALCHEMY_SERVER_URL", raw)
+			t.Setenv("GALAXY_ALCHEMY_TOKEN_FILE", "/t")
+			if _, err := FromEnv(); (err == nil) != allowed {
+				t.Fatalf("FromEnv err = %v, allowed want %v", err, allowed)
+			}
+			t.Setenv("GALAXY_ALCHEMY_TOKEN_FILE", "")
+			if _, err := FromEnv(); err != nil {
+				t.Fatalf("without a token every URL is fine, got %v", err)
+			}
+		})
+	}
+}

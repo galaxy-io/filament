@@ -48,6 +48,9 @@ func FromEnv() (Config, error) {
 	}
 	transport := http.DefaultTransport
 	if path := os.Getenv("GALAXY_ALCHEMY_TOKEN_FILE"); path != "" {
+		if err := checkTokenURL(url); err != nil {
+			return Config{}, err
+		}
 		transport = alchemy.BearerFile{Path: path, Base: transport}
 	}
 	httpClient := &http.Client{
