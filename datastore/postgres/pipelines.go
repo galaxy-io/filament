@@ -55,6 +55,7 @@ func (s *Store) CreatePipelineWithSchedule(ctx context.Context, p *ingestionv1.P
 		ExecutionMode:       int32(p.GetExecutionMode()),
 		WorkerConfiguration: workerCfg,
 		FailOnError:         p.GetFailOnError(),
+		DisableConformance:  p.GetDisableConformance(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: create pipeline: %w", err)
@@ -104,7 +105,11 @@ func (s *Store) UpdatePipeline(ctx context.Context, p *ingestionv1.Pipeline) (*i
 	if p.FailOnError != nil {
 		setting = pgtype.Bool{Bool: p.GetFailOnError(), Valid: true}
 	}
-	n, err := s.q.UpdatePipeline(ctx, sqlcgen.UpdatePipelineParams{TenantID: p.GetTenantId(), PipelineID: p.GetId(), Name: p.GetName(), Description: p.GetDescription(), ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: setting})
+	conformance := pgtype.Bool{}
+	if p.DisableConformance != nil {
+		conformance = pgtype.Bool{Bool: p.GetDisableConformance(), Valid: true}
+	}
+	n, err := s.q.UpdatePipeline(ctx, sqlcgen.UpdatePipelineParams{TenantID: p.GetTenantId(), PipelineID: p.GetId(), Name: p.GetName(), Description: p.GetDescription(), ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: setting, DisableConformance: conformance})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: update pipeline: %w", err)
 	}
@@ -127,6 +132,7 @@ func (s *Store) LoadPipeline(ctx context.Context, tenant filament.TenantID, id s
 	out := pipelineFromRow(row.ID, row.TenantID, row.Name, row.Description)
 	out.ExecutionMode = ingestionv1.ExecutionMode(row.ExecutionMode)
 	out.FailOnError = &row.FailOnError
+	out.DisableConformance = &row.DisableConformance
 	if row.CurrentVersionID.Valid {
 		out.CurrentVersion, err = s.LoadPipelineVersion(ctx, tenant, row.ID, 0)
 		if err != nil {
@@ -210,6 +216,7 @@ func (s *Store) ListPipelines(ctx context.Context, f filament.PipelineFilter) ([
 		out[i] = pipelineFromRow(row.ID, row.TenantID, row.Name, row.Description)
 		out[i].ExecutionMode = ingestionv1.ExecutionMode(row.ExecutionMode)
 		out[i].FailOnError = &row.FailOnError
+		out[i].DisableConformance = &row.DisableConformance
 		if row.CurrentVersionID.Valid {
 			out[i].CurrentVersion, err = s.LoadPipelineVersion(ctx, filament.TenantID(row.TenantID), row.ID, 0)
 			if err != nil {

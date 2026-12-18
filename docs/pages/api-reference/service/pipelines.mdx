@@ -95,6 +95,11 @@ pipeline's workers. The pipeline has no graph until the first
 resource and commits the others. Set it to true to stop the run at the first
 resource failure. Runs inherit the setting unless their options override it.
 
+`disable_conformance` defaults to false. A run then fits values to the
+destination's types and counts what it changed. Set it to true to fail a
+resource on the first value the destination cannot store. See
+[type conformance](/pages/guides/concepts/conformance).
+
 ## CreatePipelineVersion
 
 The only way to change what a pipeline does. The server.
@@ -116,6 +121,7 @@ new version. Worker settings live on the pipeline so changing CPU or memory
 does not move the pipeline to a new set of resource checkpoints. Renaming a
 pipeline also leaves its graph unchanged. Set `fail_on_error` to change how
 future runs handle a resource failure, or omit it to keep the saved value.
+`disable_conformance` works the same way.
 
 ## GetPipeline, ListPipelines, versions
 

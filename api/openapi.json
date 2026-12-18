@@ -2802,6 +2802,39 @@
         "additionalProperties": false,
         "description": "ConfigSchema describes the configuration accepted by a connector."
       },
+      "ingestion.v1.ConformedValues": {
+        "type": "object",
+        "properties": {
+          "column": {
+            "type": "string",
+            "title": "column"
+          },
+          "rule": {
+            "type": "string",
+            "title": "rule",
+            "description": "rule names what was altered and why, such as decimal.nan."
+          },
+          "action": {
+            "type": "string",
+            "title": "action",
+            "description": "action is what the rule did to the value, such as null or round."
+          },
+          "values": {
+            "type": "string",
+            "title": "values",
+            "format": "int64"
+          },
+          "repeatedValues": {
+            "type": "string",
+            "title": "repeated_values",
+            "format": "int64",
+            "description": "Sum values minus repeated across rules to get the distinct total."
+          }
+        },
+        "title": "ConformedValues",
+        "additionalProperties": false,
+        "description": "ConformedValues counts the values one conformance rule altered in one\n column. It carries no row values."
+      },
       "ingestion.v1.Connection": {
         "type": "object",
         "properties": {
@@ -3126,6 +3159,11 @@
             "type": "boolean",
             "title": "fail_on_error",
             "description": "Defaults to false, which isolates resource failures in bounded runs."
+          },
+          "disableConformance": {
+            "type": "boolean",
+            "title": "disable_conformance",
+            "description": "Defaults to false, which fits values to the sink's types and counts them."
           }
         },
         "title": "CreatePipelineRequest",
@@ -4623,6 +4661,14 @@
             ],
             "title": "fail_on_error",
             "description": "fail_on_error stops a bounded run at its first resource failure. False\n isolates a failed resource and lets the others finish, so the run can end\n completed with failed resources. Change-stream routes always stop.\n Pipelines created before this setting existed are true."
+          },
+          "disableConformance": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "title": "disable_conformance",
+            "description": "disable_conformance fails a resource on the first value the sink's types\n cannot store. False alters such a value to its best fit and counts it on\n the run. Lossless changes, such as widening an integer, always apply."
           }
         },
         "title": "Pipeline",
@@ -5521,6 +5567,12 @@
             },
             "title": "failed_resources",
             "description": "failed_resources names the resources that failed in this run. A completed\n run with failed resources isolated them and committed the rest."
+          },
+          "alteredValues": {
+            "type": "string",
+            "title": "altered_values",
+            "format": "int64",
+            "description": "altered_values counts the values this run changed to fit the sink's\n types, across every resource. The run's resources carry the breakdown."
           }
         },
         "title": "RunInfo",
@@ -5677,6 +5729,20 @@
           "error": {
             "type": "string",
             "title": "error"
+          },
+          "alteredValues": {
+            "type": "string",
+            "title": "altered_values",
+            "format": "int64",
+            "description": "altered_values counts the values changed to fit the sink's types. It is\n a distinct count. One value may appear under several rules."
+          },
+          "conformed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.ConformedValues"
+            },
+            "title": "conformed",
+            "description": "conformed breaks altered_values down by column and rule."
           }
         },
         "title": "RunResourceState",
@@ -6076,6 +6142,14 @@
               "null"
             ],
             "title": "fail_on_error",
+            "description": "Omit to preserve the saved setting."
+          },
+          "disableConformance": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "title": "disable_conformance",
             "description": "Omit to preserve the saved setting."
           }
         },

@@ -29,6 +29,7 @@ const DefaultDrainTimeout = 30 * time.Second
 // ContinuousConfig configures an admitted serial attempt. RunOne handles only
 // bounded runs. Write intent is resolved by the shared stream planner. Schemas default to the configured source.
 type ContinuousConfig struct {
+	conformance    *pipeline.Conformance
 	messagePolicy  schema.Policy
 	messageSchemas map[string]schema.MessageLayout
 	transform      *transform.Definition
@@ -487,7 +488,11 @@ func continuousSinkSchema(cfg *ContinuousConfig, resource string, source rowmode
 			source = plan.Schema()
 		}
 	}
-	return auditSchema(source, audit.CDC, audit.CDCAppend)
+	shaped, err := auditSchema(source, audit.CDC, audit.CDCAppend)
+	if err != nil {
+		return rowmodel.Schema{}, err
+	}
+	return landedSchema(cfg.conformance, resource, shaped)
 }
 
 // prepareContinuousTransform parses the stream's transform and resolves the
@@ -579,8 +584,13 @@ func prepareContinuousConnectors(ctx context.Context, cfg *ContinuousConfig) (fi
 	}
 	cfg.Schemas = schemas
 	_, cfg.truncates = cfg.Sink.(filament.BaselineSink)
+	opened := cfg.Sink
 	cfg.Sink = newBoundarySink(cfg.Sink, cfg.NewSink)
 	if err := cfg.Sink.Open(ctx, sinkSpec); err != nil {
+		return filament.IngestionPlan{}, err
+	}
+	cfg.conformance = conformanceFor(cfg.Spec, cfg.Source, opened)
+	if err := loadDestinations(ctx, cfg.conformance, opened, cfg.Spec, nil); err != nil {
 		return filament.IngestionPlan{}, err
 	}
 	return plan, nil
@@ -615,7 +625,7 @@ func continuousAudit(spec filament.RunSpec) pipeline.AuditConfig {
 func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*pipeline.Pipeline, error) {
 	spec := cfg.Spec
 	audit := continuousAudit(spec)
-	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit, Transform: cfg.transform, Contracts: cfg.contracts, Functions: cfg.Functions, FunctionBatch: cfg.FunctionBatch}
+	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit, Conformance: cfg.conformance, Transform: cfg.transform, Contracts: cfg.contracts, Functions: cfg.Functions, FunctionBatch: cfg.FunctionBatch}
 	if schemaSink, ok := cfg.Sink.(filament.Schematized); ok {
 		// The pipeline hands over the layout the sink receives, so compare
 		// against the planned schema transformed and shaped the same way.

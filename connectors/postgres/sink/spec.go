@@ -33,10 +33,11 @@ func (t *Sink) Spec() filament.SinkSpec {
 
 func postgresWriteCapabilities() []filament.WritePolicyCapability {
 	policies := filament.WriteCapabilities(filament.IngestionFullReplace, filament.IngestionFullAppend, filament.IngestionFullUpsert, filament.IngestionIncrementalUpsert, filament.IngestionCDCMerge, filament.IngestionCDCAppend)
-	// Batch-durable policies stay first for bounded planning. Continuous planning
-	// prefers these transaction-durable alternatives and also accepts saved policies.
-	for _, p := range policies {
+	// Replacements are always staged. Other bounded modes keep their batch
+	// durability, with transactional alternatives for continuous planning.
+	for i, p := range policies {
 		if p.Mode == filament.WriteReplace {
+			policies[i].Durability = filament.DurabilityAfterCommit
 			continue
 		}
 		p.Durability = filament.DurabilityAfterCommit

@@ -68,8 +68,7 @@ func (c *Compiler) Compile(ctx context.Context, tenant filament.TenantID, pipeli
 	if err != nil {
 		return nil, err
 	}
-	options.Execution = execution
-	options.IsolateResourceFailures = isolatesResourceFailures(pipeline, overrides.FailOnError, execution)
+	options = pipelineOptions(options, pipeline, overrides.FailOnError, execution)
 	worker, err := resolveWorkerConfiguration(workerCfg, pipeline)
 	if err != nil {
 		return nil, err
@@ -164,6 +163,15 @@ func (c *Compiler) Compile(ctx context.Context, tenant filament.TenantID, pipeli
 		}})
 	}
 	return compiled, nil
+}
+
+// pipelineOptions stamps the settings a run takes from its pipeline onto its
+// options, with the execution mode the run resolved to.
+func pipelineOptions(options filament.RunOptions, pipeline *ingestionv1.Pipeline, failOnError *bool, execution filament.ExecutionMode) filament.RunOptions {
+	options.Execution = execution
+	options.IsolateResourceFailures = isolatesResourceFailures(pipeline, failOnError, execution)
+	options.DisableConformance = pipeline.GetDisableConformance()
+	return options
 }
 
 // isolatesResourceFailures resolves fail_on_error for a run: the run's

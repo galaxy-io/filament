@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
@@ -209,9 +208,7 @@ func preserveLegacyTypes(desired *rowmodel.Schema, actual rowmodel.Schema) {
 	}
 }
 
-// reconcileSchema converges from the actual table on every retry. Additions and
-// replace-mode truncation share one transaction, after the entire diff is allowed.
-// There is no separately persisted migration phase that can disagree with DDL.
+// reconcileSchema applies approved DDL without clearing the previous snapshot.
 func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, createSQL string) error {
 	var tx pgx.Tx
 	own := t.session.active == nil
@@ -247,11 +244,6 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, cr
 		return err
 	}
 
-	if t.modeFor(desired.Resource) == filament.WriteReplace {
-		if _, err := tx.Exec(ctx, "TRUNCATE "+qualified); err != nil {
-			return err
-		}
-	}
 	if own {
 		return tx.Commit(ctx)
 	}

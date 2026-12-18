@@ -6,6 +6,7 @@ import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import ScrollArea from "@galaxy-io/dls/layout/ScrollArea";
 
 import PipelineSettingsPageAdvanced from "@/pages/pipelines/settings/PipelineSettingsPageAdvanced";
+import PipelineSettingsPageConformance from "@/pages/pipelines/settings/PipelineSettingsPageConformance";
 import PipelineSettingsPageDanger from "@/pages/pipelines/settings/PipelineSettingsPageDanger";
 import PipelineSettingsPageGeneral from "@/pages/pipelines/settings/PipelineSettingsPageGeneral";
 import PipelineSettingsPageNotifications from "@/pages/pipelines/settings/PipelineSettingsPageNotifications";
@@ -41,6 +42,9 @@ const PipelineSettingsPage: FC = () => {
         <PipelineSettingsPageSchedule />
         <PipelineSettingsPageNotifications />
         <PipelineSettingsPageResourceFailures key={String(data.pipeline.failOnError)} />
+        <PipelineSettingsPageConformance
+          key={`${data.pipeline.id}:${data.pipeline.disableConformance}`}
+        />
         <PipelineSettingsPageAdvanced />
         <PipelineSettingsPageDanger />
       </Flex>
