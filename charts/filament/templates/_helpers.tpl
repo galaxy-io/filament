@@ -135,18 +135,10 @@ app.kubernetes.io/component: server
 {{- join "," $pairs -}}
 {{- end -}}
 
-{{/*
-Whether calls to Alchemy carry a projected service account token: an audience
-is set and Alchemy is configured.
-*/}}
 {{- define "filament.alchemyToken.enabled" -}}
 {{- if and .Values.alchemy.tokenAudience (.Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy) -}}true{{- end -}}
 {{- end -}}
 
-{{/*
-The Alchemy token's volume and mount. The kubelet rotates the token in place,
-and GALAXY_ALCHEMY_TOKEN_FILE names it.
-*/}}
 {{- define "filament.alchemyToken.volume" -}}
 - name: alchemy-token
   projected:

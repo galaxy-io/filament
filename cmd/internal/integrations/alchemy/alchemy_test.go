@@ -84,20 +84,22 @@ func TestFromEnvTokenNotRedirected(t *testing.T) {
 }
 
 func TestRequireOneTenant(t *testing.T) {
+	token := func(env map[string]string) map[string]string {
+		env["GALAXY_ALCHEMY_TOKEN_FILE"] = "/t"
+		env["GALAXY_ALCHEMY_SERVER_URL"] = "http://alchemy"
+		return env
+	}
 	for name, tc := range map[string]struct {
 		env     map[string]string
 		refused bool
 	}{
-		"no token file, any provider": {env: map[string]string{"AUTH_PROVIDER": "keycloak"}},
-		"authentication off":          {env: map[string]string{"GALAXY_ALCHEMY_TOKEN_FILE": "/t"}},
-		"proxy pinned to a tenant": {env: map[string]string{
-			"GALAXY_ALCHEMY_TOKEN_FILE": "/t", "AUTH_PROVIDER": "proxy", "AUTH_PROXY_TENANT": "tenant-1",
-		}},
-		"proxy serving every tenant": {refused: true, env: map[string]string{
-			"GALAXY_ALCHEMY_TOKEN_FILE": "/t", "AUTH_PROVIDER": "proxy",
-		}},
-		"keycloak": {refused: true, env: map[string]string{"GALAXY_ALCHEMY_TOKEN_FILE": "/t", "AUTH_PROVIDER": "keycloak"}},
-		"zitadel":  {refused: true, env: map[string]string{"GALAXY_ALCHEMY_TOKEN_FILE": "/t", "AUTH_PROVIDER": "zitadel"}},
+		"no token file, any provider": {env: map[string]string{"AUTH_PROVIDER": "keycloak", "GALAXY_ALCHEMY_SERVER_URL": "http://alchemy"}},
+		"token file, alchemy off":     {env: map[string]string{"AUTH_PROVIDER": "keycloak", "GALAXY_ALCHEMY_TOKEN_FILE": "/t"}},
+		"authentication off":          {env: token(map[string]string{})},
+		"proxy pinned to a tenant":    {env: token(map[string]string{"AUTH_PROVIDER": "proxy", "AUTH_PROXY_TENANT": "tenant-1"})},
+		"proxy serving every tenant":  {refused: true, env: token(map[string]string{"AUTH_PROVIDER": "proxy"})},
+		"keycloak":                    {refused: true, env: token(map[string]string{"AUTH_PROVIDER": "keycloak"})},
+		"zitadel":                     {refused: true, env: token(map[string]string{"AUTH_PROVIDER": "zitadel"})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := RequireOneTenant(func(k string) string { return tc.env[k] })

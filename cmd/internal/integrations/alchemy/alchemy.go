@@ -63,13 +63,13 @@ func FromEnv() (Config, error) {
 	return Config{Client: client, Functions: client, FunctionBatch: batch}, nil
 }
 
-// RequireOneTenant refuses GALAXY_ALCHEMY_TOKEN_FILE unless this deployment
-// serves one tenant: authentication off, or AUTH_PROVIDER=proxy pinned by
-// AUTH_PROXY_TENANT. Alchemy answers a token's caller in the one tenant it
+// RequireOneTenant refuses GALAXY_ALCHEMY_TOKEN_FILE with Alchemy configured
+// unless this deployment serves one tenant: authentication off, or
+// AUTH_PROVIDER=proxy pinned by AUTH_PROXY_TENANT. Alchemy answers a token's caller in the one tenant it
 // serves, so calls for any other tenant would land there. The server reads
 // the authentication variables, so it checks this for every process.
 func RequireOneTenant(getenv func(string) string) error {
-	if getenv("GALAXY_ALCHEMY_TOKEN_FILE") == "" {
+	if getenv("GALAXY_ALCHEMY_TOKEN_FILE") == "" || cmp.Or(getenv("GALAXY_ALCHEMY_SERVER_URL"), getenv("GALAXY_ALCHEMY_URL")) == "" {
 		return nil
 	}
 	switch provider := getenv("AUTH_PROVIDER"); {

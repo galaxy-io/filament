@@ -81,7 +81,7 @@ data:
   {{- end }}
 
   # Alchemy
-  {{- if and .Values.alchemy.tokenAudience .Values.auth.enabled (or (ne .Values.auth.type "proxy") (not .Values.auth.proxy.tenant)) }}
+  {{- if and (include "filament.alchemyToken.enabled" .) .Values.auth.enabled (or (ne .Values.auth.type "proxy") (not .Values.auth.proxy.tenant)) }}
   {{- fail "alchemy.tokenAudience needs auth.enabled=false, or auth.type=proxy with auth.proxy.tenant: Alchemy answers the token in the one tenant it serves" }}
   {{- end }}
   {{- with .Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy }}

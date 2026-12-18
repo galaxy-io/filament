@@ -218,7 +218,7 @@ Filament's `AUTH_PROXY_TENANT` and Alchemy's must name the same tenant. Nothing
 compares them, and a mismatch lets this tenant's people list and run the other
 tenant's functions. With authentication off, anyone who can reach Filament acts
 in Alchemy as Filament's service accounts. Pin only a deployment that holds one
-tenant's pipelines: schedules another tenant left behind keep running, and
+tenant's pipelines. Schedules another tenant left behind keep running, and
 their Alchemy calls land in the pinned tenant.
 </Warning>
 
@@ -375,6 +375,7 @@ sets them from its `worker` values.
 | `K8S_NAMESPACE` | ServiceAccount namespace | Namespace in which to create Jobs |
 | `K8S_KUBECONFIG` | in-cluster configuration | Kubeconfig path. Falls back to `KUBECONFIG` |
 | `K8S_WORKER_SERVICE_ACCOUNT` | namespace default | ServiceAccount assigned to worker pods |
+| `K8S_WORKER_ALCHEMY_TOKEN_AUDIENCE` | unset | Audience of a projected service account token each worker pod calls Alchemy with, read as `GALAXY_ALCHEMY_TOKEN_FILE`. Unset gives workers no token |
 | `K8S_WORKER_APP_NAME` | `filament` | Value of the worker's `app.kubernetes.io/name` label |
 | `K8S_WORKER_INSTANCE` | unset | Value of the worker's `app.kubernetes.io/instance` label |
 | `K8S_WORKER_IMAGE_PULL_POLICY` | `IfNotPresent` | Worker image pull policy |
