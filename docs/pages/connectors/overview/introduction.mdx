@@ -26,6 +26,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [RabbitMQ](/pages/connectors/sources/rabbitmq) | `rabbitmq` | No | Continuous RabbitMQ Streams consumption (alpha) |
 | [Webhook](/pages/connectors/sources/webhook) | `webhook` | No | Continuous, append-only events over HTTP |
 | [Apollo](/pages/connectors/sources/apollo) | `apollo` | Yes | Full |
+| [App Store Connect](/pages/connectors/sources/appstoreconnect) | `appstoreconnect` | Yes | Full, incremental |
 | [Asana](/pages/connectors/sources/asana) | `asana` | Yes | Full, Incremental |
 | [Airtable](/pages/connectors/sources/airtable) | `airtable` | Yes | Full |
 | [Attio](/pages/connectors/sources/attio) | `attio` | Yes | Full |
@@ -218,6 +219,15 @@ export const CONNECTORS = [
     "preview": true,
     "note": "Full",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-apollo-light.svg"
+  },
+  {
+    "name": "App Store Connect",
+    "id": "appstoreconnect",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/appstoreconnect",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-apple-light.svg"
   },
   {
     "name": "Asana",
