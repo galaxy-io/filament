@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/modules/identity"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/datastore/sqlite"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/registry"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/worker"
@@ -121,7 +121,7 @@ func (appendSink) Spec() filament.SinkSpec {
 // testCtx scopes a handler call to the default tenant the way the auth
 // interceptor would.
 func testCtx() context.Context {
-	return identity.WithTenant(context.Background(), filament.DefaultTenantID)
+	return identity.WithTenant(context.Background(), string(filament.DefaultTenantID))
 }
 
 // leverAPI builds a server with one standard source connection, one CDC

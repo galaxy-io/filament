@@ -1,0 +1,106 @@
+---
+title: "Engine internals"
+description: "How a batch moves, how integrity is proven, and how progress and state are stored. For people who build on or contribute to Filament."
+---
+
+For the overview, see [Architecture](/pages/guides/concepts/architecture) and [Integrity and checkpoints](/pages/guides/concepts/integrity-and-checkpoints).
+
+## The batch path
+
+```text Data path
+source → typed row builder → bounded Arrow batch → writer pool → sink.Apply
+```
+
+- A source opens a typed Arrow builder for one `(resource, part)`, writes rows into it and flushes when the builder reaches a configured limit.
+- A part is a unit of source work, such as a snapshot range or a stream partition. Each batch belongs to a part, so its progress is tracked on its own.
+- The batch moves through a bounded channel to a writer, which calls the sink.
+
+### Backpressure and parallelism
+
+- The handoff to writers is bounded. If `sink.Apply` can't keep up, the source blocks while it flushes a builder.
+- `snapshot_parallelism` sets the size of the writer pool. The source can also use it when it plans snapshot work.
+- It doesn't split or hash rows. The source still decides how many parts to create.
+- Filament forces the writer count to one when a route contains CDC, incremental or other checkpointed work.
+
+## Integrity
+
+| Evidence | Boundary covered | Event |
+| --- | --- | --- |
+| `WriteReceipt.WriteCRC` | The borrowed Arrow batch across the call to `Apply` | `batch.integrity_verified` |
+| `WriteReceipt.EncodedCRC` | The sink's final serialized payload before transport | `batch.encoded_integrity_verified` |
+
+- Just before `Sink.Apply`, the pipeline calculates a CRC32-C checksum over the batch's Arrow buffers, its row and column counts, and its insert, update and delete operations.
+- The sink recalculates that checksum at its final in-memory boundary and returns it as `WriteCRC`.
+- A mismatch publishes `batch.chunk_divergence` and fails the run.
+- The check is sensitive to row order, column order, nulls, values and operations.
+- Sinks that advertise encoded integrity also checksum the exact bytes handed to their transport. Filament requires that evidence from those sinks.
+- These checks don't read data back from PostgreSQL, S3, Iceberg or any other destination. Acknowledgement, transactions and read-after-write checks are specific to each connector.
+
+## Checkpoints
+
+```text Checkpoint path
+source position → batch.written → tracker → durable checkpoint
+```
+
+- Each flushed batch carries the position of its last row. After the sink accepts the batch, that position goes on the `batch.written` fact.
+- The tracker combines those deltas into the resource's current checkpoint.
+- The runner creates or reloads the checkpoint plan before extraction. That freezes source decisions such as shard boundaries, so a resumed attempt reads the same plan.
+
+| Scope | Purpose |
+| --- | --- |
+| Run-scoped | Lets the same logical run resume a checkpointed snapshot |
+| Route | Carries incremental or CDC progress from one successful run to the next. Keyed to an immutable pipeline version and route. |
+
+### When progress becomes durable
+
+| Case | Rule |
+| --- | --- |
+| Accepted batches stay recoverable after `Apply` | A fully checkpointed, idempotent run can resume within the same logical run |
+| Incremental and CDC route checkpoints | Durable only at a committed completion or a committed pause. A failed run doesn't advance what the next run uses. |
+| A sink that makes data durable only at `Commit` | Progress isn't saved before that commit succeeds |
+| Continuous runs | Progress is saved through an epoch certificate after the destination commits |
+
+- As batches are accepted, the tracker updates the run's candidate checkpoint and periodically saves progress that is already safe.
+- It also saves safe progress when a resource or run finishes.
+
+Cursor formats differ by connector. Examples are ordered keys, completed ranges, incremental watermarks with primary key tie-breakers and replication log positions.
+
+## Commits and aborts
+
+| Run | How it ends |
+| --- | --- |
+| Bounded, on success | `Commit`. CDC positions and other progress that depends on a commit are saved only after it succeeds. |
+| Bounded, on a failure that can't be resumed, or a cancel | `Abort`, on a bounded cleanup context |
+| Bounded, on a resumable extraction failure | Durable progress is kept, not aborted |
+| Continuous | The coordinator commits successive epochs on the same open sessions |
+
+In a continuous run, the source establishes which input is covered. The pipeline establishes that the writes and integrity checks finished. The sink establishes durability. The coordinator checks that those accounts agree before it saves progress.
+
+## Events and stored state
+
+- The runner publishes events such as `run.started`, `batch.written` and `resource.completed`.
+- For bounded runs, the tracker uses those events to update stored progress, totals and checkpoints.
+- Continuous progress is saved directly through the streaming runtime's epoch commits. Its activity events report that progress, and replaying them isn't what makes it durable.
+- The API and scheduler write a new run's requested state directly. After that, the tracker is the only writer of a bounded run's state.
+- A pause, resume or cancel that needs no worker is published as a command event. The tracker applies it in order with the worker's events, so a slower update can't restore the status the command replaced.
+
+```mermaid
+flowchart LR
+    API[API or scheduler] --> State[(run state)]
+    API -- requested/command fact --> Bus[(event bus)]
+    Bus --> Runner[runner.RunOne]
+    Runner -- execution facts --> Bus
+    Bus --> Tracker[tracker]
+    Tracker --> State
+```
+
+## Where the code lives
+
+| Package or module | Owns |
+| --- | --- |
+| Root `filament` package | Connector and run contracts |
+| `runner` | Bounded runs and continuous epochs |
+| `pipeline` | The bounded Arrow handoff and the writer pool |
+| Control plane modules | Scheduling, dispatch, tracking and stale worker detection |
+| Stream supervisor | Admits continuous worker attempts and reconciles them with the requested execution state |
+| Connectors | Register independently and implement only the capabilities they advertise |

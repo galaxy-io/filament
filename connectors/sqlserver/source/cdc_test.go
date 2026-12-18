@@ -134,7 +134,7 @@ func TestChangeQuery(t *testing.T) {
 	b.plan = readPlan{inst: &ib, stop: mustLSN(t, "00000014000000000000")}
 
 	end := mustLSN(t, "00000020000000000000")
-	q, args := changeQuery([]*cdcTable{a, b}, end)
+	q, args := changeQuery([]*cdcTable{a, b}, func(ct *cdcTable) lsn { return ct.floor }, end)
 	for _, want := range []string{
 		"SELECT [__$start_lsn] AS [s], [__$command_id] AS [c], [__$seqval] AS [q], [__$operation] AS [o], 0 AS [t], [id] AS [f0_0], [v] AS [f0_1], CAST(NULL AS hierarchyid).ToString() AS [f1_0] FROM [cdc].[dbo_a_CT] WHERE [__$start_lsn] > @p1 AND [__$start_lsn] <= @p2",
 		"UNION ALL\nSELECT [__$start_lsn] AS [s], CAST(0 AS int) AS [c], [__$seqval] AS [q], [__$operation] AS [o], 1 AS [t], CAST(NULL AS int), CAST(NULL AS int), [k].ToString() FROM [cdc].[dbo_b_CT] WHERE [__$start_lsn] > @p3 AND [__$start_lsn] <= @p4",
@@ -170,7 +170,6 @@ func TestChangeGroups(t *testing.T) {
 }
 
 func TestCaptureIdleSince(t *testing.T) {
-	baseline := captureProgress{session: 2, empty: 4}
 	for _, tc := range []struct {
 		name string
 		now  captureProgress
@@ -182,9 +181,31 @@ func TestCaptureIdleSince(t *testing.T) {
 		{"fresh session that captured", captureProgress{session: 3, empty: 0, fresh: true}, false},
 		{"no scan yet", captureProgress{}, false},
 	} {
-		if got := tc.now.idleSince(baseline); got != tc.want {
+		baseline := captureProgress{session: 2, empty: 4}
+		if got := tc.now.idleSince(&baseline); got != tc.want {
 			t.Errorf("%s: idleSince = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// An empty session that began before the log end was read, and shows up only
+// after it, counts by the empty scans it makes once it shows up.
+func TestCaptureIdleLateSession(t *testing.T) {
+	baseline := captureProgress{session: 692}
+	for i, tc := range []struct {
+		now  captureProgress
+		want bool
+	}{
+		{captureProgress{session: 693, empty: 2}, false},
+		{captureProgress{session: 693, empty: 3}, false},
+		{captureProgress{session: 693, empty: 4}, true},
+	} {
+		if got := tc.now.idleSince(&baseline); got != tc.want {
+			t.Errorf("poll %d: idleSince = %v, want %v", i, got, tc.want)
+		}
+	}
+	if baseline.session != 693 || baseline.empty != 2 {
+		t.Fatalf("baseline = %+v", baseline)
 	}
 }
 

@@ -3,10 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/connectors/http/manifest"
 	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/webhooks/inbox"
 	"github.com/galaxy-io/filament/webhooks/stream"
@@ -147,6 +151,93 @@ func TestWebhookDeliveriesProjectLikeResponses(t *testing.T) {
 	}
 }
 
+// A webhook field with a delivery key reads what Filament recorded about the
+// delivery, so a header-only provider ID can key the row. The body is left
+// alone: its own delivery object stays readable by path and in the remainder.
+func TestWebhookFieldsReadDeliveryMetadata(t *testing.T) {
+	ctx := context.Background()
+	src := NewManifest([]byte(`version: 1
+name: forms
+display_name: Forms
+description: Delivery metadata fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+webhook:
+  verifier: {profile: standard_webhooks}
+resources:
+  - name: orders
+    path: /orders
+    primary_key: [id]
+    fields: {id: string}
+  - name: submissions_webhook
+    mode: webhook
+    records: $.items
+    primary_key: [event_id]
+    fields:
+      submission_id: {delivery: provider_id, type: string}
+      delivery_id: {delivery: id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      event_id: string
+      email: string
+      carrier: {path: delivery.carrier, type: string}
+      raw: {path: $, type: json, mode: remainder}
+`))
+	if src.manifestErr != nil {
+		t.Fatal(src.manifestErr)
+	}
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"ingestion": filament.IngestionBoth})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(ctx) })
+
+	sink := &collectSink{}
+	accepted := time.Date(2026, 12, 13, 10, 30, 0, 123000000, time.UTC)
+	err := src.writeDeliveries(ctx, newRowSink(ctx, src, sink), []stream.Delivery{{Delivery: inbox.Delivery{
+		ID: "d1", ProviderDeliveryID: "sub_42", AcceptedAt: accepted, Resource: "submissions_webhook",
+		Body: []byte(`{"items":[
+			{"event_id":"event-1","email":"ada@example.com","delivery":{"carrier":"ups","id":"from-body"}},
+			{"event_id":"event-2","email":"bob@example.com","delivery":{"carrier":"dhl"},"extra":1}]}`),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.records) != 2 {
+		t.Fatalf("rows = %d, want 2", len(sink.records))
+	}
+	for i, want := range []struct{ id, email, carrier string }{{"event-1", "ada@example.com", "ups"}, {"event-2", "bob@example.com", "dhl"}} {
+		var row struct {
+			SubmissionID string         `json:"submission_id"`
+			DeliveryID   string         `json:"delivery_id"`
+			ReceivedAt   string         `json:"received_at"`
+			Email        string         `json:"email"`
+			Carrier      string         `json:"carrier"`
+			Raw          map[string]any `json:"raw"`
+		}
+		if err := json.Unmarshal(sink.records[i].Data, &row); err != nil {
+			t.Fatal(err)
+		}
+		// Every record of one delivery carries the same metadata.
+		if row.SubmissionID != "sub_42" || row.DeliveryID != "d1" || row.Email != want.email || row.Carrier != want.carrier {
+			t.Fatalf("row %d = %s", i, sink.records[i].Data)
+		}
+		if got, err := time.Parse(time.RFC3339Nano, row.ReceivedAt); err != nil || !got.Equal(accepted) {
+			t.Fatalf("row %d received_at = %q, want %s", i, row.ReceivedAt, accepted)
+		}
+		if sink.records[i].ID != want.id {
+			t.Fatalf("row %d key = %q, want %q", i, sink.records[i].ID, want.id)
+		}
+	}
+	var first struct {
+		Raw map[string]any `json:"raw"`
+	}
+	_ = json.Unmarshal(sink.records[0].Data, &first)
+	// The remainder drops only what a path projected, never delivery metadata.
+	if body, _ := first.Raw["delivery"].(map[string]any); body["id"] != "from-body" || body["carrier"] != nil {
+		t.Fatalf("remainder = %v, want the unprojected delivery.id kept", first.Raw)
+	}
+}
+
 // A delivery that does not decode as its resource is rejected and counted,
 // whole, and the deliveries after it are still written.
 func TestWebhookUndecodableDeliveriesAreSkipped(t *testing.T) {
@@ -204,16 +295,17 @@ type discarded struct{}
 func (discarded) Observe(context.Context, float64, ...string) {}
 func (discarded) Set(context.Context, float64, ...string)     {}
 
-// A manifest that only receives webhooks makes no requests, so testing its
-// connection succeeds without a probe. The base URL is unreachable on purpose.
-func TestWebhookOnlyManifestPassesConnectionTest(t *testing.T) {
+// A manifest that only receives webhooks makes no requests. It needs no
+// connection block, offers no ingestion choice, and every connection of its
+// source receives webhooks, whatever its config says.
+func TestWebhookOnlyManifest(t *testing.T) {
+	ctx := context.Background()
 	src := NewManifest([]byte(`version: 1
 name: hooks_only
 display_name: Hooks only
 description: Webhook-only fixture.
 dark_logo_url: https://example.com/dark.svg
 light_logo_url: https://example.com/light.svg
-connection: {base_url: "http://127.0.0.1:1"}
 webhook:
   verifier: {profile: standard_webhooks}
 resources:
@@ -225,13 +317,81 @@ resources:
 	if src.manifestErr != nil {
 		t.Fatal(src.manifestErr)
 	}
-	if err := src.TestConnection(context.Background(), filament.NewConfig(map[string]any{"ingestion": filament.IngestionBoth})); err != nil {
-		t.Fatalf("webhook-only connection test: %v", err)
+	spec := src.Spec()
+	if spec.Webhook == nil || spec.Webhook.IngestionField != "" || !spec.Webhook.Enabled(filament.NewConfig(nil)) {
+		t.Fatalf("webhook spec = %+v, want webhooks for every connection", spec.Webhook)
+	}
+	for _, field := range spec.Config.Fields {
+		if field.Name == manifest.IngestionField {
+			t.Fatal("webhook-only source offers an ingestion choice")
+		}
+	}
+	// With no bounded policies the server offers only a stream.
+	if len(spec.Modes) != 0 || len(spec.SourcePolicies) != 0 || spec.Stream == nil {
+		t.Fatalf("webhook-only spec modes %v policies %v stream %v, want a stream only", spec.Modes, spec.SourcePolicies, spec.Stream)
+	}
+	if mixed := NewManifest([]byte(webhookManifest)).Spec(); len(mixed.SourcePolicies) == 0 || mixed.Stream == nil {
+		t.Fatalf("mixed manifest policies %v stream %v, want bounded and stream", mixed.SourcePolicies, mixed.Stream)
+	}
+	// A stale ingestion value cannot turn the connection into an API reader.
+	for _, cfg := range []filament.Config{
+		filament.NewConfig(map[string]any{}),
+		filament.NewConfig(map[string]any{"ingestion": filament.IngestionAPI}),
+	} {
+		if err := src.Validate(cfg); err != nil {
+			t.Fatalf("validate: %v", err)
+		}
+		if err := src.TestConnection(ctx, cfg); err != nil {
+			t.Fatalf("connection test: %v", err)
+		}
+		if err := src.Configure(ctx, cfg); err != nil {
+			t.Fatalf("configure: %v", err)
+		}
+		res, err := src.Discover(ctx, filament.DiscoverOpts{})
+		if err != nil || len(res.Resources) != 1 || res.Resources[0].Name != "events_webhook" {
+			t.Fatalf("discover = %+v, %v", res.Resources, err)
+		}
+		plan, err := src.PlanReplicationStream(filament.ReplicationStreamPlanningRequest{
+			Execution: filament.ExecutionContinuous, ReplicationStreamID: "stream-1", SourceConnectionID: "source-1",
+			Config: cfg, Resources: []string{"events_webhook"},
+		})
+		if err != nil || plan.ConsumerName != "webhook-stream-1" {
+			t.Fatalf("plan stream = %#v, %v", plan, err)
+		}
+		err = src.Extract(ctx, &collectSink{}, filament.ExtractOpts{})
+		if err == nil || !strings.Contains(err.Error(), "reads only webhooks") || strings.Contains(err.Error(), "ingestion") {
+			t.Fatalf("extract: %v", err)
+		}
 	}
 }
 
 // A connection that reads only webhooks needs none of the manifest's API
 // config, makes no probe request, and cannot run API resources.
+// The manifest-path source cannot receive webhooks, so a manifest with only
+// webhook resources would leave it with nothing to read.
+func TestManifestPathSourceRejectsWebhookOnlyManifest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.yaml")
+	if err := os.WriteFile(path, []byte(`version: 1
+name: hooks_only
+display_name: Hooks only
+description: Webhook-only fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+webhook:
+  verifier: {profile: standard_webhooks}
+resources:
+  - name: events_webhook
+    mode: webhook
+    fields: {id: string}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := New().Configure(context.Background(), filament.NewConfig(map[string]any{"manifest_path": path}))
+	if err == nil || !strings.Contains(err.Error(), "only webhook resources") {
+		t.Fatalf("configure: %v", err)
+	}
+}
+
 func TestWebhookOnlyConnectionNeedsNoAPIConfig(t *testing.T) {
 	ctx := context.Background()
 	src := catalogSource(t, "posthog@unversioned")

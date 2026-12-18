@@ -21,30 +21,18 @@ export declare namespace FilamentClient {
 
 export class FilamentClient {
     protected readonly _options: NormalizedClientOptionsWithAuth<FilamentClient.Options>;
-    protected _auth: AuthClient | undefined;
-    protected _serviceAccount: ServiceAccountClient | undefined;
-    protected _member: MemberClient | undefined;
     protected _connection: ConnectionClient | undefined;
     protected _pipeline: PipelineClient | undefined;
     protected _connector: ConnectorClient | undefined;
     protected _ingestionV1Ingestionservice: IngestionV1IngestionserviceClient | undefined;
     protected _run: RunClient | undefined;
     protected _metrics: MetricsClient | undefined;
+    protected _auth: AuthClient | undefined;
+    protected _serviceAccount: ServiceAccountClient | undefined;
+    protected _member: MemberClient | undefined;
 
     constructor(options: FilamentClient.Options) {
         this._options = normalizeClientOptionsWithAuth(options);
-    }
-
-    public get auth(): AuthClient {
-        return (this._auth ??= new AuthClient(this._options));
-    }
-
-    public get serviceAccount(): ServiceAccountClient {
-        return (this._serviceAccount ??= new ServiceAccountClient(this._options));
-    }
-
-    public get member(): MemberClient {
-        return (this._member ??= new MemberClient(this._options));
     }
 
     public get connection(): ConnectionClient {
@@ -69,6 +57,18 @@ export class FilamentClient {
 
     public get metrics(): MetricsClient {
         return (this._metrics ??= new MetricsClient(this._options));
+    }
+
+    public get auth(): AuthClient {
+        return (this._auth ??= new AuthClient(this._options));
+    }
+
+    public get serviceAccount(): ServiceAccountClient {
+        return (this._serviceAccount ??= new ServiceAccountClient(this._options));
+    }
+
+    public get member(): MemberClient {
+        return (this._member ??= new MemberClient(this._options));
     }
 
     /**

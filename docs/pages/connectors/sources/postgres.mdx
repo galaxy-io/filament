@@ -1,318 +1,387 @@
 ---
-title: "PostgreSQL source connector"
+title: "PostgreSQL source"
 sidebarTitle: "PostgreSQL"
-description: "Resumable full-snapshot, incremental, and CDC reads from PostgreSQL with Filament, the open-source data movement engine."
+description: "Read PostgreSQL tables in full, incrementally or with change data capture."
 icon: "https://cdn.getgalaxy.io/sources/source-icon-postgres-dark.svg"
 ---
 
 Connector ID `postgres`
 
-The PostgreSQL source supports full snapshots, timestamp-based incremental
-reads, and logical-replication CDC. Full reads of tables with primary keys can
-resume from checkpoints. Keyless tables can be read in full, but an interrupted
-read starts that table again.
+## At a glance
 
-## Configuration
+| | |
+| --- | --- |
+| **Read modes** | Full, incremental and CDC |
+| **Continuous runs** | Yes, with CDC |
+| **Deletes** | Replicated with CDC only |
+| **Primary key** | Needed for incremental and CDC. A table without one can be read in full. |
+| **Resumes after a failure** | Yes, for tables with a primary key. A full read of chosen partitions starts again. |
+| **Partitioned tables** | Read as one resource |
 
-| Field | Scope | Default | Description |
-|---|---|---|---|
-| `connection_method` | Connection | `fields` | `fields` or `url`. Unset with a `dsn` present implies `url`. |
-| `dsn` | Connection | | Full connection URL. Required in `url` mode. Secret. |
-| `host` | Connection | | Server hostname. Required in `fields` mode. |
-| `port` | Connection | `5432` | Server port. |
-| `username` | Connection | | Required in `fields` mode. |
-| `password` | Connection | | Required in `fields` mode. Secret. |
-| `database_name` | Connection | | Database to connect to. Required in `fields` mode. |
-| `ssl_mode` | Connection | `prefer` | One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`. |
-| `replication` | Connection | `standard` | `standard` for snapshot/incremental reads, `cdc` for logical replication. |
-| `schema` | Connection | `public` | Schema to read tables from. |
-| `page_size` | Pipeline | `1000` | Rows to target per read page. |
-| `shard_pages` | Pipeline | `16384` | Heap blocks per parallel shard (≈128 MiB at 8 KiB blocks), and per window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
-| `max_conns` | Pipeline | pgx default | Maximum source connections. Set to at least the run's parallelism + 1. |
-| `scan_strategy` | Pipeline | `keyset` | One of `auto`, `keyset`, `bitmap`, `ctid`. See below. |
-| `encoding` | Pipeline | `native` | `native` (typed binary columns, JSON assembled client-side) or `jsonb` (server-side `to_jsonb`). |
-| `manage_publication` | Connection | `true` | CDC only. Set `false` when an administrator provisions the publication. |
-| `publication` | Connection | | CDC only. The publication an administrator provisioned. Applies when `manage_publication` is `false`. Must match `^[a-z_][a-z0-9_]{0,62}$`. |
-| `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it. Applies to bounded and continuous execution. |
+## Set up
 
-## Read strategies
+<Steps titleSize="h3">
+  <Step title="Create a user for Filament">
+    Grant it read access to the schema you want to replicate.
 
-`scan_strategy` changes how a full snapshot reads PostgreSQL storage. It does
-not change whether the pipeline uses a full, incremental, or CDC read.
+    ```sql PostgreSQL
+    CREATE ROLE filament WITH LOGIN PASSWORD 'change-me';
+    GRANT USAGE ON SCHEMA public TO filament;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO filament;
+    ```
+  </Step>
 
-| Strategy | Choose it when | Resume behavior |
-|---|---|---|
-| `keyset` | You want the safest default and exact resume | Continues after the last primary key |
-| `bitmap` | The table is poorly ordered by its primary key | Repeats only the current key range |
-| `ctid` | You explicitly prefer fast physical scans and accept more replay | Reconciles physical ranges and may re-read rows |
-| `auto` | You want Filament to choose between keyset and bitmap | Matches the selected strategy |
+  <Step title="Turn on logical replication (CDC only)">
+    Skip this step for full and incremental reads.
 
-Large tables can be divided into as many as 64 parallel ranges. Filament saves
-the chosen strategy and range boundaries in the checkpoint, so resuming a run
-does not silently produce a different read plan.
+    Set `wal_level` to `logical` and restart PostgreSQL. On RDS, Cloud SQL or Azure, set the equivalent parameter on the instance instead.
 
-### keyset (default)
+    ```sql PostgreSQL
+    ALTER SYSTEM SET wal_level = logical;
+    ALTER ROLE filament WITH REPLICATION;
+    CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
+    ```
 
-Reads the primary-key index in order and saves the last key. Integer keys use
-numeric ranges; UUID, text, and timestamp keys use sampled ranges with roughly
-equal row counts. This strategy resumes at the exact next row.
+    Every table you select needs a primary key.
 
-### bitmap
+    Filament can create and maintain the publication itself when its user is allowed to. Most teams create it as shown and set `manage_publication` to `false`, which avoids giving Filament ownership of the tables.
+  </Step>
 
-Uses the same key ranges but lets PostgreSQL read each range in physical heap
-order. This can reduce random I/O when row location and primary-key order are
-poorly correlated. A range is the smallest recovery unit, so an interruption
-repeats the current range rather than continuing at an exact row.
+  <Step title="Create the connection">
+    <Tabs>
+      <Tab title="Full and incremental">
+        ```sh Terminal
+        filament source create app-db \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn-env POSTGRES_DSN
+        ```
+      </Tab>
+      <Tab title="CDC">
+        ```sh Terminal
+        filament source create app-db \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn-env POSTGRES_DSN \
+          --source-replication cdc \
+          --source-manage-publication=false \
+          --source-publication filament
+        ```
 
-### ctid
+        CDC needs a [deployed Filament](/pages/guides/deployment/overview) backed by the PostgreSQL datastore. It doesn't run on the local CLI.
+      </Tab>
+    </Tabs>
 
-Reads physical block ranges and shares one exported snapshot across parallel
-workers. On resume, Filament checks whether operations such as `VACUUM FULL`,
-`CLUSTER`, or `TRUNCATE` replaced the table storage. If so, it plans the table
-again. It also re-reads rows or newly appended blocks when PostgreSQL's
-transaction metadata shows that doing so is necessary. Choose this strategy
-only when that extra replay is acceptable.
+    `POSTGRES_DSN` holds a URL such as `postgres://filament:change-me@db.internal:5432/shop?sslmode=require`.
 
-### auto
+    In the web app, choose **New source**, find **PostgreSQL** and select **Connect**. Set **Replication** to **Change Data Capture (CDC)** for CDC.
 
-Uses PostgreSQL statistics to estimate how closely physical row order matches
-the primary key. A correlation of at least `0.8` in either direction selects
-keyset; lower correlation selects bitmap. If statistics are missing, Filament
-runs `ANALYZE` once and falls back to bitmap if the value is still unavailable.
-The probe itself does not fail the run.
+    <img className="shot" src="/images/screenshots/postgres-form.png" alt="The PostgreSQL connection form with a host, a user and a database filled in" />
+  </Step>
 
-## Incremental
+  <Step title="Check it">
+    ```sh Terminal
+    filament source discover app-db
+    ```
 
-Incremental mode requires a primary key and a `NOT NULL` cursor column of a
-`timestamp`, `timestamptz`, `smallint`, `integer` or `bigint` type. Filament
-suggests a timestamp with a conventional name (`updated_at`, `modified_at`,
-`last_modified_at`, `last_updated_at`, `updated`, `modified`), or a table's only
-eligible column, and uses it when no cursor is set. Any eligible column can be
-chosen per pipeline resource instead. The application must advance a
-timestamp cursor on every insert and update. An integer cursor such as a
-`bigserial` key picks up only rows whose value grows, so use one on an
-append-only table or when every update also raises the value.
+    You see each table with its primary key and an estimated row count.
+  </Step>
+</Steps>
 
-An integer cursor also needs values to become visible in order. A sequence
-hands out values when a transaction asks for them, not when it commits. A
-transaction can take `id = 10` and stay open while another commits `id = 11`.
-A run that reads `11` first moves the watermark past `10`, and an integer
-cursor takes no lookback, so `10` is never read. Use an integer cursor only
-when writers commit in value order, such as a single writer, and use CDC when
-concurrent writers cannot promise that.
+## Connection settings
 
-The watermark is compound, `(cursor, pk...)`, so rows sharing a timestamp are
-never skipped. Each cycle opens a repeatable-read transaction, captures the
-high watermark at the snapshot, and pages `low < key <= high` ordered by
-`(cursor, pk...)`. A timestamp cursor gets a default 300-second lookback that
-rewinds the low bound to absorb late commits and clock skew. The resulting
-duplicates are handled by upsert. An integer cursor takes no lookback.
+| Field | Default | Description |
+| --- | --- | --- |
+| `connection_method` | `fields` | `fields` or `url`. A `dsn` with no method set implies `url`. |
+| `dsn` | | Full connection URL. Required in `url` mode. Secret. |
+| `host` | | Server hostname. Required in `fields` mode. |
+| `port` | `5432` | Server port. |
+| `username` | | Required in `fields` mode. |
+| `password` | | Required in `fields` mode. Secret. |
+| `database_name` | | Database to connect to. Required in `fields` mode. |
+| `ssl_mode` | `prefer` | One of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`. |
+| `schema` | `public` | Schema to read tables from. |
+| `replication` | `standard` | `standard` for full and incremental reads, `cdc` for logical replication. |
+| `manage_publication` | `true` | CDC only. Set `false` when an administrator provisions the publication. |
+| `publication` | | CDC only. The publication an administrator provisioned. Applies when `manage_publication` is `false`. Must match `^[a-z_][a-z0-9_]{0,62}$`. |
 
-The first run captures the high watermark, then performs a keyset backfill in
-`incremental_backfill` mode. On completion it is promoted to steady-state
-incremental, so changes committed during the backfill are replayed rather
-than lost. Hard deletes are not observable through an update watermark. Use
-CDC when deletes must be replicated.
+## Pipeline settings
 
-### Start value
+Set these on a pipeline, so two pipelines can read the same connection differently.
 
-A resource can set a start value. The first run then reads only the rows
-whose cursor is greater than it and skips the backfill. The value is any text
-that casts to the cursor's type, such as `2026-01-01` or `1500000`. A
-`timestamptz` start without an offset is read as UTC. Relative
-inputs such as `now` or `today` resolve to a new value on every run and are
-rejected. Changing the start value or the column restarts the resource from
-the new setting.
+| Field | Default | Description |
+| --- | --- | --- |
+| `page_size` | `1000` | Rows to target in each read page. |
+| `scan_strategy` | `keyset` | How a full read scans the table. One of `auto`, `keyset`, `bitmap`, `ctid`. |
+| `shard_pages` | `16384` | Heap blocks in each parallel shard, about 128 MiB at 8 KiB blocks, and in each window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
+| `max_conns` | pgx default | Maximum source connections. Set it to at least the run's parallelism plus 1. |
+| `encoding` | `native` | `native` sends typed binary columns and assembles JSON on the client. `jsonb` uses `to_jsonb` on the server. |
+| `snapshot_mode` | `initial` | CDC only. `initial` reads a table in full before streaming it. `none` starts with changes only. |
 
-A cursor must be a column. When `updated_at` is `NULL` until a row's first
-update, add a generated column that falls back to `created_at` and use it as
-the cursor. An index on it keeps reads fast.
+## Go deeper
 
-```sql
-ALTER TABLE users ADD COLUMN changed_at timestamptz NOT NULL
-  GENERATED ALWAYS AS (COALESCE(updated_at, created_at)) STORED;
-CREATE INDEX users_changed_at_idx ON users (changed_at, id);
-```
+<AccordionGroup>
+  <Accordion title="Read strategies for full reads">
+    `scan_strategy` changes how a full read scans PostgreSQL storage. It doesn't change the read mode.
 
-## CDC
+    | Strategy | Choose it when | On resume |
+    | --- | --- | --- |
+    | `keyset` | You want the safest default and an exact resume | Continues after the last primary key |
+    | `bitmap` | The table is poorly ordered by its primary key | Repeats only the current key range |
+    | `ctid` | You prefer fast physical scans and accept more replay | Reconciles physical ranges and may read rows again |
+    | `auto` | You want Filament to choose between keyset and bitmap | Matches the strategy it chose |
 
-CDC streams `pgoutput` over a persistent logical replication slot generated
-for each durable pipeline route. The slot name is managed by Filament and is
-not user configuration. CDC requires `wal_level=logical` and a primary key on
-every selected table. By default the connector creates one publication per
-route, named after the route's slot, and keeps its table list current with
-`publish = 'insert, update, delete'`. The publication is dropped with the slot
-when the route retires. Set `manage_publication=false` and name the
-`publication` when an administrator provisions one instead.
+    Large tables can be divided into as many as 64 parallel ranges. Filament saves the strategy and the range boundaries in the checkpoint, so a resumed run keeps the same read plan.
 
-A resource with a column selection reads only those columns in every mode.
-The selection must keep the primary key and any cursor column. On PostgreSQL
-15 and later a managed publication carries the selection as a column list,
-so the replication stream skips the unselected columns. A table with
-`REPLICA IDENTITY FULL`, or an identity index the selection does not fully
-cover, cannot take a column list, so its publication stays whole and the
-connector drops the unselected columns as it decodes. An administrator's
-publication must publish every column the pipeline reads.
+    **keyset**
 
-CDC pipeline runs also require a datastore with durable replication-stream
-admission. The PostgreSQL datastore provides it; the in-memory datastore does
-not, and compilation fails with a precondition error instead of sharing an
-unsafe process-local slot.
+    - Reads the primary key index in order and saves the last key.
+    - Integer keys use numeric ranges. UUID, text and timestamp keys use sampled ranges with roughly equal row counts.
+    - Resumes at the exact next row.
 
-In bounded execution, when a selected table has no CDC checkpoint, the slot is created with an
-exported snapshot and the table is read in full through that snapshot, so the
-baseline and the change stream share one consistent point. Run row limits do
-not apply to this bootstrap read.
+    **bitmap**
 
-`snapshot_mode=none` skips that read. A table without a checkpoint streams
-from the slot's consistent point (or the current WAL position when the slot
-already exists), so the sink starts empty and fills in as rows change. With
-`REPLICA IDENTITY FULL` updates carry the full row, so a merge sink upserts
-rows it has never seen; deletes of unseen rows are no-ops.
+    - Uses the same key ranges but lets PostgreSQL read each range in physical heap order.
+    - This can reduce random I/O when row location and primary key order are poorly correlated.
+    - A range is the smallest recovery unit, so an interruption repeats the current range.
 
-Bounded runs are catch-up cycles. Each replays from the oldest resource LSN
-to `pg_current_wal_lsn()` at cycle start, then returns. Schedule these runs
-when periodic catch-up is sufficient.
-Zero-change runs still persist the final LSN per resource. A
-primary-key-changing update is emitted as a delete of the old row plus an
-insert of the new one. Standby status is reported every 10 seconds, and only
-the previously durable cursor is acknowledged.
+    **ctid**
 
-### Continuous execution
+    - Reads physical block ranges and shares one exported snapshot across parallel workers.
+    - On resume, Filament checks whether `VACUUM FULL`, `CLUSTER` or `TRUNCATE` replaced the table storage. If so, it plans the table again.
+    - It also reads rows or newly appended blocks again when PostgreSQL's transaction metadata shows that is necessary.
+    - Choose it only when that extra replay is acceptable.
 
-Continuous CDC keeps one logical replication session open and commits finite
-write boundaries as changes arrive. It does not repeatedly launch bounded runs.
+    **auto**
 
-To enable it, set the source connection's `replication` to `cdc`, choose
-**Continuous** execution for the pipeline, and select the tables explicitly. Use merge for current table state
-or append for change history when the sink accepts CDC operations.
+    - Uses PostgreSQL statistics to estimate how closely physical row order matches the primary key.
+    - A correlation of at least `0.8` in either direction selects keyset. Lower correlation selects bitmap.
+    - If statistics are missing, Filament runs `ANALYZE` once and falls back to bitmap if the value is still unavailable.
+    - The probe itself doesn't fail the run.
+  </Accordion>
 
-The control datastore must support continuous runs. The PostgreSQL datastore
-provides that capability. Each selected table needs a primary key, and the
-source database needs logical replication enabled. No streaming-specific sink
-implementation is required.
+  <Accordion title="Incremental reads and cursors">
+    Incremental mode needs a primary key and a `NOT NULL` cursor column of type `timestamp`, `timestamptz`, `smallint`, `integer` or `bigint`.
 
-The default `snapshot_mode=initial` copies each table's existing rows before
-streaming it. Tables are read one at a time, in windows of `shard_pages` heap
-blocks. Each window is its own write boundary. Streamed changes are read between
-windows, about once per commit interval of the sink. The slot is acknowledged as
-those changes land, without waiting for the whole copy. A transaction left open
-on the source can still hold back WAL removal and vacuum.
+    **Which column Filament suggests**
 
-A restart resumes the copy at its last certified window, once transactions that
-were writing to the table at the restart have finished. Streamed changes continue
-meanwhile. A table starts its
-copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for
-example, when a partition it copies is dropped, or when the copy runs past about
-a billion transactions. A partition added meanwhile does not restart it. The
-destination shows a table partly loaded until its last window lands. A table
-added to a running stream is read the same way and joins the stream once its
-copy completes.
+    - A timestamp with a conventional name. These are `updated_at`, `modified_at`, `last_modified_at`, `last_updated_at`, `updated` and `modified`.
+    - Otherwise, a table's only eligible column.
+    - Filament uses the suggestion when no cursor is set. You can choose any eligible column for each pipeline resource.
 
-Rows that no transaction changed since the table's copy began land as plain
-inserts, without a merge, on sinks that support it. The other rows are collected
-across windows and go through the sink's merge together, before the next
-streamed changes. An append destination gets each row once, with two
-exceptions. A copy that starts over, after a rewrite for example, sends every
-row again. A row written under a savepoint in a transaction that was open when
-the copy began can arrive twice. A row changed during its table's copy arrives
-only as that change, without the version the copy began with. Creating the pipeline's slot waits for transactions already
-open on the source to finish. A table added to a running stream waits only for
-transactions already writing to that table, and the rest of the stream continues
-meanwhile.
+    **Timestamp cursors**
 
-Set `snapshot_mode=none` to start with changes only. After a checkpoint is
-certified, restarts resume from that position without repeating the snapshot.
-A missing slot or unavailable resume position stops the worker.
+    - Your application must advance the cursor on every insert and update.
+    - A default 300-second lookback rewinds the low bound to absorb late commits and clock skew. Upsert handles the duplicates that result.
 
-Write boundaries end only after complete source transactions. A transaction
-larger than the configured row or byte target stays in one boundary. Source
-acknowledgments follow destination durability and checkpoint certification.
-Pause drains the current boundary. Resume uses the saved position. Stop ends
-the execution. Continuous pipelines do not use cron schedules.
+    **Integer cursors**
 
-Schema changes block the worker when its cached layout no longer matches the
-replication relation. Review the schema before restarting. Append writes can
-repeat after a failure between destination success and checkpoint persistence.
+    - An integer cursor such as a `bigserial` key picks up only rows whose value grows. Use one on an append-only table, or when every update also raises the value.
+    - Values must become visible in order. A sequence hands out values when a transaction asks for them, not when it commits. A transaction can take `id = 10` and stay open while another commits `id = 11`. A run that reads `11` first moves the watermark past `10`, and `10` is never read.
+    - An integer cursor takes no lookback.
+    - Use an integer cursor only when writers commit in value order, such as a single writer. Use CDC when concurrent writers can't promise that.
 
-<Warning>
-  CDC has operational sharp edges:
+    **How a cycle reads**
 
-  - When a successor commits, Filament drops retired slots on the same source
-    connection. If the source connection changed or the pipeline was deleted
-    without a successor, clean up the old database explicitly; its generated
-    consumer name is stored in the control database's
-    `replication_streams.consumer_name` column.
-  - A "slot is active" error means another client still holds the route's slot.
-  - A checkpoint older than the slot's confirmed position is a hard error.
-    The WAL was consumed by another client, and the stream cannot be replayed.
-  - `TRUNCATE` of a tracked table is not replicated. A publication Filament
-    creates does not publish it, so the run continues and the destination keeps
-    the old rows. With merge writes, resync the table afterwards. A continuous resync
-    into Iceberg empties the destination table first. For other destinations,
-    empty the table yourself before the resync. An append destination keeps its
-    history and does not record the truncate, so do not empty it.
-  - A publication whose `publish` option includes `truncate` stops the run when
-    a tracked table is truncated after its copy began. Filament keeps that
-    option on a publication that already exists, even one it manages. A
-    truncate before a table's copy starts, or one the copy already read past, is
-    ignored, because the copy reads the emptied table.
-  - An update carrying an unchanged TOAST column with no old value is an
-    error. Set `REPLICA IDENTITY FULL` on that table.
-</Warning>
+    - The watermark is compound, `(cursor, pk...)`, so rows that share a timestamp are never skipped.
+    - Each cycle opens a repeatable-read transaction, captures the high watermark at the snapshot, and pages `low < key <= high` ordered by `(cursor, pk...)`.
+    - The first run captures the high watermark, then performs a keyset backfill in `incremental_backfill` mode. On completion it is promoted to steady-state incremental, so changes committed during the backfill are replayed and not lost.
+    - Hard deletes can't be seen through an update watermark. Use CDC when deletes must be replicated.
+  </Accordion>
 
-## Partitioned tables
+  <Accordion title="Start an incremental read from a value">
+    A resource can set a start value. The first run then reads only the rows whose cursor is greater than it, and skips the backfill.
 
-A partitioned table is one resource. Discovery lists the parent and hides its
-partitions, and every read emits rows under the parent's name. A full read
-scans each leaf partition, including the leaves of sub-partitions. The `ctid`
-strategy reads a keyed partitioned table in key order instead, since its
-storage is split across partitions. A keyless partitioned table reads by ctid
-under every strategy.
+    - The value is any text that casts to the cursor's type, such as `2026-01-01` or `1500000`.
+    - A `timestamptz` start without an offset is read as UTC.
+    - Relative inputs such as `now` or `today` resolve to a new value on every run and are rejected.
+    - Changing the start value or the column restarts the resource from the new setting.
 
-A resource may select which partitions to backfill. A full read, and the
-initial snapshot of a CDC stream, then read only those partitions. The change
-stream still carries every partition, including partitions created later, so a
-row changed in an unselected partition reaches the sink without a backfill.
-Deselect every partition to skip the backfill and stream changes only.
-A full read with a partition selection is not resumable and repeats in full
-after an interruption. Incremental reads do not accept a partition selection.
+    A cursor must be a column. When `updated_at` is `NULL` until a row's first update, add a generated column that falls back to `created_at` and use it as the cursor. An index on it keeps reads fast.
 
-CDC on a partitioned table needs PostgreSQL 13 or later. A managed publication
-sets `publish_via_partition_root`, so changes arrive under the parent's name.
-An administrator's publication must set it too. Each leaf partition's own
-replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the
-publication whole.
+    ```sql PostgreSQL
+    ALTER TABLE users ADD COLUMN changed_at timestamptz NOT NULL
+      GENERATED ALWAYS AS (COALESCE(updated_at, created_at)) STORED;
+    CREATE INDEX users_changed_at_idx ON users (changed_at, id);
+    ```
+  </Accordion>
 
-<Warning>
-  Partition maintenance bypasses the change stream in these cases.
+  <Accordion title="How CDC works">
+    CDC streams `pgoutput` over a persistent logical replication slot that Filament creates for each durable pipeline route. Filament manages the slot name.
 
-  - `ATTACH PARTITION` of a table that already holds rows adds them without
-    WAL inserts, even while the table is being copied. Resync the resource to
-    read them.
-  - `DETACH PARTITION` removes rows without WAL deletes.
-  - A foreign table partition has no WAL and cannot be read by ctid, so a full
-    read or snapshot that includes one fails.
-</Warning>
+    **Requirements**
 
-## Keyless tables
+    - `wal_level=logical`.
+    - A primary key on every selected table.
+    - A datastore with durable replication-stream admission. The PostgreSQL datastore provides it. The in-memory datastore doesn't, and compilation fails with a precondition error.
 
-A table without a primary key is still readable in full. It falls back to the
-ctid path with the ctid as the record id. That read is not resumable, so a
-resume re-reads the whole table. Incremental and CDC both reject keyless
-tables, since each requires a primary key.
+    **Publications**
 
-See [Replication modes](/pages/guides/concepts/replication-modes) for how
-modes map to write policies, and
-[Integrity & checkpoints](/pages/guides/concepts/integrity-and-checkpoints)
-for why plans are frozen at plan time.
+    - By default the connector creates one publication for each route, named after the route's slot, and keeps its table list current with `publish = 'insert, update, delete'`.
+    - The publication is dropped with the slot when the route retires.
+    - Set `manage_publication=false` and name the `publication` when an administrator provisions one instead.
 
-## Related guides
+    **Column selection**
 
-- [Replicate PostgreSQL to Snowflake with CDC](/pages/how-to/postgres-to-snowflake)
-- [Replicate PostgreSQL to ClickHouse](/pages/how-to/postgres-to-clickhouse)
-- [Replicate PostgreSQL to BigQuery with CDC](/pages/how-to/postgres-to-bigquery)
-- [Postgres logical replication, the complete guide](https://www.getgalaxy.io/articles/postgres-logical-replication-the-complete-guide)
-- [Postgres CDC methods compared](https://www.getgalaxy.io/articles/postgres-cdc-every-change-data-capture-method-compared)
-- [Postgres to Snowflake replication guide](https://www.getgalaxy.io/articles/postgres-to-snowflake-the-complete-replication-guide)
-- [Postgres to ClickHouse replication guide](https://www.getgalaxy.io/articles/postgres-to-clickhouse-the-complete-replication-guide)
+    - A resource with a column selection reads only those columns in every mode. The selection must keep the primary key and any cursor column.
+    - On PostgreSQL 15 and later, a managed publication carries the selection as a column list, so the replication stream skips the unselected columns.
+    - A table with `REPLICA IDENTITY FULL`, or an identity index the selection doesn't fully cover, can't take a column list. Its publication stays whole and the connector drops the unselected columns as it decodes.
+    - An administrator's publication must publish every column the pipeline reads.
+
+    **The first read**
+
+    - In bounded execution, when a selected table has no CDC checkpoint, the slot is created with an exported snapshot and the table is read in full through that snapshot. The baseline and the change stream share one consistent point.
+    - Run row limits don't apply to this first read.
+    - `snapshot_mode=none` skips it. A table without a checkpoint streams from the slot's consistent point, or the current WAL position when the slot already exists. The sink starts empty and fills in as rows change.
+    - With `REPLICA IDENTITY FULL`, updates carry the full row, so a merge sink upserts rows it has never seen. Deletes of unseen rows do nothing.
+
+    **Bounded runs**
+
+    - Bounded runs are catch-up cycles. Each replays from the oldest resource LSN to `pg_current_wal_lsn()` at cycle start, then returns. Schedule them when periodic catch-up is enough.
+    - A run with no changes still saves the final LSN for each resource.
+    - A change's source position is its own LSN and its transaction's commit LSN, written `change@commit`.
+    - Changes arrive in commit order. A run reads a transaction in full even when it began before the previous run ended, and a paused run resumes inside the transaction it stopped in.
+    - An update that changes a primary key is emitted as a delete of the old row plus an insert of the new one.
+    - Standby status is reported every 10 seconds, and only the previously durable cursor is acknowledged.
+
+    **Checkpoints from earlier releases**
+
+    - Checkpoints stored as a plain LSN by earlier releases still resume.
+    - Releases before the `change@commit` format read only the change part of that cursor. Rolling a worker back while a paused run's cursor is stored fails that pipeline with the checkpoint-older-than-slot error.
+    - Runs that completed end on a plain LSN and aren't affected.
+  </Accordion>
+
+  <Accordion title="Continuous CDC">
+    Continuous CDC keeps one logical replication session open and commits finite write boundaries as changes arrive. It doesn't launch bounded runs over and over.
+
+    **Turn it on**
+
+    1. Set the source connection's `replication` to `cdc`.
+    2. Choose **Continuous** execution for the pipeline.
+    3. Select the tables explicitly.
+
+    Use merge for current table state, or append for change history, when the sink accepts CDC operations.
+
+    **Requirements**
+
+    - The control datastore must support continuous runs. The PostgreSQL datastore does.
+    - Each selected table needs a primary key, and the source database needs logical replication on.
+    - No streaming-specific sink is required.
+
+    **The initial copy**
+
+    - The default `snapshot_mode=initial` copies each table's existing rows before streaming it.
+    - Tables are read one at a time, in windows of `shard_pages` heap blocks. Each window is its own write boundary.
+    - Streamed changes are read between windows, about once in each commit interval of the sink.
+    - The slot is acknowledged as those changes land, without waiting for the whole copy.
+    - A transaction left open on the source can still hold back WAL removal and vacuum.
+    - The destination shows a table partly loaded until its last window lands.
+    - A table added to a running stream is read the same way and joins the stream once its copy completes.
+
+    **Restarts during the copy**
+
+    - A restart resumes the copy at its last certified window, once transactions that were writing to the table at the restart have finished. Streamed changes continue meanwhile.
+    - A table starts its copy over when it is rewritten meanwhile, by `VACUUM FULL` or `CLUSTER` for example, when a partition it copies is dropped, or when the copy runs past about a billion transactions.
+    - A partition added meanwhile doesn't restart it.
+
+    **How copied rows land**
+
+    - Rows that no transaction changed since the table's copy began land as plain inserts, without a merge, on sinks that support it.
+    - The other rows are collected across windows and go through the sink's merge together, before the next streamed changes.
+    - A row changed during its table's copy arrives only as that change, without the version the copy began with.
+    - An append destination gets each row once, with two exceptions. A copy that starts over sends every row again. A row written under a savepoint in a transaction that was open when the copy began can arrive twice.
+
+    **Waiting on open transactions**
+
+    - Creating the pipeline's slot waits for transactions already open on the source to finish.
+    - A table added to a running stream waits only for transactions already writing to that table. The rest of the stream continues meanwhile.
+
+    **Changes only**
+
+    - Set `snapshot_mode=none` to start with changes only.
+    - After a checkpoint is certified, restarts resume from that position without repeating the snapshot.
+    - A missing slot or an unavailable resume position stops the worker.
+
+    **Write boundaries**
+
+    - Write boundaries end only after complete source transactions. A transaction larger than the configured row or byte target stays in one boundary.
+    - Source acknowledgments follow destination durability and checkpoint certification.
+    - Pause drains the current boundary. Resume uses the saved position. Stop ends the execution.
+    - Continuous pipelines don't use cron schedules.
+    - Schema changes block the worker when its cached layout no longer matches the replication relation. Review the schema before restarting.
+    - Append writes can repeat after a failure between destination success and checkpoint persistence.
+  </Accordion>
+
+  <Accordion title="CDC cases that need care">
+    **Slots**
+
+    - When a successor commits, Filament drops retired slots on the same source connection. If the source connection changed, or the pipeline was deleted without a successor, clean up the old database yourself. The generated consumer name is stored in the control database's `replication_streams.consumer_name` column.
+    - A "slot is active" error means another client still holds the route's slot.
+    - A checkpoint older than the slot's confirmed position is a hard error. The WAL was consumed by another client, and the stream can't be replayed.
+
+    **TRUNCATE**
+
+    - `TRUNCATE` of a tracked table isn't replicated. A publication Filament creates doesn't publish it, so the run continues and the destination keeps the old rows.
+    - With merge writes, resync the table afterwards. A continuous resync into Iceberg empties the destination table first. For other destinations, empty the table yourself before the resync.
+    - An append destination keeps its history and doesn't record the truncate, so don't empty it.
+    - A publication whose `publish` option includes `truncate` stops the run when a tracked table is truncated after its copy began. Filament keeps that option on a publication that already exists, even one it manages.
+    - A truncate before a table's copy starts, or one the copy already read past, is ignored, because the copy reads the emptied table.
+
+    **TOAST columns**
+
+    - An update that carries an unchanged TOAST column with no old value is an error. Set `REPLICA IDENTITY FULL` on that table.
+  </Accordion>
+
+  <Accordion title="Partitioned tables">
+    A partitioned table is one resource. Discovery lists the parent and hides its partitions, and every read emits rows under the parent's name.
+
+    **Full reads**
+
+    - A full read scans each leaf partition, including the leaves of sub-partitions.
+    - The `ctid` strategy reads a keyed partitioned table in key order instead, since its storage is split across partitions.
+    - A keyless partitioned table reads by ctid under every strategy.
+
+    **Choosing partitions**
+
+    - A resource may select which partitions to backfill. A full read, and the initial snapshot of a CDC stream, then read only those partitions.
+    - The change stream still carries every partition, including partitions created later. A row changed in an unselected partition reaches the sink without a backfill.
+    - Deselect every partition to skip the backfill and stream changes only.
+    - A full read with a partition selection isn't resumable and repeats in full after an interruption.
+    - Incremental reads don't accept a partition selection.
+
+    **CDC**
+
+    - CDC on a partitioned table needs PostgreSQL 13 or later.
+    - A managed publication sets `publish_via_partition_root`, so changes arrive under the parent's name. An administrator's publication must set it too.
+    - Each leaf partition's own replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the publication whole.
+
+    **Partition maintenance that bypasses the change stream**
+
+    - `ATTACH PARTITION` of a table that already holds rows adds them without WAL inserts, even while the table is being copied. Resync the resource to read them.
+    - `DETACH PARTITION` removes rows without WAL deletes.
+    - A foreign table partition has no WAL and can't be read by ctid, so a full read or snapshot that includes one fails.
+  </Accordion>
+
+  <Accordion title="Tables without a primary key">
+    - A table without a primary key can still be read in full. It falls back to the ctid path, with the ctid as the record ID.
+    - That read isn't resumable, so a resume reads the whole table again.
+    - Incremental and CDC both reject keyless tables.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="PostgreSQL to Iceberg" href="/pages/how-to/postgres-to-iceberg">
+    CDC into Apache Iceberg tables.
+  </Card>
+  <Card title="PostgreSQL to ClickHouse" href="/pages/how-to/postgres-to-clickhouse">
+    A snapshot, then incremental upserts.
+  </Card>
+  <Card title="PostgreSQL to BigQuery" href="/pages/how-to/postgres-to-bigquery">
+    CDC into BigQuery.
+  </Card>
+  <Card title="Replication modes" href="/pages/guides/concepts/replication-modes">
+    Choose between full, incremental and CDC.
+  </Card>
+</CardGroup>
