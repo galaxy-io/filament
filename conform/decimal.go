@@ -47,6 +47,7 @@ type Decimal struct {
 	MaxScale                   int
 	KeepNative                 bool   // Carry the live type name when it selects a distinct storage family.
 	Int64At19                  bool   // A 19-digit coefficient must also fit signed 64-bit storage.
+	TextStorage                bool   // Encode fitted numbers as text, including supported special values.
 	Int256At77                 bool   // A 77-digit coefficient must also fit signed 256-bit storage.
 	FixedNative                string // Optional live decimal storage family.
 	FixedPrecision, FixedScale int    // Exact destination shape when FixedPrecision is positive.
@@ -169,7 +170,7 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 // Keep extended fixed and default shapes on the text path. A scale beyond
 // Decimal128's multiplier range always requires text, even for inferred sizes.
 func (d Decimal) requiresText(source rowmodel.Field, prec, scale int) bool {
-	if scale > maxFixedPrecision || scale < -maxFixedPrecision {
+	if d.TextStorage || scale > maxFixedPrecision || scale < -maxFixedPrecision {
 		return true
 	}
 	explicit := d.FixedPrecision > 0 || (source.Precision <= 0 && prec > 0)

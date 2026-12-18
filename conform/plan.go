@@ -166,7 +166,7 @@ func Compile(schema rowmodel.Schema, from, to Profile, opts ...Option) (*Plan, e
 		if exists && !dest.Nullable {
 			p.liveRequired = append(p.liveRequired, i)
 		}
-		steps, landed, err := c.fit(f, from, to, dest)
+		steps, landed, err := c.fit(schema.Engine, f, from, to, dest)
 		if err != nil {
 			return nil, fmt.Errorf("conformance: column %q of %q: %w", f.Name, schema.Resource, err)
 		}
@@ -262,7 +262,7 @@ func withLiveWidth(bounds []Constraint, logical rowmodel.LogicalType, dest rowmo
 // fit chains the steps that fit one field, and returns the field as it lands.
 // A step that changes the logical type restarts the walk under the new type's
 // constraints.
-func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) ([]Step, rowmodel.Field, error) {
+func (c compiler) fit(sourceEngine string, f rowmodel.Field, from, to Profile, dest rowmodel.Field) ([]Step, rowmodel.Field, error) {
 	var steps []Step
 	seen := map[rowmodel.LogicalType]bool{}
 	for !seen[f.Logical] {
@@ -285,7 +285,7 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 		}
 		for _, bound := range bounds {
 			if selector, ok := bound.(FieldConstraint); ok {
-				bound = selector.ForField(f, dest)
+				bound = selector.ForField(sourceEngine, f, dest)
 				if bound == nil {
 					continue
 				}

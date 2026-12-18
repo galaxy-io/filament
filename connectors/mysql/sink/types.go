@@ -155,6 +155,17 @@ var (
 
 const maxTime = 838*time.Hour + 59*time.Minute + 59*time.Second
 
+type decimalStorage struct{ conform.Decimal }
+
+func (d decimalStorage) ForField(_ string, _ rowmodel.Field, live rowmodel.Field) conform.Constraint {
+	// Fit directly to the integer grid before checking the unsigned range.
+	if bounds, ok := integerBounds(live.Native); ok && bounds.Unsigned64 {
+		d.FixedPrecision, d.FixedScale = 20, 0
+		return d.Decimal
+	}
+	return d.Decimal
+}
+
 // typeProfile is what MySQL's types hold short of the engine's: a decimal of
 // at most 65 digits and 30 fraction digits with a declared precision, no
 // float special values, and the calendar above. A TIME reaches 838:59:59,
@@ -170,7 +181,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalInt16:       {conform.Number{}},
 		rowmodel.LogicalInt32:       {conform.Number{}},
 		rowmodel.LogicalInt64:       {conform.Number{}},
-		rowmodel.LogicalDecimal:     {conform.Decimal{MaxPrecision: 65, MaxScale: 30, DefaultPrecision: 65, DefaultScale: 30}},
+		rowmodel.LogicalDecimal:     {decimalStorage{conform.Decimal{MaxPrecision: 65, MaxScale: 30, DefaultPrecision: 65, DefaultScale: 30}}},
 		rowmodel.LogicalFloat32:     {conform.Float{}, conform.Number{}},
 		rowmodel.LogicalFloat64:     {conform.Float{}, conform.Number{}},
 		rowmodel.LogicalDate:        {calendar, conform.Resolution{}},

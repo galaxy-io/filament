@@ -12,7 +12,7 @@ const maxVarcharBytes = 65535
 
 type decimalText struct{ conform.Text }
 
-func (t decimalText) ForField(field, _ rowmodel.Field) conform.Constraint {
+func (t decimalText) ForField(_ string, field, _ rowmodel.Field) conform.Constraint {
 	if target, _ := columnTypes(field); target != "VARCHAR(MAX)" {
 		return nil
 	}

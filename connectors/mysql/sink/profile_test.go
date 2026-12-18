@@ -4,9 +4,42 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/decimal128"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+func TestLiveUnsignedBigint(t *testing.T) {
+	f := rowmodel.Field{Name: "n", Native: "bigint unsigned", Logical: rowmodel.LogicalDecimal, Precision: 20, Nullable: true}
+	model := rowmodel.Schema{Fields: []rowmodel.Field{f}}
+	var live conform.Destination
+	if err := addLiveColumn(&live, f); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := conform.Compile(model, conform.Profile{}, typeProfile, conform.WithColumns(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+	defer b.Release()
+	maximum := decimal128.New(0, ^uint64(0))
+	b.Field(0).(*array.Decimal128Builder).AppendValues([]decimal128.Num{maximum, decimal128.New(1, 0), decimal128.FromI64(-1)}, nil)
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+	out, changes, err := plan.Apply(nil, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Release()
+	col := out.Column(0).(*array.Decimal128)
+	if col.IsNull(0) || col.Value(0) != maximum || !col.IsNull(1) || !col.IsNull(2) || len(changes) != 1 || changes[0].Values != 2 || changes[0].Rule != conform.RuleIntegerRange {
+		t.Fatal(col, changes)
+	}
+}
 
 func TestRowBudget(t *testing.T) {
 	for _, tc := range []struct {

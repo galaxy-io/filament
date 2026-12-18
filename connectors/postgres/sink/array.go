@@ -19,7 +19,7 @@ func arrayBound(f rowmodel.Field, labels []string) conform.Constraint {
 		e.Bound = conform.Text{MaxChars: f.Length}
 	case f.Precision > 0:
 		e.Logical = rowmodel.LogicalDecimal
-		e.Bound = conform.Decimal{ExtendedScale: true, FixedPrecision: f.Precision, FixedScale: f.Scale, NaN: true}
+		e.Bound = conform.Decimal{ExtendedScale: true, FixedPrecision: f.Precision, FixedScale: f.Scale, NaN: true, TextStorage: true}
 	default:
 		return nil
 	}

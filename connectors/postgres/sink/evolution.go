@@ -115,7 +115,7 @@ func physicalLogical(native string) rowmodel.LogicalType {
 		return rowmodel.LogicalTimestamp
 	case "timestamptz":
 		return rowmodel.LogicalTimestampTZ
-	case "jsonb":
+	case "json", "jsonb":
 		return rowmodel.LogicalJSON
 	case "uuid":
 		return rowmodel.LogicalUUID

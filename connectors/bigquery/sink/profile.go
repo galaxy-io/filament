@@ -9,7 +9,7 @@ import (
 
 type decimalStorage struct{ conform.Decimal }
 
-func (d decimalStorage) ForField(field, live rowmodel.Field) conform.Constraint {
+func (d decimalStorage) ForField(_ string, field, live rowmodel.Field) conform.Constraint {
 	// A wide portable decimal lands as STRING. Only unparameterized
 	// BIGNUMERIC uses the partial 77th digit.
 	if live.Name != "" {

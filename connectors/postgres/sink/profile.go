@@ -11,6 +11,19 @@ import (
 // maxFieldBytes is the largest value Postgres stores in one field.
 const maxFieldBytes = 1<<30 - 1
 
+type jsonStorage struct{ conform.JSON }
+
+func (j jsonStorage) ForField(sourceEngine string, field, live rowmodel.Field) conform.Constraint {
+	native := live.Native
+	if live.Name == "" {
+		native = columnType(field, sourceEngine == engine)
+	}
+	if native == "json" {
+		return conform.JSON{EscapedNUL: true, UnpairedSurrogates: true}
+	}
+	return j.JSON
+}
+
 // typeProfile is what Postgres's types hold. numeric takes a declared
 // precision of up to 1000 digits or none at all, and holds NaN and, since
 // Postgres 14, the infinities in unconstrained numeric. The text of a wide
@@ -48,7 +61,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalString:      {text},
 		rowmodel.LogicalArray:       {text},
 		rowmodel.LogicalUnknown:     {text},
-		rowmodel.LogicalJSON:        {text, conform.JSON{MaxIntegerDigits: 131072, MaxFractionDigits: 16383}},
+		rowmodel.LogicalJSON:        {text, jsonStorage{conform.JSON{MaxIntegerDigits: 131072, MaxFractionDigits: 16383}}},
 		rowmodel.LogicalUUID:        {conform.UUID{}},
 		rowmodel.LogicalBytes:       {conform.Binary{MaxBytes: maxFieldBytes}},
 	}}

@@ -32,6 +32,9 @@ type JSON struct {
 	// EscapedNUL reports that a string in the document may hold the escape
 	// \u0000.
 	EscapedNUL bool
+	// UnpairedSurrogates permits syntactically valid Unicode escapes in
+	// storage that preserves the raw document without decoding strings.
+	UnpairedSurrogates bool
 	// Numeric limits apply to tokens outside strings after accounting for
 	// the exponent. Zero leaves the corresponding side unbounded.
 	MaxIntegerDigits  int
@@ -137,13 +140,13 @@ func (s jsonStep) escape(doc []byte) (int, string) {
 		return 2, ""
 	}
 	code, ok := unicodeEscape(doc[1:])
-	if !ok || (code >= 0xdc00 && code <= 0xdfff) {
+	if !ok || (!s.dst.UnpairedSurrogates && code >= 0xdc00 && code <= 0xdfff) {
 		return 0, RuleJSONInvalid
 	}
 	if code == 0 && !s.dst.EscapedNUL {
 		return 0, RuleJSONNUL
 	}
-	if code < 0xd800 || code > 0xdbff {
+	if s.dst.UnpairedSurrogates || code < 0xd800 || code > 0xdbff {
 		return 6, ""
 	}
 	if len(doc) < 12 || doc[6] != '\\' {

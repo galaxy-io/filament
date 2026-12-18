@@ -389,7 +389,7 @@ func integerBounds(native string) (conform.IntegerRange, bool) {
 	}
 	if strings.Contains(native, "unsigned") {
 		if bits == 64 {
-			bits = 63
+			return conform.IntegerRange{Unsigned64: true}, true
 		}
 		return conform.IntegerRange{Max: 1<<bits - 1}, true
 	}

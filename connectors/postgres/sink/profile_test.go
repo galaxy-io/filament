@@ -40,6 +40,63 @@ func TestTemporalColumnTypes(t *testing.T) {
 	}
 }
 
+func TestJSONStorage(t *testing.T) {
+	f := rowmodel.Field{Name: "doc", Native: "json", Logical: rowmodel.LogicalJSON, Nullable: true}
+	model := rowmodel.Schema{Fields: []rowmodel.Field{f}}
+	b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+	defer b.Release()
+	b.Field(0).(*array.StringBuilder).AppendValues([]string{`"\u0000"`, `1e1000000`, `"\ud800"`, `{`}, nil)
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+	for _, tc := range []struct {
+		source, live string
+		nulls        int
+	}{{engine, "", 1}, {"mysql", "", 4}, {"mysql", "json", 1}, {engine, "jsonb", 4}} {
+		model.Engine = tc.source
+		var live rowmodel.Schema
+		if tc.live != "" {
+			live = model.Clone()
+			live.Fields[0].Native = tc.live
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, typeProfile, conform.WithDestination(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := plan.Apply(nil, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if out.Column(0).NullN() != tc.nulls || !out.Column(0).IsNull(3) {
+			t.Fatal(tc, out)
+		}
+	}
+}
+
+func TestNumericArraySpecials(t *testing.T) {
+	f := rowmodel.Field{Name: "nums", Logical: rowmodel.LogicalArray, Native: "numeric(10,2)[]", Precision: 10, Scale: 2}
+	model := rowmodel.Schema{Fields: []rowmodel.Field{f}}
+	live := conform.Destination{Schema: model}
+	live.Add(f.Name, arrayBound(f, nil))
+	plan, err := conform.Compile(model, conform.Profile{}, typeProfile, conform.WithColumns(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+	defer b.Release()
+	b.Field(0).(*array.StringBuilder).Append("{NaN,1.239,NULL}")
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+	out, changes, err := plan.Apply(nil, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Release()
+	if out.Column(0).ValueStr(0) != "{NaN,1.24,NULL}" || len(changes) != 1 || changes[0].Rule != conform.RuleDecimalScale {
+		t.Fatal(out, changes)
+	}
+}
+
 func TestNumericInfinity(t *testing.T) {
 	model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{
 		{Name: "bounded", Logical: rowmodel.LogicalDecimal, Precision: 50, Scale: 2, DecimalAsText: true, Nullable: true},

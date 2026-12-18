@@ -16,7 +16,7 @@ type Constraint interface {
 // the bound. This lets a connector distinguish native and fallback storage.
 type FieldConstraint interface {
 	Constraint
-	ForField(field, live rowmodel.Field) Constraint
+	ForField(sourceEngine string, field, live rowmodel.Field) Constraint
 }
 
 // ColumnConstraint specializes a type bound for an existing destination column.
