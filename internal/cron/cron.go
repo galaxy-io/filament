@@ -150,8 +150,8 @@ func periodOf(t time.Time) period {
 
 // matches reports whether t satisfies every field. Day-of-month and day-of-week
 // combine with cron's quirk: when both are restricted a day matches if *either*
-// does; otherwise both must (and an unrestricted field's bits are all set, so the
-// AND is a no-op).
+// does; otherwise both must. A field that starts with '*' is unrestricted, but
+// a step such as "*/2" still constrains its day through the AND.
 func (s Schedule) matches(t time.Time) bool {
 	if s.minute&(1<<uint(t.Minute())) == 0 {
 		return false
