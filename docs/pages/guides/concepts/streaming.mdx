@@ -6,6 +6,7 @@ description: "How a continuous run keeps listening, saves progress along the way
 
 A continuous run doesn't end. It keeps reading, and every so often it finishes a portion of the stream and saves where it reached. Each portion is an epoch.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="An epoch reads to a safe point, writes and commits to the destination, saves progress, then tells the source">
   <div className="gx-flow-group">
     <div className="gx-flow-label">One epoch</div>
@@ -20,6 +21,13 @@ A continuous run doesn't end. It keeps reading, and every so often it finishes a
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  An epoch reads to a safe point, writes and commits to the destination, saves progress, then tells the source.
+
+  1. One epoch: Read (to a safe point), Write and commit (at the destination), Save progress (in Filament), Tell the source (then start again)
+</Visibility>
 
 ## Continuous is not the same as CDC
 

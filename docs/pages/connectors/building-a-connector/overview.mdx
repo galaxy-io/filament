@@ -30,6 +30,7 @@ Most SaaS sources ship as a manifest. Use this to choose.
 
 Both paths end in a registered connector. It declares a spec with its name, its config schema and what it can do. Filament builds the rest from that.
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Declare a field once</div>
@@ -44,6 +45,13 @@ Both paths end in a registered connector. It declares a spec with its name, its 
     <p>Register with <code>is_preview</code> set to <code>true</code>. The API and web app show it. Clear it once live testing confirms the behavior.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Declare a field once**: The web app form, the CLI flags and validation all come from your config schema.
+  - **Add only what you need**: A full read or a basic write is the minimum. Discovery, incremental reads, CDC and recovery are interfaces you add when you need them.
+  - **Start in preview**: Register with `is_preview` set to `true`. The API and web app show it. Clear it once live testing confirms the behavior.
+</Visibility>
 
 ## Guides
 

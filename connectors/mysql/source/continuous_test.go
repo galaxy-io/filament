@@ -138,14 +138,14 @@ func TestBaselineCursorRoundTrip(t *testing.T) {
 	c := baselineCursor{
 		Generation: 2, Seq: 3,
 		baselineAnchor:   baselineAnchor{ID: "x", Keys: []string{"id"}, Types: []string{"bigint"}},
-		baselineProgress: baselineProgress{Next: []string{"99"}, Hi: []string{"199"}, Since: "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"},
+		baselineProgress: baselineProgress{ByteLimit: 8 << 20, Next: []string{"99"}, Hi: []string{"199"}, Since: "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"},
 	}
 	g, err := c.generic()
 	if err != nil {
 		t.Fatal(err)
 	}
 	back, err := cursorFrom(g)
-	if err != nil || back.Since != c.Since || back.Hi[0] != "199" {
+	if err != nil || back.ByteLimit != c.ByteLimit || back.Since != c.Since || back.Hi[0] != "199" {
 		t.Fatalf("round trip = %+v %v", back, err)
 	}
 	c.Merge = true
@@ -170,14 +170,22 @@ func TestHeldRowsCapsWindowBytes(t *testing.T) {
 		rowBytes int64
 		want     int
 	}{
-		{0, 1000},                // unknown: a window's rows
-		{200, 1000},              // narrow rows fit
-		{windowBytes / 500, 500}, // wide rows: fewer
-		{windowBytes, 10},        // a page at least
+		{0, 1000},                    // unknown: a window's rows
+		{200, 1000},                  // narrow rows fit
+		{s.windowBytes() / 500, 500}, // wide rows: fewer
+		{s.windowBytes(), 10},        // a page at least
 	} {
 		if got := s.heldRows(&baselineTable{rowBytes: c.rowBytes}); got != c.want {
 			t.Errorf("rows of %d bytes: %d, want %d", c.rowBytes, got, c.want)
 		}
+	}
+}
+
+// window_mib raises what a window of wide rows holds.
+func TestHeldRowsFollowWindowMiB(t *testing.T) {
+	s := &Source{pageSize: 10, windowMiB: 256}
+	if got := s.heldRows(&baselineTable{rowBytes: 1 << 20}); got != 256 {
+		t.Errorf("rows of a MiB in 256 MiB windows: %d, want 256", got)
 	}
 }
 
@@ -289,5 +297,14 @@ func TestReplaySchemaChangeProtectsAppend(t *testing.T) {
 	table.appends = false
 	if err := s.replay(table, replication.WRITE_ROWS_EVENTv2, event); err != nil || table.cursor != nil {
 		t.Fatalf("replaceable baseline did not restart: %v", err)
+	}
+}
+
+func TestValidateWindowMiB(t *testing.T) {
+	for mib, ok := range map[int]bool{-1: false, 0: false, 1: true, 256: true} {
+		cfg := filament.NewConfig(map[string]any{"dsn": "u:p@tcp(localhost:3306)/db", "window_mib": mib})
+		if err := New().Validate(cfg); (err == nil) != ok {
+			t.Errorf("window_mib %d: %v", mib, err)
+		}
 	}
 }

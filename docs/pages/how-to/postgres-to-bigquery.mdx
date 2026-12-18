@@ -6,6 +6,7 @@ description: "Copy your tables once, then merge every insert, update and delete 
 
 The first run copies each table. Every run after that reads only what changed and applies it with one `MERGE` for each table.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="Filament copies every table from PostgreSQL on the first run, then merges the changes into BigQuery on every run after">
   <div className="gx-flow-group">
     <div className="gx-flow-label">Your database</div>
@@ -30,6 +31,15 @@ The first run copies each table. Every run after that reads only what changed an
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  Filament copies every table from PostgreSQL on the first run, then merges the changes into BigQuery on every run after.
+
+  1. Your database: PostgreSQL (logical replication)
+  2. Filament: First run (copies every table), Every run after (merges changes)
+  3. Your warehouse: BigQuery (merged by key)
+</Visibility>
 
 <Info>
   **Before you start**
@@ -172,6 +182,7 @@ The first run copies each table. Every run after that reads only what changed an
 
 ## Good to know
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Dataset permissions</div>
@@ -194,6 +205,15 @@ The first run copies each table. Every run after that reads only what changed an
     <p>If you can't turn on logical replication, use an incremental pipeline with upsert writes. It needs a timestamp cursor and can't see deleted rows.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Dataset permissions**: `dataEditor` on the project lets Filament create the dataset. If you create the dataset yourself, grant it on that dataset only.
+  - **Types**: PostgreSQL types map to native BigQuery types. See the [type mapping](/pages/connectors/sinks/bigquery#type-mapping).
+  - **Primary keys**: Filament uses the primary key columns in its `MERGE` conditions. It doesn't add key constraints in BigQuery.
+  - **Staging tables**: Each table gets its own staging table. It is deleted when the run publishes, and expires after seven days if it isn't.
+  - **Without CDC**: If you can't turn on logical replication, use an incremental pipeline with upsert writes. It needs a timestamp cursor and can't see deleted rows.
+</Visibility>
 
 <Note>
   **Something not working?**
