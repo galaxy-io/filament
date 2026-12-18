@@ -21,8 +21,8 @@ type Schedule struct {
 	month  uint64 // bits 1..12
 	dow    uint64 // bits 0..6 (Sunday=0)
 
-	domRestricted bool // day-of-month field was not "*"
-	dowRestricted bool // day-of-week field was not "*"
+	domRestricted bool // day-of-month field does not start with "*"
+	dowRestricted bool // day-of-week field does not start with "*"
 
 	// wild is set when the minute or hour field starts with '*'. Such a
 	// schedule follows real time across clock changes. See Next.
@@ -62,8 +62,10 @@ func Parse(expr string) (Schedule, error) {
 		s.dow = (s.dow &^ (1 << 7)) | 1
 	}
 
-	s.domRestricted = fields[2] != "*"
-	s.dowRestricted = fields[4] != "*"
+	// A day field that starts with '*' is unrestricted even with a step, so
+	// only the other day field's restriction applies (crontab(5)).
+	s.domRestricted = !strings.HasPrefix(fields[2], "*")
+	s.dowRestricted = !strings.HasPrefix(fields[4], "*")
 	s.wild = strings.HasPrefix(fields[0], "*") || strings.HasPrefix(fields[1], "*")
 	return s, nil
 }
