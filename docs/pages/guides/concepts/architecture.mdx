@@ -6,6 +6,7 @@ description: "The parts of a Filament deployment and the path a batch takes thro
 
 Every run uses the same data path, whether it starts from the CLI, inside your Go program or in a Kubernetes worker. Deployment changes where the work runs, not how data moves.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="The API server takes requests, the control plane schedules runs, and a worker moves data from your source to your sink">
   <div className="gx-flow-group">
     <div className="gx-flow-label">A Filament deployment</div>
@@ -18,6 +19,13 @@ Every run uses the same data path, whether it starts from the CLI, inside your G
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  The API server takes requests, the control plane schedules runs, and a worker moves data from your source to your sink.
+
+  1. A Filament deployment: API server (takes requests), Control plane (schedules runs), Worker (moves the data)
+</Visibility>
 
 ## The parts
 
@@ -38,6 +46,7 @@ In a small deployment, runs execute inside the control plane, the standalone bin
 3. A writer hands it to the sink.
 4. Filament checks that the batch didn't change on the way.
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Backpressure</div>
@@ -52,6 +61,13 @@ In a small deployment, runs execute inside the control plane, the standalone bin
     <p>A bounded run ends with one commit. A continuous run stays open and commits again and again.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Backpressure**: The queue is bounded. When the sink can't keep up, the source waits, so memory stays capped.
+  - **Parallel writers**: `snapshot_parallelism` sets how many writers run at once. Incremental and CDC routes always use one, so order is kept.
+  - **Bounded and continuous**: A bounded run ends with one commit. A continuous run stays open and commits again and again.
+</Visibility>
 
 ## Next steps
 
