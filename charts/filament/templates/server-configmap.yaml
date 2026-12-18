@@ -70,6 +70,11 @@ data:
   AUTH_PROXY_TENANT: {{ . | quote }}
   {{- end }}
   AUTH_PROXY_PROCEDURES: {{ .Values.auth.proxy.procedures | quote }}
+  {{- with .Values.auth.proxy.services.issuer }}
+  AUTH_PROXY_SERVICES_ISSUER: {{ . | quote }}
+  AUTH_PROXY_SERVICES_JWKS_URL: {{ required "auth.proxy.services.jwksUrl is required with auth.proxy.services.issuer" $.Values.auth.proxy.services.jwksUrl | quote }}
+  AUTH_PROXY_SERVICES_ALLOWED: {{ required "auth.proxy.services.allowed is required with auth.proxy.services.issuer" (join "," $.Values.auth.proxy.services.allowed) | quote }}
+  {{- end }}
   {{- end }}
   {{- with .Values.auth.bootstrap.tenant }}
   AUTH_BOOTSTRAP_TENANT: {{ . | quote }}

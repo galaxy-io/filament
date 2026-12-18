@@ -439,6 +439,21 @@ auth:
     # -- Require each assertion to name the procedure it is used for, stored
     # as `AUTH_PROXY_PROCEDURES`.
     procedures: true
+    services:
+      # -- Issuer of the tokens workloads present when they call directly,
+      # past the gateway, such as the cluster's OIDC issuer, stored as
+      # `AUTH_PROXY_SERVICES_ISSUER`. Needs `auth.proxy.tenant`. Empty allows
+      # no direct callers.
+      issuer: ""
+      # -- That issuer's signing keys as a JSON Web Key Set URL, stored as
+      # `AUTH_PROXY_SERVICES_JWKS_URL`.
+      # @default -- required with `auth.proxy.services.issuer`
+      jwksUrl: ""
+      # -- Token subjects allowed to call, such as
+      # `system:serviceaccount:<namespace>:<name>`, stored comma-separated as
+      # `AUTH_PROXY_SERVICES_ALLOWED`.
+      # @default -- required with `auth.proxy.services.issuer`
+      allowed: []
 
 observability:
   otel:

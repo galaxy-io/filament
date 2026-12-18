@@ -251,6 +251,9 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.proxy.issuer | string | required when `auth.type=proxy` | Issuer of the gateway's signed assertions, stored as `AUTH_ISSUER`. Must equal their `iss` claim. |
 | auth.proxy.jwksUrl | string | required when `auth.type=proxy` | The gateway's signing keys as a JSON Web Key Set URL, stored as `AUTH_PROXY_JWKS_URL`. |
 | auth.proxy.procedures | bool | `true` | Require each assertion to name the procedure it is used for, stored as `AUTH_PROXY_PROCEDURES`. |
+| auth.proxy.services.allowed | list | required with `auth.proxy.services.issuer` | Token subjects allowed to call, such as `system:serviceaccount:<namespace>:<name>`, stored comma-separated as `AUTH_PROXY_SERVICES_ALLOWED`. |
+| auth.proxy.services.issuer | string | `""` | Issuer of the tokens workloads present when they call directly, past the gateway, such as the cluster's OIDC issuer, stored as `AUTH_PROXY_SERVICES_ISSUER`. Needs `auth.proxy.tenant`. Empty allows no direct callers. |
+| auth.proxy.services.jwksUrl | string | required with `auth.proxy.services.issuer` | That issuer's signing keys as a JSON Web Key Set URL, stored as `AUTH_PROXY_SERVICES_JWKS_URL`. |
 | auth.proxy.tenant | string | `""` | The one tenant this deployment serves, stored as `AUTH_PROXY_TENANT`. Assertions for any other tenant are refused. Empty serves every tenant an assertion names. |
 | auth.type | string | `"zitadel"` | Identity provider. Valid values are `zitadel`, `keycloak` and `proxy`. |
 | auth.uiOrigin | string | `""` | Origin the UI is served from, stored in the ConfigMap as `AUTH_UI_ORIGIN`; normally the ingress host. An https origin marks the session cookie Secure. |

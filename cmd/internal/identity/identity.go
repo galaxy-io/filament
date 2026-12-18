@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/galaxy-io/modules/identity"
 	"github.com/galaxy-io/modules/identity/keycloak"
@@ -88,6 +89,11 @@ func FromEnv(ctx context.Context) (identity.Authenticator, error) {
 // AUTH_PROXY_TENANT, when set, pins the one tenant this deployment serves and
 // refuses any other. AUTH_PROXY_PROCEDURES, true unless set to false, requires
 // each assertion to name the procedure it is used for.
+//
+// Workloads that call directly, past the gateway, present a token from
+// AUTH_PROXY_SERVICES_ISSUER, whose keys are at AUTH_PROXY_SERVICES_JWKS_URL,
+// for one of the comma-separated subjects in AUTH_PROXY_SERVICES_ALLOWED. The
+// three are set together or not at all.
 func proxyOptions(getenv func(string) string) (proxy.Options, error) {
 	opts := proxy.Options{
 		Gateway:    proxy.Issuer{URL: getenv("AUTH_ISSUER"), Keys: getenv("AUTH_PROXY_JWKS_URL")},
@@ -107,7 +113,31 @@ func proxyOptions(getenv func(string) string) (proxy.Options, error) {
 		}
 		opts.Procedures = procedures
 	}
+	services, err := proxyServices(getenv)
+	if err != nil {
+		return proxy.Options{}, err
+	}
+	opts.Services = services
 	return opts, nil
+}
+
+// proxyServices reads the direct callers proxyOptions describes, nil when
+// none are configured.
+func proxyServices(getenv func(string) string) (*proxy.Services, error) {
+	issuer, keys, allowed := getenv("AUTH_PROXY_SERVICES_ISSUER"), getenv("AUTH_PROXY_SERVICES_JWKS_URL"), getenv("AUTH_PROXY_SERVICES_ALLOWED")
+	if issuer == "" && keys == "" && allowed == "" {
+		return nil, nil
+	}
+	var subjects []string
+	for s := range strings.SplitSeq(allowed, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			subjects = append(subjects, s)
+		}
+	}
+	if issuer == "" || keys == "" || len(subjects) == 0 {
+		return nil, errors.New("identity: AUTH_PROXY_SERVICES_ISSUER, AUTH_PROXY_SERVICES_JWKS_URL and AUTH_PROXY_SERVICES_ALLOWED are set together")
+	}
+	return &proxy.Services{Issuer: proxy.Issuer{URL: issuer, Keys: keys}, Allowed: subjects}, nil
 }
 
 // app names filament to the providers, which derive the session cookie,

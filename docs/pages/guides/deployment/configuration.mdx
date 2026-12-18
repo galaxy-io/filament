@@ -174,7 +174,7 @@ variables.
 | `GALAXY_ALCHEMY_SERVER_URL` | `GALAXY_ALCHEMY_URL` | Alchemy API that Filament calls. Set it when Filament reaches Alchemy at an internal address. With both URLs unset, the Alchemy source and Alchemy steps are off |
 | `ALCHEMY_BATCH_MAX_BYTES` | `16777216` | Transform steps only. Arrow bytes batched into one function call, at most 64 MiB. A call whose encoded input is over Alchemy's 64 MiB limit is split by rows |
 | `ALCHEMY_MAX_IN_FLIGHT` | `4` | Transform steps only. Function calls a run keeps in flight |
-| `GALAXY_ALCHEMY_TOKEN_FILE` | unset | File holding a bearer token every call to Alchemy carries, such as a projected Kubernetes service account token. Read on every call, so a rotated token takes effect at once. Unset sends no token |
+| `GALAXY_ALCHEMY_TOKEN_FILE` | unset | File holding a bearer token every call to Alchemy carries, such as a projected Kubernetes service account token. Read on every call, so a rotated token takes effect at once. With a token, the Alchemy URL must use https unless it names loopback or a cluster-local Service, such as a bare Service name or one ending in `.svc` or `.cluster.local`. Unset sends no token |
 
 With a URL set, an invalid batch value still stops the process at start, even
 when only the source uses Alchemy.
@@ -302,6 +302,9 @@ true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 | `AUTH_PROXY_JWKS_URL` | | URL of the gateway's signing keys as a JSON Web Key Set. Required when `AUTH_PROVIDER=proxy` |
 | `AUTH_PROXY_AUDIENCE` | | Audience every assertion must carry. Required when `AUTH_PROVIDER=proxy` |
 | `AUTH_PROXY_TENANT` | unset | Tenant this deployment serves when `AUTH_PROVIDER=proxy`. Assertions for any other tenant are refused. Unset serves every tenant an assertion names |
+| `AUTH_PROXY_SERVICES_ISSUER` | unset | Issuer of the tokens workloads present when they call directly, past the gateway, such as the cluster's OIDC issuer. Must differ from `AUTH_ISSUER`, and needs `AUTH_PROXY_TENANT` |
+| `AUTH_PROXY_SERVICES_JWKS_URL` | | That issuer's signing keys as a JSON Web Key Set URL. Required with `AUTH_PROXY_SERVICES_ISSUER` |
+| `AUTH_PROXY_SERVICES_ALLOWED` | | Comma-separated token subjects allowed to call, such as `system:serviceaccount:<namespace>:<name>`. Required with `AUTH_PROXY_SERVICES_ISSUER` |
 | `AUTH_PROXY_PROCEDURES` | `true` | Require each assertion's `rpc` claim to name the procedure it is used for, so one assertion cannot be replayed against another |
 
 <Warning>
@@ -332,6 +335,12 @@ asymmetric key and living at most five minutes.
 | `tenant` | Tenant the caller belongs to. Without it, the call takes `AUTH_PROXY_TENANT`, so a gateway that signs for several deployments with one issuer and audience must always send it, or give each deployment its own audience |
 | `service` | Name of a trusted service calling on its own behalf |
 | `rpc` | Procedure the assertion is for, such as `/ingestion.v1.IngestionService/ListPipelines`. Required with `AUTH_PROXY_PROCEDURES` |
+
+A workload that calls Filament directly, past the gateway, sends a bearer token
+in `Authorization` instead, such as a projected Kubernetes service account
+token. Filament accepts it when `AUTH_PROXY_SERVICES_ISSUER` signed it for
+`AUTH_PROXY_AUDIENCE` and its subject is in `AUTH_PROXY_SERVICES_ALLOWED`, and
+treats the caller as a service in `AUTH_PROXY_TENANT`.
 
 Only the server reads authentication variables.
 

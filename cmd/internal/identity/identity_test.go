@@ -62,6 +62,94 @@ func TestProxyOptions(t *testing.T) {
 			t.Errorf("without %s: err %v, want it named", name, err)
 		}
 	}
+
+	services := map[string]string{
+		"AUTH_PROXY_SERVICES_ISSUER":   "https://oidc.example/id/1",
+		"AUTH_PROXY_SERVICES_JWKS_URL": "https://oidc.example/id/1/keys",
+		"AUTH_PROXY_SERVICES_ALLOWED":  " system:serviceaccount:t1:data-lake, ,system:serviceaccount:t1:other,",
+	}
+	opts, err = proxyOptions(env(services))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Services == nil || opts.Services.Issuer != (proxy.Issuer{URL: "https://oidc.example/id/1", Keys: "https://oidc.example/id/1/keys"}) ||
+		strings.Join(opts.Services.Allowed, "|") != "system:serviceaccount:t1:data-lake|system:serviceaccount:t1:other" {
+		t.Fatalf("Services = %+v", opts.Services)
+	}
+	for name := range services {
+		partial := map[string]string{}
+		for k, v := range services {
+			partial[k] = v
+		}
+		partial[name] = ""
+		if _, err := proxyOptions(env(partial)); err == nil {
+			t.Errorf("without %s: want an error, the three are set together", name)
+		}
+	}
+	if _, err := proxyOptions(env(map[string]string{
+		"AUTH_PROXY_SERVICES_ISSUER": "https://oidc.example/id/1", "AUTH_PROXY_SERVICES_JWKS_URL": "https://oidc.example/id/1/keys", "AUTH_PROXY_SERVICES_ALLOWED": " , ",
+	})); err == nil {
+		t.Error("an allowed list with no subjects: want an error")
+	}
+}
+
+// TestProxyServices sends workload tokens past the gateway, as a service in
+// the deployment's namespace does, and checks only listed subjects get in.
+func TestProxyServices(t *testing.T) {
+	gateway(t)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: pub, KeyID: "w1", Algorithm: string(jose.EdDSA), Use: "sig"}}})
+	}))
+	t.Cleanup(keys.Close)
+	const issuer = "https://oidc.example/id/1"
+	t.Setenv("AUTH_PROXY_SERVICES_ISSUER", issuer)
+	t.Setenv("AUTH_PROXY_SERVICES_JWKS_URL", keys.URL)
+	t.Setenv("AUTH_PROXY_SERVICES_ALLOWED", "system:serviceaccount:tenant-1:data-lake")
+	auth, err := FromEnv(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: jose.JSONWebKey{Key: priv, KeyID: "w1"}}, (&jose.SignerOptions{}).WithType("JWT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bearer := func(subject, audience string) http.Header {
+		now := time.Now()
+		raw, err := jwt.Signed(signer).Claims(jwt.Claims{
+			Issuer: issuer, Subject: subject, Audience: jwt.Audience{audience},
+			IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(time.Hour)),
+		}).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return http.Header{"Authorization": {"Bearer " + raw}}
+	}
+
+	caller, err := auth.Authenticate(t.Context(), bearer("system:serviceaccount:tenant-1:data-lake", "filament"))
+	if err != nil {
+		t.Fatalf("listed workload: %v", err)
+	}
+	if caller.Service != "system:serviceaccount:tenant-1:data-lake" || caller.TenantExternalID != "tenant-1" || caller.UserID != "" {
+		t.Fatalf("listed workload: caller %+v", caller)
+	}
+	for name, tc := range map[string]struct {
+		header http.Header
+		code   connect.Code
+	}{
+		"an unlisted workload": {bearer("system:serviceaccount:tenant-1:other", "filament"), connect.CodePermissionDenied},
+		"another audience":     {bearer("system:serviceaccount:tenant-1:data-lake", "alchemy"), connect.CodeUnauthenticated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := auth.Authenticate(t.Context(), tc.header)
+			if connect.CodeOf(err) != tc.code {
+				t.Fatalf("err %v, want %v", err, tc.code)
+			}
+		})
+	}
 }
 
 // gateway serves a signing key set, points FromEnv's proxy variables at it
