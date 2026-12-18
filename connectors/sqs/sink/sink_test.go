@@ -322,4 +322,24 @@ func TestFIFOIdenticalRowsWithoutEventIDGetDistinctDedupIDs(t *testing.T) {
 	if id0 == "" || id0 == id1 {
 		t.Fatalf("expected distinct MessageDeduplicationId for identical rows without event ID, got %q and %q", id0, id1)
 	}
+
+	// Verify identical rows at the same batch seq and row index across distinct partitions do not collide.
+	b2 := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer b2.Release()
+	b2.Field(0).(*array.StringBuilder).Append("same-payload")
+	rec2 := b2.NewRecordBatch()
+	batch2 := arrowbatch.NewBatch(rec2, arrowbatch.Operations{})
+	batch2.Resource = "orders"
+	batch2.Seq = 42
+	batch2.Part = 1
+	defer batch2.Release()
+
+	entries2, _, err := s.encode(batch2)
+	if err != nil {
+		t.Fatalf("encode(batch2) error = %v", err)
+	}
+	partID := aws.ToString(entries2[0].entry.MessageDeduplicationId)
+	if partID == "" || partID == id0 {
+		t.Fatalf("expected distinct MessageDeduplicationId across partitions, got %q and %q", id0, partID)
+	}
 }
