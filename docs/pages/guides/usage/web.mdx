@@ -26,6 +26,7 @@ The landing page shows how every pipeline is doing over the last 24 hours, 7 day
 
 <img className="shot" src="/images/screenshots/webapp-observability.png" alt="The Observability page with run, throughput and usage charts above a list of pipelines and upcoming scheduled runs" />
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Failing pipelines</div>
@@ -40,6 +41,13 @@ The landing page shows how every pipeline is doing over the last 24 hours, 7 day
     <p>What runs next, beside a bar per hour or day for each pipeline.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Failing pipelines**: A banner names any pipeline whose latest run failed. Its error is one click away.
+  - **Runs, throughput and usage**: Three charts, each with the pipelines behind it. Switch throughput between records and volume, and usage between CPU and memory.
+  - **Scheduled**: What runs next, beside a bar per hour or day for each pipeline.
+</Visibility>
 
 ## Sources and sinks
 
@@ -51,6 +59,7 @@ The landing page shows how every pipeline is doing over the last 24 hours, 7 day
 
 <img className="shot" src="/images/screenshots/webapp-catalog.png" alt="The New source catalog with a search box and a card for each connector" />
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Connection settings only</div>
@@ -65,6 +74,13 @@ The landing page shows how every pipeline is doing over the last 24 hours, 7 day
     <p>Choose <strong>Validate</strong> to check the connection, then <strong>Create connection</strong>.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Connection settings only**: A connection holds what it takes to reach the system. Settings such as a destination schema are set later, on each pipeline.
+  - **Secrets stay hidden**: Passwords and keys are stored through your secrets provider and shown masked. Editing a connection keeps a stored secret unless you enter a new one.
+  - **Validate before you save**: Choose **Validate** to check the connection, then **Create connection**.
+</Visibility>
 
 ## Pipelines
 
