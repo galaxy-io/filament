@@ -328,6 +328,19 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 	return p.ApplyMerge(mem, rec, arrowbatch.Operations{})
 }
 
+func requiredNulls(col arrow.Array, ops arrowbatch.Operations, key bool) int {
+	n := nullCount(col)
+	if n == 0 || ops.Len() == 0 || key {
+		return n
+	}
+	for i := range col.Len() {
+		if col.IsNull(i) && ops.At(i) == rowmodel.OpDelete {
+			n--
+		}
+	}
+	return n
+}
+
 // ApplyMerge fits a merge batch. Delete rows carry only keys, so null
 // placeholders in their other columns do not violate live NOT NULL bounds.
 // An empty operation vector denotes inserts.
@@ -339,15 +352,7 @@ func (p *Plan) ApplyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrow
 		return nil, nil, err
 	}
 	for _, idx := range p.liveRequired {
-		col := rec.Column(idx)
-		n := nullCount(col)
-		if n > 0 && ops.Len() > 0 && !p.keys[p.in.Fields[idx].Name] {
-			for i := range col.Len() {
-				if col.IsNull(i) && ops.At(i) == rowmodel.OpDelete {
-					n--
-				}
-			}
-		}
+		n := requiredNulls(rec.Column(idx), ops, p.keys[p.in.Fields[idx].Name])
 		if n > 0 {
 			return nil, nil, &ViolationError{
 				Resource: p.in.Resource, Column: p.in.Fields[idx].Name,
