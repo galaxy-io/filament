@@ -360,6 +360,7 @@ type ConnectorSpec struct {
 	Version        string
 	APIVersion     string
 	IsPreview      bool
+	IsCustom       bool
 	Modes          []ReadMode
 	SourcePolicies []SourcePolicy
 	Config         ConfigSchema

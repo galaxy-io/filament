@@ -354,6 +354,7 @@
                   "pages/reference/engine-internals",
                   "pages/guides/deployment/configuration",
                   "pages/guides/deployment/metrics",
+                  "pages/guides/deployment/usage-data",
                   "pages/benchmarks/overview",
                   {
                     "group": "API",
