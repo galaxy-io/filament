@@ -88,6 +88,12 @@ The role needs the database `TEMPORARY` privilege. Allow space for the staged
 rows and an extra copy into the destination. Encoding can run in parallel,
 but the staging writes share one connection.
 
+The transaction stays open from the first staged batch through publication.
+If the source pauses between batches longer than the destination role's
+`idle_in_transaction_session_timeout`, PostgreSQL closes the connection and
+rolls back the replacement. The previous rows remain available. Before retrying,
+check the longest gap between writes against the role's timeout.
+
 At commit, Filament takes exclusive locks in table name order, rechecks any
 configured schema policy, truncates each successful target and inserts its
 staged rows. A successful empty source clears its target. These operations

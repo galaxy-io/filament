@@ -133,7 +133,7 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 
 	// Fit the batch to the sink's types before anything reads it: the contract
 	// check, the read-side CRC and the sink all see the fitted rows.
-	if b, ok = p.conformBatch(b); !ok {
+	if b, ok = p.conformBatch(b, policy.Capability.Mode); !ok {
 		return false
 	}
 

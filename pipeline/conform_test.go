@@ -72,6 +72,43 @@ func runConformance(t *testing.T, sink filament.Sink, conformance *Conformance, 
 	return c, p, p.Wait()
 }
 
+func TestConformMergeDeleteIntoRequiredColumn(t *testing.T) {
+	model := ratioSchema.Clone()
+	model.PrimaryKey = []string{"id"}
+	model.Fields[1].Nullable = false
+	sink := &landedSink{}
+	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	policy.Resource = "orders"
+	p := New(Config{
+		Tenant: "t1", Run: "r1", Sink: sink,
+		WritePolicies: map[string]filament.WritePolicy{"orders": policy},
+		Options:       filament.RunOptions{BatchMaxRows: 2}, FlushInterval: time.Hour,
+		Conformance: &Conformance{Mode: conform.Enforce, Destinations: map[string]conform.Destination{"orders": {Schema: model}}},
+	})
+	p.Start(context.Background())
+	w, err := p.Records().Builder("orders", 0, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Int16(1)
+	w.Null()
+	if err := w.EndRow(filament.RowMeta{Op: filament.OpDelete}); err != nil {
+		t.Fatal(err)
+	}
+	w.Int16(2)
+	w.Float64(3)
+	if err := w.EndRow(filament.RowMeta{Op: filament.OpInsert}); err != nil {
+		t.Fatal(err)
+	}
+	p.CloseIngest(nil)
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if sink.nulls["orders"] != 1 {
+		t.Fatal("expected one delete placeholder at the sink")
+	}
+}
+
 func pushRatios(in filament.RecordSink, resource string, ratios ...float64) error {
 	w, err := in.Builder(resource, 0, ratioSchema)
 	if err != nil {

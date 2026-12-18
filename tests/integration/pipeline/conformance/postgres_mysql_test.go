@@ -19,6 +19,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	mysqlsink "github.com/galaxy-io/filament/connectors/mysql/sink"
+	mysqlsource "github.com/galaxy-io/filament/connectors/mysql/source"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/eventbus"
@@ -228,6 +229,37 @@ func read(t *testing.T, ctx context.Context, db *sql.DB, database string) []stri
 		t.Fatal(err)
 	}
 	return rows
+}
+
+func TestMySQLUnsignedBigintRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	my := testcontainers.SharedMySQL(t)
+	for _, stmt := range []string{
+		"CREATE TABLE unsigned_keys (id bigint unsigned PRIMARY KEY)",
+		"INSERT INTO unsigned_keys VALUES (18446744073709551615)",
+	} {
+		if _, err := my.DB.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
+	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
+	for _, runID := range []filament.RunID{"create", "repeat"} {
+		got := runPair(t, ctx, sources, sinks, filament.RunSpec{
+			Run:       runID,
+			Source:    filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+			Sink:      filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "unsigned_dest"}},
+			Resources: []string{"unsigned_keys"},
+		})
+		if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+			t.Fatal(runID, got.err, got.altered)
+		}
+		var id string
+		if err := my.RootDB.QueryRowContext(ctx, "SELECT id FROM unsigned_dest.unsigned_keys").Scan(&id); err != nil || id != "18446744073709551615" {
+			t.Fatal(runID, id, err)
+		}
+	}
 }
 
 func TestMySQLLiveWidths(t *testing.T) {

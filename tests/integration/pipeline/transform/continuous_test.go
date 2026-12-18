@@ -202,10 +202,13 @@ func TestContinuousCDCTransformToPostgres(t *testing.T) {
 
 	// A changed transform applies going forward. The second attempt resumes
 	// from the certified position. Rows it does not see keep the old shape.
-	exec(`INSERT INTO people VALUES (5, 'erin');
+	// On resume the planner sees the live required column. The delete's
+	// non-key placeholders must still reach the merge sink.
+	exec(`DELETE FROM people WHERE id = 4;
+ INSERT INTO people VALUES (5, 'erin');
  UPDATE people SET name = 'alicia' WHERE id = 1;`)
 	v2 := `{"version":1,"resources":{"people":{"steps":[{"compute":{"name":{"lower":{"col":"name"}},"tag":"v2"}}]}}}`
-	attempt(2, v2, want(person{1, "alicia", "v2"}, person{2, "BOBBY", "v1"}, person{4, "DAVE", "v1"}, person{5, "erin", "v2"}))
+	attempt(2, v2, want(person{1, "alicia", "v2"}, person{2, "BOBBY", "v1"}, person{5, "erin", "v2"}))
 
 	// A removed required column must block the attempt before any replacement
 	// column or new row reaches the destination.
@@ -225,7 +228,7 @@ func TestContinuousCDCTransformToPostgres(t *testing.T) {
 	// Once a default supplies the old column, new rows can use the new layout.
 	exec("ALTER TABLE " + table + " ALTER COLUMN tag SET DEFAULT 'legacy'")
 	exec("INSERT INTO people VALUES (6, 'frank')")
-	attempt(4, v3, func(rows []person) bool { return len(rows) == 5 && rows[4] == (person{6, "frank", "legacy"}) })
+	attempt(4, v3, func(rows []person) bool { return len(rows) == 4 && rows[3] == (person{6, "frank", "legacy"}) })
 	var label string
 	if err := pg.Pool().QueryRow(ctx, "SELECT label FROM "+table+" WHERE id=6").Scan(&label); err != nil || label != "v2" {
 		t.Fatalf("label=%q err=%v", label, err)

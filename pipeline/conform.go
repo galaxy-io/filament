@@ -74,7 +74,7 @@ func (p *Pipeline) conformFor(resource string, built, source rowmodel.Schema, tr
 // conformBatch fits b to the sink's types. It returns the batch the writer
 // goes on with, which replaces b when a column changed, and false after
 // reporting a failure. b is released when it is replaced.
-func (p *Pipeline) conformBatch(b *arrowbatch.Batch) (*arrowbatch.Batch, bool) {
+func (p *Pipeline) conformBatch(b *arrowbatch.Batch, mode filament.WriteMode) (*arrowbatch.Batch, bool) {
 	p.registryMu.Lock()
 	plan := p.schemas[b.Resource].conform
 	p.registryMu.Unlock()
@@ -88,7 +88,11 @@ func (p *Pipeline) conformBatch(b *arrowbatch.Batch) (*arrowbatch.Batch, bool) {
 	out := b
 	err := plan.Admit(altered)
 	if err == nil && !plan.Identity() {
-		rows, fitted, applyErr := plan.Apply(p.alloc, b.Rows())
+		var ops arrowbatch.Operations
+		if mode == filament.WriteMerge {
+			ops = b.Operations()
+		}
+		rows, fitted, applyErr := plan.ApplyMerge(p.alloc, b.Rows(), ops)
 		if err = applyErr; err == nil {
 			out = b.WithRows(rows)
 
