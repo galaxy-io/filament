@@ -253,6 +253,14 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.zitadel.issuer | string | required when `auth.enabled=true` | Issuer URL Filament reaches the provider at, stored in the ConfigMap as `AUTH_ISSUER`. Only the server talks to Zitadel, so an in-cluster name is fine, but it must equal the issuer Zitadel advertises or discovery fails. |
 | auth.zitadel.pat | string | required for external Zitadel unless `auth.zitadel.existingSecret` is set | Machine-user personal access token, stored in the chart-created Secret as `AUTH_PAT`. Zitadel generates the token itself and will not accept one you choose, so create the machine user out of band and paste the result here. Ignored when `zitadel.enabled=true`: the vendored setup job mints a token into its own Secret and the server reads it from there. |
 
+## Access control parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| latchkey.addr | string | `""` | Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`. |
+| latchkey.mode | string | `"off"` | Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`. Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles. |
+| latchkey.tokenAudience | string | `"latchkey"` | Audience of the projected service account token the server calls Latchkey with. |
+
 ## Observability parameters
 
 | Key | Type | Default | Description |

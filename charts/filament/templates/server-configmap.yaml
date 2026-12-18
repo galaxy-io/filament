@@ -69,6 +69,13 @@ data:
   AUTH_BOOTSTRAP_ADMIN_EMAIL: {{ . | quote }}
   {{- end }}
   AUTH_UI_ORIGIN: {{ .Values.auth.uiOrigin | quote }}
+
+  # Latchkey
+  LATCHKEY_MODE: {{ .Values.latchkey.mode | quote }}
+  {{- if ne .Values.latchkey.mode "off" }}
+  LATCHKEY_ADDR: {{ required "latchkey.addr is required unless latchkey.mode is off" .Values.latchkey.addr | quote }}
+  LATCHKEY_TOKEN_FILE: "/var/run/secrets/latchkey/token"
+  {{- end }}
   {{- end }}
 
   # Alchemy
