@@ -15,6 +15,7 @@ require (
 	github.com/galaxy-io/filament/connectors/redshift v0.0.0
 	github.com/galaxy-io/filament/connectors/snowflake v0.0.0
 	github.com/galaxy-io/filament/connectors/sqlserver v0.0.0
+	github.com/galaxy-io/filament/connectors/sqs v0.0.0
 	github.com/galaxy-io/filament/secret/aws v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/filament/secret/gcp v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/modules/identity v0.4.0
@@ -93,6 +94,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.109.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.41.4 // indirect
 	github.com/aws/aws-sdk-go-v2/service/signin v1.7.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.45.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.35.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.40.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.47.1 // indirect
@@ -329,6 +331,8 @@ replace github.com/galaxy-io/filament/connectors/redshift => ../connectors/redsh
 replace github.com/galaxy-io/filament/connectors/snowflake => ../connectors/snowflake
 
 replace github.com/galaxy-io/filament/connectors/sqlserver => ../connectors/sqlserver
+
+replace github.com/galaxy-io/filament/connectors/sqs => ../connectors/sqs
 
 replace github.com/microsoft/go-mssqldb => github.com/atterpac/go-mssqldb v0.2.0
 
