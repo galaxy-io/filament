@@ -13,6 +13,8 @@ import { CONNECTOR_KIND_TO_NOUN_MAP } from "@/components/connections/constants";
 import { useFilamentFlowOpen } from "@/module/hooks";
 import { Flow } from "@/module/types";
 
+import { useConnectionAccess } from "@/api/queries/access";
+
 interface PipelineCanvasConnectionSelectorEmptyProps {
   message: string;
   connectorKind: ConnectorKind;
@@ -23,6 +25,7 @@ const PipelineCanvasConnectionSelectorEmpty: FC<PipelineCanvasConnectionSelector
   connectorKind,
 }) => {
   const openFlow = useFilamentFlowOpen();
+  const { canCreate } = useConnectionAccess();
 
   const handleCreateConnection = () => {
     openFlow(Flow.CREATE_CONNECTION, { connectorKind });
@@ -41,11 +44,13 @@ const PipelineCanvasConnectionSelectorEmpty: FC<PipelineCanvasConnectionSelector
         size={EmptyLayoutSize.SMALL}
         header={message}
         actions={
-          <Button
-            label={`Create ${CONNECTOR_KIND_TO_NOUN_MAP[connectorKind]}`}
-            icon={PlusIcon}
-            onClick={handleCreateConnection}
-          />
+          canCreate !== false && (
+            <Button
+              label={`Create ${CONNECTOR_KIND_TO_NOUN_MAP[connectorKind]}`}
+              icon={PlusIcon}
+              onClick={handleCreateConnection}
+            />
+          )
         }
       />
     </Flex>

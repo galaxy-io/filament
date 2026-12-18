@@ -13,6 +13,7 @@ import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 
 import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnectionWebhookSpec";
 import { useWebhookEndpointSync } from "@/components/webhooks/hooks/useWebhookEndpointSync";
+import { getWebhookSourceRouteKeys } from "@/components/webhooks/utils";
 
 import {
   useCreatePipelineModalActions,
@@ -21,18 +22,20 @@ import {
 import {
   mapCreatePipelineNotifierToRequest,
   mapCreatePipelineStateToRequest,
-  mapCreatePipelineStateToVersionRequest,
 } from "@/pages/pipelines/components/create/serialize";
 import type { PipelineNotifier } from "@/pages/pipelines/components/notifier/types";
 
 import { useFilamentNavigate } from "@/module/hooks";
 import { FilamentPath } from "@/module/paths";
 
+import { useCanBindWebhook, useNewPipelineAccess } from "@/api/queries/access";
 import { useCreatePipelineNotifierMutation } from "@/api/queries/notifiers";
-import { useCreatePipelineVersionMutation } from "@/api/queries/pipeline_versions";
 import { useCreatePipelineMutation } from "@/api/queries/pipelines";
 
 import { getErrorMessage } from "@/utils/errors";
+
+const WEBHOOK_BINDING_HINT =
+  "Routing this source's webhooks needs update on the connection and on new pipelines";
 
 const CreatePipelineModalFooter: FC = () => {
   const navigate = useFilamentNavigate();
@@ -42,12 +45,28 @@ const CreatePipelineModalFooter: FC = () => {
   const { goBack, goNext, setSubmitting } = useCreatePipelineModalActions();
 
   const { mutate: createPipeline } = useCreatePipelineMutation();
-  const { mutate: createPipelineVersion } = useCreatePipelineVersionMutation();
   const { mutateAsync: createPipelineNotifier } = useCreatePipelineNotifierMutation();
   const syncWebhookEndpoint = useWebhookEndpointSync();
   const { webhook } = useConnectionWebhookSpec(state.sourceConnection);
+  const canBindWebhook = useCanBindWebhook(state.sourceConnection?.id);
+  // A schedule needs invoke on every pipeline, and notifiers are added to the
+  // new pipeline, so each is sent only when allowed.
+  const { canUpdate: canAddNotifiers, canInvoke: canSchedule } = useNewPipelineAccess();
 
-  const { isBackVisible, isLastStep, isNextDisabled, isSubmitting, hints } = state;
+  const { isBackVisible, isLastStep, isNextDisabled, isSubmitting } = state;
+  // Routing the source's webhook resources binds its endpoint to the new
+  // pipeline, which the binding check must allow.
+  const routesWebhook =
+    isLastStep &&
+    !!webhook &&
+    !!state.sourceConnection &&
+    getWebhookSourceRouteKeys(
+      mapCreatePipelineStateToRequest(state, state.effectiveName, webhook).graph,
+      state.sourceConnection.id,
+      webhook,
+    ).length > 0;
+  const cannotBindWebhook = routesWebhook && canBindWebhook === false;
+  const hints = cannotBindWebhook ? [...state.hints, WEBHOOK_BINDING_HINT] : state.hints;
 
   const handleNavigateToCanvas = (pipelineId: Pipeline["id"]) => {
     void navigate({ to: FilamentPath.PIPELINE_CANVAS, params: { id: pipelineId } });
@@ -72,46 +91,26 @@ const CreatePipelineModalFooter: FC = () => {
   const handleCreate = () => {
     setSubmitting(true);
 
-    createPipeline(mapCreatePipelineStateToRequest(state, state.effectiveName), {
-      onSuccess: (response) => {
+    const request = mapCreatePipelineStateToRequest(state, state.effectiveName, webhook);
+    if (canSchedule === false) {
+      request.schedule = undefined;
+    }
+    createPipeline(request, {
+      onSuccess: async (response) => {
         const pipelineId = response.pipeline?.id;
         if (!pipelineId) {
           setSubmitting(false);
           return;
         }
-
-        const versionRequest = mapCreatePipelineStateToVersionRequest({
+        toast({
+          variant: ToastVariant.SUCCESS,
+          header: "Pipeline created",
+        });
+        await syncWebhookEndpoint({
           sourceConnection: state.sourceConnection,
-          rowsBySink: state.rowsBySink,
-          sinks: state.sinks,
-          nodeConfigs: state.nodeConfigs,
-          replication: state.replication,
-          executionMode: state.executionMode,
           pipelineId,
-          webhook,
         });
-
-        createPipelineVersion(versionRequest, {
-          onSuccess: async () => {
-            toast({
-              variant: ToastVariant.SUCCESS,
-              header: "Pipeline created",
-            });
-            await syncWebhookEndpoint({
-              sourceConnection: state.sourceConnection,
-              pipelineId,
-            });
-            void handleFinish(pipelineId, state.notifiers);
-          },
-          onError: (error) => {
-            toast({
-              variant: ToastVariant.ERROR,
-              header: "Pipeline created without connections",
-              description: getErrorMessage(error, "Failed to add connections"),
-            });
-            void handleFinish(pipelineId, state.notifiers);
-          },
-        });
+        void handleFinish(pipelineId, canAddNotifiers === false ? [] : state.notifiers);
       },
       onError: (error) => {
         setSubmitting(false);
@@ -133,7 +132,7 @@ const CreatePipelineModalFooter: FC = () => {
           hotKeys={["mod", "enter"]}
           shouldBindHotKey
           isLoading={isSubmitting}
-          isDisabled={isSubmitting || isNextDisabled}
+          isDisabled={isSubmitting || isNextDisabled || cannotBindWebhook}
           onClick={handleCreate}
         />
       );

@@ -10,11 +10,13 @@ import ConfirmDialog from "@galaxy-io/dls/modal/ConfirmDialog";
 import { type Connection, DeleteConnectionRequestSchema } from "@/gen/ingestion/v1/connections_pb";
 
 import { CONNECTOR_KIND_TO_PIPELINE_SEED_MAP } from "@/pages/connections/constants";
+import { useConnectionCanCreatePipeline } from "@/pages/connections/hooks/useConnectionCanCreatePipeline";
 
 import { useFilamentFlowOpen, useFilamentSearchUpdate } from "@/module/hooks";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 import { Flow } from "@/module/types";
 
+import { useConnectionAccess } from "@/api/queries/access";
 import { useDeleteConnectionMutation } from "@/api/queries/connections";
 
 import { useConfirm } from "@/hooks/useConfirm";
@@ -34,6 +36,10 @@ const ConnectionDrawerActions: FC<ConnectionDrawerActionsProps> = ({
   const openFlow = useFilamentFlowOpen();
 
   const { mutate: deleteConnection } = useDeleteConnectionMutation();
+  const access = useConnectionAccess({ connectionId: connection.id });
+  const canCreatePipeline = useConnectionCanCreatePipeline(connection);
+  const canEdit = access.canEdit !== false;
+  const canDelete = access.canDelete !== false;
 
   const {
     handleOpen,
@@ -61,6 +67,10 @@ const ConnectionDrawerActions: FC<ConnectionDrawerActionsProps> = ({
     void updateSearch((prev) => ({ ...prev, flow: Flow.EDIT_CONNECTION }));
   };
 
+  if (!canCreatePipeline && !canEdit && !canDelete) {
+    return null;
+  }
+
   return (
     <>
       <Menu
@@ -73,26 +83,32 @@ const ConnectionDrawerActions: FC<ConnectionDrawerActionsProps> = ({
           />
         }
       >
-        <MenuItem
-          label="Create pipeline"
-          icon={FlowArrowIcon}
-          onSelect={handleCreatePipeline}
-          isDisabled={isDeleted}
-        />
-        <MenuItem
-          label="Edit connection"
-          icon={PencilIcon}
-          onSelect={handleEdit}
-          isDisabled={isDeleted}
-        />
-        <MenuSeparator />
-        <MenuItem
-          label="Delete connection"
-          icon={TrashIcon}
-          variant={MenuItemVariant.ERROR}
-          onSelect={() => handleOpen(connection)}
-          isDisabled={isDeleted}
-        />
+        {canCreatePipeline && (
+          <MenuItem
+            label="Create pipeline"
+            icon={FlowArrowIcon}
+            onSelect={handleCreatePipeline}
+            isDisabled={isDeleted}
+          />
+        )}
+        {canEdit && (
+          <MenuItem
+            label="Edit connection"
+            icon={PencilIcon}
+            onSelect={handleEdit}
+            isDisabled={isDeleted}
+          />
+        )}
+        {canDelete && (canCreatePipeline || canEdit) && <MenuSeparator />}
+        {canDelete && (
+          <MenuItem
+            label="Delete connection"
+            icon={TrashIcon}
+            variant={MenuItemVariant.ERROR}
+            onSelect={() => handleOpen(connection)}
+            isDisabled={isDeleted}
+          />
+        )}
       </Menu>
       <ConfirmDialog
         isOpen={isOpen && confirmIsOpen}

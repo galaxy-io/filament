@@ -21,14 +21,17 @@ import { usePipelinePreviewVersion } from "@/pages/pipelines/hooks/usePipelinePr
 import { usePipelineParams } from "@/module/hooks";
 import { createFilamentHref, FilamentPath } from "@/module/paths";
 
+import { usePrefetchPipelineAccess, useSuspensePipelineAccess } from "@/api/queries/access";
 import { createGetPipelineInput, useSuspenseGetPipelineQuery } from "@/api/queries/pipelines";
 
 const PipelinePage: FC = () => {
   const { id } = usePipelineParams();
+  usePrefetchPipelineAccess(id);
 
   const { data: pipelineData } = useSuspenseGetPipelineQuery({
     input: createGetPipelineInput(id),
   });
+  const { canUpdate } = useSuspensePipelineAccess(id);
 
   const pipeline = pipelineData.pipeline;
   const version = pipelineData.pipeline?.currentVersion;
@@ -66,7 +69,7 @@ const PipelinePage: FC = () => {
     <PipelineCanvasProvider
       graphKey={`${id}:${previewed?.version ?? "latest"}`}
       graph={graph}
-      isReadOnly={Boolean(previewed)}
+      isReadOnly={Boolean(previewed) || canUpdate === false}
     >
       <PageLayout
         header={<PipelinePageHeading />}

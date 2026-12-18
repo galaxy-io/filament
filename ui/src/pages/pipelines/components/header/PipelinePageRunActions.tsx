@@ -4,6 +4,7 @@ import { create } from "@bufbuild/protobuf";
 
 import { ValidatePipelineRequestSchema } from "@/gen/ingestion/v1/capabilities_pb";
 import { ExecutionMode } from "@/gen/ingestion/v1/common_pb";
+import { IngestionService } from "@/gen/ingestion/v1/service_pb";
 
 import PipelinePageActiveRunActions from "@/pages/pipelines/components/header/PipelinePageActiveRunActions";
 import PipelinePageRunButton from "@/pages/pipelines/components/header/PipelinePageRunButton";
@@ -12,6 +13,7 @@ import { getPipelineValidationErrors, isPipelineRunnable } from "@/pages/pipelin
 import { useFilamentFlowOpen, usePipelineParams } from "@/module/hooks";
 import { Flow } from "@/module/types";
 
+import { call, useCanCall, useSuspensePipelineAccess } from "@/api/queries/access";
 import { useValidatePipelineQuery } from "@/api/queries/capabilities";
 import { createGetPipelineInput, useSuspenseGetPipelineQuery } from "@/api/queries/pipelines";
 import { useSuspenseListActivePipelineRunsQuery } from "@/api/queries/runs";
@@ -31,6 +33,8 @@ const PipelinePageRunActions: FC = () => {
   const isContinuous = pipeline?.executionMode === ExecutionMode.CONTINUOUS;
 
   const { data: activeRunsData } = useSuspenseListActivePipelineRunsQuery(id);
+  const { canInvoke } = useSuspensePipelineAccess(id);
+  const canRun = canInvoke !== false;
   const activeRun = activeRunsData.runs.find((run) => !isContinuous || isContinuousRunActive(run));
 
   const validateInput = useMemo(
@@ -41,15 +45,24 @@ const PipelinePageRunActions: FC = () => {
       }),
     [currentVersion, pipeline?.executionMode],
   );
+  // Validating uses every connection in the graph, which running does not.
+  // A caller who may run but not validate skips the check, and the server
+  // still decides the run.
+  const canValidate = useCanCall(
+    useMemo(() => [call(IngestionService.method.validatePipeline, validateInput)], [validateInput]),
+  );
   const { data: validation, error: validationError } = useValidatePipelineQuery({
     input: validateInput,
+    options: { enabled: canRun && canValidate === true },
   });
   const runErrors = useMemo(
     () =>
-      validationError
-        ? [getErrorMessage(validationError, "Failed to validate pipeline")]
-        : getPipelineValidationErrors(validation),
-    [validation, validationError],
+      canValidate !== true
+        ? []
+        : validationError
+          ? [getErrorMessage(validationError, "Failed to validate pipeline")]
+          : getPipelineValidationErrors(validation),
+    [canValidate, validation, validationError],
   );
 
   if (!pipeline) {
@@ -57,7 +70,11 @@ const PipelinePageRunActions: FC = () => {
   }
 
   if (activeRun) {
-    return <PipelinePageActiveRunActions run={activeRun} />;
+    return <PipelinePageActiveRunActions run={activeRun} canSignal={canRun} />;
+  }
+
+  if (!canRun) {
+    return null;
   }
 
   return (

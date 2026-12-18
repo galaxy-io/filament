@@ -17,6 +17,8 @@ import {
 import { CREATE_PIPELINE_MODAL_CONNECTOR_KIND_TO_EMPTY_DESCRIPTION_MAP } from "@/pages/pipelines/components/create/constants";
 import { useCreatePipelineModalCreateConnection } from "@/pages/pipelines/components/create/hooks/useCreatePipelineModalCreateConnection";
 
+import { useConnectionAccess } from "@/api/queries/access";
+
 import { IS_DEBUG } from "@/constants";
 
 interface CreatePipelineModalConnectionsStateProps {
@@ -31,6 +33,7 @@ const CreatePipelineModalConnectionsState: FC<CreatePipelineModalConnectionsStat
   error,
 }) => {
   const handleCreateConnection = useCreatePipelineModalCreateConnection(connectorKind);
+  const { canCreate } = useConnectionAccess();
 
   const pluralNoun = CONNECTOR_KIND_TO_PLURAL_NOUN_MAP[connectorKind];
 
@@ -62,12 +65,14 @@ const CreatePipelineModalConnectionsState: FC<CreatePipelineModalConnectionsStat
         header={`No ${pluralNoun} yet`}
         description={CREATE_PIPELINE_MODAL_CONNECTOR_KIND_TO_EMPTY_DESCRIPTION_MAP[connectorKind]}
         actions={
-          <Button
-            label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[connectorKind]}
-            icon={PlusIcon}
-            variant={ButtonVariant.SECONDARY}
-            onClick={handleCreateConnection}
-          />
+          canCreate !== false && (
+            <Button
+              label={CONNECTOR_KIND_TO_CREATE_TITLE_MAP[connectorKind]}
+              icon={PlusIcon}
+              variant={ButtonVariant.SECONDARY}
+              onClick={handleCreateConnection}
+            />
+          )
         }
       />
     );

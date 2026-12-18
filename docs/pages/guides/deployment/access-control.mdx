@@ -34,10 +34,13 @@ every connection, pipeline and run through Latchkey's Everyone group. A new
 service account can make only the calls open to any signed-in caller, such as
 listing the tenant's members, until an Admin binds it in Latchkey.
 
-Roles are set in Latchkey's admin UI, and `SetMemberRole` is refused. In every
-mode Filament serves Latchkey's `CallCheckService`, which says whether the
-caller may make a set of calls. It answers from the same annotations the
-server enforces.
+Roles are set in Latchkey's admin UI. Filament's members and service accounts
+pages hide their role controls, and link to Latchkey when `GALAXY_LATCHKEY_URL`
+is set. `SetMemberRole` is refused. In every mode the UI asks Latchkey's
+`CallCheckService`, which Filament serves, whether the caller may make the
+calls an action leads to. It answers from the same annotations the server
+enforces, and the UI hides the actions the caller may not take, such as Run,
+Edit schedule or Delete.
 
 A tenant created by sign-up, and the bootstrap tenant, get their founder as
 their first Admin in Latchkey. A Keycloak bootstrap service account is the

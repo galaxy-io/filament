@@ -33,7 +33,8 @@ import {
   APP_LAYOUT_THEME_OPTIONS,
 } from "@/host/layouts/app/constants";
 
-import { useCanManageTeam, useListMembersQuery } from "@/api/queries/auth";
+import { useTeamAccess } from "@/api/queries/access";
+import { useListMembersQuery } from "@/api/queries/auth";
 
 import { GITHUB_REPO_URL } from "@/constants";
 
@@ -84,7 +85,7 @@ const AppLayoutAccountMenuContent: FC = () => {
   const currentMember = membersQuery.data?.members.find(
     (member) => member.userId === session.userId,
   );
-  const canManageTeam = useCanManageTeam() === true;
+  const canManageTeam = useTeamAccess().canManage === true;
   const name =
     currentMember?.name ||
     currentMember?.email ||

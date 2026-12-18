@@ -11,8 +11,13 @@ import CreatePipelineModalDeliveryNotifications from "@/pages/pipelines/componen
 import CreatePipelineModalDeliverySchedule from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliverySchedule";
 import CreatePipelineModalDeliveryWorker from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliveryWorker";
 
+import { useNewPipelineAccess } from "@/api/queries/access";
+
 const CreatePipelineModalDelivery: FC = () => {
   const { sourceConnection, sinks, executionMode, replication } = useCreatePipelineModalState();
+  // A schedule needs invoke on every pipeline, and notifiers are added to the
+  // pipeline once it exists, which needs update on it.
+  const { canUpdate, canInvoke } = useNewPipelineAccess();
 
   return (
     <Flex alignItems={AlignItems.STRETCH} direction={FlexDirection.COLUMN} gap={12} fillWidth>
@@ -30,11 +35,13 @@ const CreatePipelineModalDelivery: FC = () => {
           sink={sink}
         />
       ))}
-      {executionMode !== ExecutionMode.CONTINUOUS && <CreatePipelineModalDeliverySchedule />}
+      {executionMode !== ExecutionMode.CONTINUOUS && canInvoke !== false && (
+        <CreatePipelineModalDeliverySchedule />
+      )}
       {executionMode !== ExecutionMode.CONTINUOUS && replication !== ReplicationMode.CDC && (
         <CreatePipelineModalDeliveryFailure />
       )}
-      <CreatePipelineModalDeliveryNotifications />
+      {canUpdate !== false && <CreatePipelineModalDeliveryNotifications />}
       <CreatePipelineModalDeliveryWorker />
     </Flex>
   );

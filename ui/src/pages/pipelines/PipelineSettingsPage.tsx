@@ -1,7 +1,9 @@
 import type { FC } from "react";
 
+import { LockSimpleIcon } from "@phosphor-icons/react";
 import { notFound } from "@tanstack/react-router";
 
+import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import ScrollArea from "@galaxy-io/dls/layout/ScrollArea";
 
@@ -11,9 +13,11 @@ import PipelineSettingsPageGeneral from "@/pages/pipelines/settings/PipelineSett
 import PipelineSettingsPageNotifications from "@/pages/pipelines/settings/PipelineSettingsPageNotifications";
 import PipelineSettingsPageResourceFailures from "@/pages/pipelines/settings/PipelineSettingsPageResourceFailures";
 import PipelineSettingsPageSchedule from "@/pages/pipelines/settings/PipelineSettingsPageSchedule";
+import { hasPipelineSettingsAccess } from "@/pages/pipelines/utils";
 
 import { usePipelineParams } from "@/module/hooks";
 
+import { useSuspensePipelineAccess } from "@/api/queries/access";
 import { createGetPipelineInput, useSuspenseGetPipelineQuery } from "@/api/queries/pipelines";
 
 const PipelineSettingsPage: FC = () => {
@@ -22,9 +26,23 @@ const PipelineSettingsPage: FC = () => {
   const { data } = useSuspenseGetPipelineQuery({
     input: createGetPipelineInput(id),
   });
+  const access = useSuspensePipelineAccess(id);
+  const canUpdate = access.canUpdate !== false;
+  const canSchedule = canUpdate && access.canInvoke !== false;
+  const canDelete = access.canDelete !== false;
 
   if (!data.pipeline) {
     throw notFound();
+  }
+
+  if (!hasPipelineSettingsAccess(access)) {
+    return (
+      <ErrorLayout
+        icon={LockSimpleIcon}
+        header="No access to settings"
+        description="Ask an admin of this organization for access to change this pipeline."
+      />
+    );
   }
 
   return (
@@ -37,12 +55,16 @@ const PipelineSettingsPage: FC = () => {
         minWidth={400}
         maxWidth={640}
       >
-        <PipelineSettingsPageGeneral key={`${data.pipeline.name}:${data.pipeline.description}`} />
-        <PipelineSettingsPageSchedule />
-        <PipelineSettingsPageNotifications />
-        <PipelineSettingsPageResourceFailures key={String(data.pipeline.failOnError)} />
-        <PipelineSettingsPageAdvanced />
-        <PipelineSettingsPageDanger />
+        {canUpdate && (
+          <PipelineSettingsPageGeneral key={`${data.pipeline.name}:${data.pipeline.description}`} />
+        )}
+        {canSchedule && <PipelineSettingsPageSchedule />}
+        {canUpdate && <PipelineSettingsPageNotifications />}
+        {canUpdate && (
+          <PipelineSettingsPageResourceFailures key={String(data.pipeline.failOnError)} />
+        )}
+        {canUpdate && <PipelineSettingsPageAdvanced />}
+        {canDelete && <PipelineSettingsPageDanger />}
       </Flex>
     </ScrollArea>
   );

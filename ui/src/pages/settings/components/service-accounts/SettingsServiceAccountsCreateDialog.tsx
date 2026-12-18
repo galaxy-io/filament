@@ -48,11 +48,13 @@ const DEFAULT_STATE: SettingsServiceAccountsCreateDialogState = {
 
 interface SettingsServiceAccountsCreateDialogProps {
   isOpen: boolean;
+  hasRoles: boolean;
   onClose: () => void;
 }
 
 const SettingsServiceAccountsCreateDialog: FC<SettingsServiceAccountsCreateDialogProps> = ({
   isOpen,
+  hasRoles,
   onClose,
 }) => {
   const [state, setState] = useState<SettingsServiceAccountsCreateDialogState>(DEFAULT_STATE);
@@ -151,16 +153,18 @@ const SettingsServiceAccountsCreateDialog: FC<SettingsServiceAccountsCreateDialo
           isRequired
           autoFocus
         />
-        <SelectInput
-          label="Role"
-          options={SETTINGS_SERVICE_ACCOUNT_ROLE_OPTIONS}
-          value={String(state.role)}
-          onChange={(id) =>
-            setState((prev) => ({ ...prev, role: mapOptionIdToEnum(Role, id ?? "") }))
-          }
-          fillWidth
-          isRequired
-        />
+        {hasRoles && (
+          <SelectInput
+            label="Role"
+            options={SETTINGS_SERVICE_ACCOUNT_ROLE_OPTIONS}
+            value={String(state.role)}
+            onChange={(id) =>
+              setState((prev) => ({ ...prev, role: mapOptionIdToEnum(Role, id ?? "") }))
+            }
+            fillWidth
+            isRequired
+          />
+        )}
         {state.error && (
           <Box fillWidth>
             <Alert variant={AlertVariant.ERROR}>{state.error}</Alert>
