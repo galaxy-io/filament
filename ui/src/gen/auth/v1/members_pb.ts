@@ -207,7 +207,7 @@ export const RemoveMemberResponseSchema: GenMessage<RemoveMemberResponse> = /*@_
   messageDesc(file_auth_v1_members, 8);
 
 /**
- * Role is a filament permission level. The vocabulary is filament's, not the
+ * Role is an app permission level. The vocabulary is the app's, not the
  * provider's: an adapter maps whatever grants it stores onto these.
  *
  * @generated from enum auth.v1.Role

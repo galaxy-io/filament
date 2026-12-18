@@ -8,7 +8,7 @@
     "check": "mint broken-links"
   },
   "devDependencies": {
-    "mint": "^4.2.1157"
+    "mint": "^4.3.176"
   },
   "engines": {
     "node": ">=20.17.0"

@@ -1,6 +1,6 @@
 ---
 title: "Embed Filament in a Go service"
-sidebarTitle: "Embedded"
+sidebarTitle: "Go library"
 description: "Run Filament inside your own Go process as a library instead of as a separate server, and drive runs from your code."
 ---
 
@@ -14,9 +14,9 @@ connectors your binary needs.
 
 ## Minimal embed
 
-This compiles and runs as-is:
+This compiles and runs as-is.
 
-```go
+```go Go
 package main
 
 import (
@@ -44,6 +44,44 @@ is available to import, and
 [writing a source](/pages/connectors/building-a-connector/writing-a-source) to
 add your own.
 
+## Call the API from Go
+
+You don't have to embed Filament to use it from Go. The repository ships a generated client for the same API the web app and the CLI use. Point it at any running Filament.
+
+```go main.go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+
+	"connectrpc.com/connect"
+	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
+)
+
+func main() {
+	client := ingestionv1connect.NewIngestionServiceClient(
+		http.DefaultClient, "http://localhost:8080",
+	)
+
+	res, err := client.ListPipelines(
+		context.Background(),
+		connect.NewRequest(&ingestionv1.ListPipelinesRequest{}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, p := range res.Msg.GetPipelines() {
+		fmt.Println(p.GetId(), p.GetName())
+	}
+}
+```
+
+Every method in the [API reference](/pages/api-reference/service/introduction) is on this client, under the same name.
+
 ## Options
 
 Every default is replaceable through an `app.Option`.
@@ -60,15 +98,15 @@ Every default is replaceable through an `app.Option`.
 | `WithLogger` | The logger |
 
 Whatever store you pass to `WithDataStore` must also implement
-`filament.ScheduleStore`, or `Run` returns an error — the scheduler needs it.
+`filament.ScheduleStore`, or `Run` returns an error, the scheduler needs it.
 Both the SQLite and PostgreSQL stores qualify.
 
 ## Durable embed
 
 One durable setup uses the same bus, store, and secrets as the shipped
-binaries:
+binaries.
 
-```go
+```go Go
 pool, err := postgres.NewPool(ctx, dsn)          // datastore/postgres
 if err != nil {
     log.Fatal(err)
@@ -89,7 +127,7 @@ err = app.Run(ctx,
 )
 ```
 
-Each swap has a clear role:
+Each swap has a clear role.
 
 - `eventbus/nats` gives you durable, replayable JetStream delivery
 - `datastore/postgres` persists everything Filament tracks
@@ -99,7 +137,7 @@ Each swap has a clear role:
 ## Advanced composition
 
 When `app.Run` composes too much (you want only some modules, or a single
-run with no server), the pieces underneath are public:
+run with no server), the pieces underneath are public.
 
 - `module.MountAll` mounts a chosen set of modules against `module.Deps`
 - `eventbus/host` runs them against a bus

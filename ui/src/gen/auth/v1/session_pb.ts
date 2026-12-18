@@ -64,7 +64,7 @@ export const GetAuthConfigResponseSchema: GenMessage<GetAuthConfigResponse> = /*
   messageDesc(file_auth_v1_session, 1);
 
 /**
- * LoginRequest carries the credentials filament's own login page collected.
+ * LoginRequest carries the credentials the app's own login page collected.
  * A successful login answers with an HttpOnly session cookie that every later
  * RPC carries; nothing about the provider reaches the browser.
  *

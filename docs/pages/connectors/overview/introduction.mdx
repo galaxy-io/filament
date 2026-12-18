@@ -1,31 +1,19 @@
 ---
-title: "Connectors and preview status"
-sidebarTitle: "Overview"
-description: "Every source and sink that plugs into Filament, with its preview status and supported replication modes."
+title: "Filament connectors for every source and sink"
+sidebarTitle: "All connectors"
+description: "Every source and sink that plugs into Filament and the replication modes each one supports."
 ---
 
-A connector is a source, a sink, or both. Sources read data from an upstream
-system, and sinks write it to a destination. Some connectors ship both as
-separate packages (`connectors/postgres/source`, `connectors/postgres/sink`).
+A connector is a source or a sink. Sources read from a system, and sinks write to one. Pair any source with any sink that supports the modes you need.
 
-When embedding Filament, include a connector with a blank import:
+## Find a connector
 
-```go
-_ "github.com/galaxy-io/filament/connectors/postgres"
-```
+<ConnectorDirectory />
 
-Each package registers a fresh connector instance for every run. Its spec
-provides the name, configuration fields, capabilities, and preview status shown by
-the API and web app.
+## All connectors
 
-## Preview connectors
-
-Connectors marked `is_preview` have not been confirmed stable across their
-supported objects and environments. The API and web app show this flag.
-New connectors start in preview. Clear the flag after live validation confirms
-the supported behavior.
-
-## Sources
+<AccordionGroup>
+<Accordion title="All sources">
 
 | Source | ID | Preview | Modes |
 |---|---|---|---|
@@ -36,14 +24,17 @@ the supported behavior.
 | [Azure SQL](/pages/connectors/sources/azuresql) | `azuresql` | Yes | Full, incremental, CDC |
 | [NATS JetStream](/pages/connectors/sources/nats) | `nats` | No | Continuous retained-message consumption |
 | [RabbitMQ](/pages/connectors/sources/rabbitmq) | `rabbitmq` | No | Continuous RabbitMQ Streams consumption (alpha) |
+| [Webhook](/pages/connectors/sources/webhook) | `webhook` | No | Continuous, append-only events over HTTP |
 | [Apollo](/pages/connectors/sources/apollo) | `apollo` | Yes | Full |
 | [Asana](/pages/connectors/sources/asana) | `asana` | Yes | Full, Incremental |
 | [Airtable](/pages/connectors/sources/airtable) | `airtable` | Yes | Full |
 | [Attio](/pages/connectors/sources/attio) | `attio` | Yes | Full |
 | [Calendly](/pages/connectors/sources/calendly) | `calendly` | Yes | Full |
 | [Claude](/pages/connectors/sources/claude) | `claude` | Yes | Full, incremental (usage and cost reports) |
+| [Clay](/pages/connectors/sources/clay) | `clay` | Yes | Full, incremental (audit logs) |
 | [ClickUp](/pages/connectors/sources/clickup) | `clickup` | Yes | Full, incremental (tasks) |
 | [FHIR](/pages/connectors/sources/fhir) | `fhir` | Yes | Full, incremental |
+| [Framer](/pages/connectors/sources/framer) | `framer` | Yes | Continuous (webhooks) |
 | [FRED](/pages/connectors/sources/fred) | `fred` | Yes | Full |
 | [GitHub](/pages/connectors/sources/github) | `github` | No | Full, incremental |
 | [GitLab](/pages/connectors/sources/gitlab) | `gitlab` | Yes | Full, incremental |
@@ -69,6 +60,7 @@ the supported behavior.
 | [QuickBooks Online](/pages/connectors/sources/qbo) | `qbo` | No | Full, incremental (transactions) |
 | [Reddit Ads](/pages/connectors/sources/reddit_ads) | `reddit_ads` | Yes | Full, incremental (reports) |
 | [Resend](/pages/connectors/sources/resend) | `resend` | Yes | Full |
+| [Sage Intacct](/pages/connectors/sources/sage_intacct) | `sage_intacct` | Yes | Full, incremental (selected resources) |
 | [ServiceTitan](/pages/connectors/sources/servicetitan) | `servicetitan` | No | Full, Incremental |
 | [Slack](/pages/connectors/sources/slack) | `slack` | No | Full, incremental |
 | [Sentry](/pages/connectors/sources/sentry) | `sentry` | Yes | Full |
@@ -89,37 +81,774 @@ usually a new manifest, not a new connector. The manifest format is
 documented in
 [HTTP manifests](/pages/connectors/building-a-connector/http-manifests).
 
-## Sinks
+</Accordion>
+<Accordion title="All sinks">
 
 | Sink | ID | Preview | Writes |
 |---|---|---|---|
+| [Iceberg](/pages/connectors/sinks/iceberg) | `iceberg` | No | Parquet tables. Data commits per resource at run end |
+| [ClickHouse](/pages/connectors/sinks/clickhouse) | `clickhouse` | No | MergeTree tables. Atomic replace via staging, no CDC |
 | [PostgreSQL](/pages/connectors/sinks/postgres) | `postgres` | No | Typed tables. Replace, append, upsert, and CDC merge |
 | [MySQL](/pages/connectors/sinks/mysql) | `mysql` | No | Typed tables. Same write policies as the PostgreSQL sink |
-| [SQL Server and Azure SQL](/pages/connectors/sinks/sqlserver) | `sqlserver`, `azuresql` | Yes | Typed tables through bulk copy. Same write policies as the PostgreSQL sink |
-| [NATS JetStream](/pages/connectors/sinks/nats) | `nats` | No | Acknowledged JSON messages; bounded and continuous append |
+| [SQL Server](/pages/connectors/sinks/sqlserver) | `sqlserver` | Yes | Typed tables through bulk copy. Same write policies as the PostgreSQL sink |
+| [Azure SQL](/pages/connectors/sinks/sqlserver) | `azuresql` | Yes | Typed tables through bulk copy. Same write policies as the PostgreSQL sink |
+| [NATS JetStream](/pages/connectors/sinks/nats) | `nats` | No | Acknowledged JSON messages. Bounded and continuous append |
 | [Kafka](/pages/connectors/sinks/kafka) | `kafka` | No | Acknowledged JSON or raw messages. Bounded and continuous append |
-| [ClickHouse](/pages/connectors/sinks/clickhouse) | `clickhouse` | No | MergeTree tables. Atomic replace via staging, no CDC |
 | [Databricks Zerobus](/pages/connectors/sinks/databricks-zerobus) | `databrickszerobus` | Yes | Delta tables through the Zerobus Ingest API. Append only, CDC as history rows. Worker `-libc` image only |
 | [MotherDuck](/pages/connectors/sinks/motherduck) | `motherduck` | Yes | Cloud DuckDB tables through the bulk appender. Worker `-libc` image only |
 | [Snowflake](/pages/connectors/sinks/snowflake) | `snowflake` | Yes | Typed tables loaded from staged Parquet batches |
 | [Amazon Redshift](/pages/connectors/sinks/redshift) | `redshift` | Yes | Typed tables loaded from S3-staged Parquet manifests |
 | [Meilisearch](/pages/connectors/sinks/meilisearch) | `meilisearch` | Yes | Search documents, one index per resource. Add or replace by primary key |
-| [Iceberg](/pages/connectors/sinks/iceberg) | `iceberg` | No | Parquet tables; data commits per resource at run end |
 | [Google BigQuery](/pages/connectors/sinks/bigquery) | `bigquery` | No | Typed tables through the Storage Write API. Snapshot, incremental, and CDC |
 | [Amazon S3](/pages/connectors/sinks/aws-s3) | `s3` | No | NDJSON objects, one per resource per run |
 | [Google Cloud Storage](/pages/connectors/sinks/gcs) | `gcs` | Yes | NDJSON, JSON, or Parquet objects, one per resource per run |
 | [stdout](/pages/connectors/sinks/standard-output) | `stdout` | No | NDJSON to standard output, the reference sink |
 
-## Where to go next
+</Accordion>
+</AccordionGroup>
 
-<CardGroup cols={3}>
-  <Card title="Sources" icon="download" href="/pages/connectors/sources/postgres">
-    How each source reads, covering scan strategies, cursors, and CDC.
+## Preview connectors
+
+
+Connectors marked `is_preview` have not been confirmed stable across their
+supported objects and environments. The API and web app show this flag.
+New connectors start in preview. Clear the flag after live validation confirms
+the supported behavior.
+
+## Use a connector from Go
+
+When embedding Filament, include a connector with a blank import.
+
+```go Go
+_ "github.com/galaxy-io/filament/connectors/postgres"
+```
+
+Each package registers a fresh connector instance for every run. Its spec
+provides the name, configuration fields, capabilities, and preview status shown by
+the API and web app.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Build a sample pipeline" href="/pages/how-to/sample-pipeline">
+    Try two built-in connectors with no setup.
   </Card>
-  <Card title="Sinks" icon="upload" href="/pages/connectors/sinks/postgres">
-    How each sink writes, covering schemas, type maps, and atomicity.
-  </Card>
-  <Card title="Build your own" icon="wrench" href="/pages/connectors/building-a-connector/writing-a-source">
-    Implement the `Source` or `Sink` interface and register it.
+  <Card title="Build your own connector" href="/pages/connectors/building-a-connector/overview">
+    Implement a source or a sink and register it.
   </Card>
 </CardGroup>
+
+export const CONNECTORS = [
+  {
+    "name": "PostgreSQL",
+    "id": "postgres",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/postgres",
+    "preview": false,
+    "note": "Full, incremental, CDC",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-postgres-light.svg"
+  },
+  {
+    "name": "Kafka",
+    "id": "kafka",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/kafka",
+    "preview": false,
+    "note": "Full (bounded), continuous messages",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-kafka-light.svg"
+  },
+  {
+    "name": "MySQL",
+    "id": "mysql",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/mysql",
+    "preview": false,
+    "note": "Full, incremental, CDC",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg"
+  },
+  {
+    "name": "SQL Server",
+    "id": "sqlserver",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/sqlserver",
+    "preview": true,
+    "note": "Full, incremental, CDC",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-mssql-light.svg"
+  },
+  {
+    "name": "Azure SQL",
+    "id": "azuresql",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/azuresql",
+    "preview": true,
+    "note": "Full, incremental, CDC",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-azure-light.svg"
+  },
+  {
+    "name": "NATS JetStream",
+    "id": "nats",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/nats",
+    "preview": false,
+    "note": "Continuous retained-message consumption",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-nats-light.svg"
+  },
+  {
+    "name": "RabbitMQ",
+    "id": "rabbitmq",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/rabbitmq",
+    "preview": false,
+    "note": "Continuous RabbitMQ Streams consumption (alpha)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-rabbitmq-light.svg"
+  },
+  {
+    "name": "Webhook",
+    "id": "webhook",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/webhook",
+    "preview": false,
+    "note": "Continuous, append-only events over HTTP",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-webhook-light.svg"
+  },
+  {
+    "name": "Apollo",
+    "id": "apollo",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/apollo",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-apollo-light.svg"
+  },
+  {
+    "name": "Asana",
+    "id": "asana",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/asana",
+    "preview": true,
+    "note": "Full, Incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-asana-light.svg"
+  },
+  {
+    "name": "Airtable",
+    "id": "airtable",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/airtable",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-airtable-light.svg"
+  },
+  {
+    "name": "Attio",
+    "id": "attio",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/attio",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-attio-light.svg"
+  },
+  {
+    "name": "Calendly",
+    "id": "calendly",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/calendly",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-calendly-light.svg"
+  },
+  {
+    "name": "Claude",
+    "id": "claude",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/claude",
+    "preview": true,
+    "note": "Full, incremental (usage and cost reports)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-claude-light.svg"
+  },
+  {
+    "name": "Clay",
+    "id": "clay",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/clay",
+    "preview": true,
+    "note": "Full, incremental (audit logs)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-clay-light.svg"
+  },
+  {
+    "name": "ClickUp",
+    "id": "clickup",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/clickup",
+    "preview": true,
+    "note": "Full, incremental (tasks)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-clickup-light.svg"
+  },
+  {
+    "name": "FHIR",
+    "id": "fhir",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/fhir",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-fhir-light.svg"
+  },
+  {
+    "name": "Framer",
+    "id": "framer",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/framer",
+    "preview": true,
+    "note": "Continuous (webhooks)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-framer-light.svg"
+  },
+  {
+    "name": "FRED",
+    "id": "fred",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/fred",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-fred-light.svg"
+  },
+  {
+    "name": "GitHub",
+    "id": "github",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/github",
+    "preview": false,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-github-light.svg"
+  },
+  {
+    "name": "GitLab",
+    "id": "gitlab",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/gitlab",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-gitlab-light.svg"
+  },
+  {
+    "name": "Gong",
+    "id": "gong",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/gong",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-gong-light.svg"
+  },
+  {
+    "name": "Granola",
+    "id": "granola",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/granola",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-granola-light.svg"
+  },
+  {
+    "name": "HeyReach",
+    "id": "heyreach",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/heyreach",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-heyreach-light.svg"
+  },
+  {
+    "name": "HubSpot",
+    "id": "hubspot",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/hubspot",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-hubspot-light.svg"
+  },
+  {
+    "name": "Instantly",
+    "id": "instantly",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/instantly",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-instantly-light.svg"
+  },
+  {
+    "name": "Intercom",
+    "id": "intercom",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/intercom",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-intercom-light.svg"
+  },
+  {
+    "name": "Jira",
+    "id": "jira",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/jira",
+    "preview": true,
+    "note": "Full, incremental (issues)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-jira-light.svg"
+  },
+  {
+    "name": "Linear",
+    "id": "linear",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/linear",
+    "preview": false,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-linear-light.svg"
+  },
+  {
+    "name": "Mailchimp",
+    "id": "mailchimp",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/mailchimp",
+    "preview": true,
+    "note": "Full, incremental (members)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-mailchimp-light.svg"
+  },
+  {
+    "name": "Meta Ads",
+    "id": "meta_ads",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/meta_ads",
+    "preview": true,
+    "note": "Full, incremental (activities)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-meta-light.svg"
+  },
+  {
+    "name": "Metronome",
+    "id": "metronome",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/metronome",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-metronome-light.svg"
+  },
+  {
+    "name": "Microsoft Entra ID",
+    "id": "microsoft_entra_id",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/microsoft_entra_id",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-microsoft-entra-id-light.svg"
+  },
+  {
+    "name": "monday.com",
+    "id": "monday",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/monday",
+    "preview": true,
+    "note": "Full, incremental (audit logs)",
+    "icon": "https://files.readme.io/bc3ecc5-favicon-monday5-192.png"
+  },
+  {
+    "name": "Notion",
+    "id": "notion",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/notion",
+    "preview": false,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-notion-light.svg"
+  },
+  {
+    "name": "Paylocity",
+    "id": "paylocity",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/paylocity",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-paylocity-light.svg"
+  },
+  {
+    "name": "Pipedrive",
+    "id": "pipedrive",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/pipedrive",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-pipedrive-light.svg"
+  },
+  {
+    "name": "PostHog",
+    "id": "posthog",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/posthog",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-posthog-light.svg"
+  },
+  {
+    "name": "Pylon",
+    "id": "pylon",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/pylon",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-pylon-light.svg"
+  },
+  {
+    "name": "QuickBooks Online",
+    "id": "qbo",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/qbo",
+    "preview": false,
+    "note": "Full, incremental (transactions)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-qbo-light.svg"
+  },
+  {
+    "name": "Reddit Ads",
+    "id": "reddit_ads",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/reddit_ads",
+    "preview": true,
+    "note": "Full, incremental (reports)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-reddit-light.svg"
+  },
+  {
+    "name": "Resend",
+    "id": "resend",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/resend",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-resend-light.svg"
+  },
+  {
+    "name": "Sage Intacct",
+    "id": "sage_intacct",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/sage_intacct",
+    "preview": true,
+    "note": "Full, incremental (selected resources)",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-sage-light.svg"
+  },
+  {
+    "name": "ServiceTitan",
+    "id": "servicetitan",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/servicetitan",
+    "preview": false,
+    "note": "Full, Incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-servicetitan-light.svg"
+  },
+  {
+    "name": "Slack",
+    "id": "slack",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/slack",
+    "preview": false,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-slack-light.svg"
+  },
+  {
+    "name": "Sentry",
+    "id": "sentry",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/sentry",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-sentry-light.svg"
+  },
+  {
+    "name": "Snapchat Ads",
+    "id": "snapchat_ads",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/snapchat_ads",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-snapchat-light.svg"
+  },
+  {
+    "name": "Splunk",
+    "id": "splunk",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/splunk",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-splunk-light.svg"
+  },
+  {
+    "name": "Stripe",
+    "id": "stripe",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/stripe",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-stripe-light.svg"
+  },
+  {
+    "name": "TikTok Ads",
+    "id": "tiktok_ads",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/tiktok_ads",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-tiktok-light.svg"
+  },
+  {
+    "name": "Typeform",
+    "id": "typeform",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/typeform",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-typeform-light.svg"
+  },
+  {
+    "name": "Zoho CRM",
+    "id": "zoho",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/zoho",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-zoho-light.svg"
+  },
+  {
+    "name": "Zendesk Support",
+    "id": "zendesk",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/zendesk",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-zendesk-light.svg"
+  },
+  {
+    "name": "Alchemy",
+    "id": "alchemy",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/alchemy",
+    "preview": false,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-alchemy-light.svg"
+  },
+  {
+    "name": "Sample",
+    "id": "sample",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/sample",
+    "preview": false,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-sample-light.svg"
+  },
+  {
+    "name": "Iceberg",
+    "id": "iceberg",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/iceberg",
+    "preview": false,
+    "note": "Parquet tables. Data commits per resource at run end",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-iceberg-light.svg"
+  },
+  {
+    "name": "ClickHouse",
+    "id": "clickhouse",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/clickhouse",
+    "preview": false,
+    "note": "MergeTree tables. Atomic replace via staging, no CDC",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-clickhouse-light.svg"
+  },
+  {
+    "name": "PostgreSQL",
+    "id": "postgres",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/postgres",
+    "preview": false,
+    "note": "Typed tables. Replace, append, upsert, and CDC merge",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-postgres-light.svg"
+  },
+  {
+    "name": "MySQL",
+    "id": "mysql",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/mysql",
+    "preview": false,
+    "note": "Typed tables. Same write policies as the PostgreSQL sink",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-mysql-light.svg"
+  },
+  {
+    "name": "SQL Server",
+    "id": "sqlserver",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/sqlserver",
+    "preview": true,
+    "note": "Typed tables through bulk copy. Same write policies as the PostgreSQL sink",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-mssql-light.svg"
+  },
+  {
+    "name": "Azure SQL",
+    "id": "azuresql",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/sqlserver",
+    "preview": true,
+    "note": "Typed tables through bulk copy. Same write policies as the PostgreSQL sink",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-azure-light.svg"
+  },
+  {
+    "name": "NATS JetStream",
+    "id": "nats",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/nats",
+    "preview": false,
+    "note": "Acknowledged JSON messages. Bounded and continuous append",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-nats-light.svg"
+  },
+  {
+    "name": "Kafka",
+    "id": "kafka",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/kafka",
+    "preview": false,
+    "note": "Acknowledged JSON or raw messages. Bounded and continuous append",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-kafka-light.svg"
+  },
+  {
+    "name": "Databricks Zerobus",
+    "id": "databrickszerobus",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/databricks-zerobus",
+    "preview": true,
+    "note": "Delta tables through the Zerobus Ingest API. Append only, CDC as history rows. Worker `-libc` image only",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-databricks-light.svg"
+  },
+  {
+    "name": "MotherDuck",
+    "id": "motherduck",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/motherduck",
+    "preview": true,
+    "note": "Cloud DuckDB tables through the bulk appender. Worker `-libc` image only",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-motherduck-light.svg"
+  },
+  {
+    "name": "Snowflake",
+    "id": "snowflake",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/snowflake",
+    "preview": true,
+    "note": "Typed tables loaded from staged Parquet batches",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-snowflake-light.svg"
+  },
+  {
+    "name": "Amazon Redshift",
+    "id": "redshift",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/redshift",
+    "preview": true,
+    "note": "Typed tables loaded from S3-staged Parquet manifests",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-redshift-light.svg"
+  },
+  {
+    "name": "Meilisearch",
+    "id": "meilisearch",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/meilisearch",
+    "preview": true,
+    "note": "Search documents, one index per resource. Add or replace by primary key",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-meilisearch-light.svg"
+  },
+  {
+    "name": "Google BigQuery",
+    "id": "bigquery",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/bigquery",
+    "preview": false,
+    "note": "Typed tables through the Storage Write API. Snapshot, incremental, and CDC",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-bigquery-light.svg"
+  },
+  {
+    "name": "Amazon S3",
+    "id": "s3",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/aws-s3",
+    "preview": false,
+    "note": "NDJSON objects, one per resource per run",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-s3-light.svg"
+  },
+  {
+    "name": "Google Cloud Storage",
+    "id": "gcs",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/gcs",
+    "preview": true,
+    "note": "NDJSON, JSON, or Parquet objects, one per resource per run",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-gcs-light.svg"
+  },
+  {
+    "name": "stdout",
+    "id": "stdout",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/standard-output",
+    "preview": false,
+    "note": "NDJSON to standard output, the reference sink",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-stdout-light.svg"
+  }
+];
+
+export const ConnectorDirectory = () => {
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState("All");
+  const q = query.trim().toLowerCase();
+  const match = (c) => q === "" || (c.name + " " + c.id + " " + c.note).toLowerCase().includes(q);
+  const groups = ["Source", "Sink"]
+    .filter((k) => kind === "All" || kind === k)
+    .map((k) => ({ kind: k, items: CONNECTORS.filter((c) => c.kind === k && match(c)) }))
+    .filter((g) => g.items.length > 0);
+  return (
+    <div className="gx-directory">
+      <style>{`
+        .gx-directory { margin: 8px 0 32px; }
+        .gx-directory-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+        .gx-directory-search { flex: 1 1 240px; height: 36px; padding: 0 12px; border: 1px solid var(--gx-line); border-radius: 5px; background: var(--gx-card); font-size: 14px; color: var(--gx-ink); outline: none; }
+        .gx-directory-search:focus { border-color: var(--gx-blue); }
+        .gx-directory-kinds { display: flex; height: 36px; border: 1px solid var(--gx-line); border-radius: 5px; overflow: hidden; }
+        .gx-directory-kinds button { height: 100%; padding: 0 14px; font-size: 14px; color: var(--gx-muted); background: transparent; border: 0; cursor: pointer; }
+        .gx-directory-kinds button[aria-pressed="true"] { background: var(--gx-surface); color: var(--gx-ink); font-weight: 500; }
+        .gx-directory-label { margin: 24px 0 10px; font-family: var(--gx-mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--gx-subtle); }
+        .gx-directory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+        #content a.gx-directory-item.gx-directory-item.gx-directory-item { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; border: 1px solid var(--gx-line) !important; border-radius: 5px; background: var(--gx-card); text-decoration: none !important; text-decoration-line: none !important; box-shadow: none !important; }
+        #content a.gx-directory-item.gx-directory-item.gx-directory-item:hover { border-color: var(--gx-ink) !important; }
+        .gx-directory-item img { width: 18px; height: 18px; margin: 0 !important; flex: none; object-fit: contain; }
+        .gx-directory-name { font-size: 14px; line-height: 18px; font-weight: 500; color: var(--gx-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .gx-directory-empty { padding: 24px 0; font-size: 14px; color: var(--gx-muted); }
+        @media (max-width: 1100px) { .gx-directory-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        @media (max-width: 560px) { .gx-directory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      `}</style>
+      <div className="gx-directory-bar">
+        <input
+          className="gx-directory-search"
+          type="search"
+          placeholder="Search connectors"
+          aria-label="Search connectors"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="gx-directory-kinds" role="group" aria-label="Filter by kind">
+          {["All", "Source", "Sink"].map((k) => (
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+              {k === "All" ? "All" : k + "s"}
+            </button>
+          ))}
+        </div>
+      </div>
+      {groups.map((g) => (
+        <div key={g.kind}>
+          <div className="gx-directory-label">{g.kind}s</div>
+          <div className="gx-directory-grid">
+            {g.items.map((c) => (
+              <a key={c.kind + c.id} className="gx-directory-item" href={c.href} title={c.name}>
+                {c.icon ? <img src={c.icon} alt="" noZoom /> : null}
+                <span className="gx-directory-name">{c.name}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
+      {groups.length === 0 ? <div className="gx-directory-empty">No connector matches that search.</div> : null}
+    </div>
+  );
+};

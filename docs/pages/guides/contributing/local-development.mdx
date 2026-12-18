@@ -9,7 +9,7 @@ The Brewfile pins the toolchain (`go`, `just`, `golangci-lint`, `buf`, `sqlc`,
 `node@22`, and `pnpm`). You also need Docker with Compose. Integration tests
 use Testcontainers.
 
-```sh
+```sh Terminal
 brew bundle
 ```
 
@@ -18,9 +18,9 @@ brew bundle
 Docker is Filament's default container engine for local infrastructure, image
 builds, and container-backed tests.
 
-For Podman users, select your existing installation before running Filament's development commands:
+For Podman users, select your existing installation before running Filament's development commands.
 
-```sh
+```sh Terminal
 export CONTAINER_ENGINE=podman
 just container-check
 ```
@@ -64,9 +64,9 @@ day.
 Start `just infra` before `just dev`. The `dev` recipe runs migrations
 immediately, so the database must already be healthy.
 
-Formatting and linting take a mode argument, not a hyphenated name:
+Formatting and linting take a mode argument, not a hyphenated name.
 
-```sh
+```sh Terminal
 just format check   # verify formatting without writing
 just lint check     # run linters without fixing
 ```
@@ -79,7 +79,7 @@ full lint and test story.
 
 <Note>
 The justfile falls back to a hardcoded `ENCRYPTION_KEY` so `just server` works
-out of the box. It is a published dev credential — never reuse it outside
+out of the box. It is a published dev credential, never reuse it outside
 local development.
 </Note>
 

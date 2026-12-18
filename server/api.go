@@ -5,13 +5,13 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/modules/identity"
+	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
 	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
 	"github.com/galaxy-io/filament/api/metrics/v1/metricsv1connect"
 	"github.com/galaxy-io/filament/eventbus"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/integrations/alchemy"
 	"github.com/galaxy-io/filament/internal/compile"
 	"github.com/galaxy-io/filament/webhooks"
@@ -124,23 +124,14 @@ func (a *Server) Mount(mux *http.ServeMux) {
 	if a.log != nil {
 		opts = append(opts, connect.WithInterceptors(newLoggingInterceptor(a.log)))
 	}
-	opts = append(opts, connect.WithInterceptors(&authInterceptor{
-		provider: a.identity, store: a.store, defaultTenant: a.defaultTenant,
-	}))
+	opts = append(opts, connect.WithInterceptors(identity.NewInterceptor(a.identity, directory{a.store}, string(a.defaultTenant))))
 	path, handler := ingestionv1connect.NewIngestionServiceHandler(a, opts...)
 	mux.Handle(path, withCORS(handler))
 	path, handler = metricsv1connect.NewMetricsServiceHandler(a, opts...)
 	mux.Handle(path, withCORS(handler))
-	// A provider serves AuthService directly. Any other authenticator leaves
-	// sign-in upstream, so a stub answers only the config document; without
-	// one, a stub keeps the config document answering so the UI can tell
-	// auth is off.
-	var authHandler authv1connect.AuthServiceHandler = disabledAuth{}
-	if p, ok := a.identity.(identity.Provider); ok {
-		authHandler = p
-	} else if a.identity != nil {
-		authHandler = externalAuth{}
-	}
+	// A provider serves AuthService itself. Otherwise the config document
+	// still answers, so the UI can tell sign-in is upstream or off.
+	authHandler := identity.AuthHandler(a.identity)
 	path, handler = authv1connect.NewAuthServiceHandler(authHandler, opts...)
 	mux.Handle(path, withCORS(handler))
 }

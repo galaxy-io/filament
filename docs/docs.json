@@ -1,38 +1,38 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "maple",
+  "theme": "mint",
   "name": "Filament",
   "description": "Open-source (Apache 2.0) data movement engine by Galaxy. Replication, ingestion, and change data capture as a single binary or an embeddable Go library.",
   "colors": {
-    "primary": "#005EFF",
-    "light": "#005EFF",
-    "dark": "#005EFF"
+    "primary": "#015FFF",
+    "light": "#9CC0FF",
+    "dark": "#0149C7"
   },
   "background": {
     "color": {
-      "light": "#FFFFFF",
-      "dark": "#0A0A0A"
+      "light": "#F3F4F0",
+      "dark": "#1F2421"
     }
   },
   "appearance": {
-    "default": "dark",
-    "strict": false
+    "default": "light",
+    "strict": true
   },
   "logo": {
-    "light": "/assets/filament-light.svg",
-    "dark": "/assets/filament-dark.svg",
-    "href": "https://github.com/galaxy-io/filament"
+    "light": "/assets/logo/galaxy-mark.svg",
+    "dark": "/assets/logo/galaxy-mark.svg",
+    "href": "/"
   },
   "favicon": "/assets/favicon.svg",
   "fonts": {
-    "family": "ABC Diatype",
-    "weight": 400,
-    "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Regular.woff2",
-    "format": "woff2",
     "heading": {
+      "family": "Newsreader",
+      "weight": 300
+    },
+    "body": {
       "family": "ABC Diatype",
-      "weight": 500,
-      "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Medium.woff2",
+      "weight": 400,
+      "source": "https://cdn.getgalaxy.io/fonts/Diatype/ABCDiatype-Regular.woff2",
       "format": "woff2"
     }
   },
@@ -40,19 +40,19 @@
     "library": "fontawesome"
   },
   "styling": {
-    "eyebrows": "section",
+    "eyebrows": "breadcrumbs",
     "codeblocks": {
       "theme": {
-        "light": "github-light-default",
-        "dark": "github-dark-default"
+        "light": "github-light",
+        "dark": "github-dark"
       }
     }
   },
   "interaction": {
-    "drilldown": true
+    "drilldown": false
   },
   "search": {
-    "prompt": "Search"
+    "prompt": "Search or ask the docs"
   },
   "integrations": {
     "posthog": {
@@ -72,15 +72,21 @@
   "navbar": {
     "links": [
       {
-        "type": "github",
+        "label": "GitHub",
+        "icon": "github",
         "href": "https://github.com/galaxy-io/filament"
       },
       {
-        "label": "Join the Slack community",
+        "label": "Community Slack",
         "icon": "slack",
         "href": "https://join.slack.com/t/galaxy-io-community/shared_invite/zt-45qln0zg5-9CTvKVXugvh3sEhpD6KzJQ"
       }
-    ]
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Open Galaxy",
+      "href": "https://app.getgalaxy.io"
+    }
   },
   "footer": {
     "socials": {
@@ -93,7 +99,7 @@
     "indexing": "navigable"
   },
   "thumbnails": {
-    "appearance": "dark"
+    "appearance": "light"
   },
   "errors": {
     "404": {
@@ -101,184 +107,290 @@
     }
   },
   "navigation": {
-    "groups": [
+    "global": {
+      "products": [
+        {
+          "product": "Galaxy Cloud",
+          "description": "The Galaxy stack, run for you",
+          "href": "https://docs.getgalaxy.io"
+        },
+        {
+          "product": "Alchemy",
+          "description": "Deploy and run any code in your pipelines",
+          "href": "https://alchemy.getgalaxy.io"
+        },
+        {
+          "product": "Latchkey",
+          "description": "Decide who can do what, everywhere",
+          "href": "https://latchkey.getgalaxy.io"
+        }
+      ]
+    },
+    "products": [
       {
-        "group": "Get started",
-        "pages": [
-          "pages/guides/get-started/introduction",
-          "pages/guides/get-started/quickstart",
-          "pages/guides/get-started/installation"
-        ]
-      },
-      {
-        "group": "Guides",
-        "pages": [
-          "pages/how-to/first-pipeline",
-          "pages/how-to/postgres-to-snowflake",
-          "pages/how-to/postgres-to-clickhouse",
-          "pages/how-to/mysql-to-snowflake",
-          "pages/how-to/postgres-to-bigquery",
-          "pages/how-to/troubleshooting"
-        ]
-      },
-      {
-        "group": "Concepts",
-        "pages": [
-          "pages/guides/concepts/overview",
-          "pages/guides/concepts/architecture",
-          "pages/guides/concepts/replication-modes",
-          "pages/guides/concepts/transformations",
-          "pages/guides/concepts/streaming",
-          "pages/guides/concepts/integrity-and-checkpoints",
-          "pages/guides/concepts/runs-and-recovery"
-        ]
-      },
-      {
-        "group": "Usage",
-        "pages": [
-          "pages/guides/usage/web",
-          "pages/guides/usage/cli",
-          "pages/guides/usage/embedded"
-        ]
-      },
-      {
-        "group": "SDKs",
-        "pages": [
-          "pages/guides/sdks/python",
-          "pages/guides/sdks/typescript"
-        ]
-      },
-      {
-        "group": "Connectors",
-        "pages": [
-          "pages/connectors/overview/introduction",
+        "product": "Filament",
+        "description": "Move data from any source to any sink",
+        "groups": [
           {
-            "group": "Sources",
+            "group": "Docs",
             "pages": [
-              "pages/connectors/sources/postgres",
-              "pages/connectors/sources/mysql",
-              "pages/connectors/sources/sqlserver",
-              "pages/connectors/sources/azuresql",
-              "pages/connectors/sources/kafka",
-              "pages/connectors/sources/nats",
-              "pages/connectors/sources/rabbitmq",
-              "pages/connectors/sources/webhook",
-              "pages/connectors/sources/alchemy",
-              "pages/connectors/sources/airtable",
-              "pages/connectors/sources/apollo",
-              "pages/connectors/sources/asana",
-              "pages/connectors/sources/attio",
-              "pages/connectors/sources/calendly",
-              "pages/connectors/sources/claude",
-              "pages/connectors/sources/clickup",
-              "pages/connectors/sources/fhir",
-              "pages/connectors/sources/fred",
-              "pages/connectors/sources/github",
-              "pages/connectors/sources/gitlab",
-              "pages/connectors/sources/google-search-console",
-              "pages/connectors/sources/gong",
-              "pages/connectors/sources/granola",
-              "pages/connectors/sources/heyreach",
-              "pages/connectors/sources/hubspot",
-              "pages/connectors/sources/instantly",
-              "pages/connectors/sources/intercom",
-              "pages/connectors/sources/jira",
-              "pages/connectors/sources/linear",
-              "pages/connectors/sources/mailchimp",
-              "pages/connectors/sources/meta_ads",
-              "pages/connectors/sources/metronome",
-              "pages/connectors/sources/microsoft_entra_id",
-              "pages/connectors/sources/monday",
-              "pages/connectors/sources/notion",
-              "pages/connectors/sources/paylocity",
-              "pages/connectors/sources/pipedrive",
-              "pages/connectors/sources/posthog",
-              "pages/connectors/sources/pylon",
-              "pages/connectors/sources/qbo",
-              "pages/connectors/sources/reddit_ads",
-              "pages/connectors/sources/resend",
-              "pages/connectors/sources/servicetitan",
-              "pages/connectors/sources/slack",
-              "pages/connectors/sources/sentry",
-              "pages/connectors/sources/snapchat_ads",
-              "pages/connectors/sources/splunk",
-              "pages/connectors/sources/stripe",
-              "pages/connectors/sources/tiktok_ads",
-              "pages/connectors/sources/typeform",
-              "pages/connectors/sources/zoho",
-              "pages/connectors/sources/zendesk",
-              "pages/connectors/sources/sample"
-            ]
-          },
-          {
-            "group": "Sinks",
-            "pages": [
-              "pages/connectors/sinks/postgres",
-              "pages/connectors/sinks/mysql",
-              "pages/connectors/sinks/sqlserver",
-              "pages/connectors/sinks/kafka",
-              "pages/connectors/sinks/nats",
-              "pages/connectors/sinks/clickhouse",
-              "pages/connectors/sinks/databricks-zerobus",
-              "pages/connectors/sinks/motherduck",
-              "pages/connectors/sinks/snowflake",
-              "pages/connectors/sinks/bigquery",
-              "pages/connectors/sinks/redshift",
-              "pages/connectors/sinks/meilisearch",
-              "pages/connectors/sinks/iceberg",
-              "pages/connectors/sinks/gcs",
-              "pages/connectors/sinks/aws-s3",
-              "pages/connectors/sinks/standard-output"
-            ]
-          },
-          {
-            "group": "Building a connector",
-            "pages": [
-              "pages/connectors/building-a-connector/overview",
-              "pages/connectors/building-a-connector/writing-a-source",
-              "pages/connectors/building-a-connector/writing-a-sink",
-              "pages/connectors/building-a-connector/optional-interfaces",
-              "pages/connectors/building-a-connector/streaming",
-              "pages/connectors/building-a-connector/http-manifests"
+              {
+                "group": "Start here",
+                "icon": "/assets/icons/start.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/guides/get-started/introduction",
+                  "pages/how-to/first-pipeline",
+                  "pages/guides/get-started/installation"
+                ]
+              },
+              {
+                "group": "Guides",
+                "icon": "/assets/icons/guides.svg",
+                "expanded": false,
+                "pages": [
+                  {
+                    "group": "Learn the basics",
+                    "expanded": true,
+                    "pages": [
+                      "pages/how-to/sample-pipeline",
+                      "pages/how-to/transform-data"
+                    ]
+                  },
+                  {
+                    "group": "Replicate a database",
+                    "expanded": true,
+                    "pages": [
+                      "pages/how-to/postgres-to-iceberg",
+                      "pages/how-to/postgres-to-clickhouse",
+                      "pages/how-to/postgres-to-bigquery",
+                      "pages/how-to/mysql-to-iceberg",
+                      "pages/how-to/mysql-to-clickhouse",
+                      "pages/how-to/mysql-to-snowflake"
+                    ]
+                  },
+                  {
+                    "group": "Sync apps and events",
+                    "expanded": true,
+                    "pages": [
+                      "pages/how-to/webhooks-to-iceberg",
+                      "pages/how-to/kafka-to-bigquery",
+                      "pages/how-to/hubspot-to-clickhouse",
+                      "pages/how-to/stripe-to-snowflake"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Concepts",
+                "icon": "/assets/icons/concepts.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/guides/concepts/overview",
+                  "pages/guides/concepts/architecture",
+                  "pages/guides/concepts/replication-modes",
+                  "pages/guides/concepts/transformations",
+                  "pages/guides/concepts/streaming",
+                  "pages/guides/concepts/integrity-and-checkpoints",
+                  "pages/guides/concepts/runs-and-recovery"
+                ]
+              },
+              {
+                "group": "Use Filament",
+                "icon": "/assets/icons/use.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/guides/usage/overview",
+                  "pages/guides/usage/cli",
+                  "pages/guides/usage/web",
+                  "pages/guides/usage/embedded",
+                  {
+                    "group": "SDKs",
+                    "expanded": true,
+                    "pages": [
+                      "pages/guides/sdks/python",
+                      "pages/guides/sdks/typescript"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Connectors",
+                "icon": "/assets/icons/connectors.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/connectors/overview/introduction",
+                  {
+                    "group": "Database sources",
+                    "expanded": true,
+                    "pages": [
+                      "pages/connectors/sources/postgres",
+                      "pages/connectors/sources/mysql",
+                      "pages/connectors/sources/sqlserver",
+                      "pages/connectors/sources/azuresql"
+                    ]
+                  },
+                  {
+                    "group": "Stream sources",
+                    "expanded": true,
+                    "pages": [
+                      "pages/connectors/sources/kafka",
+                      "pages/connectors/sources/nats",
+                      "pages/connectors/sources/rabbitmq",
+                      "pages/connectors/sources/webhook"
+                    ]
+                  },
+                  {
+                    "group": "App and API sources",
+                    "expanded": true,
+                    "pages": [
+                      "pages/connectors/sources/alchemy",
+                      "pages/connectors/sources/airtable",
+                      "pages/connectors/sources/apollo",
+                      "pages/connectors/sources/asana",
+                      "pages/connectors/sources/attio",
+                      "pages/connectors/sources/calendly",
+                      "pages/connectors/sources/claude",
+                      "pages/connectors/sources/clay",
+                      "pages/connectors/sources/clickup",
+                      "pages/connectors/sources/fhir",
+                      "pages/connectors/sources/framer",
+                      "pages/connectors/sources/fred",
+                      "pages/connectors/sources/github",
+                      "pages/connectors/sources/gitlab",
+                      "pages/connectors/sources/gong",
+                      "pages/connectors/sources/google-search-console",
+                      "pages/connectors/sources/granola",
+                      "pages/connectors/sources/heyreach",
+                      "pages/connectors/sources/hubspot",
+                      "pages/connectors/sources/instantly",
+                      "pages/connectors/sources/intercom",
+                      "pages/connectors/sources/jira",
+                      "pages/connectors/sources/linear",
+                      "pages/connectors/sources/mailchimp",
+                      "pages/connectors/sources/meta_ads",
+                      "pages/connectors/sources/metronome",
+                      "pages/connectors/sources/microsoft_entra_id",
+                      "pages/connectors/sources/monday",
+                      "pages/connectors/sources/notion",
+                      "pages/connectors/sources/paylocity",
+                      "pages/connectors/sources/pipedrive",
+                      "pages/connectors/sources/posthog",
+                      "pages/connectors/sources/pylon",
+                      "pages/connectors/sources/qbo",
+                      "pages/connectors/sources/reddit_ads",
+                      "pages/connectors/sources/resend",
+                      "pages/connectors/sources/sage_intacct",
+                      "pages/connectors/sources/sentry",
+                      "pages/connectors/sources/servicetitan",
+                      "pages/connectors/sources/slack",
+                      "pages/connectors/sources/snapchat_ads",
+                      "pages/connectors/sources/splunk",
+                      "pages/connectors/sources/stripe",
+                      "pages/connectors/sources/tiktok_ads",
+                      "pages/connectors/sources/typeform",
+                      "pages/connectors/sources/zendesk",
+                      "pages/connectors/sources/zoho",
+                      "pages/connectors/sources/sample"
+                    ]
+                  },
+                  {
+                    "group": "Sinks",
+                    "expanded": true,
+                    "pages": [
+                      "pages/connectors/sinks/iceberg",
+                      "pages/connectors/sinks/clickhouse",
+                      "pages/connectors/sinks/postgres",
+                      "pages/connectors/sinks/mysql",
+                      "pages/connectors/sinks/sqlserver",
+                      "pages/connectors/sinks/kafka",
+                      "pages/connectors/sinks/nats",
+                      "pages/connectors/sinks/databricks-zerobus",
+                      "pages/connectors/sinks/motherduck",
+                      "pages/connectors/sinks/snowflake",
+                      "pages/connectors/sinks/bigquery",
+                      "pages/connectors/sinks/redshift",
+                      "pages/connectors/sinks/meilisearch",
+                      "pages/connectors/sinks/gcs",
+                      "pages/connectors/sinks/aws-s3",
+                      "pages/connectors/sinks/standard-output"
+                    ]
+                  },
+                  {
+                    "group": "Build a connector",
+                    "expanded": true,
+                    "pages": [
+                      "pages/connectors/building-a-connector/overview",
+                      "pages/connectors/building-a-connector/writing-a-source",
+                      "pages/connectors/building-a-connector/writing-a-sink",
+                      "pages/connectors/building-a-connector/optional-interfaces",
+                      "pages/connectors/building-a-connector/streaming",
+                      "pages/connectors/building-a-connector/http-manifests"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Deploy",
+                "icon": "/assets/icons/deploy.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/guides/deployment/overview",
+                  "pages/guides/deployment/kubernetes",
+                  "pages/guides/deployment/railway",
+                  "pages/guides/deployment/render",
+                  "pages/guides/deployment/digitalocean"
+                ]
+              },
+              {
+                "group": "Reference",
+                "icon": "/assets/icons/reference.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/reference/replication-modes",
+                  "pages/reference/transformations",
+                  "pages/reference/transformation-functions",
+                  "pages/reference/run-lifecycle",
+                  "pages/reference/continuous-runs",
+                  "pages/reference/engine-internals",
+                  "pages/guides/deployment/configuration",
+                  "pages/guides/deployment/metrics",
+                  "pages/benchmarks/overview",
+                  {
+                    "group": "API",
+                    "expanded": true,
+                    "pages": [
+                      "pages/api-reference/service/introduction",
+                      "pages/api-reference/service/connectors",
+                      "pages/api-reference/service/connections",
+                      "pages/api-reference/service/pipelines",
+                      "pages/api-reference/service/transformations",
+                      "pages/api-reference/service/runs",
+                      "pages/api-reference/service/metrics"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Help",
+                "icon": "/assets/icons/support.svg",
+                "expanded": false,
+                "pages": [
+                  "pages/how-to/troubleshooting",
+                  "pages/help/faq",
+                  {
+                    "group": "Contributing",
+                    "expanded": true,
+                    "pages": [
+                      "pages/guides/get-started/quickstart",
+                      "pages/guides/contributing/local-development",
+                      "pages/guides/contributing/style-and-testing"
+                    ]
+                  }
+                ]
+              }
             ]
           }
-        ]
-      },
-      {
-        "group": "Deployment",
-        "pages": [
-          "pages/guides/deployment/overview",
-          "pages/guides/deployment/configuration",
-          "pages/guides/deployment/metrics",
-          "pages/guides/deployment/kubernetes",
-          "pages/guides/deployment/railway",
-          "pages/guides/deployment/render",
-          "pages/guides/deployment/digitalocean"
-        ]
-      },
-      {
-        "group": "API reference",
-        "pages": [
-          "pages/api-reference/service/introduction",
-          "pages/api-reference/service/connectors",
-          "pages/api-reference/service/connections",
-          "pages/api-reference/service/pipelines",
-          "pages/api-reference/service/transformations",
-          "pages/api-reference/service/runs",
-          "pages/api-reference/service/metrics"
-        ]
-      },
-      {
-        "group": "Benchmarks",
-        "pages": [
-          "pages/benchmarks/overview"
-        ]
-      },
-      {
-        "group": "Contributing",
-        "pages": [
-          "pages/guides/contributing/local-development",
-          "pages/guides/contributing/style-and-testing"
         ]
       }
     ]
@@ -331,6 +443,19 @@
     {
       "source": "/pages/connectors/sinks/stdout",
       "destination": "/pages/connectors/sinks/standard-output"
+    },
+    {
+      "source": "/pages/how-to/postgres-to-snowflake",
+      "destination": "/pages/how-to/postgres-to-iceberg"
     }
-  ]
+  ],
+  "markdown": {
+    "instructions": [
+      "Galaxy here means the data infrastructure company at getgalaxy.io (Intergalactic Data Labs). This site documents Filament, the open source engine for replication, ingestion and change data capture.",
+      "Galaxy publishes four documentation sites. For a question this site does not answer, read the index of the site that covers it.",
+      "Galaxy Cloud, the managed service that runs Filament, Alchemy and a Managed Data Lake for your organization. Index at https://docs.getgalaxy.io/llms.txt",
+      "Alchemy, the open source runtime for serverless functions and sandboxes beside your data. Index at https://alchemy.getgalaxy.io/llms.txt",
+      "Latchkey, open source authorization for ConnectRPC services. Index at https://latchkey.getgalaxy.io/llms.txt"
+    ]
+  }
 }

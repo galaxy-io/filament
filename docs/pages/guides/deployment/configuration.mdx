@@ -64,8 +64,8 @@ startup, and so does a value such as `,` that names no connectors. The Helm char
 | Variable | Default | Description |
 |---|---|---|
 | `PERSISTENCE_PROVIDER` | `postgres` | Datastore implementation. Accepts `postgres` or `sqlite` |
-| `PERSISTENCE_DSN` | — | PostgreSQL connection string. Required for `postgres` |
-| `STORE_PATH` | — | SQLite database path. Required for `sqlite` |
+| `PERSISTENCE_DSN` | | PostgreSQL connection string. Required for `postgres` |
+| `STORE_PATH` | | SQLite database path. Required for `sqlite` |
 
 Use PostgreSQL for a split deployment. The service binaries accept SQLite,
 but a local SQLite file is not a shared datastore for services running on
@@ -76,7 +76,7 @@ different hosts.
 | Variable | Default | Description |
 |---|---|---|
 | `EVENTBUS_PROVIDER` | `nats` | Event bus implementation. `nats` is the only supported value |
-| `NATS_URL` | — | **Required.** NATS connection URL |
+| `NATS_URL` | | **Required.** NATS connection URL |
 | `NATS_STREAM` | `EVENTBUS` | JetStream stream name. Filament creates it when needed |
 | `NATS_SUBJECTS` | `>` | JetStream subject filter. The Helm chart uses `ingestion.v1.>` |
 | `NATS_TTL_SECONDS` | `604800` | Maximum message age in seconds. Set to `0` to disable age-based expiration |
@@ -90,12 +90,12 @@ different hosts.
 | Variable | Default | Description |
 |---|---|---|
 | `SECRET_PROVIDER` | unset | Unset uses the configured datastore. External values are `aws-secrets-manager` and `gcp-secret-manager` |
-| `ENCRYPTION_KEY` | — | Base64-encoded AES key. Required when `SECRET_PROVIDER` is unset. It must decode to 16, 24, or 32 bytes |
+| `ENCRYPTION_KEY` | | Base64-encoded AES key. Required when `SECRET_PROVIDER` is unset. It must decode to 16, 24, or 32 bytes |
 | `ENCRYPTION_KEY_ID` | `default` | Identifier stored with secrets written by the datastore-backed provider |
 | `SECRETS_PREFIX` | empty | Root name for external secrets, default `filament`. AWS names secrets `<prefix>/<tenant>/...` and GCP `<prefix>-<hash>`. GCP allows only letters, digits, `_`, and `-` |
 | `AWS_REGION` | AWS SDK chain | AWS region. Startup fails if the SDK cannot resolve one |
-| `GCP_PROJECT_ID` | — | GCP project containing Secret Manager secrets. Required for `gcp-secret-manager` |
-| `GCP_REGION` | — | GCP region containing Secret Manager secrets. Required for `gcp-secret-manager` |
+| `GCP_PROJECT_ID` | | GCP project containing Secret Manager secrets. Required for `gcp-secret-manager` |
+| `GCP_REGION` | | GCP region containing Secret Manager secrets. Required for `gcp-secret-manager` |
 
 The datastore-backed provider stores AES-GCM encrypted values in PostgreSQL or
 SQLite. Every service must receive the same encryption key.
@@ -141,9 +141,9 @@ may need cleanup.
 | Variable | Default | Description |
 |---|---|---|
 | `LOG_LEVEL` | `INFO` | Log level, one of `INFO`, `DEBUG`, or `TRACE` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Shared OTLP endpoint for metrics and traces |
-| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | Metrics-specific OTLP endpoint |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | — | Trace-specific OTLP endpoint |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | | Shared OTLP endpoint for metrics and traces |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | | Metrics-specific OTLP endpoint |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | | Trace-specific OTLP endpoint |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` | Transport for both exporters, either `grpc` or `http/protobuf` |
 | `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` | `OTEL_EXPORTER_OTLP_PROTOCOL` | Transport for metrics alone |
 | `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | `OTEL_EXPORTER_OTLP_PROTOCOL` | Transport for traces alone |
@@ -151,7 +151,7 @@ may need cleanup.
 | `OTEL_TRACES_EXPORTER` | `otlp` | Set to `none` to send no traces |
 | `OTEL_SDK_DISABLED` | `false` | Set to `true` to send no metrics or traces, whatever else is set |
 | `OTEL_SERVICE_NAME` | SDK default | Service name attached to telemetry |
-| `OTEL_RESOURCE_ATTRIBUTES` | — | Resource attributes attached to telemetry, overriding `service.version` and `service.instance.id` |
+| `OTEL_RESOURCE_ATTRIBUTES` | | Resource attributes attached to telemetry, overriding `service.version` and `service.instance.id` |
 
 Filament exports a signal when the shared endpoint or that signal's own
 endpoint is set. Set `OTEL_TRACES_EXPORTER=none` when the endpoint takes only
@@ -212,7 +212,7 @@ Filament calls Alchemy without auth headers.
 | Variable | Default | Description |
 |---|---|---|
 | `SERVER_ADDR` | `:8080` | Listen address for the API, web application, and health endpoints |
-| `WORKER_URL` | — | **Required.** Address of the persistent worker that answers connector calls, for example `http://filament-worker:8080` |
+| `WORKER_URL` | | **Required.** Address of the persistent worker that answers connector calls, for example `http://filament-worker:8080` |
 | `DEFAULT_TENANT_ID` | `00000000-0000-0000-0000-000000000000` | Tenant used when a request does not provide one |
 | `METRICSSTORE_PROVIDER` | unset | Unset reads dashboard metrics from the configured datastore. No explicit values are currently supported |
 
@@ -240,9 +240,9 @@ limit, and one replica. The other webhook variables below also apply to it.
 | `WEBHOOK_ADDR` | `:8088` | Listen address for `/hooks/` on the server. It carries only deliveries and health checks, never the API or UI |
 | `WEBHOOK_MAX_IN_FLIGHT` | `64` | Maximum concurrent deliveries per server replica. Excess requests return `503` with `Retry-After` |
 | `WEBHOOK_PUBLIC_BASE_URL` | unset | Public origin senders reach on the webhook listener, such as `https://webhooks.example.com`. The API and UI show delivery URLs when set. Unset makes the delivery URL unavailable in the UI |
-| `WEBHOOK_INBOX_MAX_BYTES` | — | Required in a split deployment. Standalone defaults to 64 MiB. Increasing it expands the existing stream on startup. A lower value does not shrink the stream |
-| `WEBHOOK_INBOX_MAX_MESSAGE_BYTES` | — | Required in a split deployment. Standalone defaults to 2 MiB and allows up to 32 MiB. Increasing it expands the existing stream on startup. A lower value limits this server but does not shrink the stream |
-| `WEBHOOK_INBOX_REPLICAS` | — | Required in a split deployment. Standalone uses one replica. Changing it on an existing stream requires a coordinated migration |
+| `WEBHOOK_INBOX_MAX_BYTES` | | Required in a split deployment. Standalone defaults to 64 MiB. Increasing it expands the existing stream on startup. A lower value does not shrink the stream |
+| `WEBHOOK_INBOX_MAX_MESSAGE_BYTES` | | Required in a split deployment. Standalone defaults to 2 MiB and allows up to 32 MiB. Increasing it expands the existing stream on startup. A lower value limits this server but does not shrink the stream |
+| `WEBHOOK_INBOX_REPLICAS` | | Required in a split deployment. Standalone uses one replica. Changing it on an existing stream requires a coordinated migration |
 | `WEBHOOK_INBOX_RETENTION_HOURS` | `168` | Hours a delivery stays in the inbox before it may be purged. Also how long a sender retry is recognized as a duplicate |
 | `WEBHOOK_INBOX_MAX_HOLD_HOURS` | `720` | Most hours a delivery no pipeline has read stays in the inbox. Past it the delivery is dropped and counted in `filament.webhook.inbox.expirations`. At least the retention period |
 
@@ -268,10 +268,10 @@ true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 | Variable | Default | Description |
 |---|---|---|
 | `AUTH_PROVIDER` | unset | Unset disables authentication. Supported providers are `zitadel`, `keycloak` and `proxy` |
-| `AUTH_ISSUER` | — | Issuer URL. The Zitadel base URL, or the Keycloak realm URL in the form `https://<host>/realms/<realm>`. Required when `AUTH_PROVIDER` is `zitadel` or `keycloak` |
-| `AUTH_PAT` | — | Zitadel machine-user personal access token. Required when `AUTH_PROVIDER=zitadel` |
-| `AUTH_CLIENT_ID` | — | Filament's confidential client in the Keycloak realm. Required when `AUTH_PROVIDER=keycloak` |
-| `AUTH_CLIENT_SECRET` | — | That client's secret. Required when `AUTH_PROVIDER=keycloak` |
+| `AUTH_ISSUER` | | Issuer URL. The Zitadel base URL, or the Keycloak realm URL in the form `https://<host>/realms/<realm>`. Required when `AUTH_PROVIDER` is `zitadel` or `keycloak` |
+| `AUTH_PAT` | | Zitadel machine-user personal access token. Required when `AUTH_PROVIDER=zitadel` |
+| `AUTH_CLIENT_ID` | | Filament's confidential client in the Keycloak realm. Required when `AUTH_PROVIDER=keycloak` |
+| `AUTH_CLIENT_SECRET` | | That client's secret. Required when `AUTH_PROVIDER=keycloak` |
 | `AUTH_ADMIN_USERNAME` | unset | Keycloak admin on the master realm. With `AUTH_ADMIN_PASSWORD`, the server creates the realm and client on boot when they are missing. Left unset, the realm's owners provision both |
 | `AUTH_ADMIN_PASSWORD` | unset | That admin's password |
 | `AUTH_BOOTSTRAP_TENANT` | unset | Tenant converged on every boot |
@@ -285,6 +285,10 @@ true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 <Warning>
 When `AUTH_PROVIDER` is unset, the API and web application are unauthenticated.
 </Warning>
+
+With Zitadel or Keycloak, signing in needs a Filament role in the identity
+provider. Before this release, a Zitadel session needed none, so give each
+Zitadel user without a role one before upgrading.
 
 #### Gateway headers
 
@@ -312,16 +316,18 @@ coordinating schedules and runs.
 | Variable | Default | Description |
 |---|---|---|
 | `HEALTH_ADDR` | `:8081` | Listen address for `/livez`, `/startupz`, and `/readyz` |
-| `WORKER_URL` | — | **Required.** Address of the persistent worker that answers connector calls |
+| `WORKER_URL` | | **Required.** Address of the persistent worker that answers connector calls |
 | `DISPATCH_MODE` | `kubernetes` | Run execution mode, either `kubernetes` or `worker` |
-| `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps in Kubernetes mode |
+| `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps |
 | `REAPER_STALE_AFTER_SECONDS` | `300` | Time without a worker heartbeat before a running run is failed |
 
-In `kubernetes` mode, the control plane creates a worker Job for each run and
-uses the reaper to detect workers that stop reporting heartbeats. In `worker`
-mode, the control plane dispatches nothing. A long-lived worker started with
-`-execute` consumes requested runs from the event bus. There are no worker
-Jobs, heartbeats, or reaper.
+In `kubernetes` mode, the control plane creates a dedicated worker Job for each
+run, and each worker reports heartbeats with cgroup CPU and memory usage. In
+`worker` mode, the control plane dispatches nothing. There are no worker Jobs,
+and a long-lived worker started with `-execute` consumes requested runs from the
+event bus and emits liveness heartbeats (omitting shared-process cgroup usage
+and pipeline-scoped worker metrics). In both modes, the control plane runs the
+reaper to fail running runs that stop reporting heartbeats.
 
 Pipeline webhooks run automatically in the control plane and standalone app,
 using the existing datastore and secrets provider. Standalone uses environment
@@ -334,9 +340,9 @@ sets them from its `worker` values.
 
 | Variable | Default | Description |
 |---|---|---|
-| `K8S_WORKER_IMAGE` | — | **Required.** Container image for worker Jobs |
-| `K8S_WORKER_SECRET_NAME` | — | **Required.** Secret loaded into worker containers with `envFrom` |
-| `K8S_WORKER_CONFIGMAP_NAME` | — | Optional ConfigMap loaded with `envFrom` |
+| `K8S_WORKER_IMAGE` | | **Required.** Container image for worker Jobs |
+| `K8S_WORKER_SECRET_NAME` | | **Required.** Secret loaded into worker containers with `envFrom` |
+| `K8S_WORKER_CONFIGMAP_NAME` | | Optional ConfigMap loaded with `envFrom` |
 | `K8S_NAMESPACE` | ServiceAccount namespace | Namespace in which to create Jobs |
 | `K8S_KUBECONFIG` | in-cluster configuration | Kubeconfig path. Falls back to `KUBECONFIG` |
 | `K8S_WORKER_SERVICE_ACCOUNT` | namespace default | ServiceAccount assigned to worker pods |
@@ -367,8 +373,8 @@ startup completes and during shutdown.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TENANT_ID` | — | **Required** for a dispatched run. Tenant that owns the run |
-| `RUN_ID` | — | **Required** for a dispatched run. Persisted run to execute |
+| `TENANT_ID` | | **Required** for a dispatched run. Tenant that owns the run |
+| `RUN_ID` | | **Required** for a dispatched run. Persisted run to execute |
 | `WORKER_ADDR` | `:8080` | Listen address for connector calls and health endpoints when long-lived |
 | `HEARTBEAT_SECONDS` | `30` | Interval between worker heartbeats |
 
@@ -400,7 +406,7 @@ PostgreSQL migrations are embedded in the server image. The server's
 `-migrate` flag waits up to five minutes for the database, applies pending
 migrations, and exits.
 
-```sh
+```sh Terminal
 ./server -migrate
 ```
 

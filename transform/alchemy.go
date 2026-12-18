@@ -185,7 +185,7 @@ func (c *compiler) alchemyInput(path string, schema *arrow.Schema) (*arrow.Schem
 		seen[f.Name] = true
 		i, found := c.index(f.Name)
 		if !found {
-			c.errs.addf(path, "function input %q is not a column of the resource", f.Name)
+			c.errs.missingColumnf(path, "function input %q is not a column of the resource", f.Name)
 			ok = false
 			continue
 		}
