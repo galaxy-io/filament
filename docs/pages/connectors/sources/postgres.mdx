@@ -217,7 +217,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     **Publications**
 
-    - By default the connector creates one publication for each route, named after the route's slot, and keeps its table list current with `publish = 'insert, update, delete'`.
+    - By default the connector creates one publication for each route, named after the route's slot, and keeps its table list current with `publish = 'insert, update, delete, truncate'`.
     - The publication is dropped with the slot when the route retires.
     - Set `manage_publication=false` and name the `publication` when an administrator provisions one instead.
 

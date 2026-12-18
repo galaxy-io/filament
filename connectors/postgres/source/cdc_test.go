@@ -139,3 +139,21 @@ func TestTruncateAfterRowCursorInItsTransactionStopsTheRun(t *testing.T) {
 		t.Fatalf("truncate after the cursor = %v, want the truncate error", err)
 	}
 }
+
+// A publish list that omits truncate turns truncate publication off, so
+// pgoutput never sends the TruncateMessage the decoder rejects and a
+// TRUNCATE is silently lost. Both option shapes must publish it.
+func TestPublicationOptionsPublishTruncate(t *testing.T) {
+	for _, version := range []int{120000, 130000, 160000} {
+		options := publicationOptions(version)
+		if !strings.Contains(options, "publish = 'insert, update, delete, truncate'") {
+			t.Fatalf("version %d options %q do not publish truncate", version, options)
+		}
+	}
+	if strings.Contains(publicationOptions(120000), "publish_via_partition_root") {
+		t.Fatal("partition root option must stay off before Postgres 13")
+	}
+	if !strings.Contains(publicationOptions(160000), "publish_via_partition_root = true") {
+		t.Fatal("partition root option must stay on from Postgres 13")
+	}
+}

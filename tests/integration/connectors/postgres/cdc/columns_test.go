@@ -177,7 +177,7 @@ func TestPostgresCDCPublicationMustCoverSelection(t *testing.T) {
 	pg := testcontainers.SharedPostgresCDC(t)
 	if _, err := pg.Pool().Exec(ctx, `
 		CREATE TABLE cdc_narrow (id bigint PRIMARY KEY, name text NOT NULL, secret text);
-		CREATE PUBLICATION filament_test_narrow FOR TABLE cdc_narrow (id) WITH (publish = 'insert, update, delete');
+		CREATE PUBLICATION filament_test_narrow FOR TABLE cdc_narrow (id) WITH (publish = 'insert, update, delete, truncate');
 	`); err != nil {
 		t.Fatal(err)
 	}
