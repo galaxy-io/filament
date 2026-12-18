@@ -139,6 +139,9 @@ jobs:
           helm template filament charts/filament --set existingSecret=runtime-byo --set keycloak.existingSecret=keycloak-byo --set auth.enabled=true --set auth.type=keycloak --set keycloak.enabled=true --set keycloak.hostname=https://id.example.com --set postgresql.enabled=true > /dev/null
           helm template filament charts/filament --set auth.enabled=true --set auth.zitadel.issuer=https://id.example.com --set auth.zitadel.pat=p > /dev/null
           helm template filament charts/filament --set existingSecret=runtime-byo --set auth.enabled=true --set auth.zitadel.issuer=https://id.example.com --set auth.zitadel.existingSecret=zitadel-byo > /dev/null
+          helm template filament charts/filament --set auth.enabled=true --set auth.type=proxy --set auth.proxy.issuer=https://edge.example.com --set auth.proxy.jwksUrl=https://edge.example.com/.well-known/jwks.json --set auth.proxy.tenant=t1 --set alchemy.serverUrl=http://alchemy:8780 --set alchemy.tokenAudience=alchemy > /dev/null
+          unpinned=$(helm template filament charts/filament --set auth.enabled=true --set auth.type=proxy --set auth.proxy.issuer=https://edge.example.com --set auth.proxy.jwksUrl=https://edge.example.com/.well-known/jwks.json --set alchemy.serverUrl=http://alchemy:8780 --set alchemy.tokenAudience=alchemy 2>&1 || true)
+          grep -q "alchemy.tokenAudience needs" <<< "$unpinned"
 
       - name: Package
         run: helm package charts/filament --destination /tmp
