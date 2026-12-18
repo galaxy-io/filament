@@ -88,11 +88,12 @@ The role needs the database `TEMPORARY` privilege. Allow space for the staged
 rows and an extra copy into the destination. Encoding can run in parallel,
 but the staging writes share one connection.
 
-The transaction stays open from the first staged batch through publication.
-If the source pauses between batches longer than the destination role's
-`idle_in_transaction_session_timeout`, PostgreSQL closes the connection and
-rolls back the replacement. The previous rows remain available. Before retrying,
-check the longest gap between writes against the role's timeout.
+Each staging `COPY` commits independently. No transaction stays open between
+batches. The temporary tables belong to one PostgreSQL session, so use a
+direct connection or a pooler in session mode. Transaction pooling cannot
+guarantee access to the same temporary tables. If the staging session is
+lost before publication, the job must retry and the previous rows remain
+available.
 
 At commit, Filament takes exclusive locks in table name order, rechecks any
 configured schema policy, truncates each successful target and inserts its
@@ -170,7 +171,8 @@ runs report the schema error through their normal failure path.
 <Accordion title="Write mechanics and atomicity">
 
 Rows are encoded into PostgreSQL's binary `COPY` format directly from the Arrow
-columns. Replace and append batches copy into the destination table. Upserts
+columns. Append batches copy into the destination table. Replacement batches
+copy into private temporary tables until publication. Upserts
 copy into a per-connection temporary table and merge into the destination with
 `ON CONFLICT`, inside one transaction.
 
@@ -209,7 +211,8 @@ schema changes. Earlier committed boundaries remain visible. A confirmed
 rollback can establish clean shutdown. An uncertain commit response or failed
 rollback can block automatic restart.
 
-For bounded writes, `Abort` rolls back staged replacements. Append,
+For bounded writes, `Abort` rolls back any pending publication and closes
+the session to discard staged replacements. Append,
 upsert and merge tables retain durable rows.
 
 Delivery remains at least once. A crash after destination commit but before

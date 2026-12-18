@@ -84,6 +84,115 @@ func columns(ctx context.Context, pg *testcontainers.PG, namespace, column strin
 	return n, err
 }
 
+func TestReplacementStagingSession(t *testing.T) {
+	pg := testcontainers.SharedPostgres(t)
+	for _, scenario := range []string{"commit", "abort", "cancel", "disconnect"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			ns := "staging_" + uuid.NewString()[:8]
+			dsn := pg.DSN() + "&application_name=" + ns + "&idle_in_transaction_session_timeout=500ms"
+			policy := filament.WritePolicyForIngestion(filament.IngestionFullReplace)
+			policy.Resource = "items"
+			spec := filament.RunSpec{
+				Run: "replace", Resources: []string{"items"},
+				Sink:          filament.Ref{Config: map[string]any{"dsn": dsn, "schema": ns}},
+				WritePolicies: map[string]filament.WritePolicy{"items": policy},
+			}
+			s := pgsink.New()
+			if err := s.Open(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close(ctx)
+			model := driftModel()
+			if err := s.EnsureSchema(ctx, "items", model); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pg.Pool().Exec(ctx, "INSERT INTO "+items(ns)+" VALUES (9,'old')"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Begin(ctx); err != nil {
+				t.Fatal(err)
+			}
+			apply := func(id int64) error {
+				_, err := s.Apply(ctx, oneRow(t, model, id, "new"), filament.ApplyOptions{Policy: policy})
+				return err
+			}
+			check := func(want string) {
+				t.Helper()
+				var ids string
+				if err := pg.Pool().QueryRow(ctx, "SELECT array_agg(id ORDER BY id)::text FROM "+items(ns)).Scan(&ids); err != nil || ids != want {
+					t.Fatalf("destination %q, want %q: %v", ids, want, err)
+				}
+			}
+			if err := apply(1); err != nil {
+				t.Fatal(err)
+			}
+			pid := waitForStage(t, ctx, pg, ns, 0)
+			check("{9}")
+			switch scenario {
+			case "commit":
+				time.Sleep(time.Second)
+				if err := apply(2); err != nil {
+					t.Fatal(err)
+				}
+				check("{9}")
+				if failures, err := s.PrepareResourceCommit(ctx); err != nil || len(failures) != 0 {
+					t.Fatal(failures, err)
+				}
+				if err := s.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+				check("{1,2}")
+			case "abort":
+				if err := s.Abort(ctx); err != nil {
+					t.Fatal(err)
+				}
+				check("{9}")
+			case "cancel":
+				canceled, stop := context.WithCancel(ctx)
+				stop()
+				if err := s.Close(canceled); !errors.Is(err, context.Canceled) {
+					t.Fatalf("close after cancellation: %v", err)
+				}
+				check("{9}")
+			case "disconnect":
+				if _, err := pg.Pool().Exec(ctx, "SELECT pg_terminate_backend($1, 2000)", pid); err != nil {
+					t.Fatal(err)
+				}
+				if err := apply(2); err == nil {
+					t.Fatal("continued after losing staged rows")
+				}
+				if err := s.Commit(ctx); err == nil {
+					t.Fatal("committed after losing staged rows")
+				}
+				check("{9}")
+			}
+			waitForStage(t, ctx, pg, ns, pid)
+		})
+	}
+}
+
+// PostgreSQL updates pg_stat_activity asynchronously. With a zero PID wait
+// for the idle staging session, otherwise wait for that backend to exit.
+func waitForStage(t *testing.T, ctx context.Context, pg *testcontainers.PG, ns string, pid int) int {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		var found int
+		err := pg.Pool().QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE application_name=$1 AND
+ (pid=$2 OR ($2=0 AND state='idle' AND xact_start IS NULL AND query LIKE 'COPY pg_temp.filament_replace_%'))`, ns, pid).Scan(&found)
+		if err == nil && pid == 0 || errors.Is(err, pgx.ErrNoRows) && pid != 0 {
+			return found
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("staging session %s did not reach expected state (previous PID %d)", ns, pid)
+	return 0
+}
+
 func TestPostgresReconcileBlocksBeforeMutation(t *testing.T) {
 	pg := testcontainers.SharedPostgres(t)
 	for _, tc := range []struct {

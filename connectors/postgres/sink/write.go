@@ -14,9 +14,8 @@ import (
 	"github.com/galaxy-io/filament/arrowbatch"
 )
 
-// Apply validates the batch against the run's write policy, then routes it: replace
-// and append COPY into the table, upsert folds through a temp table, merge applies
-// the change stream in order.
+// Apply stages replacements, appends directly, folds upserts through a temp
+// table or merges the change stream in order according to the write policy.
 func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	defer func() {
 		if result == nil {
