@@ -39,7 +39,13 @@ type Module struct {
 	boundary map[ckKey]filament.CheckpointPolicy
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
-	now   func() time.Time // the clock, replaced in tests
+	// saved is the stream position last saved under each run (see stream.go),
+	// so a fold that left the position unchanged costs no write.
+	saved map[ckKey]streamPosition
+	// recorded marks the resources already stored on their run for a held
+	// stream position, so the run is rewritten once per resource, not per batch.
+	recorded map[ckKey]bool
+	now      func() time.Time // the clock, replaced in tests
 }
 
 // bmAccount counts written rows per bitmap shard against the shard's expected total. A
@@ -321,24 +327,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		return nil
 
 	case events.ResourceFailedEvent:
-		if err := m.mutate(ctx, env, func(r *filament.RunState) {
-			rs := resourceRef(r, env.Resource)
-			// Aborted writes never landed: take them out of the totals once,
-			// so a redelivered fact cannot subtract twice.
-			if d.Discarded && rs.Status != filament.RunFailed {
-				r.Records -= rs.Records
-				r.Bytes -= rs.Bytes
-				rs.Records, rs.Bytes = 0, 0
-			}
-			rs.Status = filament.RunFailed
-			rs.Error = d.Error
-		}); err != nil {
-			return err
-		}
-		if d.Discarded {
-			m.discardResource(env.Run, env.Resource)
-		}
-		return nil
+		return m.applyResourceFailed(ctx, env, d)
 
 	case events.BatchWrittenEvent:
 		return m.applyBatchWritten(ctx, env, d)
@@ -365,8 +354,46 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 	}
 }
 
+// applyResourceFailed folds resource.failed. A discarded resource's writes were
+// aborted, so its progress goes with them.
+func (m *Module) applyResourceFailed(ctx context.Context, env events.Envelope, d events.ResourceFailedEvent) error {
+	if err := m.mutate(ctx, env, func(r *filament.RunState) {
+		rs := resourceRef(r, env.Resource)
+		// Aborted writes never landed: take them out of the totals once,
+		// so a redelivered fact cannot subtract twice.
+		if d.Discarded && rs.Status != filament.RunFailed {
+			r.Records -= rs.Records
+			r.Bytes -= rs.Bytes
+			rs.Records, rs.Bytes = 0, 0
+		}
+		rs.Status = filament.RunFailed
+		rs.Error = d.Error
+	}); err != nil {
+		return err
+	}
+	if d.Discarded {
+		m.discardResource(env.Run, env.Resource)
+		// The rolled-back position must not seed this resource again.
+		return m.clearSavedStream(ctx, env, env.Resource)
+	}
+	return nil
+}
+
 func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d events.BatchWrittenEvent) error {
 	m.rememberBoundary(env, d.CheckpointPolicy)
+	// A stream position is saved before the fact is acked. Every other cursor
+	// folds after the run state is saved, as foldBatch orders it.
+	var (
+		cp      filament.Checkpoint
+		persist bool
+	)
+	stream := isStreamDelta(d.Checkpoint)
+	if stream {
+		var err error
+		if cp, persist, err = m.foldStreamDurably(ctx, env, d.Checkpoint); err != nil {
+			return err
+		}
+	}
 	// Incremental progress: accumulate per-resource and run totals as chunks
 	// land, so observers see counts climb before the run finishes.
 	var pipeline string
@@ -384,7 +411,10 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 		return err
 	}
 	m.observeBatch(ctx, env, pipeline, d.Records, d.Bytes)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	if !stream {
+		cp, persist = m.foldCursor(ctx, env, d.Checkpoint)
+	}
+	if cp != nil && persist {
 		if err := m.saveCheckpoint(ctx, env.Tenant, env.Run, cp); err != nil {
 			m.observeCheckpointFailure(ctx)
 			if m.log != nil {
@@ -423,7 +453,17 @@ func (m *Module) terminalExcept(
 	for resource := range skip {
 		m.discardResource(env.Run, resource)
 	}
+	if promoteCommitGated {
+		if err := m.adoptTentativeStreams(ctx, env, skip); err != nil {
+			return err
+		}
+	}
 	if err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status)); err != nil {
+		return err
+	}
+	// A saved position that is not cleared could seed a resumed attempt with
+	// rows an uncommitted pause or failure rolled back, so a failed clear naks.
+	if err := m.clearTentativeStreams(ctx, env); err != nil {
 		return err
 	}
 	var labels runLabels
@@ -475,6 +515,16 @@ func (m *Module) evictRun(run filament.RunID) {
 			delete(m.folds, key)
 		}
 	}
+	for key := range m.saved {
+		if key.run == run {
+			delete(m.saved, key)
+		}
+	}
+	for key := range m.recorded {
+		if key.run == run {
+			delete(m.recorded, key)
+		}
+	}
 }
 
 // discardResource drops a resource's tentative progress after its sink writes
@@ -487,6 +537,7 @@ func (m *Module) discardResource(run filament.RunID, resource string) {
 	delete(m.cp, key)
 	delete(m.since, key)
 	delete(m.bm, key)
+	delete(m.saved, key)
 }
 
 // uncommittedFailures returns the failed resources whose progress the run's
