@@ -157,7 +157,7 @@ const maxTime = 838*time.Hour + 59*time.Minute + 59*time.Second
 
 type decimalStorage struct{ conform.Decimal }
 
-func (d decimalStorage) ForField(_ string, _ rowmodel.Field, live rowmodel.Field) conform.Constraint {
+func (d decimalStorage) ForField(_ string, _, live rowmodel.Field) conform.Constraint {
 	// Fit directly to the integer grid before checking the unsigned range.
 	if bounds, ok := integerBounds(live.Native); ok && bounds.Unsigned64 {
 		d.FixedPrecision, d.FixedScale = 20, 0
