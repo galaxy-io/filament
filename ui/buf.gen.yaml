@@ -1,13 +1,24 @@
 version: v2
 clean: true
 inputs:
-  - directory: ../protos
+  - directory: ..
     # worker.v1 is the in-cluster worker contract, not public API.
     exclude_paths:
       - ../protos/worker
+  # AuthService comes from galaxy-io/modules, at the identity release the Go
+  # code requires.
+  - git_repo: https://github.com/galaxy-io/modules.git
+    subdir: identity
+    tag: identity/v0.4.0
+  # CallCheckService, which the API never imports.
+  - module: buf.build/galaxy-io/latchkey
+    paths:
+      - latchkey/v1/calls.proto
 plugins:
   - local: protoc-gen-es
     out: src/gen
+    # The annotations import Latchkey's options, and the API uses its Action.
+    include_imports: true
     opt:
       - target=ts
       - import_extension=none

@@ -44,12 +44,12 @@ Four binaries under `cmd/` share one wiring layer in `cmd/internal/`. Each `main
 
 ## API and datastore
 
-- Protos are `protos/{auth,ingestion,metrics}/v1`. `just proto` regenerates `api/` including `api/openapi.json`, and `just proto-check` verifies it. Fern SDKs under `sdks/` are generated from that spec with `just sdks`.
-- Every RPC runs through the auth interceptor in `server/auth.go`. A new RPC is tenant-scoped and locked down until it is added to `publicProcedures`. Handlers pass the tenant to the store explicitly, and SQL filters on `tenant_id`.
+- Protos are `protos/{ingestion,metrics}/v1`. `auth.v1` comes from `github.com/galaxy-io/modules/identity`, pinned to its release tag in `buf.gen.auth.yaml` and `ui/buf.gen.yaml`, which must match its version in `go.mod` and `cmd/go.mod`. `just proto` regenerates `api/` including `api/openapi.json` and `api/auth.openapi.json`, and `just proto-check` verifies it. Fern SDKs under `sdks/` are generated from both specs with `just sdks`.
+- Every RPC runs through the auth interceptor from `github.com/galaxy-io/modules/identity`, mounted in `server/api.go`. Every RPC outside AuthService's sign-in calls is authenticated and tenant-scoped. Handlers pass the tenant to the store explicitly, and SQL filters on `tenant_id`.
 - `filament.DataStore` in `infra.go` is the store contract. Optional capabilities such as schedules, metrics and continuous runs are separate interfaces found by type assertion. Postgres and SQLite each have `queries/*.sql` compiled by sqlc into `sqlcgen/`. Do not edit generated code.
 - Migrations are goose files under `datastore/{postgres,sqlite}/migrations`. The Postgres schema is deployed, so never edit a shipped migration. Append a new numbered file.
 - Secrets resolve through `secret/`. The datastore-backed provider is the default and needs `ENCRYPTION_KEY`. AWS and GCP providers are separate modules selected by `SECRET_PROVIDER`.
-- Identity is optional. `AUTH_PROVIDER` unset means every request uses the default tenant. Zitadel and Keycloak adapters are separate modules under `identity/`.
+- Identity is optional. `AUTH_PROVIDER` unset means every request uses the default tenant. The Zitadel and Keycloak providers come from `github.com/galaxy-io/modules/identity`. The header-trust proxy authenticator is `identity/proxy`.
 
 ## Runtime configuration
 

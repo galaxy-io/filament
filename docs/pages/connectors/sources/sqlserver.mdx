@@ -15,7 +15,25 @@ For Azure SQL Database and Azure SQL Managed Instance use the
 [Azure SQL source](/pages/connectors/sources/azuresql). It runs the same reader
 with connection settings for Azure and Microsoft Entra sign-in.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **SQL Server** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-sqlserver.png" alt="The SQL Server source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-sqlserver --source-connector sqlserver
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -31,17 +49,303 @@ with connection settings for Azure and Microsoft Entra sign-in.
 | `encrypt` | Connection | `true` | `true` encrypts the session, `strict` uses TDS 8.0, `false` encrypts the login only, `disable` turns TLS off. |
 | `trust_server_certificate` | Connection | `false` | Accept the server certificate without verifying it. |
 | `replication` | Connection | `standard` | `standard` reads tables with queries. `cdc` reads changes from SQL Server change tables. |
-| `manage_capture` | Connection | `true` | With `cdc`, enable capture on a selected table that has no capture instance. Needs `db_owner`. |
+| `manage_capture` | Connection | `true` | With `cdc`, enable capture on a selected table that has no capture instance, blocking partition switches on a partitioned one. Needs `db_owner`. |
 | `capture_role` | Connection | | Gating role for capture instances the source enables. Empty means none. |
 | `snapshot_mode` | Pipeline | `initial` | With `cdc`, `initial` reads a table in full before streaming its changes. `none` streams from the current position only. |
 | `schema` | Pipeline | `dbo` | Schema to read tables from. |
 | `shard_rows` | Pipeline | `1000000` | Rows per parallel shard. `0` reads each table on one connection. |
+| `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
 | `max_conns` | Pipeline | | Maximum source connections. Set it to at least the run's parallelism. With `cdc` it is also how many shards the initial snapshot reads at once, 4 when unset. |
 | `isolation` | Pipeline | `auto` | `auto` uses snapshot isolation when the database allows it and read committed otherwise. `snapshot` requires it. `read_committed` never uses it. |
 
 Connections use a 32 KiB TDS packet unless the URL sets `packet size`.
 
-## Snapshot reads
+## Change data capture
+
+
+With `replication` set to `cdc` the source reads the change tables SQL Server
+CDC maintains. The capture process copies committed changes from the
+transaction log into one change table per capture instance. On SQL Server that
+process is a SQL Agent job, so SQL Agent must be running. The source reads only
+database-scoped objects and never touches `msdb` or Agent tables.
+
+CDC must be enabled on the database before the first run, which takes
+`sysadmin`.
+
+```sql SQL
+EXEC sys.sp_cdc_enable_db;
+```
+
+With `manage_capture` on, the source enables capture on each selected table
+that has none, which needs `db_owner`. On a partitioned table it blocks
+partition switches, since change tables do not record the rows a switch moves.
+
+SQL Server cannot block a switch of a table that is not partitioned. With it
+off, enable each table yourself, which also lets you allow switching.
+
+```sql SQL
+EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', @role_name = NULL;
+```
+
+Each table needs a primary key, and tables without one are not offered for
+selection. A bounded run is a catch-up. It replays every
+change committed after each table's checkpoint up to the newest captured
+change, then saves the position it reached.
+
+A table without a checkpoint is
+read in full first, unless `snapshot_mode` is `none`. A continuous pipeline
+keeps reading instead, as [continuous execution](#continuous-execution)
+describes.
+
+Change tables hold NULL for computed columns, so CDC reads leave computed
+columns out of the table, in the snapshot as well as in changes. A table
+whose primary key includes a computed column cannot be read with CDC and is
+not selectable. Full refresh still reads it.
+
+### Ordering
+
+Every selected table's changes are read by one query that the server merges
+in commit order, so changes reach the destination in the order they committed,
+across tables and within a transaction, also while a table moves to a new
+capture instance.
+
+A run's row limit stops on a transaction boundary, never
+inside one. A run that snapshots a table replays to the end regardless of the
+limit, so the snapshot is brought up to date.
+
+An update that changes a primary key
+arrives as a delete of the old row and an insert of the new one.
+
+### Initial snapshot
+
+The snapshot uses the same sharded keyset reads as a full refresh, reading up
+to `max_conns` shards at once, or 4 when it is unset. Changes that commit while
+it runs are replayed afterwards, which the merge policy absorbs.
+
+Change tables trail the log by the capture process's polling interval, so
+after the snapshot the source waits for capture to reach the log position the
+snapshot ended at before it replays.
+
+That wait reads
+`sys.dm_db_log_stats`, which needs a server permission, and
+`sys.dm_cdc_log_scan_sessions`, which needs a database one. The
+[permissions](#permissions) section lists them by version. Without them, or on
+a readable secondary, which does not report its log end, the source replays
+what capture holds so far and the next run catches up the rest.
+
+### Retention
+
+A change table holds no log on the source's behalf. The cleanup process
+deletes changes older than the database's retention, three days by default,
+whether or not they were read. Schedule runs well inside that window.
+
+If a checkpoint falls behind the oldest retained change, before or during a read,
+the run fails instead of skipping changes, and the table needs a new snapshot.
+
+```sql SQL
+EXEC sys.sp_cdc_change_job @job_type = N'cleanup', @retention = 10080; -- minutes
+```
+
+### Schema changes
+
+A capture instance captures the columns the table had when it was created. A
+column added later is not captured, and a run fails while a selected column is
+missing. SQL Server allows two capture instances per table, so add a second one
+that captures the new column.
+
+The source reads the old instance up to the
+point the new one starts, then moves to the new one in the same run. Disable
+the old instance once every pipeline has moved past it.
+
+Create the new instance right after adding the column. A change made in
+between is held only by the old instance, which has no value for the new
+column. The run then fails rather than write NULL over the row's value, and
+the table needs a new snapshot.
+
+```sql SQL
+EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
+  @role_name = NULL, @capture_instance = N'dbo_orders_v2';
+```
+
+Change tables are shared by every reader. Removing a pipeline never disables
+capture on a table.
+
+### Continuous execution
+
+Continuous CDC reads the change tables as changes arrive and commits each
+batch after it has read complete transactions.
+
+To enable it, set the source connection's `replication` to `cdc`, choose
+**Continuous** execution for the pipeline, and select the tables explicitly.
+Use merge for current table state or append for change history when the sink
+accepts CDC operations.
+
+The control datastore must support continuous runs,
+which the PostgreSQL datastore does. Each selected table needs a primary key
+and a capture instance that captures all its columns.
+
+The stream's position is a log sequence number. The source polls capture's
+newest commit about once a second and reads every change up to it, so changes
+arrive as fast as the capture job copies them.
+
+Change tables keep no state for
+a reader, so the cleanup job's retention is the only limit on how long a
+stream can stop. If cleanup removes changes after the certified position, the
+worker stops and the stream needs a resync.
+
+A restored database starts a new log
+history, even when restored in place under the same name, so a stream over it
+also needs a resync.
+
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it. Under snapshot isolation, which `isolation` picks when the
+database allows it, the copy takes no locks that writers wait for.
+
+Under read committed it can wait for a writer's open transaction. Tables are read one at a time, in windows
+of primary-key ranges `shard_rows` rows long. For wide rows, Filament targets
+`window_mib` MiB of data per window.
+
+Each window waits for capture, which on a quiet database takes
+about two of the capture job's polling intervals, so fewer and larger windows
+copy a large table faster. A worker's memory grows about four times as fast as
+`window_mib`.
+
+Rows inserted into a window's range after it is planned add to what
+it holds. Each window is its own write boundary, and streamed changes are read
+between windows. A restart resumes the copy at its last certified window.
+
+The destination shows a table partly loaded until its last window lands. A table
+added to a running stream is read the same way and joins the stream once its
+copy completes.
+
+For a key Filament can order, each row reaches the destination once, from
+either the copy or the stream. While a window is planned, the stream delivers
+every change to a key up to the window's end and drops the changes to keys
+past it, which later windows read.
+
+A window then lands only the rows no change reached, as plain inserts without a
+merge on sinks that support it. A row changed during its table's copy arrives
+only as that change, without the version the copy began with.
+
+A window of a key Filament can order lands only once the stream has read past
+every transaction its read could see. The source reads where the database log
+ends once the window is read, and lands the window after the change tables hold everything up to
+there.
+
+Capture copies the log behind the database, so that takes until capture
+writes a later change, or until a capture scan that began after the window
+finds nothing to copy. A window usually lands a few seconds after it is read.
+
+A capture job that falls behind slows the copy until it catches up, and a
+stopped capture job stops it. A restart reads the pending window again, so the
+copy keeps going when a worker restarts once per window, but a worker that
+fails at every boundary makes no progress on the copy.
+
+`filament.stream.baseline.window.time` shows when each table last landed a
+window, so an alert on it catches a copy that stalls. See
+[Metrics](/pages/guides/deployment/metrics).
+
+Reading the log end requires [additional permissions](#permissions).
+A stream that copies tables refuses to start without them, or on
+a readable secondary, which does not report its log end. Set
+`snapshot_mode=none` to stream changes only, which needs neither.
+
+Filament can order keys whose columns are integers or `uniqueidentifier`. Any
+other key, such as text or `varbinary`, copies in windows that merge every row
+and land without waiting for capture, and the stream delivers every change
+from the copy's start, so a row can arrive from both.
+
+An append destination
+would then get a row from both, so a stream refuses to copy such a table to
+one. A destination whose sink cannot empty a table, such as one that ignores
+truncates, also gets merged windows.
+
+After a checkpoint is certified, restarts resume from that position without
+repeating the snapshot. Write boundaries end only after complete source
+transactions. A transaction larger than the configured row or byte target
+stays in one boundary.
+
+A boundary also ends only where a read of the change
+tables ends, so it can run up to that read's changes past its targets. Pause drains the current boundary. Resume uses the
+saved position.
+
+Stop ends the execution. Continuous pipelines do not use cron
+schedules. Append writes can repeat after a failure between destination
+success and checkpoint persistence.
+
+<Warning>
+  A few events stop a continuous worker until someone acts.
+
+  - A statement that changes a streamed table's columns or key stops the
+    worker once it has read every change before the statement, also when
+    the statement ran while the worker was stopped. Add a capture
+    instance that captures the new columns if the statement added any, then
+    resync the table. A destination that keeps its rows through the resync
+    takes the deletes and moved keys captured before its copy, by key.
+  - `ALTER TABLE ... SWITCH` on a streamed table stops the worker. Resync the
+    table, or rebuild a destination that keeps its rows through a resync.
+  - Disabling capture on a streamed table stops the worker. Enable it again
+    and resync the table.
+  - Cleanup that removes changes the stream has not read stops the worker.
+    Raising retention afterward does not bring them back. Resync the table on
+    a destination that clears it. The removed changes may include deletes,
+    which no copy sees, so rebuild a destination that keeps its rows through
+    a resync. Then raise the cleanup job's retention.
+</Warning>
+
+SQL Server refuses `TRUNCATE TABLE` on a captured table. It still runs
+`ALTER TABLE ... SWITCH`, which moves a table's rows or a partition's rows
+without a change for any of them.
+
+A switch of a table that is not partitioned
+cannot be blocked. A partition switch can, when capture is enabled with
+`@allow_partition_switch = 0`, as `manage_capture` does. The stream stops at a switch it finds in the
+table's history, and the table needs a resync.
+
+A destination that keeps its
+rows through a resync also keeps the rows switched out, so rebuild that
+destination instead.
+
+```sql SQL
+EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
+  @role_name = NULL, @allow_partition_switch = 0;
+```
+
+## Permissions
+
+
+The login needs `SELECT` on the tables it reads and permission to see their
+metadata, which `SELECT` grants. CDC also needs `SELECT` on the `cdc` schema.
+A continuous stream also reads the database's recovery fork from
+`sys.database_recovery_status`, which every login sees unless
+`VIEW ANY DATABASE` was revoked from `public`. In that case grant it to the
+login.
+
+```sql SQL
+GRANT SELECT ON SCHEMA::cdc TO filament;
+```
+
+The capture wait after an initial snapshot needs two more permissions. A
+bounded run works without them, and the next run catches up instead. A
+continuous stream that copies tables needs them.
+
+| SQL Server | Server permission, granted in `master` | Database permission |
+|---|---|---|
+| 2022 and later | `VIEW SERVER PERFORMANCE STATE` | `VIEW DATABASE PERFORMANCE STATE` |
+| 2017 and 2019 | `VIEW SERVER STATE` | `VIEW DATABASE STATE` |
+
+```sql SQL
+-- SQL Server 2022 and later
+USE master;
+GRANT VIEW SERVER PERFORMANCE STATE TO filament;
+USE app;
+GRANT VIEW DATABASE PERFORMANCE STATE TO filament;
+```
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Snapshot reads">
 
 Tables with a primary key are read in key order. SQL Server stores a table in
 its clustered index, which is normally the primary key, so each read is a
@@ -60,7 +364,7 @@ see the table at slightly different moments, because SQL Server cannot share a
 snapshot between sessions. Enable snapshot isolation on the source database
 for consistent, non-blocking reads.
 
-```sql
+```sql SQL
 ALTER DATABASE app SET ALLOW_SNAPSHOT_ISOLATION ON;
 ```
 
@@ -69,7 +373,8 @@ not resumable, so a resume re-reads the whole table. A table whose primary key
 includes a `sql_variant` column is read the same way, because a saved key of
 that type cannot be compared reliably on resume.
 
-## Types
+</Accordion>
+<Accordion title="Types">
 
 | SQL Server | Filament |
 |---|---|
@@ -91,23 +396,30 @@ that type cannot be compared reliably on resume.
 
 Times and timestamps carry microseconds, so the 100 ns digit of a `time(7)`,
 `datetime2(7)` or `datetimeoffset(7)` value is truncated. `datetime2` is scale
-7 unless declared otherwise. Two rows whose key differs only in that digit
+7 unless declared otherwise.
+
+Two rows whose key differs only in that digit
 would reach the destination with the same key, so a table whose primary key
 includes one of these columns at scale 7 is not offered for selection and a
-run of it fails. Declare the column at scale 6 or lower to read it.
+run of it fails.
+
+Declare the column at scale 6 or lower to read it.
 Non-Unicode text is decoded by its column's collation.
 
 Well-known binary has no spatial reference ID. To keep it, add a computed
 column such as `location.STSrid` to the table.
 
-## Incremental reads
+</Accordion>
+<Accordion title="Incremental reads">
 
 Incremental resources need a primary key without `sql_variant` columns and a
 non-null cursor column, which is a `datetime`, `datetime2`, `smalldatetime`,
 `datetimeoffset`, integer or `rowversion` column. Filament suggests a datetime
 with a conventional name such as `updated_at` or `ModifiedDate`, then a
 `rowversion` column, then a table's only eligible column, and uses it when no
-cursor is set. Any eligible column can be chosen per pipeline resource
+cursor is set.
+
+Any eligible column can be chosen per pipeline resource
 instead.
 
 An integer cursor such as an identity column picks up only rows whose value
@@ -116,8 +428,9 @@ value. An integer cursor takes no lookback.
 
 An integer cursor also needs values to become visible in order. An identity
 or sequence hands out values when rows are inserted, not when they commit, so
-with concurrent writers `id = 11` can commit while `id = 10` is still open. A
-run that reads `11` first moves the watermark past `10`, which is then never
+with concurrent writers `id = 11` can commit while `id = 10` is still open.
+
+A run that reads `11` first moves the watermark past `10`, which is then never
 read. Use an integer cursor only when writers commit in value order. A
 `rowversion` cursor or CDC covers concurrent writers.
 
@@ -133,20 +446,24 @@ watermark. A `rowversion` cursor takes no lookback.
 
 A timestamp cursor depends on the application to advance it on every change.
 A transaction that commits after the high watermark was read, with an older
-timestamp, is missed unless a lookback covers it. Configure a positive
+timestamp, is missed unless a lookback covers it.
+
+Configure a positive
 per-resource lookback to re-read a recent window, and use incremental upsert
 with it, since those rows are read again. An index beginning with the cursor
 and followed by the primary key keeps incremental reads from sorting.
 
-```sql
+```sql SQL
 CREATE INDEX users_incremental ON dbo.users (updated_at, id);
 ```
 
-### Start value
+**Start value**
 
 A resource can set a start value. The first run then reads only the rows
 whose cursor is greater than it and skips the backfill. The value is any text
-that converts to the cursor's type, such as `2026-01-01` or `1500000`. A
+that converts to the cursor's type, such as `2026-01-01` or `1500000`.
+
+A
 `rowversion` start is hex such as `0x00000000000007D1` or an integer. Changing
 the start value or the column restarts the resource from the new setting.
 
@@ -154,7 +471,7 @@ A cursor must be a `NOT NULL` column. When `updated_at` is `NULL` until a
 row's first update, add a persisted computed column that falls back to
 `created_at` and use it as the cursor. An index on it keeps reads fast.
 
-```sql
+```sql SQL
 ALTER TABLE dbo.users ADD changed_at AS ISNULL(updated_at, created_at) PERSISTED NOT NULL;
 CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
 ```
@@ -163,128 +480,15 @@ CREATE INDEX users_changed_at ON dbo.users (changed_at, id);
 allows `NULL`. The `ALTER TABLE` then fails if a row has both columns `NULL`,
 so fill those rows first.
 
-```sql
+```sql SQL
 UPDATE dbo.users SET created_at = SYSUTCDATETIME() WHERE updated_at IS NULL AND created_at IS NULL;
 ```
 
-## Change data capture
+</Accordion>
+<Accordion title="Roadmap">
 
-With `replication` set to `cdc` the source reads the change tables SQL Server
-CDC maintains. The capture process copies committed changes from the
-transaction log into one change table per capture instance. On SQL Server that
-process is a SQL Agent job, so SQL Agent must be running. The source reads only
-database-scoped objects and never touches `msdb` or Agent tables.
+Partition selection for snapshots and resumable snapshots for bounded CDC runs
+are planned.
 
-CDC must be enabled on the database before the first run, which takes
-`sysadmin`.
-
-```sql
-EXEC sys.sp_cdc_enable_db;
-```
-
-With `manage_capture` on, the source enables capture on each selected table
-that has none, which needs `db_owner`. With it off, enable each table
-yourself.
-
-```sql
-EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', @role_name = NULL;
-```
-
-Each table needs a primary key, and tables without one are not offered for
-selection. A run is a bounded catch-up. It replays every
-change committed after each table's checkpoint up to the newest captured
-change, then saves the position it reached. A table without a checkpoint is
-read in full first, unless `snapshot_mode` is `none`.
-
-Change tables hold NULL for computed columns, so CDC reads leave computed
-columns out of the table, in the snapshot as well as in changes. A table
-whose primary key includes a computed column cannot be read with CDC and is
-not selectable. Full refresh still reads it.
-
-### Ordering
-
-Every selected table's changes are read by one query that the server merges
-in commit order, so changes reach the destination in the order they committed,
-across tables and within a transaction, also while a table moves to a new
-capture instance. A run's row limit stops on a transaction boundary, never
-inside one. A run that snapshots a table replays to the end regardless of the
-limit, so the snapshot is brought up to date. An update that changes a primary key
-arrives as a delete of the old row and an insert of the new one.
-
-### Initial snapshot
-
-The snapshot uses the same sharded keyset reads as a full refresh, reading up
-to `max_conns` shards at once, or 4 when it is unset. Changes that commit while
-it runs are replayed afterwards, which the merge policy absorbs.
-Change tables trail the log by the capture process's polling interval, so
-after the snapshot the source waits for capture to reach the log position the
-snapshot ended at before it replays. That wait reads
-`sys.dm_db_log_stats`, which needs a server permission, and
-`sys.dm_cdc_log_scan_sessions`, which needs a database one. The
-[permissions](#permissions) section lists them by version. Without them, or on
-a readable secondary, which does not report its log end, the source replays
-what capture holds so far and the next run catches up the rest.
-
-### Retention
-
-A change table holds no log on the source's behalf. The cleanup process
-deletes changes older than the database's retention, three days by default,
-whether or not they were read. Schedule runs well inside that window. If a
-checkpoint falls behind the oldest retained change, before or during a read,
-the run fails instead of skipping changes, and the table needs a new snapshot.
-
-```sql
-EXEC sys.sp_cdc_change_job @job_type = N'cleanup', @retention = 10080; -- minutes
-```
-
-### Schema changes
-
-A capture instance captures the columns the table had when it was created. A
-column added later is not captured, and a run fails while a selected column is
-missing. SQL Server allows two capture instances per table, so add a second one
-that captures the new column. The source reads the old instance up to the
-point the new one starts, then moves to the new one in the same run. Disable
-the old instance once every pipeline has moved past it.
-
-Create the new instance right after adding the column. A change made in
-between is held only by the old instance, which has no value for the new
-column. The run then fails rather than write NULL over the row's value, and
-the table needs a new snapshot.
-
-```sql
-EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders',
-  @role_name = NULL, @capture_instance = N'dbo_orders_v2';
-```
-
-Change tables are shared by every reader. Removing a pipeline never disables
-capture on a table.
-
-## Permissions
-
-The login needs `SELECT` on the tables it reads and permission to see their
-metadata, which `SELECT` grants. CDC also needs `SELECT` on the `cdc` schema.
-
-```sql
-GRANT SELECT ON SCHEMA::cdc TO filament;
-```
-
-The capture wait after an initial snapshot needs two more permissions. They are
-optional, and without them the next run catches up instead.
-
-| SQL Server | Server permission, granted in `master` | Database permission |
-|---|---|---|
-| 2022 and later | `VIEW SERVER PERFORMANCE STATE` | `VIEW DATABASE PERFORMANCE STATE` |
-| 2017 and 2019 | `VIEW SERVER STATE` | `VIEW DATABASE STATE` |
-
-```sql
--- SQL Server 2022 and later
-USE master;
-GRANT VIEW SERVER PERFORMANCE STATE TO filament;
-USE app;
-GRANT VIEW DATABASE PERFORMANCE STATE TO filament;
-```
-
-## Roadmap
-
-Continuous CDC execution, partition selection for snapshots and resumable CDC
-snapshots are planned.
+</Accordion>
+</AccordionGroup>

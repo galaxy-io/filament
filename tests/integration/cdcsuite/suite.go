@@ -112,6 +112,10 @@ type Options struct {
 	ExpectOwed bool
 	// Streams is how many streams run at once, 1 when zero.
 	Streams int
+	// StallUnordered says windows may read on past a stalled commit before
+	// the log reads it, as when the log's head is what readers see. The
+	// stalled scenarios then check that the tables end equal.
+	StallUnordered bool
 }
 
 // minRows is the most rows a scenario names by id: resync deletes from up to
@@ -128,6 +132,7 @@ func Run(t *testing.T, a Adapter, opts Options) {
 			name := func(s string) string { return "cdcsuite_" + s }
 			t.Run("windows", func(t *testing.T) { testWindows(t, a, opts, d.open(t), name("windows")) })
 			t.Run("restarts", func(t *testing.T) { testRestarts(t, a, opts, d.open) })
+			t.Run("crowded", func(t *testing.T) { testCrowded(t, a, opts, d.open(t), name("crowded")) })
 			t.Run("storm", func(t *testing.T) { testStorm(t, a, opts, d.open) })
 			if r, ok := a.(Rewriter); ok {
 				t.Run("reanchor", func(t *testing.T) { testReanchor(t, a, r, opts, d.open) })
@@ -237,6 +242,83 @@ func testRestarts(t *testing.T, a Adapter, opts Options, open func(*testing.T) s
 			})
 		}
 	}
+}
+
+// A window whose range gained rows after it was planned lands, and its worker
+// dies before the epoch is certified. The range then loses rows, so a replay
+// that stopped at a count of rows would stop at another key than the landing.
+func testCrowded(t *testing.T, a Adapter, opts Options, dst store, table string) {
+	h := scenario(t, a, opts, dst, table)
+	each := func(kind OpKind, from, to int64) Txn {
+		var txn Txn
+		for id := from; id < to; id++ {
+			txn.Ops = append(txn.Ops, Op{Kind: kind, ID: id, Value: "again"})
+		}
+		return txn
+	}
+	h.transact(table, each(Delete, 10, 20))
+	h.open()
+	for h.windows == 0 {
+		h.step()
+	}
+	h.transact(table, each(Insert, 10, 20))
+	h.crashAfterWindow()
+	h.transact(table, each(Delete, 0, 5))
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
+}
+
+// RunWindowOverflow replays a landed window after its fourth row grows
+// enough to push it past the byte limit. grow enlarges IDs in [first, last].
+func RunWindowOverflow(t *testing.T, a Adapter, grow func(table string, first, last int)) {
+	const table = "cdcsuite_overflow"
+	dst := newMemory(false)
+	h := scenario(t, a, Options{Rows: 5}, dst, table)
+	grow(table, 0, 2)
+	h.open()
+	h.cover(noCrash) // certify the anchor
+	h.crashAfterWindow()
+	if got := len(dst.committed.tables[table]); got != 5 || len(dst.committed.landings) != 1 {
+		t.Fatalf("before replay got %d rows in %d landings, want 5 in one", got, len(dst.committed.landings))
+	}
+	grow(table, 3, 3)
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
+}
+
+// RunWindowResize replays the first landing with a smaller page size.
+func RunWindowResize(t *testing.T, initial, resumed Adapter, windowRows int) {
+	const table = "cdcsuite_resize"
+	dst := newMemory(false)
+	h := scenario(t, initial, Options{Rows: 3 * windowRows}, dst, table)
+	h.open()
+	h.cover(noCrash) // certify the anchor
+	h.crashAfterWindow()
+	if got := len(dst.committed.tables[table]); got != windowRows {
+		t.Fatalf("landed %d rows before restart, want %d", got, windowRows)
+	}
+	h.adapter = resumed
+	h.reopen()
+	h.settle()
+	h.assertTables(table)
+}
+
+// crashAfterWindow certifies intervening log epochs, then stops after
+// the destination commits the next baseline window but before certification.
+func (h *harness) crashAfterWindow() {
+	for landed := false; !landed; {
+		covered := h.read(crashLanded)
+		for _, p := range covered.Positions {
+			landed = landed || p.Codec == h.adapter.BaselineCodec()
+		}
+		if !landed && len(covered.Positions) > 0 {
+			h.must(h.session.Acknowledge(h.ctx, covered))
+			h.certify(covered)
+		}
+	}
+	h.close()
 }
 
 // Writers that never pause change the table while windows read it and the
@@ -397,6 +479,17 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 		committed <- transact(h.ctx, a, table, Txn{Ops: []Op{{Kind: Delete, ID: row - 1}, {Kind: Update, ID: row, Value: "stalled"}}})
 	}()
 	time.Sleep(500 * time.Millisecond)
+	// Both paths read past a stalled commit, so the commit must stall.
+	select {
+	case err := <-committed:
+		t.Fatalf("the change did not stall: %v", err)
+	default:
+	}
+	if opts.StallUnordered {
+		testStalledUnordered(h, release, committed, restart)
+		h.assertTables(table)
+		return
+	}
 	for !h.seen[row] {
 		h.step()
 		select {
@@ -424,6 +517,29 @@ func testStalled(t *testing.T, a Adapter, s Staller, opts Options, dst store, ta
 	h.must(<-committed)
 	h.settle()
 	h.assertTables(table)
+}
+
+// testStalledUnordered reads on during the stall. A window that reads the
+// stalled rows must not land them as they were before the change. One that
+// waits for the change waits for the release, so the release is set before
+// any read.
+func testStalledUnordered(h *harness, release func() error, committed <-chan error, restart bool) {
+	h.t.Helper()
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(2 * time.Second)
+		released <- release()
+	}()
+	for range 3 {
+		h.step()
+	}
+	if restart {
+		h.restart()
+	}
+	h.until("the baseline never finished", func() bool { return h.baseline.Done })
+	h.must(<-released)
+	h.must(<-committed)
+	h.settle()
 }
 
 // Tables read again on a running stream end equal to their sources, without

@@ -52,6 +52,8 @@ type Source struct {
 	database          string
 	pageSize          int
 	shardPages        int
+	// windowMiB sizes a continuous baseline's held windows, 0 for the default.
+	windowMiB int
 
 	// Per-resource incremental settings populated by PlanIncremental.
 	cursorColumns   map[string]string
@@ -103,6 +105,9 @@ func (s *Source) Validate(cfg filament.Config) error {
 	if cfg.String("database") == "" && resolved.DriverConfig.DBName == "" {
 		return fmt.Errorf("mysql source: connection has no database and \"database\" is unset")
 	}
+	if cfg.Has("window_mib") && cfg.Int("window_mib") <= 0 {
+		return fmt.Errorf("mysql source: window_mib must be positive")
+	}
 	return nil
 }
 
@@ -122,6 +127,15 @@ func (s *Source) TestConnection(ctx context.Context, cfg filament.Config) error 
 		return fmt.Errorf("mysql source: %w", err)
 	}
 	return nil
+}
+
+// configuredServerID is the replication client's server_id, the default when
+// none is set.
+func configuredServerID(cfg filament.Config) uint32 {
+	if n := cfg.Int("server_id"); cfg.Has("server_id") && n > 0 && n <= math.MaxUint32 {
+		return uint32(n)
+	}
+	return defaultServerID
 }
 
 // Configure reads dsn/database/page_size/shard_pages/max_conns and opens a connection
@@ -150,12 +164,10 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 		// 0 is a valid value here (disable sharding), so honor it as-is.
 		s.shardPages = cfg.Int("shard_pages")
 	}
-	s.serverID = defaultServerID
-	if cfg.Has("server_id") {
-		if n := cfg.Int("server_id"); n > 0 && n <= math.MaxUint32 {
-			s.serverID = uint32(n)
-		}
+	if cfg.Has("window_mib") {
+		s.windowMiB = cfg.Int("window_mib")
 	}
+	s.serverID = configuredServerID(cfg)
 	s.snapshotMode = filament.SnapshotInitial
 	if v := cfg.String("snapshot_mode"); v != "" {
 		s.snapshotMode = filament.SnapshotMode(v)
