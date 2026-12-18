@@ -108,6 +108,11 @@ resources:
 	}{
 		{`{status: 404, body_path: errors, body_equals: [No results]}`, true},
 		{`{status: 404}`, false},
+		{`{status: 404, status_only: true}`, true},
+		{`{status: 403, status_only: true}`, false},
+		{`{status: 404, status_only: true, body_path: errors}`, false},
+		{`{status: 404, status_only: true, body_equals: [No results]}`, false},
+		{`{status: 404, status_only: true, body_path: errors, body_equals: [No results]}`, false},
 		{`{body_path: errors, body_equals: [No results]}`, false},
 		{`{status: 404, body_path: "", body_equals: [No results]}`, false},
 		{`{status: 404, body_path: errors, body_equals: []}`, false},

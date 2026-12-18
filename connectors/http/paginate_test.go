@@ -222,6 +222,34 @@ func TestHTTPEmptyResponseRule(t *testing.T) {
 	}
 }
 
+func TestHTTPStatusOnlyEmptyChild(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			src := isolationSource(t, &isolationAPI{childStatus: status})
+			for i := range src.connector.manifest.Resources {
+				res := &src.connector.manifest.Resources[i]
+				if res.Name == "children" {
+					res.Response.Empty = &manifest.EmptyResponseSpec{Status: http.StatusNotFound, StatusOnly: true}
+				}
+			}
+			var sink collectSink
+			err := src.Extract(t.Context(), &sink, filament.ExtractOpts{Resources: []string{"children"}})
+			if status == http.StatusForbidden {
+				if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+					t.Fatalf("expected HTTP 403, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(sink.records) != 2 || sink.records[0].ID != "c-p1" || sink.records[1].ID != "c-p3" {
+				t.Fatalf("expected children before and after the empty parent, got %v", sink.records)
+			}
+		})
+	}
+}
+
 func TestHTTPPendingResponseCanBeCancelled(t *testing.T) {
 	src := throttleTestSource(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "3600")

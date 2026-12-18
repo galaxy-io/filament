@@ -478,12 +478,13 @@ type UnwrapSpec struct {
 	Remainder string   `yaml:"remainder"`
 }
 
-// EmptyResponseSpec recognizes an API's empty-result error by status and an
-// exact array of messages. It applies only to the resource that declares it.
+// EmptyResponseSpec matches a resource's empty-result error by status and
+// exact messages. StatusOnly explicitly accepts any body for a 404.
 type EmptyResponseSpec struct {
 	Status     int      `yaml:"status"`
-	BodyPath   string   `yaml:"body_path"`
-	BodyEquals []string `yaml:"body_equals"`
+	StatusOnly bool     `yaml:"status_only,omitempty"`
+	BodyPath   string   `yaml:"body_path,omitempty"`
+	BodyEquals []string `yaml:"body_equals,omitempty"`
 }
 
 // ErrorSpec configures detection of errors wrapped in 200 responses.
