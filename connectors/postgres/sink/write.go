@@ -66,9 +66,8 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	}
 }
 
-// copierFor returns the batch's COPY renderer over all columns, built once per
-// Arrow schema (one per source builder). Column order is the schema's; the
-// destination column list is the same order.
+// copierFor keeps only the last renderer. Fitted batches can each have a
+// distinct schema pointer even when all their column types match.
 func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
 	schema := rows.Schema()
 	if tbl.input != nil && !tbl.input.Equal(schema) {
@@ -84,15 +83,15 @@ func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
 	}
 	tbl.mu.Lock()
 	defer tbl.mu.Unlock()
-	if c := tbl.copier[schema]; c != nil {
-		return c, nil
+	if tbl.copySchema != nil && tbl.copySchema.Equal(schema) {
+		return tbl.copier, nil
 	}
 	idx := make([]int, schema.NumFields())
 	for i := range idx {
 		idx[i] = i
 	}
 	c := newCopier(schema, idx, tbl.types)
-	tbl.copier[schema] = c
+	tbl.copySchema, tbl.copier = schema, c
 	return c, nil
 }
 

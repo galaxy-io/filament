@@ -7,9 +7,43 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+func TestMergeDeletePlaceholders(t *testing.T) {
+	mem := checked(t)
+	schema, rec := record(t, mem, column{nullable("v", rowmodel.LogicalString), []any{nil, "ok"}})
+	live := schema.Clone()
+	live.Fields[0].Nullable = false
+	ops := arrowbatch.NewOperations([]rowmodel.Operation{rowmodel.OpDelete, rowmodel.OpInsert})
+	for _, key := range []bool{false, true} {
+		if key {
+			live.PrimaryKey = []string{"v"}
+		}
+		plan, err := conform.Compile(schema, conform.Profile{}, conform.Profile{}, conform.WithDestination(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, changes, err := plan.ApplyMerge(mem, rec, ops)
+		if out != nil {
+			out.Release()
+		}
+		if key {
+			if !errors.Is(err, conform.ErrViolation) {
+				t.Fatalf("null key accepted: %v", err)
+			}
+			continue
+		}
+		if err != nil || len(changes) != 0 {
+			t.Fatalf("delete placeholder: %v, %v", changes, err)
+		}
+		if _, _, err := plan.ApplyMerge(mem, rec, arrowbatch.NewOperations([]rowmodel.Operation{rowmodel.OpInsert, rowmodel.OpDelete})); !errors.Is(err, conform.ErrViolation) {
+			t.Fatalf("null insert accepted: %v", err)
+		}
+	}
+}
 
 func TestCompiledFlagMapping(t *testing.T) {
 	source := rowmodel.Schema{Fields: []rowmodel.Field{nullable("raw_id", rowmodel.LogicalString), nullable("gone", rowmodel.LogicalString)}}

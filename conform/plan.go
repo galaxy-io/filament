@@ -325,11 +325,30 @@ func (p *Plan) Identity() bool { return len(p.fields) == 0 && len(p.liveRequired
 // touches are shared with rec, not copied. It returns a *ViolationError when
 // a value would have to be altered and the plan may not alter it.
 func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordBatch, []ColumnAlteration, error) {
+	return p.ApplyMerge(mem, rec, arrowbatch.Operations{})
+}
+
+// ApplyMerge fits a merge batch. Delete rows carry only keys, so null
+// placeholders in their other columns do not violate live NOT NULL bounds.
+// An empty operation vector denotes inserts.
+func (p *Plan) ApplyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrowbatch.Operations) (arrow.RecordBatch, []ColumnAlteration, error) {
+	if ops.Len() != 0 && int64(ops.Len()) != rec.NumRows() {
+		return nil, nil, fmt.Errorf("conformance: got %d operations for %d rows", ops.Len(), rec.NumRows())
+	}
 	if err := p.checkInput(rec.Schema()); err != nil {
 		return nil, nil, err
 	}
 	for _, idx := range p.liveRequired {
-		if n := nullCount(rec.Column(idx)); n > 0 {
+		col := rec.Column(idx)
+		n := nullCount(col)
+		if n > 0 && ops.Len() > 0 && !p.keys[p.in.Fields[idx].Name] {
+			for i := range col.Len() {
+				if col.IsNull(i) && ops.At(i) == rowmodel.OpDelete {
+					n--
+				}
+			}
+		}
+		if n > 0 {
 			return nil, nil, &ViolationError{
 				Resource: p.in.Resource, Column: p.in.Fields[idx].Name,
 				Rule: RuleNotNull, Cause: CauseNotNull, Values: int64(n),

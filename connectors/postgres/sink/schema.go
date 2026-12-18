@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -77,7 +76,6 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		idents:    idents,
 		types:     types,
 		resumable: resumable || mode == filament.WriteAppend,
-		copier:    map[*arrow.Schema]*copier{},
 	}
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {

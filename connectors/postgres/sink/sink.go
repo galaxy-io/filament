@@ -60,8 +60,9 @@ type table struct {
 	keyIdx    []int    // primary-key positions in schema order
 	resumable bool
 
-	mu     sync.Mutex
-	copier map[*arrow.Schema]*copier // per Arrow schema seen
+	mu         sync.Mutex
+	copySchema *arrow.Schema
+	copier     *copier
 
 	// Key-based paths land in a per-connection temp table (rows with their
 	// position for the upsert, and with their operation too for the merge) and
