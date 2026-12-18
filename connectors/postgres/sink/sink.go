@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -21,7 +20,7 @@ import (
 
 // Sink loads each resource into its own typed table with native columns. The engine
 // calls EnsureSchema(resource, schema) up front — Sink builds one typed table per
-// resource — then each batch is COPYed straight into it (replace, append) or
+// resource — then batches are staged for replacement, appended directly, or sent
 // through a per-connection temp table into an upsert or delete (upsert, merge). It
 // implements filament.Schematized; the engine only runs schema discovery for sinks
 // that do.
@@ -31,8 +30,10 @@ type Sink struct {
 	transformedWrite    bool
 	writeMu             sync.Mutex
 	session             writeSession
+	replacements        replacementWrite
 
 	pool              *pgxpool.Pool
+	serverVersion     int // server_version_num, known once the sink is open
 	run               filament.RunID
 	schema            string
 	dsn               string
@@ -48,17 +49,15 @@ type Sink struct {
 }
 
 // table is one resource's ensured destination: its identifiers, column types, the
-// COPY renderers, and the prebuilt statements of the key-based paths. resumable
-// marks a table whose writes are idempotent by key, so a resume must preserve its
-// rows.
+// COPY renderers, and the prebuilt statements of the key-based paths.
 type table struct {
-	input     *arrow.Schema
-	model     rowmodel.Schema
-	qualified string
-	idents    []string // sanitized column names, schema order
-	types     []string // Postgres column types, schema order
-	keyIdx    []int    // primary-key positions in schema order
-	resumable bool
+	input      *arrow.Schema
+	model      rowmodel.Schema
+	qualified  string
+	idents     []string // sanitized column names, schema order
+	types      []string // Postgres column types, schema order
+	keyIdx     []int    // primary-key positions in schema order
+	addColumns []string // legacy replacement DDL, applied only after transactional truncate
 
 	mu         sync.Mutex
 	copySchema *arrow.Schema
@@ -69,13 +68,6 @@ type table struct {
 	// fold from there; the statements are built once.
 	tempSQL, upsertSQL, mergeTempSQL, mergeSQL string
 	temp, mergeTemp                            string
-}
-
-// resumableFor reports whether one resource's writes are idempotent by key —
-// an upsert or CDC merge under its bound write policy.
-func (t *Sink) resumableFor(resource string) bool {
-	mode := t.modeFor(resource)
-	return mode == filament.WriteUpsert || mode == filament.WriteMerge
 }
 
 func (t *Sink) modeFor(resource string) filament.WriteMode {
@@ -130,7 +122,14 @@ func (t *Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	t.transformedWrite = run.Transform != ""
 	t.transactionalWrites = false
+	t.replacements = replacementWrite{}
 	for _, policy := range run.WritePolicies {
+		if policy.Capability.Mode == filament.WriteReplace {
+			if t.replacements.tables == nil {
+				t.replacements.tables = make(map[string]*replacement)
+			}
+			continue
+		}
 		if policy.Capability.Durability == filament.DurabilityAfterCommit {
 			t.transactionalWrites = true
 		}
@@ -175,6 +174,10 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec) error {
 	t.tables = map[string]*table{}
 
 	poolCfg := resolved.DriverConfig
+	if t.replacements.tables != nil {
+		// One connection can be held for staging while other resources use the pool.
+		poolCfg.MaxConns = max(poolCfg.MaxConns, 2)
+	}
 	if n := run.Options.SnapshotParallelism; n > 0 && n <= math.MaxInt32 {
 		poolCfg.MaxConns = max(poolCfg.MaxConns, int32(n))
 	}
@@ -183,32 +186,15 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec) error {
 		return fmt.Errorf("postgres sink: open pool: %w", err)
 	}
 	t.pool = pool
+	if err := t.pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&t.serverVersion); err != nil {
+		t.release()
+		return fmt.Errorf("postgres sink: read server version: %w", err)
+	}
 	if _, err := t.pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{t.schema}.Sanitize()); err != nil {
 		t.release()
 		return fmt.Errorf("postgres sink: create schema %q: %w", t.schema, err)
 	}
 	return nil
-}
-
-// abortSnapshot clears only non-resumable replacement tables.
-// Transactional writes instead roll back only their active transaction.
-func (t *Sink) abortSnapshot(ctx context.Context) error {
-	if t.pool == nil {
-		return nil
-	}
-	// A resumable table keeps its partial load so a later resume can finish it — don't
-	// truncate. (The engine also skips Abort on a resumable failure; this guards any
-	// other Abort path.)
-	var cleanupErr error
-	for resource, tbl := range t.tables {
-		if t.modeFor(resource) != filament.WriteReplace || tbl.resumable {
-			continue
-		}
-		if _, err := t.pool.Exec(ctx, "TRUNCATE "+tbl.qualified); err != nil {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("truncate %s: %w", resource, err))
-		}
-	}
-	return cleanupErr
 }
 
 func (t *Sink) release() {

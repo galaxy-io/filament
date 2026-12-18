@@ -106,6 +106,11 @@ creates the next run in advance and promotes it to requested at fire time.
 Returns `RunSnapshot` with run-level status, record and byte totals, errors,
 lifecycle timestamps, connection IDs, worker usage, and per-resource progress.
 
+`altered_values` counts the values the run changed to fit the destination's
+types. Each resource repeats the count and breaks it down in `conformed`, one
+entry per column and rule. See
+[type conformance](/pages/guides/concepts/conformance) for the rules.
+
 The protobuf also contains `at_seq`, but the current `GetRun` implementation does
 not populate it, so clients should treat it as zero/reserved rather than as a
 snapshot consistency token.

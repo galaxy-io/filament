@@ -149,6 +149,7 @@ type Pipeline struct {
 	UpdatedAt           pgtype.Timestamptz
 	ExecutionMode       int32
 	FailOnError         bool
+	DisableConformance  bool
 }
 
 type PipelineResourceCheckpoint struct {
@@ -295,6 +296,7 @@ type RunResourceState struct {
 	DeletedByUserID pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Conformance     []byte
 }
 
 type Schedule struct {

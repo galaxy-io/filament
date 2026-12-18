@@ -47,6 +47,8 @@ type Decimal struct {
 	MaxScale                   int
 	KeepNative                 bool   // Carry the live type name when it selects a distinct storage family.
 	Int64At19                  bool   // A 19-digit coefficient must also fit signed 64-bit storage.
+	TextStorage                bool   // Encode fitted numbers as text, including supported special values.
+	Int256At77                 bool   // A 77-digit coefficient must also fit signed 256-bit storage.
 	FixedNative                string // Optional live decimal storage family.
 	FixedPrecision, FixedScale int    // Exact destination shape when FixedPrecision is positive.
 	// Unbounded reports that the type holds a decimal with no declared
@@ -60,6 +62,8 @@ type Decimal struct {
 	// these say.
 	NaN      bool
 	Infinity bool
+	// InfinityUnboundedOnly limits infinity support to decimals without a declared precision.
+	InfinityUnboundedOnly bool
 	// Text reports that a decimal which travels as text, one with no
 	// declared precision or with more than 38 digits, is kept as that text.
 	// It then holds every spelling: any length, the special values, exponent
@@ -76,6 +80,10 @@ type Decimal struct {
 	// size with a scale from zero to its precision, which loses nothing.
 	AnyScale      bool
 	ExtendedScale bool // Live database columns may round to negative scales or scales above precision.
+}
+
+func (d Decimal) holdsInfinity(precision int) bool {
+	return d.Infinity && (!d.InfinityUnboundedOnly || precision <= 0)
 }
 
 // Kind implements Constraint.
@@ -134,25 +142,26 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 		landed.Native = dst.FixedNative
 	}
 	step := decimalStep{
-		field:      landed,
-		inText:     arrowbatch.Type(f).ID() == arrow.STRING,
-		outText:    arrowbatch.Type(landed).ID() == arrow.STRING,
-		prec:       prec,
-		scale:      scale,
-		from:       f.Scale,
-		resize:     resize,
-		exponent:   dst.Exponent,
-		int64Limit: dst.Int64At19 && prec == 19,
+		field:       landed,
+		inText:      arrowbatch.Type(f).ID() == arrow.STRING,
+		outText:     arrowbatch.Type(landed).ID() == arrow.STRING,
+		prec:        prec,
+		scale:       scale,
+		from:        f.Scale,
+		resize:      resize,
+		exponent:    dst.Exponent,
+		int64Limit:  dst.Int64At19 && prec == 19,
+		int256Limit: dst.Int256At77 && prec == 77,
 	}
-	step.verbatim = step.outText && dst.Text
+	step.verbatim = step.outText && dst.Text && !step.int256Limit
 	if step.inText && !step.verbatim {
 		// Text is the only storage that carries a special value or a
 		// spelling that is not plain digits.
 		step.nan = !step.outText || ((src.NaN || src.Text) && !dst.NaN)
-		step.inf = !step.outText || ((src.Infinity || src.Text) && !dst.Infinity)
-		step.plain = src.Text
+		step.inf = !step.outText || ((src.holdsInfinity(f.Precision) || src.Text) && !dst.holdsInfinity(prec))
+		step.plain = src.Text && !dst.Text
 	}
-	if !resize && !step.int64Limit && landed.Native == f.Native && !step.nan && !step.inf && !step.plain {
+	if !resize && !step.int64Limit && !step.int256Limit && landed.Native == f.Native && !step.nan && !step.inf && !step.plain {
 		return nil, nil
 	}
 	return step, nil
@@ -161,7 +170,7 @@ func (decimalRule) Plan(f rowmodel.Field, from, to Constraint) (Step, error) {
 // Keep extended fixed and default shapes on the text path. A scale beyond
 // Decimal128's multiplier range always requires text, even for inferred sizes.
 func (d Decimal) requiresText(source rowmodel.Field, prec, scale int) bool {
-	if scale > maxFixedPrecision || scale < -maxFixedPrecision {
+	if d.TextStorage || scale > maxFixedPrecision || scale < -maxFixedPrecision {
 		return true
 	}
 	explicit := d.FixedPrecision > 0 || (source.Precision <= 0 && prec > 0)
@@ -177,10 +186,11 @@ type decimalStep struct {
 	// prec and scale are the landed size. prec is zero when it is unbounded.
 	prec, scale int
 	// from is the scale of a decimal128 input.
-	from       int
-	resize     bool
-	int64Limit bool
-	nan, inf   bool
+	from        int
+	resize      bool
+	int64Limit  bool
+	int256Limit bool
+	nan, inf    bool
 	// plain rewrites text to plain digits and nulls text that is not a
 	// number. verbatim keeps every text as written, for a destination that
 	// stores the text itself.
@@ -211,7 +221,7 @@ func (s decimalStep) applyBatch(mem memory.Allocator, col arrow.Array, budget *b
 			col.Retain()
 			return col, nil, nil
 		}
-		if !s.resize && !s.plain && !s.int64Limit {
+		if !s.resize && !s.plain && !s.int64Limit && !s.int256Limit {
 			return s.specials(mem, c)
 		}
 		return s.resizeText(mem, c, budget)
@@ -345,6 +355,9 @@ func (s decimalStep) fitDecimal(d *decimalText) (coefficient decimal128.Num, rou
 		return coefficient, false, false
 	}
 	rounded, overflow = d.fit(s.prec, s.scale)
+	if !overflow && s.int256Limit {
+		overflow = !d.fitsInt256(s.scale)
+	}
 	if !overflow && (!s.outText || s.int64Limit) {
 		coefficient = d.num(s.scale)
 		overflow = s.int64Limit && !coefficient.BigInt().IsInt64()
@@ -530,6 +543,21 @@ type decimalText struct {
 	neg    bool
 	digits []byte
 	scale  int
+}
+
+// Only coefficients with exactly 77 digits need comparison after fitting.
+// Compare the implicit trailing zeros without expanding exponent notation.
+func (d *decimalText) fitsInt256(scale int) bool {
+	limit := "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+	if d.neg {
+		limit = "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+	}
+	digits := d.significant()
+	width := len(digits) + scale - d.scale
+	if width != len(limit) || len(digits) == 0 {
+		return len(digits) == 0 || width < len(limit)
+	}
+	return string(digits) <= limit[:len(digits)]
 }
 
 // parse reads a sign, digits with an optional fraction, and an optional

@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
 
@@ -13,16 +14,21 @@ import (
 	"github.com/galaxy-io/filament/arrowbatch"
 )
 
-// Apply validates the batch against the run's write policy, then routes it: replace
-// and append COPY into the table, upsert folds through a temp table, merge applies
-// the change stream in order.
+// Apply stages replacements, appends directly, folds upserts through a temp
+// table or merges the change stream in order according to the write policy.
 func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	defer func() {
-		if result != nil {
-			t.session.lifecycle.Fail(result)
+		if result == nil {
+			return
 		}
+		var local *filament.ResourceError
+		if t.IsolatesResources() && errors.As(result, &local) && local.Resource == b.Resource {
+			result = t.session.lifecycle.FailResource(b.Resource, result)
+			return
+		}
+		t.session.lifecycle.Fail(result)
 	}()
-	if err := t.session.lifecycle.CheckApply(); err != nil {
+	if err := t.session.lifecycle.CheckApplyResource(b.Resource); err != nil {
 		return filament.WriteReceipt{}, err
 	}
 	if t.transactionalWrites {
@@ -38,14 +44,17 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if tbl == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: no schema ensured for resource %q", b.Resource)
 	}
+	if t.modeFor(b.Resource) != opts.Policy.Capability.Mode {
+		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: write mode changed for resource %q", b.Resource)
+	}
 	switch opts.Policy.Capability.Mode {
 	case filament.WriteReplace:
 		policy := opts.Policy
 		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)
+			return filament.WriteReceipt{}, &filament.ResourceError{Resource: b.Resource, Err: err}
 		}
-		return t.write(ctx, tbl, b)
+		return t.stageReplacement(ctx, tbl, b)
 	case filament.WriteAppend:
 		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)

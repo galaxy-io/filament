@@ -173,6 +173,13 @@ type SinkSpec struct {
 	SchemaField string
 }
 
+// DestinationProfiler optionally reports live column limits before schema
+// preparation. The name is the resolved destination table. Return an empty
+// destination for a missing table and an error if inspection failed.
+type DestinationProfiler interface {
+	DestinationColumns(ctx context.Context, table string) (conform.Destination, error)
+}
+
 // SinkCapabilities advertises the optional contracts and write modes a sink
 // supports, so the engine can match it to an ingestion type.
 type SinkCapabilities struct {

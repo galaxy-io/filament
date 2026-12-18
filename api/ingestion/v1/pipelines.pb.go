@@ -718,9 +718,13 @@ type Pipeline struct {
 	// isolates a failed resource and lets the others finish, so the run can end
 	// completed with failed resources. Change-stream routes always stop.
 	// Pipelines created before this setting existed are true.
-	FailOnError   *bool `protobuf:"varint,17,opt,name=fail_on_error,json=failOnError,proto3,oneof" json:"fail_on_error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FailOnError *bool `protobuf:"varint,17,opt,name=fail_on_error,json=failOnError,proto3,oneof" json:"fail_on_error,omitempty"`
+	// disable_conformance fails a resource on the first value the sink's types
+	// cannot store. False alters such a value to its best fit and counts it on
+	// the run. Lossless changes, such as widening an integer, always apply.
+	DisableConformance *bool `protobuf:"varint,18,opt,name=disable_conformance,json=disableConformance,proto3,oneof" json:"disable_conformance,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Pipeline) Reset() {
@@ -868,6 +872,13 @@ func (x *Pipeline) GetExecutionMode() ExecutionMode {
 func (x *Pipeline) GetFailOnError() bool {
 	if x != nil && x.FailOnError != nil {
 		return *x.FailOnError
+	}
+	return false
+}
+
+func (x *Pipeline) GetDisableConformance() bool {
+	if x != nil && x.DisableConformance != nil {
+		return *x.DisableConformance
 	}
 	return false
 }
@@ -1028,9 +1039,11 @@ type CreatePipelineRequest struct {
 	// Unspecified defaults to bounded.
 	ExecutionMode ExecutionMode `protobuf:"varint,5,opt,name=execution_mode,json=executionMode,proto3,enum=ingestion.v1.ExecutionMode" json:"execution_mode,omitempty"`
 	// Defaults to false, which isolates resource failures in bounded runs.
-	FailOnError   bool `protobuf:"varint,6,opt,name=fail_on_error,json=failOnError,proto3" json:"fail_on_error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FailOnError bool `protobuf:"varint,6,opt,name=fail_on_error,json=failOnError,proto3" json:"fail_on_error,omitempty"`
+	// Defaults to false, which fits values to the sink's types and counts them.
+	DisableConformance bool `protobuf:"varint,7,opt,name=disable_conformance,json=disableConformance,proto3" json:"disable_conformance,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *CreatePipelineRequest) Reset() {
@@ -1101,6 +1114,13 @@ func (x *CreatePipelineRequest) GetExecutionMode() ExecutionMode {
 func (x *CreatePipelineRequest) GetFailOnError() bool {
 	if x != nil {
 		return x.FailOnError
+	}
+	return false
+}
+
+func (x *CreatePipelineRequest) GetDisableConformance() bool {
+	if x != nil {
+		return x.DisableConformance
 	}
 	return false
 }
@@ -1454,9 +1474,11 @@ type UpdatePipelineRequest struct {
 	// Unspecified preserves the saved mode; affects future starts only.
 	ExecutionMode ExecutionMode `protobuf:"varint,5,opt,name=execution_mode,json=executionMode,proto3,enum=ingestion.v1.ExecutionMode" json:"execution_mode,omitempty"`
 	// Omit to preserve the saved setting.
-	FailOnError   *bool `protobuf:"varint,6,opt,name=fail_on_error,json=failOnError,proto3,oneof" json:"fail_on_error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FailOnError *bool `protobuf:"varint,6,opt,name=fail_on_error,json=failOnError,proto3,oneof" json:"fail_on_error,omitempty"`
+	// Omit to preserve the saved setting.
+	DisableConformance *bool `protobuf:"varint,7,opt,name=disable_conformance,json=disableConformance,proto3,oneof" json:"disable_conformance,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *UpdatePipelineRequest) Reset() {
@@ -1527,6 +1549,13 @@ func (x *UpdatePipelineRequest) GetExecutionMode() ExecutionMode {
 func (x *UpdatePipelineRequest) GetFailOnError() bool {
 	if x != nil && x.FailOnError != nil {
 		return *x.FailOnError
+	}
+	return false
+}
+
+func (x *UpdatePipelineRequest) GetDisableConformance() bool {
+	if x != nil && x.DisableConformance != nil {
+		return *x.DisableConformance
 	}
 	return false
 }
@@ -2180,7 +2209,7 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"updated_at\x18\x05 \x01(\x03R\tupdatedAt\x12+\n" +
 	"\x12created_by_user_id\x18\x06 \x01(\tR\x0fcreatedByUserId\x12+\n" +
 	"\x12updated_by_user_id\x18\a \x01(\tR\x0fupdatedByUserId\x12+\n" +
-	"\x12deleted_by_user_id\x18\b \x01(\tR\x0fdeletedByUserId\"\x97\x06\n" +
+	"\x12deleted_by_user_id\x18\b \x01(\tR\x0fdeletedByUserId\"\xe5\x06\n" +
 	"\bPipeline\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
@@ -2202,8 +2231,10 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"\x12deleted_by_user_id\x18\x0e \x01(\tR\x0fdeletedByUserId\x12T\n" +
 	"\x14worker_configuration\x18\x0f \x01(\v2!.ingestion.v1.WorkerConfigurationR\x13workerConfiguration\x12B\n" +
 	"\x0eexecution_mode\x18\x10 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12'\n" +
-	"\rfail_on_error\x18\x11 \x01(\bH\x00R\vfailOnError\x88\x01\x01B\x10\n" +
-	"\x0e_fail_on_error\"\xbb\x01\n" +
+	"\rfail_on_error\x18\x11 \x01(\bH\x00R\vfailOnError\x88\x01\x01\x124\n" +
+	"\x13disable_conformance\x18\x12 \x01(\bH\x01R\x12disableConformance\x88\x01\x01B\x10\n" +
+	"\x0e_fail_on_errorB\x16\n" +
+	"\x14_disable_conformance\"\xbb\x01\n" +
 	"\x16PipelineScheduleConfig\x12\x12\n" +
 	"\x04cron\x18\x01 \x01(\tR\x04cron\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x1d\n" +
@@ -2217,14 +2248,15 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"\x06config\x18\x03 \x01(\v2$.ingestion.v1.PipelineScheduleConfigR\x06config\x12 \n" +
 	"\fnext_fire_at\x18\x04 \x01(\x03R\n" +
 	"nextFireAt\x12\"\n" +
-	"\rlast_fired_at\x18\x05 \x01(\x03R\vlastFiredAt\"\xcd\x02\n" +
+	"\rlast_fired_at\x18\x05 \x01(\x03R\vlastFiredAt\"\xfe\x02\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12@\n" +
 	"\bschedule\x18\x03 \x01(\v2$.ingestion.v1.PipelineScheduleConfigR\bschedule\x12T\n" +
 	"\x14worker_configuration\x18\x04 \x01(\v2!.ingestion.v1.WorkerConfigurationR\x13workerConfiguration\x12B\n" +
 	"\x0eexecution_mode\x18\x05 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12\"\n" +
-	"\rfail_on_error\x18\x06 \x01(\bR\vfailOnError\"\x88\x01\n" +
+	"\rfail_on_error\x18\x06 \x01(\bR\vfailOnError\x12/\n" +
+	"\x13disable_conformance\x18\a \x01(\bR\x12disableConformance\"\x88\x01\n" +
 	"\x16CreatePipelineResponse\x122\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x16.ingestion.v1.PipelineR\bpipeline\x12:\n" +
 	"\bschedule\x18\x02 \x01(\v2\x1e.ingestion.v1.PipelineScheduleR\bschedule\"\x82\x01\n" +
@@ -2245,7 +2277,7 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"pipelineId\x121\n" +
 	"\x05graph\x18\x02 \x01(\v2\x1b.ingestion.v1.PipelineGraphR\x05graph\"X\n" +
 	"\x1dCreatePipelineVersionResponse\x127\n" +
-	"\aversion\x18\x01 \x01(\v2\x1d.ingestion.v1.PipelineVersionR\aversion\"\xc3\x02\n" +
+	"\aversion\x18\x01 \x01(\v2\x1d.ingestion.v1.PipelineVersionR\aversion\"\x91\x03\n" +
 	"\x15UpdatePipelineRequest\x12\x1f\n" +
 	"\vpipeline_id\x18\x01 \x01(\tR\n" +
 	"pipelineId\x12\x12\n" +
@@ -2253,8 +2285,10 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12T\n" +
 	"\x14worker_configuration\x18\x04 \x01(\v2!.ingestion.v1.WorkerConfigurationR\x13workerConfiguration\x12B\n" +
 	"\x0eexecution_mode\x18\x05 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12'\n" +
-	"\rfail_on_error\x18\x06 \x01(\bH\x00R\vfailOnError\x88\x01\x01B\x10\n" +
-	"\x0e_fail_on_error\"L\n" +
+	"\rfail_on_error\x18\x06 \x01(\bH\x00R\vfailOnError\x88\x01\x01\x124\n" +
+	"\x13disable_conformance\x18\a \x01(\bH\x01R\x12disableConformance\x88\x01\x01B\x10\n" +
+	"\x0e_fail_on_errorB\x16\n" +
+	"\x14_disable_conformance\"L\n" +
 	"\x16UpdatePipelineResponse\x122\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x16.ingestion.v1.PipelineR\bpipeline\"\xa4\x01\n" +
 	"\x12GetPipelineRequest\x12\x0e\n" +

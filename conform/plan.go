@@ -166,7 +166,7 @@ func Compile(schema rowmodel.Schema, from, to Profile, opts ...Option) (*Plan, e
 		if exists && !dest.Nullable {
 			p.liveRequired = append(p.liveRequired, i)
 		}
-		steps, landed, err := c.fit(f, from, to, dest)
+		steps, landed, err := c.fit(schema.Engine, f, from, to, dest)
 		if err != nil {
 			return nil, fmt.Errorf("conformance: column %q of %q: %w", f.Name, schema.Resource, err)
 		}
@@ -262,7 +262,7 @@ func withLiveWidth(bounds []Constraint, logical rowmodel.LogicalType, dest rowmo
 // fit chains the steps that fit one field, and returns the field as it lands.
 // A step that changes the logical type restarts the walk under the new type's
 // constraints.
-func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) ([]Step, rowmodel.Field, error) {
+func (c compiler) fit(sourceEngine string, f rowmodel.Field, from, to Profile, dest rowmodel.Field) ([]Step, rowmodel.Field, error) {
 	var steps []Step
 	seen := map[rowmodel.LogicalType]bool{}
 	for !seen[f.Logical] {
@@ -284,6 +284,12 @@ func (c compiler) fit(f rowmodel.Field, from, to Profile, dest rowmodel.Field) (
 			bounds[0] = first
 		}
 		for _, bound := range bounds {
+			if selector, ok := bound.(FieldConstraint); ok {
+				bound = selector.ForField(sourceEngine, f, dest)
+				if bound == nil {
+					continue
+				}
+			}
 			if column, ok := bound.(ColumnConstraint); ok && dest.Name != "" {
 				bound = column.ForColumn(dest)
 			}
@@ -424,7 +430,8 @@ func (p *Plan) ApplyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrow
 }
 
 // Admit applies the plan's policy to alterations made outside it, such as a
-// source that had to null a value its storage type cannot carry.
+// source that had to null a value its storage type cannot carry. On success,
+// renamed columns are reported under their output names.
 func (p *Plan) Admit(altered []ColumnAlteration) error {
 	for _, a := range altered {
 		if a.Values == 0 {
@@ -443,6 +450,13 @@ func (p *Plan) Admit(altered []ColumnAlteration) error {
 		}
 		if err := p.admit(a); err != nil {
 			return err
+		}
+	}
+	if p.outputColumns != nil {
+		for i, a := range altered {
+			if name := p.outputColumns[a.Column]; name != "" {
+				altered[i].Column = name
+			}
 		}
 	}
 	return nil

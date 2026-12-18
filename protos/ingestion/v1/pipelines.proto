@@ -130,6 +130,10 @@ message Pipeline {
   // completed with failed resources. Change-stream routes always stop.
   // Pipelines created before this setting existed are true.
   optional bool fail_on_error = 17;
+  // disable_conformance fails a resource on the first value the sink's types
+  // cannot store. False alters such a value to its best fit and counts it on
+  // the run. Lossless changes, such as widening an integer, always apply.
+  optional bool disable_conformance = 18;
 }
 
 // PipelineScheduleConfig is the client-owned portion of a pipeline's schedule.
@@ -167,6 +171,8 @@ message CreatePipelineRequest {
   ExecutionMode execution_mode = 5;
   // Defaults to false, which isolates resource failures in bounded runs.
   bool fail_on_error = 6;
+  // Defaults to false, which fits values to the sink's types and counts them.
+  bool disable_conformance = 7;
 }
 
 message CreatePipelineResponse {
@@ -210,6 +216,8 @@ message UpdatePipelineRequest {
   ExecutionMode execution_mode = 5;
   // Omit to preserve the saved setting.
   optional bool fail_on_error = 6;
+  // Omit to preserve the saved setting.
+  optional bool disable_conformance = 7;
 }
 
 message UpdatePipelineResponse {

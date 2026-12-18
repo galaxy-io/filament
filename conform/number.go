@@ -115,8 +115,13 @@ func narrowInteger[T int16 | int32](b widenBuilder[T], col arrow.Array, value fu
 	return b.NewArray(), nulled(RuleIntegerRange, overflow), nil
 }
 
-// IntegerRange restricts the signed Arrow input to inclusive storage limits.
-type IntegerRange struct{ Min, Max int64 }
+// IntegerRange restricts the input to inclusive storage limits.
+type IntegerRange struct {
+	Min, Max int64
+	// Unsigned64 selects the full uint64 range instead of Min and Max.
+	// Decimal128 carries its upper half without signed overflow.
+	Unsigned64 bool
+}
 
 // Kind implements Constraint.
 func (IntegerRange) Kind() Kind { return "integer_range" }
@@ -130,6 +135,10 @@ func (integerRangeRule) Plan(f rowmodel.Field, _, to Constraint) (Step, error) {
 		return nil, err
 	}
 	switch f.Logical {
+	case rowmodel.LogicalDecimal:
+		if r.Unsigned64 && f.Scale == 0 && f.Precision == 20 && !f.DecimalAsText {
+			return integerRangeStep{f, *r}, nil
+		}
 	case rowmodel.LogicalInt16, rowmodel.LogicalInt32, rowmodel.LogicalInt64:
 		return integerRangeStep{f, *r}, nil
 	}
@@ -150,6 +159,11 @@ func (s integerRangeStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Ar
 		}
 		var v int64
 		switch c := col.(type) {
+		case *array.Decimal128:
+			if c.Value(i).HighBits() != 0 {
+				rows = append(rows, i)
+			}
+			continue
 		case *array.Int16:
 			v = int64(c.Value(i))
 		case *array.Int32:
@@ -159,9 +173,16 @@ func (s integerRangeStep) Apply(mem memory.Allocator, col arrow.Array) (arrow.Ar
 		default:
 			return nil, nil, fmt.Errorf("unexpected integer storage %s", col.DataType())
 		}
-		if v < s.bounds.Min || v > s.bounds.Max {
+		if !s.bounds.contains(v) {
 			rows = append(rows, i)
 		}
 	}
 	return withNulls(mem, col, rows), nulled(RuleIntegerRange, len(rows)), nil
+}
+
+func (r IntegerRange) contains(v int64) bool {
+	if r.Unsigned64 {
+		return v >= 0
+	}
+	return v >= r.Min && v <= r.Max
 }

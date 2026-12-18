@@ -16,6 +16,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-bigquery-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-bigquery-light.svg",
 		Version:      "1",
+		Types:        typeProfile,
 		Config: filament.ConfigSchema{Fields: append(bigqueryconnection.Fields(), filament.ConfigField{
 			Name: "dataset", Type: filament.FieldString, Scope: filament.ScopePipeline,
 			Help: "Destination dataset. Empty defaults to the normalized source connection name.",

@@ -58,8 +58,8 @@ func (q *Queries) CountPipelines(ctx context.Context, arg CountPipelinesParams) 
 }
 
 const createPipeline = `-- name: CreatePipeline :exec
-INSERT INTO pipelines (id, tenant_id, name, description, execution_mode, worker_configuration, fail_on_error, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, coalesce(nullif(?5, 0), 1), coalesce(nullif(?6, ''), '{}'), ?7, ?8, ?9)
+INSERT INTO pipelines (id, tenant_id, name, description, execution_mode, worker_configuration, fail_on_error, disable_conformance, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, coalesce(nullif(?5, 0), 1), coalesce(nullif(?6, ''), '{}'), ?7, ?8, ?9, ?10)
 `
 
 type CreatePipelineParams struct {
@@ -70,6 +70,7 @@ type CreatePipelineParams struct {
 	ExecutionMode       interface{}
 	WorkerConfiguration interface{}
 	FailOnError         int64
+	DisableConformance  int64
 	CreatedAt           int64
 	UpdatedAt           int64
 }
@@ -83,6 +84,7 @@ func (q *Queries) CreatePipeline(ctx context.Context, arg CreatePipelineParams) 
 		arg.ExecutionMode,
 		arg.WorkerConfiguration,
 		arg.FailOnError,
+		arg.DisableConformance,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -134,7 +136,7 @@ func (q *Queries) GetCurrentPipelineVersionID(ctx context.Context, arg GetCurren
 }
 
 const getPipeline = `-- name: GetPipeline :one
-SELECT id, tenant_id, name, description, current_version_id, execution_mode, worker_configuration, fail_on_error,
+SELECT id, tenant_id, name, description, current_version_id, execution_mode, worker_configuration, fail_on_error, disable_conformance,
        created_at, updated_at, deleted_at,
        coalesce(created_by_user_id, '') AS created_by_user_id,
        coalesce(updated_by_user_id, '') AS updated_by_user_id,
@@ -156,6 +158,7 @@ type GetPipelineRow struct {
 	ExecutionMode       int64
 	WorkerConfiguration string
 	FailOnError         int64
+	DisableConformance  int64
 	CreatedAt           int64
 	UpdatedAt           int64
 	DeletedAt           sql.NullInt64
@@ -176,6 +179,7 @@ func (q *Queries) GetPipeline(ctx context.Context, arg GetPipelineParams) (*GetP
 		&i.ExecutionMode,
 		&i.WorkerConfiguration,
 		&i.FailOnError,
+		&i.DisableConformance,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
@@ -360,8 +364,9 @@ UPDATE pipelines SET name = ?1, description = ?2,
   execution_mode = coalesce(nullif(?3, 0), execution_mode),
   worker_configuration = coalesce(nullif(?4, ''), worker_configuration),
   fail_on_error = coalesce(?5, fail_on_error),
-  updated_at = ?6
-WHERE tenant_id = ?7 AND id = ?8 AND is_deleted = 0
+  disable_conformance = coalesce(?6, disable_conformance),
+  updated_at = ?7
+WHERE tenant_id = ?8 AND id = ?9 AND is_deleted = 0
 `
 
 type UpdatePipelineParams struct {
@@ -370,6 +375,7 @@ type UpdatePipelineParams struct {
 	ExecutionMode       interface{}
 	WorkerConfiguration interface{}
 	FailOnError         sql.NullInt64
+	DisableConformance  sql.NullInt64
 	UpdatedAt           int64
 	TenantID            string
 	PipelineID          string
@@ -382,6 +388,7 @@ func (q *Queries) UpdatePipeline(ctx context.Context, arg UpdatePipelineParams) 
 		arg.ExecutionMode,
 		arg.WorkerConfiguration,
 		arg.FailOnError,
+		arg.DisableConformance,
 		arg.UpdatedAt,
 		arg.TenantID,
 		arg.PipelineID,

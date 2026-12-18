@@ -6,12 +6,15 @@ package mysql
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -19,11 +22,90 @@ import (
 // engine is the source engine whose native type spellings this sink reuses.
 const engine = "mysql"
 
+type rowLayout struct {
+	pageSize int
+	format   string
+}
+
+// Budget both the SQL row and the clustered index record. Count short
+// variable fields in full. Longer ones may spill to a 20-byte reference,
+// with a 768-byte prefix on older row formats.
+func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []string {
+	types := make([]string, len(model.Fields))
+	overhead := 16 + (len(model.Fields)+7)/8
+	left := 65535 - overhead
+	inline := min(layout.pageSize/2, 16384) - 128 - overhead
+	external := 20
+	if !strings.EqualFold(layout.format, "dynamic") {
+		external += 768
+	}
+	for i, f := range model.Fields {
+		types[i] = columnType(f, sameEngine)
+		width := 12
+		switch {
+		case sameEngine && f.Native != "":
+			// A native declaration can have its own charset and layout.
+			left = -1
+			continue
+		case strings.HasPrefix(types[i], "varchar("):
+			width = 4*f.Length + 2
+		case strings.HasPrefix(types[i], "varbinary("):
+			width = f.Length + 2
+		case f.Logical == rowmodel.LogicalUUID:
+			width = 36 * 4
+		case f.Logical == rowmodel.LogicalDecimal:
+			width = 30
+		case types[i] == "longtext" || types[i] == "longblob" || types[i] == "json":
+			left -= 12
+			inline -= external + 2
+			continue
+		}
+		left -= width
+		if width > 255+2 && !slices.Contains(model.PrimaryKey, f.Name) {
+			width = min(width, external+2)
+		}
+		inline -= width
+	}
+	if left >= 0 && inline >= 0 {
+		return types
+	}
+	for i, f := range model.Fields {
+		if (sameEngine && f.Native != "") || slices.Contains(model.PrimaryKey, f.Name) {
+			continue
+		}
+		switch f.Logical {
+		case rowmodel.LogicalString:
+			types[i] = "longtext"
+		case rowmodel.LogicalBytes:
+			types[i] = "longblob"
+		}
+	}
+	return types
+}
+
 // columnType picks a destination column type: the source's own spelling when it
 // came from MySQL, else a portable mapping from the logical type.
 func columnType(f rowmodel.Field, sameEngine bool) string {
 	if sameEngine && f.Native != "" {
 		return f.Native
+	}
+	// Reserve the two-byte length prefix and budget four bytes per utf8mb4 character.
+	const maxInlineBytes = 65535 - 2
+	if f.Logical == rowmodel.LogicalString && f.Length > 0 && f.Length <= maxInlineBytes/4 {
+		return "varchar(" + strconv.Itoa(f.Length) + ")"
+	}
+	if f.Resolution > 1 {
+		digits := 6
+		for tick := f.Resolution; digits > 0 && tick%10 == 0; tick /= 10 {
+			digits--
+		}
+		suffix := "(" + strconv.Itoa(digits) + ")"
+		switch f.Logical {
+		case rowmodel.LogicalTime:
+			return "time" + suffix
+		case rowmodel.LogicalTimestamp, rowmodel.LogicalTimestampTZ:
+			return "datetime" + suffix
+		}
 	}
 	switch f.Logical {
 	case rowmodel.LogicalBool:
@@ -44,6 +126,9 @@ func columnType(f rowmodel.Field, sameEngine bool) string {
 		}
 		return "decimal(65,30)"
 	case rowmodel.LogicalBytes:
+		if f.Length > 0 && f.Length <= maxInlineBytes {
+			return "varbinary(" + strconv.Itoa(f.Length) + ")"
+		}
 		return "longblob"
 	case rowmodel.LogicalDate:
 		return "date"
@@ -67,6 +152,50 @@ var (
 	minDays = arrowtext.DateToDays(1, 1, 1)
 	maxDays = arrowtext.DateToDays(9999, 12, 31)
 )
+
+const maxTime = 838*time.Hour + 59*time.Minute + 59*time.Second
+
+type decimalStorage struct{ conform.Decimal }
+
+func (d decimalStorage) ForField(_ string, _, live rowmodel.Field) conform.Constraint {
+	// Fit directly to the integer grid before checking the unsigned range.
+	if bounds, ok := integerBounds(live.Native); ok && bounds.Unsigned64 {
+		d.FixedPrecision, d.FixedScale = 20, 0
+		return d.Decimal
+	}
+	return d.Decimal
+}
+
+// typeProfile is what MySQL's types hold short of the engine's: a decimal of
+// at most 65 digits and 30 fraction digits with a declared precision, no
+// float special values, and the calendar above. A TIME reaches 838:59:59,
+// and the sink writes none before midnight. Text is valid UTF-8, a JSON
+// column parses its document and a UUID lands in a char(36).
+var typeProfile = func() conform.Profile {
+	calendar := conform.Temporal{
+		Min: new(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)),
+		Max: new(time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)),
+	}
+	text := conform.Text{NUL: true}
+	return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{
+		rowmodel.LogicalInt16:       {conform.Number{}},
+		rowmodel.LogicalInt32:       {conform.Number{}},
+		rowmodel.LogicalInt64:       {conform.Number{}},
+		rowmodel.LogicalDecimal:     {decimalStorage{conform.Decimal{MaxPrecision: 65, MaxScale: 30, DefaultPrecision: 65, DefaultScale: 30}}},
+		rowmodel.LogicalFloat32:     {conform.Float{}, conform.Number{}},
+		rowmodel.LogicalFloat64:     {conform.Float{}, conform.Number{}},
+		rowmodel.LogicalDate:        {calendar, conform.Resolution{}},
+		rowmodel.LogicalTime:        {conform.Time{Max: maxTime}, conform.Resolution{}},
+		rowmodel.LogicalTimestamp:   {calendar, conform.Resolution{}},
+		rowmodel.LogicalTimestampTZ: {calendar, conform.Resolution{}},
+		rowmodel.LogicalString:      {text},
+		rowmodel.LogicalArray:       {text},
+		rowmodel.LogicalUnknown:     {text},
+		rowmodel.LogicalJSON:        {text, conform.JSON{EscapedNUL: true}},
+		rowmodel.LogicalUUID:        {conform.Text{MaxBytes: 36, NUL: true}},
+		rowmodel.LogicalBytes:       {conform.Binary{}},
+	}}
+}()
 
 // valueFn appends one value's LOAD DATA text.
 type valueFn func(dst []byte, col arrow.Array, i int) []byte

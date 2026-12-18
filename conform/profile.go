@@ -11,6 +11,14 @@ type Constraint interface {
 	Kind() Kind
 }
 
+// FieldConstraint selects a destination bound based on the field as it
+// currently lands and the live column (zero if absent). A nil result skips
+// the bound. This lets a connector distinguish native and fallback storage.
+type FieldConstraint interface {
+	Constraint
+	ForField(sourceEngine string, field, live rowmodel.Field) Constraint
+}
+
 // ColumnConstraint specializes a type bound for an existing destination column.
 type ColumnConstraint interface {
 	Constraint
