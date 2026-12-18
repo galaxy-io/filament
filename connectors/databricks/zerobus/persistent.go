@@ -273,8 +273,9 @@ func (s *Sink) applyPersistent(ctx context.Context, b *arrowbatch.Batch) (filame
 }
 
 // persistentWrite returns the destination's stream for this write, opening it
-// on first use: resumed from certified evidence, or new without any. A new
-// stream takes protobuf records, and a resumed one the record type it has.
+// on first use: resumed from certified evidence when the replay repeats, and
+// new otherwise. A new stream takes protobuf records, and a resumed one the
+// record type it has.
 func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persistentWrite, error) {
 	p := s.persistent
 	if w, ok := p.writes[destination]; ok {
@@ -286,7 +287,11 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	}
 	table := s.qualify(destination)
 	certified, resuming := p.evidence[destination]
-	if !resuming {
+	// A replay that may hold other rows lands all of them, on a new stream: a
+	// worker that froze in a lost epoch can still append to the certified
+	// stream when its SDK recovers it, and a later skip would count those rows
+	// as its own.
+	if !resuming || !certified.repeats {
 		return s.newPersistentWrite(ctx, destination, table, enc)
 	}
 	records, descriptor, err := enc.forVersion(certified.version)
@@ -305,20 +310,9 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 		_ = stream.Close()
 		return nil, fmt.Errorf("databrickszerobus sink: stream for %s committed offset %d, behind the certified %d", table, watermark, certified.Offset)
 	}
-	w := &persistentWrite{stream: stream, enc: records, version: certified.version, last: certified.Offset, next: watermark + 1}
 	// Rows past the certified offset landed in an epoch that was never
-	// certified. Its replay holds them first when the replay repeats.
-	if landed := watermark - certified.Offset; landed > 0 {
-		if !certified.repeats {
-			// The replay may hold other rows, so it lands all of them, on a
-			// new stream: a worker that froze in the lost epoch can still
-			// append to this one when its SDK recovers it, and a later skip
-			// would count those rows as its own.
-			_ = stream.Close()
-			return s.newPersistentWrite(ctx, destination, table, enc)
-		}
-		w.skip = landed
-	}
+	// certified. The replay holds them first, so it skips them.
+	w := &persistentWrite{stream: stream, enc: records, version: certified.version, last: certified.Offset, next: watermark + 1, skip: watermark - certified.Offset}
 	p.writes[destination] = w
 	return w, nil
 }
