@@ -135,6 +135,10 @@ func appendFloat(dst []byte, v float64, bits int) []byte {
 
 const hexDigits = "0123456789abcdef"
 
+// AppendString appends s as a JSON string literal. Invalid UTF-8 bytes become
+// U+FFFD. It is exported for sinks that render their own JSON values.
+func AppendString(dst []byte, s string) []byte { return appendString(dst, s) }
+
 // appendString appends s as a JSON string literal; invalid UTF-8 bytes become
 // U+FFFD.
 func appendString(dst []byte, s string) []byte {
