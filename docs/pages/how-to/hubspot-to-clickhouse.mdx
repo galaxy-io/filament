@@ -6,6 +6,7 @@ description: "Load HubSpot contacts, companies and deals into ClickHouse with Fi
 
 Filament reads your HubSpot CRM through its API and writes one ClickHouse table for each object. After the first load, each run reads only the records that changed.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="Filament reads HubSpot through its API, loads everything on the first run and only changed records after that, and writes tables in ClickHouse">
   <div className="gx-flow-group">
     <div className="gx-flow-label">Your app</div>
@@ -30,6 +31,15 @@ Filament reads your HubSpot CRM through its API and writes one ClickHouse table 
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  Filament reads HubSpot through its API, loads everything on the first run and only changed records after that, and writes tables in ClickHouse.
+
+  1. Your app: HubSpot (through its API)
+  2. Filament: First run (loads everything), Every run after (reads changes)
+  3. Your database: ClickHouse (one table each)
+</Visibility>
 
 <Info>
   **Before you start**
@@ -126,6 +136,7 @@ Filament reads your HubSpot CRM through its API and writes one ClickHouse table 
 
 ## Good to know
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Deleted records</div>
@@ -148,6 +159,15 @@ Filament reads your HubSpot CRM through its API and writes one ClickHouse table 
     <p>Filament holds itself to five requests a second for each source. Two pipelines on one account can still be throttled.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Deleted records**: Incremental reads don't carry deletions. Run a full load now and then if you need them removed.
+  - **New properties**: A property you add in HubSpot shows up on the next run. Records already loaded pick it up when they next change, or after a full load.
+  - **Owners**: The `owners` resource is read in full every time. It has no incremental mode.
+  - **Custom objects**: Each one appears as its own resource, with a name such as `custom_objects_2_123`.
+  - **Rate limits**: Filament holds itself to five requests a second for each source. Two pipelines on one account can still be throttled.
+</Visibility>
 
 <Note>
   **Something not working?**
