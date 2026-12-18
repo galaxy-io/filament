@@ -287,18 +287,7 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	table := s.qualify(destination)
 	certified, resuming := p.evidence[destination]
 	if !resuming {
-		version := enc.newVersion()
-		records, descriptor, err := enc.forVersion(version)
-		if err != nil {
-			return nil, fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
-		}
-		stream, err := s.client.OpenPersistent(ctx, table, "", descriptor)
-		if err != nil {
-			return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: open persistent stream for %s: %w", table, err))
-		}
-		w := &persistentWrite{stream: stream, enc: records, version: version, last: -1, next: 0}
-		p.writes[destination] = w
-		return w, nil
+		return s.newPersistentWrite(ctx, destination, table, enc)
 	}
 	records, descriptor, err := enc.forVersion(certified.version)
 	if err != nil {
@@ -320,13 +309,34 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	// Rows past the certified offset landed in an epoch that was never
 	// certified. Its replay holds them first when the replay repeats.
 	if landed := watermark - certified.Offset; landed > 0 {
-		if certified.repeats {
-			w.skip = landed
-		} else {
-			w.last = watermark
+		if !certified.repeats {
+			// The replay may hold other rows, so it lands all of them, on a
+			// new stream: a worker that froze in the lost epoch can still
+			// append to this one when its SDK recovers it, and a later skip
+			// would count those rows as its own.
+			_ = stream.Close()
+			return s.newPersistentWrite(ctx, destination, table, enc)
 		}
+		w.skip = landed
 	}
 	p.writes[destination] = w
+	return w, nil
+}
+
+// newPersistentWrite opens a new stream for the destination, with protobuf
+// records when its column names allow.
+func (s *Sink) newPersistentWrite(ctx context.Context, destination, table string, enc encoders) (*persistentWrite, error) {
+	version := enc.newVersion()
+	records, descriptor, err := enc.forVersion(version)
+	if err != nil {
+		return nil, fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
+	}
+	stream, err := s.client.OpenPersistent(ctx, table, "", descriptor)
+	if err != nil {
+		return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: open persistent stream for %s: %w", table, err))
+	}
+	w := &persistentWrite{stream: stream, enc: records, version: version, last: -1, next: 0}
+	s.persistent.writes[destination] = w
 	return w, nil
 }
 

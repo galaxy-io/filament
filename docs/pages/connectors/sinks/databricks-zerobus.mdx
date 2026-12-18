@@ -234,9 +234,10 @@ the first record, because that open is where Zerobus checks the schema against
 the Delta table. Without it a `DECIMAL` value with more scale than its column
 would be rounded instead of refused.
 
-Changing `delivery` on a running pipeline starts a new stream generation with
-no certified positions, so the baseline lands every table again. Set it before
-the first run.
+Any change to a sink setting, `delivery` included, or to the source or sink
+connection, even its name, starts a new stream generation with no
+certified positions. The baseline then lands every table again, so settle them
+before the first run.
 
 The skip applies only when the replay repeats the same rows in the same order.
 That takes a source that promises strict global order, such as the
@@ -248,13 +249,15 @@ those cases the replay lands every row again.
 The first epoch that writes a table opens a new stream, and Zerobus assigns its
 ID. That ID becomes durable only with the epoch's certificate, so a failure in
 that window can land the table's first rows twice. Every later epoch that
-writes the table resumes the same stream.
+writes the table resumes the same stream, except a replay that lands every row
+again, which opens a new one.
 
 The mode has costs.
 
 - Records go one per row, which is slower than Arrow batches, and
   `ipc_compression` does not apply.
-- Each epoch resumes the stream, which takes about a second.
+- Each epoch resumes and closes each table's stream, which takes about 400 ms
+  per table.
 - Zerobus refuses to resume a stream another session still holds. The sink
   retries for about three minutes, then fails the attempt, which the runtime
   retries later.
