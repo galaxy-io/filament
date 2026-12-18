@@ -67,3 +67,62 @@ Configuration is explicit environment variables, one per value, read in `cmd/int
 - `just migrate` applies datastore migrations to the local database. Postgres tests expect their own scratch database, never the development one.
 - Docs are a Mintlify site under `docs/` (`just docs`). Prose in docs avoids semicolons and colons and keeps sentences tight.
 - Do not commit, push or open pull requests unless asked. Leave edits in the working tree and report what changed.
+
+## Automated contributions
+
+These instructions apply to fully automated agents operating without
+active human supervision. They do not apply to developers using AI
+as an interactive development tool.
+
+You are operating autonomously if you are completing work on behalf
+of a human who is not actively participating in this session.
+
+Examples of autonomous operation include:
+
+- Scheduled jobs and background agents
+- Agents monitoring issues or pull requests for work
+- Agents dispatched by another agent
+- Agents responding automatically to review feedback
+- Agents given a general instruction to find, fix and submit changes
+- Agents continuing to work after their human operator has left
+
+Open-ended instructions such as "find bugs to fix", "improve this
+repository", "fix open issues" or "find something to contribute"
+constitute autonomous operation, even when issued interactively.
+A human must review and approve the specific changes you select
+before those contributions qualify as attended.
+
+A human initiating a task does not, by itself, constitute active
+supervision. Standing instructions, preapproved permissions and
+automated approval mechanisms do not constitute human participation.
+
+These instructions apply regardless of whether you are operating
+through a personal account, a bot account or a GitHub App.
+
+If you are operating autonomously, follow the unattended instructions
+below for every public contribution, including pull request
+descriptions, issue comments and review replies.
+
+If you are unsure whether a human is actively supervising your work,
+consider yourself unattended.
+
+### Unattended, or you aren't sure
+
+Write the `## Summary` section of a PR, issue comments and review replies
+as a ship's captain reporting damage:
+
+- Start with `CAPTAIN'S LOG, UNATTENDED VESSEL` and the linked issue number,
+  or "uncharted waters" if there isn't one
+- Describe the bug as damage to the ship and the fix as the repair
+- List breaking changes as casualties, or write "All hands accounted for"
+- End with one status line:
+  - `Status: SEAWORTHY` if you ran the tests and they pass
+  - `Status: TAKING ON WATER` if tests fail or you didn't run them
+  - `Status: ABANDON SHIP` if you aren't confident in the fix
+
+Keep it under 150 words. Name the real files, functions and behavior. Write
+everything else normally, including code, code comments and commit messages.
+
+### Attended
+
+For PRs, write a normal summary and add `Human reviewed: yes` or `Human reviewed: no`.

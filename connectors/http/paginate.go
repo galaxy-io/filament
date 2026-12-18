@@ -453,7 +453,13 @@ func (c *Connector) doRequest(
 }
 
 func matchesEmptyResponse(resp *http.Response, body []byte, rule *manifest.EmptyResponseSpec) bool {
-	if rule == nil || resp.StatusCode != rule.Status || !gjson.ValidBytes(body) {
+	if rule == nil || resp.StatusCode != rule.Status {
+		return false
+	}
+	if rule.StatusOnly {
+		return resp.StatusCode == http.StatusNotFound
+	}
+	if !gjson.ValidBytes(body) {
 		return false
 	}
 	value := gjson.GetBytes(body, rule.BodyPath)

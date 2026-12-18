@@ -11,6 +11,12 @@ const (
 	CompressionZstd = "zstd"
 )
 
+// Delivery guarantees accepted by the delivery field.
+const (
+	DeliveryAtLeastOnce = "at_least_once"
+	DeliveryExactlyOnce = "exactly_once"
+)
+
 // DefaultSchema leaves the destination schema empty so the server can default
 // it from the normalized source connection name.
 const DefaultSchema = ""
@@ -27,6 +33,7 @@ func Fields() []filament.ConfigField {
 		{Name: "catalog", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Unity Catalog catalog holding the destination schemas and tables. The service principal is granted on it."},
 		{Name: "schema", Type: filament.FieldString, Default: DefaultSchema, Scope: filament.ScopePipeline, Help: "Destination schema. Empty defaults to the normalized source connection name."},
 		{Name: "create_table", Type: filament.FieldBool, Default: false, Scope: filament.ScopePipeline, Help: "Create the destination schema and Delta tables if they do not exist and grant the service principal on them (requires warehouse_id)."},
+		{Name: "delivery", Type: filament.FieldEnum, Default: DeliveryAtLeastOnce, Enum: []filament.EnumOption{{Value: DeliveryAtLeastOnce, Label: "At least once"}, {Value: DeliveryExactlyOnce, Label: "Exactly once"}}, Scope: filament.ScopePipeline, Help: "Exactly once writes continuous runs through Zerobus persistent streams as JSON records and skips rows a replay already landed. Bounded runs always deliver at least once."},
 		{Name: "ipc_compression", Type: filament.FieldEnum, Default: CompressionNone, Enum: []filament.EnumOption{{Value: CompressionNone, Label: "None"}, {Value: CompressionLZ4, Label: "LZ4"}, {Value: CompressionZstd, Label: "Zstd"}}, Scope: filament.ScopePipeline, Help: "Arrow IPC compression codec used on the Zerobus ingest stream."},
 	}
 }

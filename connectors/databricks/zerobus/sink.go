@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -29,6 +30,11 @@ type ingestStream interface {
 // (see sdk.go) so the sink is unit-testable with a fake.
 type ingestClient interface {
 	OpenStream(ctx context.Context, table string, schemaIPC []byte) (ingestStream, error)
+	// OpenPersistent creates a persistent stream of JSON records for table, or
+	// resumes stream id when it is not empty. A resume the SDK marks
+	// retryable, such as one of a stream another session still holds, fails
+	// with errResumeRetryable.
+	OpenPersistent(ctx context.Context, table, id string) (persistentStream, error)
 	Close() error
 }
 
@@ -52,10 +58,17 @@ type Sink struct {
 	compression string
 	run         filament.RunID
 	policies    map[string]filament.WritePolicy
+	// arrowMu guards streams and schemas. Parallel writers call Apply
+	// concurrently, and the runner lets EnsureSchema calls run side by side.
+	arrowMu     sync.Mutex
 	streams     map[string]ingestStream
 	schemas     map[string]*arrow.Schema
 	schemaReady bool
 	setupErrs   []error
+	// persistent is set for exactly_once delivery. Once a continuous run
+	// resumes it, the write sends JSON records to persistent streams instead
+	// of Arrow batches.
+	persistent *persistentState
 }
 
 // New returns an unconfigured sink backed by the official Zerobus SDK and the
@@ -79,6 +92,9 @@ func (s *Sink) Validate(cfg filament.Config) error {
 		return fmt.Errorf("databrickszerobus sink: connection config: %w", err)
 	}
 	if err := validateCompression(strings.TrimSpace(cfg.String("ipc_compression"))); err != nil {
+		return fmt.Errorf("databrickszerobus sink: %w", err)
+	}
+	if err := validateDelivery(strings.TrimSpace(cfg.String("delivery"))); err != nil {
 		return fmt.Errorf("databrickszerobus sink: %w", err)
 	}
 	return nil
@@ -128,6 +144,10 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	if err := validateCompression(compression); err != nil {
 		return fmt.Errorf("databrickszerobus sink: %w", err)
 	}
+	delivery := strings.TrimSpace(cfg.String("delivery"))
+	if err := validateDelivery(delivery); err != nil {
+		return fmt.Errorf("databrickszerobus sink: %w", err)
+	}
 	client, err := s.factory()(resolved, compression)
 	if err != nil {
 		return fmt.Errorf("databrickszerobus sink: open: %w", err)
@@ -145,6 +165,13 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.schemas = map[string]*arrow.Schema{}
 	s.schemaReady = false
 	s.setupErrs = nil
+	s.persistent = nil
+	// The runner opens each write of a continuous run as a bounded one, so the
+	// run's execution is not known here. ResumeEvidence, which only a
+	// continuous run calls, switches the write to persistent streams.
+	if delivery == deliveryExactlyOnce {
+		s.persistent = newPersistentState()
+	}
 	return nil
 }
 
@@ -153,6 +180,9 @@ func (s *Sink) Commit(ctx context.Context) error {
 	defer clear(s.streams)
 	if s.client == nil {
 		return nil
+	}
+	if s.exactlyOnce() != nil {
+		return s.finishPersistent(true)
 	}
 	var first error
 	for resource, stream := range s.streams {
@@ -179,6 +209,7 @@ func (s *Sink) Abort(ctx context.Context) error {
 	if s.client == nil {
 		return nil
 	}
+	_ = s.finishPersistent(false)
 	for _, stream := range s.streams {
 		_ = stream.Close()
 	}
