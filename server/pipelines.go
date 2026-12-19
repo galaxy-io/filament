@@ -11,10 +11,13 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/galaxy-io/modules/identity"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/internal/compile"
 	"github.com/galaxy-io/filament/internal/convert"
+	"github.com/galaxy-io/filament/internal/resolution"
 	"github.com/galaxy-io/filament/internal/runs"
 	scheduledomain "github.com/galaxy-io/filament/internal/schedule"
 )
@@ -150,7 +153,12 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	a.defaultSinkSchemas(ctx, tenant, nodes, edges)
-	v, err := a.store.CreatePipelineVersion(ctx, tenant, req.Msg.GetPipelineId(), &ingestionv1.PipelineVersion{Graph: graph})
+	caller, _ := identity.CallerFrom(ctx)
+	ctx = resolution.WithBase(ctx, req.Msg.ExpectedVersionId)
+	v, err := a.store.CreatePipelineVersion(ctx, tenant, req.Msg.GetPipelineId(), &ingestionv1.PipelineVersion{Graph: graph, CreatedByUserId: string(caller.ID)})
+	if errors.Is(err, resolution.ErrStale) {
+		return nil, connect.NewError(connect.CodeAborted, err)
+	}
 	// A new version can change the routes a scheduled occurrence compiles into
 	// (or make the pipeline compilable for the first time) — refresh the
 	// schedule's pre-created rows to match.

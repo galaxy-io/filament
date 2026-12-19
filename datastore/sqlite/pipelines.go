@@ -15,6 +15,7 @@ import (
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite/sqlcgen"
+	"github.com/galaxy-io/filament/internal/resolution"
 )
 
 // CreatePipeline stores a new pipeline.
@@ -82,6 +83,14 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 
+	base, err := q.LockSchemaVersion(ctx, sqlcgen.LockSchemaVersionParams{TenantID: string(tenant), PipelineID: pipelineID})
+	var baseID string
+	var prior []byte
+	if err == nil {
+		baseID, prior = base.ID, []byte(base.Graph)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	version, err := q.NextPipelineVersion(ctx, sqlcgen.NextPipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("pipeline %q: %w", pipelineID, filament.ErrNotFound)
@@ -93,13 +102,16 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 	row, err := q.InsertPipelineVersion(ctx, sqlcgen.InsertPipelineVersionParams{
 		VersionID: uuid.NewString(), TenantID: string(tenant),
 		PipelineID: pipelineID, VersionPipelineID: pipelineID,
-		Version: version, Graph: string(graph), CreatedAt: now, UpdatedAt: now,
+		Version: version, Graph: string(graph), CreatedByUserID: sql.NullString{String: v.CreatedByUserId, Valid: v.CreatedByUserId != ""}, CreatedAt: now, UpdatedAt: now,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("pipeline %q: %w", pipelineID, filament.ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: create pipeline version: %w", err)
+	}
+	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, prior, v, row.Version); err != nil {
+		return nil, err
 	}
 	if err := q.SetCurrentPipelineVersion(ctx, sqlcgen.SetCurrentPipelineVersionParams{
 		TenantID: string(tenant), PipelineID: pipelineID, VersionID: sql.NullString{String: row.ID, Valid: true}, UpdatedAt: now,
@@ -109,7 +121,7 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: commit pipeline version: %w", err)
 	}
-	return &ingestionv1.PipelineVersion{Id: row.ID, Version: row.Version, Graph: v.GetGraph(), CreatedAt: row.CreatedAt, UpdatedAt: row.CreatedAt}, nil
+	return &ingestionv1.PipelineVersion{Id: row.ID, Version: row.Version, Graph: v.GetGraph(), CreatedByUserId: v.CreatedByUserId, CreatedAt: row.CreatedAt, UpdatedAt: row.CreatedAt}, nil
 }
 
 // UpdatePipeline updates a pipeline's mutable metadata.

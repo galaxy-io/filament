@@ -3240,6 +3240,10 @@
               }
             ],
             "title": "graph"
+          },
+          "expectedVersionId": {
+            "type": "string",
+            "title": "expected_version_id"
           }
         },
         "title": "CreatePipelineVersionRequest",
@@ -4755,6 +4759,70 @@
             },
             "title": "sink_configs",
             "description": "sink_configs holds the sink's resource-scoped config for each resource.\n An all-resource edge may configure several resources; a resource-specific\n edge may configure only its own resource. An omitted resource uses the\n sink's defaults."
+          },
+          "includePattern": {
+            "type": "string",
+            "title": "include_pattern",
+            "description": "An opt-in glob on a named route. The named table stays selected."
+          },
+          "reviewMatches": {
+            "type": "boolean",
+            "title": "review_matches",
+            "description": "Report matching unselected tables without admitting them."
+          },
+          "ignoredTables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "ignored_tables"
+          },
+          "reviewSchema": {
+            "type": "boolean",
+            "title": "review_schema",
+            "description": "Review controls apply only to this named table, never to wildcard matches."
+          },
+          "approvedChanges": {
+            "type": "object",
+            "title": "approved_changes",
+            "additionalProperties": {
+              "type": "string",
+              "title": "value"
+            }
+          },
+          "keepLimits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "keep_limits"
+          },
+          "retainColumns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "retain_columns"
+          },
+          "columnTypes": {
+            "type": "object",
+            "title": "column_types",
+            "additionalProperties": {
+              "type": "string",
+              "title": "value"
+            }
+          },
+          "hourlySchemaCheck": {
+            "type": "boolean",
+            "title": "hourly_schema_check"
+          },
+          "rejectedChanges": {
+            "type": "object",
+            "title": "rejected_changes",
+            "additionalProperties": {
+              "type": "string",
+              "title": "value"
+            }
           }
         },
         "title": "PipelineEdge",

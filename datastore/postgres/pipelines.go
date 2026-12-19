@@ -14,6 +14,7 @@ import (
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/postgres/sqlcgen"
+	"github.com/galaxy-io/filament/internal/resolution"
 )
 
 // CreatePipeline stores a new pipeline.
@@ -84,15 +85,35 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 		return nil, fmt.Errorf("datastore/postgres: marshal graph: %w", err)
 	}
 	id := uuid.NewString()
-	row, err := s.q.CreatePipelineVersion(ctx, sqlcgen.CreatePipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID, ID: id, Graph: graph})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := s.q.WithTx(tx)
+	base, err := q.LockSchemaVersion(ctx, sqlcgen.LockSchemaVersionParams{TenantID: string(tenant), PipelineID: pipelineID})
+	var baseID string
+	var prior []byte
+	if err == nil {
+		baseID, prior = base.ID, []byte(base.Graph)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	row, err := q.CreatePipelineVersion(ctx, sqlcgen.CreatePipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID, ID: id, Graph: graph, CreatedByUserID: pgtype.Text{String: v.CreatedByUserId, Valid: v.CreatedByUserId != ""}})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("pipeline %q: %w", pipelineID, filament.ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: create pipeline version: %w", err)
 	}
+	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, prior, v, row.Version); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	createdAt := timestampMillis(row.CreatedAt)
-	return &ingestionv1.PipelineVersion{Id: row.ID, Version: row.Version, Graph: v.GetGraph(), CreatedAt: createdAt, UpdatedAt: createdAt}, nil
+	return &ingestionv1.PipelineVersion{Id: row.ID, Version: row.Version, Graph: v.GetGraph(), CreatedByUserId: v.CreatedByUserId, CreatedAt: createdAt, UpdatedAt: createdAt}, nil
 }
 
 // UpdatePipeline updates a pipeline's mutable metadata.

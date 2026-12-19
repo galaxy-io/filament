@@ -93,8 +93,8 @@ WITH locked AS MATERIALIZED (
 	FROM locked LEFT JOIN pipeline_versions v ON v.pipeline_id = locked.id
 	GROUP BY locked.id
 ), inserted AS (
-	INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph)
-	SELECT $3, p.tenant_id, $2, next.version, $4
+	INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph, created_by_user_id)
+	SELECT $3, p.tenant_id, $2, next.version, $4, $5
 	FROM next
 	JOIN pipelines p ON p.tenant_id = $1 AND p.id = next.pipeline_id
   RETURNING id, version, created_at
@@ -105,10 +105,11 @@ RETURNING inserted.id, inserted.version, inserted.created_at
 `
 
 type CreatePipelineVersionParams struct {
-	TenantID   string
-	PipelineID string
-	ID         string
-	Graph      []byte
+	TenantID        string
+	PipelineID      string
+	ID              string
+	Graph           []byte
+	CreatedByUserID pgtype.Text
 }
 
 type CreatePipelineVersionRow struct {
@@ -123,6 +124,7 @@ func (q *Queries) CreatePipelineVersion(ctx context.Context, arg CreatePipelineV
 		arg.PipelineID,
 		arg.ID,
 		arg.Graph,
+		arg.CreatedByUserID,
 	)
 	var i CreatePipelineVersionRow
 	err := row.Scan(&i.ID, &i.Version, &i.CreatedAt)
