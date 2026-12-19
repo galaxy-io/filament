@@ -17,6 +17,9 @@ import (
 	"github.com/galaxy-io/filament/events"
 )
 
+// dispatchCleanupTimeout bounds the delete of a run whose dispatch failed.
+const dispatchCleanupTimeout = 5 * time.Second
+
 // Submit registers a run and dispatches its run.requested trigger, returning the
 // assigned id. It is idempotent on the request's IdempotencyKey: a run already
 // filed under the derived id is returned as-is, without re-persisting or
@@ -68,7 +71,7 @@ func Submit(ctx context.Context, bus eventbus.Bus, ds filament.DataStore, submis
 			if state.Request.Options.Execution.Normalize() == filament.ExecutionContinuous {
 				return id, nil
 			}
-			if state.Status != filament.RunRequested || !state.StartedAt.IsZero() {
+			if progressed(state) {
 				return id, nil
 			}
 			now = state.RequestedAt
@@ -92,13 +95,30 @@ func Submit(ctx context.Context, bus eventbus.Bus, ds filament.DataStore, submis
 	}
 	if err := dispatch(ctx, bus, req.Tenant, id, now); err != nil {
 		// A row with no trigger would sit Requested forever — reap it and
-		// surface the failure so the caller retries the whole submit.
-		if derr := ds.DeleteRun(ctx, req.Tenant, id); derr != nil {
-			err = errors.Join(err, fmt.Errorf("runs: delete undispatched run %q: %w", id, derr))
+		// surface the failure so the caller retries the whole submit. The caller's
+		// context may be what failed the dispatch, so cleanup must outlive it.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), dispatchCleanupTimeout)
+		defer cancel()
+		deleted, derr := ds.DeleteRequestedRun(cleanup, req.Tenant, id)
+		switch {
+		case derr != nil:
+			return "", errors.Join(err, fmt.Errorf("runs: delete undispatched run %q: %w", id, derr))
+		case deleted:
+			return "", err
+		}
+		// The trigger may have been delivered before its acknowledgment was lost.
+		// A run that progressed was dispatched, and the delete kept its row.
+		if state, lerr := ds.LoadRun(cleanup, req.Tenant, id); lerr == nil && progressed(state) {
+			return id, nil
 		}
 		return "", err
 	}
 	return id, nil
+}
+
+// progressed reports whether a submitted run moved past its trigger.
+func progressed(state filament.RunState) bool {
+	return state.Status != filament.RunRequested || !state.StartedAt.IsZero()
 }
 
 func dispatch(ctx context.Context, bus eventbus.Bus, tenant filament.TenantID, id filament.RunID, at time.Time) error {
