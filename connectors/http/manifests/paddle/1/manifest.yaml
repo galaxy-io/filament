@@ -1,0 +1,283 @@
+version: 1
+name: paddle
+display_name: Paddle
+description: Merchant of record billing platform that handles global payments, subscriptions, sales tax, VAT, and compliance for software and digital product businesses.
+# Galaxy CDN assets (source-icon-paddle-{dark,light}.svg) returned 403 when
+# verified; using Paddle's official domain favicon SVGs (both verified 200
+# image/svg+xml). Replace with CDN icons once uploaded.
+dark_logo_url: https://www.paddle.com/favicon.svg
+light_logo_url: https://developer.paddle.com/favicon.svg
+api_version: "1"
+config:
+  api_key:
+    type: secret
+    required: true
+    help: Paddle API key from Developer tools > Authentication. Use a key with read permissions on the resources you extract.
+# This manifest targets the live API (https://api.paddle.com) with a single
+# api_key setting. Sandbox keys only work against https://sandbox-api.paddle.com
+# and are not selectable here.
+defaults:
+  method: GET
+  query:
+    # Most v1 list endpoints default to 50 and cap at 200. transactions caps at
+    # 30 and adjustments caps at 50, so those resources override per_page.
+    per_page: "200"
+  response:
+    # Every v1 list endpoint returns {data: [...], meta: {pagination: {per_page, next, has_more, estimated_total}}}.
+    # Cursor pagination echoes the last record's id back as `after` until
+    # meta.pagination.has_more is false. events overrides response to use
+    # data.-1.event_id because its items carry event_id instead of id.
+    records: $.data
+    pagination:
+      cursor:
+        response: data.-1.id
+        request: query.after
+        more: meta.pagination.has_more
+# Nullability rule: a missing path on a non-nullable field aborts extraction,
+# while a nullable one yields NULL. Only primary keys and incremental cursor
+# timestamps (`id`, `created_at`, `updated_at`, and `event_id`/`occurred_at` on
+# events) are non-nullable; everything else is optional to survive schema drift.
+#
+# Timestamp typing rule: Paddle emits RFC 3339 ISO 8601 strings, so timestamps
+# are typed timestamptz (unlike Stripe's Unix epoch int64 values).
+field_sets:
+  paddle_object:
+    id: string
+    created_at: timestamptz
+    updated_at: timestamptz
+connection:
+  base_url: https://api.paddle.com
+  auth:
+    bearer: config.api_key
+  headers:
+    Accept: application/json
+    # Pinned so payload shapes match this manifest version. Bump this header,
+    # api_version, and the directory name together on breaking API releases.
+    Paddle-Version: "1"
+  timeout_seconds: 60
+  # Standard Paddle Billing endpoints allow 240 requests/minute (4 req/s) per IP
+  # and return 429 with Retry-After when exceeded. Hold below the ceiling since
+  # one limiter is shared across concurrently extracting resources.
+  rate_limit:
+    requests_per_second: 3
+resources:
+  # First top-level resource, so it doubles as the TestConnection probe:
+  # universally available, authenticated, and needing no parent scope.
+  # status=active,archived prevents Paddle from dropping archived customers.
+  - name: customers
+    path: /customers
+    query:
+      status: active,archived
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      name: string?
+      email: string?
+      marketing_consent: bool?
+      status: string?
+      locale: string?
+      custom_data: json?
+      import_meta: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: transactions
+    # /transactions caps per_page at 30 and is the list endpoint documented with
+    # created_at[GTE] / [LT] (and updated_at[GTE] / [LT]) query operators.
+    # Because incremental uses created_at, post-creation status transitions
+    # (for example billed -> paid -> completed) require a lookback window or a
+    # full run.
+    path: /transactions
+    query:
+      per_page: "30"
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      status: string?
+      customer_id: string?
+      address_id: string?
+      business_id: string?
+      currency_code: string?
+      origin: string?
+      subscription_id: string?
+      invoice_id: string?
+      invoice_number: string?
+      collection_mode: string?
+      discount_id: string?
+      billing_details: json?
+      billing_period: json?
+      items: json?
+      details: json?
+      payments: json?
+      checkout: json?
+      billed_at: timestamptz?
+      revised_at: timestamptz?
+      custom_data: json?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: created_at
+      start_param: created_at[GTE]
+      inject_into: query
+      comparator: time
+      checkpoint_key: transactions_created_at
+
+  - name: subscriptions
+    path: /subscriptions
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      status: string?
+      customer_id: string?
+      address_id: string?
+      business_id: string?
+      currency_code: string?
+      started_at: timestamptz?
+      first_billed_at: timestamptz?
+      next_billed_at: timestamptz?
+      paused_at: timestamptz?
+      canceled_at: timestamptz?
+      discount: json?
+      collection_mode: string?
+      billing_details: json?
+      current_billing_period: json?
+      billing_cycle: json?
+      scheduled_change: json?
+      management_urls: json?
+      items: json?
+      custom_data: json?
+      import_meta: json?
+      consent_requirements: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: products
+    path: /products
+    query:
+      status: active,archived
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      name: string?
+      description: string?
+      type: string?
+      tax_category: string?
+      image_url: string?
+      custom_data: json?
+      status: string?
+      import_meta: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: prices
+    path: /prices
+    query:
+      status: active,archived
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      product_id: string?
+      description: string?
+      type: string?
+      name: string?
+      billing_cycle: json?
+      trial_period: json?
+      tax_mode: string?
+      unit_price: json?
+      unit_price_overrides: json?
+      quantity: json?
+      status: string?
+      custom_data: json?
+      import_meta: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: discounts
+    path: /discounts
+    query:
+      status: active,archived
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      status: string?
+      description: string?
+      enabled_for_checkout: bool?
+      code: string?
+      type: string?
+      mode: string?
+      # Monetary flat amounts are strings in the currency's lowest denomination.
+      amount: string?
+      currency_code: string?
+      recur: bool?
+      maximum_recurring_intervals: int64?
+      usage_limit: int64?
+      restrict_to: json?
+      expires_at: timestamptz?
+      custom_data: json?
+      times_used: int64?
+      discount_group_id: string?
+      import_meta: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: adjustments
+    # /adjustments defaults to per_page=10 and caps at 50.
+    path: /adjustments
+    query:
+      per_page: "50"
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      action: string?
+      type: string?
+      transaction_id: string?
+      subscription_id: string?
+      customer_id: string?
+      reason: string?
+      credit_applied_to_balance: bool?
+      currency_code: string?
+      status: string?
+      items: json?
+      totals: json?
+      payout_totals: json?
+      tax_rates_used: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: events
+    # The event stream retains events for 90 days only. Items use event_id
+    # instead of id and filter by `from` / `to` (RFC 3339) instead of
+    # created_at[GTE].
+    path: /events
+    primary_key: [event_id]
+    response:
+      records: $.data
+      pagination:
+        cursor:
+          response: data.-1.event_id
+          request: query.after
+          more: meta.pagination.has_more
+    fields:
+      event_id: string
+      event_type: string?
+      occurred_at: timestamptz
+      data: json?
+      raw: {path: $, type: json, mode: remainder}
+    incremental:
+      cursor_field: occurred_at
+      start_param: from
+      inject_into: query
+      comparator: time
+      checkpoint_key: events_occurred_at
+
+  - name: reports
+    # By default Paddle returns only pending and ready reports; include failed
+    # and expired so report history is not silently dropped. Note that this
+    # lists report metadata and status rather than downloading CSV artifacts.
+    path: /reports
+    query:
+      status: pending,ready,failed,expired
+    primary_key: [id]
+    use_fields: [paddle_object]
+    fields:
+      status: string?
+      rows: int64?
+      expires_at: timestamptz?
+      type: string?
+      filters: json?
+      raw: {path: $, type: json, mode: remainder}
+discovery:
+  mode: static

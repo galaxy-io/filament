@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "paddle",
+  "default_version": "1",
+  "versions": {
+    "1": {
+      "is_preview": true
+    }
+  }
+}

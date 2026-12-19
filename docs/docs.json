@@ -272,6 +272,7 @@
                       "pages/connectors/sources/microsoft_entra_id",
                       "pages/connectors/sources/monday",
                       "pages/connectors/sources/notion",
+                      "pages/connectors/sources/paddle",
                       "pages/connectors/sources/paylocity",
                       "pages/connectors/sources/pipedrive",
                       "pages/connectors/sources/posthog",

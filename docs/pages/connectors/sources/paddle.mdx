@@ -1,0 +1,102 @@
+---
+title: "Paddle source connector"
+sidebarTitle: "Paddle"
+description: "Read customers, transactions, subscriptions, catalog objects, adjustments, events, and reports from a Paddle Billing account"
+icon: "https://www.paddle.com/favicon.svg"
+---
+
+Connector ID `paddle`
+
+The Paddle source reads customers, transactions, subscriptions, products, prices,
+discounts, adjustments, events, and reports from Paddle Billing. It is built
+with an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+This connector is in preview and has not yet been live-validated against a
+Paddle account. It targets API version `1`.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Paddle** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-paddle --source-connector paddle
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_key` | Connection | | Required. Secret. Paddle API key created under **Developer tools > Authentication** with read permissions for the resources you extract. |
+
+This manifest connects to the live API at `https://api.paddle.com`. Sandbox
+keys only work against `https://sandbox-api.paddle.com` and are not supported
+by this manifest configuration.
+
+## Resources
+
+| Resource | Endpoint | Notes |
+|---|---|---|
+| `customers` | `GET /customers` | Connection probe. Passes `status=active,archived` |
+| `transactions` | `GET /transactions` | Incremental on `created_at`. Page size capped at 30 |
+| `subscriptions` | `GET /subscriptions` | Full reads |
+| `products` | `GET /products` | Passes `status=active,archived` |
+| `prices` | `GET /prices` | Passes `status=active,archived` |
+| `discounts` | `GET /discounts` | Passes `status=active,archived` |
+| `adjustments` | `GET /adjustments` | Page size capped at 50 |
+| `events` | `GET /events` | Incremental on `occurred_at`. 90-day retention |
+| `reports` | `GET /reports` | Metadata and status only. Passes `status=pending,ready,failed,expired` |
+
+Every resource maps its primary key and timestamps as typed columns, keeps
+nested objects and arrays as JSON, and captures unmapped fields in a trailing
+`raw` remainder column.
+
+<Warning>
+  Paddle retains `events` for 90 days only. A pipeline paused longer than that
+  cannot recover older event history. The `reports` resource lists report
+  metadata and status rather than downloading CSV artifacts.
+</Warning>
+
+## Modes
+
+All resources support full reads. If interrupted, a full read resumes after its
+last completed page.
+
+`transactions` and `events` support incremental reads.
+
+| Resource | Cursor field | Request parameter | Comparator | Checkpoint key |
+|---|---|---|---|---|
+| `transactions` | `created_at` (`timestamptz`) | `created_at[GTE]` (query) | `time` | `transactions_created_at` |
+| `events` | `occurred_at` (`timestamptz`) | `from` (query) | `time` | `events_occurred_at` |
+
+Paddle exposes `[LT]`, `[LTE]`, `[GT]`, and `[GTE]` operators on
+`transactions` for `created_at`, `updated_at`, and `billed_at`. Because this
+manifest cursors `transactions` on `created_at`, post-creation status changes
+such as `billed` to `paid` or `completed` are not re-read unless covered by a
+lookback window or a full run.
+
+`customers`, `subscriptions`, `products`, `prices`, `discounts`, `adjustments`,
+and `reports` do not expose `created_at` range filters in Paddle Billing API v1
+and run as full reads.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token in the `Authorization` header using `api_key`. |
+| **Pagination** | Cursor pagination sending the last record ID (`data.-1.id`, or `data.-1.event_id` on `events`) as `after` until `meta.pagination.has_more` is `false`. Default `per_page=200`, overridden to `30` on `transactions` and `50` on `adjustments`. |
+| **API version** | Pinned with `Paddle-Version: 1`. |
+| **Rate limiting** | Static 3 requests/second limiter, held below Paddle's 240 requests/minute per-IP limit for standard endpoints. HTTP `429` responses follow `Retry-After`. |
+| **Timestamps** | Paddle returns RFC 3339 ISO 8601 strings, typed as `timestamptz`. |
+| **Default status filters** | Paddle omits archived records by default on `customers`, `products`, `prices`, and `discounts`, and omits `failed` and `expired` reports. The manifest requests all documented statuses on those endpoints. |
+
+</Accordion>
+</AccordionGroup>

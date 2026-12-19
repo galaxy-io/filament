@@ -52,6 +52,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [Microsoft Entra ID](/pages/connectors/sources/microsoft_entra_id) | `microsoft_entra_id` | Yes | Full |
 | [monday.com](/pages/connectors/sources/monday) | `monday` | Yes | Full, incremental (audit logs) |
 | [Notion](/pages/connectors/sources/notion) | `notion` | No | Full, incremental |
+| [Paddle](/pages/connectors/sources/paddle) | `paddle` | Yes | Full, incremental (transactions, events) |
 | [Paylocity](/pages/connectors/sources/paylocity) | `paylocity` | Yes | Full |
 | [Pipedrive](/pages/connectors/sources/pipedrive) | `pipedrive` | Yes | Full, incremental |
 | [PostHog](/pages/connectors/sources/posthog) | `posthog` | Yes | Full, incremental |
@@ -452,6 +453,15 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Full, incremental",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-notion-light.svg"
+  },
+  {
+    "name": "Paddle",
+    "id": "paddle",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/paddle",
+    "preview": true,
+    "note": "Full, incremental (transactions, events)",
+    "icon": "https://developer.paddle.com/favicon.svg"
   },
   {
     "name": "Paylocity",
