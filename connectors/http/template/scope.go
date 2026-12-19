@@ -11,8 +11,9 @@
 //
 // Filters:
 //
-//	{{ config.key | default "fallback" }} — fallback value when key is missing
+//	{{ config.key | default "fallback" }} — fallback value when key is missing or empty
 //	{{ parent.uri | basename }}           — final path segment of a URL or path
+//	{{ parent.site_url | url_encode }}    — percent-encodes a value for URL path parameters
 //
 // # Worked example
 //
