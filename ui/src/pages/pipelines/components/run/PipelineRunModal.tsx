@@ -3,6 +3,7 @@ import { type FC, useCallback, useState } from "react";
 import { CaretRightIcon, PlayIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import Icon, { IconVariant, IconWeight } from "@galaxy-io/dls/icons/Icon";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
@@ -48,7 +49,6 @@ import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/c
 import { createGetPipelineInput, useGetPipelineQuery } from "@/api/queries/pipelines";
 
 import { useOverlayRecord } from "@/hooks/useOverlayRecord";
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { IS_DEBUG } from "@/constants";
 
