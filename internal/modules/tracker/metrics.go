@@ -78,3 +78,32 @@ func (m *Module) observeBatch(ctx context.Context, env events.Envelope, pipeline
 func (m *Module) observeCheckpointFailure(ctx context.Context) {
 	m.mx.CheckpointFlushFailed(ctx)
 }
+
+func (m *Module) observeRowQuarantine(ctx context.Context, pipeline string, data any) {
+	var summaries []events.RowQuarantineSummary
+	switch d := data.(type) {
+	case events.RunCompletedEvent:
+		summaries = d.Quarantined
+	case events.RunPausedEvent:
+		if d.Committed {
+			summaries = d.Quarantined
+		}
+	}
+	for _, summary := range summaries {
+		m.mx.RecordsQuarantined(ctx, pipeline, summary.Resource, summary.Reason, summary.Records)
+	}
+}
+
+func applyRowQuarantine(r *filament.RunState, summaries []events.RowQuarantineSummary) {
+	if len(summaries) == 0 {
+		return
+	}
+	r.Error = events.QuarantineWarning(summaries, "")
+	for _, summary := range summaries {
+		resource := resourceRef(r, summary.Resource)
+		resource.Error = events.QuarantineWarning(summaries, summary.Resource)
+		if r.Status == filament.RunCompleted {
+			resource.Status = filament.RunCompleted
+		}
+	}
+}

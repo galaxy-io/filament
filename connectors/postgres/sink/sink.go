@@ -26,6 +26,9 @@ import (
 // implements filament.Schematized; the engine only runs schema discovery for sinks
 // that do.
 type Sink struct {
+	quarantineOnce sync.Once
+	quarantineErr  error
+
 	evolution           schema.Policy
 	transactionalWrites bool
 	transformedWrite    bool
@@ -150,6 +153,8 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 }
 
 func (t *Sink) open(ctx context.Context, run filament.RunSpec) error {
+	t.quarantineOnce = sync.Once{}
+	t.quarantineErr = nil
 	cfg := filament.NewConfig(run.Sink.Config)
 	policy, err := schemaPolicy(cfg.String("schema_evolution"))
 	if err != nil {

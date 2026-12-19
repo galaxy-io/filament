@@ -44,7 +44,8 @@ type emitter struct {
 	res        map[string]*tally
 	// latestStream is the newest stream checkpoint seen per resource, merged
 	// from batch.written; it is what the run asks the source to acknowledge.
-	latestStream map[string]filament.Checkpoint
+	latestStream  map[string]filament.Checkpoint
+	rowQuarantine []events.RowQuarantineSummary
 }
 
 type tally struct {
@@ -377,7 +378,7 @@ func (e *emitter) completedExcept(healthy, failed []string) {
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes, FailedResources: failed})
+	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes, FailedResources: failed, Quarantined: e.rowQuarantine})
 }
 
 // completed publishes the run's success terminals — per-resource completions
@@ -391,7 +392,7 @@ func (e *emitter) completed(resources []string) {
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes})
+	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes, Quarantined: e.rowQuarantine})
 }
 
 func (e *emitter) controlled(signal controlSignal) bool {
@@ -409,7 +410,11 @@ func (e *emitter) controlled(signal controlSignal) bool {
 
 func (e *emitter) paused(committed bool) {
 	defer e.finish()()
-	emit(e, events.RunPaused, "", events.RunPausedEvent{Committed: committed})
+	data := events.RunPausedEvent{Committed: committed}
+	if committed {
+		data.Quarantined = e.rowQuarantine
+	}
+	emit(e, events.RunPaused, "", data)
 }
 
 func (e *emitter) canceled() {

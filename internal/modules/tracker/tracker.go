@@ -142,11 +142,11 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 		return nil
 	}
 	// Continuous lifecycle and progress are owned by runtime persistence.
-	mode, err := m.executionMode(ctx, f.Tenant, f.Run)
+	info, _, err := m.runInfo(ctx, f.Tenant, f.Run)
 	if err != nil {
 		return err
 	}
-	if mode == filament.ExecutionContinuous {
+	if info.mode == filament.ExecutionContinuous {
 		return nil
 	}
 	// Batch totals fold in memory and reach the store in bulk (batches.go).
@@ -174,6 +174,9 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 		seen, err := m.advance(ctx, f.Tenant, f.Run, msg.Seq())
 		if err != nil {
 			return err
+		}
+		if !seen {
+			m.observeRowQuarantine(ctx, info.pipeline, f.Data)
 		}
 		if m.log != nil {
 			if seen {
@@ -258,21 +261,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		return m.applyStarted(ctx, env)
 
 	case events.RunCompletedEvent:
-		// A run that isolated resource failures committed only its healthy
-		// resources. A failed resource's cursor is promoted only when its
-		// writes were durable on Apply; commit-gated progress was aborted.
-		skip := m.uncommittedFailures(env.Run, d.FailedResources)
-		return m.terminalExcept(ctx, env, "completed", "", true, skip, func(r *filament.RunState) {
-			r.Status = filament.RunCompleted
-			// The terminal fact carries the engine's authoritative totals.
-			r.Records = d.Records
-			r.Bytes = d.Bytes
-			// resource.failed is best effort, so mark the failed resources
-			// here too or a lost one leaves the run looking complete.
-			for _, name := range d.FailedResources {
-				resourceRef(r, name).Status = filament.RunFailed
-			}
-		})
+		return m.completeRun(ctx, env, d)
 
 	case events.RunFailedEvent:
 		return m.terminalExcept(ctx, env, "failed", d.ErrorType, false, nil, func(r *filament.RunState) {
@@ -295,9 +284,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		})
 
 	case events.RunPausedEvent:
-		return m.terminal(ctx, env, "paused", d.Committed, func(r *filament.RunState) {
-			r.Status = filament.RunPaused
-		})
+		return m.pauseRun(ctx, env, d)
 
 	case events.ResourceStartedEvent:
 		return m.mutate(ctx, env, func(r *filament.RunState) {
@@ -407,6 +394,34 @@ func (m *Module) terminal(
 	fn func(*filament.RunState),
 ) error {
 	return m.terminalExcept(ctx, env, status, "", promoteCommitGated, nil, fn)
+}
+
+func (m *Module) completeRun(ctx context.Context, env events.Envelope, d events.RunCompletedEvent) error {
+	// A run that isolated resource failures committed only its healthy
+	// resources. A failed resource's cursor is promoted only when its
+	// writes were durable on Apply; commit-gated progress was aborted.
+	skip := m.uncommittedFailures(env.Run, d.FailedResources)
+	return m.terminalExcept(ctx, env, "completed", "", true, skip, func(r *filament.RunState) {
+		r.Status = filament.RunCompleted
+		// The terminal fact carries the engine's authoritative totals.
+		r.Records = d.Records
+		r.Bytes = d.Bytes
+		applyRowQuarantine(r, d.Quarantined)
+		// resource.failed is best effort, so mark the failed resources
+		// here too or a lost one leaves the run looking complete.
+		for _, name := range d.FailedResources {
+			resourceRef(r, name).Status = filament.RunFailed
+		}
+	})
+}
+
+func (m *Module) pauseRun(ctx context.Context, env events.Envelope, d events.RunPausedEvent) error {
+	return m.terminal(ctx, env, "paused", d.Committed, func(r *filament.RunState) {
+		r.Status = filament.RunPaused
+		if d.Committed {
+			applyRowQuarantine(r, d.Quarantined)
+		}
+	})
 }
 
 // terminalExcept is terminal that discards, rather than persists, the

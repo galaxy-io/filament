@@ -42,7 +42,14 @@ type (
 		Bytes   int64 `json:"bytes"`
 		// FailedResources lists resources that failed while the run isolated
 		// resource failures. The sink committed every other resource.
-		FailedResources []string `json:"failedResources,omitempty"`
+		FailedResources []string               `json:"failedResources,omitempty"`
+		Quarantined     []RowQuarantineSummary `json:"quarantined,omitempty"`
+	}
+	// RowQuarantineSummary reports durable rejected rows without their values.
+	RowQuarantineSummary struct {
+		Resource string `json:"resource"`
+		Reason   string `json:"reason"`
+		Records  int64  `json:"records"`
 	}
 	// ResourceTotal is one resource's counters as the engine tallied them.
 	ResourceTotal struct {
@@ -81,7 +88,8 @@ type (
 	// RunPausedEvent marks a run suspended for a later continuation. Committed
 	// reports whether the sink reached a boundary that can promote checkpoints.
 	RunPausedEvent struct {
-		Committed bool `json:"committed"`
+		Committed   bool                   `json:"committed"`
+		Quarantined []RowQuarantineSummary `json:"quarantined,omitempty"`
 		// Commanded marks the outcome of a pause command, published by the
 		// tracker after it stored the status. It never moves the status.
 		Commanded bool `json:"commanded,omitempty"`

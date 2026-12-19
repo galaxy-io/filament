@@ -19,6 +19,9 @@ import (
 // control. Partition scheduling is not supported. This does not enable the runner
 // or invoke a destination's epoch lifecycle.
 func NewStream(cfg Config, ordering filament.Ordering) (*Pipeline, error) {
+	if cfg.RowQuarantineLimit != 0 {
+		return nil, fmt.Errorf("pipeline: row quarantine requires bounded execution")
+	}
 	switch ordering {
 	case filament.OrderingNone, filament.OrderingTransaction, filament.OrderingGlobalStrict:
 	default:

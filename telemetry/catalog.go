@@ -54,6 +54,7 @@ var (
 
 	recordsRead           = counter("filament.source.records", "{record}", "Records read from sources.", attrPipelineID, attrResourceName)
 	recordsWritten        = counter("filament.sink.records", "{record}", "Records written to sinks.", attrPipelineID, attrResourceName)
+	recordsQuarantined    = counter("filament.records.quarantined", "{record}", "Records set aside in a destination quarantine table at a completed or paused commit.", attrPipelineID, attrResourceName, attrErrorType)
 	recordsRejected       = counter("filament.records.rejected", "{record}", "Records read from sources but not written to sinks.", attrPipelineID, attrResourceName, attrErrorType)
 	bytesWritten          = counter("filament.sink.io", "By", "Bytes written to sinks.", attrPipelineID, attrResourceName)
 	checkpointFlushFailed = counter("filament.checkpoint.failures", "{failure}", "Cursor writes that failed and were only logged.")
@@ -89,7 +90,7 @@ type Set struct {
 	runDuration              Histogram
 	lastSuccess, lastFailure Gauge
 
-	recordsRead, recordsWritten, recordsRejected, bytesWritten, checkpointFlushFailed Counter
+	recordsRead, recordsWritten, recordsRejected, recordsQuarantined, bytesWritten, checkpointFlushFailed Counter
 
 	baselineWindows    Counter
 	baselineWindowTime Gauge
@@ -121,6 +122,7 @@ func New(b Backend) *Set {
 		recordsRead:           b.Counter(recordsRead),
 		recordsWritten:        b.Counter(recordsWritten),
 		recordsRejected:       b.Counter(recordsRejected),
+		recordsQuarantined:    b.Counter(recordsQuarantined),
 		bytesWritten:          b.Counter(bytesWritten),
 		checkpointFlushFailed: b.Counter(checkpointFlushFailed),
 
@@ -287,6 +289,13 @@ func (s *Set) BaselineWindow(ctx context.Context, pipeline, resource string, at 
 func (s *Set) RecordsRead(ctx context.Context, pipeline, resource string, records int64) {
 	if s != nil && records > 0 {
 		s.recordsRead.Add(ctx, float64(records), pipeline, resource)
+	}
+}
+
+// RecordsQuarantined adds durable rejected rows for one resource and reason.
+func (s *Set) RecordsQuarantined(ctx context.Context, pipeline, resource, reason string, records int64) {
+	if s != nil && records > 0 {
+		s.recordsQuarantined.Add(ctx, float64(records), pipeline, resource, reason)
 	}
 }
 

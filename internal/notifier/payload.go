@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/events"
 )
 
@@ -21,11 +22,13 @@ type (
 
 	// RunCompleted reports a run that landed every resource.
 	RunCompleted struct {
-		Type    string    `json:"type"`
-		RunID   string    `json:"run_id"`
-		At      time.Time `json:"at"`
-		Records int64     `json:"records"`
-		Bytes   int64     `json:"bytes"`
+		Type            string                        `json:"type"`
+		RunID           string                        `json:"run_id"`
+		At              time.Time                     `json:"at"`
+		Records         int64                         `json:"records"`
+		Bytes           int64                         `json:"bytes"`
+		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitempty"`
+		QuarantineTable string                        `json:"quarantine_table,omitempty"`
 	}
 
 	// RunFailed reports a run that ended in failure.
@@ -52,10 +55,12 @@ type (
 	// RunPaused reports a run suspended for a later continuation. Committed
 	// reports whether the sink reached a boundary that can promote checkpoints.
 	RunPaused struct {
-		Type      string    `json:"type"`
-		RunID     string    `json:"run_id"`
-		At        time.Time `json:"at"`
-		Committed bool      `json:"committed"`
+		Type            string                        `json:"type"`
+		RunID           string                        `json:"run_id"`
+		At              time.Time                     `json:"at"`
+		Committed       bool                          `json:"committed"`
+		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitempty"`
+		QuarantineTable string                        `json:"quarantine_table,omitempty"`
 	}
 )
 
@@ -67,7 +72,7 @@ func Project(f events.Fact) (json.RawMessage, error) {
 	case events.RunStartedEvent:
 		body = RunStarted{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunCompletedEvent:
-		body = RunCompleted{Type: f.Name, RunID: string(f.Run), At: f.At, Records: d.Records, Bytes: d.Bytes}
+		body = RunCompleted{Type: f.Name, RunID: string(f.Run), At: f.At, Records: d.Records, Bytes: d.Bytes, Quarantined: d.Quarantined, QuarantineTable: quarantineTable(d.Quarantined)}
 	case events.RunFailedEvent:
 		body = RunFailed{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunPartialEvent:
@@ -75,7 +80,7 @@ func Project(f events.Fact) (json.RawMessage, error) {
 	case events.RunCanceledEvent:
 		body = RunCanceled{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunPausedEvent:
-		body = RunPaused{Type: f.Name, RunID: string(f.Run), At: f.At, Committed: d.Committed}
+		body = RunPaused{Type: f.Name, RunID: string(f.Run), At: f.At, Committed: d.Committed, Quarantined: d.Quarantined, QuarantineTable: quarantineTable(d.Quarantined)}
 	default:
 		return nil, fmt.Errorf("notifier: %s has no webhook payload", f.Name)
 	}
@@ -84,4 +89,11 @@ func Project(f events.Fact) (json.RawMessage, error) {
 		return nil, fmt.Errorf("notifier: encode %s payload: %w", f.Name, err)
 	}
 	return raw, nil
+}
+
+func quarantineTable(summaries []events.RowQuarantineSummary) string {
+	if len(summaries) > 0 {
+		return filament.QuarantineTable
+	}
+	return ""
 }

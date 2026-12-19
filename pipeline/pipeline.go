@@ -76,6 +76,8 @@ type Config struct {
 	// Failures decides whether a resource-scoped failure quarantines its
 	// resource or stops the run. The zero value stops the run.
 	Failures FailurePolicy
+	// RowQuarantineLimit enables sink-side quarantine when positive.
+	RowQuarantineLimit int
 }
 
 // FunctionBatch sizes and parallelizes alchemy calls; zero fields take the defaults.
@@ -144,6 +146,7 @@ type Pipeline struct {
 	gateMu           sync.Mutex
 	gates            map[string]*resourceGate
 	quarantinedCount atomic.Int32
+	rowQuarantine    rowQuarantine
 }
 
 // New builds a Pipeline from cfg, applying defaults. It does not start goroutines.
@@ -217,6 +220,7 @@ func New(cfg Config) *Pipeline {
 		tickDone:         make(chan struct{}),
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
+		rowQuarantine:    rowQuarantine{limit: cfg.RowQuarantineLimit},
 	}
 }
 

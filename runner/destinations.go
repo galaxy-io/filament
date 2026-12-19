@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -54,6 +55,9 @@ func prepareSinkResources(ctx context.Context, src filament.Source, snk filament
 		if destination == "" {
 			destination = resource
 		}
+		if _, supportsQuarantine := snk.(filament.RowQuarantineSink); supportsQuarantine && strings.EqualFold(destination, filament.QuarantineTable) {
+			return filament.RunSpec{}, nil, fmt.Errorf("destination %q is reserved for row quarantine", destination)
+		}
 		if previous, exists := seen[destination]; exists && previous != resource {
 			return filament.RunSpec{}, nil, fmt.Errorf("resources %q and %q share destination %q; provide distinct labels", previous, resource, destination)
 		}
@@ -87,4 +91,18 @@ func destinationSchema(resource string, schema rowmodel.Schema, policies map[str
 	schema.Resource = destination
 	schema.DestinationResource = ""
 	return destination, schema
+}
+
+func rowQuarantineLimit(spec filament.RunSpec, sink filament.Sink, cdc bool) (int, error) {
+	limit, err := filament.QuarantineLimit(filament.NewConfig(spec.Sink.Config))
+	if err != nil || limit == 0 {
+		return 0, err
+	}
+	if cdc || spec.Options.Execution.Normalize() == filament.ExecutionContinuous {
+		return 0, fmt.Errorf("row quarantine requires bounded execution without CDC")
+	}
+	if _, ok := sink.(filament.RowQuarantineSink); !ok {
+		return 0, fmt.Errorf("sink %q does not support row quarantine", sink.Name())
+	}
+	return limit, nil
 }

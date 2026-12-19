@@ -206,6 +206,9 @@ func closeContinuousPipeline(p *pipeline.Pipeline, result error) error {
 }
 
 func loadContinuousAttemptState(ctx context.Context, cfg ContinuousConfig, lease filament.LeaseToken) (filament.StreamState, error) {
+	if _, err := rowQuarantineLimit(cfg.Spec, cfg.Sink, true); err != nil {
+		return filament.StreamState{}, err
+	}
 	spec := cfg.Spec
 	request := filament.StreamStateRequest{Tenant: spec.Tenant, Stream: filament.StreamRef{ID: lease.Attempt.StreamID, Generation: lease.Attempt.Generation}}
 	state, err := cfg.Store.LoadStreamState(ctx, request)

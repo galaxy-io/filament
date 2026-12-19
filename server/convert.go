@@ -143,6 +143,9 @@ func eventFieldsToProto(data any) *ingestionv1.RunEventFields {
 	switch d := data.(type) {
 	case events.RunCompletedEvent:
 		fields.Records, fields.Bytes = d.Records, d.Bytes
+		fields.Error = events.QuarantineWarning(d.Quarantined, "")
+	case events.RunPausedEvent:
+		fields.Error = events.QuarantineWarning(d.Quarantined, "")
 	case events.RunFailedEvent:
 		fields.Error = d.Error
 	case events.RunPartialEvent:

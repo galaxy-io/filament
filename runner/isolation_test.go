@@ -159,6 +159,11 @@ func (o isoOutcome) resourceCompleted(resource string) bool {
 
 func runIsolated(t *testing.T, src filament.Source, sink *isoSink, isolate bool, resources ...string) isoOutcome {
 	t.Helper()
+	return runWithFailurePolicy(t, src, sink, nil, isolate, resources...)
+}
+
+func runWithFailurePolicy(t *testing.T, src filament.Source, sink filament.Sink, config map[string]any, isolate bool, resources ...string) isoOutcome {
+	t.Helper()
 	bus := inproc.New()
 	defer func() { _ = bus.Close() }()
 	sub, err := bus.Subscribe(events.AllPattern(), eventbus.SubOpts{})
@@ -190,7 +195,7 @@ func runIsolated(t *testing.T, src filament.Source, sink *isoSink, isolate bool,
 	sources.Register("iso", func() filament.Source { return src })
 	sinks.Register("iso-sink", func() filament.Sink { return sink })
 	if err := RunOne(context.Background(), Deps{Bus: bus, DataStore: sqlite.NewMemory(), Sources: sources, Sinks: sinks}, filament.RunSpec{
-		Tenant: "t1", Run: "iso", Source: filament.Ref{Connector: "iso"}, Sink: filament.Ref{Connector: "iso-sink"},
+		Tenant: "t1", Run: "iso", Source: filament.Ref{Connector: "iso"}, Sink: filament.Ref{Connector: "iso-sink", Config: config},
 		Resources:      resources,
 		IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionFullReplace},
 		Options:        filament.RunOptions{IsolateResourceFailures: isolate, BatchMaxRows: 2},

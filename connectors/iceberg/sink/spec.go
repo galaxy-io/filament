@@ -20,6 +20,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-iceberg-light.svg",
 		Version:      "2",
 		Config: filament.ConfigSchema{Fields: append(icebergcatalog.Fields(), []filament.ConfigField{
+			filament.QuarantineConfigField(),
 			{Name: "namespace", Type: filament.FieldString, Default: defaultNamespace, Scope: filament.ScopePipeline, Help: "Destination namespace (database) for this pipeline's tables. Empty defaults to the normalized source connection name."},
 			{Name: "stage_buffer_limit_mb", Type: filament.FieldInt, Scope: filament.ScopePipeline, Help: "Memory budget in MiB for staged upsert, delete, and merge rows, and again for append and replace tables' open data files."},
 			{Name: "commit_interval", Type: filament.FieldDuration, Default: "1m", Scope: filament.ScopePipeline, Help: "How often a continuous run commits to the table"},

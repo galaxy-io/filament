@@ -172,6 +172,11 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		em.failed(err, nil, false)
 		return nil
 	}
+	quarantineLimit, err := rowQuarantineLimit(spec, snk, plan.RequiresCDC)
+	if err != nil {
+		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), nil, false)
+		return nil
+	}
 	spec.WritePolicies = plan.WritePolicies
 	spec.IngestionTypes = plan.IngestionTypes
 	if plan.RequiresCDC && spec.ReplicationStream != nil && spec.ReplicationStream.ID != "" {
@@ -311,7 +316,8 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			CDC:          plan.RequiresCDC,
 			CDCAppend:    filament.IsCDCAppend(spec.IngestionTypes),
 		},
-		Failures: failurePolicy(spec, plan, src, snk),
+		Failures:           failurePolicy(spec, plan, src, snk),
+		RowQuarantineLimit: quarantineLimit,
 	})
 	p.Start(ctx)
 
@@ -334,6 +340,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 
 	waitErr := p.Wait()
 	extractErr := <-extractErrCh
+	em.rowQuarantine = p.RowQuarantine()
 
 	// A write failure (waitErr) is the root cause and takes precedence: when the
 	// pipeline fails, the inlet returns it to Extract too, so extractErr is just
