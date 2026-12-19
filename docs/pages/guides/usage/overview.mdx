@@ -1,0 +1,143 @@
+---
+title: "Use Filament from the web app, CLI, SDKs or API"
+sidebarTitle: "Overview"
+description: "Build and run Filament pipelines from the web app, the CLI, Python, TypeScript, Go or the HTTP API. They all drive the same engine."
+---
+
+Everything in Filament goes through one API. The web app, the CLI and the SDKs are all clients of it, so a pipeline you build in one shows up in the others.
+
+<CardGroup cols={2}>
+  <Card href="/pages/guides/usage/web">
+    <span className="card-kicker">Point and click</span>
+    <span className="card-name">Web app</span>
+    Build pipelines on a canvas, run them and watch progress.
+  </Card>
+  <Card href="/pages/guides/usage/cli">
+    <span className="card-kicker">Terminal</span>
+    <span className="card-name">CLI</span>
+    Create, run and inspect pipelines in one command each.
+  </Card>
+  <Card href="/pages/guides/sdks/python">
+    <span className="card-kicker">Code</span>
+    <span className="card-name">Python SDK</span>
+    Drive Filament from scripts, notebooks and orchestrators.
+  </Card>
+  <Card href="/pages/guides/sdks/typescript">
+    <span className="card-kicker">Code</span>
+    <span className="card-name">TypeScript SDK</span>
+    Call Filament from Node, or any runtime with fetch.
+  </Card>
+  <Card href="/pages/guides/usage/embedded">
+    <span className="card-kicker">Library</span>
+    <span className="card-name">Go library</span>
+    Run the whole engine inside your own Go process.
+  </Card>
+  <Card href="/pages/api-reference/service/introduction">
+    <span className="card-kicker">HTTP</span>
+    <span className="card-name">API</span>
+    Plain JSON over POST, from any language.
+  </Card>
+</CardGroup>
+
+## The same thing, six ways
+
+Each of these lists your pipelines.
+
+<Tabs>
+  <Tab title="Web app">
+    Open the web app and choose **Pipelines**.
+
+    <img className="shot" src="/images/screenshots/pipelines-list.png" alt="The Pipelines list in the web app, with one pipeline and its recent runs" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament pipeline ls
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python Python
+    from filament import Filament
+
+    filament = Filament(base_url="http://localhost:8080", token="local")
+
+    for pipeline in filament.pipeline.list().pipelines or []:
+        print(pipeline.id, pipeline.name)
+    ```
+
+    The Python client needs a token even when the server has sign-in turned off. Any value works there.
+  </Tab>
+  <Tab title="TypeScript">
+    ```ts TypeScript
+    import { FilamentClient } from "@galaxy-io/filament-ts";
+
+    const filament = new FilamentClient({
+      baseUrl: "http://localhost:8080",
+      auth: false,
+    });
+
+    const { pipelines } = await filament.pipeline.list({});
+    for (const pipeline of pipelines ?? []) console.log(pipeline.id, pipeline.name);
+    ```
+  </Tab>
+  <Tab title="Go">
+    ```go main.go
+    package main
+
+    import (
+    	"context"
+    	"fmt"
+    	"log"
+    	"net/http"
+
+    	"connectrpc.com/connect"
+    	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+    	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
+    )
+
+    func main() {
+    	client := ingestionv1connect.NewIngestionServiceClient(
+    		http.DefaultClient, "http://localhost:8080",
+    	)
+
+    	res, err := client.ListPipelines(
+    		context.Background(),
+    		connect.NewRequest(&ingestionv1.ListPipelinesRequest{}),
+    	)
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	for _, p := range res.Msg.GetPipelines() {
+    		fmt.Println(p.GetId(), p.GetName())
+    	}
+    }
+    ```
+  </Tab>
+  <Tab title="API">
+    ```sh Terminal
+    curl -X POST http://localhost:8080/ingestion.v1.IngestionService/ListPipelines \
+      -H "Content-Type: application/json" \
+      -d '{}'
+    ```
+  </Tab>
+</Tabs>
+
+## Which one to pick
+
+| | Best for |
+| --- | --- |
+| **Web app** | Building your first pipelines, and seeing what is running |
+| **CLI** | Working on your own machine, scripts and CI |
+| **Python and TypeScript** | Creating pipelines from code you already have |
+| **Go library** | Shipping Filament inside your own product |
+| **API** | Any language without an SDK |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" href="/pages/how-to/first-pipeline">
+    Run a pipeline from the web app, the CLI or Python.
+  </Card>
+  <Card title="Deploy Filament" href="/pages/guides/deployment/overview">
+    Run it as a shared service for your team.
+  </Card>
+</CardGroup>

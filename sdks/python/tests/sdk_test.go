@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/modules/identity"
+	authv1 "github.com/galaxy-io/modules/identity/auth/v1"
+	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 
-	authv1 "github.com/galaxy-io/filament/api/auth/v1"
-	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
 	"github.com/galaxy-io/filament/datastore/sqlite"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/registry"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/worker"

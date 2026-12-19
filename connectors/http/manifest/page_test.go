@@ -60,3 +60,45 @@ resources:
 		}
 	}
 }
+
+func TestPageStart(t *testing.T) {
+	const base = `version: 1
+name: pages
+display_name: Pages
+description: Page tests
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+resources:
+  - name: rows
+    path: /rows
+    primary_key: [id]
+    fields:
+      id: string
+    response:
+      records: $
+      pagination:
+        page: {number: query.page, size: query.size, page_size: 50%s}
+`
+	for _, tc := range []struct {
+		start     string
+		zeroBased bool
+		valid     bool
+	}{
+		{"", false, true},
+		{", start: 1", false, true},
+		{", start: 0", true, true},
+		{", start: 2", false, false},
+	} {
+		t.Run(tc.start, func(t *testing.T) {
+			m, err := Parse([]byte(fmt.Sprintf(base, tc.start)))
+			if (err == nil) != tc.valid {
+				t.Fatalf("parse: %v", err)
+			}
+			if err == nil && m.Resources[0].Pagination.ZeroBasedPages != tc.zeroBased {
+				t.Fatalf("pagination=%+v", m.Resources[0].Pagination)
+			}
+		})
+	}
+}

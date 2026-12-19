@@ -118,7 +118,7 @@ func (c *compiler) rename(path string, m map[string]string) {
 		to := m[from]
 		i, ok := c.index(from)
 		if !ok {
-			c.errs.addf(fmt.Sprintf("%s[%q]", path, from), "unknown column")
+			c.errs.missingColumnf(fmt.Sprintf("%s[%q]", path, from), "unknown column")
 			continue
 		}
 		if slices.Contains(c.layout.PrimaryKey, from) {
@@ -148,7 +148,7 @@ func (c *compiler) drop(path string, names []string) {
 	for j, name := range names {
 		i, ok := c.index(name)
 		if !ok {
-			c.errs.addf(fmt.Sprintf("%s[%d]", path, j), "unknown column %q", name)
+			c.errs.missingColumnf(fmt.Sprintf("%s[%d]", path, j), "unknown column %q", name)
 			continue
 		}
 		if slices.Contains(c.layout.PrimaryKey, name) {
@@ -236,7 +236,7 @@ func (c *compiler) expr(path string, e Expr) (node, argType, bool) {
 	case e.Col != "":
 		i, ok := c.index(e.Col)
 		if !ok {
-			c.errs.addf(path, "unknown column %q", e.Col)
+			c.errs.missingColumnf(path, "unknown column %q", e.Col)
 			return nil, argType{}, false
 		}
 		t := typeOf(c.layout.Fields[i])

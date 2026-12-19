@@ -3,10 +3,12 @@ package events
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/inproc"
 )
@@ -56,9 +58,15 @@ func TestRunControlEventsAreCataloged(t *testing.T) {
 		data any
 	}{
 		{name: RunCanceled.Name(), data: RunCanceledEvent{}},
+		{name: RunCanceled.Name(), data: RunCanceledEvent{Commanded: true}},
 		{name: RunPaused.Name(), data: RunPausedEvent{}},
+		{name: RunPaused.Name(), data: RunPausedEvent{Commanded: true}},
 		{name: RunPauseRequested.Name(), data: RunPauseRequestedEvent{}},
 		{name: RunCancelRequested.Name(), data: RunCancelRequestedEvent{}},
+		{name: RunPauseCommanded.Name(), data: RunPauseCommandedEvent{}},
+		{name: RunResumeCommanded.Name(), data: RunResumeCommandedEvent{}},
+		{name: RunCancelCommanded.Name(), data: RunCancelCommandedEvent{}},
+		{name: RunCommandSkipped.Name(), data: RunCommandSkippedEvent{Command: RunCancelCommanded.Name(), Status: filament.RunRunning}},
 	} {
 		b, err := Marshal(Fact{Envelope: env(), Name: event.name, Data: event.data})
 		if err != nil {
@@ -67,6 +75,9 @@ func TestRunControlEventsAreCataloged(t *testing.T) {
 		fact, err := Unmarshal(b)
 		if err != nil || fact.Name != event.name {
 			t.Fatalf("round trip %s = %#v, %v", event.name, fact, err)
+		}
+		if !reflect.DeepEqual(fact.Data, event.data) {
+			t.Fatalf("round trip %s payload = %#v, want %#v", event.name, fact.Data, event.data)
 		}
 	}
 }

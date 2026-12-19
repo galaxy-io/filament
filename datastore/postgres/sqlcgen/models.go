@@ -253,6 +253,7 @@ type Run struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastCommittedAt   pgtype.Timestamptz
+	ResumeCommandSeq  int64
 }
 
 type RunDedupSeen struct {
@@ -356,6 +357,7 @@ type StreamEpoch struct {
 	Certificate  []byte
 	Positions    []byte
 	CommittedAt  pgtype.Timestamptz
+	Evidence     []byte
 }
 
 type Tenant struct {
