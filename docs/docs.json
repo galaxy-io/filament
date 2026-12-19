@@ -280,6 +280,7 @@
                       "pages/connectors/sources/reddit_ads",
                       "pages/connectors/sources/resend",
                       "pages/connectors/sources/sage_intacct",
+                      "pages/connectors/sources/sendgrid",
                       "pages/connectors/sources/sentry",
                       "pages/connectors/sources/servicetitan",
                       "pages/connectors/sources/slack",
