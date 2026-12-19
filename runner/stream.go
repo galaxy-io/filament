@@ -10,6 +10,9 @@ import (
 
 const replicationCleanupWait = 30 * time.Second
 
+// streamCheckWait bounds confirming a run's stream before it commits.
+const streamCheckWait = 10 * time.Second
+
 // bindReplicationStream loads the stream admitted with the run and lets the
 // connector add its runtime-only consumer configuration.
 func bindReplicationStream(ctx context.Context, ds filament.DataStore, src filament.Source, spec *filament.RunSpec) error {
@@ -35,6 +38,32 @@ func bindReplicationStream(ctx context.Context, ds filament.DataStore, src filam
 	spec.Source.Config, err = planner.BindReplicationStream(spec.Source.Config, stream)
 	if err != nil {
 		return fmt.Errorf("bind replication stream %q: %w", streamRef.ID, err)
+	}
+	return nil
+}
+
+// confirmReplicationStream refuses the commit of a change run that has lost its
+// stream. Where the dispatcher cannot prove a worker stopped, the reaper may
+// fail a run that is still executing, and the control plane then gives its
+// stream up. A position committed afterwards would sit on a stream that no
+// later run resumes from. The store refuses such a position too, which closes
+// the gap between this check and the save.
+func confirmReplicationStream(ctx context.Context, deps Deps, spec filament.RunSpec, plan filament.IngestionPlan) error {
+	if !plan.RequiresCDC || spec.ReplicationStream == nil || spec.ReplicationStream.ID == "" {
+		return nil
+	}
+	store, ok := deps.DataStore.(filament.ReplicationStreamStore)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, streamCheckWait)
+	defer cancel()
+	stream, err := store.LoadReplicationStream(ctx, spec.ReplicationStream.ID)
+	if err != nil {
+		return fmt.Errorf("confirm replication stream %q before commit: %w", spec.ReplicationStream.ID, err)
+	}
+	if stream.Status != filament.ReplicationStreamActive {
+		return fmt.Errorf("replication stream %q was retired while the run was executing, so its position is not committed", stream.ID)
 	}
 	return nil
 }

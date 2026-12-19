@@ -24,3 +24,18 @@ message ReplicationStreamPlan {
 message PlanReplicationStreamResponse {
   ReplicationStreamPlan plan = 1;
 }
+
+// CleanupReplicationStreamRequest names a retired consumer to release. config
+// is the source connection's config with its secrets resolved.
+message CleanupReplicationStreamRequest {
+  string source = 1;
+  google.protobuf.Struct config = 2;
+  string consumer_name = 3;
+  google.protobuf.Struct consumer_config = 4;
+}
+
+// CleanupReplicationStreamResponse reports whether the source keeps consumers,
+// and so had one to release.
+message CleanupReplicationStreamResponse {
+  bool released = 1;
+}

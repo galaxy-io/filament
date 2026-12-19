@@ -29,4 +29,7 @@ service WorkerService {
   rpc Inspect(InspectRequest) returns (InspectResponse);
   // PlanReplicationStream asks a source to plan its external consumer.
   rpc PlanReplicationStream(PlanReplicationStreamRequest) returns (PlanReplicationStreamResponse);
+  // CleanupReplicationStream releases a retired consumer on the source. A
+  // source that keeps no consumer, or one already gone, succeeds.
+  rpc CleanupReplicationStream(CleanupReplicationStreamRequest) returns (CleanupReplicationStreamResponse);
 }

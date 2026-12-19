@@ -91,4 +91,9 @@ type Worker interface {
 	// when none are named.
 	Inspect(ctx context.Context, source string, cfg Config, resources []string) ([]Inspection, error)
 	PlanReplicationStream(ctx context.Context, source string, req ReplicationStreamPlanningRequest) (ReplicationStreamPlan, error)
+	// CleanupReplicationStream releases a retired stream's consumer on the
+	// source that cfg connects to, and reports false for a source that keeps
+	// no consumers, which needs no config. A consumer already gone counts as
+	// released. ErrUnsupported means the worker itself cannot release them.
+	CleanupReplicationStream(ctx context.Context, source string, cfg Config, stream ReplicationStream) (bool, error)
 }

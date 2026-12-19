@@ -205,8 +205,8 @@ func (s *Source) BindReplicationStream(config map[string]any, stream filament.Re
 	return out, nil
 }
 
-// CleanupReplicationStream drops a retired logical slot, and the publication
-// it owned, after its successor has committed. Ownership is read from the
+// CleanupReplicationStream drops a retired logical slot and the publication
+// it owned. Ownership is read from the
 // stream's own plan, so a connection moved between managed and unmanaged since
 // neither strands a managed publication nor drops an administrator's. Missing
 // objects are already clean and therefore succeed.
@@ -219,7 +219,7 @@ func (s *Source) CleanupReplicationStream(ctx context.Context, stream filament.R
 	}
 	if _, err := s.pool.Exec(ctx, `SELECT pg_drop_replication_slot(slot_name)
 		FROM pg_replication_slots
-		WHERE slot_name=$1`, stream.ConsumerName); err != nil {
+		WHERE slot_name=$1`, stream.ConsumerName); err != nil && !slotMissing(err) {
 		return fmt.Errorf("postgres cdc: drop retired slot %q: %w", stream.ConsumerName, err)
 	}
 	if managed, _ := stream.ConsumerConfig["manage_publication"].(bool); !managed {

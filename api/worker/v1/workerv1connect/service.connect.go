@@ -58,6 +58,9 @@ const (
 	// WorkerServicePlanReplicationStreamProcedure is the fully-qualified name of the WorkerService's
 	// PlanReplicationStream RPC.
 	WorkerServicePlanReplicationStreamProcedure = "/worker.v1.WorkerService/PlanReplicationStream"
+	// WorkerServiceCleanupReplicationStreamProcedure is the fully-qualified name of the WorkerService's
+	// CleanupReplicationStream RPC.
+	WorkerServiceCleanupReplicationStreamProcedure = "/worker.v1.WorkerService/CleanupReplicationStream"
 )
 
 // WorkerServiceClient is a client for the worker.v1.WorkerService service.
@@ -74,6 +77,9 @@ type WorkerServiceClient interface {
 	Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error)
 	// PlanReplicationStream asks a source to plan its external consumer.
 	PlanReplicationStream(context.Context, *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error)
+	// CleanupReplicationStream releases a retired consumer on the source. A
+	// source that keeps no consumer, or one already gone, succeeds.
+	CleanupReplicationStream(context.Context, *connect.Request[v1.CleanupReplicationStreamRequest]) (*connect.Response[v1.CleanupReplicationStreamResponse], error)
 }
 
 // NewWorkerServiceClient constructs a client for the worker.v1.WorkerService service. By default,
@@ -123,17 +129,24 @@ func NewWorkerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(workerServiceMethods.ByName("PlanReplicationStream")),
 			connect.WithClientOptions(opts...),
 		),
+		cleanupReplicationStream: connect.NewClient[v1.CleanupReplicationStreamRequest, v1.CleanupReplicationStreamResponse](
+			httpClient,
+			baseURL+WorkerServiceCleanupReplicationStreamProcedure,
+			connect.WithSchema(workerServiceMethods.ByName("CleanupReplicationStream")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // workerServiceClient implements WorkerServiceClient.
 type workerServiceClient struct {
-	describe              *connect.Client[v1.DescribeRequest, v1.DescribeResponse]
-	validate              *connect.Client[v1.ValidateRequest, v1.ValidateResponse]
-	testConnection        *connect.Client[v1.TestConnectionRequest, v1.TestConnectionResponse]
-	discover              *connect.Client[v1.DiscoverRequest, v1.DiscoverResponse]
-	inspect               *connect.Client[v1.InspectRequest, v1.InspectResponse]
-	planReplicationStream *connect.Client[v1.PlanReplicationStreamRequest, v1.PlanReplicationStreamResponse]
+	describe                 *connect.Client[v1.DescribeRequest, v1.DescribeResponse]
+	validate                 *connect.Client[v1.ValidateRequest, v1.ValidateResponse]
+	testConnection           *connect.Client[v1.TestConnectionRequest, v1.TestConnectionResponse]
+	discover                 *connect.Client[v1.DiscoverRequest, v1.DiscoverResponse]
+	inspect                  *connect.Client[v1.InspectRequest, v1.InspectResponse]
+	planReplicationStream    *connect.Client[v1.PlanReplicationStreamRequest, v1.PlanReplicationStreamResponse]
+	cleanupReplicationStream *connect.Client[v1.CleanupReplicationStreamRequest, v1.CleanupReplicationStreamResponse]
 }
 
 // Describe calls worker.v1.WorkerService.Describe.
@@ -166,6 +179,11 @@ func (c *workerServiceClient) PlanReplicationStream(ctx context.Context, req *co
 	return c.planReplicationStream.CallUnary(ctx, req)
 }
 
+// CleanupReplicationStream calls worker.v1.WorkerService.CleanupReplicationStream.
+func (c *workerServiceClient) CleanupReplicationStream(ctx context.Context, req *connect.Request[v1.CleanupReplicationStreamRequest]) (*connect.Response[v1.CleanupReplicationStreamResponse], error) {
+	return c.cleanupReplicationStream.CallUnary(ctx, req)
+}
+
 // WorkerServiceHandler is an implementation of the worker.v1.WorkerService service.
 type WorkerServiceHandler interface {
 	// Describe lists every registered connector with its full spec.
@@ -180,6 +198,9 @@ type WorkerServiceHandler interface {
 	Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error)
 	// PlanReplicationStream asks a source to plan its external consumer.
 	PlanReplicationStream(context.Context, *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error)
+	// CleanupReplicationStream releases a retired consumer on the source. A
+	// source that keeps no consumer, or one already gone, succeeds.
+	CleanupReplicationStream(context.Context, *connect.Request[v1.CleanupReplicationStreamRequest]) (*connect.Response[v1.CleanupReplicationStreamResponse], error)
 }
 
 // NewWorkerServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -225,6 +246,12 @@ func NewWorkerServiceHandler(svc WorkerServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(workerServiceMethods.ByName("PlanReplicationStream")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workerServiceCleanupReplicationStreamHandler := connect.NewUnaryHandler(
+		WorkerServiceCleanupReplicationStreamProcedure,
+		svc.CleanupReplicationStream,
+		connect.WithSchema(workerServiceMethods.ByName("CleanupReplicationStream")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/worker.v1.WorkerService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case WorkerServiceDescribeProcedure:
@@ -239,6 +266,8 @@ func NewWorkerServiceHandler(svc WorkerServiceHandler, opts ...connect.HandlerOp
 			workerServiceInspectHandler.ServeHTTP(w, r)
 		case WorkerServicePlanReplicationStreamProcedure:
 			workerServicePlanReplicationStreamHandler.ServeHTTP(w, r)
+		case WorkerServiceCleanupReplicationStreamProcedure:
+			workerServiceCleanupReplicationStreamHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -270,4 +299,8 @@ func (UnimplementedWorkerServiceHandler) Inspect(context.Context, *connect.Reque
 
 func (UnimplementedWorkerServiceHandler) PlanReplicationStream(context.Context, *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("worker.v1.WorkerService.PlanReplicationStream is not implemented"))
+}
+
+func (UnimplementedWorkerServiceHandler) CleanupReplicationStream(context.Context, *connect.Request[v1.CleanupReplicationStreamRequest]) (*connect.Response[v1.CleanupReplicationStreamResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("worker.v1.WorkerService.CleanupReplicationStream is not implemented"))
 }

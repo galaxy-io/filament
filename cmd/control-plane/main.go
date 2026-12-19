@@ -23,6 +23,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/notifier"
 	"github.com/galaxy-io/filament/internal/modules/reaper"
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
+	"github.com/galaxy-io/filament/internal/modules/streamjanitor"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
 	"github.com/galaxy-io/filament/internal/modules/webhookretention"
@@ -94,6 +95,8 @@ func run(ctx context.Context) error {
 	}
 	sched := scheduler.New(scheduleStore)
 	mods, reap := controlModules(sched, dispatcher)
+	janitor := streamjanitor.New()
+	mods = append(mods, janitor)
 	retention, err := webhookRetentionFromEnv()
 	if err != nil {
 		return err
@@ -121,6 +124,7 @@ func run(ctx context.Context) error {
 		defer streams.Close()
 	}
 	startControlModules(ctx, sched, reap, retention)
+	janitor.Start(ctx)
 	healthState.MarkStarted()
 	mode := os.Getenv("DISPATCH_MODE")
 	if mode == "" {

@@ -37,15 +37,18 @@ const (
 	Tracker
 	Scheduler
 	WebhookRetention
+	StreamJanitor
 )
 
 // Every metric is declared here, once.
 var (
-	runsSubmitted  = counter("filament.run.submissions", "{run}", "Runs accepted and requested.")
-	runsDispatched = counter("filament.dispatches", "{run}", "Runs handed to a worker.")
-	dispatchFailed = counter("filament.dispatch.failures", "{failure}", "Runs that could not be handed to a worker.", attrErrorType)
-	runsReaped     = counter("filament.run.reaps", "{run}", "Stale runs the reaper failed.")
-	runQueue       = histogram("filament.run.queue.duration", "s", "How long a run waited from submission to starting on a worker.", queueBuckets, attrPipelineID)
+	runsSubmitted       = counter("filament.run.submissions", "{run}", "Runs accepted and requested.")
+	runsDispatched      = counter("filament.dispatches", "{run}", "Runs handed to a worker.")
+	dispatchFailed      = counter("filament.dispatch.failures", "{failure}", "Runs that could not be handed to a worker.", attrErrorType)
+	runsReaped          = counter("filament.run.reaps", "{run}", "Stale runs the reaper failed.")
+	streamsReleased     = counter("filament.replication.releases", "{stream}", "Replication consumers the control plane released on their sources.")
+	streamReleaseFailed = counter("filament.replication.release.failures", "{failure}", "Releases that failed, leaving the consumer on its source.")
+	runQueue            = histogram("filament.run.queue.duration", "s", "How long a run waited from submission to starting on a worker.", queueBuckets, attrPipelineID)
 
 	runsTotal   = counter("filament.runs", "{run}", "Runs that reached a terminal status.", attrRunStatus, attrSourceType, attrSinkType, attrPipelineID, attrErrorType)
 	runDuration = histogram("filament.run.duration", "s", "How long a run took from start to its terminal status.", runBuckets, attrRunStatus, attrPipelineID, attrErrorType)
@@ -83,6 +86,7 @@ var (
 // nothing, so callers never check for one.
 type Set struct {
 	runsSubmitted, runsDispatched, dispatchFailed, runsReaped Counter
+	streamsReleased, streamReleaseFailed                      Counter
 	runQueue                                                  Histogram
 
 	runsTotal                Counter
@@ -107,11 +111,13 @@ type Set struct {
 // New binds every metric to an instrument of b.
 func New(b Backend) *Set {
 	return &Set{
-		runsSubmitted:  b.Counter(runsSubmitted),
-		runsDispatched: b.Counter(runsDispatched),
-		dispatchFailed: b.Counter(dispatchFailed),
-		runsReaped:     b.Counter(runsReaped),
-		runQueue:       b.Histogram(runQueue),
+		runsSubmitted:       b.Counter(runsSubmitted),
+		runsDispatched:      b.Counter(runsDispatched),
+		dispatchFailed:      b.Counter(dispatchFailed),
+		runsReaped:          b.Counter(runsReaped),
+		streamsReleased:     b.Counter(streamsReleased),
+		streamReleaseFailed: b.Counter(streamReleaseFailed),
+		runQueue:            b.Histogram(runQueue),
 
 		runsTotal:   b.Counter(runsTotal),
 		runDuration: b.Histogram(runDuration),
@@ -171,6 +177,8 @@ func (s *Set) Started(ctx context.Context, part Part) {
 		counters = []Counter{s.scheduleFires, s.scheduleOverlapSkips, s.scheduleTickFailures, s.scheduleSubmitFailures, s.scheduleReconcileFailed}
 	case WebhookRetention:
 		counters = []Counter{s.webhookPurged, s.webhookExpired}
+	case StreamJanitor:
+		counters = []Counter{s.streamsReleased, s.streamReleaseFailed}
 	}
 	for _, c := range counters {
 		c.Add(ctx, 0)
@@ -203,6 +211,20 @@ func (s *Set) DispatchFailed(ctx context.Context, errorType string) {
 func (s *Set) RunReaped(ctx context.Context) {
 	if s != nil {
 		s.runsReaped.Add(ctx, 1)
+	}
+}
+
+// StreamReleased counts a replication consumer released on its source.
+func (s *Set) StreamReleased(ctx context.Context) {
+	if s != nil {
+		s.streamsReleased.Add(ctx, 1)
+	}
+}
+
+// StreamReleaseFailed counts a release that left its consumer on the source.
+func (s *Set) StreamReleaseFailed(ctx context.Context) {
+	if s != nil {
+		s.streamReleaseFailed.Add(ctx, 1)
 	}
 }
 

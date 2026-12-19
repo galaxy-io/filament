@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -16,6 +17,14 @@ import (
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/internal/compile"
 	"github.com/galaxy-io/filament/internal/convert"
+	"github.com/galaxy-io/filament/internal/streamrelease"
+)
+
+// Deleting a connection waits this long to release its replication consumers,
+// and then this long to name the ones left.
+const (
+	connectionReleaseWait = 10 * time.Second
+	connectionReportWait  = 5 * time.Second
 )
 
 // CreateConnection separates schema-declared secret fields from ordinary
@@ -320,6 +329,9 @@ func (a *Server) DeleteConnection(ctx context.Context, req *connect.Request[inge
 			}
 		}
 	}
+	if loadErr == nil && conn.Kind == filament.ConnectorKindSource {
+		a.releaseConnectionStreams(ctx, conn)
+	}
 	if err := a.store.DeleteConnection(ctx, tenant, id); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -329,6 +341,73 @@ func (a *Server) DeleteConnection(ctx context.Context, req *connect.Request[inge
 		a.deleteSecretRefs(ctx, webhookSecretRefs)
 	}
 	return connect.NewResponse(&ingestionv1.DeleteConnectionResponse{}), nil
+}
+
+// releaseConnectionStreams drops the consumers that replication streams hold
+// on a source connection about to be deleted, since its credentials go with
+// it. It is best effort: an unreachable source never blocks the delete, and
+// every consumer left behind is logged by name.
+func (a *Server) releaseConnectionStreams(ctx context.Context, conn filament.Connection) {
+	tenant, id := filament.TenantID(conn.Tenant), conn.ID
+	store, ok := a.store.(streamrelease.Store)
+	if !ok {
+		return
+	}
+	releaseCtx, cancel := context.WithTimeout(ctx, connectionReleaseWait)
+	defer cancel()
+	releaser := streamrelease.Releaser{Store: store, Worker: a.worker, Config: func(ctx context.Context, c filament.Connection) (map[string]any, error) {
+		cfg := overlayConfig(c.Config, nil)
+		return cfg, a.resolveConnectionSecrets(ctx, c, cfg)
+	}}
+	filter := filament.ReplicationStreamReleaseFilter{Tenant: tenant, SourceConnectionID: id}
+	if _, err := store.RetireReleasableReplicationStreams(releaseCtx, filter); err != nil {
+		a.warnUnreleased(id, "", err)
+	}
+	streams, err := store.ListUnreleasedReplicationStreams(releaseCtx, filter)
+	if err != nil {
+		a.warnUnreleased(id, "", err)
+	}
+	failures := map[string]error{}
+	for _, stream := range streams {
+		if _, err := releaser.Release(releaseCtx, stream); err != nil {
+			failures[stream.ID] = err
+		}
+	}
+	// What is left includes streams a run is reading and continuous ones. It
+	// gets its own limit, so a release that used all of its time is still named.
+	reportCtx, cancelReport := context.WithTimeout(ctx, connectionReportWait)
+	defer cancelReport()
+	left, err := store.ListConnectionReplicationStreams(reportCtx, tenant, id)
+	if err != nil {
+		a.warnUnreleased(id, "", err)
+		return
+	}
+	if len(left) == 0 {
+		return
+	}
+	if keeps, err := releaser.KeepsConsumers(reportCtx, conn.Connector); err == nil && !keeps {
+		return
+	}
+	for _, stream := range left {
+		cause, failed := failures[stream.ID]
+		if !failed {
+			cause = errStreamInUse
+		}
+		a.warnUnreleased(id, stream.ConsumerName, cause)
+	}
+}
+
+var errStreamInUse = errors.New("its replication stream may still be in use")
+
+func (a *Server) warnUnreleased(connectionID, consumer string, err error) {
+	if a.log == nil {
+		return
+	}
+	a.log.Warn("replication consumer may be left on a deleted connection's source; drop it by hand",
+		filament.Field{Key: "event.name", Value: "server.connection.release_failed"},
+		filament.Field{Key: "source_connection_id", Value: connectionID},
+		filament.Field{Key: "consumer_name", Value: consumer},
+		filament.Field{Key: "error", Value: err.Error()})
 }
 
 func (a *Server) storeSecretFields(ctx context.Context, schema filament.ConfigSchema, tenant, id string, version int64, cfg map[string]any, refs map[string]string, isUpdate bool) ([]string, error) {

@@ -107,6 +107,16 @@ The scheduler in the control plane records these.
 | `filament.schedule.submit.failures`<br/><span className="gx-cell-note">Scheduled runs that could not be requested</span> | Counter | `{failure}` |  |
 | `filament.schedule.reconcile.failures`<br/><span className="gx-cell-note">Schedule reconciliations that failed</span> | Counter | `{failure}` |  |
 
+## Replication slots
+
+The control plane records these as it drops the source-side consumers no run
+needs any more, such as a PostgreSQL replication slot.
+
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.replication.releases`<br/><span className="gx-cell-note">Retired replication streams whose consumer is confirmed gone from the source</span> | Counter | `{stream}` |  |
+| `filament.replication.release.failures`<br/><span className="gx-cell-note">Attempts to drop a consumer that failed, which leaves the source retaining its log</span> | Counter | `{failure}` |  |
+
 ## Webhooks
 
 The server counts deliveries as it receives them. The control plane reports the inbox on each retention sweep, and workers count the deliveries they cannot read.

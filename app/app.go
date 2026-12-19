@@ -42,6 +42,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/notifier"
 	"github.com/galaxy-io/filament/internal/modules/orchestrator"
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
+	"github.com/galaxy-io/filament/internal/modules/streamjanitor"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
 	"github.com/galaxy-io/filament/internal/modules/webhookretention"
@@ -218,7 +219,8 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	}
 	sched := scheduler.New(scheduleStore)
 	deps := module.Deps{Bus: cfg.Bus, DataStore: cfg.Store, Secrets: cfg.Secrets, Sources: cfg.Sources, Sinks: cfg.Sinks, Worker: w, Log: cfg.Log, Functions: cfg.functions, FunctionBatch: cfg.functionBatch}
-	modules := []module.Module{tracker.New(), engine.New(), orch, sched}
+	janitor := streamjanitor.New()
+	modules := []module.Module{tracker.New(), engine.New(), orch, sched, janitor}
 	if cfg.notifierEnabled {
 		modules = append(modules, notifier.New())
 	}
@@ -250,6 +252,7 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	}
 	streams.Start(ctx)
 	sched.Start(ctx)
+	janitor.Start(ctx)
 	if cfg.webhookRetention != nil {
 		cfg.webhookRetention.Start(ctx)
 	}

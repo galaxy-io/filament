@@ -287,6 +287,7 @@ WITH locked_stream AS MATERIALIZED (
   FROM replication_streams AS s
   WHERE s.id = $7
     AND s.tenant_id = $8
+    AND s.status <> 1
   FOR UPDATE
 ), target AS MATERIALIZED (
   SELECT r.id, r.status
@@ -356,6 +357,8 @@ type SaveStreamResourceCheckpointParams struct {
 	TenantID            string
 }
 
+// A retired stream (status 1) takes no position: no later run would resume from
+// it, and saving one would displace its successor's.
 func (q *Queries) SaveStreamResourceCheckpoint(ctx context.Context, arg SaveStreamResourceCheckpointParams) (int64, error) {
 	result, err := q.db.Exec(ctx, saveStreamResourceCheckpoint,
 		arg.PipelineID,

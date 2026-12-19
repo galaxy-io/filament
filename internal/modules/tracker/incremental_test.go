@@ -345,3 +345,35 @@ func TestReplayableJobStatePersistsPerRunBeforeCommit(t *testing.T) {
 		t.Fatal("commit did not promote state")
 	}
 }
+
+type retiredStreamStore struct{ *sqlite.Store }
+
+func (retiredStreamStore) SaveResourceCheckpoint(context.Context, filament.TenantID, filament.ResourceCheckpointState) error {
+	return fmt.Errorf("save: %w", filament.ErrStreamRetired)
+}
+
+// Redelivering the terminal fact cannot save a position a retired stream
+// refused, so the run is folded without it.
+func TestCompletionFoldsWhenTheStreamWasRetired(t *testing.T) {
+	ctx := context.Background()
+	store := retiredStreamStore{sqlite.NewMemory()}
+	request := filament.RunRequest{
+		PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+		ReplicationStream: &filament.StreamRef{ID: "stream", Generation: 1},
+		IngestionTypes:    map[string]filament.IngestionType{"": filament.IngestionCDCMerge},
+	}
+	if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning, Request: request}); err != nil {
+		t.Fatal(err)
+	}
+	m := New()
+	m.ds = store
+	m.cp[ckKey{run: "run-a", resource: "users"}] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
+	if err := m.apply(ctx, events.NewFact(events.RunCompleted,
+		events.Envelope{Tenant: "tenant", Run: "run-a"}, events.RunCompletedEvent{})); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.LoadRun(ctx, "tenant", "run-a")
+	if err != nil || state.Status != filament.RunCompleted {
+		t.Fatalf("run = %+v, %v; want completed", state, err)
+	}
+}

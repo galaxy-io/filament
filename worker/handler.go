@@ -119,3 +119,15 @@ func (h handler) PlanReplicationStream(ctx context.Context, req *connect.Request
 	}
 	return connect.NewResponse(&workerv1.PlanReplicationStreamResponse{Plan: encoded}), nil
 }
+
+func (h handler) CleanupReplicationStream(ctx context.Context, req *connect.Request[workerv1.CleanupReplicationStreamRequest]) (*connect.Response[workerv1.CleanupReplicationStreamResponse], error) {
+	stream := filament.ReplicationStream{
+		ConsumerName:   req.Msg.GetConsumerName(),
+		ConsumerConfig: convert.StructMap(req.Msg.GetConsumerConfig()),
+	}
+	released, err := h.worker.CleanupReplicationStream(ctx, req.Msg.GetSource(), filament.NewConfig(convert.StructMap(req.Msg.GetConfig())), stream)
+	if err != nil {
+		return nil, connectError(err)
+	}
+	return connect.NewResponse(&workerv1.CleanupReplicationStreamResponse{Released: released}), nil
+}

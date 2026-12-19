@@ -756,7 +756,20 @@ func (m *Module) persistCheckpoint(
 			return false, nil
 		}
 		if key, ok := state.Request.ResourceCheckpointKey(cp.Resource()); ok {
-			if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp}); err != nil {
+			err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp})
+			if errors.Is(err, filament.ErrStreamRetired) {
+				// Redelivering the fact cannot save it, and would stall every
+				// fact behind this one.
+				if m.log != nil {
+					m.log.Warn("position not saved; the run's replication stream was retired",
+						filament.Field{Key: "event.name", Value: "tracker.checkpoint.stream_retired"},
+						filament.Field{Key: "run_id", Value: string(run)},
+						filament.Field{Key: "resource_name", Value: cp.Resource()},
+						filament.Field{Key: "replication_stream_id", Value: key.ReplicationStreamID})
+				}
+				return false, nil
+			}
+			if err != nil {
 				return false, err
 			}
 			m.logCheckpointPersisted(run, cp, mode, "pipeline", reason)
