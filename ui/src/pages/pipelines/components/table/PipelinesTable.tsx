@@ -85,7 +85,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
     canSort: false,
     cell: ({ row }) => (
       <Text size={TextSize.BODY_SM} lineClamp={1}>
-        {row.lastRun ? formatRelativeTime(row.lastRun.requestedAt) : EMPTY_VALUE}
+        {formatRelativeTime(row.lastRun?.requestedAt)}
       </Text>
     ),
   },
@@ -128,7 +128,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
     canSort: false,
     cell: ({ row }) => (
       <Text size={TextSize.BODY_SM} family={FontFamily.MONO}>
-        {row.lastRun ? formatNumber(row.lastRun.records) : EMPTY_VALUE}
+        {formatNumber(row.lastRun?.records)}
       </Text>
     ),
   },
