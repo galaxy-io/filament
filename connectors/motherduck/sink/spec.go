@@ -24,7 +24,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 			Schematized:         true,
 			PreferredBatchRows:  100_000,
 			PreferredBatchBytes: 64 << 20,
-			WritePolicies: filament.WriteCapabilities(
+			WritePolicies: writeCapabilities(
 				filament.IngestionFullReplace,
 				filament.IngestionFullAppend,
 				filament.IngestionFullUpsert,
@@ -33,4 +33,20 @@ func (s *Sink) Spec() filament.SinkSpec {
 			),
 		},
 	}
+}
+
+// writeCapabilities marks the staged modes durable only after Commit. Replace
+// and upsert batches sit in a run-scoped stage table until then, and reopening
+// the resource drops that stage, so a checkpoint saved at Apply would skip rows
+// that never reached the destination. Commit promotes each resource's stage in
+// one transaction. Append writes the destination directly.
+func writeCapabilities(types ...filament.IngestionType) []filament.WritePolicyCapability {
+	capabilities := filament.WriteCapabilities(types...)
+	for i := range capabilities {
+		if capabilities[i].Mode != filament.WriteAppend {
+			capabilities[i].Durability = filament.DurabilityAfterCommit
+			capabilities[i].Atomicity = filament.AtomicityResource
+		}
+	}
+	return capabilities
 }
