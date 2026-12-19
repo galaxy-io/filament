@@ -81,11 +81,13 @@ func (a *Server) GetRun(ctx context.Context, req *connect.Request[ingestionv1.Ge
 	resources := make([]*ingestionv1.RunResourceState, 0, len(state.Resources))
 	for _, resource := range state.Resources {
 		resources = append(resources, &ingestionv1.RunResourceState{
-			ResourceName: resource.Resource,
-			Status:       runStatusToProto(resource.Status),
-			Records:      resource.Records,
-			Bytes:        resource.Bytes,
-			Error:        resource.Error,
+			ResourceName:  resource.Resource,
+			Status:        runStatusToProto(resource.Status),
+			Records:       resource.Records,
+			Bytes:         resource.Bytes,
+			Error:         resource.Error,
+			AlteredValues: resource.AlteredValues(),
+			Conformed:     conformedToProto(resource.Conformed),
 		})
 	}
 	info, err := a.runInfo(ctx, state)

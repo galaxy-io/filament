@@ -30,7 +30,7 @@ func (s *Store) createPipeline(ctx context.Context, q *sqlcgen.Queries, p *inges
 	now := nowMillis()
 	err = q.CreatePipeline(ctx, sqlcgen.CreatePipelineParams{
 		PipelineID: p.GetId(), TenantID: p.GetTenantId(), Name: p.GetName(), Description: p.GetDescription(),
-		ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: boolToInt64(p.GetFailOnError()), CreatedAt: now, UpdatedAt: now,
+		ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: boolToInt64(p.GetFailOnError()), DisableConformance: boolToInt64(p.GetDisableConformance()), CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: create pipeline: %w", err)
@@ -122,9 +122,13 @@ func (s *Store) UpdatePipeline(ctx context.Context, p *ingestionv1.Pipeline) (*i
 	if p.FailOnError != nil {
 		setting = sql.NullInt64{Int64: boolToInt64(p.GetFailOnError()), Valid: true}
 	}
+	conformance := sql.NullInt64{}
+	if p.DisableConformance != nil {
+		conformance = sql.NullInt64{Int64: boolToInt64(p.GetDisableConformance()), Valid: true}
+	}
 	n, err := s.q.UpdatePipeline(ctx, sqlcgen.UpdatePipelineParams{
 		TenantID: p.GetTenantId(), PipelineID: p.GetId(), Name: p.GetName(), Description: p.GetDescription(),
-		ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: setting, UpdatedAt: nowMillis(),
+		ExecutionMode: int32(p.GetExecutionMode()), WorkerConfiguration: workerCfg, FailOnError: setting, DisableConformance: conformance, UpdatedAt: nowMillis(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: update pipeline: %w", err)
@@ -147,18 +151,18 @@ func (s *Store) LoadPipeline(ctx context.Context, tenant filament.TenantID, id s
 		return nil, fmt.Errorf("datastore/sqlite: get pipeline: %w", err)
 	}
 	return s.pipelineFromRow(ctx, tenant, row.ID, row.TenantID, row.Name, row.Description, row.CurrentVersionID,
-		row.ExecutionMode, row.WorkerConfiguration, row.FailOnError, row.CreatedAt, row.UpdatedAt, row.DeletedAt, row.CreatedByUserID, row.UpdatedByUserID, row.DeletedByUserID)
+		row.ExecutionMode, row.WorkerConfiguration, row.FailOnError, row.DisableConformance, row.CreatedAt, row.UpdatedAt, row.DeletedAt, row.CreatedByUserID, row.UpdatedByUserID, row.DeletedByUserID)
 }
 
 func (s *Store) pipelineFromRow(ctx context.Context, tenant filament.TenantID, id, tenantID, name, description string,
-	currentVersionID sql.NullString, execution int64, workerCfg string, failOnError, createdAt, updatedAt int64, deletedAt sql.NullInt64,
+	currentVersionID sql.NullString, execution int64, workerCfg string, failOnError, disableConformance, createdAt, updatedAt int64, deletedAt sql.NullInt64,
 	createdBy, updatedBy, deletedBy string,
 ) (*ingestionv1.Pipeline, error) {
 	if execution < math.MinInt32 || execution > math.MaxInt32 {
 		return nil, fmt.Errorf("datastore/sqlite: execution mode %d is outside the int32 range", execution)
 	}
-	setting := failOnError != 0
-	out := &ingestionv1.Pipeline{Id: id, TenantId: tenantID, Name: name, Description: description, ExecutionMode: ingestionv1.ExecutionMode(execution), FailOnError: &setting}
+	setting, conformanceOff := failOnError != 0, disableConformance != 0
+	out := &ingestionv1.Pipeline{Id: id, TenantId: tenantID, Name: name, Description: description, ExecutionMode: ingestionv1.ExecutionMode(execution), FailOnError: &setting, DisableConformance: &conformanceOff}
 	var err error
 	if currentVersionID.Valid && currentVersionID.String != "" {
 		out.CurrentVersion, err = s.loadPipelineVersionByID(ctx, tenant, id, currentVersionID.String)
@@ -291,7 +295,7 @@ func (s *Store) ListPipelines(ctx context.Context, f filament.PipelineFilter) ([
 	}
 	defer func() { _ = rows.Close() }()
 	type pipelineRow struct {
-		execution, failOnError                                                      int64
+		execution, failOnError, disableConformance                                  int64
 		id, tenantID, name, description, workerCfg, createdBy, updatedBy, deletedBy string
 		currentVersionID                                                            sql.NullString
 		createdAt, updatedAt                                                        int64
@@ -300,7 +304,7 @@ func (s *Store) ListPipelines(ctx context.Context, f filament.PipelineFilter) ([
 	var scanned []pipelineRow
 	for rows.Next() {
 		var r pipelineRow
-		if err := rows.Scan(&r.id, &r.tenantID, &r.name, &r.description, &r.currentVersionID, &r.execution, &r.workerCfg, &r.failOnError,
+		if err := rows.Scan(&r.id, &r.tenantID, &r.name, &r.description, &r.currentVersionID, &r.execution, &r.workerCfg, &r.failOnError, &r.disableConformance,
 			&r.createdAt, &r.updatedAt, &r.deletedAt, &r.createdBy, &r.updatedBy, &r.deletedBy); err != nil {
 			return nil, 0, fmt.Errorf("datastore/sqlite: scan pipeline: %w", err)
 		}
@@ -312,7 +316,7 @@ func (s *Store) ListPipelines(ctx context.Context, f filament.PipelineFilter) ([
 	out := make([]*ingestionv1.Pipeline, len(scanned))
 	for i, r := range scanned {
 		out[i], err = s.pipelineFromRow(ctx, filament.TenantID(r.tenantID), r.id, r.tenantID, r.name, r.description,
-			r.currentVersionID, r.execution, r.workerCfg, r.failOnError, r.createdAt, r.updatedAt, r.deletedAt, r.createdBy, r.updatedBy, r.deletedBy)
+			r.currentVersionID, r.execution, r.workerCfg, r.failOnError, r.disableConformance, r.createdAt, r.updatedAt, r.deletedAt, r.createdBy, r.updatedBy, r.deletedBy)
 		if err != nil {
 			return nil, 0, err
 		}

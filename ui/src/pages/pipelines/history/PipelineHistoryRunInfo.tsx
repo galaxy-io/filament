@@ -22,14 +22,15 @@ import {
 
 import PipelineRunStatus from "@/components/runs/PipelineRunStatus";
 
+import PipelineHistoryRunInfoAlteredColumn from "@/pages/pipelines/history/components/PipelineHistoryRunInfoAlteredColumn";
 import PipelineHistoryRunInfoConnectionColumn from "@/pages/pipelines/history/components/PipelineHistoryRunInfoConnectionColumn";
 import {
+  PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_ALTERED,
+  PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_SINK,
   PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_STATUS,
   PIPELINE_HISTORY_RUN_INFO_LOADING_WIDTH,
   PIPELINE_HISTORY_RUN_INFO_TABLE_INSET,
-  PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_DURATION,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_RECORDS,
-  PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VERSION,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VOLUME,
 } from "@/pages/pipelines/history/constants";
 import PipelineHistoryRunContinuousSummary from "@/pages/pipelines/history/PipelineHistoryRunContinuousSummary";
@@ -71,9 +72,7 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
       {
         id: "sink",
         header: "Sink",
-        width:
-          PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_DURATION +
-          PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VERSION,
+        width: PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_SINK,
         cell: () => <PipelineHistoryRunInfoConnectionColumn connectionId={sinkConnectionId} />,
       },
       {
@@ -87,6 +86,13 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
             {formatNumber(row.records)}
           </Text>
         ),
+      },
+      {
+        id: "altered",
+        header: "Altered",
+        width: PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_ALTERED,
+        align: "right",
+        cell: ({ row }) => <PipelineHistoryRunInfoAlteredColumn resource={row} />,
       },
       {
         id: "volume",
@@ -107,15 +113,25 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
   const resources = data?.snapshot?.resources ?? [];
   const isEmpty = resources.length === 0;
 
+  const altered = data?.snapshot?.run?.alteredValues ?? 0n;
   const table = (
-    <InfiniteTable<RunResourceState>
-      ariaLabel="Run resources"
-      columns={columns}
-      data={resources}
-      getRowId={(resource) => resource.resourceName}
-      size={InfiniteTableSize.SMALL}
-      inset={PIPELINE_HISTORY_RUN_INFO_TABLE_INSET}
-    />
+    <>
+      {altered > 0n && (
+        <Flex alignItems={AlignItems.CENTER} padding={12} fillWidth>
+          <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY}>
+            {formatNumber(altered)} {altered === 1n ? "value" : "values"} altered across this run
+          </Text>
+        </Flex>
+      )}
+      <InfiniteTable<RunResourceState>
+        ariaLabel="Run resources"
+        columns={columns}
+        data={resources}
+        getRowId={(resource) => resource.resourceName}
+        size={InfiniteTableSize.SMALL}
+        inset={PIPELINE_HISTORY_RUN_INFO_TABLE_INSET}
+      />
+    </>
   );
 
   const renderBody = () => {

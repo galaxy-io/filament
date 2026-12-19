@@ -7,7 +7,9 @@ import (
 	"maps"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/pipeline"
 	"github.com/galaxy-io/filament/rowmodel"
+	schemadrift "github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/transform"
 )
 
@@ -24,20 +26,45 @@ func (e *resourceError) Unwrap() error { return e.err }
 // schemas for each named resource. It is a no-op when the sink isn't
 // schema-aware. A transform is applied to the source schema before the CDC and
 // audit shaping, so the DDL matches what the pipeline writes.
-func ensureSchemas(ctx context.Context, snk filament.Sink, spec filament.RunSpec, schemas map[string]rowmodel.Schema, def *transform.Definition, contracts transform.Contracts) error {
+func ensureSchemas(ctx context.Context, snk filament.Sink, spec *filament.RunSpec, schemas map[string]rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, conformance *pipeline.Conformance, p *pipeline.Pipeline) error {
 	sch, ok := snk.(filament.Schematized)
 	if !ok {
 		return nil
 	}
+	if err := loadDestinations(ctx, conformance, snk, *spec, p); err != nil {
+		return err
+	}
+	if err := filterPreparation(spec, p); err != nil {
+		return err
+	}
 	for _, res := range spec.Resources {
-		if err := ensureSchema(ctx, sch, spec, schemas[res], def, contracts, res); err != nil {
-			return &resourceError{resource: res, err: err}
+		if err := ensureSchema(ctx, sch, *spec, schemas[res], def, contracts, conformance, res); err != nil {
+			failure := &resourceError{resource: res, err: err}
+			var block *schemadrift.BlockError
+			if ctx.Err() != nil || !errors.As(err, &block) || block.Resource != destinationOf(*spec, res) {
+				return failure
+			}
+			if err := p.FailPreparation(res, failure); err != nil {
+				return err
+			}
 		}
+	}
+	return filterPreparation(spec, p)
+}
+
+// Never pass an empty selection to a source that might interpret it as all.
+func filterPreparation(spec *filament.RunSpec, p *pipeline.Pipeline) error {
+	if q := p.Quarantined(); len(q) > 0 {
+		if allQuarantined(spec.Resources, q) {
+			return errEveryResourceFailed(q)
+		}
+		spec.Resources = healthyResources(spec.Resources, q)
+		spec.Resync = healthyResources(spec.Resync, q)
 	}
 	return nil
 }
 
-func ensureSchema(ctx context.Context, sch filament.Schematized, spec filament.RunSpec, schema rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, res string) error {
+func ensureSchema(ctx context.Context, sch filament.Schematized, spec filament.RunSpec, schema rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, conformance *pipeline.Conformance, res string) error {
 	ingestionType := filament.TypeFor(spec.IngestionTypes, res)
 	if def != nil {
 		if schema.Resource == "" {
@@ -53,6 +80,9 @@ func ensureSchema(ctx context.Context, sch filament.Schematized, spec filament.R
 	schema, err := auditSchema(schema, filament.IsCDCIngestion(ingestionType), ingestionType == filament.IngestionCDCAppend)
 	if err != nil {
 		return fmt.Errorf("schema for %q: %w", res, err)
+	}
+	if schema, err = landedSchema(conformance, res, schema); err != nil {
+		return err
 	}
 	destination, schema := destinationSchema(res, schema, spec.WritePolicies)
 	if err := sch.EnsureSchema(ctx, destination, schema); err != nil {

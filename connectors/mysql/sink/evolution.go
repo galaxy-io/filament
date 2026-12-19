@@ -7,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
+	"github.com/galaxy-io/filament/connectors/internal/dbprofile"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
 )
@@ -40,7 +44,7 @@ func validIdentifier(value string) bool {
 }
 
 // Checked mode uses compiler-owned SQL types, never arbitrary native DDL.
-func physicalSchema(resource string, model rowmodel.Schema) (rowmodel.Schema, error) {
+func physicalSchema(resource string, model rowmodel.Schema, types []string) (rowmodel.Schema, error) {
 	if err := schema.Validate(model); err != nil {
 		return rowmodel.Schema{}, blocked(resource, err.Error())
 	}
@@ -48,8 +52,8 @@ func physicalSchema(resource string, model rowmodel.Schema) (rowmodel.Schema, er
 		return rowmodel.Schema{}, blocked(resource, "complete schema and valid table name required")
 	}
 	out := rowmodel.Schema{Resource: resource, Engine: engine, PrimaryKey: slices.Clone(model.PrimaryKey)}
-	for _, f := range model.Fields {
-		typ := columnType(f, false)
+	for i, f := range model.Fields {
+		typ := types[i]
 		logical := physicalLogical(typ)
 		if !validIdentifier(f.Name) || logical == rowmodel.LogicalUnknown || (logical != f.Logical && f.Logical != rowmodel.LogicalTimestampTZ) {
 			return out, blocked(resource, fmt.Sprintf("unsupported field %q of type %q", f.Name, f.Logical))
@@ -69,8 +73,10 @@ func normalizeType(typ string) string {
 	typ = strings.ToLower(strings.TrimSpace(typ))
 	// Integer display widths do not affect storage. tinyint(1) retains bool meaning.
 	for _, base := range []string{"smallint", "int", "bigint"} {
-		if typ == base+"(6)" || typ == base+"(11)" || typ == base+"(20)" {
-			return base
+		if width, ok := strings.CutPrefix(typ, base+"("); ok && strings.HasSuffix(width, ")") {
+			if _, err := strconv.ParseUint(strings.TrimSuffix(width, ")"), 10, 8); err == nil {
+				return base
+			}
 		}
 	}
 	return typ
@@ -90,9 +96,9 @@ func physicalLogical(typ string) rowmodel.LogicalType {
 		return rowmodel.LogicalFloat32
 	case "double":
 		return rowmodel.LogicalFloat64
-	case "longtext":
+	case "tinytext", "text", "mediumtext", "longtext":
 		return rowmodel.LogicalString
-	case "longblob":
+	case "tinyblob", "blob", "mediumblob", "longblob":
 		return rowmodel.LogicalBytes
 	case "date":
 		return rowmodel.LogicalDate
@@ -104,6 +110,21 @@ func physicalLogical(typ string) rowmodel.LogicalType {
 		return rowmodel.LogicalJSON
 	case "char(36)":
 		return rowmodel.LogicalUUID
+	}
+	if typ == "time" || strings.HasPrefix(typ, "time(") {
+		return rowmodel.LogicalTime
+	}
+	if typ == "timestamp" || strings.HasPrefix(typ, "timestamp(") {
+		return rowmodel.LogicalTimestampTZ
+	}
+	if typ == "datetime" || strings.HasPrefix(typ, "datetime(") {
+		return rowmodel.LogicalTimestamp
+	}
+	if strings.HasPrefix(typ, "binary(") || strings.HasPrefix(typ, "varbinary(") {
+		return rowmodel.LogicalBytes
+	}
+	if strings.HasPrefix(typ, "char(") || strings.HasPrefix(typ, "varchar(") {
+		return rowmodel.LogicalString
 	}
 	if strings.HasPrefix(typ, "decimal(") {
 		return rowmodel.LogicalDecimal
@@ -260,4 +281,120 @@ func (t *Sink) validateTable(ctx context.Context, tx *sql.Tx, tbl *table, b *arr
 	}
 	schema.Observe(ctx, "sink", b.Resource, schema.Strict, diff)
 	return schema.Strict.Check(b.Resource, diff)
+}
+
+// DestinationColumns reads sizing and protection metadata independently of
+// schema policy. Reconciliation still verifies the table under its lock.
+func (t *Sink) DestinationColumns(ctx context.Context, resource string) (conform.Destination, error) {
+	model := conform.Destination{Schema: rowmodel.Schema{Resource: resource, Engine: engine}, FoldNames: true}
+	rows, err := t.db.QueryContext(ctx, `SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE='YES',COLUMN_KEY='PRI'
+ FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=?`, t.database, resource)
+	if err != nil {
+		return model, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var f rowmodel.Field
+		var key bool
+		if err := rows.Scan(&f.Name, &f.Native, &f.Nullable, &key); err != nil {
+			return model, err
+		}
+		if strings.HasPrefix(f.Native, "enum(") {
+			labels, err := dbprofile.MySQLEnumLabels(f.Native)
+			if err != nil {
+				return model, err
+			}
+			model.Add(f.Name, conform.Enum{Labels: labels})
+		}
+		if key {
+			model.PrimaryKey = append(model.PrimaryKey, f.Name)
+		}
+		if err := addLiveColumn(&model, f); err != nil {
+			return model, err
+		}
+	}
+	return model, rows.Err()
+}
+
+func addLiveColumn(model *conform.Destination, f rowmodel.Field) error {
+	f.Native = normalizeType(f.Native)
+	f.Logical = physicalLogical(f.Native)
+	if f.Logical == rowmodel.LogicalTimestampTZ {
+		model.Add(f.Name, conform.Temporal{Min: new(time.Unix(1, 0)), Max: new(time.Unix(2147483647, 999_999_000))})
+	}
+	if bounds, ok := integerBounds(f.Native); ok {
+		model.Add(f.Name, bounds)
+	}
+	switch {
+	case f.Logical == rowmodel.LogicalTime || f.Logical == rowmodel.LogicalTimestamp || f.Logical == rowmodel.LogicalTimestampTZ:
+		digits := 0
+		if _, mod, ok := strings.Cut(f.Native, "("); ok {
+			if _, err := fmt.Sscanf(mod, "%d)", &digits); err != nil {
+				return err
+			}
+		}
+		f.Resolution = 1
+		for i := digits; i < 6; i++ {
+			f.Resolution *= 10
+		}
+	case strings.HasPrefix(f.Native, "char("), strings.HasPrefix(f.Native, "binary("):
+		kind, size, _ := strings.Cut(f.Native, "(")
+		var width int
+		if _, err := fmt.Sscanf(size, "%d)", &width); err != nil {
+			return err
+		}
+		if kind == "char" {
+			model.Add(f.Name, conform.Text{NUL: true, MaxChars: width, TrimSpaces: true})
+		} else {
+			model.Add(f.Name, conform.Binary{MaxBytes: width, Fixed: true})
+		}
+	case f.Native == "tinytext" || f.Native == "text" || f.Native == "mediumtext":
+		model.Add(f.Name, conform.Text{NUL: true, MaxBytes: lobLimit(f.Native)})
+	case f.Native == "tinyblob" || f.Native == "blob" || f.Native == "mediumblob":
+		model.Add(f.Name, conform.Binary{MaxBytes: lobLimit(f.Native)})
+	case strings.HasPrefix(f.Native, "varbinary("):
+		if _, err := fmt.Sscanf(f.Native, "varbinary(%d)", &f.Length); err != nil {
+			return err
+		}
+	case strings.HasPrefix(f.Native, "varchar("):
+		if _, err := fmt.Sscanf(f.Native, "varchar(%d)", &f.Length); err != nil {
+			return err
+		}
+	case strings.HasPrefix(f.Native, "decimal("):
+		if _, err := fmt.Sscanf(f.Native, "decimal(%d,%d)", &f.Precision, &f.Scale); err != nil {
+			return err
+		}
+	}
+	model.Fields = append(model.Fields, f)
+	return nil
+}
+
+func lobLimit(native string) int {
+	switch native {
+	case "tinytext", "tinyblob":
+		return 1<<8 - 1
+	case "mediumtext", "mediumblob":
+		return 1<<24 - 1
+	default:
+		return 1<<16 - 1
+	}
+}
+
+func integerBounds(native string) (conform.IntegerRange, bool) {
+	base, _, _ := strings.Cut(native, " ")
+	base, _, _ = strings.Cut(base, "(")
+	bits := map[string]int{"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 64}[base]
+	if bits == 0 || native == "tinyint(1)" {
+		return conform.IntegerRange{}, false
+	}
+	if strings.Contains(native, "unsigned") {
+		if bits == 64 {
+			return conform.IntegerRange{Unsigned64: true}, true
+		}
+		return conform.IntegerRange{Max: 1<<bits - 1}, true
+	}
+	if bits == 8 || bits == 24 {
+		return conform.IntegerRange{Min: -(1 << (bits - 1)), Max: 1<<(bits-1) - 1}, true
+	}
+	return conform.IntegerRange{}, false
 }

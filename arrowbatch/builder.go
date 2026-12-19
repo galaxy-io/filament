@@ -45,6 +45,7 @@ type Builder struct {
 	rows     int     // rows in the open chunk
 	bytes    int64   // value bytes in the open chunk
 	ops      []rowmodel.Operation
+	flagged  []Flag
 	last     rowmodel.Meta
 	total    int // rows ever completed, for the coarse completion marker
 	err      error
@@ -124,6 +125,23 @@ func (b *Builder) Null() {
 		b.bytes += b.widths[b.cur]
 		b.cur++
 	}
+}
+
+// NullBecause records why a source substituted a null in this chunk.
+func (b *Builder) NullBecause(rule string) {
+	column := b.cur
+	b.Null()
+	if b.err != nil {
+		return
+	}
+	name := b.schema.Field(column).Name
+	for i := range b.flagged {
+		if b.flagged[i].Column == name && b.flagged[i].Rule == rule {
+			b.flagged[i].Values++
+			return
+		}
+	}
+	b.flagged = append(b.flagged, Flag{Column: name, Rule: rule, Values: 1})
 }
 
 // Bool appends a boolean.
@@ -410,6 +428,7 @@ func (b *Builder) Close() error {
 	}
 	b.cols = nil
 	b.ops = nil
+	b.flagged = nil
 	b.rows = 0
 	b.cur = 0
 	return nil
@@ -436,6 +455,7 @@ func (b *Builder) flush() error {
 	out := NewBatch(rec, takeOperations(b.ops))
 	out.Last = b.last
 	out.Last.Key = slices.Clone(b.last.Key)
+	out.Flagged, b.flagged = b.flagged, nil
 	// The next chunk is likely the size of this one. A stream flushes at every
 	// source transaction, and a sink may hold thousands of those few-row chunks
 	// until it commits.

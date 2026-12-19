@@ -1,6 +1,7 @@
 package filament
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // RunSpec is the fully resolved execution plan for one run — what a Runtime
@@ -264,6 +266,11 @@ type RunOptions struct {
 	// failed under isolation. 0 leaves the count unbounded.
 	MaxFailedResources int `json:",omitempty"`
 
+	// DisableConformance fails a resource on the first value the sink's types
+	// cannot store, instead of altering the value to its best fit and
+	// counting it. Lossless changes, such as widening an integer, still apply.
+	DisableConformance bool `json:",omitempty"`
+
 	// CheckpointEvery is how many written batches advance the cursor before it is
 	// persisted (0 → DefaultCheckpointEvery). Larger values cut DataStore writes at
 	// the cost of more redundant re-reads on resume (harmless: the sink is idempotent).
@@ -454,6 +461,59 @@ type ResourceState struct {
 	Records  int64
 	Bytes    int64
 	Error    string
+	// Conformed counts the values altered to fit the sink's types, one entry
+	// per column and rule. It carries no row values.
+	Conformed []ConformedValues
+}
+
+// ConformedValues counts the values one conformance rule altered in one
+// column of a resource over a run.
+type ConformedValues = rowmodel.ConformedValues
+
+// AddConformed folds a batch's alteration count into the resource's totals.
+func (r *ResourceState) AddConformed(column, rule, action string, values, repeated int64) {
+	for i := range r.Conformed {
+		if c := &r.Conformed[i]; c.Column == column && c.Rule == rule && c.Action == action {
+			c.Values += values
+			c.Repeated += repeated
+			return
+		}
+	}
+	r.Conformed = append(r.Conformed, ConformedValues{Column: column, Rule: rule, Action: action, Values: values, Repeated: repeated})
+}
+
+// EncodeConformed renders alteration counts for a DataStore column. No counts
+// render as "", which a store keeps as NULL.
+func EncodeConformed(counts []ConformedValues) (string, error) {
+	if len(counts) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(counts)
+	if err != nil {
+		return "", fmt.Errorf("encode conformance counts: %w", err)
+	}
+	return string(raw), nil
+}
+
+// DecodeConformed reads what EncodeConformed wrote.
+func DecodeConformed(raw string) ([]ConformedValues, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var counts []ConformedValues
+	if err := json.Unmarshal([]byte(raw), &counts); err != nil {
+		return nil, fmt.Errorf("decode conformance counts: %w", err)
+	}
+	return counts, nil
+}
+
+// AlteredValues is the number of values altered across every column and rule.
+func (r ResourceState) AlteredValues() int64 {
+	var total int64
+	for _, c := range r.Conformed {
+		total += c.Values - c.Repeated
+	}
+	return total
 }
 
 // RunFilter narrows a DataStore run listing; zero fields match everything.
