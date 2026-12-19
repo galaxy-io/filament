@@ -6,6 +6,7 @@ description: "A read mode decides what Filament reads from the source. A write m
 
 Every route in a pipeline pairs one read mode with one write mode. Filament checks the pair before any data moves.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="Rows move from your source through Filament to your sink. The read mode decides what is read and the write mode decides how rows land.">
   <div className="gx-flow-group">
     <div className="gx-flow-label">One route in a pipeline</div>
@@ -18,6 +19,13 @@ Every route in a pipeline pairs one read mode with one write mode. Filament chec
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  Rows move from your source through Filament to your sink. The read mode decides what is read and the write mode decides how rows land.
+
+  1. One route in a pipeline: Your source (read mode sets what is read), Filament (checks the pair first), Your sink (write mode sets how rows land)
+</Visibility>
 
 ## Read modes
 
@@ -27,26 +35,53 @@ The read mode sets what each run takes from the source.
   <Card title="Full">
     Reads every selected row, every run.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Deletes</span><span>Only with replace writes</span></div>
       <div><span>Best for</span><span>A fresh copy every time</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Deletes | Only with replace writes |
+      | Best for | A fresh copy every time |
+    </Visibility>
   </Card>
   <Card title="Incremental">
     Reads only the rows past a saved cursor column.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Deletes</span><span>Not seen</span></div>
       <div><span>Best for</span><span>New and changed rows, cheaply</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Deletes | Not seen |
+      | Best for | New and changed rows, cheaply |
+    </Visibility>
   </Card>
   <Card title="CDC">
     Reads the ordered change stream from the database log.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Deletes</span><span>Seen</span></div>
       <div><span>Best for</span><span>Deletes and exact transaction order</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Deletes | Seen |
+      | Best for | Deletes and exact transaction order |
+    </Visibility>
   </Card>
 </CardGroup>
 
@@ -58,34 +93,70 @@ The write mode sets what the sink ends up with.
   <Card title="Append">
     Adds every row it reads. The sink keeps every version of a row.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Reads</span><span>Full, incremental or CDC</span></div>
       <div><span>Primary key</span><span>Not needed for full or incremental</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Reads | Full, incremental or CDC |
+      | Primary key | Not needed for full or incremental |
+    </Visibility>
   </Card>
   <Card title="Replace">
     Swaps in a new snapshot. The sink matches the source as of that run.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Reads</span><span>Full</span></div>
       <div><span>Primary key</span><span>Not needed</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Reads | Full |
+      | Primary key | Not needed |
+    </Visibility>
   </Card>
   <Card title="Upsert">
-    Keeps the current row for each primary key.
+    Keeps the current row for each primary key. A newer row overwrites the older one.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Reads</span><span>Full or incremental</span></div>
       <div><span>Primary key</span><span>Needed</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Reads | Full or incremental |
+      | Primary key | Needed |
+    </Visibility>
   </Card>
   <Card title="Merge">
     Applies inserts, updates and deletes in order. The sink is an exact replica.
 
+    <Visibility for="humans">
     <div className="gx-facts">
       <div><span>Reads</span><span>CDC</span></div>
       <div><span>Primary key</span><span>Needed</span></div>
     </div>
+    </Visibility>
+
+    <Visibility for="agents">
+      | | |
+      | --- | --- |
+      | Reads | CDC |
+      | Primary key | Needed |
+    </Visibility>
   </Card>
 </CardGroup>
 

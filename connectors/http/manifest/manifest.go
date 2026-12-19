@@ -478,12 +478,13 @@ type UnwrapSpec struct {
 	Remainder string   `yaml:"remainder"`
 }
 
-// EmptyResponseSpec recognizes an API's empty-result error by status and an
-// exact array of messages. It applies only to the resource that declares it.
+// EmptyResponseSpec matches a resource's empty-result error by status and
+// exact messages. StatusOnly explicitly accepts any body for a 404.
 type EmptyResponseSpec struct {
 	Status     int      `yaml:"status"`
-	BodyPath   string   `yaml:"body_path"`
-	BodyEquals []string `yaml:"body_equals"`
+	StatusOnly bool     `yaml:"status_only,omitempty"`
+	BodyPath   string   `yaml:"body_path,omitempty"`
+	BodyEquals []string `yaml:"body_equals,omitempty"`
 }
 
 // ErrorSpec configures detection of errors wrapped in 200 responses.
@@ -521,6 +522,8 @@ type PaginationSpec struct {
 	LimitParam       string `yaml:"limit_param,omitempty"`
 	PageSize         int    `yaml:"page_size,omitempty"`
 	OffsetInjectInto string `yaml:"offset_inject_into,omitempty"`
+	VerifyBoundary   bool   `yaml:"verify_boundary,omitempty"`
+	NextOffsetPath   string `yaml:"next_offset_path,omitempty"`
 
 	// page-number
 	PageParam      string `yaml:"page_param,omitempty"`
@@ -637,12 +640,14 @@ func (p *PaginationSpec) decodeLastRecord(value *yaml.Node) error {
 
 func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	var spec struct {
-		Start        int    `yaml:"start"`
-		PageSizeFrom string `yaml:"page_size_from"`
-		More         string `yaml:"more"`
-		Offset       string `yaml:"offset"`
-		Limit        string `yaml:"limit"`
-		PageSize     int    `yaml:"page_size"`
+		Start          int    `yaml:"start"`
+		PageSizeFrom   string `yaml:"page_size_from"`
+		More           string `yaml:"more"`
+		VerifyBoundary bool   `yaml:"verify_boundary"`
+		Next           string `yaml:"next"`
+		Offset         string `yaml:"offset"`
+		Limit          string `yaml:"limit"`
+		PageSize       int    `yaml:"page_size"`
 	}
 	if err := value.Decode(&spec); err != nil {
 		return err
@@ -653,7 +658,11 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 		return fmt.Errorf("offset pagination fields must share a query, body, or state target")
 	}
 	p.Start, p.PageSizeFrom = spec.Start, spec.PageSizeFrom
-	p.HasMorePath = spec.More
+	if spec.More != "" && spec.Next != "" {
+		return fmt.Errorf("offset pagination cannot combine more and next")
+	}
+	p.VerifyBoundary = spec.VerifyBoundary
+	p.HasMorePath, p.NextOffsetPath = spec.More, spec.Next
 	p.Type, p.OffsetParam, p.LimitParam, p.PageSize, p.OffsetInjectInto = "offset", offsetParam, limitParam, spec.PageSize, offsetTarget
 	return nil
 }
@@ -708,6 +717,9 @@ func paginationTarget(field string) (string, string) {
 
 // IncrementalSpec configures watermark-based incremental extraction.
 type IncrementalSpec struct {
+	// BodyValue wraps a watermark in a JSON object or array at StartParam.
+	// Omit the entire parameter until a lower bound is available.
+	BodyValue        any    `yaml:"body_value,omitempty"`
 	CommitOnComplete bool   `yaml:"commit_on_complete,omitempty"`
 	ValueSuffix      string `yaml:"value_suffix,omitempty"`
 	// ResponseCursor persists an opaque terminal response token across runs.

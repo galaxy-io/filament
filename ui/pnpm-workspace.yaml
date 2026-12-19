@@ -10,6 +10,7 @@ overrides:
   # Patched releases of vulnerable transitive dependencies.
   happy-dom: ^21.0.4
   minimatch@>=7: ^11.0.8
+  semver@6: ^6.3.2
   seroval: ^1.6.11
   source-map-js: ^1.2.2
   ws@8: ^8.23.0

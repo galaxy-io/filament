@@ -100,8 +100,8 @@ Instance.
 EXEC sys.sp_cdc_enable_db;
 ```
 
-The capture wait after an initial snapshot needs
-`VIEW DATABASE PERFORMANCE STATE` on Azure SQL Database. On Managed Instance it
+The capture wait after an initial snapshot, and a continuous stream that
+copies tables, need `VIEW DATABASE PERFORMANCE STATE` on Azure SQL Database. On Managed Instance it
 also needs `VIEW SERVER PERFORMANCE STATE`, granted in `master`, as on SQL
 Server 2022.
 
