@@ -87,7 +87,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 				return err
 			}
 		}
-		cfg.RowsEventDecodeFunc = s.decodeTracked(run.tracked)
+		cfg.RowsEventDecodeFunc = decodeRowsHeader
 	}
 	if start.Contain(watermark) {
 		return run.pushStreamMarks(ctx, s, mark(start))
@@ -103,6 +103,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 	}
 
 	g := &gtidStream{flavor: s.flavor, committed: start.Clone()}
+	defer g.held.reset()
 	// A row event belongs to the in-flight transaction; it was delivered already
 	// when the resource's floor contains that transaction.
 	run.skip = func(resource string) bool {
@@ -127,7 +128,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 		// Truncated: mark every resource at the committed cursor so a resource
 		// that saw no rows this cycle (a just-bootstrapped one in particular)
 		// resumes from here rather than bootstrapping again.
-		if limited && g.mayStop() || g.committed.Contain(watermark) {
+		if limited || g.committed.Contain(watermark) {
 			return run.pushStreamMarks(ctx, s, mark(g.committed))
 		}
 	}
@@ -145,12 +146,29 @@ type gtidStream struct {
 	// was delivered already.
 	standalone, resent bool
 	last               string
-	captured           capturedRows
+	held               heldRows
 }
 
-// mayStop reports whether a run at its row limit can end here. A MariaDB
-// transaction is read to its end, which may roll its rows back.
-func (g *gtidStream) mayStop() bool { return g.flavor != flavorMariaDB || g.inflight == "" }
+// hold keeps an event of a table the transaction in flight has yet to deliver.
+func (g *gtidStream) hold(s *Source, run *cdcRun, table *replication.TableMapEvent, ev *replication.BinlogEvent) error {
+	wanted := func(name string) bool { return !run.skip(name) }
+	return holdCaptured(s, &g.held, run.tracked, wanted, table, ev)
+}
+
+// commit delivers the rows the transaction in flight held and folds it, and
+// reports a run that reached its row limit. Only MariaDB holds rows.
+func (g *gtidStream) commit(ctx context.Context, s *Source, run *cdcRun) (bool, error) {
+	limited := false
+	err := g.held.replay(ctx, s.binlogConfig(), func(typ replication.EventType, e *replication.RowsEvent) error {
+		full, err := run.pushRowsEvent(ctx, s, typ, e, gtidCursor(g.committed))
+		limited = limited || full
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return limited, g.fold()
+}
 
 // fold adds the in-flight transaction to the delivered set.
 func (g *gtidStream) fold() error {
@@ -168,8 +186,10 @@ func (g *gtidStream) fold() error {
 // apply reads one event, and reports a run that reached its row limit.
 func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *replication.BinlogEvent) (bool, error) {
 	switch e := ev.Event.(type) {
+	case *replication.FormatDescriptionEvent:
+		g.held.format = ev.RawData
 	case *replication.MariadbGTIDEvent:
-		return false, g.beginMariaDB(run, e)
+		return g.beginMariaDB(ctx, s, run, e)
 	case *replication.GTIDEvent:
 		// Header of the next transaction: the previous one (if any) is fully
 		// delivered — fold it before tracking the new in-flight GTID.
@@ -185,10 +205,10 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 			return false, s.flavor.cdcErrorf("parse gtid %q: %w", g.inflight, err)
 		}
 	case *replication.XIDEvent:
-		return false, g.fold() // transaction commit
+		return g.commit(ctx, s, run)
 	case *replication.QueryEvent:
 		if s.flavor == flavorMariaDB {
-			return false, g.mariadbStatement(s, run, e)
+			return g.mariadbStatement(ctx, s, run, e)
 		}
 		xa := xaKindOf(string(e.Query))
 		switch {
@@ -210,16 +230,22 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		return false, s.flavor.errStatementChange()
 	case *replication.GenericEvent:
 		if isXAPrepare(ev) {
+			// Committed while run.xa still marks the rows, which refuses them.
+			full, err := g.commit(ctx, s, run)
 			run.xa = false
-			return false, g.fold()
+			return full, err
+		}
+	case *replication.TableMapEvent:
+		if s.flavor == flavorMariaDB {
+			return false, g.hold(s, run, e, ev)
 		}
 	case *replication.RowsEvent:
+		if s.flavor == flavorMariaDB {
+			return false, g.hold(s, run, e.Table, ev)
+		}
 		// Records carry the committed-set cursor: resuming from it replays the
 		// current (uncommitted-at-cursor-time) transaction in full.
-		before := run.emitted
-		full, err := run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(g.committed))
-		g.captured.add(string(e.Table.Table), run.emitted-before)
-		return full, err
+		return run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(g.committed))
 	}
 	return false, nil
 }

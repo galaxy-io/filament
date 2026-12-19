@@ -44,7 +44,9 @@ type LogTransport[E any] interface {
 	Close(ctx context.Context) error
 }
 
-// LogDecoder turns log events into controls and rows. Only Read calls it.
+// LogDecoder turns log events into controls and rows. Only Read calls it. One
+// that keeps resources between events also has a Release method, which Close
+// calls once the pump has stopped.
 type LogDecoder[E any] interface {
 	// Decode applies one event to out. A transaction's rows sit between its
 	// TxnBegin and TxnEnd controls, which the decoder writes.
@@ -541,6 +543,11 @@ func (s *LogSession[E]) Close(ctx context.Context) error {
 	}
 	select {
 	case <-s.done:
+		// A decoder that keeps resources between events lets them go here,
+		// where nothing reads any more.
+		if d, ok := s.opts.Decoder.(interface{ Release() }); ok {
+			d.Release()
+		}
 		err := s.pumpErr
 		s.lifecycle.MarkClosed(err)
 		return err

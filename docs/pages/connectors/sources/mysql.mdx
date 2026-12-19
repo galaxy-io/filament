@@ -156,10 +156,13 @@ again.
 
 1. Leave `snapshot_mode` at `initial`. With `none`, nothing copies the table, and
    the destination never gets what the stopped change did
-2. With merge writes, empty the destination table. Copying it again does not
-   remove rows the source no longer has. Keep an append destination, which holds
-   history
-3. For a bounded pipeline,
+2. With merge writes, empty the destination of every table that will be copied
+   again. Copying a table does not remove rows the source no longer has. A
+   bounded resync copies one table. A fresh stream copies every table on the
+   pipeline, so empty them all and not only the stopped one
+3. Keep an append destination, which holds history. After a fresh stream, it has
+   no record of what any of its tables changed while the pipeline was stopped
+4. For a bounded pipeline,
    [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) the table.
    For a continuous pipeline, a table resync keeps the stream position and reads
    the same change again, so start a fresh stream, such as with a new pipeline

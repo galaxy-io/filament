@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -55,11 +56,19 @@ WHERE c.CONSTRAINT_SCHEMA = ? AND c.TABLE_NAME = ? AND c.LEVEL = 'Column' AND k.
 	return out, rows.Err()
 }
 
+// constant matches a column name that, printed bare, reads as a constant.
+var constant = regexp.MustCompile(`(?i)^(\d+(e\d+)?|0x[0-9a-f]+|0b[01]+|null)$`)
+
 // isJSONCheck reports whether clause is json_valid of column alone. The server
 // quotes the name as the reading session's sql_mode says, and not at all under
-// sql_quote_show_create=OFF unless it has to.
+// sql_quote_show_create=OFF unless it has to. A bare name that reads as a
+// constant is one: json_valid(1) checks no column.
 func isJSONCheck(clause, column string) bool {
-	for _, quote := range []string{"`", `"`, ""} {
+	quotes := []string{"`", `"`, ""}
+	if constant.MatchString(column) {
+		quotes = quotes[:2]
+	}
+	for _, quote := range quotes {
 		name := column
 		if quote != "" {
 			name = quote + strings.ReplaceAll(column, quote, quote+quote) + quote

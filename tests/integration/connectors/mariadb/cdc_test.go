@@ -351,42 +351,54 @@ func TestMariaDBChangeCaptureRefusesUnreadableTables(t *testing.T) {
 }
 
 // Once a transaction also wrote a table that cannot roll back, the binlog keeps
-// the changes it rolled back.
-func TestMariaDBChangeCaptureRefusesRolledBackChanges(t *testing.T) {
+// the changes it rolled back. Only what committed is delivered.
+func TestMariaDBChangeCaptureSkipsRolledBackChanges(t *testing.T) {
 	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
-		exec(ctx, t, db.DB, "CREATE TABLE loose (id int PRIMARY KEY) ENGINE=MyISAM; CREATE TABLE aside (id int PRIMARY KEY)")
-		for i, changes := range [][]string{
-			{"BEGIN", "SAVEPOINT a", "INSERT INTO %s VALUES (7)", "INSERT INTO loose VALUES (1)", "ROLLBACK TO a", "ROLLBACK"},
-			{"BEGIN", "INSERT INTO %s VALUES (7)", "SAVEPOINT a", "INSERT INTO %s VALUES (8)", "INSERT INTO loose VALUES (2)", "ROLLBACK TO a", "COMMIT"},
-		} {
-			table := fmt.Sprintf("undone_%d", i)
-			exec(ctx, t, db.DB, "CREATE TABLE "+table+" (id int PRIMARY KEY)")
-			c := newCapture(t, db, table)
-			c.run(ctx)
-			for n, statement := range changes {
-				changes[n] = strings.ReplaceAll(statement, "%s", table)
-			}
-			statements(ctx, t, db.DB, changes...)
-			// A row limit does not end the run before the rollback is read.
-			for _, limit := range []int{0, 1} {
-				out := &testutil.CollectSink{}
-				err := c.read(ctx, out, limit)
-				out.Release()
-				if err == nil || !strings.Contains(err.Error(), "were rolled back") {
-					t.Errorf("%v at limit %d: error = %v, want a refusal of the rollback", changes, limit, err)
-				}
-			}
-		}
-
-		// A rollback that takes back no captured row is read past.
-		exec(ctx, t, db.DB, "CREATE TABLE stays (id int PRIMARY KEY)")
-		c := newCapture(t, db, "stays")
+		exec(ctx, t, db.DB, "CREATE TABLE loose (id int PRIMARY KEY) ENGINE=MyISAM; CREATE TABLE undone (id int PRIMARY KEY, body longtext)")
+		c := newCapture(t, db, "undone")
 		c.run(ctx)
-		statements(ctx, t, db.DB, "BEGIN", "INSERT INTO stays VALUES (9)", "SAVEPOINT a", "INSERT INTO aside VALUES (1)", "INSERT INTO loose VALUES (3)", "ROLLBACK TO a", "COMMIT")
-		if got, want := c.run(ctx), []string{"stays insert 9"}; !slices.Equal(got, want) {
+
+		statements(ctx, t, db.DB,
+			// Nothing of the first two commits.
+			"BEGIN", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (1)", "INSERT INTO loose VALUES (1)", "ROLLBACK TO a", "ROLLBACK",
+			"BEGIN", "INSERT INTO undone (id) VALUES (2)", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (3)", "INSERT INTO loose VALUES (2)", "ROLLBACK TO a", "ROLLBACK",
+			"BEGIN", "INSERT INTO undone (id) VALUES (4)", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (5)", "INSERT INTO loose VALUES (3)", "ROLLBACK TO a", "INSERT INTO undone (id) VALUES (6)", "COMMIT",
+			// The server quotes each name as the session says at the time.
+			"BEGIN", "SAVEPOINT `Sp One`", "INSERT INTO undone (id) VALUES (7)", "SAVEPOINT b", "INSERT INTO undone (id) VALUES (8)", "SET sql_mode = 'ANSI_QUOTES'",
+			"INSERT INTO loose VALUES (5)", `ROLLBACK TO "B"`, "COMMIT", "SET sql_mode = DEFAULT",
+		)
+		// A row limit does not deliver part of a transaction.
+		if got, want := c.runLimited(ctx, 1), []string{"undone insert 4", "undone insert 6"}; !slices.Equal(got, want) {
 			t.Fatalf("changes = %v, want %v", got, want)
 		}
-		c.same(ctx, "SELECT id FROM %s ORDER BY id", "stays")
+
+		// Larger than what is held in memory, on both sides of the savepoint.
+		statements(ctx, t, db.DB,
+			"BEGIN", "INSERT INTO undone SELECT seq, REPEAT('k', 1000000) FROM seq_101_to_120", "SAVEPOINT a",
+			"INSERT INTO undone SELECT seq, REPEAT('g', 1000000) FROM seq_201_to_220", "INSERT INTO loose VALUES (4)", "ROLLBACK TO a", "COMMIT",
+		)
+		want := []string{"undone insert 7"}
+		for id := 101; id <= 120; id++ {
+			want = append(want, fmt.Sprintf("undone insert %d", id))
+		}
+		if got := c.run(ctx); !slices.Equal(got, want) {
+			t.Fatalf("changes = %v, want %v", got, want)
+		}
+		c.same(ctx, "SELECT id, md5(body) FROM %s ORDER BY id", "undone")
+
+		// A captured table that cannot roll back keeps what was written to it.
+		exec(ctx, t, db.DB, "CREATE TABLE steady (id int PRIMARY KEY); CREATE TABLE stays (id int PRIMARY KEY) ENGINE=MyISAM")
+		mixed := newCapture(t, db, "steady", "stays")
+		mixed.config = map[string]any{"snapshot_mode": "none"}
+		mixed.run(ctx)
+		statements(ctx, t, db.DB,
+			"BEGIN", "INSERT INTO steady VALUES (1)", "SAVEPOINT a", "INSERT INTO steady VALUES (2)", "INSERT INTO stays VALUES (2)", "ROLLBACK TO a", "COMMIT",
+		)
+		got := mixed.run(ctx)
+		slices.Sort(got)
+		if want := []string{"stays insert 2", "steady insert 1"}; !slices.Equal(got, want) {
+			t.Fatalf("changes = %v, want %v", got, want)
+		}
 	})
 }
 

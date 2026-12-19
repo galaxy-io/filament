@@ -403,6 +403,17 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 	if len(planned) == 0 {
 		return nil, nil, nil
 	}
+	// A window is read from a snapshot, which matches the binlog position it
+	// names for InnoDB rows only. MySQL's stream has long read other engines.
+	if s.flavor == flavorMariaDB {
+		names := make([]string, len(planned))
+		for i, p := range planned {
+			names[i] = p.Name
+		}
+		if err := s.requireInnoDB(ctx, names); err != nil {
+			return nil, nil, err
+		}
+	}
 	work := &baselineWork{tables: map[string]*baselineTable{}}
 	for i, p := range planned {
 		dec := tracked[p.Name].dec

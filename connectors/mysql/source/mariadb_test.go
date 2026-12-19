@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"context"
 	"encoding/hex"
 	"slices"
 	"testing"
@@ -51,22 +52,26 @@ func TestMariaDBGroups(t *testing.T) {
 	}
 	g := &gtidStream{committed: mariadbSet(t, "0-1-10")}
 	run := &cdcRun{}
-	if err := g.beginMariaDB(run, gtid(11, mariadbPreparedXA)); err != nil || !run.xa || g.resent {
+	begin := func(e *replication.MariadbGTIDEvent) error {
+		_, err := g.beginMariaDB(context.Background(), &Source{flavor: flavorMariaDB}, run, e)
+		return err
+	}
+	if err := begin(gtid(11, mariadbPreparedXA)); err != nil || !run.xa || g.resent {
 		t.Fatalf("group 11: xa %t resent %t %v", run.xa, g.resent, err)
 	}
 	if err := g.fold(); err != nil || g.committed.String() != "0-1-11" {
 		t.Fatalf("committed %s %v", g.committed, err)
 	}
-	if err := g.beginMariaDB(run, gtid(11, 0)); err != nil || !g.resent || run.xa {
+	if err := begin(gtid(11, 0)); err != nil || !g.resent || run.xa {
 		t.Fatalf("resent group 11: resent %t %v", g.resent, err)
 	}
-	if err := g.beginMariaDB(run, gtid(12, replication.BINLOG_MARIADB_FL_STANDALONE)); err != nil || g.resent || !g.standalone {
+	if err := begin(gtid(12, replication.BINLOG_MARIADB_FL_STANDALONE)); err != nil || g.resent || !g.standalone {
 		t.Fatalf("group 12: resent %t standalone %t %v", g.resent, g.standalone, err)
 	}
 	if err := g.fold(); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.beginMariaDB(run, gtid(3, 0)); err == nil {
+	if err := begin(gtid(3, 0)); err == nil {
 		t.Fatal("a sequence that went back was accepted")
 	}
 }
@@ -165,53 +170,112 @@ func TestMariaDBExecutableComments(t *testing.T) {
 	}
 }
 
-func TestMariaDBRolledBackRows(t *testing.T) {
-	var c capturedRows
-	steps := []struct {
-		statement string
-		rows      int // captured rows read before the statement
-		want      string
+// Savepoint names MariaDB 10.11 takes for one may be the same, and names it
+// tells apart by more than case and accents are not.
+func TestSavepointNamesThatMayBeSame(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
 	}{
-		{"SAVEPOINT `a`", 1, ""},
-		{"ROLLBACK TO `a`", 0, ""},
-		{"ROLLBACK TO `a`", 1, "orders"},
-		{"SAVEPOINT `A`", 0, ""},
-		{"rollback to `a`", 0, ""},
-		{"COMMIT", 1, ""},
-		{"ROLLBACK TO `never`", 0, "orders"},
-		{"ROLLBACK", 0, "orders"},
-	}
-	for i, step := range steps {
-		c.add("orders", step.rows)
-		if got := c.statement(step.statement); got != step.want {
-			t.Errorf("step %d, %s = %q, want %q", i, step.statement, got, step.want)
+		{"E", "É", true},
+		{"CAFE", "CAFÉ", true},
+		{"S", "ß", true},
+		{"Σ", "ϲ", true},
+		{"T", "ẗ", true},
+		{"甲", "乙", false},
+		{"ДО", "ПО", false},
+		{"O", "О", false}, // Latin and Cyrillic
+		{"कु", "कृ", false},
+		{"SP1", "SP2", false},
+		{"A", "AA", false},
+	} {
+		if got := mayBeSame(c.a, c.b); got != c.same {
+			t.Errorf("mayBeSame(%q, %q) = %t, want %t", c.a, c.b, got, c.same)
 		}
-	}
-	var two capturedRows
-	two.statement("SAVEPOINT a")
-	two.add("orders", 1)
-	two.add("items", 1)
-	if got := two.statement("ROLLBACK TO a"); got != "items, orders" {
-		t.Errorf("rollback of two tables = %q", got)
-	}
-	var none capturedRows
-	none.add("orders", 0)
-	if got := none.statement("ROLLBACK"); got != "" {
-		t.Errorf("rollback without captured rows = %q", got)
 	}
 }
 
-// A run at its row limit reads a MariaDB transaction to its end, which may
-// roll the rows back.
-func TestRowLimitStops(t *testing.T) {
-	if (&gtidStream{flavor: flavorMariaDB, inflight: "0-1-2"}).mayStop() {
-		t.Error("mariadb stopped inside a transaction")
-	}
-	if !(&gtidStream{flavor: flavorMariaDB}).mayStop() {
-		t.Error("mariadb did not stop between transactions")
-	}
-	if !(&gtidStream{inflight: "uuid:2"}).mayStop() {
-		t.Error("mysql did not stop at its limit")
+// The held events follow savepoints and rollbacks, in memory and in the file
+// they move to.
+func TestHeldRows(t *testing.T) {
+	for name, limit := range map[string]int{"memory": 1 << 10, "file": 1, "moved to a file midway": 2} {
+		h := heldRows{limit: limit}
+		held := func() string {
+			if h.file == nil {
+				return string(h.mem)
+			}
+			got := make([]byte, h.end.size)
+			if _, err := h.file.ReadAt(got, 0); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return string(got)
+		}
+		for i, step := range []struct{ event, statement, want string }{
+			{event: "a", want: "a"},
+			{statement: "SAVEPOINT `one`", want: "a"},
+			{event: "b", want: "ab"},
+			{statement: "rollback to `ONE`", want: "a"},
+			{event: "c", want: "ac"},
+			{statement: "SAVEPOINT `two`", want: "ac"},
+			{event: "d", want: "acd"},
+			{statement: "ROLLBACK TO `two`", want: "ac"},
+			{statement: "COMMIT", want: "ac"},
+			{statement: "ROLLBACK", want: ""},
+			{event: "e", want: "e"},
+			// The quoting is the session's at each statement.
+			{statement: "SAVEPOINT `Sp One`", want: "e"},
+			{event: "f", want: "ef"},
+			{statement: `ROLLBACK TO "sp one"`, want: "e"},
+			{statement: "SAVEPOINT b", want: "e"},
+			{event: "g", want: "eg"},
+			{statement: "ROLLBACK TO `b`", want: "e"},
+		} {
+			if step.event != "" {
+				if err := h.add([]byte(step.event)); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			}
+			if err := h.statement(step.statement); err != nil {
+				t.Fatalf("%s step %d: %v", name, i, err)
+			}
+			if got := held(); got != step.want || h.end.events != len(step.want) {
+				t.Errorf("%s step %d: held %q as %d events, want %q", name, i, got, h.end.events, step.want)
+			}
+		}
+		if name != "memory" && h.file == nil {
+			t.Errorf("%s: nothing moved to a file", name)
+		}
+		if err := h.statement("ROLLBACK TO `never`"); err == nil || h.end.events != 1 {
+			t.Errorf("%s: a rollback to an unknown savepoint = %v, with %d events left", name, err, h.end.events)
+		}
+		// With nothing held, no name needs telling apart.
+		h.reset()
+		if err := h.statement("ROLLBACK TO `never`"); err != nil {
+			t.Errorf("%s: a rollback with nothing held: %v", name, err)
+		}
+		// A server that ignores accents takes e and é for one savepoint.
+		for _, step := range []struct{ event, statement string }{
+			{statement: "SAVEPOINT `e`"}, {event: "h"}, {statement: "SAVEPOINT `é`"}, {event: "i"},
+		} {
+			if step.event != "" {
+				if err := h.add([]byte(step.event)); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			}
+			if err := h.statement(step.statement); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if err := h.statement("ROLLBACK TO `e`"); err == nil {
+			t.Errorf("%s: a rollback past a name that may be the same was followed", name)
+		}
+		if err := h.statement("ROLLBACK TO `é`"); err != nil || h.end.events != 1 {
+			t.Errorf("%s: a rollback to the latest of them = %v, with %d events left", name, err, h.end.events)
+		}
+		h.reset()
+		if h.file != nil || h.end != (heldMark{}) || len(h.mem) != 0 {
+			t.Errorf("%s: reset left %d bytes", name, h.end.size)
+		}
 	}
 }
 

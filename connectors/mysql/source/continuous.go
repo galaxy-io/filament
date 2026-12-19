@@ -85,7 +85,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	// from before the last XID, replaying rows within this session.
 	config.DisableRetrySync = true
 	if s.flavor == flavorMariaDB {
-		config.RowsEventDecodeFunc = s.decodeTracked(trackedNames(tracked))
+		config.RowsEventDecodeFunc = decodeRowsHeader
 	}
 	syncer := replication.NewBinlogSyncer(config)
 	defer func() {
@@ -173,14 +173,6 @@ func (s *Source) streamTables(ctx context.Context, resources []string) (map[stri
 		tables[resource] = &streamTable{dec: dec}
 	}
 	return tables, nil
-}
-
-func trackedNames(tables map[string]*streamTable) map[string]bool {
-	names := make(map[string]bool, len(tables))
-	for name := range tables {
-		names[name] = true
-	}
-	return names
 }
 
 // semiSyncGrace is how long past its semi-synchronous timeout a server may
@@ -334,7 +326,7 @@ type binlogSession struct {
 	// hold every transaction read, empty until one is known.
 	standalone bool
 	covered    gomysql.Position
-	captured   capturedRows
+	held       heldRows
 }
 
 var (
@@ -403,6 +395,8 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		return step, nil
 	}
 	switch e := ev.Event.(type) {
+	case *replication.FormatDescriptionEvent:
+		s.held.format = ev.RawData
 	case *replication.MariadbGTIDEvent:
 		return step, s.beginMariaDB(ctx, e)
 	case *replication.GTIDEvent:
@@ -410,15 +404,19 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 	case *replication.GtidTaggedLogEvent:
 		// A transaction a writer tagged, on MySQL 8.4.
 		return step, s.begin(ctx, &e.GTIDEvent)
+	case *replication.TableMapEvent:
+		if s.flavor == flavorMariaDB {
+			return step, s.hold(e, ev)
+		}
 	case *replication.RowsEvent:
+		if s.flavor == flavorMariaDB {
+			return step, s.hold(e.Table, ev)
+		}
 		rows, err := s.rows(ev.Header.EventType, e)
-		s.captured.add(string(e.Table.Table), rows)
 		step.Rows = rows
 		return step, err
 	case *replication.XIDEvent:
-		at, err := s.commit(ctx)
-		step.Completed = at
-		return step, err
+		return s.deliver(ctx, step)
 	case *replication.QueryEvent:
 		return s.query(ctx, step, e)
 	case *replication.ExecuteLoadQueryEvent:
@@ -427,11 +425,34 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		}
 	}
 	if isXAPrepare(ev) {
-		at, err := s.commit(ctx)
-		step.Completed = at
-		return step, err
+		return s.deliver(ctx, step)
 	}
 	return step, nil
+}
+
+// hold keeps an event of a streamed table. A transaction read again is only
+// wanted for a table with a pending window.
+func (s *binlogSession) hold(table *replication.TableMapEvent, ev *replication.BinlogEvent) error {
+	wanted := func(name string) bool { return !s.replaying || s.baseline.table(name) != nil }
+	return holdCaptured(s.source, &s.held, s.tables, wanted, table, ev)
+}
+
+// Release lets go of the rows of a transaction the session stopped inside.
+func (s *binlogSession) Release() { s.held.reset() }
+
+// deliver writes the rows the transaction being read held, then commits it.
+// Only MariaDB holds rows.
+func (s *binlogSession) deliver(ctx context.Context, step streamkit.LogStep) (streamkit.LogStep, error) {
+	err := s.held.replay(ctx, s.source.binlogConfig(), func(typ replication.EventType, e *replication.RowsEvent) error {
+		rows, err := s.rows(typ, e)
+		step.Rows += rows
+		return err
+	})
+	if err != nil {
+		return step, err
+	}
+	step.Completed, err = s.commit(ctx)
+	return step, err
 }
 
 func (s *binlogSession) begin(ctx context.Context, e *replication.GTIDEvent) error {

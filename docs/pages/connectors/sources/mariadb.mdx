@@ -129,10 +129,11 @@ what to do next.
   `CREATE OR REPLACE TABLE`, or a partition statement that drops, empties,
   converts or swaps rows. MariaDB logs the statement without the rows it removes
 - A change inside an XA transaction
-- A change that was rolled back but stayed in the binlog. This happens when a
-  transaction rolls back to a savepoint and also wrote a table that cannot roll
-  back, such as a MyISAM table. The run may have written those rows before it
-  stopped
+- A `ROLLBACK TO` whose savepoint the run cannot tell, in a transaction that
+  also wrote a table that cannot roll back, such as a MyISAM table. Some MariaDB
+  versions ignore accents in savepoint names. So give each savepoint of a
+  transaction a name that differs in more than case and accents, and spell it
+  the same way in both statements. Quoting may differ
 - A change logged as a statement, or without all its columns, by a session that
   changed `binlog_format` or `binlog_row_image`. A statement does not say which
   tables it changed, so recover every table on the pipeline
@@ -156,6 +157,11 @@ Compressed binlog events, from `log_bin_compress=ON`, are read like any other.
 A primary-key-changing update is emitted as a delete of the old row plus an
 insert of the new one.
 
+A transaction's changes are written when it ends, without the ones it rolled
+back. MariaDB can keep rolled back changes in the binlog, so none are written
+before then. A transaction with more than 16 MiB of row events is held in the
+temporary directory of the process that reads it, which needs room for them.
+
 ### Recover a stopped table
 
 The change stays in the binlog, so fix its cause first. Then copy the table
@@ -163,10 +169,13 @@ again.
 
 1. Leave `snapshot_mode` at `initial`. With `none`, nothing copies the table, and
    the destination never gets what the stopped change did
-2. With merge writes, empty the destination table. Copying it again does not
-   remove rows the source no longer has. Keep an append destination, which holds
-   history
-3. For a bounded pipeline,
+2. With merge writes, empty the destination of every table that will be copied
+   again. Copying a table does not remove rows the source no longer has. A
+   bounded resync copies one table. A fresh stream copies every table on the
+   pipeline, so empty them all and not only the stopped one
+3. Keep an append destination, which holds history. After a fresh stream, it has
+   no record of what any of its tables changed while the pipeline was stopped
+4. For a bounded pipeline,
    [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) the table.
    For a continuous pipeline, a table resync keeps the stream position and reads
    the same change again, so start a fresh stream, such as with a new pipeline
@@ -194,7 +203,8 @@ primary-key ranges. Each window is its own write boundary, streamed changes are
 read between windows, and a restart resumes at the last certified window. A
 window is read from a snapshot whose own binlog position covers every
 transaction the stream has read, so a commit held back by semi-synchronous
-replication delays the window until the commit completes.
+replication delays the window until the commit completes. The tables copied this
+way must use InnoDB, whose rows alone match that position.
 
 A window is about 100 times `page_size` rows long. A window of wide rows holds
 fewer, up to `window_mib` MiB of row data. A single larger row lands alone.
@@ -216,9 +226,9 @@ current boundary, resume uses the saved position, and stop ends the execution.
   A few events stop a continuous worker until someone acts.
 
   - A truncate, drop or replacement of a streamed table, a partition statement
-    that moves its rows, a change to one inside an XA transaction, a rolled back
-    change that stayed in the binlog, or a change logged as a statement or
-    without all its columns. See
+    that moves its rows, a change to one inside an XA transaction, a savepoint
+    name the run cannot tell, or a change logged as a statement or without all its
+    columns. See
     [Recover a stopped table](#recover-a-stopped-table)
   - A column change to a streamed table. Review the schema and resync the table
   - A change logged without column names, after `binlog_row_metadata` was

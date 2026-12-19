@@ -98,6 +98,28 @@ func (d *fakeDecoder) Decode(ctx context.Context, out filament.StreamRecordSink,
 
 func (d *fakeDecoder) InTransaction() bool { return d.inTxn }
 
+type releasingDecoder struct {
+	fakeDecoder
+	released int
+}
+
+func (d *releasingDecoder) Release() { d.released++ }
+
+// A decoder that keeps resources between events lets them go when the session
+// closes, once.
+func TestLogSessionReleasesItsDecoder(t *testing.T) {
+	decoder := &releasingDecoder{}
+	s := startLogSession(t, &fakeTransport{events: make(chan fakeEvent)}, func(o *LogSessionOptions[fakeEvent]) { o.Decoder = decoder })
+	for range 2 {
+		if err := s.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if decoder.released != 1 {
+		t.Fatalf("released %d times, want once", decoder.released)
+	}
+}
+
 type controlLog struct {
 	filament.StreamRecordSink
 	controls []filament.Control

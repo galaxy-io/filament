@@ -5,6 +5,7 @@ package cdc_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -272,8 +273,6 @@ func TestMariaDBContinuousRefusesUnreadableChanges(t *testing.T) {
 		}{
 			{"truncated", []string{"TRUNCATE TABLE truncated"}, "was truncated"},
 			{"dropped", []string{"DROP TABLE dropped"}, "was dropped"},
-			{"undone", []string{"CREATE TABLE loose (id int) ENGINE=MyISAM", "BEGIN", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (7)", "INSERT INTO loose VALUES (1)", "ROLLBACK TO a", "ROLLBACK"}, "were rolled back"},
-			{"marked", []string{"CREATE TABLE spare (id int) ENGINE=MyISAM", "BEGIN", "SAVEPOINT a", "INSERT INTO marked (id) VALUES (7)", "INSERT INTO spare VALUES (1)", "ROLLBACK TO a", "COMMIT"}, "were rolled back"},
 			{"replaced", []string{"CREATE OR REPLACE TABLE replaced (id int PRIMARY KEY)"}, "CREATE OR REPLACE TABLE"},
 			{"prepared", []string{"XA START 'p'", "INSERT INTO prepared (id) VALUES (7)", "XA END 'p'", "XA PREPARE 'p'", "XA COMMIT 'p'"}, "XA transaction"},
 			{"partial", []string{"SET SESSION binlog_row_image = 'MINIMAL'", "DELETE FROM partial"}, "leaves out some of its columns"},
@@ -289,6 +288,49 @@ func TestMariaDBContinuousRefusesUnreadableChanges(t *testing.T) {
 			s.exec(tc.changes...)
 			s.failure(tc.want)
 			s.close()
+		}
+	})
+}
+
+// A window's snapshot matches its binlog position for InnoDB rows only, so a
+// table on another engine is not copied.
+func TestMariaDBContinuousRefusesToCopyAnotherEngine(t *testing.T) {
+	forEachVersion(t, func(t *testing.T, db *testcontainers.MariaDB) {
+		s := newStream(t, db, "copied")
+		s.exec("CREATE TABLE copied (id int PRIMARY KEY) ENGINE=MyISAM")
+		src := mysqlsource.NewMariaDB()
+		if err := src.Configure(s.ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": int(serverIDs.Add(1))})); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = src.Teardown(context.Background()) })
+		s.src = src
+		if err := s.tryOpen(); err == nil || !strings.Contains(err.Error(), "needs InnoDB") {
+			t.Fatalf("open = %v, want a refusal of the engine", err)
+		}
+	})
+}
+
+// The binlog keeps what a transaction rolled back once it also wrote a table
+// that cannot roll back. Only what committed is delivered.
+func TestMariaDBContinuousSkipsRolledBackChanges(t *testing.T) {
+	forEachVersion(t, func(t *testing.T, db *testcontainers.MariaDB) {
+		s := newStream(t, db, "undone")
+		s.exec("CREATE TABLE undone (id int PRIMARY KEY, body longtext)", "CREATE TABLE loose (id int) ENGINE=MyISAM")
+		s.open()
+		defer s.close()
+		s.exec(
+			"BEGIN", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (1)", "INSERT INTO loose VALUES (1)", "ROLLBACK TO a", "ROLLBACK",
+			"BEGIN", "INSERT INTO undone (id) VALUES (4)", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (5)", "INSERT INTO loose VALUES (2)", "ROLLBACK TO a", "INSERT INTO undone (id) VALUES (6)", "COMMIT",
+			// Larger than what is held in memory, on both sides of the savepoint.
+			"BEGIN", "INSERT INTO undone SELECT seq, REPEAT('k', 1000000) FROM seq_101_to_120", "SAVEPOINT a",
+			"INSERT INTO undone SELECT seq, REPEAT('g', 1000000) FROM seq_201_to_220", "INSERT INTO loose VALUES (3)", "ROLLBACK TO a", "COMMIT",
+		)
+		want := []string{"undone 4", "undone 6"}
+		for id := 101; id <= 120; id++ {
+			want = append(want, fmt.Sprintf("undone %d", id))
+		}
+		if got, _ := s.read(len(want)); !slices.Equal(got, want) {
+			t.Fatalf("rows = %v, want %v", got, want)
 		}
 	})
 }

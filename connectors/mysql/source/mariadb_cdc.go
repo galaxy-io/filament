@@ -52,47 +52,50 @@ func checkNotBehind(checkpoint, server gomysql.GTIDSet) error {
 	return nil
 }
 
-// beginMariaDB starts the event group e names.
-func (g *gtidStream) beginMariaDB(run *cdcRun, e *replication.MariadbGTIDEvent) error {
+// beginMariaDB starts the event group e names, and reports a run that reached
+// its row limit.
+func (g *gtidStream) beginMariaDB(ctx context.Context, s *Source, run *cdcRun, e *replication.MariadbGTIDEvent) (bool, error) {
 	id := e.GTID.String()
+	limited := false
 	// The group being read comes again after a reconnect; anything else still
 	// in flight ended without a marker.
 	if id != g.inflight {
-		if err := g.fold(); err != nil {
-			return err
+		var err error
+		if limited, err = g.commit(ctx, s, run); err != nil {
+			return false, err
 		}
 	}
+	g.held.reset() // a group read again is held from its start
 	set, err := gomysql.ParseMariadbGTIDSet(id)
 	if err != nil {
-		return fmt.Errorf("mariadb cdc: parse gtid %q: %w", id, err)
+		return false, fmt.Errorf("mariadb cdc: parse gtid %q: %w", id, err)
 	}
 	// A reconnect resumes one group back, so the last group folded may come
 	// again. Any other group at or before the delivered position has a
 	// sequence that went back.
 	g.resent = g.committed.Contain(set)
 	if g.resent && id != g.last {
-		return fmt.Errorf("mariadb cdc: GTID %s follows %q in the binlog, so its sequence went back and changes cannot be tracked; set gtid_strict_mode=ON and resync from a new position", id, g.committed.String())
+		return false, fmt.Errorf("mariadb cdc: GTID %s follows %q in the binlog, so its sequence went back and changes cannot be tracked; set gtid_strict_mode=ON and resync from a new position", id, g.committed.String())
 	}
 	g.inflight, g.inflightSet, g.standalone = id, set, e.IsStandalone()
-	g.captured = capturedRows{}
 	run.xa = e.Flags&mariadbPreparedXA != 0
-	return nil
+	return limited, nil
 }
 
 // mariadbStatement reads a statement of the group. A standalone group is that
 // statement, and any other ends at its XID or XA prepare event, or at a COMMIT
 // or ROLLBACK statement.
-func (g *gtidStream) mariadbStatement(s *Source, run *cdcRun, e *replication.QueryEvent) error {
-	if table := g.captured.statement(string(e.Query)); table != "" {
-		return g.flavor.errRolledBack(table)
+func (g *gtidStream) mariadbStatement(ctx context.Context, s *Source, run *cdcRun, e *replication.QueryEvent) (bool, error) {
+	if err := g.held.statement(string(e.Query)); err != nil {
+		return false, g.flavor.errorf("%w", err)
 	}
 	if err := run.statement(s, e); err != nil {
-		return err
+		return false, err
 	}
 	if q := strings.ToUpper(strings.TrimSpace(string(e.Query))); g.standalone || q == "COMMIT" || q == "ROLLBACK" {
-		return g.fold()
+		return g.commit(ctx, s, run)
 	}
-	return nil
+	return false, nil
 }
 
 // checkBinlog refuses a server whose binlog cannot be read as row changes.
@@ -150,20 +153,4 @@ func (s *Source) checkAllCapturable(ctx context.Context, tables []string) error 
 		}
 	}
 	return nil
-}
-
-// decodeTracked decodes the rows of the tracked tables only. The library
-// otherwise decodes every table's, and fails on one it cannot read whether or
-// not the run wants it.
-func (s *Source) decodeTracked(tracked map[string]bool) func(*replication.RowsEvent, []byte) error {
-	return func(e *replication.RowsEvent, data []byte) error {
-		pos, err := e.DecodeHeader(data)
-		if err != nil {
-			return err
-		}
-		if _, ok := capturedName(s, tracked, string(e.Table.Table)); !ok || !s.inDatabase(string(e.Table.Schema)) {
-			return nil
-		}
-		return e.DecodeData(pos, data)
-	}
 }

@@ -10,6 +10,8 @@ func TestIsJSONCheck(t *testing.T) {
 		`json_valid("doc")`:  "doc",
 		"json_valid(doc)":    "doc",
 		"json_valid(`a``b`)": "a`b",
+		"json_valid(2fa)":    "2fa",
+		"json_valid(1e)":     "1e",
 	} {
 		if !isJSONCheck(clause, column) {
 			t.Errorf("%s of column %q was not recognized", clause, column)
@@ -24,5 +26,14 @@ func TestIsJSONCheck(t *testing.T) {
 		if isJSONCheck(clause, "doc") {
 			t.Errorf("%s passed as the JSON check alone", clause)
 		}
+	}
+	// Bare, these are constants, whatever a column is named.
+	for clause, column := range map[string]string{"json_valid(1)": "1", "json_valid(1e3)": "1e3", "json_valid(0x1F)": "0x1F", "json_valid(NULL)": "NULL"} {
+		if isJSONCheck(clause, column) {
+			t.Errorf("%s passed as the JSON check of column %q", clause, column)
+		}
+	}
+	if !isJSONCheck("json_valid(`1`)", "1") {
+		t.Error("the quoted check of a column named 1 was not recognized")
 	}
 }
