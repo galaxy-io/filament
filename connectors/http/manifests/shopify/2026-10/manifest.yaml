@@ -1,0 +1,244 @@
+version: 1
+name: shopify
+display_name: Shopify
+description: Commerce platform for online and in-person stores, with products, orders and customers managed through the Admin API.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-shopify-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-shopify-light.svg
+api_version: "2026-10"
+config:
+  shop:
+    type: string
+    required: true
+    pattern: '^[a-z0-9][a-z0-9-]*$'
+    help: Store subdomain, the part before .myshopify.com. For example-store.myshopify.com enter example-store.
+  access_token:
+    type: secret
+    required: true
+    help: Admin API access token of a custom app (shpat_...). Grant it the read_products, read_orders and read_customers scopes. Add read_all_orders to read orders older than 60 days.
+connection:
+  base_url: "https://{{ config.shop }}.myshopify.com/admin/api/2026-10"
+  auth:
+    header:
+      name: X-Shopify-Access-Token
+      value: config.access_token
+  timeout_seconds: 60
+  rate_limit:
+    # The GraphQL Admin API limits by calculated query cost, not request count.
+    # A page of 50 scalar-only records costs about 50 points and a standard
+    # store restores 50 points a second, so one request every two seconds
+    # stays well under it.
+    # https://shopify.dev/docs/api/usage/limits
+    requests_per_second: 0.5
+    burst: 1
+defaults:
+  method: POST
+  response:
+    error:
+      path: errors
+      when_present: true
+      message_path: errors.0.message
+discovery:
+  mode: static
+  default_resources:
+    - shop
+    - products
+    - customers
+    - orders
+resources:
+  # First top-level resource, so connection testing probes it. It needs no scope.
+  - name: shop
+    path: /graphql.json
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      email: string?
+      myshopify_domain: {path: myshopifyDomain, type: string, nullable: true}
+      currency_code: {path: currencyCode, type: string, nullable: true}
+      iana_timezone: {path: ianaTimezone, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Shop {
+            shop { id name email myshopifyDomain currencyCode ianaTimezone createdAt updatedAt }
+          }
+    response:
+      records: $.data.shop
+      cardinality: one
+      pagination: none
+  - name: products
+    path: /graphql.json
+    primary_key: [id]
+    fields:
+      id: string
+      title: string?
+      handle: string?
+      status: string?
+      vendor: string?
+      product_type: {path: productType, type: string, nullable: true}
+      tags: json?
+      description_html: {path: descriptionHtml, type: string, nullable: true}
+      template_suffix: {path: templateSuffix, type: string, nullable: true}
+      total_inventory: {path: totalInventory, type: int64, nullable: true}
+      tracks_inventory: {path: tracksInventory, type: bool, nullable: true}
+      is_gift_card: {path: isGiftCard, type: bool, nullable: true}
+      online_store_url: {path: onlineStoreUrl, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      published_at: {path: publishedAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Products($first: Int!, $after: String, $query: String) {
+            products(first: $first, after: $after, query: $query, sortKey: UPDATED_AT) {
+              nodes {
+                id title handle status vendor productType tags descriptionHtml templateSuffix
+                totalInventory tracksInventory isGiftCard onlineStoreUrl createdAt publishedAt updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 50
+          query: "updated_at:>'1970-01-01T00:00:00Z'"
+    response:
+      records: $.data.products.nodes
+      pagination:
+        cursor:
+          response: data.products.pageInfo.endCursor
+          request: body.variables.after
+          more: data.products.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.query
+      inject_into: body
+      value_prefix: "updated_at:>'"
+      value_suffix: "'"
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: products_updated_at
+      comparator: time
+      overlap_seconds: 300
+  - name: customers
+    path: /graphql.json
+    primary_key: [id]
+    fields:
+      id: string
+      first_name: {path: firstName, type: string, nullable: true}
+      last_name: {path: lastName, type: string, nullable: true}
+      email: {path: defaultEmailAddress.emailAddress, type: string, nullable: true}
+      phone: {path: defaultPhoneNumber.phoneNumber, type: string, nullable: true}
+      state: string?
+      locale: string?
+      note: string?
+      tags: json?
+      tax_exempt: {path: taxExempt, type: bool, nullable: true}
+      verified_email: {path: verifiedEmail, type: bool, nullable: true}
+      number_of_orders: {path: numberOfOrders, type: string, nullable: true}
+      amount_spent: {path: amountSpent.amount, type: string, nullable: true}
+      amount_spent_currency: {path: amountSpent.currencyCode, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Customers($first: Int!, $after: String, $query: String) {
+            customers(first: $first, after: $after, query: $query, sortKey: UPDATED_AT) {
+              nodes {
+                id firstName lastName defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber }
+                state locale note tags taxExempt verifiedEmail numberOfOrders
+                amountSpent { amount currencyCode } createdAt updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 50
+          query: "updated_at:>'1970-01-01T00:00:00Z'"
+    response:
+      records: $.data.customers.nodes
+      pagination:
+        cursor:
+          response: data.customers.pageInfo.endCursor
+          request: body.variables.after
+          more: data.customers.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.query
+      inject_into: body
+      value_prefix: "updated_at:>'"
+      value_suffix: "'"
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: customers_updated_at
+      comparator: time
+      overlap_seconds: 300
+  - name: orders
+    path: /graphql.json
+    primary_key: [id]
+    fields:
+      id: string
+      name: string?
+      email: string?
+      customer_id: {path: customer.id, type: string, nullable: true}
+      currency_code: {path: currencyCode, type: string, nullable: true}
+      financial_status: {path: displayFinancialStatus, type: string, nullable: true}
+      fulfillment_status: {path: displayFulfillmentStatus, type: string, nullable: true}
+      subtotal_price: {path: subtotalPriceSet.shopMoney.amount, type: string, nullable: true}
+      total_tax: {path: totalTaxSet.shopMoney.amount, type: string, nullable: true}
+      total_discounts: {path: totalDiscountsSet.shopMoney.amount, type: string, nullable: true}
+      total_price: {path: totalPriceSet.shopMoney.amount, type: string, nullable: true}
+      shop_currency_code: {path: totalPriceSet.shopMoney.currencyCode, type: string, nullable: true}
+      tags: json?
+      note: string?
+      test: bool?
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      processed_at: {path: processedAt, type: timestamptz, nullable: true}
+      closed_at: {path: closedAt, type: timestamptz, nullable: true}
+      cancelled_at: {path: cancelledAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Orders($first: Int!, $after: String, $query: String) {
+            orders(first: $first, after: $after, query: $query, sortKey: UPDATED_AT) {
+              nodes {
+                id name email customer { id } currencyCode displayFinancialStatus displayFulfillmentStatus
+                subtotalPriceSet { shopMoney { amount } } totalTaxSet { shopMoney { amount } }
+                totalDiscountsSet { shopMoney { amount } } totalPriceSet { shopMoney { amount currencyCode } }
+                tags note test createdAt processedAt closedAt cancelledAt updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 50
+          query: "updated_at:>'1970-01-01T00:00:00Z'"
+    response:
+      records: $.data.orders.nodes
+      pagination:
+        cursor:
+          response: data.orders.pageInfo.endCursor
+          request: body.variables.after
+          more: data.orders.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.query
+      inject_into: body
+      value_prefix: "updated_at:>'"
+      value_suffix: "'"
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: orders_updated_at
+      comparator: time
+      overlap_seconds: 300

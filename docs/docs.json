@@ -282,6 +282,7 @@
                       "pages/connectors/sources/sage_intacct",
                       "pages/connectors/sources/sentry",
                       "pages/connectors/sources/servicetitan",
+                      "pages/connectors/sources/shopify",
                       "pages/connectors/sources/slack",
                       "pages/connectors/sources/snapchat_ads",
                       "pages/connectors/sources/splunk",
