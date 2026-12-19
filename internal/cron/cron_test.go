@@ -56,3 +56,52 @@ func TestParseFieldSteps(t *testing.T) {
 		})
 	}
 }
+
+// A day field that starts with '*' is unrestricted, step or not, so a
+// restricted field on the other day still applies (cron's quirk).
+func TestNextDayStepWildcard(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spec  string
+		after string
+		want  string
+	}{
+		{
+			"day-of-month step keeps day-of-week",
+			"0 0 */2 * 1",
+			"2026-01-05T00:00:00Z",
+			"2026-01-19T00:00:00Z",
+		},
+		{
+			"day-of-week step keeps day-of-month",
+			"0 0 1 * */2",
+			"2026-01-01T00:00:00Z",
+			"2026-02-01T00:00:00Z",
+		},
+		{
+			"day-of-month step of one keeps day-of-week",
+			"0 0 */1 * 1",
+			"2026-01-06T00:00:00Z",
+			"2026-01-12T00:00:00Z",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Parse(tc.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := s.Next(after)
+			if !ok || !got.Equal(want) {
+				t.Fatalf("Next(%s) = %s, %v; want %s", after, got, ok, want)
+			}
+		})
+	}
+}
