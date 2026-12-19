@@ -78,8 +78,10 @@ func TestMariaDBByteOrderedKeys(t *testing.T) {
 // A quoted name may hold the marker that opens an executable comment, and keeps
 // naming its table.
 func TestMariaDBCommentMarkerInAName(t *testing.T) {
-	got := rowlessTables(flavorMariaDB.statementTokens("TRUNCATE TABLE `a/*M!b`"), "test")
-	if len(got) != 1 || got[0].table != "a/*M!b" {
-		t.Fatalf("tables = %+v, want a/*M!b", got)
+	for _, name := range []string{"a/*M!b", "orders/*M!"} {
+		got := rowlessTables(flavorMariaDB.statementTokens("TRUNCATE TABLE `"+name+"`"), "test")
+		if len(got) != 1 || got[0].table != name {
+			t.Errorf("tables = %+v, want %s", got, name)
+		}
 	}
 }
