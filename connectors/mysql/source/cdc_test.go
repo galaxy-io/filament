@@ -20,7 +20,7 @@ func (c *collect) Drained(rowmodel.Meta, int) error { return nil }
 // decodes them from a row event (the 1-based member index and the member
 // bitmap, as int64) and expects the member text the query path reads.
 func TestAppendBinlogRowEnumSet(t *testing.T) {
-	dec := newRowDecoder("t", []column{
+	dec := newRowDecoder(flavorMySQL, "t", []column{
 		{name: "size", dataType: "enum", fullType: "enum('small','Medium','it''s')"},
 		{name: "tags", dataType: "set", fullType: "set('a','b','c')"},
 		{name: "opts", dataType: "set", fullType: "set('','x')"},
@@ -63,7 +63,7 @@ func TestAppendBinlogRowEnumSet(t *testing.T) {
 // TestAppendBinlogRowBit feeds bit values as go-mysql decodes them (int64) and
 // expects the big-endian bytes the query path reads for bit(M).
 func TestAppendBinlogRowBit(t *testing.T) {
-	dec := newRowDecoder("t", []column{
+	dec := newRowDecoder(flavorMySQL, "t", []column{
 		{name: "flag", dataType: "bit", fullType: "bit(1)"},
 		{name: "mask", dataType: "bit", fullType: "bit(12)"},
 	}, nil)
@@ -104,19 +104,19 @@ func TestStatementKinds(t *testing.T) {
 		query, schema string
 		want          []rowless
 	}{
-		{"TRUNCATE TABLE orders", "app", []rowless{{"app", "orders", false}}},
-		{"truncate `orders`", "app", []rowless{{"app", "orders", false}}},
-		{"TRUNCATE app.orders", "admin", []rowless{{"app", "orders", false}}},
-		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", []rowless{{"app", "order items", false}}},
-		{"ALTER TABLE orders DROP PARTITION p2023", "app", []rowless{{"app", "orders", true}}},
-		{"alter table `app`.`orders` truncate partition p1, p2", "admin", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders TRUNCATE PARTITION ALL", "app", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders DISCARD PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true}}},
-		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true}, {"archive", "orders_old", true}}},
-		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true}, {"app", "staging", true}}},
-		{"TRUNCATE TABLE `app` . `a``b`", "", []rowless{{"app", "a`b", false}}},
-		{"ALTER TABLE orders DROP /* maintenance */ PARTITION p0", "app", []rowless{{"app", "orders", true}}},
+		{"TRUNCATE TABLE orders", "app", []rowless{{"app", "orders", false, false}}},
+		{"truncate `orders`", "app", []rowless{{"app", "orders", false, false}}},
+		{"TRUNCATE app.orders", "admin", []rowless{{"app", "orders", false, false}}},
+		{"/* note */ TRUNCATE TABLE `app`.`order items`", "", []rowless{{"app", "order items", false, false}}},
+		{"ALTER TABLE orders DROP PARTITION p2023", "app", []rowless{{"app", "orders", true, false}}},
+		{"alter table `app`.`orders` truncate partition p1, p2", "admin", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders TRUNCATE PARTITION ALL", "app", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders DISCARD PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders IMPORT PARTITION p1 TABLESPACE", "app", []rowless{{"app", "orders", true, false}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE archive.orders_old", "app", []rowless{{"app", "orders", true, false}, {"archive", "orders_old", true, false}}},
+		{"ALTER TABLE orders EXCHANGE PARTITION p1 WITH TABLE `staging` WITHOUT VALIDATION", "app", []rowless{{"app", "orders", true, false}, {"app", "staging", true, false}}},
+		{"TRUNCATE TABLE `app` . `a``b`", "", []rowless{{"app", "a`b", false, false}}},
+		{"ALTER TABLE orders DROP /* maintenance */ PARTITION p0", "app", []rowless{{"app", "orders", true, false}}},
 		{"ALTER TABLE orders COMMENT = 'DROP PARTITION p1'", "app", nil},
 		// Statements that keep the rows, or name a column like a partition.
 		{"DELETE FROM orders", "app", nil},
@@ -150,5 +150,18 @@ func TestStatementKeepsDecodersAcrossTransactions(t *testing.T) {
 	}
 	if r.tables["orders"].dec != nil {
 		t.Fatal("DDL kept the cached decoder")
+	}
+}
+
+func TestCheckStatementFormat(t *testing.T) {
+	for _, query := range []string{"INSERT INTO orders VALUES (1)", "SELECT `app`.`add_order`()"} {
+		if err := flavorMySQL.checkStatementFormat(statementTokens(query)); err == nil {
+			t.Errorf("%q was read past", query)
+		}
+	}
+	for _, query := range []string{"BEGIN", "CREATE TABLE copy AS SELECT * FROM orders", "ALTER TABLE orders ADD note text"} {
+		if err := flavorMySQL.checkStatementFormat(statementTokens(query)); err != nil {
+			t.Errorf("%q: %v", query, err)
+		}
 	}
 }

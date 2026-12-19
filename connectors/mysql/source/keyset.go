@@ -487,10 +487,9 @@ func (s *Source) keyShardCount(ctx context.Context, table string) int {
 	if s.shardPages <= 0 {
 		return 1
 	}
-	const q = `
+	q := `
 SELECT COALESCE(t.DATA_LENGTH, 0) DIV COALESCE((
-	SELECT CAST(VARIABLE_VALUE AS UNSIGNED) FROM performance_schema.global_variables
-	WHERE VARIABLE_NAME = 'innodb_page_size'
+	` + s.flavor.pageSizeQuery() + `
 ), 16384)
 FROM information_schema.TABLES t
 WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?`

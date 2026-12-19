@@ -28,24 +28,24 @@ func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlannin
 	if request.Config == nil {
 		request.Config = filament.NewConfig(nil)
 	}
-	if err := validateContinuousConfig(request.Config, request.Resources); err != nil {
+	if err := s.flavor.validateContinuousConfig(request.Config, request.Resources); err != nil {
 		return filament.ReplicationStreamPlan{}, err
 	}
 	if request.ReplicationStreamID == "" {
-		return filament.ReplicationStreamPlan{}, errors.New("mysql source: replication stream ID is required")
+		return filament.ReplicationStreamPlan{}, s.errorf("replication stream ID is required")
 	}
 	serverID := streamServerID(request.ReplicationStreamID)
 	if request.Config.Has("server_id") {
 		configured := request.Config.Int("server_id")
 		if configured <= 0 || configured > math.MaxUint32 {
-			return filament.ReplicationStreamPlan{}, fmt.Errorf("mysql source: server_id %d is out of range", configured)
+			return filament.ReplicationStreamPlan{}, s.errorf("server_id %d is out of range", configured)
 		}
 		serverID = uint32(configured)
 	}
 	return filament.ReplicationStreamPlan{
 		Resources:        append([]string(nil), request.Resources...),
 		ConsumerName:     "filament_" + strings.ReplaceAll(request.ReplicationStreamID, "-", ""),
-		ConsumerConfig:   map[string]any{"kind": "mysql_gtid", "server_id": int64(serverID)},
+		ConsumerConfig:   map[string]any{"kind": s.flavor.name() + "_gtid", "server_id": int64(serverID)},
 		ContinuityConfig: map[string]any{"database": request.Config.String("database")},
 	}, nil
 }
@@ -54,7 +54,7 @@ func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlannin
 func (s *Source) BindReplicationStream(config map[string]any, stream filament.ReplicationStream) (map[string]any, error) {
 	id, err := boundServerID(stream.ConsumerConfig["server_id"])
 	if err != nil {
-		return nil, fmt.Errorf("mysql source: replication stream %q: %w", stream.ID, err)
+		return nil, s.errorf("replication stream %q: %w", stream.ID, err)
 	}
 	out := maps.Clone(config)
 	if out == nil {
@@ -101,22 +101,22 @@ func streamServerID(stream string) uint32 {
 
 // validateContinuousConfig is pure admission shared by API validation and
 // compilation.
-func validateContinuousConfig(cfg filament.Config, resources []string) error {
+func (f flavor) validateContinuousConfig(cfg filament.Config, resources []string) error {
 	if cfg.String("replication") != string(filament.ReplicationCDC) {
-		return errors.New("mysql continuous requires replication=cdc")
+		return fmt.Errorf("%s continuous requires replication=cdc", f.name())
 	}
 	switch filament.SnapshotMode(cfg.String("snapshot_mode")) {
 	case "", filament.SnapshotNone, filament.SnapshotInitial:
 	default:
-		return errors.New("mysql continuous: unsupported snapshot mode")
+		return f.continuousErrorf("unsupported snapshot mode")
 	}
 	if len(resources) == 0 {
-		return errors.New("mysql continuous requires explicit table selection")
+		return fmt.Errorf("%s continuous requires explicit table selection", f.name())
 	}
 	seen := make(map[string]bool, len(resources))
 	for _, resource := range resources {
 		if resource == "" || seen[resource] {
-			return errors.New("mysql continuous requires distinct, nonempty table names")
+			return fmt.Errorf("%s continuous requires distinct, nonempty table names", f.name())
 		}
 		seen[resource] = true
 	}

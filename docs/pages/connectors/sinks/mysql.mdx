@@ -149,8 +149,10 @@ continuous epochs, so it cannot receive the live NATS evolution path.
 | `uuid` | `char(36)` |
 
 `timestamptz` maps to `datetime(6)` rather than MySQL's `timestamp` because
-`timestamp` cannot represent values past 2038. Native types from other engines
-are ignored. Only MySQL-native declarations pass through.
+`timestamp` cannot represent values past 2038. MySQL declarations pass through,
+and so do MariaDB declarations other than the types MySQL lacks, which the
+[MariaDB sink page](/pages/connectors/sinks/mariadb#column-types) lists. Native
+types from other engines are ignored.
 
 </Accordion>
 <Accordion title="Atomicity and integrity">

@@ -14,6 +14,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
 )
@@ -40,13 +41,14 @@ func validIdentifier(value string) bool {
 }
 
 // Checked mode uses compiler-owned SQL types, never arbitrary native DDL.
-func physicalSchema(resource string, model rowmodel.Schema) (rowmodel.Schema, error) {
+func physicalSchema(f flavor, resource string, model rowmodel.Schema) (rowmodel.Schema, error) {
 	if err := schema.Validate(model); err != nil {
 		return rowmodel.Schema{}, blocked(resource, err.Error())
 	}
 	if !validIdentifier(resource) || len(model.Fields) == 0 {
 		return rowmodel.Schema{}, blocked(resource, "complete schema and valid table name required")
 	}
+	engine := f.name()
 	out := rowmodel.Schema{Resource: resource, Engine: engine, PrimaryKey: slices.Clone(model.PrimaryKey)}
 	for _, f := range model.Fields {
 		typ := columnType(f, false)
@@ -117,6 +119,7 @@ type schemaQuerier interface {
 }
 
 type mysqlSchemaTarget struct {
+	flavor             flavor
 	conn               *sql.Conn
 	database, resource string
 }
@@ -131,7 +134,7 @@ func (t mysqlSchemaTarget) lock(ctx context.Context) error {
 }
 
 func (t mysqlSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, error) {
-	return inspectSchema(ctx, t.conn, t.database, t.resource)
+	return inspectSchema(ctx, t.conn, t.flavor, t.database, t.resource)
 }
 
 func (t mysqlSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel.Field) error {
@@ -160,7 +163,7 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, ddl
 	if _, err := conn.ExecContext(ctx, ddl+" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"); err != nil {
 		return err
 	}
-	target := mysqlSchemaTarget{conn: conn, database: t.database, resource: desired.Resource}
+	target := mysqlSchemaTarget{flavor: t.flavor, conn: conn, database: t.database, resource: desired.Resource}
 	if err := target.lock(ctx); err != nil {
 		return err
 	}
@@ -174,8 +177,8 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, ddl
 	return err
 }
 
-func inspectSchema(ctx context.Context, q schemaQuerier, database, resource string) (rowmodel.Schema, error) {
-	model := rowmodel.Schema{Resource: resource, Engine: engine}
+func inspectSchema(ctx context.Context, q schemaQuerier, f flavor, database, resource string) (rowmodel.Schema, error) {
+	model := rowmodel.Schema{Resource: resource, Engine: f.name()}
 	var kind, storage string
 	if err := q.QueryRowContext(ctx, `SELECT TABLE_TYPE, COALESCE(ENGINE,'') FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?`, database, resource).Scan(&kind, &storage); err != nil {
 		return model, err
@@ -192,7 +195,15 @@ func inspectSchema(ctx context.Context, q schemaQuerier, database, resource stri
 	if err != nil {
 		return model, err
 	}
-	if unsupported != 0 {
+	// MariaDB's JSON columns are longtext with a check, which is not a
+	// constraint the schema declared.
+	var isJSON map[string]bool
+	if f == flavorMariaDB {
+		if isJSON, err = mariadb.JSONColumns(ctx, q, database, resource); err != nil {
+			return model, err
+		}
+	}
+	if unsupported != len(isJSON) {
 		return model, blocked(resource, "triggers, partitions and non-primary constraints are unsupported")
 	}
 	rows, err := q.QueryContext(ctx, `SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,EXTRA,COLUMN_DEFAULT,COALESCE(COLLATION_NAME,'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION`, database, resource)
@@ -201,18 +212,24 @@ func inspectSchema(ctx context.Context, q schemaQuerier, database, resource stri
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var f rowmodel.Field
+		var col rowmodel.Field
 		var nullable, extra, collation string
 		var def sql.NullString
-		if err := rows.Scan(&f.Name, &f.Native, &nullable, &extra, &def, &collation); err != nil {
+		if err := rows.Scan(&col.Name, &col.Native, &nullable, &extra, &def, &collation); err != nil {
 			return model, err
 		}
-		f.Native = normalizeType(f.Native)
-		f.Logical, f.Nullable = physicalLogical(f.Native), nullable == "YES"
-		if extra != "" || def.Valid || f.Logical == rowmodel.LogicalUnknown || collation != "" && collation != "utf8mb4_bin" {
-			return model, blocked(resource, fmt.Sprintf("column %q has unsupported type, default, generation or collation", f.Name))
+		col.Native = normalizeType(col.Native)
+		if isJSON[col.Name] && col.Native == "longtext" {
+			col.Native = "json"
 		}
-		model.Fields = append(model.Fields, f)
+		col.Logical, col.Nullable = physicalLogical(col.Native), nullable == "YES"
+		// MariaDB reports a nullable column without a default as defaulting to
+		// the word NULL; a string default reads quoted.
+		hasDefault := def.Valid && (f != flavorMariaDB || def.String != "NULL")
+		if extra != "" || hasDefault || col.Logical == rowmodel.LogicalUnknown || collation != "" && collation != "utf8mb4_bin" {
+			return model, blocked(resource, fmt.Sprintf("column %q has unsupported type, default, generation or collation", col.Name))
+		}
+		model.Fields = append(model.Fields, col)
 	}
 	if err := rows.Err(); err != nil {
 		return model, err
@@ -250,7 +267,7 @@ func (t *Sink) validateTable(ctx context.Context, tx *sql.Tx, tbl *table, b *arr
 		return err
 	}
 	_ = rows.Close()
-	actual, err := inspectSchema(ctx, tx, t.database, b.Resource)
+	actual, err := inspectSchema(ctx, tx, t.flavor, t.database, b.Resource)
 	if err != nil {
 		return err
 	}

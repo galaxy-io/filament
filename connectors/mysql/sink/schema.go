@@ -11,31 +11,30 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
-// EnsureSchema creates resource's typed table from schema (MySQL column types, NOT
+// EnsureSchema creates resource's typed table from schema (the server's column types, NOT
 // NULL, primary key), empties it for full-snapshot replace semantics, and prepares
 // the resource's load and delete statements. Checked mode validates the full
 // diff before DDL or truncation. Disabled mode retains legacy column additions.
 func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmodel.Schema) error {
 	if t.db == nil {
-		return fmt.Errorf("mysql sink: ensure schema before open")
+		return t.errorf("ensure schema before open")
 	}
 	var checked rowmodel.Schema
 	if t.evolution != "" {
 		var err error
-		checked, err = physicalSchema(resource, schema)
+		checked, err = physicalSchema(t.flavor, resource, schema)
 		if err != nil {
 			return err
 		}
 	}
 	qualified := quoteIdent(t.database) + "." + quoteIdent(resource)
-	same := schema.Engine == engine
 
 	cols := make([]string, len(schema.Fields))   // `name` type [NOT NULL] for DDL
 	idents := make([]string, len(schema.Fields)) // quoted names
 	types := make([]string, len(schema.Fields))
 	for i, f := range schema.Fields {
 		idents[i] = quoteIdent(f.Name)
-		types[i] = columnType(f, same)
+		types[i] = t.flavor.columnTypeFrom(schema.Engine, f)
 		if t.evolution != "" {
 			types[i] = checked.Fields[i].Native
 		}
@@ -71,9 +70,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	for i := range all {
 		all[i] = i
 	}
-	tbl := &table{model: checked, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), json: make([]bool, len(types))}
+	tbl := &table{flavor: t.flavor, model: checked, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), convert: make([]bool, len(types))}
 	for i, typ := range types {
-		tbl.json[i] = strings.EqualFold(strings.TrimSpace(typ), "json")
+		tbl.convert[i] = loadsAsText(typ)
 	}
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {
@@ -92,6 +91,16 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	t.tables[resource] = tbl
 	return nil
+}
+
+// loadsAsText reports a column type that refuses the binary strings LOAD DATA
+// reads: json, and MariaDB's uuid and inet types.
+func loadsAsText(decl string) bool {
+	switch strings.ToLower(strings.TrimSpace(decl)) {
+	case "json", "uuid", "inet4", "inet6":
+		return true
+	}
+	return false
 }
 
 // Bookkeeping columns of the merge temp table: each row's position in its
@@ -122,7 +131,7 @@ func (tbl *table) prepareMerge(resource string, fields []rowmodel.Field, types [
 	defs = append(defs, mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
 	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
 	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
-	tbl.mergeJSON = append(append([]bool{}, tbl.json...), false, false)
+	tbl.mergeConvert = append(append([]bool{}, tbl.convert...), false, false)
 
 	keys := make([]string, len(tbl.keyIdx))
 	on := make([]string, len(tbl.keyIdx))

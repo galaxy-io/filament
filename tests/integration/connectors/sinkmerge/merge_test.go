@@ -113,6 +113,20 @@ func TestMergeMatchesInOrderApplication(t *testing.T) {
 			return err
 		}, func() filament.Sink { return mysqlsink.New() }, mysqlConfig, readSQL(my.DB, "landing.merged_text")},
 	}
+	for _, version := range testcontainers.MariaDBVersions {
+		maria := testcontainers.SharedMariaDB(t, version)
+		config := map[string]any{"dsn": maria.DSN, "database": "landing"}
+		name := "mariadb_" + version.Name
+		targets = append(targets,
+			target{name, "merged", nil, func() filament.Sink { return mysqlsink.NewMariaDB() }, config, readSQL(maria.DB, "landing.merged")},
+			target{name + "_text_key", "merged_text", func(ctx context.Context) error {
+				_, err := maria.DB.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS landing")
+				if err == nil {
+					_, err = maria.DB.ExecContext(ctx, "CREATE TABLE landing.merged_text (k bigint NOT NULL, g varchar(10) NOT NULL, v bigint NULL, s longtext NULL, PRIMARY KEY (k, g))")
+				}
+				return err
+			}, func() filament.Sink { return mysqlsink.NewMariaDB() }, config, readSQL(maria.DB, "landing.merged_text")})
+	}
 	values, ops, want := stream(42, 6, 500, 60)
 	for _, tgt := range targets {
 		t.Run(tgt.name, func(t *testing.T) {

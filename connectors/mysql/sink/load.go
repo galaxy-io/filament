@@ -108,10 +108,10 @@ func register(payload []byte) (name string, done func()) {
 
 // loadSQL builds the LOAD DATA statement for a payload: local reader, binary
 // character set (bytes pass through as rendered), tab/newline framing, backslash
-// escapes. replace makes duplicate keys overwrite (the upsert idiom). A JSON
-// column cannot take a binary string, so json marks the columns that load
-// through a variable converted to utf8mb4.
-func loadSQL(reader, qualified string, idents []string, json []bool, replace bool) string {
+// escapes. replace makes duplicate keys overwrite (the upsert idiom). Some
+// column types cannot take a binary string, so convert marks the columns that
+// load through a variable converted to utf8mb4.
+func loadSQL(reader, qualified string, idents []string, convert []bool, replace bool) string {
 	var b strings.Builder
 	b.WriteString("LOAD DATA LOCAL INFILE 'Reader::")
 	b.WriteString(reader)
@@ -127,7 +127,7 @@ func loadSQL(reader, qualified string, idents []string, json []bool, replace boo
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		if i < len(json) && json[i] {
+		if i < len(convert) && convert[i] {
 			v := "@filament_" + strconv.Itoa(i)
 			b.WriteString(v)
 			sets = append(sets, ident+" = CONVERT("+v+" USING utf8mb4)")

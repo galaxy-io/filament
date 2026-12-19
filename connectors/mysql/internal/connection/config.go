@@ -7,23 +7,23 @@ import (
 
 const defaultPort = 3306
 
-// Fields returns the connection-scoped configuration shared by the MySQL
-// source and sink.
-func Fields(reverseTunnelHost string) []filament.ConfigField {
+// Fields returns the connection-scoped configuration shared by the source and
+// sink. product names the server in the help text.
+func Fields(product, reverseTunnelHost string) []filament.ConfigField {
 	fields := dbconfig.VisibleWhen(dbconfig.MethodFields)
 	return append([]filament.ConfigField{
 		dbconfig.MethodConfigField(),
-		dbconfig.DSNConfigField("MySQL URL or driver DSN"),
-		{Name: "host", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: "MySQL server hostname"},
-		{Name: "port", Type: filament.FieldInt, Default: defaultPort, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: "MySQL server port"},
-		{Name: "username", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: "MySQL username"},
-		{Name: "password", Type: filament.FieldSecret, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: "MySQL password"},
+		dbconfig.DSNConfigField(product + " URL or driver DSN"),
+		{Name: "host", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: product + " server hostname"},
+		{Name: "port", Type: filament.FieldInt, Default: defaultPort, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: product + " server port"},
+		{Name: "username", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: product + " username"},
+		{Name: "password", Type: filament.FieldSecret, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: product + " password"},
 		{Name: "database_name", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: "Database to connect to"},
 		{Name: "tls_mode", Type: filament.FieldEnum, Default: "preferred", Enum: []filament.EnumOption{
 			{Value: "false", Label: "Disable"},
 			{Value: "preferred", Label: "Prefer"},
 			{Value: "true", Label: "Require"},
 			{Value: "skip-verify", Label: "Require, skip verification"},
-		}, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: "MySQL TLS mode"},
+		}, Scope: filament.ScopeConnection, VisibleWhen: fields, Help: product + " TLS mode"},
 	}, dbconfig.TunnelConfigField(reverseTunnelHost))
 }
