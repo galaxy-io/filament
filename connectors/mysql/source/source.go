@@ -52,8 +52,11 @@ type Source struct {
 	conn              mysqlconnection.Resolved // what the pool was opened with; the CDC bootstrap opens its lock session from it
 	reverseTunnelHost string
 	database          string
-	pageSize          int
-	shardPages        int
+	// foldNames says the server's database and table names ignore case, read
+	// before the binlog.
+	foldNames  bool
+	pageSize   int
+	shardPages int
 	// windowMiB sizes a continuous baseline's held windows, 0 for the default.
 	windowMiB int
 
@@ -245,7 +248,7 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	}
 	// Under tls=preferred the driver falls back to plaintext, which the
 	// replication client cannot, so it follows what this connection got.
-	if s.binlogTLS != nil && mc.AllowFallbackToPlaintext {
+	if s.binlogTLS != nil && mc.AllowFallbackToPlaintext && filament.ReplicationFor(s.Spec(), cfg) == filament.ReplicationCDC {
 		var name, cipher string
 		if err := db.QueryRowContext(ctx, "SHOW SESSION STATUS LIKE 'Ssl_cipher'").Scan(&name, &cipher); err != nil {
 			_ = db.Close()

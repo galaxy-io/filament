@@ -45,6 +45,9 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err := s.checkContinuousServer(ctx); err != nil {
 		return nil, err
 	}
+	if err := s.readNameCase(ctx); err != nil {
+		return nil, err
+	}
 	tracked, err := s.streamTables(ctx, opts.Resources)
 	if err != nil {
 		return nil, err
@@ -331,6 +334,7 @@ type binlogSession struct {
 	// hold every transaction read, empty until one is known.
 	standalone bool
 	covered    gomysql.Position
+	captured   capturedRows
 }
 
 var (
@@ -408,6 +412,7 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		return step, s.begin(ctx, &e.GTIDEvent)
 	case *replication.RowsEvent:
 		rows, err := s.rows(ev.Header.EventType, e)
+		s.captured.add(string(e.Table.Table), rows)
 		step.Rows = rows
 		return step, err
 	case *replication.XIDEvent:
@@ -475,7 +480,7 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 		return step, nil
 	case q == "COMMIT", s.replaying, xa == xaOnePhase, xa == xaOutcome:
 	default:
-		if err := s.source.refuseRowless(ctx, tokens, string(e.Schema), maps.Keys(s.tables)); err != nil {
+		if err := s.source.refuseRowless(tokens, string(e.Schema), maps.Keys(s.tables)); err != nil {
 			return step, err
 		}
 		if err := s.checkLayouts(ctx); err != nil {
@@ -532,11 +537,12 @@ func (s *binlogSession) commit(ctx context.Context) (filament.Position, error) {
 	if s.inflight == "" {
 		return filament.Position{}, s.flavor.continuousErrorf("commit without a transaction")
 	}
-	at, err := s.after()
-	if err != nil {
-		return filament.Position{}, err
-	}
+	var at filament.Position
 	if !s.replaying {
+		var err error
+		if at, err = s.after(); err != nil {
+			return filament.Position{}, err
+		}
 		if err := s.out.Control(ctx, filament.Control{Kind: filament.TxnEnd, Domain: s.domain, Position: at, TxnID: s.inflight}); err != nil {
 			return filament.Position{}, err
 		}
@@ -573,14 +579,14 @@ func (s *binlogSession) after() (filament.Position, error) {
 
 // rows appends a rows event of a streamed table.
 func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent) (int, error) {
-	if string(e.Table.Schema) != s.source.database {
+	if !s.source.inDatabase(string(e.Table.Schema)) {
 		return 0, nil
 	}
-	name := string(e.Table.Table)
-	t, ok := s.tables[name]
+	name, ok := capturedName(s.source, s.tables, string(e.Table.Table))
 	if !ok {
 		return 0, nil
 	}
+	t := s.tables[name]
 	if s.inflight == "" {
 		return 0, s.flavor.continuousErrorf("rows of %s outside a transaction", name)
 	}
@@ -607,7 +613,7 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 		if !owner.retains || (!isDeleteRows(typ) && !isUpdateRows(typ) && !isPartialUpdate(typ)) {
 			return 0, nil
 		}
-		return s.namedDeletes(t, typ, e)
+		return s.namedDeletes(name, t, typ, e)
 	}
 	if loggedOther(t.dec, e) {
 		return 0, s.flavor.continuousErrorf("a change to %s was logged with columns %d %q, but the table has %d %q; resync the table", name, len(e.Table.ColumnType), e.Table.ColumnNameString(), len(t.dec.types), fieldNames(t.dec))
@@ -714,7 +720,7 @@ func fieldNames(dec *rowDecoder) []string {
 // namedDeletes appends deletes logged in other columns than the table has now,
 // with their key columns found by name and the rest null. An update deletes
 // the key a row moved from, as binlog_row_metadata=FULL names them.
-func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, e *replication.RowsEvent) (int, error) {
+func (s *binlogSession) namedDeletes(name string, t *streamTable, typ replication.EventType, e *replication.RowsEvent) (int, error) {
 	names := e.Table.ColumnNameString()
 	if len(names) != len(e.Table.ColumnType) {
 		return 0, nil
@@ -732,7 +738,7 @@ func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, 
 	if err != nil {
 		return 0, err
 	}
-	w, err := s.writer(string(e.Table.Table), t)
+	w, err := s.writer(name, t)
 	if err != nil {
 		return 0, err
 	}

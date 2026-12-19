@@ -71,11 +71,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	if len(opts.Resources) == 0 {
 		return nil
 	}
-	if s.flavor == flavorMariaDB {
-		if err := s.checkBinlog(ctx); err != nil {
-			return err
-		}
-	} else if err := s.checkRowValueOptions(ctx); err != nil {
+	if err := s.prepareCapture(ctx, opts.Resources); err != nil {
 		return err
 	}
 	run := newCDCRun(sink, opts.Resources, opts.Limit)
@@ -166,6 +162,24 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	}
 }
 
+// prepareCapture checks that the server's binlog and the tables can be read,
+// and reads how the server compares names.
+func (s *Source) prepareCapture(ctx context.Context, tables []string) error {
+	if s.flavor != flavorMariaDB {
+		if err := s.checkRowValueOptions(ctx); err != nil {
+			return err
+		}
+		return s.readNameCase(ctx)
+	}
+	if err := s.checkBinlog(ctx); err != nil {
+		return err
+	}
+	if err := s.readNameCase(ctx); err != nil {
+		return err
+	}
+	return s.checkAllCapturable(ctx, tables)
+}
+
 // chooseGTID decides the cursor kind for this run: GTID when the server supports
 // it AND no resource carries a legacy file:pos cursor (continuity beats upgrade —
 // jumping cursor kinds mid-stream would need a file:pos → GTID translation the
@@ -234,7 +248,7 @@ func (r *cdcRun) clearSchema() {
 // so a streamed table's among them are refused, a TRUNCATE or partition
 // statement that moves a streamed table's rows is refused, and any other statement may be DDL: the schema cache is dropped
 // so the next row event reads column lists that may have changed.
-func (r *cdcRun) statement(ctx context.Context, s *Source, e *replication.QueryEvent) error {
+func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
 	switch xaKindOf(string(e.Query)) {
 	case xaOpen:
 		r.xa = true
@@ -255,11 +269,44 @@ func (r *cdcRun) statement(ctx context.Context, s *Source, e *replication.QueryE
 			}
 		}
 	}
-	if err := s.refuseRowless(ctx, s.flavor.statementTokens(string(e.Query)), string(e.Schema), streamed); err != nil {
+	if err := s.refuseRowless(s.flavor.statementTokens(string(e.Query)), string(e.Schema), streamed); err != nil {
 		return err
 	}
 	r.clearSchema()
 	return nil
+}
+
+// readNameCase reads whether the server's names ignore case.
+func (s *Source) readNameCase(ctx context.Context) error {
+	var lowerCase int
+	if err := s.db.QueryRowContext(ctx, "SELECT @@lower_case_table_names").Scan(&lowerCase); err != nil {
+		return s.flavor.errorf("read lower_case_table_names: %w", err)
+	}
+	s.foldNames = lowerCase != 0
+	return nil
+}
+
+// inDatabase reports whether a binlog event's schema is the source's database.
+// A server whose names ignore case logs the name as it stores it, which may
+// differ in case from the configured one.
+func (s *Source) inDatabase(schema string) bool {
+	return schema == s.database || s.foldNames && strings.EqualFold(schema, s.database)
+}
+
+// capturedName is the captured table a binlog event's table names. A server
+// whose names ignore case may log one in another case than it is listed in.
+func capturedName[V any](s *Source, captured map[string]V, logged string) (string, bool) {
+	if _, ok := captured[logged]; ok {
+		return logged, true
+	}
+	if s.foldNames {
+		for name := range captured {
+			if strings.EqualFold(name, logged) {
+				return name, true
+			}
+		}
+	}
+	return "", false
 }
 
 // txnControl reports a statement that begins, ends or marks a transaction,
@@ -270,8 +317,8 @@ func txnControl(query string) bool {
 }
 
 func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.EventType, e *replication.RowsEvent, cursor string) (bool, error) {
-	db, table := string(e.Table.Schema), string(e.Table.Table)
-	if db != s.database || !r.tracked[table] || r.skip(table) {
+	table, ok := capturedName(s, r.tracked, string(e.Table.Table))
+	if !ok || !s.inDatabase(string(e.Table.Schema)) || r.skip(table) {
 		return false, nil
 	}
 	if isPartialUpdate(typ) {
@@ -306,7 +353,7 @@ func (r *cdcRun) pushEvents(ctx context.Context, s *Source, ev *replication.Binl
 		}
 		switch e := ev.Event.(type) {
 		case *replication.QueryEvent:
-			if err := r.statement(ctx, s, e); err != nil {
+			if err := r.statement(s, e); err != nil {
 				return false, err
 			}
 		case *replication.ExecuteLoadQueryEvent:
@@ -485,16 +532,17 @@ func (f flavor) errXA(table string) error {
 // events, in the schema the statement names or else its default schema.
 type rowless struct {
 	db, table string
-	// partition says a partition statement moved the rows, and replaced that
-	// the table was created over, rather than truncated.
-	partition, replaced bool
+	// partition says a partition statement moved the rows, replaced that the
+	// table was created over, and dropped that it was removed, rather than
+	// truncated. allTables says the whole database was.
+	partition, replaced, dropped, allTables bool
 }
 
-// refuseRowless fails at a TRUNCATE or partition statement that moves the
-// rows of one of tables, which the binlog does not carry. The binlog keeps the
-// statement as it was written, so on a server whose table names ignore case
-// it may name the table in another case.
-func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema string, tables iter.Seq[string]) error {
+// refuseRowless fails at a TRUNCATE, DROP, replacement or partition statement
+// that removes or moves the rows of one of tables, which the binlog does not
+// carry. The binlog keeps the statement as it was written, so on a server
+// whose table names ignore case it may name the table in another case.
+func (s *Source) refuseRowless(tokens []string, schema string, tables iter.Seq[string]) error {
 	tokens = withoutSetStatement(tokens)
 	if err := s.flavor.checkStatementFormat(tokens); err != nil {
 		return err
@@ -503,17 +551,12 @@ func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema stri
 	if len(moved) == 0 {
 		return nil
 	}
-	var lowerCase int
-	if err := s.db.QueryRowContext(ctx, "SELECT @@lower_case_table_names").Scan(&lowerCase); err != nil {
-		return s.flavor.errorf("read lower_case_table_names: %w", err)
-	}
-	same := func(a, b string) bool { return a == b || (lowerCase != 0 && strings.EqualFold(a, b)) }
 	for _, t := range moved {
-		if !same(t.db, s.database) {
+		if !s.inDatabase(t.db) {
 			continue
 		}
 		for name := range tables {
-			if same(name, t.table) {
+			if t.allTables || name == t.table || s.foldNames && strings.EqualFold(name, t.table) {
 				return t.err(s.flavor, name)
 			}
 		}
@@ -524,6 +567,9 @@ func (s *Source) refuseRowless(ctx context.Context, tokens []string, schema stri
 func (r rowless) err(f flavor, table string) error {
 	if r.replaced {
 		return f.errorf("%s was replaced by CREATE OR REPLACE TABLE, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
+	}
+	if r.dropped {
+		return f.errorf("%s was dropped, which the binlog logs as a statement without the rows it deleted; resync from a new position", table)
 	}
 	if r.partition {
 		return f.errorf("a partition statement moved rows of %s, which the binlog logs without the rows; resync from a new position", table)
@@ -772,7 +818,8 @@ func (s *Source) requireInnoDB(ctx context.Context, resources []string) error {
 		return s.flavor.cdcErrorf("read table engines: %w", err)
 	}
 	for _, resource := range resources {
-		if eng := engines[resource]; !strings.EqualFold(eng, "InnoDB") {
+		name, _ := capturedName(s, engines, resource)
+		if eng := engines[name]; !strings.EqualFold(eng, "InnoDB") {
 			return s.flavor.cdcErrorf("%q uses the %s engine; the initial snapshot needs InnoDB (ALTER TABLE %s ENGINE=InnoDB, or leave it off the CDC pipeline)", resource, eng, quoteIdent(resource))
 		}
 	}

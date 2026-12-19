@@ -85,3 +85,36 @@ func TestMariaDBCommentMarkerInAName(t *testing.T) {
 		}
 	}
 }
+
+// An executable comment ends at the first */ outside a quoted name, a string or
+// a comment nested in it.
+func TestExecutableCommentEnd(t *testing.T) {
+	for query, want := range map[string][]string{
+		"/*!100000 TRUNCATE TABLE `a*/b` */":         {"TRUNCATE", "TABLE", "`a*/b`"},
+		"/*M!100000 TRUNCATE TABLE `a*/b` */ WAIT 5": {"TRUNCATE", "TABLE", "`a*/b`", "WAIT", "5"},
+		"/*! SELECT '*/' /* nested */ */ FROM t":     {"SELECT", "'*/'", "FROM", "t"},
+		"DROP /*!40005 TEMPORARY */ TABLE t":         {"DROP", "TEMPORARY", "TABLE", "t"},
+		"/* !not run */ TRUNCATE t":                  {"TRUNCATE", "t"},
+		"/*!100000 TRUNCATE t":                       {"TRUNCATE", "t"},
+		"SELECT 2 * /* c */ 3":                       {"SELECT", "2", "*", "3"},
+	} {
+		if got := flavorMariaDB.statementTokens(query); !slices.Equal(got, want) {
+			t.Errorf("tokens of %q = %q, want %q", query, got, want)
+		}
+	}
+}
+
+func TestCapturedTableNameCase(t *testing.T) {
+	captured := map[string]bool{"Orders": true}
+	s := &Source{}
+	if _, ok := capturedName(s, captured, "orders"); ok {
+		t.Error("a server with case-sensitive names matched another table")
+	}
+	s.foldNames = true
+	if name, ok := capturedName(s, captured, "orders"); !ok || name != "Orders" {
+		t.Errorf("name = %q %t, want Orders", name, ok)
+	}
+	if _, ok := capturedName(s, captured, "other"); ok {
+		t.Error("an uncaptured table matched")
+	}
+}

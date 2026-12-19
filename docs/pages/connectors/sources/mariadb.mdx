@@ -121,16 +121,26 @@ GRANT REPLICATION SLAVE ON *.* TO 'filament'@'%';
 
 ### What stops a run
 
-A run fails rather than skip or alter a change it cannot read. After any of
-these changes to a CDC table, fix the cause and resync the table.
+A run fails rather than skip or alter a change it cannot read. These changes to
+a CDC table stop it, and [Recover a stopped table](#recover-a-stopped-table) says
+what to do next.
 
-- A `TRUNCATE TABLE`, a `CREATE OR REPLACE TABLE`, or a partition statement that
-  drops, empties, converts or swaps rows. MariaDB logs the statement without the
-  rows it removes
+- A `TRUNCATE TABLE`, a `DROP TABLE`, a `DROP DATABASE`, a
+  `CREATE OR REPLACE TABLE`, or a partition statement that drops, empties,
+  converts or swaps rows. MariaDB logs the statement without the rows it removes
 - A change inside an XA transaction
+- A change that was rolled back but stayed in the binlog. This happens when a
+  transaction rolls back to a savepoint and also wrote a table that cannot roll
+  back, such as a MyISAM table. The run may have written those rows before it
+  stopped
 - A change logged as a statement, or without all its columns, by a session that
   changed `binlog_format` or `binlog_row_image`. A statement does not say which
-  tables it changed, so resync every table on the pipeline
+  tables it changed, so recover every table on the pipeline
+
+`RENAME TABLE` does not stop a run. A table renamed to a CDC table's name brings
+its rows without row events, so recover the table if those rows differ from the
+ones it replaces. Online schema change tools that copy every row before they
+rename are safe.
 
 A run also refuses these.
 
@@ -146,6 +156,23 @@ Compressed binlog events, from `log_bin_compress=ON`, are read like any other.
 A primary-key-changing update is emitted as a delete of the old row plus an
 insert of the new one.
 
+### Recover a stopped table
+
+The change stays in the binlog, so fix its cause first. Then copy the table
+again.
+
+1. Leave `snapshot_mode` at `initial`. With `none`, nothing copies the table, and
+   the destination never gets what the stopped change did
+2. With merge writes, empty the destination table. Copying it again does not
+   remove rows the source no longer has. Keep an append destination, which holds
+   history
+3. For a bounded pipeline,
+   [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) the table.
+   For a continuous pipeline, a table resync keeps the stream position and reads
+   the same change again, so start a fresh stream, such as with a new pipeline
+
+If the table is gone for good, take it off the pipeline instead.
+
 ### Continuous execution
 
 Continuous CDC keeps one binlog session open and commits finite write
@@ -158,7 +185,8 @@ server needs `binlog_row_metadata=FULL` besides the settings above.
 
 The stream's position is a GTID position, so it names the same transactions on
 every server of a topology. The binlog must still hold every transaction after
-it, or the server refuses the stream and it needs a resync.
+it, or the server refuses the stream and it needs a
+[fresh stream](#recover-a-stopped-table).
 
 The default `snapshot_mode=initial` copies each table's existing rows before
 streaming it, with no table locks, one table at a time in windows of
@@ -187,10 +215,11 @@ current boundary, resume uses the saved position, and stop ends the execution.
 <Warning>
   A few events stop a continuous worker until someone acts.
 
-  - A truncate or replacement of a streamed table, a partition statement that
-    moves its rows, a change to one inside an XA transaction, or a change logged
-    without all its columns. Fix the cause and start a fresh stream with an
-    initial copy
+  - A truncate, drop or replacement of a streamed table, a partition statement
+    that moves its rows, a change to one inside an XA transaction, a rolled back
+    change that stayed in the binlog, or a change logged as a statement or
+    without all its columns. See
+    [Recover a stopped table](#recover-a-stopped-table)
   - A column change to a streamed table. Review the schema and resync the table
   - A change logged without column names, after `binlog_row_metadata` was
     changed from `FULL`. Restore `FULL` and start a fresh stream

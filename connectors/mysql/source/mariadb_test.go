@@ -164,3 +164,64 @@ func TestMariaDBExecutableComments(t *testing.T) {
 		}
 	}
 }
+
+func TestMariaDBRolledBackRows(t *testing.T) {
+	var c capturedRows
+	steps := []struct {
+		statement string
+		rows      int // captured rows read before the statement
+		want      string
+	}{
+		{"SAVEPOINT `a`", 1, ""},
+		{"ROLLBACK TO `a`", 0, ""},
+		{"ROLLBACK TO `a`", 1, "orders"},
+		{"SAVEPOINT `A`", 0, ""},
+		{"rollback to `a`", 0, ""},
+		{"COMMIT", 1, ""},
+		{"ROLLBACK TO `never`", 0, "orders"},
+		{"ROLLBACK", 0, "orders"},
+	}
+	for i, step := range steps {
+		c.add("orders", step.rows)
+		if got := c.statement(step.statement); got != step.want {
+			t.Errorf("step %d, %s = %q, want %q", i, step.statement, got, step.want)
+		}
+	}
+	var two capturedRows
+	two.statement("SAVEPOINT a")
+	two.add("orders", 1)
+	two.add("items", 1)
+	if got := two.statement("ROLLBACK TO a"); got != "items, orders" {
+		t.Errorf("rollback of two tables = %q", got)
+	}
+	var none capturedRows
+	none.add("orders", 0)
+	if got := none.statement("ROLLBACK"); got != "" {
+		t.Errorf("rollback without captured rows = %q", got)
+	}
+}
+
+// A run at its row limit reads a MariaDB transaction to its end, which may
+// roll the rows back.
+func TestRowLimitStops(t *testing.T) {
+	if (&gtidStream{flavor: flavorMariaDB, inflight: "0-1-2"}).mayStop() {
+		t.Error("mariadb stopped inside a transaction")
+	}
+	if !(&gtidStream{flavor: flavorMariaDB}).mayStop() {
+		t.Error("mariadb did not stop between transactions")
+	}
+	if !(&gtidStream{inflight: "uuid:2"}).mayStop() {
+		t.Error("mysql did not stop at its limit")
+	}
+}
+
+func TestDatabaseNameCase(t *testing.T) {
+	s := &Source{database: "App"}
+	if s.inDatabase("app") {
+		t.Error("a server with case-sensitive names matched another database")
+	}
+	s.foldNames = true
+	if !s.inDatabase("app") || s.inDatabase("apps") {
+		t.Error("a server that ignores case did not match the database by name")
+	}
+}

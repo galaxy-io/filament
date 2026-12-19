@@ -56,10 +56,15 @@ WHERE c.CONSTRAINT_SCHEMA = ? AND c.TABLE_NAME = ? AND c.LEVEL = 'Column' AND k.
 }
 
 // isJSONCheck reports whether clause is json_valid of column alone. The server
-// quotes the name as the reading session's sql_mode says.
+// quotes the name as the reading session's sql_mode says, and not at all under
+// sql_quote_show_create=OFF unless it has to.
 func isJSONCheck(clause, column string) bool {
-	for _, quote := range []string{"`", `"`} {
-		if clause == "json_valid("+quote+strings.ReplaceAll(column, quote, quote+quote)+quote+")" {
+	for _, quote := range []string{"`", `"`, ""} {
+		name := column
+		if quote != "" {
+			name = quote + strings.ReplaceAll(column, quote, quote+quote) + quote
+		}
+		if clause == "json_valid("+name+")" {
 			return true
 		}
 	}

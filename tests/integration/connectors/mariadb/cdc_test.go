@@ -237,12 +237,12 @@ func TestMariaDBChangeCaptureReadsEveryTransactionShape(t *testing.T) {
 		}
 		c.same(ctx, "SELECT id FROM %s ORDER BY id", "kept")
 
-		exec(ctx, t, db.DB, "INSERT INTO kept VALUES (7, NULL); INSERT INTO kept VALUES (8, NULL); INSERT INTO kept VALUES (9, NULL)")
-		if got := c.runLimited(ctx, 1); len(got) != 1 {
-			t.Fatalf("limited run = %v, want one change", got)
+		statements(ctx, t, db.DB, "BEGIN", "INSERT INTO kept VALUES (7, NULL)", "INSERT INTO kept VALUES (8, NULL)", "COMMIT", "INSERT INTO kept VALUES (9, NULL)")
+		// The limit is reached inside a transaction, which is read to its end.
+		if got, want := c.runLimited(ctx, 1), []string{"kept insert 7", "kept insert 8"}; !slices.Equal(got, want) {
+			t.Fatalf("limited run = %v, want %v", got, want)
 		}
-		// The limit stopped inside a transaction, which the next run replays.
-		if got, want := c.run(ctx), []string{"kept insert 7", "kept insert 8", "kept insert 9"}; !slices.Equal(got, want) {
+		if got, want := c.run(ctx), []string{"kept insert 9"}; !slices.Equal(got, want) {
 			t.Fatalf("resumed changes = %v, want %v", got, want)
 		}
 	})
@@ -261,6 +261,7 @@ func TestMariaDBChangeCaptureRefusesUnreadableChanges(t *testing.T) {
 		}{
 			{[]string{"TRUNCATE %s"}, "was truncated"},
 			{[]string{"SET STATEMENT max_statement_time=10 FOR TRUNCATE TABLE %s"}, "was truncated"},
+			{[]string{"DROP TABLE %s", "CREATE TABLE %s (id int PRIMARY KEY, note int)"}, "was dropped"},
 			{[]string{"CREATE OR REPLACE TABLE %s (id int PRIMARY KEY)"}, "CREATE OR REPLACE TABLE"},
 			{[]string{"ALTER TABLE IF EXISTS %s DROP PARTITION p0"}, "partition statement"},
 			{[]string{"ALTER TABLE %s /*M!100000 TRUNCATE PARTITION p0 */"}, "partition statement"},
@@ -316,6 +317,18 @@ func TestMariaDBChangeCaptureRefusesUnreadableTables(t *testing.T) {
 			t.Fatalf("changes = %v, want %v", got, want)
 		}
 
+		// A column compressed after the table has a checkpoint is named too.
+		exec(ctx, t, db.DB, "CREATE TABLE repacked (id int PRIMARY KEY, body text)")
+		repacked := newCapture(t, db, "repacked")
+		repacked.run(ctx)
+		exec(ctx, t, db.DB, "ALTER TABLE repacked MODIFY body text COMPRESSED; INSERT INTO repacked VALUES (1, 'x')")
+		out := &testutil.CollectSink{}
+		err := repacked.read(ctx, out, 0)
+		out.Release()
+		if err == nil || !strings.Contains(err.Error(), "compressed column") {
+			t.Errorf("repacked: error = %v, want a refusal of the compressed column", err)
+		}
+
 		// A member named after the attribute does not make a column compressed.
 		labeled := newCapture(t, db, "labeled")
 		labeled.run(ctx)
@@ -333,6 +346,77 @@ func TestMariaDBChangeCaptureRefusesUnreadableTables(t *testing.T) {
 					t.Fatalf("error = %v, want a refusal of %s", err, name)
 				}
 			})
+		}
+	})
+}
+
+// Once a transaction also wrote a table that cannot roll back, the binlog keeps
+// the changes it rolled back.
+func TestMariaDBChangeCaptureRefusesRolledBackChanges(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		exec(ctx, t, db.DB, "CREATE TABLE loose (id int PRIMARY KEY) ENGINE=MyISAM; CREATE TABLE aside (id int PRIMARY KEY)")
+		for i, changes := range [][]string{
+			{"BEGIN", "SAVEPOINT a", "INSERT INTO %s VALUES (7)", "INSERT INTO loose VALUES (1)", "ROLLBACK TO a", "ROLLBACK"},
+			{"BEGIN", "INSERT INTO %s VALUES (7)", "SAVEPOINT a", "INSERT INTO %s VALUES (8)", "INSERT INTO loose VALUES (2)", "ROLLBACK TO a", "COMMIT"},
+		} {
+			table := fmt.Sprintf("undone_%d", i)
+			exec(ctx, t, db.DB, "CREATE TABLE "+table+" (id int PRIMARY KEY)")
+			c := newCapture(t, db, table)
+			c.run(ctx)
+			for n, statement := range changes {
+				changes[n] = strings.ReplaceAll(statement, "%s", table)
+			}
+			statements(ctx, t, db.DB, changes...)
+			// A row limit does not end the run before the rollback is read.
+			for _, limit := range []int{0, 1} {
+				out := &testutil.CollectSink{}
+				err := c.read(ctx, out, limit)
+				out.Release()
+				if err == nil || !strings.Contains(err.Error(), "were rolled back") {
+					t.Errorf("%v at limit %d: error = %v, want a refusal of the rollback", changes, limit, err)
+				}
+			}
+		}
+
+		// A rollback that takes back no captured row is read past.
+		exec(ctx, t, db.DB, "CREATE TABLE stays (id int PRIMARY KEY)")
+		c := newCapture(t, db, "stays")
+		c.run(ctx)
+		statements(ctx, t, db.DB, "BEGIN", "INSERT INTO stays VALUES (9)", "SAVEPOINT a", "INSERT INTO aside VALUES (1)", "INSERT INTO loose VALUES (3)", "ROLLBACK TO a", "COMMIT")
+		if got, want := c.run(ctx), []string{"stays insert 9"}; !slices.Equal(got, want) {
+			t.Fatalf("changes = %v, want %v", got, want)
+		}
+		c.same(ctx, "SELECT id FROM %s ORDER BY id", "stays")
+	})
+}
+
+// log_bin_compress=ON compresses statements as well as rows.
+func TestMariaDBChangeCaptureRefusesACompressedStatement(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		global(ctx, t, db, "log_bin_compress_min_len", "10")
+		global(ctx, t, db, "log_bin_compress", "1")
+		exec(ctx, t, db.DB, "CREATE TABLE squeezed (id int PRIMARY KEY); INSERT INTO squeezed VALUES (1)")
+		c := newCapture(t, db, "squeezed")
+		c.run(ctx)
+		exec(ctx, t, db.DB, "TRUNCATE TABLE squeezed")
+		out := &testutil.CollectSink{}
+		defer out.Release()
+		if err := c.read(ctx, out, 0); err == nil || !strings.Contains(err.Error(), "was truncated") {
+			t.Fatalf("error = %v, want a refusal of the truncate", err)
+		}
+	})
+}
+
+// A server that ignores the case of names logs the database as it stores it.
+func TestMariaDBChangeCaptureReadsADatabaseNamedInAnotherCase(t *testing.T) {
+	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
+		exec(ctx, t, db.DB, "CREATE TABLE cased (id int PRIMARY KEY); INSERT INTO cased VALUES (1)")
+		c := newCapture(t, db, "cased")
+		c.config = map[string]any{"database": "TEST"}
+		c.run(ctx)
+		exec(ctx, t, db.DB, "INSERT INTO cased VALUES (2)")
+		if got, want := c.run(ctx), []string{"cased insert 2"}; !slices.Equal(got, want) {
+			t.Fatalf("changes = %v, want %v", got, want)
 		}
 	})
 }

@@ -103,14 +103,17 @@ func (f flavor) columnType(c column) mysqlType {
 			return mysqlType{logical: rowmodel.LogicalString, parse: parseText, binlog: binlogFixed(4, formatInet4)}
 		case "inet6":
 			return mysqlType{logical: rowmodel.LogicalString, parse: parseText, binlog: binlogFixed(16, formatInet6)}
-		case "binary":
-			return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes, binlog: binlogFixed(declaredWidth(c.fullType), rawValue)}
 		case "vector", "geometry", "point", "linestring", "polygon",
 			"multipoint", "multilinestring", "multipolygon", "geometrycollection":
 			return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes}
 		}
 	}
-	return withCharset(typeFor(c.dataType, c.fullType), c.dataType, c.charset)
+	t := withCharset(typeFor(c.dataType, c.fullType), c.dataType, c.charset)
+	// A binlog row leaves out the trailing zero bytes of a binary(N) value.
+	if strings.EqualFold(c.dataType, "binary") {
+		t.binlog = binlogFixed(declaredWidth(c.fullType), rawValue)
+	}
+	return t
 }
 
 // withCharset gives a text column's type the binlog renderer that decodes its

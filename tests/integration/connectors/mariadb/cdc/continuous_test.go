@@ -271,6 +271,9 @@ func TestMariaDBContinuousRefusesUnreadableChanges(t *testing.T) {
 			want    string
 		}{
 			{"truncated", []string{"TRUNCATE TABLE truncated"}, "was truncated"},
+			{"dropped", []string{"DROP TABLE dropped"}, "was dropped"},
+			{"undone", []string{"CREATE TABLE loose (id int) ENGINE=MyISAM", "BEGIN", "SAVEPOINT a", "INSERT INTO undone (id) VALUES (7)", "INSERT INTO loose VALUES (1)", "ROLLBACK TO a", "ROLLBACK"}, "were rolled back"},
+			{"marked", []string{"CREATE TABLE spare (id int) ENGINE=MyISAM", "BEGIN", "SAVEPOINT a", "INSERT INTO marked (id) VALUES (7)", "INSERT INTO spare VALUES (1)", "ROLLBACK TO a", "COMMIT"}, "were rolled back"},
 			{"replaced", []string{"CREATE OR REPLACE TABLE replaced (id int PRIMARY KEY)"}, "CREATE OR REPLACE TABLE"},
 			{"prepared", []string{"XA START 'p'", "INSERT INTO prepared (id) VALUES (7)", "XA END 'p'", "XA PREPARE 'p'", "XA COMMIT 'p'"}, "XA transaction"},
 			{"partial", []string{"SET SESSION binlog_row_image = 'MINIMAL'", "DELETE FROM partial"}, "leaves out some of its columns"},

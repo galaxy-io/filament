@@ -133,8 +133,9 @@ Behavior worth knowing.
   `ROW` in that session, then re-snapshot every table on the pipeline. A
   statement does not say which tables it changed, and a table left behind reads
   it again.
-- `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
-  run fails at a truncate of a CDC table. Re-snapshot the table.
+- `TRUNCATE TABLE`, `DROP TABLE` and `DROP DATABASE` are logged as statements
+  without the rows they delete, so a run fails at one that removes a CDC table's
+  rows. Re-snapshot the table.
 - `ALTER TABLE` with `DROP`, `TRUNCATE`, `EXCHANGE`, `DISCARD` or `IMPORT
   PARTITION` moves rows without logging them, so a run fails at one that
   changes a CDC table, including the table an exchange swaps rows with.
@@ -143,6 +144,27 @@ Behavior worth knowing.
 - An XA transaction logs its changes apart from its outcome, so a run fails at
   a change to a CDC table inside one. XA transactions on other tables are read
   past.
+- `RENAME TABLE` does not stop a run. A table renamed to a CDC table's name
+  brings its rows without row events, so re-snapshot the table if those rows
+  differ from the ones it replaces. Online schema change tools that copy every
+  row before they rename are safe.
+
+### Recover a stopped table
+
+The change stays in the binlog, so fix its cause first. Then copy the table
+again.
+
+1. Leave `snapshot_mode` at `initial`. With `none`, nothing copies the table, and
+   the destination never gets what the stopped change did
+2. With merge writes, empty the destination table. Copying it again does not
+   remove rows the source no longer has. Keep an append destination, which holds
+   history
+3. For a bounded pipeline,
+   [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) the table.
+   For a continuous pipeline, a table resync keeps the stream position and reads
+   the same change again, so start a fresh stream, such as with a new pipeline
+
+If the table is gone for good, take it off the pipeline instead.
 
 ### Continuous execution
 
@@ -171,12 +193,14 @@ connection and results so cursor values round-trip without conversion.
 The stream's position is a GTID set, so it names the same transactions on every
 server of a topology and survives a failover to a replica that has them. The
 binlog must still hold every transaction after the certified position, or the
-worker stops and the stream needs a resync.
+worker stops and the stream needs a
+[fresh start](#recover-a-stopped-table).
 
 A stream restarted while
 semi-synchronous replication holds back a commit it already delivered waits up
 to the replication timeout for the server to complete it. A server that never
-does is not the one the stream read, and the stream needs a resync.
+does is not the one the stream read, and the stream needs a
+[fresh start](#recover-a-stopped-table).
 
 MySQL keeps no state for a binlog reader, so binlog retention is the only limit on how long
 a stream can stop.
@@ -252,11 +276,10 @@ repeat after a failure between destination success and checkpoint persistence.
 <Warning>
   A few events stop a continuous worker until someone acts.
 
-  - A truncate of a streamed table, a partition statement that drops, empties
-    or swaps its rows, a change to one inside an XA transaction, or a change
-    logged without all its columns stops the worker. Fix the cause and
-    start a fresh stream with an initial copy. A table resync keeps the
-    stream position and reads the same event again.
+  - A truncate or drop of a streamed table, a partition statement that drops,
+    empties or swaps its rows, a change to one inside an XA transaction, or a
+    change logged as a statement or without all its columns stops the worker. See
+    [Recover a stopped table](#recover-a-stopped-table).
   - A column change to a streamed table stops the worker, and so does a
     change a resumed worker reads in the columns the table had before. Review
     the schema and resync the table. A destination that keeps its rows through

@@ -17,23 +17,28 @@ func statementTokens(q string) []string { return tokenize(q, false) }
 // tokenize splits q, reading the text of M! comments too when mariadb is set.
 func tokenize(q string, mariadb bool) []string {
 	var tokens []string
+	// executable says q is inside a comment the server runs, whose end is the
+	// first */ outside a quoted name, a string or a comment nested in it.
+	executable := false
 	for q != "" {
 		switch {
+		case executable && strings.HasPrefix(q, "*/"):
+			executable, q = false, q[2:]
 		case q[0] <= ' ':
 			q = q[1:]
 		case q[0] == '#' || (strings.HasPrefix(q, "--") && len(q) > 2 && q[2] <= ' '):
 			_, q, _ = strings.Cut(q, "\n")
 		case strings.HasPrefix(q, "/*"):
-			body, rest, _ := strings.Cut(q[2:], "*/")
-			sql, ok := strings.CutPrefix(body, "!")
+			sql, ok := strings.CutPrefix(q[2:], "!")
 			if !ok && mariadb {
-				sql, ok = strings.CutPrefix(body, "M!")
+				sql, ok = strings.CutPrefix(q[2:], "M!")
 			}
 			if ok {
 				// Version comments can contain executable clauses.
-				tokens = append(tokens, tokenize(strings.TrimLeft(sql, "0123456789"), mariadb)...)
+				executable, q = true, strings.TrimLeft(sql, "0123456789")
+				continue
 			}
-			q = rest
+			_, q, _ = strings.Cut(q[2:], "*/")
 		case q[0] == '\'' || q[0] == '"' || q[0] == '`':
 			quote := q[0]
 			i := 1
@@ -167,11 +172,46 @@ func replacedTable(tokens []string, schema string) []rowless {
 	return []rowless{t}
 }
 
+// droppedTables returns what DROP TABLE or DROP DATABASE removes. The binlog
+// logs neither with the rows. A temporary table's rows were never captured.
+func droppedTables(tokens []string, schema string) []rowless {
+	if len(tokens) < 3 || !strings.EqualFold(tokens[0], "DROP") {
+		return nil
+	}
+	kind, tokens := strings.ToUpper(tokens[1]), tokens[2:]
+	if startsWith(tokens, "IF", "EXISTS") {
+		tokens = tokens[2:]
+	}
+	switch kind {
+	case "DATABASE", "SCHEMA":
+		if len(tokens) == 0 {
+			return nil
+		}
+		return []rowless{{db: tableIdent(tokens[0]), dropped: true, allTables: true}}
+	case "TABLE", "TABLES":
+		var dropped []rowless
+		for len(tokens) > 0 {
+			t, rest := statementTable(tokens, schema)
+			t.dropped = true
+			dropped = append(dropped, t)
+			if len(rest) == 0 || rest[0] != "," {
+				break
+			}
+			tokens = rest[1:]
+		}
+		return dropped
+	}
+	return nil
+}
+
 // rowlessTables returns both sides of an exchange and the affected table
 // for operations that remove or replace rows without logging row images.
 func rowlessTables(tokens []string, schema string) []rowless {
 	if replaced := replacedTable(tokens, schema); replaced != nil {
 		return replaced
+	}
+	if dropped := droppedTables(tokens, schema); dropped != nil {
+		return dropped
 	}
 	if startsWith(tokens, "TRUNCATE") {
 		tokens = tokens[1:]

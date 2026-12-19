@@ -99,16 +99,20 @@ func TestMariaDBUnsupportedTableFeatures(t *testing.T) {
 	})
 }
 
-// The server prints a check with the quotes of the reading session's sql_mode.
-func TestMariaDBReconcileWithANSIQuotes(t *testing.T) {
+// The server prints a check with the quotes of the reading session's settings.
+func TestMariaDBReconcileWithOtherQuotes(t *testing.T) {
 	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {
-		global(ctx, t, db, "sql_mode", "ANSI_QUOTES,STRICT_TRANS_TABLES")
-		database := "ansi_" + uuid.NewString()[:8]
-		model := evolutionModel()
-		for range 2 {
-			if err := ensure(ctx, t, db, database, model); err != nil {
-				t.Fatal(err)
-			}
+		for name, value := range map[string]string{"sql_mode": "ANSI_QUOTES,STRICT_TRANS_TABLES", "sql_quote_show_create": "0"} {
+			t.Run(name, func(t *testing.T) {
+				global(ctx, t, db, name, value)
+				database := "quotes_" + uuid.NewString()[:8]
+				model := evolutionModel()
+				for range 2 {
+					if err := ensure(ctx, t, db, database, model); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
 		}
 	})
 }

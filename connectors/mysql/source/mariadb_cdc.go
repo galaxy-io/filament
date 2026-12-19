@@ -74,6 +74,7 @@ func (g *gtidStream) beginMariaDB(run *cdcRun, e *replication.MariadbGTIDEvent) 
 		return fmt.Errorf("mariadb cdc: GTID %s follows %q in the binlog, so its sequence went back and changes cannot be tracked; set gtid_strict_mode=ON and resync from a new position", id, g.committed.String())
 	}
 	g.inflight, g.inflightSet, g.standalone = id, set, e.IsStandalone()
+	g.captured = capturedRows{}
 	run.xa = e.Flags&mariadbPreparedXA != 0
 	return nil
 }
@@ -81,8 +82,11 @@ func (g *gtidStream) beginMariaDB(run *cdcRun, e *replication.MariadbGTIDEvent) 
 // mariadbStatement reads a statement of the group. A standalone group is that
 // statement, and any other ends at its XID or XA prepare event, or at a COMMIT
 // or ROLLBACK statement.
-func (g *gtidStream) mariadbStatement(ctx context.Context, s *Source, run *cdcRun, e *replication.QueryEvent) error {
-	if err := run.statement(ctx, s, e); err != nil {
+func (g *gtidStream) mariadbStatement(s *Source, run *cdcRun, e *replication.QueryEvent) error {
+	if table := g.captured.statement(string(e.Query)); table != "" {
+		return g.flavor.errRolledBack(table)
+	}
+	if err := run.statement(s, e); err != nil {
 		return err
 	}
 	if q := strings.ToUpper(strings.TrimSpace(string(e.Query))); g.standalone || q == "COMMIT" || q == "ROLLBACK" {
@@ -133,6 +137,21 @@ func (s *Source) checkCapturable(ctx context.Context, table string, dec *rowDeco
 	return nil
 }
 
+// checkAllCapturable checks every table before the binlog is read. Decoding a
+// row the library cannot read fails without naming what to change.
+func (s *Source) checkAllCapturable(ctx context.Context, tables []string) error {
+	for _, table := range tables {
+		dec, err := s.decoderFor(ctx, table)
+		if err != nil {
+			return s.flavor.cdcErrorf("columns %q: %w", table, err)
+		}
+		if err := s.checkCapturable(ctx, table, dec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // decodeTracked decodes the rows of the tracked tables only. The library
 // otherwise decodes every table's, and fails on one it cannot read whether or
 // not the run wants it.
@@ -142,7 +161,7 @@ func (s *Source) decodeTracked(tracked map[string]bool) func(*replication.RowsEv
 		if err != nil {
 			return err
 		}
-		if string(e.Table.Schema) != s.database || !tracked[string(e.Table.Table)] {
+		if _, ok := capturedName(s, tracked, string(e.Table.Table)); !ok || !s.inDatabase(string(e.Table.Schema)) {
 			return nil
 		}
 		return e.DecodeData(pos, data)

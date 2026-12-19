@@ -110,13 +110,13 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 		return g.resent || g.inflightSet != nil && floor != nil && floor.Contain(g.inflightSet)
 	}
 
+	limited := false
 	for {
 		ev, err := streamer.GetEvent(ctx)
 		if err != nil {
 			return s.flavor.cdcErrorf("read event at %q: %w", g.committed.String(), err)
 		}
 		// A compressed transaction is read whole.
-		limited := false
 		for _, ev := range binlogEvents(ev) {
 			full, err := g.apply(ctx, s, run, ev)
 			if err != nil {
@@ -127,7 +127,7 @@ func (s *Source) extractChangesGTID(ctx context.Context, run *cdcRun, opts filam
 		// Truncated: mark every resource at the committed cursor so a resource
 		// that saw no rows this cycle (a just-bootstrapped one in particular)
 		// resumes from here rather than bootstrapping again.
-		if limited || g.committed.Contain(watermark) {
+		if limited && g.mayStop() || g.committed.Contain(watermark) {
 			return run.pushStreamMarks(ctx, s, mark(g.committed))
 		}
 	}
@@ -145,7 +145,12 @@ type gtidStream struct {
 	// was delivered already.
 	standalone, resent bool
 	last               string
+	captured           capturedRows
 }
+
+// mayStop reports whether a run at its row limit can end here. A MariaDB
+// transaction is read to its end, which may roll its rows back.
+func (g *gtidStream) mayStop() bool { return g.flavor != flavorMariaDB || g.inflight == "" }
 
 // fold adds the in-flight transaction to the delivered set.
 func (g *gtidStream) fold() error {
@@ -183,7 +188,7 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		return false, g.fold() // transaction commit
 	case *replication.QueryEvent:
 		if s.flavor == flavorMariaDB {
-			return false, g.mariadbStatement(ctx, s, run, e)
+			return false, g.mariadbStatement(s, run, e)
 		}
 		xa := xaKindOf(string(e.Query))
 		switch {
@@ -195,12 +200,12 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 		default:
 			// The statement is its own transaction: it is checked against the
 			// floors before it folds.
-			if err := run.statement(ctx, s, e); err != nil {
+			if err := run.statement(s, e); err != nil {
 				return false, err
 			}
 			return false, g.fold()
 		}
-		return false, run.statement(ctx, s, e)
+		return false, run.statement(s, e)
 	case *replication.ExecuteLoadQueryEvent:
 		return false, s.flavor.errStatementChange()
 	case *replication.GenericEvent:
@@ -211,7 +216,10 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 	case *replication.RowsEvent:
 		// Records carry the committed-set cursor: resuming from it replays the
 		// current (uncommitted-at-cursor-time) transaction in full.
-		return run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(g.committed))
+		before := run.emitted
+		full, err := run.pushRowsEvent(ctx, s, ev.Header.EventType, e, gtidCursor(g.committed))
+		g.captured.add(string(e.Table.Table), run.emitted-before)
+		return full, err
 	}
 	return false, nil
 }

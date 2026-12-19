@@ -56,6 +56,7 @@ func (s *binlogSession) beginMariaDB(ctx context.Context, e *replication.Mariadb
 		return s.flavor.continuousErrorf("GTID %s follows %q in the binlog, so its sequence went back and changes cannot be tracked; set gtid_strict_mode=ON and start a fresh stream", id, s.committed.String())
 	}
 	s.standalone = e.IsStandalone()
+	s.captured = capturedRows{}
 	s.xa = e.Flags&mariadbPreparedXA != 0
 	return s.start(ctx, id, txn)
 }
@@ -65,12 +66,16 @@ func (s *binlogSession) beginMariaDB(ctx context.Context, e *replication.Mariadb
 // event, or at a COMMIT or ROLLBACK statement.
 func (s *binlogSession) mariadbQuery(ctx context.Context, step streamkit.LogStep, e *replication.QueryEvent) (streamkit.LogStep, error) {
 	q := strings.ToUpper(strings.TrimSpace(string(e.Query)))
+	// A transaction read again was refused the first time, if at all.
+	if table := s.captured.statement(q); table != "" && !s.replaying {
+		return step, s.flavor.errRolledBack(table)
+	}
 	if strings.HasPrefix(q, "SAVEPOINT ") || strings.HasPrefix(q, "ROLLBACK TO ") {
 		return step, nil
 	}
 	ends := q == "COMMIT" || q == "ROLLBACK"
 	if !s.replaying && !ends {
-		if err := s.source.refuseRowless(ctx, s.flavor.statementTokens(string(e.Query)), string(e.Schema), maps.Keys(s.tables)); err != nil {
+		if err := s.source.refuseRowless(s.flavor.statementTokens(string(e.Query)), string(e.Schema), maps.Keys(s.tables)); err != nil {
 			return step, err
 		}
 		if err := s.checkLayouts(ctx); err != nil {
