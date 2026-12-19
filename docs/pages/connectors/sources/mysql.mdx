@@ -154,18 +154,22 @@ Behavior worth knowing.
 The change stays in the binlog, so fix its cause first. Then copy the table
 again.
 
-1. Leave `snapshot_mode` at `initial`. With `none`, nothing copies the table, and
-   the destination never gets what the stopped change did
-2. With merge writes, empty the destination of every table that will be copied
-   again. Copying a table does not remove rows the source no longer has. A
-   bounded resync copies one table. A fresh stream copies every table on the
-   pipeline, so empty them all and not only the stopped one
+1. Set `snapshot_mode=initial` before recovery so the current source rows are
+   copied
+2. With merge writes, empty or rebuild the destination of every table the
+   recovery will copy. Merge keeps rows that the source has since deleted.
+   For bounded recovery after a statement-logged change, prepare every table on
+   the pipeline. For a change with a known set of affected tables, prepare
+   those tables. A fresh continuous stream copies every selected table, so
+   prepare every selected merge destination
 3. Keep an append destination, which holds history. After a fresh stream, it has
    no record of what any of its tables changed while the pipeline was stopped
 4. For a bounded pipeline,
-   [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) the table.
-   For a continuous pipeline, a table resync keeps the stream position and reads
-   the same change again, so start a fresh stream, such as with a new pipeline
+   [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) every table
+   that needs a new copy. For a continuous pipeline, start a fresh stream from
+   the new binlog position with the initial copy, such as by creating a new
+   pipeline. A table resync keeps the old stream position and encounters the
+   same change
 
 If the table is gone for good, take it off the pipeline instead.
 

@@ -514,9 +514,14 @@ func (s *binlogSession) query(ctx context.Context, step streamkit.LogStep, e *re
 }
 
 // checkLayouts fails the session once a statement changed a streamed table's
-// columns. The session that follows reads them again. A statement names its
-// tables in any schema, whatever its default, so every statement is checked.
+// columns or made a baseline unsafe. A statement can name tables in any schema,
+// so every statement is checked regardless of its default database.
 func (s *binlogSession) checkLayouts(ctx context.Context) error {
+	if s.flavor == flavorMariaDB && s.baseline != nil {
+		if err := s.source.requireInnoDB(ctx, s.source.db, slices.Collect(maps.Keys(s.baseline.tables))); err != nil {
+			return err
+		}
+	}
 	for name, t := range s.tables {
 		dec, err := s.source.decoderFor(ctx, name)
 		if err != nil {

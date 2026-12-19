@@ -780,7 +780,7 @@ func resourcesWithoutCheckpoints(resources []string, cps map[string]filament.Che
 // usable with max_conns=1 while the snapshot transaction is held.
 func (r *cdcRun) prepare(ctx context.Context, s *Source, resources []string) error {
 	if s.snapshotMode != filament.SnapshotNone {
-		if err := s.requireInnoDB(ctx, resources); err != nil {
+		if err := s.requireInnoDB(ctx, s.db, resources); err != nil {
 			return err
 		}
 	}
@@ -796,11 +796,17 @@ func (r *cdcRun) prepare(ctx context.Context, s *Source, resources []string) err
 // A consistent snapshot pins a point in time only for InnoDB; a MyISAM table
 // keeps changing under the scan, so its baseline could not be paired with the
 // stream floor.
-func (s *Source) requireInnoDB(ctx context.Context, resources []string) error {
+func (s *Source) requireInnoDB(ctx context.Context, q querier, resources []string) error {
 	if len(resources) == 0 {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?`, s.database)
+	args := make([]any, 1, len(resources)+1)
+	args[0] = s.database
+	for _, resource := range resources {
+		args = append(args, resource)
+	}
+	placeholders := strings.Repeat("?,", len(resources)-1) + "?"
+	rows, err := q.QueryContext(ctx, `SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (`+placeholders+`)`, args...) //nolint:gosec // only placeholders are concatenated
 	if err != nil {
 		return s.flavor.cdcErrorf("read table engines: %w", err)
 	}

@@ -91,7 +91,7 @@ func (s *binlogSession) mariadbQuery(ctx context.Context, step streamkit.LogStep
 // stream has read, and returns the binlog position the snapshot was taken at.
 // It waits for readers to see them, as long as that takes: a semi-synchronous
 // commit waits for a replica or for its timeout.
-func (s *binlogSession) inMariaDBSnapshot(ctx context.Context, read func(querier) error) (gomysql.Position, error) {
+func (s *binlogSession) inMariaDBSnapshot(ctx context.Context, table string, read func(querier) error) (gomysql.Position, error) {
 	for {
 		var at gomysql.Position
 		var seen bool
@@ -101,6 +101,18 @@ func (s *binlogSession) inMariaDBSnapshot(ctx context.Context, read func(querier
 				return s.flavor.continuousErrorf("read the snapshot position: %w", err)
 			}
 			if seen, err = s.sees(ctx, q, at); err != nil || !seen {
+				return err
+			}
+			// A turn can run before the stream sees an ALTER. Hold the table's
+			// metadata lock so its engine stays fixed from the check to the read.
+			rows, err := q.QueryContext(ctx, "SELECT 1 FROM "+s.source.qualified(table)+" LIMIT 0")
+			if err != nil {
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if err := s.source.requireInnoDB(ctx, q, []string{table}); err != nil {
 				return err
 			}
 			return read(q)

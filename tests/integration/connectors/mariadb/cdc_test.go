@@ -387,17 +387,24 @@ func TestMariaDBChangeCaptureSkipsRolledBackChanges(t *testing.T) {
 		c.same(ctx, "SELECT id, md5(body) FROM %s ORDER BY id", "undone")
 
 		// A captured table that cannot roll back keeps what was written to it.
-		exec(ctx, t, db.DB, "CREATE TABLE steady (id int PRIMARY KEY); CREATE TABLE stays (id int PRIMARY KEY) ENGINE=MyISAM")
+		exec(ctx, t, db.DB, "CREATE TABLE steady (id int PRIMARY KEY, val int DEFAULT 0); CREATE TABLE stays (id int PRIMARY KEY, val int DEFAULT 0) ENGINE=MyISAM")
 		mixed := newCapture(t, db, "steady", "stays")
 		mixed.config = map[string]any{"snapshot_mode": "none"}
 		mixed.run(ctx)
 		statements(ctx, t, db.DB,
-			"BEGIN", "INSERT INTO steady VALUES (1)", "SAVEPOINT a", "INSERT INTO steady VALUES (2)", "INSERT INTO stays VALUES (2)", "ROLLBACK TO a", "COMMIT",
+			"BEGIN", "INSERT INTO steady (id) VALUES (1)", "SAVEPOINT a", "INSERT INTO steady (id) VALUES (2)", "INSERT INTO stays (id) VALUES (2)", "ROLLBACK TO a", "COMMIT",
+			"BEGIN", "INSERT INTO steady (id) VALUES (3)", "INSERT INTO stays (id) VALUES (3)", "ROLLBACK",
+			"BEGIN", "UPDATE steady JOIN stays ON steady.id=1 AND stays.id=2 SET steady.val=11, stays.val=11", "ROLLBACK",
+			"BEGIN", "UPDATE steady SET val=14 WHERE id=1", "SAVEPOINT a",
+			"UPDATE steady JOIN stays ON steady.id=1 AND stays.id=3 SET steady.val=22, stays.val=22", "ROLLBACK TO a", "COMMIT",
 		)
 		got := mixed.run(ctx)
 		slices.Sort(got)
-		if want := []string{"stays insert 2", "steady insert 1"}; !slices.Equal(got, want) {
+		if want := []string{"stays insert 2", "stays insert 3", "stays update 2", "stays update 3", "steady insert 1", "steady update 1"}; !slices.Equal(got, want) {
 			t.Fatalf("changes = %v, want %v", got, want)
+		}
+		for _, table := range mixed.tables {
+			mixed.same(ctx, "SELECT id, val FROM %s ORDER BY id", table)
 		}
 	})
 }

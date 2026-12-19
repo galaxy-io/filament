@@ -410,7 +410,7 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 		for i, p := range planned {
 			names[i] = p.Name
 		}
-		if err := s.requireInnoDB(ctx, names); err != nil {
+		if err := s.requireInnoDB(ctx, s.db, names); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -627,7 +627,7 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 		limit = int(byteLimit / heldRowBytes)
 	}
 	h := &heldWindow{}
-	at, err := s.inSnapshot(ctx, func(q querier) error {
+	at, err := s.inSnapshot(ctx, t.name, func(q querier) error {
 		where, args := rangeWhere(t.pks, c.Next, c.through())
 		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), limit+len(t.changed)+1), args...)
 		if err != nil {
@@ -719,10 +719,10 @@ func rangeWhere(pks []pkColumn, next, hi []string) (string, []any) {
 // delivered. It waits for gtid_executed to admit them, as long as that takes:
 // a semi-synchronous commit waits for a replica or for its timeout. It returns
 // the snapshot's binlog position where the server names one.
-func (s *binlogSession) inSnapshot(ctx context.Context, read func(querier) error) (gomysql.Position, error) {
+func (s *binlogSession) inSnapshot(ctx context.Context, table string, read func(querier) error) (gomysql.Position, error) {
 	var at gomysql.Position
 	if s.flavor == flavorMariaDB {
-		return s.inMariaDBSnapshot(ctx, read)
+		return s.inMariaDBSnapshot(ctx, table, read)
 	}
 	for {
 		executed, err := s.source.gtidExecuted(ctx)
@@ -812,7 +812,7 @@ func (s *binlogSession) anchor(ctx context.Context, w *streamkit.BaselineWindow,
 		return c, err
 	}
 	// The binlog delivers every row of a table that is empty now.
-	_, err = s.inSnapshot(ctx, func(q querier) error {
+	_, err = s.inSnapshot(ctx, t.name, func(q querier) error {
 		rows, err := q.QueryContext(ctx, "SELECT 1 FROM "+s.source.qualified(t.name)+" LIMIT 1")
 		if err != nil {
 			return err
@@ -904,7 +904,7 @@ func (s *binlogSession) mergeWindow(ctx context.Context, t *baselineTable, c bas
 	limit := s.source.windowRows()
 	var n int
 	var last []string
-	_, err = s.inSnapshot(ctx, func(q querier) error {
+	_, err = s.inSnapshot(ctx, t.name, func(q querier) error {
 		where, args := rangeWhere(t.pks, c.Next, nil)
 		rows, err := q.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s t%s ORDER BY %s LIMIT %d", t.dec.selectList, s.source.qualified(t.name), where, keysetOrder(t.pks), limit), args...)
 		if err != nil {

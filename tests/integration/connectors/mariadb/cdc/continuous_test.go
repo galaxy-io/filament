@@ -44,10 +44,15 @@ type stream struct {
 
 func newStream(t *testing.T, db *testcontainers.MariaDB, tables ...string) *stream {
 	t.Helper()
+	return newStreamWithSnapshot(t, db, "none", tables...)
+}
+
+func newStreamWithSnapshot(t *testing.T, db *testcontainers.MariaDB, snapshotMode string, tables ...string) *stream {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	src := mysqlsource.NewMariaDB()
-	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none", "server_id": int(serverIDs.Add(1))})); err != nil {
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": snapshotMode, "server_id": int(serverIDs.Add(1))})); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
@@ -296,16 +301,42 @@ func TestMariaDBContinuousRefusesUnreadableChanges(t *testing.T) {
 // table on another engine is not copied.
 func TestMariaDBContinuousRefusesToCopyAnotherEngine(t *testing.T) {
 	forEachVersion(t, func(t *testing.T, db *testcontainers.MariaDB) {
-		s := newStream(t, db, "copied")
+		s := newStreamWithSnapshot(t, db, "initial", "copied")
 		s.exec("CREATE TABLE copied (id int PRIMARY KEY) ENGINE=MyISAM")
-		src := mysqlsource.NewMariaDB()
-		if err := src.Configure(s.ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "server_id": int(serverIDs.Add(1))})); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = src.Teardown(context.Background()) })
-		s.src = src
 		if err := s.tryOpen(); err == nil || !strings.Contains(err.Error(), "needs InnoDB") {
 			t.Fatalf("open = %v, want a refusal of the engine", err)
+		}
+	})
+}
+
+// A window can try to read an altered table before the log reaches the ALTER.
+// The ALTER must also stop the log when a different table is being copied.
+func TestMariaDBContinuousRefusesEngineChangeDuringBaseline(t *testing.T) {
+	forEachVersion(t, func(t *testing.T, db *testcontainers.MariaDB) {
+		for _, tc := range []struct {
+			name, altered string
+			tables        []string
+		}{
+			{name: "window", altered: "window_copy", tables: []string{"window_copy"}},
+			{name: "binlog", altered: "pending_copy", tables: []string{"first_copy", "pending_copy"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := newStreamWithSnapshot(t, db, "initial", tc.tables...)
+				for _, table := range tc.tables {
+					s.exec("CREATE TABLE "+table+" (id int PRIMARY KEY) ENGINE=InnoDB", "INSERT INTO "+table+" VALUES (1)")
+				}
+				s.open()
+				covered, err := s.session.Read(s.ctx, s.out, filament.Boundary{MaxRecords: 1, MaxWait: time.Second})
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.acknowledge(covered)
+				s.exec("ALTER TABLE " + tc.altered + " ENGINE=MyISAM")
+				s.failure(fmt.Sprintf("%q uses the MyISAM engine", tc.altered))
+				if records := testutil.DataRecords(s.out.Records); len(records) != 0 {
+					t.Fatalf("baseline emitted %d rows after the engine change", len(records))
+				}
+			})
 		}
 	})
 }
@@ -331,6 +362,34 @@ func TestMariaDBContinuousSkipsRolledBackChanges(t *testing.T) {
 		}
 		if got, _ := s.read(len(want)); !slices.Equal(got, want) {
 			t.Fatalf("rows = %v, want %v", got, want)
+		}
+	})
+}
+
+// MyISAM changes survive rollback, including updates from a statement that
+// also changes InnoDB rows. MariaDB logs those changes in their own group.
+func TestMariaDBContinuousKeepsNonTransactionalChangesAcrossRollback(t *testing.T) {
+	forEachVersion(t, func(t *testing.T, db *testcontainers.MariaDB) {
+		s := newStream(t, db, "steady", "stays")
+		s.exec("CREATE TABLE steady (id int PRIMARY KEY, val int) ENGINE=InnoDB",
+			"CREATE TABLE stays (id int PRIMARY KEY, val int) ENGINE=MyISAM",
+			"INSERT INTO steady VALUES (1, 0), (2, 0)", "INSERT INTO stays VALUES (1, 0), (2, 0)")
+		s.open()
+		s.exec(
+			"BEGIN", "INSERT INTO steady VALUES (3, 3)", "INSERT INTO stays VALUES (3, 3)", "ROLLBACK",
+			"BEGIN", "UPDATE steady JOIN stays USING (id) SET steady.val=11, stays.val=11 WHERE steady.id=1", "ROLLBACK",
+			"BEGIN", "UPDATE steady SET val=14 WHERE id=1", "SAVEPOINT a",
+			"UPDATE steady JOIN stays USING (id) SET steady.val=22, stays.val=22 WHERE steady.id=2", "ROLLBACK TO a", "COMMIT",
+		)
+		got, coverage := s.read(4)
+		if want := []string{"stays 3", "stays 1", "stays 2", "steady 1"}; !slices.Equal(got, want) {
+			t.Fatalf("rows = %v, want %v", got, want)
+		}
+		s.acknowledge(coverage)
+		s.open()
+		s.exec("INSERT INTO steady VALUES (4, 4)")
+		if got, _ := s.read(1); !slices.Equal(got, []string{"steady 4"}) {
+			t.Fatalf("rows after reopen = %v, want [steady 4]", got)
 		}
 	})
 }
