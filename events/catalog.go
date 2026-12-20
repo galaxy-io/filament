@@ -43,8 +43,9 @@ type (
 		// FailedResources lists resources that failed while the run isolated
 		// resource failures. The sink committed every other resource.
 		FailedResources []string `json:"failedResources,omitempty"`
-		// Quarantined includes earlier committed attempts of this run.
-		Quarantined []RowQuarantineSummary `json:"quarantined,omitempty"`
+		// Quarantined includes earlier committed attempts of this run. An
+		// empty array clears prior totals. An absent summary preserves them.
+		Quarantined []RowQuarantineSummary `json:"quarantined,omitzero"`
 		// QuarantineDelta is the current attempt's contribution to metrics.
 		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 	}
@@ -74,7 +75,7 @@ type (
 		Bytes     int64           `json:"bytes,omitempty"`
 		Resources []ResourceTotal `json:"resources,omitempty"`
 		// Quarantined includes rows made durable during this and earlier attempts.
-		Quarantined     []RowQuarantineSummary `json:"quarantined,omitempty"`
+		Quarantined     []RowQuarantineSummary `json:"quarantined,omitzero"`
 		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 	}
 	// RunCanceledEvent marks a run stopped by a cancellation request.
@@ -92,7 +93,7 @@ type (
 	RunPausedEvent struct {
 		Committed bool `json:"committed"`
 		// Quarantined includes earlier committed attempts of this run.
-		Quarantined []RowQuarantineSummary `json:"quarantined,omitempty"`
+		Quarantined []RowQuarantineSummary `json:"quarantined,omitzero"`
 		// QuarantineDelta is present only when this pause commits more rows.
 		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 		// Commanded marks the outcome of a pause command, published by the

@@ -107,7 +107,10 @@ across the resource, so reordering rows or replanning shards preserves their IDs
 Run and resource details report quarantine counts after completion or a
 committed pause. A checkpointed resume carries forward counts from earlier
 committed pauses and resumable partial attempts. The `run.partial` and
-`run.completed` webhooks report the run totals by resource and reason. After
-a failed attempt, check `_filament_quarantine` for any rows already committed.
+`run.completed` webhooks report the run totals by resource and reason.
+PostgreSQL reads the opening quarantine counts before writing destination data.
+If the final refresh is unavailable, it uses those counts and the rows whose
+inserts were confirmed during the attempt. After a failed attempt, check
+`_filament_quarantine` for any rows already committed.
 To recover rows, correct the source values or mapping and resync the affected
 resource.

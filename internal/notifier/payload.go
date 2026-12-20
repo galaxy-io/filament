@@ -27,7 +27,7 @@ type (
 		At              time.Time                     `json:"at"`
 		Records         int64                         `json:"records"`
 		Bytes           int64                         `json:"bytes"`
-		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitempty"`
+		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitzero"`
 		QuarantineTable string                        `json:"quarantine_table,omitempty"`
 	}
 
@@ -43,7 +43,7 @@ type (
 		Type            string                        `json:"type"`
 		RunID           string                        `json:"run_id"`
 		At              time.Time                     `json:"at"`
-		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitempty"`
+		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitzero"`
 		QuarantineTable string                        `json:"quarantine_table,omitempty"`
 	}
 
@@ -61,7 +61,7 @@ type (
 		RunID           string                        `json:"run_id"`
 		At              time.Time                     `json:"at"`
 		Committed       bool                          `json:"committed"`
-		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitempty"`
+		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitzero"`
 		QuarantineTable string                        `json:"quarantine_table,omitempty"`
 	}
 )

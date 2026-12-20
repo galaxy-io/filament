@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,9 +34,9 @@ func (*quarantineTestSink) ValidateRows(_ context.Context, _ string, batch *arro
 	return nil, nil
 }
 
-func (s *quarantineTestSink) WriteQuarantine(_ context.Context, rows []filament.QuarantineEntry) error {
+func (s *quarantineTestSink) WriteQuarantine(_ context.Context, rows []filament.QuarantineEntry) ([]bool, error) {
 	s.rejected = append(s.rejected, rows...)
-	return nil
+	return nil, nil
 }
 
 func (s *quarantineTestSink) Commit(ctx context.Context) error {
@@ -135,8 +136,7 @@ func TestResumablePartialReportsDurableQuarantineWithoutRecountingReplay(t *test
 	totals := []events.RowQuarantineSummary{{Resource: "items", Reason: "invalid_value", Records: 3}}
 	e := newEmitter(ctx, bus, nil, "tenant", "run")
 	e.committedQuarantine = []events.RowQuarantineSummary{{Resource: "items", Reason: "invalid_value", Records: 2}}
-	// Both rows were rejected this attempt, but the destination had one ID.
-	e.rowQuarantine = e.committedQuarantine
+	e.rowQuarantine = []events.RowQuarantineSummary{{Resource: "items", Reason: "invalid_value", Records: 1}}
 	e.quarantineSummary = quarantineSummaryFunc(func(_ context.Context, run filament.RunID) ([]filament.RowQuarantineSummary, error) {
 		if run != "run" {
 			t.Fatalf("unexpected quarantine run ID: %q", run)
@@ -167,6 +167,7 @@ func TestResumablePartialReportsDurableQuarantineWithoutRecountingReplay(t *test
 	defer resumed.finish()()
 	resumed.quarantineSummary = e.quarantineSummary
 	resumed.seedProgress(filament.RunState{Quarantined: partial.Quarantined})
+	resumed.reconcileQuarantine(ctx)
 	total, delta := resumed.quarantineReport()
 	if !slices.Equal(total, totals) || len(delta) != 0 {
 		t.Fatalf("resume recounted stored rows: total=%v delta=%v", total, delta)
@@ -176,6 +177,16 @@ func TestResumablePartialReportsDurableQuarantineWithoutRecountingReplay(t *test
 type durableQuarantineTestSink struct {
 	quarantineTestSink
 	quarantineSummaryFunc
+	replay bool
+}
+
+func (s *durableQuarantineTestSink) WriteQuarantine(_ context.Context, entries []filament.QuarantineEntry) ([]bool, error) {
+	s.rejected = append(s.rejected, entries...)
+	inserted := make([]bool, len(entries))
+	for i := range inserted {
+		inserted[i] = !s.replay
+	}
+	return inserted, nil
 }
 
 func TestRunOneReportsStoredQuarantineOnReplay(t *testing.T) {
@@ -186,18 +197,90 @@ func TestRunOneReportsStoredQuarantineOnReplay(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sink := &durableQuarantineTestSink{
-		quarantineSummaryFunc: func(_ context.Context, run filament.RunID) ([]filament.RowQuarantineSummary, error) {
-			if run != "iso" {
-				t.Fatalf("queried quarantine for run %q", run)
-			}
-			return totals, nil
-		},
+	sink := &durableQuarantineTestSink{replay: true}
+	sink.quarantineSummaryFunc = func(_ context.Context, run filament.RunID) ([]filament.RowQuarantineSummary, error) {
+		if run != "iso" {
+			t.Fatalf("queried quarantine for run %q", run)
+		}
+		if len(sink.rejected) != 0 {
+			return nil, errors.New("quarantine unavailable at completion")
+		}
+		return totals, nil
 	}
 	out := runFromStoredState(t, store, &isoSource{rows: 3}, sink,
 		map[string]any{filament.QuarantineConfigField().Name: 1}, false, "items")
 	done, ok := out.terminal(t).Data.(events.RunCompletedEvent)
 	if !ok || len(sink.rejected) != 1 || !slices.Equal(done.Quarantined, totals) || len(done.QuarantineDelta) != 0 {
 		t.Fatalf("the replayed row inflated the terminal count: %+v", out.terminal(t))
+	}
+}
+
+func TestRunOneReconcilesQuarantineBeforeCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		finalFailures int
+		openingFails  bool
+		empty         bool
+		oldRowsPurged bool
+	}{
+		{name: "retry succeeds", finalFailures: 1},
+		{name: "final read unavailable", finalFailures: 3},
+		{name: "opening read unavailable", openingFails: true},
+		{name: "authoritative empty", empty: true},
+		{name: "new inserts after cleanup", oldRowsPurged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := sqlite.NewMemory()
+			totals := []filament.RowQuarantineSummary{{Resource: "items", Reason: "invalid_value", Records: 1}}
+			var prior []filament.RowQuarantineSummary
+			rows := 3
+			if tc.empty {
+				prior, totals, rows = totals, nil, 0
+			} else if tc.oldRowsPurged {
+				prior = []filament.RowQuarantineSummary{{Resource: "items", Reason: "invalid_value", Records: 2}}
+			}
+			if err := store.SaveRun(t.Context(), filament.RunState{
+				Run: "iso", Tenant: "t1", Status: filament.RunRequested, Quarantined: prior,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sink := &durableQuarantineTestSink{}
+			reads := 0
+			sink.quarantineSummaryFunc = func(_ context.Context, _ filament.RunID) ([]filament.RowQuarantineSummary, error) {
+				if sink.commits != 0 {
+					t.Fatal("quarantine totals were read after commit")
+				}
+				reads++
+				if tc.openingFails {
+					return nil, errors.New("quarantine unavailable at open")
+				}
+				if reads == 1 {
+					if tc.oldRowsPurged {
+						return nil, nil
+					}
+					return prior, nil
+				}
+				if reads <= tc.finalFailures+1 {
+					return nil, errors.New("quarantine unavailable")
+				}
+				return totals, nil
+			}
+			out := runFromStoredState(t, store, &isoSource{rows: rows}, sink,
+				map[string]any{filament.QuarantineConfigField().Name: 1}, false, "items")
+			terminal := out.terminal(t)
+			if tc.openingFails {
+				failed, ok := terminal.Data.(events.RunFailedEvent)
+				if !ok || !strings.Contains(failed.Error, "load row quarantine") || len(sink.rows) != 0 || sink.commits != 0 || reads != 3 {
+					t.Fatalf("unavailable opening totals produced %v after %d reads", terminal.Data, reads)
+				}
+				return
+			}
+			done, ok := terminal.Data.(events.RunCompletedEvent)
+			wantReads := min(tc.finalFailures+2, 4)
+			if !ok || done.Quarantined == nil || !slices.Equal(done.Quarantined, totals) ||
+				!slices.Equal(done.QuarantineDelta, totals) || sink.commits != 1 || sink.sinkAborts != 0 || reads != wantReads {
+				t.Fatalf("terminal=%+v after %d reads, %d commits, and %d aborts", terminal.Data, reads, sink.commits, sink.sinkAborts)
+			}
+		})
 	}
 }

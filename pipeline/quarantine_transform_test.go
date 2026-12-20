@@ -3,6 +3,7 @@ package pipeline
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -53,10 +54,18 @@ func TestQuarantineTransformKeepsOnlyAlignedRowKeys(t *testing.T) {
 				defer w.Close()
 				keys := []string{"one", "two"}
 				for i, id := range []int64{-1, -2} {
+					if i == 0 && tc.reshapes {
+						p.registryMu.Lock()
+						p.requestFlushes()
+						p.registryMu.Unlock()
+					}
 					w.Int64(id)
 					w.String("x")
 					if err := w.EndRow(filament.RowMeta{Key: keys[i : i+1]}); err != nil {
 						t.Fatal(err)
+					}
+					if i == 0 && tc.reshapes && len(p.transformCh) != 0 {
+						t.Fatal("a timer flush split reshaping input before its batch boundary")
 					}
 				}
 				item := <-p.transformCh
@@ -97,6 +106,19 @@ func TestQuarantineTransformKeepsOnlyAlignedRowKeys(t *testing.T) {
 				defer filtered.Release()
 				if filtered.NumRows() != 0 || len(sink.rejected) != len(tc.ids) {
 					t.Fatalf("unexpected quarantine result: kept %d, rejected %d", filtered.NumRows(), len(sink.rejected))
+				}
+				if tc.reshapes {
+					// The last acknowledged input checkpoint may have moved
+					// since the previous attempt began. A replay of this batch
+					// still has the same input end cursor.
+					out.batch.CheckpointStart = []string{"cursor", "previous-batch"}
+					var replay rowQuarantine
+					for i, stored := range sink.rejected {
+						entry, err := replay.entry("run", out.batch, filament.RowRejection{Index: i}, nil, time.Time{})
+						if err != nil || entry.ID != stored.ID {
+							t.Fatalf("row %d changed ID on replay: %v", i, err)
+						}
+					}
 				}
 			})
 		}

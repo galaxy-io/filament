@@ -1,11 +1,45 @@
 package notifier_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/internal/notifier"
 )
+
+func TestWebhookQuarantineSummaryDistinguishesEmptyFromUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		total []events.RowQuarantineSummary
+		want  string
+	}{
+		{name: "unavailable"},
+		{name: "empty", total: []events.RowQuarantineSummary{}, want: "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := events.Envelope{Tenant: "tenant", Run: "run"}
+			for _, fact := range []events.Fact{
+				events.NewFact(events.RunCompleted, env, events.RunCompletedEvent{Quarantined: tc.total}),
+				events.NewFact(events.RunPartial, env, events.RunPartialEvent{Quarantined: tc.total}),
+				events.NewFact(events.RunPaused, env, events.RunPausedEvent{Committed: true, Quarantined: tc.total}),
+			} {
+				raw, err := notifier.Project(fact)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var payload map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &payload); err != nil {
+					t.Fatal(err)
+				}
+				if got := string(payload["quarantined"]); got != tc.want {
+					t.Fatalf("%s quarantine totals = %q, want %q", fact.Name, got, tc.want)
+				}
+			}
+		})
+	}
+}
 
 func TestNotificationTypeRoundTrip(t *testing.T) {
 	label, err := notifier.NotificationTypeLabel(ingestionv1.NotificationType_NOTIFICATION_TYPE_WEBHOOK)

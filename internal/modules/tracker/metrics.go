@@ -98,6 +98,18 @@ func (m *Module) observeRowQuarantine(ctx context.Context, pipeline string, data
 
 func applyRowQuarantine(r *filament.RunState, summaries []events.RowQuarantineSummary) {
 	if summaries != nil {
+		if warning := events.QuarantineWarning(r.Quarantined, ""); r.Status != filament.RunPartial && warning != "" && r.Error == warning {
+			r.Error = ""
+		}
+		for i := range r.Resources {
+			resource := &r.Resources[i]
+			if resource.Status == filament.RunFailed || resource.Error == "" {
+				continue
+			}
+			if resource.Error == events.QuarantineWarning(r.Quarantined, resource.Resource) {
+				resource.Error = ""
+			}
+		}
 		r.Quarantined = summaries
 	}
 	summaries = r.Quarantined

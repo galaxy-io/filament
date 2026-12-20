@@ -78,8 +78,8 @@ type Config struct {
 	Failures FailurePolicy
 	// RowQuarantineLimit enables sink-side quarantine when positive.
 	RowQuarantineLimit int
-	// CommittedQuarantine contains prior committed counts for this run.
-	CommittedQuarantine []filament.RowQuarantineSummary
+	// SourceCheckpoints is the source's extraction plan for this attempt.
+	SourceCheckpoints map[string]filament.Checkpoint
 }
 
 // FunctionBatch sizes and parallelizes alchemy calls; zero fields take the defaults.
@@ -223,7 +223,7 @@ func New(cfg Config) *Pipeline {
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
 		rowQuarantine: rowQuarantine{
-			limit: cfg.RowQuarantineLimit, committed: committedQuarantineCounts(cfg.RowQuarantineLimit, cfg.CommittedQuarantine),
+			limit: cfg.RowQuarantineLimit, checkpoints: cfg.SourceCheckpoints,
 		},
 	}
 }
@@ -285,15 +285,24 @@ func (p *Pipeline) ticker(ctx context.Context) {
 		select {
 		case <-t.C:
 			p.registryMu.Lock()
-			for _, b := range p.builders {
-				b.RequestFlush()
-			}
+			p.requestFlushes()
 			p.registryMu.Unlock()
 		case <-p.tickStop:
 			return
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// requestFlushes runs under registryMu. Reshaping has no output-to-input row
+// mapping, so quarantine IDs for this output depend on the input batch boundary.
+func (p *Pipeline) requestFlushes() {
+	for key, b := range p.builders {
+		if plan := p.schemas[key.resource].plan; p.rowQuarantine.limit > 0 && plan != nil && plan.Reshapes() {
+			continue
+		}
+		b.RequestFlush()
 	}
 }
 

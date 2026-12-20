@@ -56,13 +56,17 @@ type RowQuarantineSink interface {
 	// It must make them durable before returning for CheckpointAfterBatch (and
 	// apply-durable writes), or before Commit succeeds for commit-durable
 	// writes. Errors returned to the engine must omit customer row values.
-	WriteQuarantine(ctx context.Context, entries []QuarantineEntry) error
+	// The receipt is indexed like entries. True means an ID was newly
+	// inserted. A commit-durable sink may return nil to acknowledge staging
+	// all entries for the current commit.
+	WriteQuarantine(ctx context.Context, entries []QuarantineEntry) ([]bool, error)
 }
 
 // RowQuarantineSummarySink reads authoritative counts from a destination
-// whose quarantine is durable on Apply. Its counts include earlier attempts
-// and deduplicate entries by the destination's quarantine ID. Errors must
-// omit customer row values.
+// whose quarantine is durable on Apply. It must be readable before Commit.
+// Its counts include earlier attempts and deduplicate entries by the
+// destination's quarantine ID. An empty successful result means no entries
+// remain for the run. Errors must omit customer row values.
 type RowQuarantineSummarySink interface {
 	SummarizeQuarantine(ctx context.Context, run RunID) ([]RowQuarantineSummary, error)
 }

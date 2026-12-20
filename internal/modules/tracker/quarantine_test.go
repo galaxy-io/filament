@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -111,5 +112,41 @@ func TestPartialQuarantinePersistsThroughResume(t *testing.T) {
 	}
 	if state.Status != filament.RunRunning || !slices.Equal(state.Quarantined, totals) {
 		t.Fatalf("resume lost quarantine: %+v", state)
+	}
+}
+
+func TestQuarantineClearsOnlyOnAuthoritativeEmptySummary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		total []events.RowQuarantineSummary
+		want  int
+	}{
+		{name: "unavailable", want: 1},
+		{name: "empty", total: []events.RowQuarantineSummary{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ds, _ := isolationRun(t)
+			env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+			prior := []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 2}}
+			deliver(t, m, 1, events.RunPaused, env, events.RunPausedEvent{Committed: true, Quarantined: prior})
+			deliver(t, m, 2, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+			deliver(t, m, 3, events.RunStarted, env, events.RunStartedEvent{})
+			wire, err := json.Marshal(events.RunCompletedEvent{Quarantined: tc.total})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var completed events.RunCompletedEvent
+			if err := json.Unmarshal(wire, &completed); err != nil {
+				t.Fatal(err)
+			}
+			deliver(t, m, 4, events.RunCompleted, env, completed)
+			state, err := ds.LoadRun(t.Context(), env.Tenant, env.Run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(state.Quarantined) != tc.want || (tc.want == 0 && state.Error != "") {
+				t.Fatalf("unexpected quarantine state: %+v", state)
+			}
+		})
 	}
 }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -32,18 +33,32 @@ type rowQuarantine struct {
 	counts      map[string]int
 	reasons     map[string]map[string]int64
 	occurrences map[[32]byte]int
-	committed   map[string]int64
+	checkpoints map[string]filament.Checkpoint
 }
 
-func committedQuarantineCounts(limit int, summaries []filament.RowQuarantineSummary) map[string]int64 {
-	if limit <= 0 || len(summaries) == 0 {
+func (q *rowQuarantine) checkpointStart(resource string, part int) []string {
+	if q.limit == 0 {
 		return nil
 	}
-	counts := make(map[string]int64)
-	for _, summary := range summaries {
-		counts[summary.Resource] += summary.Records
+	plan, ok := checkpoint.ParseKeyset(q.checkpoints[resource])
+	if !ok || part < 0 || part >= len(plan.Shards) {
+		return nil
 	}
-	return counts
+	shard := plan.Shards[part]
+	if plan.Mode == checkpoint.ModeBitmap || plan.Mode == checkpoint.ModeCtid {
+		// Coarse checkpoints advance by completed shard. The same unfinished
+		// range replays in its entirety, even if its ordinal changes.
+		scope := append([]string{plan.Mode, strconv.Itoa(len(shard.Lo))}, shard.Lo...)
+		return append(scope, shard.Hi...)
+	}
+	return quarantineCursor(shard.Key)
+}
+
+func quarantineCursor(key []string) []string {
+	if len(key) == 0 {
+		return nil
+	}
+	return append([]string{"cursor"}, key...)
 }
 
 // quarantineRows returns an owned filtered batch when any rows were rejected.
@@ -77,10 +92,15 @@ func (p *Pipeline) quarantineRows(ctx context.Context, b *arrowbatch.Batch, poli
 		return nil, err
 	}
 	defer good.Release()
-	if err := p.writeQuarantine(ctx, sink, b, rejections); err != nil {
+	inserted, err := p.writeQuarantine(ctx, sink, b, rejections)
+	if err != nil {
 		return nil, err
 	}
-	p.rowQuarantine.record(b.Resource, rejections)
+	_, applyDurable := sink.(filament.RowQuarantineSummarySink)
+	if (applyDurable || inserted != nil) && len(inserted) != len(rejections) {
+		return nil, fmt.Errorf("sink returned an invalid quarantine receipt")
+	}
+	p.rowQuarantine.record(b.Resource, rejections, inserted)
 	return good.Retain(), nil
 }
 
@@ -97,7 +117,7 @@ func (q *rowQuarantine) reserve(resource string, count int) error {
 	return nil
 }
 
-func (q *rowQuarantine) record(resource string, rejections []filament.RowRejection) {
+func (q *rowQuarantine) record(resource string, rejections []filament.RowRejection, inserted []bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.reasons == nil {
@@ -106,8 +126,10 @@ func (q *rowQuarantine) record(resource string, rejections []filament.RowRejecti
 	if q.reasons[resource] == nil {
 		q.reasons[resource] = make(map[string]int64)
 	}
-	for _, rejection := range rejections {
-		q.reasons[resource][rejection.Reason]++
+	for i, rejection := range rejections {
+		if len(inserted) == 0 || inserted[i] {
+			q.reasons[resource][rejection.Reason]++
+		}
 	}
 }
 
@@ -163,7 +185,7 @@ func (p *Pipeline) selectGoodRows(ctx context.Context, b *arrowbatch.Batch, bad 
 	return result, nil
 }
 
-func (p *Pipeline) writeQuarantine(ctx context.Context, sink filament.RowQuarantineSink, b *arrowbatch.Batch, bad []filament.RowRejection) error {
+func (p *Pipeline) writeQuarantine(ctx context.Context, sink filament.RowQuarantineSink, b *arrowbatch.Batch, bad []filament.RowRejection) ([]bool, error) {
 	p.registryMu.Lock()
 	keys := p.schemas[b.Resource].output.PrimaryKey
 	p.registryMu.Unlock()
@@ -173,7 +195,7 @@ func (p *Pipeline) writeQuarantine(ctx context.Context, sink filament.RowQuarant
 		entry, err := p.rowQuarantine.entry(p.run, b, rejection, keys, at)
 		if err != nil {
 			// JSON errors can contain the value which failed to encode.
-			return fmt.Errorf("encode quarantined row for resource %q", b.Resource)
+			return nil, fmt.Errorf("encode quarantined row for resource %q", b.Resource)
 		}
 		entries = append(entries, entry)
 	}
@@ -212,11 +234,12 @@ func (q *rowQuarantine) entry(run filament.RunID, b *arrowbatch.Batch, bad filam
 			// A cursor can be a watermark shared by several identical rows.
 			// Include it in the occurrence group without assuming uniqueness.
 			identity = append(identity, sourceKey)
-		} else if prior := q.committed[b.Resource]; prior > 0 {
-			// A durable prefix can hold identical rows from a prior interval.
-			// Count the next interval separately when it has no cursor keys.
-			// A full snapshot retry starts at zero.
-			identity = append(identity, prior)
+		} else if len(b.Last.Key) > 0 {
+			// A reshape can discard per-row keys. The input batch's end
+			// cursor still identifies its progress interval across attempts.
+			identity = append(identity, "batch", b.Last.Key)
+		} else if len(b.CheckpointStart) > 0 {
+			identity = append(identity, "checkpoint", b.CheckpointStart)
 		}
 	}
 	encoded, err := json.Marshal(identity)
@@ -224,18 +247,16 @@ func (q *rowQuarantine) entry(run filament.RunID, b *arrowbatch.Batch, bad filam
 		return filament.QuarantineEntry{}, err
 	}
 	id := sha256.Sum256(encoded)
-	if keyless {
-		// The multiset of IDs belongs to the resource, independent of shard
-		// splits or scheduling during a full snapshot replay.
-		id = q.withOccurrence(id)
-	}
+	// The multiset of IDs belongs to the resource, independent of shard
+	// scheduling. A source can emit the same keyed payload more than once.
+	id = q.withOccurrence(id, keyless)
 	return filament.QuarantineEntry{
 		ID: hex.EncodeToString(id[:]), RunID: run, Resource: b.Resource, At: at, Operation: operation,
 		KeyJSON: string(keyJSON), Column: bad.Column, Reason: bad.Reason, Message: bad.Message, RowJSON: string(rowJSON),
 	}, nil
 }
 
-func (q *rowQuarantine) withOccurrence(id [32]byte) [32]byte {
+func (q *rowQuarantine) withOccurrence(id [32]byte, keyless bool) [32]byte {
 	q.mu.Lock()
 	if q.occurrences == nil {
 		q.occurrences = make(map[[32]byte]int)
@@ -243,6 +264,9 @@ func (q *rowQuarantine) withOccurrence(id [32]byte) [32]byte {
 	n := q.occurrences[id]
 	q.occurrences[id] = n + 1
 	q.mu.Unlock()
+	if n == 0 && !keyless {
+		return id
+	}
 	return sha256.Sum256(strconv.AppendInt(id[:], int64(n), 10))
 }
 

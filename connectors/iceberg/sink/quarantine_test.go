@@ -43,15 +43,18 @@ func TestQuarantineDecimalAndReplay(t *testing.T) {
 		if err := sink.Begin(ctx); err != nil {
 			t.Fatal(err)
 		}
-		p := pipeline.New(pipeline.Config{Sink: sink, Run: spec.Run, WritePolicies: spec.WritePolicies, RowQuarantineLimit: 2})
+		p := pipeline.New(pipeline.Config{Sink: sink, Run: spec.Run, WritePolicies: spec.WritePolicies, RowQuarantineLimit: 3})
 		p.Start(ctx)
 		writer, err := p.Records().Builder("events", 0, env.schema)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, value := range []string{"NaN", "12.5", "-Infinity"} {
-			writer.Int64(int64(i))
-			writer.String(value)
+		for _, row := range []struct {
+			id    int64
+			value string
+		}{{0, "NaN"}, {1, "12.5"}, {2, "-Infinity"}, {0, "NaN"}} {
+			writer.Int64(row.id)
+			writer.String(row.value)
 			if err := writer.EndRow(rowmodel.Meta{}); err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +64,7 @@ func TestQuarantineDecimalAndReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		summary := p.RowQuarantine()
-		if len(summary) != 1 || summary[0] != (events.RowQuarantineSummary{Resource: "events", Reason: "invalid_decimal", Records: 2}) {
+		if len(summary) != 1 || summary[0] != (events.RowQuarantineSummary{Resource: "events", Reason: "invalid_decimal", Records: 3}) {
 			t.Fatalf("quarantine summary = %+v", summary)
 		}
 		err = sink.Commit(ctx)
@@ -86,8 +89,8 @@ func TestQuarantineDecimalAndReplay(t *testing.T) {
 	if got := tableRows(t, env, "events"); got != 1 {
 		t.Fatalf("good rows = %d, want 1", got)
 	}
-	if got := tableRows(t, env, filament.QuarantineTable); got != 2 {
-		t.Fatalf("quarantined rows after replay = %d, want 2", got)
+	if got := tableRows(t, env, filament.QuarantineTable); got != 3 {
+		t.Fatalf("quarantined rows after replay = %d, want 3", got)
 	}
 }
 

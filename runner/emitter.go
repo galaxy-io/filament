@@ -48,6 +48,8 @@ type emitter struct {
 	rowQuarantine       []events.RowQuarantineSummary
 	committedQuarantine []events.RowQuarantineSummary
 	quarantineSummary   filament.RowQuarantineSummarySink
+	initialQuarantine   []events.RowQuarantineSummary
+	durableQuarantine   []events.RowQuarantineSummary
 }
 
 type tally struct {
@@ -371,26 +373,59 @@ func (e *emitter) dropResource(resource string) {
 	delete(e.latestStream, resource)
 }
 
-// quarantineReport reconciles apply-durable counts against the destination.
-// A partial run can replay a batch whose quarantine insert already landed.
+func (e *emitter) readQuarantine(ctx context.Context) ([]events.RowQuarantineSummary, error) {
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
+			}
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var totals []events.RowQuarantineSummary
+		totals, err = e.quarantineSummary.SummarizeQuarantine(readCtx, e.run)
+		cancel()
+		if err == nil {
+			return append([]events.RowQuarantineSummary{}, totals...), nil
+		}
+	}
+	return nil, err
+}
+
+// reconcileQuarantine refreshes apply-durable counts for a terminal or pause
+// event. A failed read uses the opening snapshot and committed insert receipts.
+func (e *emitter) reconcileQuarantine(ctx context.Context) {
+	if e.quarantineSummary == nil {
+		return
+	}
+	totals, err := e.readQuarantine(ctx)
+	if err == nil {
+		e.durableQuarantine = totals
+		return
+	}
+	if e.log != nil {
+		e.log.Warn("using confirmed quarantine writes for run totals",
+			filament.Field{Key: "event.name", Value: "runner.quarantine_summary_failed"},
+			filament.Field{Key: "error", Value: err.Error()})
+	}
+	if e.initialQuarantine != nil {
+		e.durableQuarantine = append([]events.RowQuarantineSummary{}, events.MergeRowQuarantine(e.initialQuarantine, e.rowQuarantine)...)
+	}
+}
+
 func (e *emitter) quarantineReport() (total, delta []events.RowQuarantineSummary) {
 	if e.quarantineSummary == nil {
 		return events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine), e.rowQuarantine
 	}
-	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
-	defer cancel()
-	totals, err := e.quarantineSummary.SummarizeQuarantine(ctx, e.run)
-	if err != nil {
-		if e.log != nil {
-			e.log.Warn("quarantine totals unavailable",
-				filament.Field{Key: "event.name", Value: "runner.quarantine_summary_failed"},
-				filament.Field{Key: "error", Value: err.Error()})
-		}
-		// An unavailable table leaves the previous total intact. A later
-		// boundary can recover the missing delta without double-counting.
-		return e.committedQuarantine, nil
+	if e.initialQuarantine == nil {
+		return e.durableQuarantine, events.RowQuarantineDelta(e.committedQuarantine, e.durableQuarantine)
 	}
-	return totals, events.RowQuarantineDelta(e.committedQuarantine, totals)
+	// Previously unreported inserts are recovered from the opening snapshot.
+	// This attempt's receipts count new inserts even when older rows were deleted.
+	unreported := events.RowQuarantineDelta(e.committedQuarantine, e.initialQuarantine)
+	return e.durableQuarantine, events.MergeRowQuarantine(unreported, e.rowQuarantine)
 }
 
 // completed publishes resource completions followed by the run's final
@@ -473,8 +508,12 @@ func (e *emitter) partial(err error) {
 			filament.Field{Key: "event.name", Value: "run.partial"},
 			filament.Field{Key: "error", Value: err.Error()})
 	}
+	e.reconcileQuarantine(e.ctx)
 	records, bytes := e.runTotals()
-	total, delta := e.quarantineReport()
+	var total, delta []events.RowQuarantineSummary
+	if e.quarantineSummary != nil {
+		total, delta = e.quarantineReport()
+	}
 	emit(e, events.RunPartial, "", events.RunPartialEvent{
 		Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals(),
 		Quarantined: total, QuarantineDelta: delta,

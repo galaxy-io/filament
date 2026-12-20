@@ -25,7 +25,9 @@ type Batch struct {
 	Part     int
 	Seq      uint64
 	Cursor   *rowmodel.CheckpointData
-	Drained  bool
+	// CheckpointStart identifies the source interval before this batch.
+	CheckpointStart []string
+	Drained         bool
 	// Control is a borrowed, immutable stream marker, independent of Drained.
 	Control *rowmodel.Control
 	Last    rowmodel.Meta
@@ -44,15 +46,16 @@ func NewBatch(rows arrow.RecordBatch, ops Operations) *Batch {
 // the original rows and their metadata.
 func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 	out := &Batch{
-		rows:     rows,
-		ops:      b.ops,
-		rowKeys:  b.rowKeys,
-		Resource: b.Resource,
-		Part:     b.Part,
-		Seq:      b.Seq,
-		Cursor:   b.Cursor,
-		Drained:  b.Drained,
-		Last:     b.Last,
+		rows:            rows,
+		ops:             b.ops,
+		rowKeys:         b.rowKeys,
+		Resource:        b.Resource,
+		Part:            b.Part,
+		Seq:             b.Seq,
+		Cursor:          b.Cursor,
+		CheckpointStart: b.CheckpointStart,
+		Drained:         b.Drained,
+		Last:            b.Last,
 	}
 	out.refs.Store(1)
 	return out

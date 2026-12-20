@@ -108,7 +108,10 @@ func (in *inlet) Builder(resource string, part int, supplied rowmodel.Schema) (a
 	if registered.plan != nil || (p.stream != nil && p.transform != nil) {
 		out = p.transformCh
 	}
-	b := arrowbatch.NewBuilder(want, p.alloc, p.opts, &slot{p: p, out: out, resource: resource, part: part, gate: gate})
+	b := arrowbatch.NewBuilder(want, p.alloc, p.opts, &slot{
+		p: p, out: out, resource: resource, part: part, gate: gate,
+		checkpointStart: p.rowQuarantine.checkpointStart(resource, part),
+	})
 	p.builders[key] = b
 	if p.audit == nil {
 		return b, nil
@@ -164,12 +167,13 @@ func (w *auditWriter) EndRow(meta rowmodel.Meta) error {
 // out, the transform or writer channel chosen when the builder opened. Markers
 // take the same channel as rows so a part's completion never overtakes its data.
 type slot struct {
-	p        *Pipeline
-	out      chan queuedBatch
-	resource string
-	part     int
-	seq      uint64
-	gate     *resourceGate
+	p               *Pipeline
+	out             chan queuedBatch
+	resource        string
+	part            int
+	seq             uint64
+	gate            *resourceGate
+	checkpointStart []string
 }
 
 var _ arrowbatch.Receiver = (*slot)(nil)
@@ -182,6 +186,12 @@ func (s *slot) Chunk(b *arrowbatch.Batch) error {
 	b.Resource = s.resource
 	b.Part = s.part
 	b.Seq = seq
+	b.CheckpointStart = s.checkpointStart
+	// Capture the next interval before sending releases ownership of b.
+	var nextStart []string
+	if s.p.rowQuarantine.limit > 0 {
+		nextStart = quarantineCursor(b.Last.Key)
+	}
 	if s.p.stream == nil {
 		b.Cursor = cursorOf(s.resource, s.part, b.Last, int(rows))
 	}
@@ -190,6 +200,9 @@ func (s *slot) Chunk(b *arrowbatch.Batch) error {
 			return nil
 		}
 		return err
+	}
+	if nextStart != nil {
+		s.checkpointStart = nextStart
 	}
 	s.p.publish(events.NewFact(events.BatchBuffered, events.Envelope{Resource: s.resource},
 		events.BatchBufferedEvent{Records: rows, Bytes: nbytes}))
@@ -219,6 +232,9 @@ func (s *slot) Drained(meta filament.RowMeta, total int) error {
 		}
 		b.Release()
 		return err
+	}
+	if s.p.rowQuarantine.limit > 0 && len(meta.Key) > 0 && meta.LSN == "" {
+		s.checkpointStart = quarantineCursor(meta.Key)
 	}
 	return nil
 }

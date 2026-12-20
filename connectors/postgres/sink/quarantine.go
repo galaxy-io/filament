@@ -68,9 +68,9 @@ func (t *Sink) ValidateRows(ctx context.Context, destination string, b *arrowbat
 
 // WriteQuarantine commits quarantined rows before the pipeline publishes any
 // progress for the corresponding batch. A retry preserves the first entry.
-func (t *Sink) WriteQuarantine(ctx context.Context, entries []filament.QuarantineEntry) error {
+func (t *Sink) WriteQuarantine(ctx context.Context, entries []filament.QuarantineEntry) ([]bool, error) {
 	if err := t.session.lifecycle.CheckApply(); err != nil {
-		return err
+		return nil, err
 	}
 	qualified := pgx.Identifier{t.schema, filament.QuarantineTable}.Sanitize()
 	t.quarantineOnce.Do(func() {
@@ -92,8 +92,9 @@ func (t *Sink) WriteQuarantine(ctx context.Context, entries []filament.Quarantin
 		})
 	})
 	if t.quarantineErr != nil {
-		return quarantineTableError(ctx, "write", t.quarantineErr)
+		return nil, quarantineTableError(ctx, "write", t.quarantineErr)
 	}
+	inserted := make([]bool, len(entries))
 	err := pgx.BeginFunc(ctx, t.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL synchronous_commit = on"); err != nil {
 			return err
@@ -102,19 +103,24 @@ func (t *Sink) WriteQuarantine(ctx context.Context, entries []filament.Quarantin
 		query := "INSERT INTO " + qualified + ` (id, run_id, resource, quarantined_at, operation,
 			primary_key_json, column_name, error_type, error_message, row_json)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO NOTHING`
-		for _, e := range entries {
-			batch.Queue(query, e.ID, string(e.RunID), e.Resource, e.At, e.Operation, e.KeyJSON, e.Column, e.Reason, e.Message, e.RowJSON)
+		for i, e := range entries {
+			batch.Queue(query, e.ID, string(e.RunID), e.Resource, e.At, e.Operation, e.KeyJSON, e.Column, e.Reason, e.Message, e.RowJSON).
+				Exec(func(tag pgconn.CommandTag) error {
+					inserted[i] = tag.RowsAffected() == 1
+					return nil
+				})
 		}
 		return tx.SendBatch(ctx, &batch).Close()
 	})
 	if err != nil {
-		return quarantineTableError(ctx, "write", err)
+		return nil, quarantineTableError(ctx, "write", err)
 	}
-	return nil
+	return inserted, nil
 }
 
 // SummarizeQuarantine counts stored IDs for this run, including apply-durable
-// writes from partial attempts. Replayed inserts do not increase the count.
+// writes from partial attempts. A successful read returns an empty slice when
+// this run has no stored entries.
 func (t *Sink) SummarizeQuarantine(ctx context.Context, run filament.RunID) ([]filament.RowQuarantineSummary, error) {
 	if t.pool == nil {
 		return nil, fmt.Errorf("postgres sink: quarantine summary before open")
@@ -125,7 +131,7 @@ func (t *Sink) SummarizeQuarantine(ctx context.Context, run filament.RunID) ([]f
 		return nil, quarantineTableError(ctx, "read", err)
 	}
 	if !exists {
-		return nil, nil
+		return []filament.RowQuarantineSummary{}, nil
 	}
 	rows, err := t.pool.Query(ctx, "SELECT resource, error_type, count(*) FROM "+qualified+
 		" WHERE run_id = $1 GROUP BY resource, error_type ORDER BY resource, error_type", string(run))
@@ -133,7 +139,7 @@ func (t *Sink) SummarizeQuarantine(ctx context.Context, run filament.RunID) ([]f
 		return nil, quarantineTableError(ctx, "read", err)
 	}
 	defer rows.Close()
-	var totals []filament.RowQuarantineSummary
+	totals := []filament.RowQuarantineSummary{}
 	for rows.Next() {
 		var summary filament.RowQuarantineSummary
 		if err := rows.Scan(&summary.Resource, &summary.Reason, &summary.Records); err != nil {

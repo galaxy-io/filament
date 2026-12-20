@@ -17,7 +17,7 @@ import (
 func TestPostgresQuarantineIsDurableBeforeBatchProgress(t *testing.T) {
 	pg := testcontainers.SharedPostgres(t)
 	ctx, sink, spec, ns := driftSink(t, pg, "", filament.IngestionFullAppend, false)
-	if totals, err := sink.SummarizeQuarantine(ctx, spec.Run); err != nil || len(totals) != 0 {
+	if totals, err := sink.SummarizeQuarantine(ctx, spec.Run); err != nil || totals == nil || len(totals) != 0 {
 		t.Fatalf("summary before table creation: %v (%v)", totals, err)
 	}
 	model := driftModel()
@@ -53,6 +53,9 @@ func TestPostgresQuarantineIsDurableBeforeBatchProgress(t *testing.T) {
 	if err := p.Wait(); err != nil {
 		t.Fatal(err)
 	}
+	if counts := p.RowQuarantine(); len(counts) != 1 || counts[0].Records != 1 {
+		t.Fatalf("confirmed quarantine writes = %v", counts)
+	}
 	// A separate database session can already see the quarantined row, even
 	// though the runner has not called Commit.
 	table := pgx.Identifier{ns, filament.QuarantineTable}.Sanitize()
@@ -64,8 +67,8 @@ func TestPostgresQuarantineIsDurableBeforeBatchProgress(t *testing.T) {
 	if err := json.Unmarshal([]byte(rowJSON), &row); err != nil || row["name"] != "has\x00nul" || keyJSON != `{"id":1}` {
 		t.Fatalf("stored row = %s, key = %s, error = %v", rowJSON, keyJSON, err)
 	}
-	if err := sink.WriteQuarantine(ctx, []filament.QuarantineEntry{{ID: id}}); err != nil {
-		t.Fatal(err)
+	if inserted, err := sink.WriteQuarantine(ctx, []filament.QuarantineEntry{{ID: id}}); err != nil || len(inserted) != 1 || inserted[0] {
+		t.Fatalf("duplicate receipt = %v (%v)", inserted, err)
 	}
 	totals, err := sink.SummarizeQuarantine(ctx, spec.Run)
 	if err != nil || len(totals) != 1 || totals[0] != (filament.RowQuarantineSummary{Resource: "items", Reason: "invalid_text", Records: 1}) {
@@ -83,5 +86,11 @@ func TestPostgresQuarantineIsDurableBeforeBatchProgress(t *testing.T) {
 	}
 	if err := sink.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(ctx, "DELETE FROM "+table+" WHERE run_id = $1", string(spec.Run)); err != nil {
+		t.Fatal(err)
+	}
+	if totals, err := sink.SummarizeQuarantine(ctx, spec.Run); err != nil || totals == nil || len(totals) != 0 {
+		t.Fatalf("summary after removal: %v (%v)", totals, err)
 	}
 }

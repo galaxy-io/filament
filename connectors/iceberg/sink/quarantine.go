@@ -98,9 +98,9 @@ var quarantineSchema = rowmodel.Schema{
 
 // WriteQuarantine stages a keyed upsert. Iceberg commits the quarantine table
 // before any ordinary table and the runner waits for all commits to succeed.
-func (s *Sink) WriteQuarantine(ctx context.Context, entries []filament.QuarantineEntry) error {
+func (s *Sink) WriteQuarantine(ctx context.Context, entries []filament.QuarantineEntry) ([]bool, error) {
 	if err := s.lifecycle.CheckApply(); err != nil {
-		return err
+		return nil, err
 	}
 	s.quarantineOnce.Do(func() {
 		s.quarantineErr = s.EnsureSchema(ctx, filament.QuarantineTable, quarantineSchema)
@@ -111,7 +111,7 @@ func (s *Sink) WriteQuarantine(ctx context.Context, entries []filament.Quarantin
 		}
 	})
 	if s.quarantineErr != nil {
-		return quarantineError(ctx, "prepare")
+		return nil, quarantineError(ctx, "prepare")
 	}
 	b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(quarantineSchema))
 	defer b.Release()
@@ -129,9 +129,9 @@ func (s *Sink) WriteQuarantine(ctx context.Context, entries []filament.Quarantin
 	policy.Capability.Durability = filament.DurabilityAfterCommit
 	policy.Keys = quarantineSchema.PrimaryKey
 	if _, err := s.applyWrite(ctx, batch, filament.ApplyOptions{Policy: policy}); err != nil {
-		return quarantineError(ctx, "stage")
+		return nil, quarantineError(ctx, "stage")
 	}
-	return nil
+	return nil, nil
 }
 
 func quarantineError(ctx context.Context, action string) error {
