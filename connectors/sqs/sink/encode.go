@@ -112,8 +112,8 @@ func (s *Sink) encode(b *arrowbatch.Batch) ([]encodedEntry, encoded, error) {
 			groupID := defaultGroupID
 			if groupCol != nil && !groupCol.IsNull(i) && groupCol.Value(i) != "" {
 				groupID = groupCol.Value(i)
-				if len(groupID) > maxGroupIDBytes {
-					return nil, encoded{}, fmt.Errorf("sqs sink: row %d group_id_field exceeds %d bytes", i, maxGroupIDBytes)
+				if !isValidSQSGroupID(groupID) {
+					return nil, encoded{}, fmt.Errorf("sqs sink: row %d group_id_field %q must be 1..%d non-whitespace ASCII bytes", i, groupID, maxGroupIDBytes)
 				}
 			}
 			entry.MessageGroupId = aws.String(groupID)

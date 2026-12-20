@@ -343,3 +343,27 @@ func TestFIFOIdenticalRowsWithoutEventIDGetDistinctDedupIDs(t *testing.T) {
 		t.Fatalf("expected distinct MessageDeduplicationId across partitions, got %q and %q", id0, partID)
 	}
 }
+
+func TestEncodeRejectsInvalidGroupIDField(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "grp", Type: arrow.BinaryTypes.String, Nullable: false},
+	}, nil)
+	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer b.Release()
+	b.Field(0).(*array.StringBuilder).Append("bad group")
+	rec := b.NewRecordBatch()
+	batch := arrowbatch.NewBatch(rec, arrowbatch.Operations{})
+	batch.Resource = "orders"
+	defer batch.Release()
+
+	s := New()
+	s.cfg = config{
+		queueURL:       "https://sqs.us-east-1.amazonaws.com/123456789012/events.fifo",
+		isFIFO:         true,
+		messageGroupID: "{resource}",
+		groupIDField:   "grp",
+	}
+	if _, _, err := s.encode(batch); err == nil || !strings.Contains(err.Error(), "non-whitespace ASCII") {
+		t.Fatalf("expected invalid group_id_field error, got %v", err)
+	}
+}

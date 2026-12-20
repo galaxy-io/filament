@@ -1,6 +1,7 @@
 package sink
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/galaxy-io/filament"
@@ -116,5 +117,19 @@ func TestResolvePipelineConfig(t *testing.T) {
 		}), "acme"); err == nil {
 			t.Errorf("expected error for invalid max_retries=%v", badRetries)
 		}
+	}
+
+	// Spaces in resource names produce an SQS-safe 64-char hex token.
+	spaced := config{messageGroupID: "{resource}"}.expandGroupID("order items")
+	if !isValidSQSGroupID(spaced) || len(spaced) != 64 {
+		t.Errorf("expandGroupID(\"order items\") = %q, want 64-char SQS-safe hash", spaced)
+	}
+
+	// Over-length (>128 bytes) group IDs with shared prefix hash distinctly instead of truncating.
+	prefix := strings.Repeat("a", 128)
+	g1 := config{messageGroupID: "{resource}"}.expandGroupID(prefix + "-one")
+	g2 := config{messageGroupID: "{resource}"}.expandGroupID(prefix + "-two")
+	if !isValidSQSGroupID(g1) || !isValidSQSGroupID(g2) || g1 == g2 {
+		t.Errorf("expected distinct valid hashes for over-length group IDs, got %q and %q", g1, g2)
 	}
 }

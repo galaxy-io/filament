@@ -1,6 +1,8 @@
 package sink
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -87,8 +89,26 @@ func (c config) expandGroupID(resource string) string {
 		"{{resource}}", resource,
 		"{resource}", resource,
 	).Replace(c.messageGroupID)
-	if len(out) > 128 {
-		return out[:128]
+	if out == "" {
+		return ""
 	}
-	return out
+	if isValidSQSGroupID(out) {
+		return out
+	}
+	sum := sha256.Sum256([]byte(out))
+	return hex.EncodeToString(sum[:])
+}
+
+// isValidSQSGroupID reports whether s satisfies AWS SQS MessageGroupId rules:
+// 1..128 printable ASCII bytes without whitespace or control characters.
+func isValidSQSGroupID(s string) bool {
+	if s == "" || len(s) > maxGroupIDBytes {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x21 || s[i] > 0x7E {
+			return false
+		}
+	}
+	return true
 }
