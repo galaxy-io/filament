@@ -175,6 +175,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	if err := s.ensurePublication(ctx, opts.Resources); err != nil {
 		return err
 	}
+	s.warnTOASTRisks(ctx, opts.Resources)
 	run := &pgCDCRun{
 		sink: sink, schema: s.schema, resources: opts.Resources, tracked: tracked,
 		relations: map[uint32]*cdcRelation{}, limit: opts.Limit,

@@ -54,6 +54,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err := s.ensurePublication(ctx, opts.Resources); err != nil {
 		return nil, err
 	}
+	s.warnTOASTRisks(ctx, opts.Resources)
 	conn, err := s.replicationConn(ctx)
 	if err != nil {
 		return nil, err
