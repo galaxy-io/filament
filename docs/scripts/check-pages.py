@@ -1,7 +1,7 @@
 import re,sys
 bad=0
 for p in sys.argv[1:]:
-    t=open(p).read(); body=re.sub(r'```.*?```','',t,flags=re.S); fm=re.sub(r'^---.*?---','',body,flags=re.S)
+    t=open(p).read(); t=re.sub(r'<Visibility for="agents">.*?</Visibility>','',t,flags=re.S); body=re.sub(r'```.*?```','',t,flags=re.S); fm=re.sub(r'^---.*?---','',body,flags=re.S)
     prose=re.sub(r'<[^>]+>','',re.sub(r'`[^`]*`','',fm)); prose='\n'.join(l for l in prose.split('\n') if not l.strip().startswith('|'))
     prose=re.sub(r'\]\([^)]*\)','',prose)
     issues=[]

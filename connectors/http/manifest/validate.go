@@ -385,7 +385,11 @@ func (m *Manifest) validateSemantics() error {
 			if empty.Status < 400 || empty.Status > 499 {
 				_ = agg.Addf(path+".response.empty.status", "must be a 4xx status")
 			}
-			if empty.BodyPath == "" || len(empty.BodyEquals) == 0 || slices.Contains(empty.BodyEquals, "") {
+			if empty.StatusOnly {
+				if empty.Status != 404 || empty.BodyPath != "" || empty.BodyEquals != nil {
+					_ = agg.Addf(path+".response.empty", "status_only requires status 404 without body_path or body_equals")
+				}
+			} else if empty.BodyPath == "" || len(empty.BodyEquals) == 0 || slices.Contains(empty.BodyEquals, "") {
 				_ = agg.Addf(path+".response.empty", "requires a body_path and a nonempty array of messages in body_equals")
 			}
 		}

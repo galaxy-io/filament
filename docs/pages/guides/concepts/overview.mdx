@@ -6,6 +6,7 @@ description: "Five objects explain almost everything Filament does."
 
 Filament moves data from a source to a sink. You describe where the data is and how to move it, and a run does the work.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="A pipeline reads resources from a source connection, and each run moves them to a sink connection">
   <div className="gx-flow-group">
     <div className="gx-flow-label">A pipeline</div>
@@ -18,9 +19,17 @@ Filament moves data from a source to a sink. You describe where the data is and 
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  A pipeline reads resources from a source connection, and each run moves them to a sink connection.
+
+  1. A pipeline: Source connection (tables, streams or API collections), Pipeline (each run moves the data), Sink connection (warehouse, lake or database)
+</Visibility>
 
 ## The five objects
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Connection</div>
@@ -43,6 +52,15 @@ Filament moves data from a source to a sink. You describe where the data is and 
     <p>Saved progress for a resource, so a later run can continue from it.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Connection**: How to reach a source or a sink. Credentials and connector settings live here, so you can reuse them.
+  - **Pipeline**: Connects sources to sinks. Each link is a route with its own replication choices. Saving an edit creates a new version.
+  - **Resource**: One table, stream or API collection you select from a source.
+  - **Run**: One execution of one route.
+  - **Checkpoint**: Saved progress for a resource, so a later run can continue from it.
+</Visibility>
 
 Take a `users` table moving from PostgreSQL to a warehouse. The connections say which PostgreSQL and which warehouse. The route says whether to copy every user or only the changes. A run is one attempt at that work.
 

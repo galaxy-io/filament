@@ -6,6 +6,7 @@ description: "Load Stripe charges, invoices and refunds into Snowflake with Fila
 
 Filament reads your Stripe account through its API and writes typed tables in Snowflake. After the first load, each run reads only the records created since the last one.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="Filament reads Stripe through its API, loads everything on the first run and only new records after that, and writes tables in Snowflake">
   <div className="gx-flow-group">
     <div className="gx-flow-label">Your app</div>
@@ -30,6 +31,15 @@ Filament reads your Stripe account through its API and writes typed tables in Sn
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  Filament reads Stripe through its API, loads everything on the first run and only new records after that, and writes tables in Snowflake.
+
+  1. Your app: Stripe (through its API)
+  2. Filament: First run (loads everything), Every run after (reads what is new)
+  3. Your warehouse: Snowflake (one table each)
+</Visibility>
 
 <Info>
   **Before you start**
@@ -121,6 +131,7 @@ Filament reads your Stripe account through its API and writes typed tables in Sn
 
 ## Good to know
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Records that change later</div>
@@ -143,6 +154,15 @@ Filament reads your Stripe account through its API and writes typed tables in Sn
     <p>Every Stripe timestamp arrives as a Unix epoch integer, not a timestamp type.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Records that change later**: Incremental reads follow `created`, which never changes. A refund that settles later isn't read again. Set a lookback window, run a full load now and then, or read the `events` resource.
+  - **Which resources are incremental**: Charges, payment intents, refunds, disputes, balance transactions, payouts, invoices, credit notes, checkout sessions and events. The rest are read in full each time.
+  - **Sensitive columns**: The `raw` column of `payment_intents` and `setup_intents` contains `client_secret`. Treat those tables as sensitive.
+  - **Events expire**: Stripe keeps events for 30 days. A pipeline paused for longer can't recover the ones it missed.
+  - **Timestamps**: Every Stripe timestamp arrives as a Unix epoch integer, not a timestamp type.
+</Visibility>
 
 <Note>
   **Something not working?**
