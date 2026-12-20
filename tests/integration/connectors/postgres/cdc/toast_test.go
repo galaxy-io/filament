@@ -245,12 +245,18 @@ func (s *toastStream) read() (filament.Coverage, error) {
 	return s.session.Read(s.ctx, s.out, filament.Boundary{MaxRecords: 1, MaxWait: 200 * time.Millisecond, MaxAge: 200 * time.Millisecond})
 }
 
-// step reads, lands, certifies and acknowledges one epoch.
+// step reads, lands, certifies and acknowledges one epoch. A failed read
+// lands what it wrote and is neither certified nor acknowledged, so a test
+// sees a row the stream wrote before it stopped.
 func (s *toastStream) step() error {
 	s.t.Helper()
 	coverage, err := s.read()
-	if err != nil || len(coverage.Positions) == 0 {
+	if err != nil {
+		s.land()
 		return err
+	}
+	if len(coverage.Positions) == 0 {
+		return nil
 	}
 	s.land()
 	s.certify(coverage)
@@ -352,13 +358,13 @@ func TestPostgresContinuousKeyChangeKeepsUnchangedTOAST(t *testing.T) {
 		s := newTOASTStream(t, pg, table, false, table)
 		s.open()
 		s.settle()
+		before := maps.Clone(s.rows[table])
 		s.exec(`UPDATE ` + table + ` SET id = 10 WHERE id = 1`)
 		if err := s.wedged(); !strings.Contains(err.Error(), missingTOAST) {
 			t.Fatalf("error = %v, want the missing value", err)
 		}
-		if row, ok := s.rows[table]["10"]; ok {
-			t.Fatalf("the moved row landed as %.40q", row)
-		}
+		// Neither the delete of row 1 nor the insert of row 10 landed.
+		sameRows(t, table, s.rows[table], before)
 	})
 	t.Run("full", func(t *testing.T) {
 		const table = "toast_rekey_full"
@@ -383,6 +389,7 @@ func TestPostgresCDCKeyChangeKeepsUnchangedTOAST(t *testing.T) {
 			if err := b.run(nil, table); err != nil {
 				t.Fatal(err)
 			}
+			before := maps.Clone(b.rows[table])
 			if _, err := pg.Pool().Exec(t.Context(), `UPDATE `+table+` SET id = 10 WHERE id = 1`); err != nil {
 				t.Fatal(err)
 			}
@@ -397,6 +404,8 @@ func TestPostgresCDCKeyChangeKeepsUnchangedTOAST(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), missingTOAST) {
 				t.Fatalf("error = %v, want the missing value", err)
 			}
+			// Neither the delete of row 1 nor the insert of row 10 landed.
+			sameRows(t, table, b.rows[table], before)
 		})
 	}
 }
@@ -421,7 +430,8 @@ func newTOASTCycles(t *testing.T, pg *testcontainers.PG, name string) *toastCycl
 	return b
 }
 
-// run extracts one cycle. A failed cycle keeps the checkpoints it started from.
+// run extracts one cycle. A failed cycle lands what it wrote and keeps the
+// checkpoints it started from.
 func (b *toastCycles) run(selected map[string][]string, tables ...string) error {
 	b.t.Helper()
 	ctx, cancel := context.WithTimeout(b.t.Context(), 30*time.Second)
@@ -445,9 +455,7 @@ func (b *toastCycles) run(selected map[string][]string, tables ...string) error 
 	}
 	out := &testutil.CollectSink{}
 	defer out.Release()
-	if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: tables, Checkpoints: checkpoints}); err != nil {
-		return err
-	}
+	err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: tables, Checkpoints: checkpoints})
 	for _, table := range tables {
 		if b.rows[table] == nil {
 			b.rows[table] = map[string]string{}
@@ -457,6 +465,11 @@ func (b *toastCycles) run(selected map[string][]string, tables ...string) error 
 			columns = names
 		}
 		foldBatches(b.t, b.rows[table], out.BatchesFor(table), columns)
+	}
+	if err != nil {
+		return err
+	}
+	for _, table := range tables {
 		b.checkpoints[table] = testutil.StreamCheckpoint(b.t, out.Records, table)
 	}
 	return nil
