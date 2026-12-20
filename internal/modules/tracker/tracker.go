@@ -141,6 +141,11 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if !folds(f.Data) {
 		return nil
 	}
+	// Without a sequence a fact cannot be ordered or deduplicated. The error naks
+	// it, so the bus delivers it again instead of it folding out of order.
+	if msg.Seq() == 0 {
+		return fmt.Errorf("tracker: %s for run %q has no stream sequence", f.Name, f.Run)
+	}
 	// Continuous lifecycle and progress are owned by runtime persistence.
 	info, _, err := m.runInfo(ctx, f.Tenant, f.Run)
 	if err != nil {
@@ -219,10 +224,9 @@ func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pi
 	return err
 }
 
-// settled reports whether a terminal fact must leave the run as it is. A
-// sequence of 0 is unknown, so it never shows that a fact is already saved.
+// settled reports whether a terminal fact must leave the run as it is.
 func settled(run filament.RunState, seq uint64, data any) bool {
-	if seq > 0 && seq < run.ResumeCommandSeq {
+	if seq < run.ResumeCommandSeq {
 		// Published by an execution that a resume has since replaced.
 		return true
 	}
@@ -230,7 +234,7 @@ func settled(run filament.RunState, seq uint64, data any) bool {
 		// The reaper only ends a run that has no outcome yet.
 		return run.Status != filament.RunRequested && run.Status != filament.RunRunning
 	}
-	return seq > 0 && seq <= run.OutcomeSeq
+	return seq <= run.OutcomeSeq
 }
 
 // reaperFailure reports whether data is the failure the reaper publishes for a

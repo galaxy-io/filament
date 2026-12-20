@@ -129,12 +129,25 @@ func TestTrackerWorkerFailureFoldsAfterAReaperFailure(t *testing.T) {
 	}
 }
 
-// The bus reports sequence 0 when it cannot read a message's metadata.
-func TestTrackerFoldsAnOutcomeWithAnUnknownSequence(t *testing.T) {
+// The bus reports sequence 0 when it cannot read a message's metadata. Such a
+// fact cannot be ordered, so it is left for a redelivery that can.
+func TestTrackerRejectsAFactWithoutASequence(t *testing.T) {
 	m, ds, env := started(t)
-	deliver(t, m, 0, events.RunCompleted, env, events.RunCompletedEvent{Records: 5})
-	if state := wantStatus(t, ds, filament.RunCompleted); state.Records != 5 {
-		t.Fatalf("records = %d, want 5", state.Records)
+	ctx := context.Background()
+	counted := sums{}
+	m.mx = telemetry.New(counted)
+	pause := events.RunPausedEvent{Committed: true, Quarantined: bad, QuarantineDelta: bad}
+	for range 2 {
+		if err := m.onFact(ctx, fakeMsg{fact: events.NewFact(events.RunPaused, env, pause)}); err == nil {
+			t.Fatal("pause without a sequence was acknowledged")
+		}
+	}
+	wantStatus(t, ds, filament.RunRunning)
+
+	deliver(t, m, 2, events.RunPaused, env, pause)
+	wantStatus(t, ds, filament.RunPaused)
+	if got := counted["filament.records.quarantined"]; got != 2 {
+		t.Fatalf("quarantined metric = %v, want 2", got)
 	}
 }
 
