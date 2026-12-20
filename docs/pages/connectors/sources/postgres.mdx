@@ -329,7 +329,15 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     **TOAST columns**
 
-    - An update that carries an unchanged TOAST column with no old value is an error. Set `REPLICA IDENTITY FULL` on that table.
+    PostgreSQL stores a large `text`, `bytea`, `jsonb` or similar value out of line, in the table's TOAST storage. An update that leaves such a value unchanged doesn't write it to WAL. Filament reads it from the row's old version, which WAL carries only under `REPLICA IDENTITY FULL`. Other identities carry the identity columns alone.
+
+    - Without the value, the update stops the run. A continuous stream stops for every table it carries, retries, and pauses after repeated failures. Filament never writes a null or a guessed value in its place, and its position doesn't move past the update.
+    - Each CDC run logs a warning with event `postgres.cdc.toast_risk` for every selected table that can meet such an update. It names the table and the selected columns at risk. A table isn't at risk under `REPLICA IDENTITY FULL`, or when the columns that can be stored out of line are all identity columns or left out of the pipeline.
+    - To prevent it, set `REPLICA IDENTITY FULL` on the table, or leave the large columns out of the pipeline. `FULL` makes every update and delete log the whole old row, which adds WAL on busy tables.
+    - An update that changes the primary key and leaves such a value unchanged stops the run the same way unless the table has `REPLICA IDENTITY FULL`.
+    - A destination that keeps its rows when a table is copied again needs the table's changes from before its copy began. On such a destination an update logged before the copy can stop the stream too. Iceberg empties its table instead and isn't affected.
+
+    Setting `REPLICA IDENTITY FULL` after the stream stopped doesn't help on its own, because the update is already in WAL. See "Update fails on a large unchanged column" under [PostgreSQL CDC](/pages/how-to/troubleshooting#postgresql-cdc) in Troubleshooting for the recovery steps.
   </Accordion>
 
   <Accordion title="Partitioned tables">
