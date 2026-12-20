@@ -11,7 +11,8 @@ import (
 
 // toastRisk is a table whose updates can arrive without the value of one of
 // the columns the stream reads. partitions names the leaves at risk when the
-// table is partitioned, since each leaf has an identity of its own.
+// table is partitioned, since each leaf has an identity of its own, as a
+// partition selection names them.
 type toastRisk struct {
 	table      string
 	columns    []string
@@ -43,7 +44,7 @@ func (s *Source) warnTOASTRisks(ctx context.Context, resources []string) {
 // other identity. The INCLUDE columns of the identity index are not logged.
 // Each leaf partition has an identity of its own, which its parent does not set.
 func (s *Source) toastRisks(ctx context.Context, resources []string) ([]toastRisk, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.relname::text, l.relname::text, c.relkind = 'p', a.attname::text
+	rows, err := s.pool.Query(ctx, `SELECT c.relname::text, c.relkind = 'p', l.oid, ln.nspname::text, l.relname::text, a.attname::text
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		CROSS JOIN LATERAL (
@@ -52,6 +53,7 @@ func (s *Source) toastRisks(ctx context.Context, resources []string) ([]toastRis
 			SELECT t.relid FROM pg_partition_tree(c.oid) t WHERE c.relkind = 'p' AND t.isleaf
 		) heap
 		JOIN pg_class l ON l.oid = heap.relid
+		JOIN pg_namespace ln ON ln.oid = l.relnamespace
 		JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum > 0 AND NOT a.attisdropped
 		WHERE n.nspname = $1 AND c.relname = ANY($2::text[])
 			AND l.relreplident <> 'f' AND l.reltoastrelid <> 0
@@ -60,26 +62,32 @@ func (s *Source) toastRisks(ctx context.Context, resources []string) ([]toastRis
 				SELECT 1 FROM pg_index i
 				WHERE i.indrelid = l.oid AND a.attnum = ANY(i.indkey[0:i.indnkeyatts - 1])
 					AND (l.relreplident = 'd' AND i.indisprimary OR l.relreplident = 'i' AND i.indisreplident))
-		ORDER BY 1, 2, 4`, s.schema, resources)
+		ORDER BY c.relname, ln.nspname, l.relname, a.attname`, s.schema, resources)
 	if err != nil {
 		return nil, fmt.Errorf("postgres cdc: find unchanged TOAST risks: %w", err)
 	}
 	var risks []toastRisk
-	var table, leaf, column string
+	var table, schema, leaf, column string
 	var partitioned bool
-	_, err = pgx.ForEachRow(rows, []any{&table, &leaf, &partitioned, &column}, func() error {
+	// Rows come grouped by table and then by leaf, so a leaf is listed once,
+	// by the first of its rows kept, and leaves that share a name in different
+	// schemas are each listed.
+	var leafID, listed uint32
+	_, err = pgx.ForEachRow(rows, []any{&table, &partitioned, &leafID, &schema, &leaf, &column}, func() error {
 		if selected, ok := s.selected[table]; ok && !slices.Contains(selected, column) {
 			return nil
 		}
 		if len(risks) == 0 || risks[len(risks)-1].table != table {
 			risks = append(risks, toastRisk{table: table})
+			listed = 0
 		}
 		risk := &risks[len(risks)-1]
 		if !slices.Contains(risk.columns, column) {
 			risk.columns = append(risk.columns, column)
 		}
-		if partitioned && !slices.Contains(risk.partitions, leaf) {
-			risk.partitions = append(risk.partitions, leaf)
+		if partitioned && leafID != listed {
+			risk.partitions = append(risk.partitions, s.leafName(schema, leaf))
+			listed = leafID
 		}
 		return nil
 	})

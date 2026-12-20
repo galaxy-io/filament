@@ -777,7 +777,7 @@ func TestPostgresContinuousPartitionsNeedTheirOwnIdentity(t *testing.T) {
 // A run names the tables an update can stop it on, and their columns.
 func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 	pg := testcontainers.SharedPostgresCDC(t)
-	tables := []string{"risk_default", "risk_full", "risk_narrow", "risk_plain", "risk_index", "risk_include", "risk_key_include", "risk_selected", "risk_unselected", "risk_parts", "risk_parts_full", "risk_parts_parent"}
+	tables := []string{"risk_default", "risk_full", "risk_narrow", "risk_plain", "risk_index", "risk_include", "risk_key_include", "risk_selected", "risk_unselected", "risk_parts", "risk_parts_full", "risk_parts_parent", "risk_spread"}
 	for _, sql := range []string{
 		`CREATE TABLE risk_default (id text PRIMARY KEY, body text, doc jsonb, n int, gone text)`,
 		`ALTER TABLE risk_default DROP COLUMN gone`,
@@ -808,6 +808,17 @@ func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 		`CREATE TABLE risk_parts_parent_1 PARTITION OF risk_parts_parent FOR VALUES FROM (0) TO (10)`,
 		`ALTER TABLE risk_parts_parent REPLICA IDENTITY FULL`,
 		`CREATE TABLE risk_parts_parent_2 PARTITION OF risk_parts_parent DEFAULT`,
+		// A leaf outside the source schema is named with its schema, so two
+		// leaves with one name are both listed, each once though two columns
+		// are at risk. Leaves of a sub-partition are listed under the root.
+		`CREATE SCHEMA risk_archive`,
+		`CREATE TABLE risk_spread (id bigint PRIMARY KEY, body text, doc jsonb) PARTITION BY RANGE (id)`,
+		`CREATE TABLE risk_spread_1 PARTITION OF risk_spread FOR VALUES FROM (0) TO (10)`,
+		`CREATE TABLE risk_archive.risk_spread_1 PARTITION OF risk_spread FOR VALUES FROM (10) TO (20)`,
+		`CREATE TABLE risk_archive.risk_spread_2 PARTITION OF risk_spread FOR VALUES FROM (20) TO (30) PARTITION BY RANGE (id)`,
+		`CREATE TABLE "Risk_Spread_3" PARTITION OF risk_archive.risk_spread_2 FOR VALUES FROM (20) TO (25)`,
+		`CREATE TABLE risk_archive.risk_spread_4 PARTITION OF risk_archive.risk_spread_2 FOR VALUES FROM (25) TO (30)`,
+		`ALTER TABLE risk_archive.risk_spread_4 REPLICA IDENTITY FULL`,
 		`CREATE TABLE risk_outside (id bigint PRIMARY KEY, body text)`,
 	} {
 		if _, err := pg.Pool().Exec(t.Context(), sql); err != nil {
@@ -818,6 +829,7 @@ func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 	want := []string{
 		"risk_default [body doc]", "risk_include [body]", "risk_index [body]", "risk_key_include [body]",
 		"risk_parts [body] partitions [risk_parts_2]", "risk_parts_parent [body] partitions [risk_parts_parent_1 risk_parts_parent_2]", "risk_selected [doc]",
+		"risk_spread [body doc] partitions [Risk_Spread_3 risk_spread_1 risk_archive.risk_spread_1]",
 	}
 
 	warned := captureRisks(t)

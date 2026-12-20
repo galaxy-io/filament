@@ -80,10 +80,7 @@ ORDER BY n.nspname, c.relname`
 		if err := rows.Scan(&schema, &name, &foreign); err != nil {
 			return nil, false, err
 		}
-		l := leaf{name: name, qualified: pgx.Identifier{schema, name}.Sanitize(), foreign: foreign}
-		if schema != s.schema {
-			l.name = schema + "." + name
-		}
+		l := leaf{name: s.leafName(schema, name), qualified: pgx.Identifier{schema, name}.Sanitize(), foreign: foreign}
 		if slices.ContainsFunc(leaves, func(other leaf) bool { return other.name == l.name }) {
 			return nil, false, fmt.Errorf("postgres source: %q has two partitions named %q", table, l.name)
 		}
@@ -93,6 +90,15 @@ ORDER BY n.nspname, c.relname`
 		return nil, false, fmt.Errorf("postgres source: partitions of %q: %w", table, err)
 	}
 	return leaves, true, nil
+}
+
+// leafName is how a selection names the leaf partition schema.name: the bare
+// relation name in the source schema, schema-qualified elsewhere.
+func (s *Source) leafName(schema, name string) string {
+	if schema != s.schema {
+		return schema + "." + name
+	}
+	return name
 }
 
 // snapshotRelations lists the relations a snapshot of table reads: the table
