@@ -67,6 +67,9 @@ type writtenFile struct {
 	add    deltalog.Add
 	schema *arrow.Schema
 	rows   int64
+	// nulls counts each column's nulls, so a commit can refuse a file whose
+	// column another writer made NOT NULL after the rows were checked.
+	nulls []int64
 }
 
 // dataFile is a data file being written.
@@ -78,6 +81,7 @@ type dataFile struct {
 	fw     *pqarrow.FileWriter
 	schema *arrow.Schema
 	rows   int64
+	nulls  []int64
 	// groupBytes is the Arrow size written to the open row group.
 	groupBytes int64
 }
@@ -100,10 +104,13 @@ func newDataFiles(st *store, table *deltalog.Table, groupBytes int64) *dataFiles
 }
 
 // write adds conformed rows. Rows with other columns than the open file's
-// start a new file.
+// start a new file. An empty batch writes nothing, so it adds no empty file.
 func (d *dataFiles) write(ctx context.Context, rows arrow.RecordBatch) error {
+	if rows.NumRows() == 0 {
+		return nil
+	}
 	if d.current != nil && !d.current.schema.Equal(rows.Schema()) {
-		if err := d.finish(); err != nil {
+		if err := d.finish(ctx); err != nil {
 			return err
 		}
 	}
@@ -113,6 +120,9 @@ func (d *dataFiles) write(ctx context.Context, rows arrow.RecordBatch) error {
 		}
 	}
 	f := d.current
+	// Cancelling this Apply stops the file's upload, which may block while
+	// it flushes.
+	defer context.AfterFunc(ctx, f.cancel)()
 	nbytes := arrowbatch.Bytes(rows)
 	if f.groupBytes > 0 && f.groupBytes+nbytes > d.groupBytes {
 		if err := f.fw.NewBufferedRowGroupChecked(); err != nil {
@@ -125,8 +135,11 @@ func (d *dataFiles) write(ctx context.Context, rows arrow.RecordBatch) error {
 	}
 	f.groupBytes += nbytes
 	f.rows += rows.NumRows()
+	for i, col := range rows.Columns() {
+		f.nulls[i] += int64(col.NullN())
+	}
 	if f.fw.TotalCompressedBytes() >= targetFileBytes {
-		return d.finish()
+		return d.finish(ctx)
 	}
 	return nil
 }
@@ -134,7 +147,8 @@ func (d *dataFiles) write(ctx context.Context, rows arrow.RecordBatch) error {
 func (d *dataFiles) open(ctx context.Context, schema *arrow.Schema) error {
 	rel := fmt.Sprintf("part-00000-%s-c000.snappy.parquet", uuid.NewString())
 	key := d.table.Key(rel)
-	// The file outlives the Apply that starts it, so only discard cancels it.
+	// The file outlives the Apply that starts it, so only discard, or the
+	// Apply or Commit working on it, cancels it.
 	fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w, err := d.store.Create(fctx, key)
 	if err != nil {
@@ -149,18 +163,24 @@ func (d *dataFiles) open(ctx context.Context, schema *arrow.Schema) error {
 		_ = w.Close()
 		return fmt.Errorf("start data file: %w", err)
 	}
-	d.current = &dataFile{rel: rel, cancel: cancel, w: w, count: count, fw: fw, schema: schema}
+	d.current = &dataFile{rel: rel, cancel: cancel, w: w, count: count, fw: fw, schema: schema, nulls: make([]int64, schema.NumFields())}
 	return nil
 }
 
 // finish completes the open file, if any, and records it for the commit.
-func (d *dataFiles) finish() error {
+// Cancelling ctx stops the upload.
+func (d *dataFiles) finish(ctx context.Context) error {
 	f := d.current
 	if f == nil {
 		return nil
 	}
 	d.current = nil
 	defer f.cancel()
+	defer context.AfterFunc(ctx, f.cancel)()
+	if err := ctx.Err(); err != nil {
+		f.discard()
+		return fmt.Errorf("finish data file: %w", err)
+	}
 	if err := f.fw.Close(); err != nil {
 		f.cancel()
 		_ = f.w.Close()
@@ -180,6 +200,7 @@ func (d *dataFiles) finish() error {
 		},
 		schema: f.schema,
 		rows:   f.rows,
+		nulls:  f.nulls,
 	})
 	return nil
 }
@@ -197,9 +218,16 @@ func (d *dataFiles) discard() {
 		return
 	}
 	d.current = nil
+	f.discard()
+}
+
+// discard cancels the file's upload. Closing the upload before the Parquet
+// writer deletes the partial object without first encoding the buffered row
+// group, which the writer then fails to write.
+func (f *dataFile) discard() {
 	f.cancel()
-	_ = f.fw.Close()
 	_ = f.w.Close()
+	_ = f.fw.Close()
 }
 
 // adds are the finished files' add actions.

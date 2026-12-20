@@ -161,9 +161,10 @@ The sink refuses an existing table it cannot write safely.
 A `timestamp` without a zone keeps its wall-clock value and reads back as UTC,
 because `timestamp_ntz` needs a newer protocol than many readers support. A
 decimal without a precision, such as a PostgreSQL `numeric`, is rounded to 9
-decimal places. A value its column cannot hold lands as null, such as a decimal
-with more digits before the point than the column allows, or a decimal `NaN` or
-infinity. [Type conformance](/pages/guides/concepts/conformance) describes these
+decimal places. PostgreSQL and MySQL also report a column wider than 38 digits
+without a precision, so it lands the same way. A value its column cannot hold
+lands as null, such as a decimal with more digits before the point than the
+column allows, or a decimal `NaN` or infinity. [Type conformance](/pages/guides/concepts/conformance) describes these
 rules and how a run reports each value it rounds or nulls.
 
 Dates and timestamps are written in the proleptic Gregorian calendar, and the
@@ -178,7 +179,8 @@ it where the table can hold every value. Smaller integers widen to larger
 ones, `float` widens to `double`, a `decimal` rescales when each value fits
 exactly, and `time` and `decimal` values become text in a `string` column. A
 narrower column takes the batch too, such as an `integer` column for a
-`bigint` source or a `decimal(10,2)` column for a `numeric(14,4)` source.
+`bigint` source, a `byte` column for a `smallint` source, or a `decimal(10,2)`
+column for a `numeric(14,4)` source.
 Conformance fits each value to the column first. A value the column cannot
 hold lands as null, a decimal rounds to the column's scale, and the run counts
 each one. With `disable_conformance` set, such a value fails the resource
@@ -191,7 +193,9 @@ Each resource's batches are written to Snappy-compressed Parquet data files in
 the table's folder while the run is in progress. A file is finished at about
 128 MiB, and its row groups are cut at a share of a 256 MiB budget that the
 run's tables split, between 4 MiB and 64 MiB of Arrow data. Memory for open
-files therefore stays near the budget however many tables a run writes. Each
+files stays near the budget for up to 32 tables. Past that each table still
+keeps at least 4 MiB, so memory grows with the number of tables. A batch is
+never split, so a row group can pass its share by up to one batch. Each
 file's log entry carries its row count but no column minimum or maximum, so
 readers cannot skip files by value.
 
@@ -205,9 +209,9 @@ data file a replace drops, and an `add` for each new file. Up to 8 tables
 commit at once.
 
 Another writer can take the version first. An append then reads the new
-versions and tries the next one, up to 10 times. A replace is not retried, so
-a file another writer commits during the replace fails the run rather than
-being dropped unseen.
+versions and tries the next one, up to 10 times. A replace fails if another
+writer committed after the run read the table, and it is not retried, so the
+other writer's files fail the run rather than being dropped unseen.
 
 If one table fails to commit, tables that committed before the failure stay
 visible. The engine does not provide one atomic transaction or exactly-once
@@ -216,17 +220,20 @@ boundary across the route.
 </Accordion>
 <Accordion title="Failure behavior">
 
-`Abort` deletes the data files a table wrote before commit. If a commit was
-attempted, its files are kept, because the log may hold the commit even though
-the write reported an error. When the sink cannot tell whether a commit
+`Abort` deletes the data files a table wrote before commit. If a commit landed
+or may have landed, its files are kept, because the log may hold the commit
+even though the write reported an error. When the sink cannot tell whether a commit
 landed, it reads the version back and looks for its own transaction ID. If it
 still cannot tell, the run fails and reports the outcome as unknown.
 
 `Abort` does not undo table creation, schema evolution from `EnsureSchema`,
 or any table that committed before a later one failed. A run that fails after
 a table committed and is retried can append the same rows again, so the sink
-delivers at-least-once. Failed runs are listed by run ID in the runs API, so
-you can drop rows whose `_filament_run_id` belongs to one.
+delivers at-least-once. Failed runs are listed by run ID in the runs API.
+When the retry of a failed run writes all of its rows again, as a full sync
+does, you can first drop rows whose `_filament_run_id` belongs to the failed
+run. Don't do this for a continuous run. It resumes after its last committed
+epoch, so the rows it already committed are not written again.
 
 </Accordion>
 </AccordionGroup>

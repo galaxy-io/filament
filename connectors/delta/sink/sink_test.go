@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,9 +12,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet/file"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/delta/internal/deltalog"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -287,6 +291,25 @@ func TestEnsureSchemaRejectsNamesDeltaCannotHold(t *testing.T) {
 	}
 }
 
+func TestAddColumnsKeepsFormatOptionsAMap(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	// Another engine wrote metaData without format.options. A new column must
+	// not turn it into null, which some readers refuse.
+	narrow := deltalog.NewSchema(deltalog.Column("id", "long")).String()
+	quoted, _ := json.Marshal(narrow)
+	v0 := `{"commitInfo":{"operation":"CREATE TABLE","txnId":"other"}}` + "\n" +
+		`{"protocol":{"minReaderVersion":1,"minWriterVersion":2}}` + "\n" +
+		`{"metaData":{"id":"x","format":{"provider":"parquet"},"schemaString":` + string(quoted) + `,"partitionColumns":[],"configuration":{}}}` + "\n"
+	if err := env.localStore(t).PutIfAbsent(ctx, "lake/orders/_delta_log/00000000000000000000.json", []byte(v0)); err != nil {
+		t.Fatal(err)
+	}
+	env.run(t, filament.IngestionFullAppend, 0, 3)
+	if v1 := env.commit(t, 1); !strings.Contains(v1, `"operation":"ADD COLUMNS"`) || !strings.Contains(v1, `"format":{"provider":"parquet","options":{}}`) {
+		t.Fatalf("version 1 = %s", v1)
+	}
+}
+
 func TestNotNullColumnsOfExistingTablesAreEnforced(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t)
@@ -315,6 +338,52 @@ func TestNotNullColumnsOfExistingTablesAreEnforced(t *testing.T) {
 	_, err := s.Apply(ctx, idBatch(t, narrow, 3, 1), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullAppend)})
 	if err == nil || !strings.Contains(err.Error(), `"note" is NOT NULL`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNotNullSetDuringTheRunFailsTheCommit(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullAppend, 0, 3)
+	s := env.open(t, filament.IngestionFullAppend)
+	if err := s.EnsureSchema(ctx, "orders", ordersSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	builder := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(ordersSchema))
+	builder.Field(0).(*array.Int64Builder).Append(100)
+	builder.Field(1).AppendNull()
+	batch := arrowbatch.NewBatch(builder.NewRecordBatch(), arrowbatch.NewOperations(nil))
+	builder.Release()
+	batch.Resource = "orders"
+	if _, err := s.Apply(ctx, batch, filament.ApplyOptions{Policy: policyFor(filament.IngestionFullAppend)}); err != nil {
+		t.Fatal(err)
+	}
+	// Another engine runs ALTER COLUMN note SET NOT NULL before the commit.
+	snap := env.snapshot(t)
+	meta := snap.Metadata
+	var fields []deltalog.SchemaField
+	for _, f := range snap.Schema.Fields {
+		f.Nullable = f.Nullable && f.Name != "note"
+		fields = append(fields, f)
+	}
+	meta.SchemaString = deltalog.NewSchema(fields...).String()
+	if err := deltalog.NewTable(env.localStore(t), "lake/orders").Commit(ctx, snap.Version+1, []deltalog.Action{
+		{CommitInfo: &deltalog.CommitInfo{Operation: "CHANGE COLUMN", TxnID: "other"}},
+		{MetaData: &meta},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err == nil || !strings.Contains(err.Error(), `"note" is now NOT NULL`) {
+		t.Fatalf("err = %v, want the null note refused", err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := env.snapshot(t).Version; v != snap.Version+1 {
+		t.Fatalf("version = %d, want only the other writer's change", v)
 	}
 }
 
@@ -373,12 +442,154 @@ func TestReplaceDoesNotRetryAfterLosingItsVersion(t *testing.T) {
 	if !errors.Is(err, deltalog.ErrConflict) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
-	// Nothing landed, so the session closes clean.
+	// Nothing landed, so the session closes clean and deletes the files.
 	if err := s.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if snap := env.snapshot(t); snap.Version != 2 {
 		t.Fatalf("version = %d", snap.Version)
+	}
+	if files := env.parquetFiles(t); len(files) != 1 {
+		t.Fatalf("files = %v, want only the first run's file", files)
+	}
+}
+
+func TestReplaceFailsWhenAnotherWriterCommitsDuringIt(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullReplace, 0, 10)
+	s := env.open(t, filament.IngestionFullReplace)
+	if err := s.EnsureSchema(ctx, "orders", ordersSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(ctx, idBatch(t, ordersSchema, 10, 10), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullReplace)}); err != nil {
+		t.Fatal(err)
+	}
+	// Another writer appends after the sink read the table and before it
+	// commits. The replace must not drop that file unseen.
+	if err := foreignAppend(env.localStore(t))(ctx, "lake/orders/_delta_log/00000000000000000002.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); !errors.Is(err, deltalog.ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap := env.snapshot(t)
+	if snap.Version != 2 || len(snap.Files()) != 2 {
+		t.Fatalf("version %d files %v, want the other writer's append kept", snap.Version, snap.Files())
+	}
+	if files := env.parquetFiles(t); len(files) != 1 {
+		t.Fatalf("files = %v, want the replace's file deleted", files)
+	}
+}
+
+func TestReplaceAcrossEpochsSeesItsOwnCommits(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	s := env.open(t, filament.IngestionFullReplace)
+	if err := write(t, s, filament.IngestionFullReplace, ordersSchema, idBatch(t, ordersSchema, 0, 10)); err != nil {
+		t.Fatal(err)
+	}
+	// The next epoch reads the first epoch's commit as its own, not as
+	// another writer's.
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(ctx, idBatch(t, ordersSchema, 10, 10), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullReplace)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatalf("second epoch: %v", err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCancelledCommitStopsTheUpload(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullAppend, 0, 10)
+	s := env.open(t, filament.IngestionFullAppend)
+	if err := s.EnsureSchema(ctx, "orders", ordersSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(ctx, idBatch(t, ordersSchema, 10, 10), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullAppend)}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.Commit(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the upload stopped", err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if snap := env.snapshot(t); snap.Version != 1 || len(env.parquetFiles(t)) != 1 {
+		t.Fatalf("version %d files %v, want nothing new", snap.Version, env.parquetFiles(t))
+	}
+}
+
+// busyStore answers the sink's first data commit the way S3 answers a
+// conditional write that races one still in progress. It stores nothing, and
+// the other write is not readable yet.
+type busyStore struct {
+	deltalog.Store
+	once sync.Once
+}
+
+func (b *busyStore) PutIfAbsent(ctx context.Context, key string, data []byte) error {
+	busy := false
+	if strings.Contains(string(data), `"operation":"WRITE"`) {
+		b.once.Do(func() { busy = true })
+	}
+	if busy {
+		return fmt.Errorf("%s: %w", key, deltalog.ErrBusy)
+	}
+	return b.Store.PutIfAbsent(ctx, key, data)
+}
+
+func TestAppendRetriesWhileAnotherCommitIsInProgress(t *testing.T) {
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullAppend, 0, 10)
+	s := env.open(t, filament.IngestionFullAppend)
+	s.logStore = &busyStore{Store: s.logStore}
+	if err := write(t, s, filament.IngestionFullAppend, ordersSchema, idBatch(t, ordersSchema, 10, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if snap := env.snapshot(t); snap.Version != 2 || len(snap.Files()) != 2 {
+		t.Fatalf("version %d files %v", snap.Version, snap.Files())
+	}
+}
+
+func TestEmptyBatchAddsNoFile(t *testing.T) {
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullAppend, 0, 10)
+	s := env.open(t, filament.IngestionFullAppend)
+	// A transform that drops every row leaves a slice with no rows.
+	full := idBatch(t, ordersSchema, 10, 5)
+	defer full.Release()
+	empty := arrowbatch.NewBatch(full.Rows().NewSlice(0, 0), arrowbatch.NewOperations(nil))
+	empty.Resource = "orders"
+	if err := write(t, s, filament.IngestionFullAppend, ordersSchema, empty); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if snap := env.snapshot(t); snap.Version != 1 || len(env.parquetFiles(t)) != 1 {
+		t.Fatalf("version %d files %v, want no new version or file", snap.Version, env.parquetFiles(t))
 	}
 }
 

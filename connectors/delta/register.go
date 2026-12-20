@@ -12,5 +12,5 @@ import (
 //
 //	import _ "github.com/galaxy-io/filament/connectors/delta"
 func init() {
-	registry.RegisterSink("delta", false, func() filament.Sink { return sink.New() })
+	registry.RegisterSink("delta", true, func() filament.Sink { return sink.New() })
 }

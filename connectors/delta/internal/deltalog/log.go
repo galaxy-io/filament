@@ -23,6 +23,9 @@ var (
 	// ErrRejected is a write the store refused before storing anything, such
 	// as one without permission.
 	ErrRejected = errors.New("rejected")
+	// ErrBusy is a put-if-absent that stored nothing because another write of
+	// the same key was still in progress.
+	ErrBusy = errors.New("another write of the key is in progress")
 	// ErrConflict is a commit that lost its version to another writer's.
 	ErrConflict = errors.New("another writer committed the same table version first")
 	// ErrUnsupported is a table this package cannot read or write.
@@ -48,7 +51,9 @@ type Store interface {
 	// List returns every key under prefix.
 	List(ctx context.Context, prefix string) ([]string, error)
 	// PutIfAbsent stores data unless key exists, atomically. It fails with
-	// ErrExists when key exists, and with ErrRejected when it stored nothing.
+	// ErrExists when key exists, with ErrBusy when it stored nothing because
+	// another write of key was in progress, and with ErrRejected when it
+	// stored nothing for another reason.
 	PutIfAbsent(ctx context.Context, key string, data []byte) error
 }
 
@@ -180,7 +185,11 @@ func (t *Table) Update(ctx context.Context, snap *Snapshot) ([]*Commit, error) {
 	for v := snap.Version + 1; ; v++ {
 		data, err := t.store.Get(ctx, t.commitKey(v))
 		if errors.Is(err, ErrNotFound) {
-			return out, nil
+			var found bool
+			data, found, err = t.checkNotCleanedUp(ctx, v)
+			if !found {
+				return out, err
+			}
 		}
 		if err != nil {
 			return out, fmt.Errorf("read version %d: %w", v, err)
@@ -196,11 +205,64 @@ func (t *Table) Update(ctx context.Context, snap *Snapshot) ([]*Commit, error) {
 	}
 }
 
+// checkNotCleanedUp tells the end of the log from a version that another
+// engine's log cleanup deleted after a checkpoint. A checkpoint at or past
+// the missing version means newer versions exist, and committing the missing
+// one would rewrite history that readers no longer look at. Engines that
+// clean up the log write _last_checkpoint when they checkpoint, so it is
+// read rather than listing the log on every commit. Another writer may have
+// committed the version and checkpointed since it was read, so it is read
+// again first, and returned when it is there now.
+func (t *Table) checkNotCleanedUp(ctx context.Context, missing int64) ([]byte, bool, error) {
+	checkpoint, err := t.lastCheckpoint(ctx)
+	if err != nil || checkpoint < missing {
+		return nil, false, err
+	}
+	data, err := t.store.Get(ctx, t.commitKey(missing))
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, fmt.Errorf("%w: version %d was cleaned up after checkpoint %d, and reading checkpoints is not supported yet", ErrUnsupported, missing, checkpoint)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read version %d: %w", missing, err)
+	}
+	return data, true, nil
+}
+
+// lastCheckpoint is the version _last_checkpoint names, or -1 without one.
+// When the file does not parse, as when it was cut short, the newest
+// checkpoint in a listing of the log stands in for it.
+func (t *Table) lastCheckpoint(ctx context.Context) (int64, error) {
+	data, err := t.store.Get(ctx, t.Key("_delta_log/_last_checkpoint"))
+	if errors.Is(err, ErrNotFound) {
+		return -1, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read _last_checkpoint: %w", err)
+	}
+	var last struct {
+		Version *int64 `json:"version"`
+	}
+	if json.Unmarshal(data, &last) == nil && last.Version != nil {
+		return *last.Version, nil
+	}
+	keys, err := t.store.List(ctx, t.logDir())
+	if err != nil {
+		return 0, fmt.Errorf("list log: %w", err)
+	}
+	newest := int64(-1)
+	for _, key := range keys {
+		if v, ok := checkpointVersion(path.Base(key)); ok {
+			newest = max(newest, v)
+		}
+	}
+	return newest, nil
+}
+
 // Commit writes actions as the given version. It returns nil once the
 // version holds them, an error wrapping ErrConflict when another commit
-// holds it, and an *UncertainError when the outcome is unknown. Actions must
-// include a commitInfo with a unique TxnID, by which a retried write that
-// already landed is recognized.
+// holds it or is being written to it, and an *UncertainError when the
+// outcome is unknown. Actions must include a commitInfo with a unique TxnID,
+// by which a retried write that already landed is recognized.
 func (t *Table) Commit(ctx context.Context, version int64, actions []Action) error {
 	txnID := ""
 	for _, a := range actions {
@@ -228,6 +290,10 @@ func (t *Table) Commit(ctx context.Context, version int64, actions []Action) err
 		return nil
 	case err == nil:
 		return fmt.Errorf("version %d: %w", version, ErrConflict)
+	case errors.Is(err, ErrNotFound) && errors.Is(putErr, ErrBusy):
+		// The other writer's commit has not finished, so it is not readable
+		// yet. This put stored nothing either way.
+		return fmt.Errorf("version %d: %w: %w", version, ErrConflict, putErr)
 	case errors.Is(err, ErrNotFound) && errors.Is(putErr, ErrRejected):
 		return fmt.Errorf("write version %d: %w", version, putErr)
 	default:
@@ -325,10 +391,16 @@ func commitVersion(name string) (int64, bool) {
 
 // isCheckpoint reports whether name is a checkpoint file of any kind.
 func isCheckpoint(name string) bool {
+	_, ok := checkpointVersion(name)
+	return ok
+}
+
+// checkpointVersion is the version of a checkpoint file of any kind.
+func checkpointVersion(name string) (int64, bool) {
 	digits, rest, ok := strings.Cut(name, ".")
 	if !ok || len(digits) != 20 || !strings.HasPrefix(rest, "checkpoint.") {
-		return false
+		return 0, false
 	}
-	_, err := strconv.ParseInt(digits, 10, 64)
-	return err == nil
+	v, err := strconv.ParseInt(digits, 10, 64)
+	return v, err == nil
 }

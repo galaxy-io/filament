@@ -67,6 +67,7 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 			return errorf("%s: %w", resource, cmp.Or(err, errors.New("the table kept changing")))
 		}
 	}
+	t.seen = t.snap.Version
 	s.mu.Lock()
 	s.tables[resource] = t
 	s.mu.Unlock()
@@ -131,6 +132,9 @@ func prepareTable(ctx context.Context, t *table, schema rowmodel.Schema, columns
 	}
 	if meta.Configuration == nil {
 		meta.Configuration = map[string]string{}
+	}
+	if meta.Format.Options == nil {
+		meta.Format.Options = map[string]string{}
 	}
 	names := make([]string, len(missing))
 	for i, f := range missing {

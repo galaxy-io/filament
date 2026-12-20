@@ -55,7 +55,7 @@ func TestParsePrefix(t *testing.T) {
 			t.Errorf("%q = %q, %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"lake/../x", "a//b", "./a"} {
+	for _, in := range []string{"lake/../x", "a//b", "./a", "orders..", "a\tb"} {
 		if _, err := parsePrefix(filament.NewConfig(map[string]any{"prefix": in})); err == nil {
 			t.Errorf("%q: want an error", in)
 		}

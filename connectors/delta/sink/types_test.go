@@ -175,12 +175,40 @@ func TestCastWidensIntoExistingColumns(t *testing.T) {
 		{"string", "long", false},
 		{"date", "timestamp", false},
 		{"decimal(10,2)", "decimal(12,4)", true},
+		{"short", "byte", true},
+		{"integer", "byte", true},
+		{"long", "byte", true},
+		{"byte", "short", false},
 	} {
 		from, _ := arrowType(tt.from)
 		to, _ := arrowType(tt.to)
 		if got := canCast(from, to); got != tt.ok {
 			t.Errorf("%s to %s = %v", tt.from, tt.to, got)
 		}
+	}
+}
+
+func TestCastIntoByteColumnsChecksTheRange(t *testing.T) {
+	b := array.NewInt64Builder(memory.DefaultAllocator)
+	defer b.Release()
+	b.AppendValues([]int64{-128, 7, 127}, nil)
+	b.AppendNull()
+	fits := b.NewArray()
+	defer fits.Release()
+	got, err := cast(fits, arrow.PrimitiveTypes.Int8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Release()
+	if s := got.String(); s != "[-128 7 127 (null)]" {
+		t.Fatalf("cast = %s", s)
+	}
+
+	b.AppendValues([]int64{128}, nil)
+	over := b.NewArray()
+	defer over.Release()
+	if _, err := cast(over, arrow.PrimitiveTypes.Int8); err == nil || !strings.Contains(err.Error(), "128") {
+		t.Fatalf("err = %v, want 128 refused", err)
 	}
 }
 
