@@ -73,7 +73,7 @@ run's worker is long-lived and counts its own records.
 | `filament.source.records`<br/><span className="gx-cell-note">Records read from sources</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
 | `filament.sink.records`<br/><span className="gx-cell-note">Records written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
 | `filament.records.rejected`<br/><span className="gx-cell-note">Records read from sources but not written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
-| `filament.records.quarantined`<br/><span className="gx-cell-note">Rows reported in the destination quarantine table at a completed or paused commit</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
+| `filament.records.quarantined`<br/><span className="gx-cell-note">Durable rows first reported in the destination quarantine table at completion, a committed pause, or a resumable partial outcome</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
 | `filament.sink.io`<br/><span className="gx-cell-note">Bytes written to sinks</span> | Counter | `By` | `filament.pipeline.id`, `filament.resource.name` |
 | `filament.checkpoint.failures`<br/><span className="gx-cell-note">Cursor writes that failed and were only logged</span> | Counter | `{failure}` |  |
 

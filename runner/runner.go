@@ -343,6 +343,9 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	waitErr := p.Wait()
 	extractErr := <-extractErrCh
 	em.rowQuarantine = p.RowQuarantine()
+	if quarantineLimit > 0 {
+		em.quarantineSummary, _ = snk.(filament.RowQuarantineSummarySink)
+	}
 
 	// A write failure (waitErr) is the root cause and takes precedence: when the
 	// pipeline fails, the inlet returns it to Extract too, so extractErr is just

@@ -40,9 +40,11 @@ type (
 
 	// RunPartial reports a run that landed some resources but not all.
 	RunPartial struct {
-		Type  string    `json:"type"`
-		RunID string    `json:"run_id"`
-		At    time.Time `json:"at"`
+		Type            string                        `json:"type"`
+		RunID           string                        `json:"run_id"`
+		At              time.Time                     `json:"at"`
+		Quarantined     []events.RowQuarantineSummary `json:"quarantined,omitempty"`
+		QuarantineTable string                        `json:"quarantine_table,omitempty"`
 	}
 
 	// RunCanceled reports a run stopped by a cancellation request.
@@ -76,7 +78,7 @@ func Project(f events.Fact) (json.RawMessage, error) {
 	case events.RunFailedEvent:
 		body = RunFailed{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunPartialEvent:
-		body = RunPartial{Type: f.Name, RunID: string(f.Run), At: f.At}
+		body = RunPartial{Type: f.Name, RunID: string(f.Run), At: f.At, Quarantined: d.Quarantined, QuarantineTable: quarantineTable(d.Quarantined)}
 	case events.RunCanceledEvent:
 		body = RunCanceled{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunPausedEvent:

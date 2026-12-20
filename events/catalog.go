@@ -73,6 +73,9 @@ type (
 		Records   int64           `json:"records,omitempty"`
 		Bytes     int64           `json:"bytes,omitempty"`
 		Resources []ResourceTotal `json:"resources,omitempty"`
+		// Quarantined includes rows made durable during this and earlier attempts.
+		Quarantined     []RowQuarantineSummary `json:"quarantined,omitempty"`
+		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 	}
 	// RunCanceledEvent marks a run stopped by a cancellation request.
 	// Records, Bytes and Resources are set as for RunFailedEvent.

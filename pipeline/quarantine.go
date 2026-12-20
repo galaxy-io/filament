@@ -209,12 +209,13 @@ func (q *rowQuarantine) entry(run filament.RunID, b *arrowbatch.Batch, bad filam
 	keyless := len(key) == 0 || len(key) != len(keys)
 	if keyless {
 		if sourceKey := b.RowKey(bad.Index); len(sourceKey) > 0 {
+			// A cursor can be a watermark shared by several identical rows.
+			// Include it in the occurrence group without assuming uniqueness.
 			identity = append(identity, sourceKey)
-			keyless = false
 		} else if prior := q.committed[b.Resource]; prior > 0 {
-			// Only checkpointed pauses commit a prefix of a read. Rows in the
-			// next interval can match a row in that prefix, so count them in
-			// a separate namespace. A full snapshot retry starts at zero.
+			// A durable prefix can hold identical rows from a prior interval.
+			// Count the next interval separately when it has no cursor keys.
+			// A full snapshot retry starts at zero.
 			identity = append(identity, prior)
 		}
 	}

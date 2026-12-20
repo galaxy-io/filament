@@ -87,3 +87,29 @@ func TestQuarantineWarningPreservesResourceFailure(t *testing.T) {
 		t.Fatalf("quarantine overwrote resource failure: %+v", state.Resources)
 	}
 }
+
+func TestPartialQuarantinePersistsThroughResume(t *testing.T) {
+	m, ds, _ := isolationRun(t)
+	ctx := context.Background()
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	totals := []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 2}}
+	partial := events.RunPartialEvent{Error: "read failed", Quarantined: totals, QuarantineDelta: totals}
+	deliver(t, m, 1, events.RunPartial, env, partial)
+	state, err := ds.LoadRun(ctx, env.Tenant, env.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunPartial || state.Error != "read failed" || !slices.Equal(state.Quarantined, totals) {
+		t.Fatalf("partial state = %+v", state)
+	}
+	deliver(t, m, 2, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+	deliver(t, m, 3, events.RunStarted, env, events.RunStartedEvent{})
+	deliver(t, m, 1, events.RunPartial, env, partial)
+	state, err = ds.LoadRun(ctx, env.Tenant, env.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunRunning || !slices.Equal(state.Quarantined, totals) {
+		t.Fatalf("resume lost quarantine: %+v", state)
+	}
+}

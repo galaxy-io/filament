@@ -17,6 +17,9 @@ import (
 func TestPostgresQuarantineIsDurableBeforeBatchProgress(t *testing.T) {
 	pg := testcontainers.SharedPostgres(t)
 	ctx, sink, spec, ns := driftSink(t, pg, "", filament.IngestionFullAppend, false)
+	if totals, err := sink.SummarizeQuarantine(ctx, spec.Run); err != nil || len(totals) != 0 {
+		t.Fatalf("summary before table creation: %v (%v)", totals, err)
+	}
 	model := driftModel()
 	if err := sink.EnsureSchema(ctx, "items", model); err != nil {
 		t.Fatal(err)
@@ -63,6 +66,10 @@ func TestPostgresQuarantineIsDurableBeforeBatchProgress(t *testing.T) {
 	}
 	if err := sink.WriteQuarantine(ctx, []filament.QuarantineEntry{{ID: id}}); err != nil {
 		t.Fatal(err)
+	}
+	totals, err := sink.SummarizeQuarantine(ctx, spec.Run)
+	if err != nil || len(totals) != 1 || totals[0] != (filament.RowQuarantineSummary{Resource: "items", Reason: "invalid_text", Records: 1}) {
+		t.Fatalf("durable summary after replay: %v (%v)", totals, err)
 	}
 	var rejects, good int64
 	if err := pg.Pool().QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&rejects); err != nil {

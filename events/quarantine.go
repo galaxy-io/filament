@@ -51,3 +51,21 @@ func MergeRowQuarantine(committed, current []RowQuarantineSummary) []RowQuaranti
 	})
 	return out
 }
+
+// RowQuarantineDelta reports rows that were durably quarantined since the
+// last reported boundary. Removing entries from the table adds no records.
+func RowQuarantineDelta(prior, current []RowQuarantineSummary) []RowQuarantineSummary {
+	type key struct{ resource, reason string }
+	counts := make(map[key]int64, len(prior))
+	for _, summary := range prior {
+		counts[key{summary.Resource, summary.Reason}] += summary.Records
+	}
+	var out []RowQuarantineSummary
+	for _, summary := range current {
+		summary.Records -= counts[key{summary.Resource, summary.Reason}]
+		if summary.Records > 0 {
+			out = append(out, summary)
+		}
+	}
+	return out
+}

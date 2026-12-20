@@ -36,7 +36,7 @@ func (p *Plan) Invokes() bool {
 	return slices.ContainsFunc(p.ops, func(o op) bool { _, ok := o.(alchemyOp); return ok })
 }
 
-// Reshapes reports whether Apply may return a different number of rows than it was given.
+// Reshapes reports whether Apply may change the number or order of rows.
 func (p *Plan) Reshapes() bool {
 	return slices.ContainsFunc(p.ops, func(o op) bool { a, ok := o.(alchemyOp); return ok && a.free })
 }

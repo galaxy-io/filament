@@ -59,6 +59,14 @@ type RowQuarantineSink interface {
 	WriteQuarantine(ctx context.Context, entries []QuarantineEntry) error
 }
 
+// RowQuarantineSummarySink reads authoritative counts from a destination
+// whose quarantine is durable on Apply. Its counts include earlier attempts
+// and deduplicate entries by the destination's quarantine ID. Errors must
+// omit customer row values.
+type RowQuarantineSummarySink interface {
+	SummarizeQuarantine(ctx context.Context, run RunID) ([]RowQuarantineSummary, error)
+}
+
 // RowRejection describes a deterministic destination conversion failure.
 // Use static, value-free reasons suitable for metrics and run history.
 type RowRejection struct {

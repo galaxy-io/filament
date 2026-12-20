@@ -47,6 +47,7 @@ type emitter struct {
 	latestStream        map[string]filament.Checkpoint
 	rowQuarantine       []events.RowQuarantineSummary
 	committedQuarantine []events.RowQuarantineSummary
+	quarantineSummary   filament.RowQuarantineSummarySink
 }
 
 type tally struct {
@@ -370,6 +371,28 @@ func (e *emitter) dropResource(resource string) {
 	delete(e.latestStream, resource)
 }
 
+// quarantineReport reconciles apply-durable counts against the destination.
+// A partial run can replay a batch whose quarantine insert already landed.
+func (e *emitter) quarantineReport() (total, delta []events.RowQuarantineSummary) {
+	if e.quarantineSummary == nil {
+		return events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine), e.rowQuarantine
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	totals, err := e.quarantineSummary.SummarizeQuarantine(ctx, e.run)
+	if err != nil {
+		if e.log != nil {
+			e.log.Warn("quarantine totals unavailable",
+				filament.Field{Key: "event.name", Value: "runner.quarantine_summary_failed"},
+				filament.Field{Key: "error", Value: err.Error()})
+		}
+		// An unavailable table leaves the previous total intact. A later
+		// boundary can recover the missing delta without double-counting.
+		return e.committedQuarantine, nil
+	}
+	return totals, events.RowQuarantineDelta(e.committedQuarantine, totals)
+}
+
 // completed publishes resource completions followed by the run's final
 // counters. Call after Commit so the quarantine summary covers durable rows.
 func (e *emitter) completed(resources, failed []string) {
@@ -379,10 +402,10 @@ func (e *emitter) completed(resources, failed []string) {
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
+	total, delta := e.quarantineReport()
 	emit(e, events.RunCompleted, "", events.RunCompletedEvent{
 		Records: records, Bytes: bytes, FailedResources: failed,
-		Quarantined:     events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine),
-		QuarantineDelta: e.rowQuarantine,
+		Quarantined: total, QuarantineDelta: delta,
 	})
 }
 
@@ -403,8 +426,7 @@ func (e *emitter) paused(committed bool) {
 	defer e.finish()()
 	data := events.RunPausedEvent{Committed: committed, Quarantined: e.committedQuarantine}
 	if committed {
-		data.Quarantined = events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine)
-		data.QuarantineDelta = e.rowQuarantine
+		data.Quarantined, data.QuarantineDelta = e.quarantineReport()
 	}
 	emit(e, events.RunPaused, "", data)
 }
@@ -452,7 +474,11 @@ func (e *emitter) partial(err error) {
 			filament.Field{Key: "error", Value: err.Error()})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunPartial, "", events.RunPartialEvent{Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals()})
+	total, delta := e.quarantineReport()
+	emit(e, events.RunPartial, "", events.RunPartialEvent{
+		Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals(),
+		Quarantined: total, QuarantineDelta: delta,
+	})
 }
 
 // resourceTally returns the accumulated counts for one resource.

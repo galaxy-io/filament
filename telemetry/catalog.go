@@ -54,7 +54,7 @@ var (
 
 	recordsRead           = counter("filament.source.records", "{record}", "Records read from sources.", attrPipelineID, attrResourceName)
 	recordsWritten        = counter("filament.sink.records", "{record}", "Records written to sinks.", attrPipelineID, attrResourceName)
-	recordsQuarantined    = counter("filament.records.quarantined", "{record}", "Records set aside in a destination quarantine table at a completed or paused commit.", attrPipelineID, attrResourceName, attrErrorType)
+	recordsQuarantined    = counter("filament.records.quarantined", "{record}", "Durable rows reported in the destination quarantine table at a run boundary.", attrPipelineID, attrResourceName, attrErrorType)
 	recordsRejected       = counter("filament.records.rejected", "{record}", "Records read from sources but not written to sinks.", attrPipelineID, attrResourceName, attrErrorType)
 	bytesWritten          = counter("filament.sink.io", "By", "Bytes written to sinks.", attrPipelineID, attrResourceName)
 	checkpointFlushFailed = counter("filament.checkpoint.failures", "{failure}", "Cursor writes that failed and were only logged.")

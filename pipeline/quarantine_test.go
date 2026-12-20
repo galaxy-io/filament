@@ -225,3 +225,27 @@ func TestQuarantineDistinguishesIdenticalRowsOnResumedCursor(t *testing.T) {
 		})
 	}
 }
+
+func TestRowQuarantinePreservesIdenticalRowsWithSharedWatermark(t *testing.T) {
+	duplicate := row{id: -1, meta: filament.RowMeta{Key: []string{"watermark"}}}
+	first, replay := new(rowRejectingSink), new(rowRejectingSink)
+	_, _, err := runPartitionedQuarantine(t, first, 2, 2, nil, [][]row{{duplicate, duplicate}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runPartitionedQuarantine(t, replay, 2, 1, nil, [][]row{{duplicate}, {duplicate}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.rejected) != 2 || len(replay.rejected) != 2 || first.rejected[0].ID == first.rejected[1].ID {
+		t.Fatalf("shared watermark lost occurrences: %v and %v", first.rejected, replay.rejected)
+	}
+	ids := func(entries []filament.QuarantineEntry) []string {
+		out := []string{entries[0].ID, entries[1].ID}
+		slices.Sort(out)
+		return out
+	}
+	if !slices.Equal(ids(first.rejected), ids(replay.rejected)) {
+		t.Fatal("replaying the same watermark across shards changed the IDs")
+	}
+}

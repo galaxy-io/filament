@@ -40,7 +40,8 @@ func NewBatch(rows arrow.RecordBatch, ops Operations) *Batch {
 
 // WithRows returns a new owned batch carrying rows in place of b's, sharing
 // b's operations and metadata. It takes ownership of rows; b is untouched and
-// still needs its own Release. Row count must match so operations stay aligned.
+// still needs its own Release. The replacement rows must stay aligned with
+// the original rows and their metadata.
 func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 	out := &Batch{
 		rows:     rows,
@@ -54,6 +55,16 @@ func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 		Last:     b.Last,
 	}
 	out.refs.Store(1)
+	return out
+}
+
+// WithReshapedRows takes ownership of replacement rows whose ordering and
+// count may have changed. The original batch cursor still covers the input,
+// but no per-row cursor key or operation follows the reshaped output.
+func (b *Batch) WithReshapedRows(rows arrow.RecordBatch) *Batch {
+	out := b.WithRows(rows)
+	out.rowKeys = nil
+	out.ops = Operations{}
 	return out
 }
 

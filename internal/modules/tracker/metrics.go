@@ -84,6 +84,8 @@ func (m *Module) observeRowQuarantine(ctx context.Context, pipeline string, data
 	switch d := data.(type) {
 	case events.RunCompletedEvent:
 		summaries = d.QuarantineDelta
+	case events.RunPartialEvent:
+		summaries = d.QuarantineDelta
 	case events.RunPausedEvent:
 		if d.Committed {
 			summaries = d.QuarantineDelta
@@ -100,6 +102,10 @@ func applyRowQuarantine(r *filament.RunState, summaries []events.RowQuarantineSu
 	}
 	summaries = r.Quarantined
 	if len(summaries) == 0 {
+		return
+	}
+	if r.Status == filament.RunPartial {
+		// Keep the failure that made this run partial visible.
 		return
 	}
 	r.Error = events.QuarantineWarning(summaries, "")

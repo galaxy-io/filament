@@ -277,6 +277,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 			r.Status = filament.RunPartial
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
+			applyRowQuarantine(r, d.Quarantined)
 		})
 
 	case events.RunCanceledEvent:

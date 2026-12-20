@@ -15,7 +15,10 @@ import (
 	"github.com/galaxy-io/filament/arrowbatch"
 )
 
-var _ filament.RowQuarantineSink = (*Sink)(nil)
+var (
+	_ filament.RowQuarantineSink        = (*Sink)(nil)
+	_ filament.RowQuarantineSummarySink = (*Sink)(nil)
+)
 
 // ValidateRows detects strings PostgreSQL cannot accept through COPY. Database
 // constraints, domains, and COPY failures remain ordinary write failures.
@@ -76,17 +79,20 @@ func (t *Sink) WriteQuarantine(ctx context.Context, entries []filament.Quarantin
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", qualified); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS "+qualified+` (
+			if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS "+qualified+` (
 				id text PRIMARY KEY, run_id text NOT NULL, resource text NOT NULL,
 				quarantined_at timestamptz NOT NULL, operation text NOT NULL,
 				primary_key_json text NOT NULL, column_name text NOT NULL,
 				error_type text NOT NULL, error_message text NOT NULL, row_json text NOT NULL
-			)`)
+			)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "CREATE INDEX IF NOT EXISTS _filament_quarantine_run_id_idx ON "+qualified+" (run_id)")
 			return err
 		})
 	})
 	if t.quarantineErr != nil {
-		return quarantineWriteError(ctx, t.quarantineErr)
+		return quarantineTableError(ctx, "write", t.quarantineErr)
 	}
 	err := pgx.BeginFunc(ctx, t.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL synchronous_commit = on"); err != nil {
@@ -102,18 +108,52 @@ func (t *Sink) WriteQuarantine(ctx context.Context, entries []filament.Quarantin
 		return tx.SendBatch(ctx, &batch).Close()
 	})
 	if err != nil {
-		return quarantineWriteError(ctx, err)
+		return quarantineTableError(ctx, "write", err)
 	}
 	return nil
 }
 
-func quarantineWriteError(ctx context.Context, err error) error {
+// SummarizeQuarantine counts stored IDs for this run, including apply-durable
+// writes from partial attempts. Replayed inserts do not increase the count.
+func (t *Sink) SummarizeQuarantine(ctx context.Context, run filament.RunID) ([]filament.RowQuarantineSummary, error) {
+	if t.pool == nil {
+		return nil, fmt.Errorf("postgres sink: quarantine summary before open")
+	}
+	qualified := pgx.Identifier{t.schema, filament.QuarantineTable}.Sanitize()
+	var exists bool
+	if err := t.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", qualified).Scan(&exists); err != nil {
+		return nil, quarantineTableError(ctx, "read", err)
+	}
+	if !exists {
+		return nil, nil
+	}
+	rows, err := t.pool.Query(ctx, "SELECT resource, error_type, count(*) FROM "+qualified+
+		" WHERE run_id = $1 GROUP BY resource, error_type ORDER BY resource, error_type", string(run))
+	if err != nil {
+		return nil, quarantineTableError(ctx, "read", err)
+	}
+	defer rows.Close()
+	var totals []filament.RowQuarantineSummary
+	for rows.Next() {
+		var summary filament.RowQuarantineSummary
+		if err := rows.Scan(&summary.Resource, &summary.Reason, &summary.Records); err != nil {
+			return nil, quarantineTableError(ctx, "read", err)
+		}
+		totals = append(totals, summary)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, quarantineTableError(ctx, "read", err)
+	}
+	return totals, nil
+}
+
+func quarantineTableError(ctx context.Context, action string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return fmt.Errorf("postgres sink: write quarantine table failed (SQLSTATE %s)", pgErr.Code)
+		return fmt.Errorf("postgres sink: %s quarantine table failed (SQLSTATE %s)", action, pgErr.Code)
 	}
-	return fmt.Errorf("postgres sink: write quarantine table failed")
+	return fmt.Errorf("postgres sink: %s quarantine table failed", action)
 }
