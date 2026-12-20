@@ -9,9 +9,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-
-	authv1 "github.com/galaxy-io/filament/api/auth/v1"
-	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
+	authv1 "github.com/galaxy-io/modules/identity/auth/v1"
+	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 )
 
 // fakeServer answers GetToken the way a Filament server does, recording how

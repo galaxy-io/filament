@@ -167,6 +167,7 @@ overrides:
   '@codemirror/view': 6.43.12
   happy-dom: ^21.0.4
   minimatch@>=7: ^11.0.8
+  semver@6: ^6.3.2
   seroval: ^1.6.11
   source-map-js: ^1.2.2
   ws@8: ^8.23.0
@@ -183,7 +184,7 @@ importers:
         version: 10.0.0(@dnd-kit/core@6.3.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react@18.3.1)
       '@galaxy-io/alchemy-ui':
         specifier: ^0.8.0
-        version: 0.8.0(05098a6bfcd4568e72bcdb73bbc5c26f)
+        version: 0.8.0(53e499c6dbc1e07793b4a41d094afe56)
       '@linaria/core':
         specifier: ^7.0.0
         version: 7.0.0(supports-color@7.2.0)
@@ -252,8 +253,11 @@ importers:
         specifier: ^2.1.0
         version: 2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))
       '@galaxy-io/dls':
-        specifier: ^2.18.1
-        version: 2.18.1(9b66b3bc183fab712ebb4b5a4e38f46d)
+        specifier: ^2.20.1
+        version: 2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d)
+      '@galaxy-io/identity-ui':
+        specifier: ^0.2.0
+        version: 0.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect-query@2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d))(@tanstack/react-query@5.104.0(react@18.3.1))(@tanstack/react-router@1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-table@8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-virtual@3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(supports-color@7.2.0)
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.4
@@ -806,8 +810,8 @@ packages:
       react: ^18.3.1
       react-dom: ^18.3.1
 
-  '@galaxy-io/dls@2.18.1':
-    resolution: {integrity: sha512-BegGMy13j3q83qkLC08q7SEMj8vZxoTbll81vn0RhrwzyLstuK3McUS7zjqaRCIgL1gFAVmc1Fc63Wrjvcctaw==}
+  '@galaxy-io/dls@2.20.1':
+    resolution: {integrity: sha512-TzvdWuddMKJTocjKZLSWRKvw9A6/uvi03U4C1C8pKXPA7+Xpfn9GILXwtTe5PwnYo8spmAOwAXl4DuDDGH4Cdg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@babel/preset-react': ^7.24.0
@@ -894,6 +898,21 @@ packages:
         optional: true
       three:
         optional: true
+
+  '@galaxy-io/identity-ui@0.2.0':
+    resolution: {integrity: sha512-OQt7YNGLt43fuvgAitHXhuE1WDmRJdxweirdOCVhs6U7cv71cB5ednPhpViq//2UAyJ7CkuoYmdh/sJFH0G2Ag==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.9.0
+      '@connectrpc/connect': ^2.1.0
+      '@connectrpc/connect-query': ^2.1.1
+      '@galaxy-io/dls': ^2.20.0
+      '@tanstack/react-query': ^5.90.12
+      '@tanstack/react-router': ^1.141.2
+      '@tanstack/react-table': ^8.21.3
+      '@tanstack/react-virtual': ^3.14.6
+      react: ^18.3.1
+      react-dom: ^18.3.1
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
@@ -2604,8 +2623,8 @@ packages:
   scheduler@0.23.2:
     resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
 
-  semver@6.3.1:
-    resolution: {integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==}
+  semver@6.3.2:
+    resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
     hasBin: true
 
   seroval-plugins@1.6.7:
@@ -2945,7 +2964,7 @@ snapshots:
       debug: 4.4.3(supports-color@7.2.0)
       gensync: 1.0.0-beta.2
       json5: 2.2.3
-      semver: 6.3.1
+      semver: 6.3.2
     transitivePeerDependencies:
       - supports-color
 
@@ -2967,7 +2986,7 @@ snapshots:
       '@babel/helper-validator-option': 7.29.7
       browserslist: 4.29.1
       lru-cache: 5.1.1
-      semver: 6.3.1
+      semver: 6.3.2
 
   '@babel/helper-create-class-features-plugin@7.29.7(@babel/core@7.29.7(supports-color@7.2.0))(supports-color@7.2.0)':
     dependencies:
@@ -2978,7 +2997,7 @@ snapshots:
       '@babel/helper-replace-supers': 7.29.7(@babel/core@7.29.7(supports-color@7.2.0))(supports-color@7.2.0)
       '@babel/helper-skip-transparent-expression-wrappers': 7.29.7(supports-color@7.2.0)
       '@babel/traverse': 7.29.8(supports-color@7.2.0)
-      semver: 6.3.1
+      semver: 6.3.2
     transitivePeerDependencies:
       - supports-color
 
@@ -3552,7 +3571,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@galaxy-io/alchemy-ui@0.8.0(05098a6bfcd4568e72bcdb73bbc5c26f)':
+  '@galaxy-io/alchemy-ui@0.8.0(53e499c6dbc1e07793b4a41d094afe56)':
     dependencies:
       '@bufbuild/protobuf': 2.15.0
       '@codemirror/autocomplete': 6.20.3
@@ -3561,7 +3580,7 @@ snapshots:
       '@codemirror/view': 6.43.12
       '@connectrpc/connect': 2.2.0(@bufbuild/protobuf@2.15.0)
       '@connectrpc/connect-query': 2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@galaxy-io/dls': 2.18.1(9b66b3bc183fab712ebb4b5a4e38f46d)
+      '@galaxy-io/dls': 2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d)
       '@lezer/highlight': 1.2.4
       '@linaria/core': 7.0.0(supports-color@7.2.0)
       '@linaria/react': 7.0.1(react@18.3.1)(supports-color@7.2.0)
@@ -3583,7 +3602,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@galaxy-io/dls@2.18.1(9b66b3bc183fab712ebb4b5a4e38f46d)':
+  '@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d)':
     dependencies:
       '@floating-ui/react': 0.27.20(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@linaria/core': 7.0.0(supports-color@7.2.0)
@@ -3623,6 +3642,26 @@ snapshots:
       - '@emotion/is-prop-valid'
       - '@types/react'
       - '@types/react-dom'
+      - supports-color
+
+  '@galaxy-io/identity-ui@0.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect-query@2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d))(@tanstack/react-query@5.104.0(react@18.3.1))(@tanstack/react-router@1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-table@8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-virtual@3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(supports-color@7.2.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.15.0
+      '@connectrpc/connect': 2.2.0(@bufbuild/protobuf@2.15.0)
+      '@connectrpc/connect-query': 2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@galaxy-io/dls': 2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d)
+      '@linaria/core': 7.0.0(supports-color@7.2.0)
+      '@linaria/react': 7.0.1(react@18.3.1)(supports-color@7.2.0)
+      '@phosphor-icons/react': 2.1.10(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tanstack/react-query': 5.104.0(react@18.3.1)
+      '@tanstack/react-router': 1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tanstack/react-table': 8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tanstack/react-virtual': 3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
+      ts-pattern: 5.9.0
+      zod: 4.6.7
+    transitivePeerDependencies:
       - supports-color
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
@@ -5771,7 +5810,7 @@ snapshots:
     dependencies:
       loose-envify: 1.4.0
 
-  semver@6.3.1: {}
+  semver@6.3.2: {}
 
   seroval-plugins@1.6.7(seroval@1.9.4):
     dependencies:

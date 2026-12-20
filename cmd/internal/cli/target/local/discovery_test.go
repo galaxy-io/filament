@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/galaxy-io/modules/identity"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
 	cliapp "github.com/galaxy-io/filament/cmd/internal/cli/app"
 	"github.com/galaxy-io/filament/cmd/internal/cli/target/remote"
 	"github.com/galaxy-io/filament/connectors/stdout"
 	"github.com/galaxy-io/filament/datastore/sqlite"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/registry"
 	secretenv "github.com/galaxy-io/filament/secret/env"
 	"github.com/galaxy-io/filament/server"
@@ -68,7 +69,7 @@ func TestDiscoverResolvesEnvironmentSecretReferences(t *testing.T) {
 			api := server.New(worker.Local(sources, sinks), store, nil, nil, server.WithSecrets(secretenv.New()))
 			_, handler := ingestionv1connect.NewIngestionServiceHandler(api)
 			httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				handler.ServeHTTP(w, r.WithContext(identity.WithTenant(r.Context(), filament.DefaultTenantID)))
+				handler.ServeHTTP(w, r.WithContext(identity.WithTenant(r.Context(), string(filament.DefaultTenantID))))
 			}))
 			t.Cleanup(httpServer.Close)
 			target := NewTarget(Store{Path: filepath.Join(t.TempDir(), "filament.yaml")},

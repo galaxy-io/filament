@@ -11,8 +11,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
-
-	"github.com/galaxy-io/filament/identity"
+	"github.com/galaxy-io/modules/identity"
 )
 
 // Headers the gateway sets. The gateway strips any copy a client sent.

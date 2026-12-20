@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	authv1 "github.com/galaxy-io/modules/identity/auth/v1"
+	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	authv1 "github.com/galaxy-io/filament/api/auth/v1"
-	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
 	cliauth "github.com/galaxy-io/filament/cmd/internal/cli/auth"
 	"github.com/galaxy-io/filament/cmd/internal/cli/contexts"
 )
