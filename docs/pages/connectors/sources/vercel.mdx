@@ -1,0 +1,62 @@
+---
+title: "Vercel source connector"
+sidebarTitle: "Vercel"
+description: "Read teams, projects, deployments, domains, and environment variable metadata from Vercel with Filament, the open-source data movement engine."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-vercel-dark.svg"
+---
+
+Connector ID `vercel`
+
+The Vercel source reads teams, projects, deployments, project domains, and environment variable metadata from the Vercel REST API. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). It is marked preview and has not yet been tested against a live Vercel account.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Vercel** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-vercel --source-connector vercel
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_token` becomes `--source-api-token`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_token` | Connection | | Required. Secret. Vercel personal or team API token. |
+
+Create an API token under **Account Settings → Tokens** in the Vercel dashboard. See [Vercel's REST API authentication docs](https://vercel.com/docs/rest-api#authentication) for token scoping details.
+
+The token needs read access to `/v2/teams` because connection testing probes the `teams` resource.
+
+## Resources
+
+<div className="gx-table-fit">
+
+| Resource | Endpoint | Parent |
+|---|---|---|
+| `teams` | `GET /v2/teams` | |
+| `projects` | `GET /v9/projects` | |
+| `deployments` | `GET /v6/deployments` | |
+| `project_domains` | `GET /v9/projects/{project_id}/domains` | `projects` |
+| `project_env_vars` | `GET /v9/projects/{project_id}/env` | `projects` |
+
+</div>
+
+`teams`, `projects`, `deployments`, and `project_domains` are selected by default. `project_env_vars` is optional because environment variable records may expose sensitive configuration depending on token scope. To read `project_domains` or `project_env_vars`, Filament also lists `projects` even if `projects` is not selected.
+
+## Modes
+
+All resources use full-refresh reads (`full`).
+
+## Behavior
+
+- **Auth:** Sends `Authorization: Bearer <api_token>` on every request.
+- **Pagination:** Paginated resources use `until` cursor pagination driven by `pagination.next` with `limit=100` until `pagination.next` is `null`. `project_env_vars` returns all entries in one response.
+- **Timestamps:** Vercel returns Unix epoch milliseconds (`int64`) for `created_at_ms`, `updated_at_ms`, and `ready_at_ms`.
+- **Rate limits:** Paced at 5 requests per second, respects `X-RateLimit-Remaining` and `X-RateLimit-Reset`, and honors `Retry-After` on HTTP 429 responses.

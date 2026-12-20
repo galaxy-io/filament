@@ -1,0 +1,134 @@
+version: 1
+name: vercel
+display_name: Vercel
+description: Frontend cloud platform for building, deploying, and hosting web applications, serverless functions, and custom domains via the Vercel REST API.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-vercel-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-vercel-light.svg
+config:
+  api_token:
+    type: secret
+    required: true
+    help: Vercel personal or team API token with read access to teams, projects, deployments, and domains.
+connection:
+  base_url: https://api.vercel.com
+  auth:
+    bearer: config.api_token
+  headers:
+    Accept: application/json
+  rate_limit:
+    requests_per_second: 5
+    dynamic:
+      remaining_header: X-RateLimit-Remaining
+      reset_header: X-RateLimit-Reset
+      reset_format: unix_seconds
+    responses:
+      - status: 429
+        header: Retry-After
+  timeout_seconds: 30
+defaults:
+  method: GET
+  query:
+    limit: "100"
+  response:
+    pagination:
+      cursor:
+        request: until
+        response: $.pagination.next
+        null_terminates: true
+discovery:
+  mode: static
+  default_resources:
+    - teams
+    - projects
+    - deployments
+    - project_domains
+resources:
+  - name: teams
+    path: /v2/teams
+    response:
+      records: $.teams
+    primary_key: [id]
+    fields:
+      id: string
+      slug: string
+      name: string?
+      created_at_ms: {path: createdAt, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: projects
+    path: /v9/projects
+    response:
+      records: $.projects
+    primary_key: [id]
+    fields:
+      id: string
+      name: string
+      account_id: {path: accountId, type: string, nullable: true}
+      framework: string?
+      node_version: {path: nodeVersion, type: string, nullable: true}
+      live: bool?
+      created_at_ms: {path: createdAt, type: int64, nullable: true}
+      updated_at_ms: {path: updatedAt, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      project_id: id
+
+  - name: deployments
+    path: /v6/deployments
+    response:
+      records: $.deployments
+    primary_key: [uid]
+    fields:
+      uid: string
+      name: string
+      url: string?
+      state: string?
+      ready_state: {path: readyState, type: string, nullable: true}
+      target: string?
+      project_id: {path: projectId, type: string, nullable: true}
+      source: string?
+      created_at_ms: {path: createdAt, type: int64, nullable: true}
+      ready_at_ms: {path: ready, type: int64, nullable: true}
+      creator: json?
+      meta: json?
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: project_domains
+    path: /v9/projects/{project_id}/domains
+    params:
+      project_id: parent.project_id
+    for_each: projects
+    response:
+      records: $.domains
+    primary_key: [project_id, name]
+    fields:
+      project_id: {path: parent.project_id, type: string}
+      name: string
+      apex_name: {path: apexName, type: string, nullable: true}
+      verified: bool?
+      redirect: string?
+      redirect_status_code: {path: redirectStatusCode, type: int64, nullable: true}
+      git_branch: {path: gitBranch, type: string, nullable: true}
+      created_at_ms: {path: createdAt, type: int64, nullable: true}
+      updated_at_ms: {path: updatedAt, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  - name: project_env_vars
+    path: /v9/projects/{project_id}/env
+    params:
+      project_id: parent.project_id
+    for_each: projects
+    response:
+      records: $.envs
+      pagination: none
+    primary_key: [project_id, id]
+    fields:
+      project_id: {path: parent.project_id, type: string}
+      id: string
+      key: string
+      type: string?
+      target: json?
+      git_branch: {path: gitBranch, type: string, nullable: true}
+      created_at_ms: {path: createdAt, type: int64, nullable: true}
+      updated_at_ms: {path: updatedAt, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
