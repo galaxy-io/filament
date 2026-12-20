@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/galaxy-io/filament/eventbus"
 )
@@ -15,6 +16,10 @@ import (
 const (
 	defaultBuffer        = 64
 	defaultMaxDeliveries = 16 // safety cap so an always-failing handler can't spin forever
+
+	// serialRedeliveryDelay spaces redeliveries on a serial subscription, where
+	// a nak'd message is next in line and would otherwise retry at once.
+	serialRedeliveryDelay = 100 * time.Millisecond
 )
 
 // Bus is an in-memory eventbus.Bus.
@@ -132,9 +137,11 @@ func (b *Bus) Publish(ctx context.Context, subject string, payload any) error {
 }
 
 // Subscribe registers interest in a pattern, replaying the backlog from
-// opts.FromSeq first if it is > 0.
+// opts.FromSeq first if it is > 0. MaxInFlight 1 makes the subscription serial:
+// each message waits until the one before it is acked or runs out of deliveries.
+// Any other MaxInFlight is ignored.
 func (b *Bus) Subscribe(pattern string, opts eventbus.SubOpts) (eventbus.Subscription, error) {
-	return b.subscribe(pattern, opts.Durable, opts.FromSeq)
+	return b.subscribe(pattern, opts.Durable, opts.FromSeq, opts.MaxInFlight == 1)
 }
 
 // Replay subscribes from the matching backlog at fromSeq, then tails live.
@@ -146,10 +153,10 @@ func (b *Bus) Replay(ctx context.Context, pattern string, fromSeq uint64) (event
 	if fromSeq == 0 {
 		fromSeq = 1
 	}
-	return b.subscribe(pattern, "", fromSeq)
+	return b.subscribe(pattern, "", fromSeq, false)
 }
 
-func (b *Bus) subscribe(pattern, durable string, fromSeq uint64) (eventbus.Subscription, error) {
+func (b *Bus) subscribe(pattern, durable string, fromSeq uint64, serial bool) (eventbus.Subscription, error) {
 	// in-proc has no broker: resolve to a client-side route (Target is empty,
 	// matching happens entirely on ClientFilter). Bad patterns fail fast here.
 	route, err := b.Resolve(pattern)
@@ -163,7 +170,7 @@ func (b *Bus) subscribe(pattern, durable string, fromSeq uint64) (eventbus.Subsc
 		b.mu.Unlock()
 		return nil, eventbus.ErrBusClosed
 	}
-	s := b.newSubscription(pattern, durable)
+	s := b.newSubscription(pattern, durable, serial)
 	s.filter = filter
 
 	var history []record
@@ -219,11 +226,12 @@ func (b *Bus) remove(s *subscription) {
 	b.mu.Unlock()
 }
 
-func (b *Bus) newSubscription(pattern, durable string) *subscription {
+func (b *Bus) newSubscription(pattern, durable string, serial bool) *subscription {
 	s := &subscription{
 		bus:     b,
 		pattern: pattern,
 		durable: durable,
+		serial:  serial,
 		ch:      make(chan eventbus.Message, b.buffer),
 		done:    make(chan struct{}),
 		drained: make(chan struct{}),
@@ -234,7 +242,11 @@ func (b *Bus) newSubscription(pattern, durable string) *subscription {
 }
 
 func (b *Bus) newMessage(rec record, s *subscription) *message {
-	return &message{sub: s, subject: rec.subject, seq: rec.seq, payload: rec.payload, tries: 1}
+	m := &message{sub: s, subject: rec.subject, seq: rec.seq, payload: rec.payload, tries: 1}
+	if s.serial {
+		m.settled = make(chan bool, 1)
+	}
+	return m
 }
 
 // ── Subscription ────────────────────────────────────────────────────────────
@@ -244,6 +256,7 @@ type subscription struct {
 	pattern string          // canonical string form (debug/reference)
 	filter  eventbus.Filter // compiled fast-path matcher
 	durable string
+	serial  bool // deliver one message at a time, in order
 
 	ch      chan eventbus.Message
 	done    chan struct{}
@@ -251,8 +264,8 @@ type subscription struct {
 
 	mu     sync.Mutex
 	closed bool
-	queue  []eventbus.Message // pending, in publish order; publishers never block
-	wake   chan struct{}      // signals drain that queue grew
+	queue  []*message    // pending, in publish order; publishers never block
+	wake   chan struct{} // signals drain that queue grew
 }
 
 var _ eventbus.Subscription = (*subscription)(nil)
@@ -261,7 +274,7 @@ func (s *subscription) C() <-chan eventbus.Message { return s.ch }
 
 // enqueue appends m for drain to hand to the consumer. It never blocks, so a
 // slow subscriber cannot stall a publisher or starve the other subscribers.
-func (s *subscription) enqueue(m eventbus.Message) {
+func (s *subscription) enqueue(m *message) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -294,11 +307,39 @@ func (s *subscription) drain() {
 		s.queue[0] = nil
 		s.queue = s.queue[1:]
 		s.mu.Unlock()
+		if !s.deliver(m) {
+			return
+		}
+	}
+}
+
+// deliver hands m to the consumer. On a serial subscription it then waits for
+// the outcome, redelivering m ahead of every later message. It reports false
+// once the subscription closes.
+func (s *subscription) deliver(m *message) bool {
+	for {
 		select {
 		case s.ch <- m:
 		case <-s.done:
-			return
+			return false
 		}
+		if !s.serial {
+			return true
+		}
+		select {
+		case retry := <-m.settled:
+			if !retry {
+				return true
+			}
+		case <-s.done:
+			return false
+		}
+		select {
+		case <-time.After(serialRedeliveryDelay):
+		case <-s.done:
+			return false
+		}
+		m = m.next()
 	}
 }
 
@@ -327,6 +368,7 @@ type message struct {
 	seq     uint64
 	payload any
 	tries   int
+	settled chan bool // serial subscriptions only: one value, true to redeliver
 }
 
 var _ eventbus.Message = (*message)(nil)
@@ -335,19 +377,44 @@ func (m *message) Subject() string { return m.subject }
 func (m *message) Payload() any    { return m.payload }
 func (m *message) Seq() uint64     { return m.seq }
 
-// Ack marks the message consumed. In-memory delivery is fire-and-forget, so this
-// is a no-op — it exists to satisfy the at-least-once contract.
-func (m *message) Ack() error { return nil }
+// Ack marks the message consumed. Only a serial subscription waits for it.
+func (m *message) Ack() error {
+	m.settle(false)
+	return nil
+}
 
-// Nak requests redelivery. The same message is re-enqueued asynchronously, up to
-// the bus's max-deliveries cap (after which it is dropped — this dev bus has no
-// dead-letter queue).
+// Nak requests redelivery, up to the bus's max-deliveries cap (after which the
+// message is dropped, as this dev bus has no dead-letter queue). A serial
+// subscription redelivers it next. Any other re-enqueues it behind the rest.
 func (m *message) Nak() error {
 	maxDel := m.sub.bus.maxDeliveries
-	if maxDel > 0 && m.tries >= maxDel {
-		return nil
+	retry := maxDel <= 0 || m.tries < maxDel
+	if m.sub.serial {
+		m.settle(retry)
+	} else if retry {
+		m.sub.enqueue(m.next())
 	}
-	m.tries++
-	m.sub.enqueue(m)
 	return nil
+}
+
+// settle reports a serial delivery's outcome to deliver. Only the first counts.
+func (m *message) settle(retry bool) {
+	if m.settled == nil {
+		return
+	}
+	select {
+	case m.settled <- retry:
+	default:
+	}
+}
+
+// next returns the message's following delivery. It is a separate value, so a
+// late ack of this delivery cannot settle that one.
+func (m *message) next() *message {
+	n := *m
+	n.tries++
+	if m.settled != nil {
+		n.settled = make(chan bool, 1)
+	}
+	return &n
 }

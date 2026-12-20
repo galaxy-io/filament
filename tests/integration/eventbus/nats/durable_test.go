@@ -116,3 +116,43 @@ func TestDurableConsumerLifecycle(t *testing.T) {
 	}
 	_ = sub2.Close()
 }
+
+// TestSerialConsumerKeepsOrderAcrossNaks proves that with MaxInFlight 1 a nak'd
+// message is redelivered before any later one, even though the redelivery is
+// delayed. Folds that deduplicate on a high-water mark depend on it.
+func TestSerialConsumerKeepsOrderAcrossNaks(t *testing.T) {
+	nc := testcontainers.NATSContainer(t)
+	bus, err := natsbus.New(nc.URL, strCodec{},
+		natsbus.WithStream("EVENTBUS_ORDER_IT"),
+		natsbus.WithSubjects("order.v1.>"),
+		natsbus.WithLogf(t.Logf),
+	)
+	if err != nil {
+		t.Fatalf("bus: %v", err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	for _, msg := range []string{"m1", "m2", "m3"} {
+		if err := bus.Publish(context.Background(), "order.v1.a", msg); err != nil {
+			t.Fatalf("publish %s: %v", msg, err)
+		}
+	}
+	sub, err := bus.Subscribe("order.v1.>", eventbus.SubOpts{Durable: "serial", Replay: true, MaxInFlight: 1})
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	for i, want := range []string{"m1", "m1", "m1", "m2", "m3"} {
+		select {
+		case m := <-sub.C():
+			if got := m.Payload().(string); got != want {
+				t.Fatalf("delivery %d = %q, want %q", i, got, want)
+			}
+			if i < 2 {
+				_ = m.Nak()
+			} else {
+				_ = m.Ack()
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("timed out waiting for delivery %d", i)
+		}
+	}
+}

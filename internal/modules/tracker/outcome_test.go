@@ -2,11 +2,16 @@ package tracker
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/datastore/sqlite"
+	"github.com/galaxy-io/filament/eventbus/host"
+	"github.com/galaxy-io/filament/eventbus/inproc"
 	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/module"
 	"github.com/galaxy-io/filament/telemetry"
 )
 
@@ -257,5 +262,70 @@ func TestTrackerDoesNotReopenARunWithARedeliveredStart(t *testing.T) {
 	}
 	if state := wantStatus(t, ds, filament.RunCompleted); !state.StartedAt.Equal(env.At) {
 		t.Fatalf("started at %v, want %v", state.StartedAt, env.At)
+	}
+}
+
+// heldStore fails its first SaveRun once released, so a test can publish the
+// facts that follow before the failure.
+type heldStore struct {
+	*sqlite.Store
+	release chan struct{}
+	failed  bool
+}
+
+func (s *heldStore) SaveRun(ctx context.Context, r filament.RunState) error {
+	if !s.failed {
+		s.failed = true
+		<-s.release
+		return errors.New("injected save failure")
+	}
+	return s.Store.SaveRun(ctx, r)
+}
+
+// A fact that fails to fold is retried before the facts published after it, so
+// none of them can advance the mark past it.
+func TestTrackerFoldsAFailedFactBeforeLaterOnes(t *testing.T) {
+	ctx := t.Context()
+	bus := inproc.New()
+	ds := &heldStore{Store: sqlite.NewMemory(), release: make(chan struct{})}
+	m := New()
+	if err := m.Mount(ctx, module.Deps{DataStore: ds, Bus: bus}); err != nil {
+		t.Fatal(err)
+	}
+	h := host.New(bus)
+	if err := h.Run(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = h.Close()
+		_ = bus.Close()
+	})
+
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now().Truncate(time.Millisecond)}
+	resource := env
+	resource.Resource = "users"
+	for _, fact := range []events.Fact{
+		events.NewFact(events.RunStarted, env, events.RunStartedEvent{}),
+		events.NewFact(events.ResourceStarted, resource, events.ResourceStartedEvent{}),
+	} {
+		if err := events.Publish(ctx, bus, fact); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(ds.release)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		state, err := ds.LoadRun(ctx, "t1", "r1")
+		if err == nil && len(state.Resources) == 1 {
+			if state.Status != filament.RunRunning || !state.StartedAt.Equal(env.At) {
+				t.Fatalf("run = status %v, started at %v, want running since %v", state.Status, state.StartedAt, env.At)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("resource.started never folded: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

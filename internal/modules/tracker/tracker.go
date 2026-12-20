@@ -173,6 +173,8 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if status, terminal := terminalFactStatus(f.Data); terminal {
 		return m.foldTerminal(ctx, f, msg.Seq(), info.pipeline, status)
 	}
+	// Delivery is serial (see Subscriptions), so a fact that failed to fold comes
+	// back before any later one can advance the mark past it.
 	hw, err := m.highWater(ctx, f.Tenant, f.Run)
 	if err != nil {
 		return err
