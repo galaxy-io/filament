@@ -46,6 +46,7 @@ same destination tables.
 | `schema` | Pipeline | `public` | Destination schema |
 | `mode` | Pipeline | `typed` | Destination table mode. `typed` is the only value. |
 | `schema_evolution` | Pipeline | `disabled` | Use `strict` to block schema differences or `nullable_add` to permit nullable column additions. |
+| `max_quarantined_rows_per_resource` | Pipeline | `0` | Bad rows to [quarantine](/pages/guides/concepts/integrity-and-checkpoints#quarantine-invalid-destination-values) per resource in each bounded run attempt. `0` fails on the first bad row. |
 
 A `schema` left empty is defaulted by the server to the normalized source
 connection name. `Open` sizes a pgx pool to at least the run's snapshot

@@ -44,6 +44,7 @@ catalog. Rows remain staged until their resource commits.
 | `catalog.provider` | Connection | | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
 | `table.location_root` | Connection | | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
 | `namespace` | Pipeline | `default` | Destination namespace, dot-separated |
+| `max_quarantined_rows_per_resource` | Pipeline | `0` | Bad rows to [quarantine](/pages/guides/concepts/integrity-and-checkpoints#quarantine-invalid-destination-values) per resource in each bounded run attempt. `0` fails on the first bad row. |
 | `stage_buffer_limit_mb` | Pipeline | `256` | Memory budget in MiB. Upsert, delete, and merge tables share it for staged rows before they spill to temp files, and append and replace tables split a second budget of the same size for their open data files |
 | `commit_interval` | Pipeline | `1m` | How often a continuous run commits to the table. Longer intervals write fewer, larger files and snapshots. |
 | `commit_concurrency` | Pipeline | `8` | Append and replace tables committed at once, from 1 through 64. Upsert, delete, and merge tables commit one at a time |

@@ -169,6 +169,33 @@ func TestTrackerKeepsPendingTotalsWhenFlushFails(t *testing.T) {
 	}
 }
 
+// A worker can send a heartbeat after its terminal fact, so the heartbeat can
+// arrive between a failed terminal fold and its redelivery.
+func TestTrackerRetriesATerminalFactAfterALaterHeartbeat(t *testing.T) {
+	m, ds, _ := clocked(t)
+	ctx := context.Background()
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
+	completed := fakeMsg{fact: events.NewFact(events.RunCompleted, env, events.RunCompletedEvent{Records: 5}), seq: 2}
+
+	ds.failSave = true
+	if err := m.onFact(ctx, completed); err == nil {
+		t.Fatal("completion folded despite a failed save")
+	}
+	ds.failSave = false
+	deliver(t, m, 3, events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 1})
+	if err := m.onFact(ctx, completed); err != nil {
+		t.Fatalf("redelivered completion: %v", err)
+	}
+	state, err := ds.Store.LoadRun(ctx, "t1", "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunCompleted || state.Records != 5 || state.CPUSeconds != 1 {
+		t.Fatalf("run = status %v, %d records, %v cpu, want completed with 5 and 1", state.Status, state.Records, state.CPUSeconds)
+	}
+}
+
 func TestTrackerFoldsCursorWhenDedupWriteFails(t *testing.T) {
 	m, ds, _ := clocked(t)
 	ctx := context.Background()
