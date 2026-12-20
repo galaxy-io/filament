@@ -8,6 +8,7 @@ import (
 	_ "github.com/galaxy-io/filament/connectors/alchemy"
 	_ "github.com/galaxy-io/filament/connectors/bigquery"
 	_ "github.com/galaxy-io/filament/connectors/clickhouse"
+	_ "github.com/galaxy-io/filament/connectors/delta"
 	_ "github.com/galaxy-io/filament/connectors/http"
 	_ "github.com/galaxy-io/filament/connectors/hubspot"
 	_ "github.com/galaxy-io/filament/connectors/iceberg"

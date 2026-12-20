@@ -88,6 +88,7 @@ documented in
 | Sink | ID | Preview | Writes |
 |---|---|---|---|
 | [Iceberg](/pages/connectors/sinks/iceberg) | `iceberg` | No | Parquet tables. Data commits per resource at run end |
+| [Delta Lake](/pages/connectors/sinks/delta) | `delta` | Yes | Path-based Parquet tables on S3, GCS, or local disk. Replace, append, and CDC append |
 | [ClickHouse](/pages/connectors/sinks/clickhouse) | `clickhouse` | No | MergeTree tables. Atomic replace via staging, no CDC |
 | [PostgreSQL](/pages/connectors/sinks/postgres) | `postgres` | No | Typed tables. Replace, append, upsert, and CDC merge |
 | [MySQL](/pages/connectors/sinks/mysql) | `mysql` | No | Typed tables. Same write policies as the PostgreSQL sink |
@@ -661,6 +662,14 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Parquet tables. Data commits per resource at run end",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-iceberg-light.svg"
+  },
+  {
+    "name": "Delta Lake",
+    "id": "delta",
+    "kind": "Sink",
+    "href": "/pages/connectors/sinks/delta",
+    "preview": true,
+    "note": "Path-based Parquet tables on S3, GCS, or local disk. Replace, append, and CDC append"
   },
   {
     "name": "ClickHouse",
