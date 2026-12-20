@@ -385,7 +385,8 @@ type RunState struct {
 	// fact that last reset this run to RunRequested, or 0 when unset.
 	ResumeCommandSeq uint64
 	// OutcomeSeq is the bus stream sequence of the newest terminal fact saved
-	// for this run, or 0 when unset. A save never lowers it.
+	// for this run, or 0 when unset. A reaper failure does not set it, and a
+	// save never lowers it.
 	OutcomeSeq uint64
 }
 

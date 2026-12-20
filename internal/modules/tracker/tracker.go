@@ -179,6 +179,11 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 		return err
 	}
+	// A heartbeat folds by max, so applying one twice is harmless. It leaves the
+	// mark alone so it cannot hide the retry of an earlier fact that failed.
+	if _, ok := f.Data.(events.HeartbeatEvent); ok {
+		return nil
+	}
 	// The mark advances in memory before the store write, so a failed write
 	// does not get the fact applied twice on redelivery within this process.
 	_, err = m.advance(ctx, f.Tenant, f.Run, msg.Seq())
@@ -194,7 +199,7 @@ func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pi
 	if err != nil && !errors.Is(err, filament.ErrNotFound) {
 		return err
 	}
-	if _, failure := f.Data.(events.RunFailedEvent); settled(state, seq, failure) {
+	if settled(state, seq, f.Data) {
 		m.logDuplicate(f, seq)
 	} else {
 		if err := m.applyWithSeq(ctx, f, seq); err != nil {
@@ -214,20 +219,26 @@ func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pi
 	return err
 }
 
-// settled reports whether a terminal fact must leave the run as it is.
-func settled(run filament.RunState, seq uint64, failure bool) bool {
-	switch {
-	case seq < run.ResumeCommandSeq:
+// settled reports whether a terminal fact must leave the run as it is. A
+// sequence of 0 is unknown, so it never shows that a fact is already saved.
+func settled(run filament.RunState, seq uint64, data any) bool {
+	if seq > 0 && seq < run.ResumeCommandSeq {
 		// Published by an execution that a resume has since replaced.
 		return true
-	case seq <= run.OutcomeSeq:
-		// This fact or a newer one is saved. A worker's own outcome still
-		// replaces a failure, which may have been the reaper's.
-		return failure || run.Status != filament.RunFailed
-	default:
-		// A failure never replaces an outcome this execution already saved.
-		return failure && run.OutcomeSeq > run.ResumeCommandSeq && run.Status != filament.RunRunning
 	}
+	if reaperFailure(data) {
+		// The reaper only ends a run that has no outcome yet.
+		return run.Status != filament.RunRequested && run.Status != filament.RunRunning
+	}
+	return seq > 0 && seq <= run.OutcomeSeq
+}
+
+// reaperFailure reports whether data is the failure the reaper publishes for a
+// run whose worker is gone. It stands in for the worker's own outcome, which
+// still replaces it if it arrives.
+func reaperFailure(data any) bool {
+	d, ok := data.(events.RunFailedEvent)
+	return ok && d.ErrorType == telemetry.ErrorTypeWorkerLost
 }
 
 func (m *Module) logDuplicate(f events.Fact, seq uint64) {
@@ -278,6 +289,9 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		return m.completeRun(ctx, env, seq, d)
 
 	case events.RunFailedEvent:
+		if reaperFailure(d) {
+			seq = 0 // not recorded as the run's outcome
+		}
 		return m.terminalExcept(ctx, env, seq, "failed", d.ErrorType, false, nil, func(r *filament.RunState) {
 			r.Status = filament.RunFailed
 			r.Error = d.Error

@@ -154,17 +154,16 @@ func (m *Module) applyStarted(ctx context.Context, env events.Envelope, seq uint
 			}
 		}
 	}
-	// A start redelivered after a later outcome was saved must not reopen the run.
-	if seq > 0 && seq <= state.OutcomeSeq {
-		return nil
-	}
+	ended := endedSince(state, env.At, seq)
 	var pipeline string
 	var queued time.Duration
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
 		if r.StartedAt.IsZero() && !r.RequestedAt.IsZero() {
 			pipeline, queued = r.Request.PipelineID, env.At.Sub(r.RequestedAt)
 		}
-		r.Status = filament.RunRunning
+		if !ended {
+			r.Status = filament.RunRunning
+		}
 		// The store keeps the first stamp, so a redelivered fact cannot move it.
 		r.StartedAt = env.At
 	}); err != nil {
@@ -172,4 +171,19 @@ func (m *Module) applyStarted(ctx context.Context, env events.Envelope, seq uint
 	}
 	m.observeQueue(ctx, pipeline, queued)
 	return nil
+}
+
+// endedSince reports whether the run already holds an outcome of the execution
+// that started at the given time and sequence, so a redelivered start must not
+// reopen it. The times cover outcomes saved without a sequence.
+func endedSince(run filament.RunState, at time.Time, seq uint64) bool {
+	if seq > 0 && seq <= run.OutcomeSeq {
+		return true
+	}
+	switch run.Status {
+	case filament.RunCompleted, filament.RunFailed, filament.RunPartial:
+		return run.EndedAt != nil && !at.After(*run.EndedAt)
+	default:
+		return false
+	}
 }

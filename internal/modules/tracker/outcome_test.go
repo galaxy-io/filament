@@ -26,6 +26,9 @@ func (s sums) Counter(d telemetry.Desc) telemetry.Counter     { return sum{s, d.
 func (s sums) Histogram(d telemetry.Desc) telemetry.Histogram { return sum{s, d.Name} }
 func (s sums) Gauge(d telemetry.Desc) telemetry.Gauge         { return sum{s, d.Name} }
 
+// reaped is the failure the reaper publishes for a run whose worker is gone.
+var reaped = events.RunFailedEvent{Error: "reaped", ErrorType: telemetry.ErrorTypeWorkerLost}
+
 var bad = []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 2}}
 
 // started mounts a tracker whose run r1 is running.
@@ -75,6 +78,12 @@ func TestTrackerWorkerOutcomeReplacesAReaperFailure(t *testing.T) {
 			outcome: events.NewFact(events.RunCanceled, events.Envelope{Tenant: "t1", Run: "r1"}, events.RunCanceledEvent{Records: 5}),
 			status:  filament.RunCanceled,
 		},
+		{
+			name:    "failed",
+			outcome: events.NewFact(events.RunFailed, events.Envelope{Tenant: "t1", Run: "r1"}, events.RunFailedEvent{Error: "sink exploded", Records: 5}),
+			status:  filament.RunFailed,
+			error:   "sink exploded",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, ds, env := started(t)
@@ -84,7 +93,7 @@ func TestTrackerWorkerOutcomeReplacesAReaperFailure(t *testing.T) {
 				t.Fatal("outcome folded despite a failed save")
 			}
 			ds.failSave = false
-			deliver(t, m, 3, events.RunFailed, env, events.RunFailedEvent{Error: "heartbeat lost"})
+			deliver(t, m, 3, events.RunFailed, env, reaped)
 			if err := m.onFact(ctx, outcome); err != nil {
 				t.Fatalf("redelivered outcome: %v", err)
 			}
@@ -92,17 +101,87 @@ func TestTrackerWorkerOutcomeReplacesAReaperFailure(t *testing.T) {
 			if state.Records != 5 || state.Error != tc.error {
 				t.Fatalf("run = %d records, error %q, want 5 and %q", state.Records, state.Error, tc.error)
 			}
+			// The reaper's failure is not folded again over the worker's outcome.
+			deliver(t, m, 3, events.RunFailed, env, reaped)
+			if again := wantStatus(t, ds, tc.status); again.Error != tc.error {
+				t.Fatalf("error after a redelivered reaper failure = %q, want %q", again.Error, tc.error)
+			}
 		})
 	}
 }
 
-func TestTrackerFailureDoesNotReplaceASavedOutcome(t *testing.T) {
+func TestTrackerReaperFailureDoesNotReplaceASavedOutcome(t *testing.T) {
 	m, ds, env := started(t)
 	deliver(t, m, 2, events.RunCompleted, env, events.RunCompletedEvent{Records: 5})
-	deliver(t, m, 3, events.RunFailed, env, events.RunFailedEvent{Error: "heartbeat lost"})
+	deliver(t, m, 3, events.RunFailed, env, reaped)
 	if state := wantStatus(t, ds, filament.RunCompleted); state.Error != "" {
 		t.Fatalf("error = %q, want none", state.Error)
 	}
+}
+
+// A worker failure can reach the tracker after the reaper's was saved.
+func TestTrackerWorkerFailureFoldsAfterAReaperFailure(t *testing.T) {
+	m, ds, env := started(t)
+	deliver(t, m, 2, events.RunFailed, env, reaped)
+	deliver(t, m, 3, events.RunFailed, env, events.RunFailedEvent{Error: "sink exploded", Records: 30})
+	if state := wantStatus(t, ds, filament.RunFailed); state.Error != "sink exploded" || state.Records != 30 {
+		t.Fatalf("run = %d records, error %q, want 30 and the worker's error", state.Records, state.Error)
+	}
+}
+
+// The bus reports sequence 0 when it cannot read a message's metadata.
+func TestTrackerFoldsAnOutcomeWithAnUnknownSequence(t *testing.T) {
+	m, ds, env := started(t)
+	deliver(t, m, 0, events.RunCompleted, env, events.RunCompletedEvent{Records: 5})
+	if state := wantStatus(t, ds, filament.RunCompleted); state.Records != 5 {
+		t.Fatalf("records = %d, want 5", state.Records)
+	}
+}
+
+// A heartbeat must not hide the retry of an earlier fact that failed to fold.
+func TestTrackerRetriesAFactAfterALaterHeartbeat(t *testing.T) {
+	m, ds, _ := clocked(t)
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	start := fakeMsg{fact: events.NewFact(events.RunStarted, env, events.RunStartedEvent{}), seq: 1}
+	ds.failSave = true
+	if err := m.onFact(context.Background(), start); err == nil {
+		t.Fatal("start folded despite a failed save")
+	}
+	ds.failSave = false
+	deliver(t, m, 2, events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 1})
+	if err := m.onFact(context.Background(), start); err != nil {
+		t.Fatalf("redelivered start: %v", err)
+	}
+	wantStatus(t, ds, filament.RunRunning)
+}
+
+// Runs saved before outcome_seq existed hold an outcome with sequence 0.
+func TestTrackerFoldsARetryForARunWithoutAnOutcomeSequence(t *testing.T) {
+	m, ds, _ := clocked(t)
+	ctx := context.Background()
+	ended := time.Now().Add(-time.Minute)
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	if err := ds.SaveRun(ctx, filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunPaused, EndedAt: &ended}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.DedupSeen(ctx, "t1", "r1", 7); err != nil {
+		t.Fatal(err)
+	}
+	deliver(t, m, 6, events.RunCompleted, env, events.RunCompletedEvent{Records: 5, Quarantined: bad})
+	if state := wantStatus(t, ds, filament.RunCompleted); state.Records != 5 || len(state.Quarantined) != 1 {
+		t.Fatalf("run = %d records, quarantined %v, want the completion's", state.Records, state.Quarantined)
+	}
+}
+
+func TestTrackerDoesNotReopenAnEndedRunWithoutAnOutcomeSequence(t *testing.T) {
+	m, ds, _ := clocked(t)
+	ended := time.Now()
+	if err := ds.SaveRun(context.Background(), filament.RunState{Run: "r1", Tenant: "t1", Status: filament.RunCompleted, EndedAt: &ended}); err != nil {
+		t.Fatal(err)
+	}
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: ended.Add(-time.Minute)}
+	deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
+	wantStatus(t, ds, filament.RunCompleted)
 }
 
 func TestTrackerCountsAnOutcomeOnceWhenItsMarkWriteFails(t *testing.T) {
@@ -147,7 +226,7 @@ func TestTrackerKeepsACancelAcceptedAfterAPause(t *testing.T) {
 func TestTrackerDoesNotReopenARunWithARedeliveredStart(t *testing.T) {
 	m, ds, _ := clocked(t)
 	ctx := context.Background()
-	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now().Truncate(time.Millisecond)}
 	start := fakeMsg{fact: events.NewFact(events.RunStarted, env, events.RunStartedEvent{}), seq: 1}
 	ds.failSave = true
 	if err := m.onFact(ctx, start); err == nil {
@@ -163,5 +242,7 @@ func TestTrackerDoesNotReopenARunWithARedeliveredStart(t *testing.T) {
 	if err := m.onFact(ctx, start); err != nil {
 		t.Fatalf("redelivered start: %v", err)
 	}
-	wantStatus(t, ds, filament.RunCompleted)
+	if state := wantStatus(t, ds, filament.RunCompleted); !state.StartedAt.Equal(env.At) {
+		t.Fatalf("started at %v, want %v", state.StartedAt, env.At)
+	}
 }
