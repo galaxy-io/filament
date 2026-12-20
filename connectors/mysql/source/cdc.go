@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -278,7 +279,7 @@ func (r *cdcRun) pushRowsEvent(ctx context.Context, s *Source, typ replication.E
 	if err != nil {
 		return false, err
 	}
-	n, err := r.pushRows(t, typ, table, e.Rows, cursor)
+	n, err := r.pushRows(t, typ, table, e.Rows, e.Table, cursor)
 	if err != nil {
 		return false, err
 	}
@@ -338,10 +339,10 @@ func (r *cdcRun) pushStreamMarks(ctx context.Context, s *Source, cursor func(res
 // arrive as (before, after) pairs: an unchanged-key update appends OpUpdate with
 // the after image; a key-changing update appends OpDelete(before) +
 // OpInsert(after) so the sink's merge keeps exactly one row.
-func (r *cdcRun) pushRows(t *cdcTable, typ replication.EventType, table string, rows [][]any, cursor string) (int, error) {
+func (r *cdcRun) pushRows(t *cdcTable, typ replication.EventType, table string, rows [][]any, tableMap *replication.TableMapEvent, cursor string) (int, error) {
 	t.dec.unsign(rows)
 	push := func(op rowmodel.Operation, row []any) error {
-		if err := t.dec.appendBinlogRow(t.writer, row); err != nil {
+		if err := t.dec.appendBinlogRow(t.writer, row, tableMap); err != nil {
 			return fmt.Errorf("mysql cdc: %s row: %w", table, err)
 		}
 		r.seq++
@@ -577,9 +578,11 @@ func (r *cdcRun) table(ctx context.Context, s *Source, table string, want int) (
 // appendBinlogRow appends one decoded binlog row in column order. Every value
 // is taken in its text form ([]byte, string, or a Stringer such as a decimal;
 // numbers rendered), the same form the query path parses; binary columns are
-// their raw bytes. Enum, set and bit values arrive as integers and are mapped
+// their raw bytes, except BINARY(N) values, which are padded to the width the
+// row event was logged with using tableMap when present (falling back to the
+// catalog width). Enum, set and bit values arrive as integers and are mapped
 // back to that form by the column's type.
-func (d *rowDecoder) appendBinlogRow(w arrowbatch.RowWriter, row []any) error {
+func (d *rowDecoder) appendBinlogRow(w arrowbatch.RowWriter, row []any, tableMap *replication.TableMapEvent) error {
 	if len(row) < len(d.types) {
 		return fmt.Errorf("row has %d values for %d columns", len(row), len(d.types))
 	}
@@ -589,12 +592,16 @@ func (d *rowDecoder) appendBinlogRow(w arrowbatch.RowWriter, row []any) error {
 			continue
 		}
 		var text []byte
-		if t.binlog != nil {
+		switch {
+		case t.fixedBinary > 0:
+			b := valueBytes(row[i])
+			text = padBinary(b, d.binlogBinaryWidth(i, t.fixedBinary, tableMap))
+		case t.binlog != nil:
 			var err error
 			if text, err = t.binlog(row[i]); err != nil {
 				return fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)
 			}
-		} else {
+		default:
 			text = valueBytes(row[i])
 		}
 		if err := t.parse(w, text); err != nil {
@@ -602,6 +609,54 @@ func (d *rowDecoder) appendBinlogRow(w arrowbatch.RowWriter, row []any) error {
 		}
 	}
 	return nil
+}
+
+// binlogBinaryWidth returns the width of column i's BINARY(N) value in the
+// table map that logged the row. The catalog may have been widened since the
+// row was logged (a replay spanning an ALTER), so the event's own metadata wins;
+// when the map does not name or type the column as fixed-width string, the
+// catalog width is the fallback. A map column that is not MYSQL_TYPE_STRING was
+// another type when the row was written (e.g. varbinary before it became
+// binary), so the value stays raw instead of being padded to the new width.
+func (d *rowDecoder) binlogBinaryWidth(i, catalogWidth int, tableMap *replication.TableMapEvent) int {
+	if tableMap == nil {
+		return catalogWidth
+	}
+	col := i
+	if names := tableMap.ColumnNameString(); len(names) > 0 {
+		col = slices.Index(names, d.schema.Fields[i].Name)
+		if col < 0 {
+			return catalogWidth
+		}
+	}
+	if col >= len(tableMap.ColumnType) || col >= len(tableMap.ColumnMeta) {
+		return catalogWidth
+	}
+	if tableMap.ColumnType[col] != gomysql.MYSQL_TYPE_STRING {
+		return 0
+	}
+	meta := tableMap.ColumnMeta[col]
+	if b0 := uint8(meta >> 8); b0 == gomysql.MYSQL_TYPE_ENUM || b0 == gomysql.MYSQL_TYPE_SET {
+		return 0
+	}
+	if width := tableMapStringLength(meta); width > 0 {
+		return width
+	}
+	return catalogWidth
+}
+
+// tableMapStringLength reads the field width out of the two-byte meta
+// MYSQL_TYPE_STRING carries in a table map, the same encoding the binlog
+// library decodes row values with.
+func tableMapStringLength(meta uint16) int {
+	if meta < 256 {
+		return int(meta)
+	}
+	b0, b1 := uint8(meta>>8), uint8(meta)
+	if b0&0x30 != 0x30 {
+		return int(uint16(b1) | (uint16((b0&0x30)^0x30) << 4))
+	}
+	return int(b1)
 }
 
 // keyOf renders the primary-key tuple with each value length-prefixed, to

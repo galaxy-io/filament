@@ -217,14 +217,11 @@ func TestParseDatetime(t *testing.T) {
 	}
 }
 
-// TestTypeForBinary verifies BINARY(N) gets a binlog renderer that pads to its
-// declared width, while varbinary/blob and widthless binary stay raw.
+// TestTypeForBinary verifies BINARY(N) carries its declared width for binlog
+// padding, while varbinary/blob and widthless binary stay raw.
 func TestTypeForBinary(t *testing.T) {
-	if got := typeFor("binary", "binary(16)"); got.logical != rowmodel.LogicalBytes || got.parse == nil || got.binlog == nil {
-		t.Fatalf("typeFor(binary, binary(16)) = %+v, want LogicalBytes with parse and binlog hooks", got)
-	}
-	if got := typeFor("binary", "binary(16)"); !bytes.Equal(mustBinlog(t, got.binlog, []byte{0x01, 0x9a}), []byte{0x01, 0x9a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) {
-		t.Fatalf("binary(16) binlog did not zero-pad to 16 bytes")
+	if got := typeFor("binary", "binary(16)"); got.logical != rowmodel.LogicalBytes || got.parse == nil || got.fixedBinary != 16 || got.binlog != nil {
+		t.Fatalf("typeFor(binary, binary(16)) = %+v, want LogicalBytes with fixedBinary 16 and no binlog hook", got)
 	}
 	for _, tc := range []struct{ dataType, fullType string }{
 		{"varbinary", "varbinary(16)"},
@@ -237,29 +234,23 @@ func TestTypeForBinary(t *testing.T) {
 		{"binary", "binary(bad)"},
 		{"binary", "binary(0)"},
 	} {
-		if got := typeFor(tc.dataType, tc.fullType); got.logical != rowmodel.LogicalBytes || got.binlog != nil {
-			t.Errorf("typeFor(%q, %q) = %+v, want LogicalBytes with nil binlog", tc.dataType, tc.fullType, got)
+		if got := typeFor(tc.dataType, tc.fullType); got.logical != rowmodel.LogicalBytes || got.fixedBinary != 0 || got.binlog != nil {
+			t.Errorf("typeFor(%q, %q) = %+v, want LogicalBytes with no binlog padding", tc.dataType, tc.fullType, got)
 		}
-	}
-	if binlogBinary(0) != nil || binlogBinary(-1) != nil {
-		t.Error("binlogBinary with nonpositive width should be nil")
 	}
 	// A value already at or beyond the width passes through untouched, no truncation.
 	full := []byte{1, 2, 3, 4, 0x00}
-	if got := mustBinlog(t, binlogBinary(4), full); !bytes.Equal(got, full) {
+	if got := padBinary(full, 4); !bytes.Equal(got, full) {
 		t.Errorf("full-length binary(4) = %x, want %x", got, full)
 	}
 	long := []byte{1, 2, 3, 4, 5}
-	if got := mustBinlog(t, binlogBinary(4), long); !bytes.Equal(got, long) {
+	if got := padBinary(long, 4); !bytes.Equal(got, long) {
 		t.Errorf("oversized binary(4) = %x, want %x", got, long)
 	}
-}
-
-func mustBinlog(t *testing.T, fn func(any) ([]byte, error), v any) []byte {
-	t.Helper()
-	got, err := fn(v)
-	if err != nil {
-		t.Fatal(err)
+	if got := padBinary([]byte{1, 2}, 4); !bytes.Equal(got, []byte{1, 2, 0, 0}) {
+		t.Errorf("short binary(4) = %x, want 01020000", got)
 	}
-	return got
+	if got := padBinary([]byte{1, 2}, 0); !bytes.Equal(got, []byte{1, 2}) {
+		t.Errorf("zero-width binary = %x, want 0102", got)
+	}
 }

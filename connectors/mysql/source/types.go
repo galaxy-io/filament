@@ -26,8 +26,13 @@ type mysqlType struct {
 	parse            func(w arrowbatch.RowWriter, text []byte) error
 	// binlog renders a binlog row value as the text parse reads, for the types
 	// the binlog carries differently from the query path (enum, set, bit as
-	// integers, binary(N) with its trailing zeros stripped); nil uses valueBytes.
+	// integers, text in another character set); nil uses valueBytes.
 	binlog func(v any) ([]byte, error)
+	// fixedBinary is the declared width of a BINARY(N) column, zero for any
+	// other. The binlog strips trailing zero bytes from fixed-width binary
+	// values, so appendBinlogRow pads them to the width the row event was logged
+	// with, falling back to this catalog width.
+	fixedBinary int
 }
 
 // typeFor classifies a column by its information_schema DATA_TYPE (the bare
@@ -71,7 +76,7 @@ func typeFor(dataType, fullType string) mysqlType {
 	case "json":
 		return mysqlType{logical: rowmodel.LogicalJSON, parse: parseText}
 	case "binary":
-		return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes, binlog: binlogBinary(binaryWidth(full))}
+		return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes, fixedBinary: binaryWidth(full)}
 	case "varbinary", "blob", "tinyblob", "mediumblob", "longblob":
 		return mysqlType{logical: rowmodel.LogicalBytes, parse: parseBytes}
 	case "bit":
@@ -177,23 +182,17 @@ func binaryWidth(full string) int {
 	return n
 }
 
-// binlogBinary pads the binlog's BINARY(N) bytes with trailing zero bytes to
-// the declared width. MySQL omits trailing 0x00 from fixed-width binary values
-// in the binlog, while queries return all N bytes; padding matches the query
-// path. A zero width means the declaration had no width, so the value stays raw.
-func binlogBinary(width int) func(any) ([]byte, error) {
-	if width <= 0 {
-		return nil
+// padBinary pads the binlog's BINARY(N) bytes with trailing zero bytes to
+// width. MySQL omits trailing 0x00 from fixed-width binary values in the binlog,
+// while queries return all N bytes; padding matches the query path. A value
+// already at or above width passes through without truncation.
+func padBinary(b []byte, width int) []byte {
+	if width <= 0 || len(b) >= width {
+		return b
 	}
-	return func(v any) ([]byte, error) {
-		b := valueBytes(v)
-		if len(b) >= width {
-			return b, nil
-		}
-		out := make([]byte, width)
-		copy(out, b)
-		return out, nil
-	}
+	out := make([]byte, width)
+	copy(out, b)
+	return out
 }
 
 // binlogEnum maps the binlog's 1-based member index to the member; 0 is the

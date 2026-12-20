@@ -153,3 +153,105 @@ func TestMySQLContinuousBinaryKeysMatchSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// A replay that spans an ALTER widening a BINARY key column must pad a row
+// event to the width the row was logged with, not the wider current catalog
+// column: a snapshot holding a binary(4) key is matched by its replayed delete
+// after the column becomes binary(16).
+func TestMySQLContinuousBinaryKeyWidenedBetweenCheckpointAndReplay(t *testing.T) {
+	db := testcontainers.SharedMySQL(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := db.DB.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	exec(`CREATE TABLE binary_alter (id binary(4) PRIMARY KEY, value varchar(20) NOT NULL)`)
+	src := mysqlsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": db.DSN, "replication": "cdc", "snapshot_mode": "none"})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+
+	open := func(token int64, committed filament.DomainPositions) (filament.StreamSession, *collector) {
+		t.Helper()
+		out := &collector{}
+		t.Cleanup(out.Release)
+		session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+			Resources:          []string{"binary_alter"},
+			Attempt:            filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: "binary-alter", Generation: 1, Token: token},
+			CommittedPositions: committed,
+			CheckAuthority:     func(context.Context) error { return nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session, out
+	}
+
+	// Capture a checkpoint after an insert under binary(4), before the delete
+	// that a later session will replay with the widened table schema.
+	first, firstOut := open(1, nil)
+	exec(`INSERT INTO binary_alter VALUES (X'01020300', 'before')`)
+	var checkpoint filament.DomainPositions
+	for range 100 {
+		coverage, err := first.Read(ctx, firstOut, filament.Boundary{MaxRecords: 1, MaxWait: time.Second, MaxAge: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(coverage.Positions) == 0 {
+			continue
+		}
+		if err := first.Acknowledge(ctx, coverage); err != nil {
+			t.Fatal(err)
+		}
+		checkpoint = coverage.Positions
+		break
+	}
+	if len(checkpoint) == 0 {
+		t.Fatal("the insert transaction produced no checkpoint")
+	}
+	if err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The delete is logged under binary(4); the ALTER then widens the column
+	// before the next session opens and loads its decoder from the catalog.
+	exec(
+		`DELETE FROM binary_alter WHERE id = X'01020300'`,
+		`ALTER TABLE binary_alter MODIFY id BINARY(16) NOT NULL`,
+	)
+
+	replay, replayOut := open(2, checkpoint)
+	defer func() { _ = replay.Close(context.Background()) }()
+	want := []byte{0x01, 0x02, 0x03, 0x00}
+	for range 100 {
+		coverage, err := replay.Read(ctx, replayOut, filament.Boundary{MaxRecords: 1, MaxWait: time.Second, MaxAge: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(coverage.Positions) > 0 {
+			if err := replay.Acknowledge(ctx, coverage); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, record := range testutil.DataRecords(replayOut.Records) {
+			if record.Resource != "binary_alter" || record.LSN == "" || record.Op != filament.OpDelete {
+				continue
+			}
+			got, err := base64.StdEncoding.DecodeString(record.ID)
+			if err != nil {
+				t.Fatalf("delete key %q: %v", record.ID, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("replayed delete key = %x (%d bytes), want snapshot key %x (%d bytes)", got, len(got), want, len(want))
+			}
+			return
+		}
+	}
+	t.Fatal("the replayed delete was not delivered")
+}

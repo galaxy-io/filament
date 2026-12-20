@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
+	gomysql "github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/replication"
 
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -37,7 +38,7 @@ func TestAppendBinlogRowEnumSet(t *testing.T) {
 	c := &collect{}
 	b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: len(rows)}, c)
 	for _, r := range rows {
-		if err := dec.appendBinlogRow(b, r.row); err != nil {
+		if err := dec.appendBinlogRow(b, r.row, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.EndRow(rowmodel.Meta{}); err != nil {
@@ -70,7 +71,7 @@ func TestAppendBinlogRowBit(t *testing.T) {
 	}, nil)
 	c := &collect{}
 	b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: 1}, c)
-	if err := dec.appendBinlogRow(b, []any{int64(1), int64(0x0a05)}); err != nil {
+	if err := dec.appendBinlogRow(b, []any{int64(1), int64(0x0a05)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.EndRow(rowmodel.Meta{}); err != nil {
@@ -125,7 +126,7 @@ func TestAppendBinlogRowBinary(t *testing.T) {
 	}
 	c := &collect{}
 	b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: 1}, c)
-	if err := dec.appendBinlogRow(b, row); err != nil {
+	if err := dec.appendBinlogRow(b, row, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.EndRow(rowmodel.Meta{}); err != nil {
@@ -137,6 +138,76 @@ func TestAppendBinlogRowBinary(t *testing.T) {
 		got := rows.Column(i).(*array.Binary).Value(0)
 		if !bytes.Equal(got, want[i]) {
 			t.Errorf("%s = %x, want %x", name, got, want[i])
+		}
+	}
+}
+
+// TestAppendBinlogRowBinaryUsesTableMapWidth covers a replay after an ALTER
+// widened a BINARY key: the row event's table map carries the width the row was
+// written with, which wins over the widened catalog declaration. A map that
+// names the column elsewhere resolves it by name; a non-fixed-string column
+// (e.g. varbinary before an ALTER) stays raw.
+func TestAppendBinlogRowBinaryUsesTableMapWidth(t *testing.T) {
+	decode := func(t *testing.T, cols []column, row []any, tableMap *replication.TableMapEvent) []byte {
+		t.Helper()
+		dec := newRowDecoder("t", cols, nil)
+		c := &collect{}
+		b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: 1}, c)
+		if err := dec.appendBinlogRow(b, row, tableMap); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+		defer c.chunks[0].Release()
+		return c.chunks[0].Rows().Column(0).(*array.Binary).Value(0)
+	}
+	// The current catalog says binary(16), but the row was logged under
+	// binary(4) before the ALTER: its map metadata says width 4.
+	widened := []column{{name: "id", dataType: "binary", fullType: "binary(16)"}}
+	if got, want := decode(t, widened, []any{[]byte{1, 2, 3}},
+		&replication.TableMapEvent{ColumnType: []byte{gomysql.MYSQL_TYPE_STRING}, ColumnMeta: []uint16{0xfe04}}),
+		[]byte{1, 2, 3, 0}; !bytes.Equal(got, want) {
+		t.Errorf("widened binary(16) with binary(4) event map = %x, want %x", got, want)
+	}
+	// With column names in the map (binlog_row_metadata=FULL), the column is
+	// found by name even when the event's columns are elsewhere or in another order.
+	otherFirst := &replication.TableMapEvent{
+		ColumnType: []byte{gomysql.MYSQL_TYPE_LONG, gomysql.MYSQL_TYPE_STRING},
+		ColumnMeta: []uint16{0, 0xfe04},
+		ColumnName: [][]byte{[]byte("other"), []byte("id")},
+	}
+	if got, want := decode(t, widened, []any{[]byte{1, 2, 3}}, otherFirst), []byte{1, 2, 3, 0}; !bytes.Equal(got, want) {
+		t.Errorf("named binary(4) event map = %x, want %x", got, want)
+	}
+	// The column was varbinary(16) when this row was logged; the widened
+	// catalog says binary(16), but the event's type says not fixed-width.
+	notFixed := &replication.TableMapEvent{
+		ColumnType: []byte{gomysql.MYSQL_TYPE_VAR_STRING},
+		ColumnMeta: []uint16{16},
+	}
+	if got, want := decode(t, widened, []any{[]byte{1, 2, 3}}, notFixed), []byte{1, 2, 3}; !bytes.Equal(got, want) {
+		t.Errorf("varbinary event map under binary(16) catalog = %x, want %x", got, want)
+	}
+	// An enum/set encoded as MYSQL_TYPE_STRING is not a fixed binary width.
+	enumOld := &replication.TableMapEvent{
+		ColumnType: []byte{gomysql.MYSQL_TYPE_STRING},
+		ColumnMeta: []uint16{uint16(gomysql.MYSQL_TYPE_ENUM)<<8 | 1},
+	}
+	if got, want := decode(t, widened, []any{[]byte{1}}, enumOld), []byte{1}; !bytes.Equal(got, want) {
+		t.Errorf("enum event map under binary(16) catalog = %x, want %x", got, want)
+	}
+}
+
+func TestTableMapStringLength(t *testing.T) {
+	for meta, want := range map[uint16]int{
+		0xfe04: 4,  // binary(4) / char width from MySQL 8.4
+		0xfe10: 16, // binary(16)
+		0xfe01: 1,  // binary(1)
+		4:      4,
+	} {
+		if got := tableMapStringLength(meta); got != want {
+			t.Errorf("tableMapStringLength(%#x) = %d, want %d", meta, got, want)
 		}
 	}
 }
