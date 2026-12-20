@@ -50,6 +50,8 @@ type fakeClient struct {
 	opened  []string
 	closed  int
 	openErr error
+	// closedCh, when set, is closed when the client is.
+	closedCh chan struct{}
 	// persistent serves exactly_once streams.
 	persistent *fakePersistentServer
 }
@@ -78,7 +80,13 @@ func (c *fakeClient) OpenPersistent(_ context.Context, table, id string, descrip
 }
 
 // Close counts the close call.
-func (c *fakeClient) Close() error { c.closed++; return nil }
+func (c *fakeClient) Close() error {
+	c.closed++
+	if c.closedCh != nil {
+		close(c.closedCh)
+	}
+	return nil
+}
 
 // fakeExecutor is an in-memory sqlExecutor that records the statements it is
 // asked to run. Statements starting with failPrefix fail.

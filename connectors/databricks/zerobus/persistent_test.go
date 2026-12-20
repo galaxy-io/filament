@@ -37,6 +37,9 @@ type fakePersistentServer struct {
 	// flush.
 	skew     int64
 	flushErr error
+	// openGate and flushGate, when set, hold every open and flush until
+	// they are closed, as a server that stopped answering does.
+	openGate, flushGate chan struct{}
 }
 
 type fakeServerStream struct {
@@ -47,6 +50,9 @@ type fakeServerStream struct {
 }
 
 func (f *fakePersistentServer) open(table, id string, descriptor []byte) (persistentStream, error) {
+	if f.openGate != nil {
+		<-f.openGate
+	}
 	if f.streams == nil {
 		f.streams = map[string]*fakeServerStream{}
 	}
@@ -132,6 +138,9 @@ func (s *fakePersistent) Ingest(record []byte) (int64, error) {
 }
 
 func (s *fakePersistent) Flush() error {
+	if s.server.flushGate != nil {
+		<-s.server.flushGate
+	}
 	if s.server.flushErr != nil {
 		return s.server.flushErr
 	}
@@ -788,5 +797,58 @@ func BenchmarkRecordEncoders(b *testing.B) {
 			}
 			b.ReportMetric(float64(len(buf)), "bytes/record")
 		})
+	}
+}
+
+// Commit stops waiting for a flush the server doesn't answer once its context
+// ends. The streams are closed in the background, and the SDK client is freed
+// only after that.
+func TestExactlyOnceCommitStopsWaitingWhenTheContextEnds(t *testing.T) {
+	server := &fakePersistentServer{}
+	w := openEOS(t, server, nil)
+	if err := w.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	server.flushGate = make(chan struct{})
+	fc := w.sink.client.(*fakeClient)
+	fc.closedCh = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := w.sink.Commit(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("commit = %v, want the context's error", err)
+	}
+	if err := w.sink.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fc.closed != 0 {
+		t.Fatal("the SDK client was freed while a stream call still ran")
+	}
+	close(server.flushGate)
+	<-fc.closedCh
+	if st := server.streams["stream-1"]; st.open || len(st.committed) != 2 {
+		t.Fatalf("stream open %v with %d records, want closed with 2", st.open, len(st.committed))
+	}
+}
+
+// A stream the SDK opens after the caller stopped waiting is closed, so it
+// doesn't hold the stream from the next attempt.
+func TestExactlyOnceOpenStopsWaitingWhenTheContextEnds(t *testing.T) {
+	server := &fakePersistentServer{}
+	w := openEOS(t, server, nil)
+	server.openGate = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	b := usersBatch(t, ids(1, 2))
+	b.Seq = 1
+	defer b.Release()
+	if _, err := w.sink.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("apply = %v, want the context's error", err)
+	}
+	close(server.openGate)
+	w.sink.persistent.background.Wait()
+	if st := server.streams["stream-1"]; st == nil || st.open {
+		t.Fatalf("stream opened late = %+v, want it closed", st)
 	}
 }

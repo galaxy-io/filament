@@ -183,7 +183,7 @@ func (s *Sink) Commit(ctx context.Context) error {
 		return nil
 	}
 	if s.exactlyOnce() != nil {
-		return s.finishPersistent(true)
+		return s.finishPersistent(ctx, true)
 	}
 	var first error
 	for resource, stream := range s.streams {
@@ -210,7 +210,7 @@ func (s *Sink) Abort(ctx context.Context) error {
 	if s.client == nil {
 		return nil
 	}
-	_ = s.finishPersistent(false)
+	_ = s.finishPersistent(ctx, false)
 	for _, stream := range s.streams {
 		_ = stream.Close()
 	}
@@ -224,8 +224,15 @@ func (s *Sink) release() {
 		delete(s.streams, k)
 	}
 	if s.client != nil {
-		_ = s.client.Close()
+		client := s.client
 		s.client = nil
+		// A stream call that a caller stopped waiting for still uses the
+		// SDK, so it is freed once that call returns.
+		if p := s.persistent; p != nil && p.abandoned.Load() {
+			go func() { p.background.Wait(); _ = client.Close() }()
+		} else {
+			_ = client.Close()
+		}
 	}
 	if s.exec != nil {
 		_ = s.exec.Close()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -138,6 +139,11 @@ type persistentState struct {
 	encoders map[string]encoders
 	attempts int
 	wait     time.Duration
+	// background counts the SDK calls a caller stopped waiting for, and
+	// abandoned records that there was one, so that the sink frees the SDK
+	// client only after they return.
+	background sync.WaitGroup
+	abandoned  atomic.Bool
 }
 
 func newPersistentState() *persistentState {
@@ -325,7 +331,7 @@ func (s *Sink) newPersistentWrite(ctx context.Context, destination, table string
 	if err != nil {
 		return nil, fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
 	}
-	stream, err := s.client.OpenPersistent(ctx, table, "", descriptor)
+	stream, err := s.openPersistent(ctx, table, "", descriptor)
 	if err != nil {
 		return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: open persistent stream for %s: %w", table, err))
 	}
@@ -341,7 +347,7 @@ func (s *Sink) resumePersistent(ctx context.Context, table, id string, descripto
 	var err error
 	for attempt := 1; attempt <= p.attempts; attempt++ {
 		var stream persistentStream
-		stream, err = s.client.OpenPersistent(ctx, table, id, descriptor)
+		stream, err = s.openPersistent(ctx, table, id, descriptor)
 		if err == nil {
 			return stream, nil
 		}
@@ -357,10 +363,26 @@ func (s *Sink) resumePersistent(ctx context.Context, table, id string, descripto
 	return nil, s.withSetupErrors(fmt.Errorf("databrickszerobus sink: resume persistent stream %s for %s: %w", id, table, err))
 }
 
-// finishPersistent flushes and closes every persistent stream of the write.
-// With flush unset it only closes them, which still delivers what the SDK
-// queued.
-func (s *Sink) finishPersistent(flush bool) error {
+// openPersistent creates or resumes a stream, waiting for the SDK until ctx
+// ends. A stream the SDK opens after that is closed.
+func (s *Sink) openPersistent(ctx context.Context, table, id string, descriptor []byte) (persistentStream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return awaitSDK(ctx, s.persistent, func() (persistentStream, error) {
+		return s.client.OpenPersistent(ctx, table, id, descriptor)
+	}, func(stream persistentStream, err error) {
+		if err == nil {
+			_ = stream.Close()
+		}
+	})
+}
+
+// finishPersistent flushes and closes every persistent stream of the write,
+// waiting until ctx ends. With flush unset it only closes them, which still
+// delivers what the SDK queued. Streams that ctx outlives are closed in the
+// background, and so are the ones after them.
+func (s *Sink) finishPersistent(ctx context.Context, flush bool) error {
 	p := s.exactlyOnce()
 	if p == nil {
 		return nil
@@ -368,21 +390,61 @@ func (s *Sink) finishPersistent(flush bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer clear(p.writes)
-	var errs []string
-	for destination, w := range p.writes {
-		if flush {
-			if err := w.stream.Flush(); err != nil {
-				errs = append(errs, fmt.Sprintf("flush %q: %v", destination, err))
-				_ = w.stream.Close()
-				continue
+	writes := maps.Clone(p.writes)
+	_, err := awaitSDK(ctx, p, func() (struct{}, error) {
+		var errs []string
+		for destination, w := range writes {
+			if flush && ctx.Err() == nil {
+				if err := w.stream.Flush(); err != nil {
+					errs = append(errs, fmt.Sprintf("flush %q: %v", destination, err))
+					_ = w.stream.Close()
+					continue
+				}
+			}
+			if err := w.stream.Close(); err != nil && flush {
+				errs = append(errs, fmt.Sprintf("close stream %q: %v", destination, err))
 			}
 		}
-		if err := w.stream.Close(); err != nil && flush {
-			errs = append(errs, fmt.Sprintf("close stream %q: %v", destination, err))
+		if len(errs) > 0 {
+			return struct{}{}, fmt.Errorf("databrickszerobus sink: %s", strings.Join(errs, "; "))
 		}
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("databrickszerobus sink: %s", strings.Join(errs, "; "))
+		return struct{}{}, nil
+	}, nil)
+	if err != nil && flush {
+		return err
 	}
 	return nil
+}
+
+// awaitSDK runs call and returns its result, or ctx's error once ctx ends
+// first. The SDK's stream calls take no context, so a call that ctx outlives
+// goes on in the background, and abandon, when set, gets its result.
+func awaitSDK[T any](ctx context.Context, p *persistentState, call func() (T, error), abandon func(T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result)
+	gone := make(chan struct{})
+	go func() {
+		value, err := call()
+		select {
+		case done <- result{value, err}:
+		case <-gone:
+			if abandon != nil {
+				abandon(value, err)
+			}
+			p.background.Done()
+		}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-ctx.Done():
+		p.abandoned.Store(true)
+		p.background.Add(1)
+		close(gone)
+		var zero T
+		return zero, ctx.Err()
+	}
 }
