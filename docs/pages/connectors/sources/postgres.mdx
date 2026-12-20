@@ -42,7 +42,7 @@ Connector ID `postgres`
     CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
     ```
 
-    Every table you select needs a primary key.
+    Every table you select needs a primary key, and its replica identity must include that key. The default identity does, and so does `REPLICA IDENTITY FULL`.
 
     Filament can create and maintain the publication itself when its user is allowed to. Most teams create it as shown and set `manage_publication` to `false`, which avoids giving Filament ownership of the tables.
   </Step>
@@ -213,6 +213,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     - `wal_level=logical`.
     - A primary key on every selected table.
+    - A replica identity on every selected table that includes its primary key.
     - A datastore with durable replication-stream admission. The PostgreSQL datastore provides it. The in-memory datastore doesn't, and compilation fails with a precondition error.
 
     **Publications**
@@ -327,6 +328,14 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - A publication whose `publish` option includes `truncate` stops the run when a tracked table is truncated after its copy began. Filament keeps that option on a publication that already exists, even one it manages.
     - A truncate before a table's copy starts, or one the copy already read past, is ignored, because the copy reads the emptied table.
 
+    **Replica identity**
+
+    - PostgreSQL logs an update's or delete's old row as the table's replica identity. Filament deletes and moves rows by primary key, so the identity must include it.
+    - `REPLICA IDENTITY DEFAULT` and `FULL` include it. So does `USING INDEX` on a unique index that contains every primary-key column.
+    - A run refuses a table whose identity index leaves out a primary-key column, before it changes the publication or reads the slot. A delete from that table couldn't remove its row, and a key change would leave the old row behind.
+    - A stream that is running when a table's identity changes that way stops at the table's next change.
+    - To recover, set a supported identity and resync the table. The changes made in between can't be applied. A continuous resync into Iceberg empties the destination table first. For other destinations, empty the table yourself before the resync.
+
     **TOAST columns**
 
     - An update that carries an unchanged TOAST column with no old value is an error. Set `REPLICA IDENTITY FULL` on that table.
@@ -354,6 +363,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - CDC on a partitioned table needs PostgreSQL 13 or later.
     - A managed publication sets `publish_via_partition_root`, so changes arrive under the parent's name. An administrator's publication must set it too.
     - Each leaf partition's own replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the publication whole.
+    - A leaf whose identity index leaves out a primary-key column is refused, as a table is.
 
     **Partition maintenance that bypasses the change stream**
 
