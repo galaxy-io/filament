@@ -5,6 +5,7 @@ use (
 	./cmd
 	./connectors/bigquery
 	./connectors/databricks
+	./connectors/delta
 	./connectors/iceberg
 	./connectors/motherduck
 	./connectors/object

@@ -37,6 +37,7 @@ permission to read destination metadata, including Unity Catalog for Zerobus.
 | MySQL | Integer ranges including unsigned columns, decimal shape, CHAR and VARCHAR widths, binary widths, TEXT and BLOB byte limits, TIMESTAMP range, fractional seconds and enums |
 | SQL Server and Azure SQL | Numeric widths, fractional seconds, binary size and UTF-16 units for nvarchar |
 | Iceberg | Numeric widths, decimal shape, required fields and identifier fields |
+| Delta Lake | Numeric widths, decimal shape and nullability |
 | BigQuery | NUMERIC and BIGNUMERIC shape, STRING characters, BYTES length and required fields |
 | ClickHouse | Numeric widths, DateTime64 fractional seconds, enum labels and primary keys |
 | MotherDuck | Numeric widths, decimal shape, enum labels and primary keys |
@@ -137,6 +138,7 @@ never fire for those columns.
 | BigQuery | Up to 38 digits, wider as text | Kept | Year 1 to 9999 | Before 24:00 |
 | ClickHouse | Up to 76 digits, no `NaN` or infinity. No declared precision lands as `Decimal(38,9)` | Kept | Dates 1900 to 2299, timestamps 1900 to 2262 | Before 24:00 |
 | Databricks Zerobus | Up to 38 digits, wider as text | Kept | Year 1 to 9999 | Before 24:00, stored as text |
+| Delta Lake | Up to 38 digits, no `NaN` or infinity. A wider decimal keeps its whole digits in `decimal(38,s)`. No declared precision lands as `decimal(38,9)` | Kept | Any | Through 24:00, stored as text |
 | Iceberg | Up to 38 digits, no `NaN` or infinity. No declared precision lands as `decimal(38,9)` | Kept | Any | Before 24:00 |
 | MotherDuck | Up to 38 digits, wider as text | Kept | Any date, timestamps from year -290307 | Before 24:00 |
 | MySQL | Up to 65 digits and 30 fraction digits, no `NaN` or infinity | Null | Year 1 to 9999 | 00:00 to 838:59:59 |
@@ -147,9 +149,9 @@ never fire for those columns.
 | Kafka, NATS, Meilisearch, stdout, and S3 or GCS in a JSON format | Any, as a JSON number | Kept | Any | Through 24:00 |
 | S3 or GCS in Parquet | Any | Kept | Any | Any |
 
-PostgreSQL, Iceberg and the last two rows also keep the `infinity` and
-`-infinity` dates and timestamps a Postgres source can emit. Every other sink
-stores them as null and counts them under `temporal.range`.
+PostgreSQL, Iceberg, Delta Lake and the last two rows also keep the
+`infinity` and `-infinity` dates and timestamps a Postgres source can emit.
+Every other sink stores them as null and counts them under `temporal.range`.
 
 Text, JSON, UUID and bytes have their own bounds.
 
@@ -158,6 +160,7 @@ Text, JSON, UUID and bytes have their own bounds.
 | BigQuery | Valid UTF-8 | Must parse | Text | Any |
 | ClickHouse | Any | Text | Must parse | Any |
 | Databricks Zerobus | Valid UTF-8 | Text | Text | Any |
+| Delta Lake | Valid UTF-8 | Text | Text | Any |
 | Iceberg | Valid UTF-8 | Text | Must parse | Any |
 | MotherDuck | Valid UTF-8, no NUL | Text | Must parse | Any |
 | MySQL | Valid UTF-8 | Must parse | Up to 36 bytes | Any |

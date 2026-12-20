@@ -7,6 +7,7 @@ require (
 	github.com/apache/arrow-go/v18 v18.8.0
 	github.com/apache/iceberg-go v0.7.0
 	github.com/galaxy-io/filament v0.0.0
+	github.com/galaxy-io/filament/connectors/delta v0.0.0
 	github.com/galaxy-io/filament/connectors/iceberg v0.0.0
 	github.com/galaxy-io/filament/connectors/object v0.0.0
 	github.com/galaxy-io/filament/connectors/sqlserver v0.0.0
@@ -289,6 +290,8 @@ require (
 )
 
 replace github.com/galaxy-io/filament => ..
+
+replace github.com/galaxy-io/filament/connectors/delta => ../connectors/delta
 
 replace github.com/galaxy-io/filament/connectors/iceberg => ../connectors/iceberg
 
