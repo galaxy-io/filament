@@ -196,6 +196,25 @@ func TestTrackerRetriesATerminalFactAfterALaterHeartbeat(t *testing.T) {
 	}
 }
 
+// A heartbeat redelivered behind a resume command belongs to the earlier
+// execution, whose usage the resume cleared.
+func TestTrackerRejectsAnEarlierExecutionHeartbeatAfterResume(t *testing.T) {
+	m, ds, _ := clocked(t)
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
+	deliver(t, m, 3, events.RunPaused, env, events.RunPausedEvent{Committed: true})
+	deliver(t, m, 4, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+	deliver(t, m, 2, events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 50, MemoryPeakBytes: 100})
+
+	state, err := ds.Store.LoadRun(context.Background(), "t1", "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunRequested || state.CPUSeconds != 0 || state.MemoryPeakBytes != 0 {
+		t.Fatalf("run = status %v, %v cpu, %d peak bytes, want requested with no usage", state.Status, state.CPUSeconds, state.MemoryPeakBytes)
+	}
+}
+
 func TestTrackerFoldsCursorWhenDedupWriteFails(t *testing.T) {
 	m, ds, _ := clocked(t)
 	ctx := context.Background()

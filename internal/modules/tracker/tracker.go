@@ -168,11 +168,6 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if status, terminal := terminalFactStatus(f.Data); terminal {
 		return m.foldTerminal(ctx, f, msg.Seq(), info.pipeline, status)
 	}
-	// A heartbeat folds by max, so it needs no dedup. Leaving the mark alone
-	// keeps one sent after a terminal fact from hiding that fact's retry.
-	if _, ok := f.Data.(events.HeartbeatEvent); ok {
-		return m.applyWithSeq(ctx, f, msg.Seq())
-	}
 	hw, err := m.highWater(ctx, f.Tenant, f.Run)
 	if err != nil {
 		return err
@@ -183,6 +178,11 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	}
 	if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 		return err
+	}
+	// A heartbeat folds by max, so applying one twice is harmless. It leaves the
+	// mark alone so one sent after a terminal fact cannot hide that fact's retry.
+	if _, ok := f.Data.(events.HeartbeatEvent); ok {
+		return nil
 	}
 	// The mark advances in memory before the store write, so a failed write
 	// does not get the fact applied twice on redelivery within this process.
