@@ -1007,15 +1007,22 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 		op := rowmodel.OpUpdate
 		if msg.OldTuple != nil {
 			// A key change is a delete of the old row and an insert of the new one.
-			oldKey, err := rel.keyOf(msg.OldTuple)
+			oldKey, err := rel.keyOf(msg.OldTuple, nil, walStart)
 			if err != nil {
 				return 0, err
 			}
-			newKey, err := rel.keyOf(msg.NewTuple)
+			newKey, err := rel.keyOf(msg.NewTuple, msg.OldTuple, walStart)
 			if err != nil {
 				return 0, err
 			}
 			if !slices.Equal(oldKey, newKey) {
+				// The new row is checked before the old one is deleted, so an
+				// update the run stops on takes neither row out of the destination.
+				if rel.drift == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
+					if err := rel.readable(msg.NewTuple, msg.OldTuple, walStart); err != nil {
+						return 0, err
+					}
+				}
 				if err := r.push(rel, msg.OldTuple, nil, rowmodel.OpDelete, walStart); err != nil {
 					return 0, err
 				}
@@ -1118,7 +1125,7 @@ func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData
 	if err != nil {
 		return err
 	}
-	if err := rel.appendTuple(w, tuple, fallback, op); err != nil {
+	if err := rel.appendTuple(w, tuple, fallback, op, pos.change); err != nil {
 		return err
 	}
 	r.seq++
@@ -1185,14 +1192,50 @@ func (rel *cdcRelation) complete(tuple *pglogrepl.TupleData) error {
 	return nil
 }
 
-// keyOf returns the tuple's primary-key values as text.
-func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
+// value returns the tuple's column i. PostgreSQL does not log a TOAST value an
+// update leaves as it was, so that one comes from old, the row before the
+// update. Only a text value there is the column's: a null stands for a column
+// that a key-only old tuple leaves out, since a null is never stored in TOAST.
+func (rel *cdcRelation) value(tuple, old *pglogrepl.TupleData, i int, at pglogrepl.LSN) (*pglogrepl.TupleDataColumn, error) {
+	col := tuple.Columns[i]
+	if col.DataType != pglogrepl.TupleDataTypeToast {
+		return col, nil
+	}
+	if old != nil && len(old.Columns) == len(tuple.Columns) && old.Columns[i].DataType == pglogrepl.TupleDataTypeText {
+		return old.Columns[i], nil
+	}
+	return nil, fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value in the update at %s; set REPLICA IDENTITY FULL and then resync the table, or remove the column or the table from the pipeline", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, at)
+}
+
+// readable reports whether every column the stream reads has a value in tuple,
+// with old supplying the unchanged TOAST values.
+func (rel *cdcRelation) readable(tuple, old *pglogrepl.TupleData, at pglogrepl.LSN) error {
+	if err := rel.complete(tuple); err != nil {
+		return err
+	}
+	for _, i := range rel.cols {
+		if i < 0 {
+			continue
+		}
+		if _, err := rel.value(tuple, old, i, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keyOf returns the tuple's primary-key values as text. An unchanged TOAST
+// value comes from old.
+func (rel *cdcRelation) keyOf(tuple, old *pglogrepl.TupleData, at pglogrepl.LSN) ([]string, error) {
 	if err := rel.complete(tuple); err != nil {
 		return nil, err
 	}
 	key := make([]string, len(rel.keys))
 	for n, i := range rel.keys {
-		col := tuple.Columns[i]
+		col, err := rel.value(tuple, old, i, at)
+		if err != nil {
+			return nil, err
+		}
 		if col.DataType != pglogrepl.TupleDataTypeText {
 			return nil, fmt.Errorf("postgres cdc: primary-key column %q is not present in tuple", rel.message.Columns[i].Name)
 		}
@@ -1204,7 +1247,7 @@ func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
 // appendTuple appends the tuple's values in schema order. An unchanged TOAST
 // column takes its value from fallback (the old tuple); a delete appends only the
 // key columns and nulls the rest.
-func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation) error {
+func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, at pglogrepl.LSN) error {
 	if err := rel.complete(tuple); err != nil {
 		return err
 	}
@@ -1213,12 +1256,9 @@ func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pgl
 			w.Null()
 			continue
 		}
-		col := tuple.Columns[i]
-		if col.DataType == pglogrepl.TupleDataTypeToast {
-			if fallback == nil || len(fallback.Columns) != len(tuple.Columns) || fallback.Columns[i].DataType == pglogrepl.TupleDataTypeToast {
-				return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value; set REPLICA IDENTITY FULL", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName)
-			}
-			col = fallback.Columns[i]
+		col, err := rel.value(tuple, fallback, i, at)
+		if err != nil {
+			return err
 		}
 		switch col.DataType {
 		case pglogrepl.TupleDataTypeNull:
