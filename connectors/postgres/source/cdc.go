@@ -88,6 +88,10 @@ type cdcRelation struct {
 	drift error
 	// keyDrift says a key column changed, so not even a delete decodes.
 	keyDrift bool
+	// identity says the replica identity leaves out a key column, so a delete
+	// or key change would arrive without the old key. Like drift, it fails the
+	// first change a baseline does not replace.
+	identity error
 	// provisional marks a layout that no applied change was read from, so the
 	// one that follows may differ.
 	provisional bool
@@ -370,6 +374,9 @@ func (s *Source) ensurePublication(ctx context.Context, resources []string) erro
 	if walLevel != "logical" {
 		return fmt.Errorf("postgres cdc: wal_level is %q, want logical", walLevel)
 	}
+	if err := s.checkReplicaIdentities(ctx, resources); err != nil {
+		return err
+	}
 
 	var exists, allTables, inserts, updates, deletes bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname=$1),
@@ -602,36 +609,107 @@ func (s *Source) publicationColumnLists(ctx context.Context, resources []string)
 // itself, or each leaf partition, whose own identity applies even when the
 // stream publishes through the partitioned root.
 func (s *Source) identityCovered(ctx context.Context, resource string, selected []string) (bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT l.relreplident::text, COALESCE((
-		SELECT array_agg(a.attname ORDER BY k.ord)
-		FROM pg_index i
-		JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
-		JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum = k.attnum
-		WHERE i.indrelid = l.oid AND i.indisreplident), '{}')::text[]
+	identities, err := s.replicaIdentities(ctx, resource)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range identities {
+		if id.partitioned {
+			continue
+		}
+		if id.kind == "f" || (id.kind == "i" && !subsetOf(id.columns, selected)) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// identityFix is how to give a table a replica identity that logs its key.
+const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a unique index that includes the primary key"
+
+// checkReplicaIdentities refuses a table whose replica identity index leaves
+// out a primary-key column. Postgres logs the old row of an update or delete as
+// the identity columns alone, so a delete would reach the stream with no key to
+// delete by, and a key change that keeps the identity would log no old key.
+// Each leaf partition's identity is checked, and so is the partitioned table's,
+// whose identity names the key columns the stream is told about.
+func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string) error {
+	for _, resource := range resources {
+		pks, err := s.lookupPrimaryKey(ctx, s.schema, resource)
+		if err != nil {
+			return fmt.Errorf("postgres cdc: primary key of %s: %w", resource, err)
+		}
+		if len(pks) == 0 {
+			continue
+		}
+		identities, err := s.replicaIdentities(ctx, resource)
+		if err != nil {
+			return err
+		}
+		for _, id := range identities {
+			if id.kind != "i" {
+				continue
+			}
+			for _, pk := range pks {
+				if slices.Contains(id.columns, pk.name) {
+					continue
+				}
+				table := s.schema + "." + resource
+				if id.relation != resource {
+					table = "partition " + s.schema + "." + id.relation + " of " + table
+				}
+				return fmt.Errorf("postgres cdc: replica identity index %q of %s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", id.index, table, pk.name, identityFix)
+			}
+		}
+	}
+	return nil
+}
+
+// replicaIdentity is the replica identity of one relation a table's changes
+// come from.
+type replicaIdentity struct {
+	relation string
+	// partitioned marks a partitioned table, which stores no rows. Its leaf
+	// partitions log their changes under their own identities.
+	partitioned bool
+	// kind is relreplident: d (primary key), n (nothing), f (full) or i (index).
+	kind string
+	// index and columns name the identity index of kind i, columns in order.
+	index   string
+	columns []string
+}
+
+// replicaIdentities returns the replica identity of the table and, when it is
+// partitioned, of each leaf partition.
+func (s *Source) replicaIdentities(ctx context.Context, resource string) ([]replicaIdentity, error) {
+	rows, err := s.pool.Query(ctx, `SELECT l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
+			SELECT a.attname
+			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+			JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum = k.attnum
+			ORDER BY k.ord)::text[]
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
-		JOIN pg_class l ON l.oid = c.oid AND c.relkind <> 'p'
-			OR l.oid IN (SELECT relid FROM pg_partition_tree(c.oid) WHERE isleaf AND c.relkind = 'p')
+		JOIN pg_class l ON l.oid = c.oid
+			OR (c.relkind = 'p' AND l.oid IN (SELECT relid FROM pg_partition_tree(c.oid) WHERE isleaf))
+		LEFT JOIN pg_index i ON i.indrelid = l.oid AND i.indisreplident
+		LEFT JOIN pg_class ri ON ri.oid = i.indexrelid
 		WHERE n.nspname = $1 AND c.relname = $2`, s.schema, resource)
 	if err != nil {
-		return false, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
+		return nil, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
 	}
 	defer rows.Close()
-	covered := true
+	var identities []replicaIdentity
 	for rows.Next() {
-		var identity string
-		var identityColumns []string
-		if err := rows.Scan(&identity, &identityColumns); err != nil {
-			return false, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
+		var id replicaIdentity
+		if err := rows.Scan(&id.relation, &id.partitioned, &id.kind, &id.index, &id.columns); err != nil {
+			return nil, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
 		}
-		if identity == "f" || (identity == "i" && !subsetOf(identityColumns, selected)) {
-			covered = false
-		}
+		identities = append(identities, id)
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
+		return nil, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
 	}
-	return covered, nil
+	return identities, nil
 }
 
 func (s *Source) serverVersion(ctx context.Context) (int, error) {
@@ -1005,6 +1083,14 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 			return 0, nil
 		}
 		op := rowmodel.OpUpdate
+		if i := rel.missingKey(msg.OldTuple); i >= 0 {
+			// Without the old key the update may have moved its row. Only a
+			// baseline that replaces the row reads past it.
+			if r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
+				return 0, rel.keyNotLogged(i)
+			}
+			return 0, nil
+		}
 		if msg.OldTuple != nil {
 			// A key change is a delete of the old row and an insert of the new one.
 			oldKey, err := rel.keyOf(msg.OldTuple)
@@ -1079,6 +1165,7 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 		if len(rel.keys) != len(t.pks) {
 			rel.keys, rel.tracked = nil, rel.drift != nil
 		}
+		rel.identity = rel.identityOmitsKey()
 	}
 	r.relations[msg.RelationID] = rel
 }
@@ -1099,15 +1186,20 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 	if rel.drift != nil {
 		return rel.drift
 	}
+	if rel.identity != nil {
+		return rel.identity
+	}
 	return r.append(rel, tuple, fallback, op, pos)
 }
 
 // pushUnanchored takes what a table needs of a change below its floor. The
 // baseline that follows an unanchored table's changes lands every row that
 // still exists, so all a destination that keeps its rows needs is the deletes.
+// A delete whose old row lacks its key cannot apply, as under a key drift, so
+// such a destination is emptied before the resync that reads past it.
 func (r *pgCDCRun) pushUnanchored(rel *cdcRelation, tuple *pglogrepl.TupleData, op rowmodel.Operation, pos cdcPosition) error {
 	table := rel.message.RelationName
-	if op != rowmodel.OpDelete || !r.unanchored(table) || !r.retains[table] || rel.keyDrift {
+	if op != rowmodel.OpDelete || !r.unanchored(table) || !r.retains[table] || rel.keyDrift || rel.identity != nil || rel.missingKey(tuple) >= 0 {
 		return nil
 	}
 	return r.append(rel, tuple, nil, op, pos)
@@ -1185,6 +1277,43 @@ func (rel *cdcRelation) complete(tuple *pglogrepl.TupleData) error {
 	return nil
 }
 
+// identityOmitsKey reports a replica identity index that leaves out a key
+// column, which the relation's key flags show: an ALTER TABLE after the stream
+// started. A table published through its partitioned root is flagged by the
+// root's identity, so a leaf's is caught by the null key in its old rows.
+func (rel *cdcRelation) identityOmitsKey() error {
+	if rel.message.ReplicaIdentity != 'i' {
+		return nil
+	}
+	for _, i := range rel.keys {
+		if rel.message.Columns[i].Flags&1 == 0 {
+			return fmt.Errorf("postgres cdc: replica identity of %s.%s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", rel.message.Namespace, rel.message.RelationName, rel.message.Columns[i].Name, identityFix)
+		}
+	}
+	return nil
+}
+
+// missingKey returns the tuple column of the first key column an old row
+// lacks, or -1. A missing row, or one of the wrong width, is left for complete
+// to report.
+func (rel *cdcRelation) missingKey(tuple *pglogrepl.TupleData) int {
+	if tuple == nil || len(tuple.Columns) != len(rel.message.Columns) {
+		return -1
+	}
+	for _, i := range rel.keys {
+		if tuple.Columns[i].DataType == pglogrepl.TupleDataTypeNull {
+			return i
+		}
+	}
+	return -1
+}
+
+// keyNotLogged is the error for an old row that lacks a key column. A key
+// column is never null, so its replica identity left the column out.
+func (rel *cdcRelation) keyNotLogged(i int) error {
+	return fmt.Errorf("postgres cdc: old row of %s.%s carries no primary-key column %q because its replica identity leaves the column out; %s", rel.message.Namespace, rel.message.RelationName, rel.message.Columns[i].Name, identityFix)
+}
+
 // keyOf returns the tuple's primary-key values as text.
 func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
 	if err := rel.complete(tuple); err != nil {
@@ -1203,7 +1332,7 @@ func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
 
 // appendTuple appends the tuple's values in schema order. An unchanged TOAST
 // column takes its value from fallback (the old tuple); a delete appends only the
-// key columns and nulls the rest.
+// key columns, which it must carry, and nulls the rest.
 func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation) error {
 	if err := rel.complete(tuple); err != nil {
 		return err
@@ -1214,6 +1343,9 @@ func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pgl
 			continue
 		}
 		col := tuple.Columns[i]
+		if op == rowmodel.OpDelete && col.DataType == pglogrepl.TupleDataTypeNull {
+			return rel.keyNotLogged(i)
+		}
 		if col.DataType == pglogrepl.TupleDataTypeToast {
 			if fallback == nil || len(fallback.Columns) != len(tuple.Columns) || fallback.Columns[i].DataType == pglogrepl.TupleDataTypeToast {
 				return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value; set REPLICA IDENTITY FULL", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName)

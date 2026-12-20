@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pglogrepl"
 
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -137,5 +138,62 @@ func TestTruncateAfterRowCursorInItsTransactionStopsTheRun(t *testing.T) {
 	}
 	if _, err := run.process([]byte(truncate), 160); err == nil || !strings.Contains(err.Error(), "TRUNCATE") {
 		t.Fatalf("truncate after the cursor = %v, want the truncate error", err)
+	}
+}
+
+type collectInlet struct{ collect }
+
+func (c *collectInlet) Builder(_ string, _ int, schema rowmodel.Schema) (arrowbatch.RowWriter, error) {
+	return arrowbatch.NewBuilder(arrowbatch.Schema(schema), nil, arrowbatch.Options{MaxRows: 10}, &c.collect), nil
+}
+
+// A replica identity that leaves out the key logs old rows without it. The
+// relation's key flags show it for the table itself. A leaf partition
+// published through its root shows it only by the null key in its old rows.
+func TestIdentityWithoutKeyStopsTheStream(t *testing.T) {
+	const table = "t"
+	newRun := func(identity, idFlags uint8) *pgCDCRun {
+		run := &pgCDCRun{
+			sink: &collectInlet{}, schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{},
+			tracked: map[string]*cdcTable{table: {pks: []string{"id"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
+				{Name: "id", Logical: rowmodel.LogicalInt64, Native: "int8"}, {Name: "code", Logical: rowmodel.LogicalString, Native: "text"},
+			}}}},
+		}
+		run.rememberRelation(&pglogrepl.RelationMessage{RelationID: 1, Namespace: "public", RelationName: table, ReplicaIdentity: identity, Columns: []*pglogrepl.RelationMessageColumn{
+			{Name: "id", DataType: 20, Flags: idFlags}, {Name: "code", DataType: 25, Flags: 1},
+		}})
+		return run
+	}
+	const (
+		row = "N\x00\x02t\x00\x00\x00\x011t\x00\x00\x00\x01a"
+		old = "K\x00\x02nt\x00\x00\x00\x01b"
+		rel = "\x00\x00\x00\x01"
+	)
+	run := newRun('i', 0)
+	for name, change := range map[string]string{"insert": "I" + rel + row, "update": "U" + rel + row, "delete": "D" + rel + old} {
+		if _, err := run.process([]byte(change), 0x10); err == nil || !strings.Contains(err.Error(), `replica identity of public.t leaves out primary-key column "id"`) {
+			t.Errorf("%s = %v, want the identity refused", name, err)
+		}
+	}
+	run = newRun('d', 1)
+	for name, change := range map[string]string{"identity update": "U" + rel + old + row, "delete": "D" + rel + old} {
+		if _, err := run.process([]byte(change), 0x10); err == nil || !strings.Contains(err.Error(), `old row of public.t carries no primary-key column "id"`) {
+			t.Errorf("%s = %v, want the keyless old row refused", name, err)
+		}
+	}
+	if _, err := run.process([]byte("D"+rel+"K\x00\x02t\x00\x00\x00\x011n"), 0x10); err != nil {
+		t.Fatalf("delete with its key = %v", err)
+	}
+	// A resync reads past what the baseline replaces, even into a destination
+	// that keeps its rows.
+	for _, run := range []*pgCDCRun{newRun('i', 0), newRun('d', 1)} {
+		run.anchors = map[string]pgSnapshot{}
+		run.unanchor(table)
+		run.retains = map[string]bool{table: true}
+		for name, change := range map[string]string{"insert": "I" + rel + row, "identity update": "U" + rel + old + row, "delete": "D" + rel + old} {
+			if _, err := run.process([]byte(change), 0x10); err != nil {
+				t.Errorf("%s before the baseline = %v", name, err)
+			}
+		}
 	}
 }
