@@ -6,6 +6,7 @@ package delta
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -228,10 +229,15 @@ func canCast(from, want arrow.DataType) bool {
 		return true
 	}
 	switch from.ID() {
+	// A byte column of an existing table takes any integer. Conformance has no
+	// 8-bit type, so it fits the values to the byte range and keeps the
+	// source's width, and appendCast refuses a value that does not fit.
 	case arrow.INT16:
-		return want.ID() == arrow.INT32 || want.ID() == arrow.INT64
+		return want.ID() == arrow.INT8 || want.ID() == arrow.INT32 || want.ID() == arrow.INT64
 	case arrow.INT32:
-		return want.ID() == arrow.INT64
+		return want.ID() == arrow.INT8 || want.ID() == arrow.INT64
+	case arrow.INT64:
+		return want.ID() == arrow.INT8
 	case arrow.FLOAT32:
 		return want.ID() == arrow.FLOAT64
 	case arrow.TIMESTAMP:
@@ -281,6 +287,22 @@ func cast(col arrow.Array, want arrow.DataType) (arrow.Array, error) {
 // appendCast appends row i of col to b, converted to b's type.
 func appendCast(b array.Builder, col arrow.Array, i int) error {
 	switch b := b.(type) {
+	case *array.Int8Builder:
+		var v int64
+		switch c := col.(type) {
+		case *array.Int16:
+			v = int64(c.Value(i))
+		case *array.Int32:
+			v = int64(c.Value(i))
+		case *array.Int64:
+			v = c.Value(i)
+		default:
+			return fmt.Errorf("cannot write %s as byte", col.DataType())
+		}
+		if v < math.MinInt8 || v > math.MaxInt8 {
+			return fmt.Errorf("%d does not fit a byte column", v)
+		}
+		b.Append(int8(v))
 	case *array.Int32Builder:
 		b.Append(int32(col.(*array.Int16).Value(i)))
 	case *array.Int64Builder:

@@ -162,6 +162,106 @@ func TestUpdateReadsNewerCommits(t *testing.T) {
 	}
 }
 
+func TestUpdateRefusesVersionsCleanedUpUnderIt(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	tbl := NewTable(store, "t")
+	createTable(t, tbl, Column("id", "long"))
+	snap, err := tbl.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v := int64(1); v <= 3; v++ {
+		if err := tbl.Commit(ctx, v, addFiles(fmt.Sprintf("%d.parquet", v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A checkpoint that is behind the log end leaves Update alone.
+	store.objects["t/_delta_log/_last_checkpoint"] = []byte(`{"version":2,"size":3}`)
+	if _, err := tbl.Update(ctx, snap); err != nil || snap.Version != 3 {
+		t.Fatalf("version %d, err %v", snap.Version, err)
+	}
+	// Another engine checkpoints at 5 and cleans up 4 and 5 while this
+	// snapshot is still at 3.
+	for v := int64(4); v <= 6; v++ {
+		if err := tbl.Commit(ctx, v, addFiles(fmt.Sprintf("%d.parquet", v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(store.objects, "t/_delta_log/00000000000000000004.json")
+	delete(store.objects, "t/_delta_log/00000000000000000005.json")
+	store.objects["t/_delta_log/_last_checkpoint"] = []byte(`{"version":5,"size":6}`)
+	if _, err := tbl.Update(ctx, snap); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported instead of treating version 4 as the log end", err)
+	}
+}
+
+// onGetStore runs before once, ahead of the first read of key.
+type onGetStore struct {
+	*memStore
+	key    string
+	before func()
+}
+
+func (s *onGetStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if key == s.key && s.before != nil {
+		before := s.before
+		s.before = nil
+		before()
+	}
+	return s.memStore.Get(ctx, key)
+}
+
+func TestUpdateReadsAVersionCommittedWhileCheckingForCleanup(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemStore()
+	writer := NewTable(mem, "t")
+	createTable(t, writer, Column("id", "long"))
+	store := &onGetStore{memStore: mem, key: "t/_delta_log/_last_checkpoint"}
+	tbl := NewTable(store, "t")
+	snap, err := tbl.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another writer commits version 1 and checkpoints at it between the
+	// read that found no version 1 and the read of _last_checkpoint.
+	store.before = func() {
+		if err := writer.Commit(ctx, 1, addFiles("1.parquet")); err != nil {
+			t.Error(err)
+		}
+		mem.objects["t/_delta_log/_last_checkpoint"] = []byte(`{"version":1,"size":2}`)
+	}
+	if _, err := tbl.Update(ctx, snap); err != nil || snap.Version != 1 {
+		t.Fatalf("version %d, err %v; want version 1 read on the second look", snap.Version, err)
+	}
+}
+
+func TestUpdateListsTheLogWhenLastCheckpointDoesNotParse(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	tbl := NewTable(store, "t")
+	createTable(t, tbl, Column("id", "long"))
+	snap, err := tbl.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.objects["t/_delta_log/_last_checkpoint"] = []byte(`{"vers`)
+	if _, err := tbl.Update(ctx, snap); err != nil {
+		t.Fatalf("no checkpoint in the log: err %v", err)
+	}
+	for v := int64(1); v <= 3; v++ {
+		if err := tbl.Commit(ctx, v, addFiles(fmt.Sprintf("%d.parquet", v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(store.objects, "t/_delta_log/00000000000000000001.json")
+	delete(store.objects, "t/_delta_log/00000000000000000002.json")
+	store.objects["t/_delta_log/00000000000000000002.checkpoint.parquet"] = []byte("checkpoint")
+	if _, err := tbl.Update(ctx, snap); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported from the listed checkpoint", err)
+	}
+}
+
 func TestLoadRefusesLogsItCannotReplay(t *testing.T) {
 	ctx := context.Background()
 	for name, keys := range map[string][]string{
@@ -249,6 +349,18 @@ func TestCommitOutcomes(t *testing.T) {
 				var uncertain *UncertainError
 				if !errors.As(err, &uncertain) || uncertain.Version != 1 {
 					t.Fatalf("err = %v, want *UncertainError", err)
+				}
+			},
+		},
+		{
+			name: "a put raced another write that has not finished",
+			putErr: func(string, []byte, map[string][]byte) error {
+				return fmt.Errorf("conditional request conflict: %w", ErrBusy)
+			},
+			check: func(t *testing.T, err error) {
+				var uncertain *UncertainError
+				if !errors.Is(err, ErrConflict) || errors.As(err, &uncertain) {
+					t.Fatalf("err = %v, want ErrConflict, so an append tries again", err)
 				}
 			},
 		},

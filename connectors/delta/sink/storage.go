@@ -161,7 +161,9 @@ func (s *store) PutIfAbsent(ctx context.Context, key string, data []byte) error 
 		return nil
 	case gcerrors.Code(err) == gcerrors.FailedPrecondition:
 		return fmt.Errorf("%s: %w", key, deltalog.ErrExists)
-	case gcerrors.Code(err) == gcerrors.PermissionDenied, conditionalConflict(s.bucket, err):
+	case conditionalConflict(s.bucket, err):
+		return fmt.Errorf("%s: %w: %w", key, deltalog.ErrBusy, err)
+	case gcerrors.Code(err) == gcerrors.PermissionDenied:
 		return fmt.Errorf("%s: %w: %w", key, deltalog.ErrRejected, err)
 	default:
 		return err
@@ -169,7 +171,8 @@ func (s *store) PutIfAbsent(ctx context.Context, key string, data []byte) error 
 }
 
 // conditionalConflict reports S3's answer to concurrent conditional writes of
-// one key: this one stored nothing and may be retried.
+// one key: this one stored nothing and may be retried. The other write may not
+// have finished, so the key can still read as missing.
 func conditionalConflict(bucket *blob.Bucket, err error) bool {
 	var apiErr smithy.APIError
 	return bucket.ErrorAs(err, &apiErr) && apiErr.ErrorCode() == "ConditionalRequestConflict"

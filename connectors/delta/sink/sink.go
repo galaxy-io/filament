@@ -72,9 +72,12 @@ type Sink struct {
 
 // table is one resource's Delta table, as of its last read or commit.
 type table struct {
-	mu         sync.Mutex
-	log        *deltalog.Table
-	snap       *deltalog.Snapshot
+	mu   sync.Mutex
+	log  *deltalog.Table
+	snap *deltalog.Snapshot
+	// seen is the last version this session read in EnsureSchema or
+	// committed. A replace fails if another writer committed after it.
+	seen       int64
 	mode       writeMode
 	primaryKey []string
 }
@@ -91,8 +94,9 @@ type tableWrite struct {
 	mu    sync.Mutex
 	mode  writeMode
 	files *dataFiles
-	// attempted is set once a commit of the files was tried. They may then
-	// be in the table, so they are never deleted.
+	// attempted is set once a commit of the files landed or may have landed.
+	// They may then be in the table, so they are never deleted. A commit that
+	// definitely failed leaves it unset, so an abort deletes the files.
 	attempted bool
 }
 
@@ -328,7 +332,7 @@ func (s *Sink) commit(ctx context.Context) error {
 		if tw.mode != "" {
 			mode = tw.mode
 		}
-		if err := tw.files.finish(); err != nil {
+		if err := tw.files.finish(ctx); err != nil {
 			return errorf("%s: %w", resource, err)
 		}
 		if mode == writeAppend && len(tw.files.done) == 0 {
@@ -406,14 +410,24 @@ func (s *Sink) commitTable(ctx context.Context, job commitJob) error {
 		if err := t.snap.CheckWritable(job.mode == writeReplace); err != nil {
 			return err
 		}
+		if job.mode == writeReplace && t.snap.Version != t.seen {
+			// Replacing now would also remove the other writer's files.
+			return fmt.Errorf("another writer committed version %d during the replace: %w", t.snap.Version, deltalog.ErrConflict)
+		}
 		for _, f := range files.done {
-			if err := fits(f.schema, t.snap.Schema); err != nil {
+			if err := fits(f, t.snap.Schema); err != nil {
 				return fmt.Errorf("the table changed while its files were written: %w", err)
 			}
 		}
 		actions := writeActions(t.snap, files, job.mode, txnID)
-		job.tw.attempted = true
 		err := t.log.Commit(ctx, t.snap.Version+1, actions)
+		var uncertain *deltalog.UncertainError
+		if err == nil || errors.As(err, &uncertain) {
+			job.tw.attempted = true
+		}
+		if err == nil {
+			t.seen = t.snap.Version + 1
+		}
 		if err == nil || job.mode == writeReplace || attempt == commitRetries || !errors.Is(err, deltalog.ErrConflict) {
 			return err
 		}
@@ -433,23 +447,27 @@ func retryWait(attempt int) time.Duration {
 }
 
 // fits checks that a data file's columns still match the table: each is
-// still a column of the same type, and every NOT NULL column is among them.
-func fits(file *arrow.Schema, table deltalog.Schema) error {
-	for _, f := range file.Fields() {
-		col, ok := table.Field(f.Name)
+// still a column of the same type, and every NOT NULL column is among them
+// and holds no nulls.
+func fits(f writtenFile, table deltalog.Schema) error {
+	for i, field := range f.schema.Fields() {
+		col, ok := table.Field(field.Name)
 		if !ok {
-			return fmt.Errorf("column %q is gone", f.Name)
+			return fmt.Errorf("column %q is gone", field.Name)
 		}
 		want, err := columnType(col)
 		if err != nil {
 			return err
 		}
-		if !arrow.TypeEqual(want, f.Type) {
-			return fmt.Errorf("column %q is now %s", f.Name, want)
+		if !arrow.TypeEqual(want, field.Type) {
+			return fmt.Errorf("column %q is now %s", field.Name, want)
+		}
+		if !col.Nullable && f.nulls[i] > 0 {
+			return fmt.Errorf("column %q is now NOT NULL", field.Name)
 		}
 	}
 	for _, col := range table.Fields {
-		if !col.Nullable && len(file.FieldIndices(col.Name)) == 0 {
+		if !col.Nullable && len(f.schema.FieldIndices(col.Name)) == 0 {
 			return fmt.Errorf("column %q is now NOT NULL", col.Name)
 		}
 	}

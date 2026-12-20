@@ -109,6 +109,12 @@ func checkSegment(segment string) error {
 		return fmt.Errorf("%q is not a folder name", segment)
 	case strings.ContainsAny(segment, `/\`):
 		return fmt.Errorf("%q has a path separator", segment)
+	// A local directory reads through fileblob, which escapes these, while
+	// commits link the raw path. Refusing them keeps both on one file.
+	case strings.HasSuffix(segment, ".."):
+		return fmt.Errorf("%q ends with \"..\"", segment)
+	case strings.ContainsFunc(segment, func(r rune) bool { return r < 0x20 }):
+		return fmt.Errorf("%q has a control character", segment)
 	}
 	return nil
 }
