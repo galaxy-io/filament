@@ -3,8 +3,8 @@
 -- generated-SQL tripwire in store_test.go enforces this.
 
 -- name: SaveRun :execrows
-INSERT INTO runs (id, tenant_id, pipeline_id, pipeline_version_id, schedule_id, status, request, records, bytes, scheduled_at, requested_at, started_at, ended_at, error, cpu_seconds, memory_peak_bytes, quarantined, created_at, updated_at)
-VALUES (@run_id, @tenant_id, nullif(@pipeline_id, ''), nullif(@pipeline_version_id, ''), nullif(@schedule_id, ''), @status, @request, @records, @bytes, @scheduled_at, @requested_at, @started_at, @ended_at, nullif(@error, ''), @cpu_seconds, @memory_peak_bytes, @quarantined, @created_at, @updated_at)
+INSERT INTO runs (id, tenant_id, pipeline_id, pipeline_version_id, schedule_id, status, request, records, bytes, scheduled_at, requested_at, started_at, ended_at, error, cpu_seconds, memory_peak_bytes, quarantined, outcome_seq, created_at, updated_at)
+VALUES (@run_id, @tenant_id, nullif(@pipeline_id, ''), nullif(@pipeline_version_id, ''), nullif(@schedule_id, ''), @status, @request, @records, @bytes, @scheduled_at, @requested_at, @started_at, @ended_at, nullif(@error, ''), @cpu_seconds, @memory_peak_bytes, @quarantined, @outcome_seq, @created_at, @updated_at)
 ON CONFLICT (id) DO UPDATE SET
     pipeline_id = excluded.pipeline_id,
     pipeline_version_id = excluded.pipeline_version_id,
@@ -24,6 +24,7 @@ ON CONFLICT (id) DO UPDATE SET
     cpu_seconds = excluded.cpu_seconds,
     memory_peak_bytes = excluded.memory_peak_bytes,
     quarantined = excluded.quarantined,
+    outcome_seq = max(runs.outcome_seq, excluded.outcome_seq),
     updated_at = excluded.updated_at
 WHERE runs.tenant_id = excluded.tenant_id;
 
@@ -95,5 +96,5 @@ DELETE FROM runs WHERE tenant_id = @tenant_id AND pipeline_id = @pipeline_id AND
 DELETE FROM runs WHERE tenant_id = @tenant_id AND schedule_id = @schedule_id AND status = @status;
 
 -- name: LoadRun :one
-SELECT id, tenant_id, coalesce(schedule_id, '') AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '') AS error, cpu_seconds, memory_peak_bytes, resume_command_seq, quarantined
+SELECT id, tenant_id, coalesce(schedule_id, '') AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '') AS error, cpu_seconds, memory_peak_bytes, resume_command_seq, quarantined, outcome_seq
 FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;

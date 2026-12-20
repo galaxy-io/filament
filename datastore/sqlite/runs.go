@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -49,6 +50,7 @@ func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
 		CpuSeconds:        r.CPUSeconds,
 		MemoryPeakBytes:   r.MemoryPeakBytes,
 		Quarantined:       string(quarantined),
+		OutcomeSeq:        int64(min(r.OutcomeSeq, math.MaxInt64)), //nolint:gosec // clamped
 		CreatedAt:         nowMillis(),
 		UpdatedAt:         nowMillis(),
 	})
@@ -243,6 +245,9 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 	}
 	if row.ResumeCommandSeq > 0 {
 		r.ResumeCommandSeq = uint64(row.ResumeCommandSeq) //nolint:gosec // positive checked above
+	}
+	if row.OutcomeSeq > 0 {
+		r.OutcomeSeq = uint64(row.OutcomeSeq) //nolint:gosec // positive checked above
 	}
 	r.Resources, err = s.ListResources(ctx, tenant, id)
 	if err != nil {

@@ -384,6 +384,9 @@ type RunState struct {
 	// ResumeCommandSeq is the bus stream sequence of the run.resume_commanded
 	// fact that last reset this run to RunRequested, or 0 when unset.
 	ResumeCommandSeq uint64
+	// OutcomeSeq is the bus stream sequence of the newest terminal fact saved
+	// for this run, or 0 when unset. A save never lowers it.
+	OutcomeSeq uint64
 }
 
 // RunStatus is the lifecycle state of a run or resource.

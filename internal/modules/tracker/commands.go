@@ -134,7 +134,7 @@ func (m *Module) staleOutcome(ctx context.Context, f events.Fact) (bool, error) 
 // receives it changes nothing, because runControl keeps the signal it already
 // has. On the first start it records how long the run waited since it was
 // requested.
-func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
+func (m *Module) applyStarted(ctx context.Context, env events.Envelope, seq uint64) error {
 	state, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
 	if err != nil && !errors.Is(err, filament.ErrNotFound) {
 		return err
@@ -153,6 +153,10 @@ func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
 				return fmt.Errorf("tracker: publish %s for run %q: %w", request.Name, env.Run, err)
 			}
 		}
+	}
+	// A start redelivered after a later outcome was saved must not reopen the run.
+	if seq > 0 && seq <= state.OutcomeSeq {
+		return nil
 	}
 	var pipeline string
 	var queued time.Duration

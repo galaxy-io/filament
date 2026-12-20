@@ -102,6 +102,7 @@ func TestStore_RunQuarantineSurvivesResume(t *testing.T) {
 	run := filament.RunState{
 		Run: runOne, Tenant: tenantA, Status: filament.RunPaused,
 		Quarantined: []filament.RowQuarantineSummary{{Resource: "orders", Reason: "invalid_decimal", Records: 2}},
+		OutcomeSeq:  7,
 	}
 	if err := store.SaveRun(ctx, run); err != nil {
 		t.Fatal(err)
@@ -113,6 +114,15 @@ func TestStore_RunQuarantineSurvivesResume(t *testing.T) {
 	}
 	if !slices.Equal(resumed.Quarantined, run.Quarantined) {
 		t.Fatalf("resume quarantine = %v, want %v", resumed.Quarantined, run.Quarantined)
+	}
+	// A save carrying an older outcome sequence must not lower the stored one.
+	stale := resumed
+	stale.OutcomeSeq = 3
+	if err := store.SaveRun(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := store.LoadRun(ctx, run.Tenant, run.Run); err != nil || loaded.OutcomeSeq != run.OutcomeSeq {
+		t.Fatalf("outcome sequence = %d (%v), want %d", loaded.OutcomeSeq, err, run.OutcomeSeq)
 	}
 	runs, _, err := store.ListRuns(ctx, filament.RunFilter{Tenant: tenantA})
 	if err != nil {

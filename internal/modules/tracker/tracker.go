@@ -186,50 +186,48 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 }
 
 // foldTerminal promotes checkpoints and persists the terminal state before
-// advancing the dedup mark. A redelivery can retry an incomplete fold.
+// advancing the dedup mark, so a redelivery can retry an incomplete fold. The
+// saved run, not the mark, says whether the fact is still to be folded, because
+// a later fact can advance the mark past a fold that failed.
 func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pipeline, status string) error {
-	folded, err := m.terminalFolded(ctx, f, seq)
-	if err != nil {
-		return err
-	}
-	if folded {
-		m.logDuplicate(f, seq)
-		return nil
-	}
-	if err := m.applyWithSeq(ctx, f, seq); err != nil {
-		return err
-	}
-	if _, err := m.advance(ctx, f.Tenant, f.Run, seq); err != nil {
-		return err
-	}
-	m.observeRowQuarantine(ctx, pipeline, f.Data)
-	if m.log != nil {
-		m.log.Info("run terminal state persisted",
-			filament.Field{Key: "event.name", Value: "tracker.run.terminal_persisted"},
-			filament.Field{Key: "tenant_id", Value: string(f.Tenant)},
-			filament.Field{Key: "run_id", Value: string(f.Run)},
-			filament.Field{Key: "status", Value: status})
-	}
-	return nil
-}
-
-// terminalFolded reports whether a terminal fact has nothing left to save. Being
-// at or below the dedup mark does not show that on its own, because a later fact
-// such as a skipped command can advance the mark past a fold that failed.
-func (m *Module) terminalFolded(ctx context.Context, f events.Fact, seq uint64) (bool, error) {
-	// Read the durable mark without caching a fold for an already ended run.
-	hw, _, err := m.ds.DedupHighWater(ctx, string(f.Tenant), f.Run)
-	if err != nil || hw == 0 || seq > hw {
-		return false, err
-	}
 	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
 	if err != nil && !errors.Is(err, filament.ErrNotFound) {
-		return false, err
+		return err
 	}
-	// A fact from before the last resume belongs to an earlier execution.
-	// Otherwise a run that is still executing has no saved outcome.
-	executing := state.Status == filament.RunRequested || state.Status == filament.RunRunning
-	return seq < state.ResumeCommandSeq || !executing, nil
+	if _, failure := f.Data.(events.RunFailedEvent); settled(state, seq, failure) {
+		m.logDuplicate(f, seq)
+	} else {
+		if err := m.applyWithSeq(ctx, f, seq); err != nil {
+			return err
+		}
+		// Counted once the run is saved, so a failed mark write cannot lose it.
+		m.observeRowQuarantine(ctx, pipeline, f.Data)
+		if m.log != nil {
+			m.log.Info("run terminal state persisted",
+				filament.Field{Key: "event.name", Value: "tracker.run.terminal_persisted"},
+				filament.Field{Key: "tenant_id", Value: string(f.Tenant)},
+				filament.Field{Key: "run_id", Value: string(f.Run)},
+				filament.Field{Key: "status", Value: status})
+		}
+	}
+	_, err = m.advance(ctx, f.Tenant, f.Run, seq)
+	return err
+}
+
+// settled reports whether a terminal fact must leave the run as it is.
+func settled(run filament.RunState, seq uint64, failure bool) bool {
+	switch {
+	case seq < run.ResumeCommandSeq:
+		// Published by an execution that a resume has since replaced.
+		return true
+	case seq <= run.OutcomeSeq:
+		// This fact or a newer one is saved. A worker's own outcome still
+		// replaces a failure, which may have been the reaper's.
+		return failure || run.Status != filament.RunFailed
+	default:
+		// A failure never replaces an outcome this execution already saved.
+		return failure && run.OutcomeSeq > run.ResumeCommandSeq && run.Status != filament.RunRunning
+	}
 }
 
 func (m *Module) logDuplicate(f events.Fact, seq uint64) {
@@ -274,20 +272,20 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 	}
 	switch d := f.Data.(type) {
 	case events.RunStartedEvent:
-		return m.applyStarted(ctx, env)
+		return m.applyStarted(ctx, env, seq)
 
 	case events.RunCompletedEvent:
-		return m.completeRun(ctx, env, d)
+		return m.completeRun(ctx, env, seq, d)
 
 	case events.RunFailedEvent:
-		return m.terminalExcept(ctx, env, "failed", d.ErrorType, false, nil, func(r *filament.RunState) {
+		return m.terminalExcept(ctx, env, seq, "failed", d.ErrorType, false, nil, func(r *filament.RunState) {
 			r.Status = filament.RunFailed
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPartialEvent:
-		return m.terminal(ctx, env, "partial", false, func(r *filament.RunState) {
+		return m.terminal(ctx, env, seq, "partial", false, func(r *filament.RunState) {
 			r.Status = filament.RunPartial
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
@@ -295,13 +293,13 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		})
 
 	case events.RunCanceledEvent:
-		return m.terminal(ctx, env, "canceled", false, func(r *filament.RunState) {
+		return m.terminal(ctx, env, seq, "canceled", false, func(r *filament.RunState) {
 			r.Status = filament.RunCanceled
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPausedEvent:
-		return m.pauseRun(ctx, env, d)
+		return m.pauseRun(ctx, env, seq, d)
 
 	case events.ResourceStartedEvent:
 		return m.mutate(ctx, env, func(r *filament.RunState) {
@@ -406,19 +404,20 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 func (m *Module) terminal(
 	ctx context.Context,
 	env events.Envelope,
+	seq uint64,
 	status string,
 	promoteCommitGated bool,
 	fn func(*filament.RunState),
 ) error {
-	return m.terminalExcept(ctx, env, status, "", promoteCommitGated, nil, fn)
+	return m.terminalExcept(ctx, env, seq, status, "", promoteCommitGated, nil, fn)
 }
 
-func (m *Module) completeRun(ctx context.Context, env events.Envelope, d events.RunCompletedEvent) error {
+func (m *Module) completeRun(ctx context.Context, env events.Envelope, seq uint64, d events.RunCompletedEvent) error {
 	// A run that isolated resource failures committed only its healthy
 	// resources. A failed resource's cursor is promoted only when its
 	// writes were durable on Apply; commit-gated progress was aborted.
 	skip := m.uncommittedFailures(env.Run, d.FailedResources)
-	return m.terminalExcept(ctx, env, "completed", "", true, skip, func(r *filament.RunState) {
+	return m.terminalExcept(ctx, env, seq, "completed", "", true, skip, func(r *filament.RunState) {
 		r.Status = filament.RunCompleted
 		// The terminal fact carries the engine's authoritative totals.
 		r.Records = d.Records
@@ -432,8 +431,8 @@ func (m *Module) completeRun(ctx context.Context, env events.Envelope, d events.
 	})
 }
 
-func (m *Module) pauseRun(ctx context.Context, env events.Envelope, d events.RunPausedEvent) error {
-	return m.terminal(ctx, env, "paused", d.Committed, func(r *filament.RunState) {
+func (m *Module) pauseRun(ctx context.Context, env events.Envelope, seq uint64, d events.RunPausedEvent) error {
+	return m.terminal(ctx, env, seq, "paused", d.Committed, func(r *filament.RunState) {
 		r.Status = filament.RunPaused
 		var summaries []events.RowQuarantineSummary
 		if d.Committed {
@@ -449,6 +448,7 @@ func (m *Module) pauseRun(ctx context.Context, env events.Envelope, d events.Run
 func (m *Module) terminalExcept(
 	ctx context.Context,
 	env events.Envelope,
+	seq uint64,
 	status, errorType string,
 	promoteCommitGated bool,
 	skip map[string]bool,
@@ -462,8 +462,13 @@ func (m *Module) terminalExcept(
 	}
 	var labels runLabels
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
+		// The error of a failure this outcome replaces no longer applies.
+		if r.Status == filament.RunFailed {
+			r.Error = ""
+		}
 		fn(r)
 		finishedAt(r, env.At)
+		r.OutcomeSeq = max(r.OutcomeSeq, seq)
 		labels = labelsFor(r)
 	}); err != nil {
 		return err
