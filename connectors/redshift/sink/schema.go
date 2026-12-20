@@ -73,7 +73,7 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, model rowmodel
 		return fmt.Errorf("redshift sink: inspect columns on %s: %w", table.qualified, err)
 	}
 	for _, column := range table.columns {
-		if existing[column.name] {
+		if existing[strings.ToLower(column.name)] {
 			continue
 		}
 		// Redshift supports one ADD COLUMN per ALTER and has no IF NOT EXISTS
@@ -101,8 +101,10 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, model rowmodel
 	return nil
 }
 
+// columnSet returns the table's column names in lowercase. Redshift lowercases
+// quoted identifiers unless enable_case_sensitive_identifier is on.
 func (s *Sink) columnSet(ctx context.Context, resource string) (map[string]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2`, s.schema, resource)
+	rows, err := s.pool.Query(ctx, `SELECT column_name FROM information_schema.columns WHERE LOWER(table_schema) = LOWER($1) AND LOWER(table_name) = LOWER($2)`, s.schema, resource)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +115,7 @@ func (s *Sink) columnSet(ctx context.Context, resource string) (map[string]bool,
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		columns[name] = true
+		columns[strings.ToLower(name)] = true
 	}
 	return columns, rows.Err()
 }
