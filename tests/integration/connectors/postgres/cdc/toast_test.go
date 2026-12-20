@@ -710,10 +710,74 @@ func TestPostgresContinuousChangesOnlyRecoversByExclusion(t *testing.T) {
 	s.settle()
 }
 
+// A changes-only pipeline whose only table stopped can't drop that table, so
+// it is created again. The new pipeline's slot starts past the update.
+func TestPostgresContinuousChangesOnlyOneTableStartsOver(t *testing.T) {
+	pg := testcontainers.SharedPostgresCDC(t)
+	const table = "toast_changes_one"
+	createTOASTTable(t, pg, table, "DEFAULT")
+	old := newTOASTStream(t, pg, table, false, table)
+	old.config["snapshot_mode"] = "none"
+	old.rows[table] = sourceRows(t, pg, table, []string{"body", "note"})
+	old.open()
+	old.exec(`UPDATE ` + table + ` SET note = 'touched' WHERE id = 1`)
+	if err := old.wedged(); !strings.Contains(err.Error(), missingTOAST) {
+		t.Fatalf("error = %v, want the missing value", err)
+	}
+	old.close()
+
+	s := newTOASTStream(t, pg, table+"_again", false, table)
+	s.config["snapshot_mode"] = "none"
+	s.rows[table] = maps.Clone(old.rows[table])
+	s.open()
+	s.exec(`ALTER TABLE ` + table + ` REPLICA IDENTITY FULL`)
+	s.exec(`UPDATE ` + table + ` SET note = 'later' WHERE id = 1`)
+	s.exec(`UPDATE ` + table + ` SET note = 'later' WHERE id = 2`)
+	s.settle()
+}
+
+// Each partition keeps an identity of its own. FULL on the parent alone leaves
+// the partitions to stop the stream again after a resync. FULL on each
+// partition lets it go on.
+func TestPostgresContinuousPartitionsNeedTheirOwnIdentity(t *testing.T) {
+	pg := testcontainers.SharedPostgresCDC(t)
+	const table = "toast_parts"
+	s := newTOASTStream(t, pg, table, false, table)
+	s.exec(`CREATE TABLE ` + table + ` (id bigint PRIMARY KEY, body text, note text NOT NULL DEFAULT '') PARTITION BY RANGE (id)`)
+	s.exec(`ALTER TABLE ` + table + ` ALTER COLUMN body SET STORAGE EXTERNAL`)
+	s.exec(`CREATE TABLE ` + table + `_1 PARTITION OF ` + table + ` FOR VALUES FROM (0) TO (100)`)
+	s.exec(`CREATE TABLE ` + table + `_2 PARTITION OF ` + table + ` DEFAULT`)
+	s.exec(`INSERT INTO ` + table + ` (id, body) SELECT g, repeat('body ' || g, 2000) FROM generate_series(1, 3) g`)
+	s.open()
+	s.settle()
+	stops := func(update string) {
+		t.Helper()
+		s.exec(update)
+		if err := s.wedged(); !strings.Contains(err.Error(), missingTOAST) || !strings.Contains(err.Error(), "public."+table) {
+			t.Fatalf("error = %v, want the missing value in %s", err, table)
+		}
+	}
+	stops(`UPDATE ` + table + ` SET note = 'touched' WHERE id = 1`)
+	s.exec(`ALTER TABLE ` + table + ` REPLICA IDENTITY FULL`)
+	s.resync(table)
+	s.open()
+	s.settle()
+	stops(`UPDATE ` + table + ` SET note = 'again' WHERE id = 2`)
+
+	s.exec(`ALTER TABLE ` + table + `_1 REPLICA IDENTITY FULL`)
+	s.exec(`ALTER TABLE ` + table + `_2 REPLICA IDENTITY FULL`)
+	s.resync(table)
+	s.open()
+	s.settle()
+	s.exec(`UPDATE ` + table + ` SET note = 'later' WHERE id = 3`)
+	s.exec(`UPDATE ` + table + ` SET id = 200 WHERE id = 1`)
+	s.settle()
+}
+
 // A run names the tables an update can stop it on, and their columns.
 func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 	pg := testcontainers.SharedPostgresCDC(t)
-	tables := []string{"risk_default", "risk_full", "risk_narrow", "risk_plain", "risk_index", "risk_selected", "risk_unselected", "risk_parts", "risk_parts_full"}
+	tables := []string{"risk_default", "risk_full", "risk_narrow", "risk_plain", "risk_index", "risk_include", "risk_key_include", "risk_selected", "risk_unselected", "risk_parts", "risk_parts_full", "risk_parts_parent"}
 	for _, sql := range []string{
 		`CREATE TABLE risk_default (id text PRIMARY KEY, body text, doc jsonb, n int, gone text)`,
 		`ALTER TABLE risk_default DROP COLUMN gone`,
@@ -725,6 +789,11 @@ func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 		`CREATE TABLE risk_index (id bigint PRIMARY KEY, code text NOT NULL, body text)`,
 		`CREATE UNIQUE INDEX risk_index_code ON risk_index (id, code)`,
 		`ALTER TABLE risk_index REPLICA IDENTITY USING INDEX risk_index_code`,
+		// An identity index logs its key columns, not its INCLUDE columns.
+		`CREATE TABLE risk_include (id bigint PRIMARY KEY, code int NOT NULL, body text)`,
+		`CREATE UNIQUE INDEX risk_include_code ON risk_include (code) INCLUDE (body)`,
+		`ALTER TABLE risk_include REPLICA IDENTITY USING INDEX risk_include_code`,
+		`CREATE TABLE risk_key_include (id text, body text, PRIMARY KEY (id) INCLUDE (body))`,
 		`CREATE TABLE risk_selected (id bigint PRIMARY KEY, body text, doc text)`,
 		`CREATE TABLE risk_unselected (id bigint PRIMARY KEY, body text, n int)`,
 		`CREATE TABLE risk_parts (id bigint PRIMARY KEY, body text) PARTITION BY RANGE (id)`,
@@ -734,6 +803,11 @@ func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 		`CREATE TABLE risk_parts_full (id bigint PRIMARY KEY, body text) PARTITION BY RANGE (id)`,
 		`CREATE TABLE risk_parts_full_1 PARTITION OF risk_parts_full DEFAULT`,
 		`ALTER TABLE risk_parts_full_1 REPLICA IDENTITY FULL`,
+		// A parent's identity does not reach its partitions, even new ones.
+		`CREATE TABLE risk_parts_parent (id bigint PRIMARY KEY, body text) PARTITION BY RANGE (id)`,
+		`CREATE TABLE risk_parts_parent_1 PARTITION OF risk_parts_parent FOR VALUES FROM (0) TO (10)`,
+		`ALTER TABLE risk_parts_parent REPLICA IDENTITY FULL`,
+		`CREATE TABLE risk_parts_parent_2 PARTITION OF risk_parts_parent DEFAULT`,
 		`CREATE TABLE risk_outside (id bigint PRIMARY KEY, body text)`,
 	} {
 		if _, err := pg.Pool().Exec(t.Context(), sql); err != nil {
@@ -741,7 +815,10 @@ func TestPostgresCDCWarnsOfTOASTRisks(t *testing.T) {
 		}
 	}
 	selected := map[string][]string{"risk_selected": {"id", "doc"}, "risk_unselected": {"id", "n"}}
-	want := []string{"risk_default [body doc]", "risk_index [body]", "risk_parts [body]", "risk_selected [doc]"}
+	want := []string{
+		"risk_default [body doc]", "risk_include [body]", "risk_index [body]", "risk_key_include [body]",
+		"risk_parts [body] partitions [risk_parts_2]", "risk_parts_parent [body] partitions [risk_parts_parent_1 risk_parts_parent_2]", "risk_selected [doc]",
+	}
 
 	warned := captureRisks(t)
 	b := newTOASTCycles(t, pg, "toast_risks")
@@ -777,7 +854,11 @@ func (l *riskLog) Handle(_ context.Context, r slog.Record) error {
 	if attrs["event.name"].String() == "postgres.cdc.toast_risk" && r.Level == slog.LevelWarn {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.risks = append(l.risks, fmt.Sprintf("%v %v", attrs["table"], attrs["columns"]))
+		risk := fmt.Sprintf("%v %v", attrs["table"], attrs["columns"])
+		if partitions, ok := attrs["partitions"]; ok {
+			risk += fmt.Sprintf(" partitions %v", partitions)
+		}
+		l.risks = append(l.risks, risk)
 	}
 	return nil
 }

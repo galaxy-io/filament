@@ -1205,7 +1205,7 @@ func (rel *cdcRelation) value(tuple, old *pglogrepl.TupleData, i int, at pglogre
 	if old != nil && len(old.Columns) == len(tuple.Columns) && old.Columns[i].DataType == pglogrepl.TupleDataTypeText {
 		return old.Columns[i], nil
 	}
-	return nil, fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value in the update at %s; set REPLICA IDENTITY FULL and then resync the table, or remove the column or the table from the pipeline", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, at)
+	return nil, fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value in the update at %s; set REPLICA IDENTITY FULL on the table, or on each partition of a partitioned table, and then resync it, or remove the column or the table from the pipeline", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, at)
 }
 
 // readable reports whether every column the stream reads has a value in tuple,

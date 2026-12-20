@@ -10,10 +10,12 @@ import (
 )
 
 // toastRisk is a table whose updates can arrive without the value of one of
-// the columns the stream reads.
+// the columns the stream reads. partitions names the leaves at risk when the
+// table is partitioned, since each leaf has an identity of its own.
 type toastRisk struct {
-	table   string
-	columns []string
+	table      string
+	columns    []string
+	partitions []string
 }
 
 // warnTOASTRisks logs each streamed table an ordinary update can stop the
@@ -26,18 +28,22 @@ func (s *Source) warnTOASTRisks(ctx context.Context, resources []string) {
 		return
 	}
 	for _, risk := range risks {
-		slog.WarnContext(ctx, "Postgres CDC stops on an update that leaves a large value in these columns unchanged; set REPLICA IDENTITY FULL on the table or leave the columns out of the pipeline",
-			"component", "postgres", "event.name", "postgres.cdc.toast_risk", "schema", s.schema, "table", risk.table, "columns", risk.columns)
+		attrs := []any{"component", "postgres", "event.name", "postgres.cdc.toast_risk", "schema", s.schema, "table", risk.table, "columns", risk.columns}
+		if len(risk.partitions) > 0 {
+			attrs = append(attrs, "partitions", risk.partitions)
+		}
+		slog.WarnContext(ctx, "Postgres CDC stops on an update that leaves a large value in these columns unchanged; set REPLICA IDENTITY FULL on the table, or on each listed partition of a partitioned table, or leave the columns out of the pipeline", attrs...)
 	}
 }
 
 // toastRisks finds the tables, by name, with a selected column whose unchanged
 // value an update may not log. PostgreSQL leaves out only values stored out of
 // line, which needs a TOAST table and a column that may use it. The old row
-// supplies them under REPLICA IDENTITY FULL, and for the columns of any other
-// identity. Each leaf partition has an identity of its own.
+// supplies them under REPLICA IDENTITY FULL, and for the key columns of any
+// other identity. The INCLUDE columns of the identity index are not logged.
+// Each leaf partition has an identity of its own, which its parent does not set.
 func (s *Source) toastRisks(ctx context.Context, resources []string) ([]toastRisk, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.relname, array_agg(DISTINCT a.attname::text ORDER BY a.attname::text)
+	rows, err := s.pool.Query(ctx, `SELECT c.relname::text, l.relname::text, c.relkind = 'p', a.attname::text
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		CROSS JOIN LATERAL (
@@ -52,29 +58,36 @@ func (s *Source) toastRisks(ctx context.Context, resources []string) ([]toastRis
 			AND a.attlen = -1 AND a.attstorage <> 'p'
 			AND NOT EXISTS (
 				SELECT 1 FROM pg_index i
-				WHERE i.indrelid = l.oid AND a.attnum = ANY(i.indkey)
+				WHERE i.indrelid = l.oid AND a.attnum = ANY(i.indkey[0:i.indnkeyatts - 1])
 					AND (l.relreplident = 'd' AND i.indisprimary OR l.relreplident = 'i' AND i.indisreplident))
-		GROUP BY c.relname
-		ORDER BY c.relname`, s.schema, resources)
+		ORDER BY 1, 2, 4`, s.schema, resources)
 	if err != nil {
 		return nil, fmt.Errorf("postgres cdc: find unchanged TOAST risks: %w", err)
 	}
-	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (toastRisk, error) {
-		var risk toastRisk
-		err := row.Scan(&risk.table, &risk.columns)
-		return risk, err
+	var risks []toastRisk
+	var table, leaf, column string
+	var partitioned bool
+	_, err = pgx.ForEachRow(rows, []any{&table, &leaf, &partitioned, &column}, func() error {
+		if selected, ok := s.selected[table]; ok && !slices.Contains(selected, column) {
+			return nil
+		}
+		if len(risks) == 0 || risks[len(risks)-1].table != table {
+			risks = append(risks, toastRisk{table: table})
+		}
+		risk := &risks[len(risks)-1]
+		if !slices.Contains(risk.columns, column) {
+			risk.columns = append(risk.columns, column)
+		}
+		if partitioned && !slices.Contains(risk.partitions, leaf) {
+			risk.partitions = append(risk.partitions, leaf)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("postgres cdc: find unchanged TOAST risks: %w", err)
 	}
-	risks := make([]toastRisk, 0, len(found))
-	for _, risk := range found {
-		if selected, ok := s.selected[risk.table]; ok {
-			risk.columns = slices.DeleteFunc(risk.columns, func(name string) bool { return !slices.Contains(selected, name) })
-		}
-		if len(risk.columns) > 0 {
-			risks = append(risks, risk)
-		}
+	for i := range risks {
+		slices.Sort(risks[i].columns)
 	}
 	return risks, nil
 }

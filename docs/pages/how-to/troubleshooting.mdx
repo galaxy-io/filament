@@ -130,7 +130,7 @@ run.
   </Accordion>
   <Accordion title="Update fails on a large unchanged column">
     ```text Output
-    postgres cdc: unchanged TOAST column "body" on public.documents has no old value in the update at 0/1A2B3C4; set REPLICA IDENTITY FULL and then resync the table, or remove the column or the table from the pipeline
+    postgres cdc: unchanged TOAST column "body" on public.documents has no old value in the update at 0/1A2B3C4; set REPLICA IDENTITY FULL on the table, or on each partition of a partitioned table, and then resync it, or remove the column or the table from the pipeline
     ```
 
     **Cause.** An update left a large column unchanged, so PostgreSQL logged no
@@ -143,17 +143,25 @@ run.
 
     1. Keep the table and the column. Run
        `ALTER TABLE <table> REPLICA IDENTITY FULL;` first, then run the pipeline
-       with the table in `resync_resources`. The table is copied again and its
-       changes from before the copy are skipped. The other tables keep streaming
-       from where they stopped. An append destination receives the copied rows
+       with the table in `resync_resources`. On a partitioned table, run the
+       `ALTER TABLE` on each partition instead, because the parent's identity
+       doesn't reach its partitions. The table is copied again and its changes
+       from before the copy are skipped. The other tables keep streaming from
+       where they stopped. An append destination receives the copied rows
        again.
     2. Leave the large column out of the table's column selection. A continuous
        stream copies the table again without it.
     3. Remove the table from the pipeline. Add it back later to copy it again.
+       A pipeline needs at least one table, so this works only when the
+       pipeline has another.
 
     A stream with `snapshot_mode=none` has no copy to skip to, so a resync
     stops on the same update. Remove the table, let the stream run past the
-    update, then add the table back. Changes to it in between are missed.
+    update, then add the table back. Changes to it in between are missed. When
+    the table is the pipeline's only one, delete the pipeline and create it
+    again. The new pipeline reads from a new slot that starts at the current
+    WAL position, so it misses the changes in between too. Then drop the old
+    pipeline's slot if it remains, as under "WAL keeps growing on the source".
 
     The worker log names tables at risk before this happens, with event
     `postgres.cdc.toast_risk`.
