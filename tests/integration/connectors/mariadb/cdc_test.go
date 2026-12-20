@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 
@@ -468,22 +469,45 @@ func TestMariaDBChangeCaptureFailsWhenTheBinlogIsPurged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = rows.Close() }()
+		var count int
 		for rows.Next() {
 			if err := rows.Scan(&file, &size); err != nil {
 				t.Fatal(err)
 			}
+			count++
 		}
-		if err := rows.Close(); err != nil {
+		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
-		statements(ctx, t, db.RootDB, "PURGE BINARY LOGS TO '"+file+"'")
+		if count < 2 {
+			t.Fatalf("need at least two binlogs after rotation, found %d", count)
+		}
+
+		// MariaDB can leave a binlog in place while a replication connection
+		// is still closing. Confirm the purge before attempting to resume.
+		purgeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for {
+			statements(purgeCtx, t, db.RootDB, "PURGE BINARY LOGS TO '"+file+"'")
+			var oldest string
+			if err := db.RootDB.QueryRowContext(purgeCtx, "SHOW BINARY LOGS").Scan(&oldest, &size); err != nil {
+				t.Fatal(err)
+			}
+			if oldest == file {
+				break
+			}
+			select {
+			case <-purgeCtx.Done():
+				t.Fatalf("purge before %q left binlog %q in place", file, oldest)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
 		out := &testutil.CollectSink{}
 		defer out.Release()
-		err = c.read(ctx, out, 0)
-		if err == nil {
-			t.Fatal("the run passed over purged changes")
+		if err := c.read(ctx, out, 0); err == nil || !strings.Contains(err.Error(), "Could not find GTID state") {
+			t.Fatalf("error = %v, want a refusal of the purged position", err)
 		}
-		t.Log(err)
 	})
 }
 
