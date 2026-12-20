@@ -179,11 +179,6 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 		return err
 	}
-	// A heartbeat folds by max, so applying one twice is harmless. It leaves the
-	// mark alone so one sent after a terminal fact cannot hide that fact's retry.
-	if _, ok := f.Data.(events.HeartbeatEvent); ok {
-		return nil
-	}
 	// The mark advances in memory before the store write, so a failed write
 	// does not get the fact applied twice on redelivery within this process.
 	_, err = m.advance(ctx, f.Tenant, f.Run, msg.Seq())
@@ -193,24 +188,19 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 // foldTerminal promotes checkpoints and persists the terminal state before
 // advancing the dedup mark. A redelivery can retry an incomplete fold.
 func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pipeline, status string) error {
-	// Read the durable mark without caching a fold for an already ended run.
-	hw, _, err := m.ds.DedupHighWater(ctx, string(f.Tenant), f.Run)
+	folded, err := m.terminalFolded(ctx, f, seq)
 	if err != nil {
 		return err
 	}
-	if hw > 0 && seq <= hw {
+	if folded {
 		m.logDuplicate(f, seq)
 		return nil
 	}
 	if err := m.applyWithSeq(ctx, f, seq); err != nil {
 		return err
 	}
-	seen, err := m.advance(ctx, f.Tenant, f.Run, seq)
-	if err != nil {
+	if _, err := m.advance(ctx, f.Tenant, f.Run, seq); err != nil {
 		return err
-	}
-	if seen {
-		return nil
 	}
 	m.observeRowQuarantine(ctx, pipeline, f.Data)
 	if m.log != nil {
@@ -221,6 +211,25 @@ func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pi
 			filament.Field{Key: "status", Value: status})
 	}
 	return nil
+}
+
+// terminalFolded reports whether a terminal fact has nothing left to save. Being
+// at or below the dedup mark does not show that on its own, because a later fact
+// such as a skipped command can advance the mark past a fold that failed.
+func (m *Module) terminalFolded(ctx context.Context, f events.Fact, seq uint64) (bool, error) {
+	// Read the durable mark without caching a fold for an already ended run.
+	hw, _, err := m.ds.DedupHighWater(ctx, string(f.Tenant), f.Run)
+	if err != nil || hw == 0 || seq > hw {
+		return false, err
+	}
+	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
+	if err != nil && !errors.Is(err, filament.ErrNotFound) {
+		return false, err
+	}
+	// A fact from before the last resume belongs to an earlier execution.
+	// Otherwise a run that is still executing has no saved outcome.
+	executing := state.Status == filament.RunRequested || state.Status == filament.RunRunning
+	return seq < state.ResumeCommandSeq || !executing, nil
 }
 
 func (m *Module) logDuplicate(f events.Fact, seq uint64) {

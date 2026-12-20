@@ -169,30 +169,43 @@ func TestTrackerKeepsPendingTotalsWhenFlushFails(t *testing.T) {
 	}
 }
 
-// A worker can send a heartbeat after its terminal fact, so the heartbeat can
-// arrive between a failed terminal fold and its redelivery.
-func TestTrackerRetriesATerminalFactAfterALaterHeartbeat(t *testing.T) {
-	m, ds, _ := clocked(t)
-	ctx := context.Background()
+// A later fact can advance the dedup mark between a failed terminal fold and its
+// redelivery: a heartbeat the worker sent afterwards, or a cancel command that
+// arrives too late and is skipped.
+func TestTrackerRetriesATerminalFactAfterALaterFact(t *testing.T) {
 	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
-	deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
-	completed := fakeMsg{fact: events.NewFact(events.RunCompleted, env, events.RunCompletedEvent{Records: 5}), seq: 2}
+	for _, tc := range []struct {
+		name  string
+		later events.Fact
+	}{
+		{name: "heartbeat", later: events.NewFact(events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 1})},
+		{name: "skipped cancel", later: events.NewFact(events.RunCancelCommanded, env, events.RunCancelCommandedEvent{})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ds, _ := clocked(t)
+			ctx := context.Background()
+			deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
+			completed := fakeMsg{fact: events.NewFact(events.RunCompleted, env, events.RunCompletedEvent{Records: 5}), seq: 2}
 
-	ds.failSave = true
-	if err := m.onFact(ctx, completed); err == nil {
-		t.Fatal("completion folded despite a failed save")
-	}
-	ds.failSave = false
-	deliver(t, m, 3, events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 1})
-	if err := m.onFact(ctx, completed); err != nil {
-		t.Fatalf("redelivered completion: %v", err)
-	}
-	state, err := ds.Store.LoadRun(ctx, "t1", "r1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Status != filament.RunCompleted || state.Records != 5 || state.CPUSeconds != 1 {
-		t.Fatalf("run = status %v, %d records, %v cpu, want completed with 5 and 1", state.Status, state.Records, state.CPUSeconds)
+			ds.failSave = true
+			if err := m.onFact(ctx, completed); err == nil {
+				t.Fatal("completion folded despite a failed save")
+			}
+			ds.failSave = false
+			if err := m.onFact(ctx, fakeMsg{fact: tc.later, seq: 3}); err != nil {
+				t.Fatalf("later fact: %v", err)
+			}
+			if err := m.onFact(ctx, completed); err != nil {
+				t.Fatalf("redelivered completion: %v", err)
+			}
+			state, err := ds.Store.LoadRun(ctx, "t1", "r1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Status != filament.RunCompleted || state.Records != 5 {
+				t.Fatalf("run = status %v with %d records, want completed with 5", state.Status, state.Records)
+			}
+		})
 	}
 }
 
