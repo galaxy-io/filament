@@ -437,14 +437,25 @@ func awaitSDK[T any](ctx context.Context, p *persistentState, call func() (T, er
 			p.background.Done()
 		}
 	}()
+	var zero T
 	select {
 	case r := <-done:
+		// The result and the end of ctx can arrive together, and select may
+		// take either. A caller whose ctx ended must not use what it opened.
+		if err := ctx.Err(); err != nil && abandon != nil {
+			p.abandoned.Store(true)
+			p.background.Add(1)
+			go func() {
+				defer p.background.Done()
+				abandon(r.value, r.err)
+			}()
+			return zero, err
+		}
 		return r.value, r.err
 	case <-ctx.Done():
 		p.abandoned.Store(true)
 		p.background.Add(1)
 		close(gone)
-		var zero T
 		return zero, ctx.Err()
 	}
 }

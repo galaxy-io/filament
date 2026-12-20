@@ -852,3 +852,31 @@ func TestExactlyOnceOpenStopsWaitingWhenTheContextEnds(t *testing.T) {
 		t.Fatalf("stream opened late = %+v, want it closed", st)
 	}
 }
+
+// endedContext has ended, but its Done channel never fires: select sees only
+// a result that arrived at the same moment.
+type endedContext struct{ context.Context }
+
+func (endedContext) Done() <-chan struct{} { return nil }
+func (endedContext) Err() error            { return context.Canceled }
+
+// A stream that arrives together with the end of the caller's context is
+// closed, never handed to the caller, even when select takes the result.
+func TestExactlyOnceOpenThatRacesTheContextEndIsClosed(t *testing.T) {
+	p := newPersistentState()
+	stream := &fakePersistent{server: &fakePersistentServer{streams: map[string]*fakeServerStream{"stream-1": {open: true}}}, id: "stream-1"}
+	got, err := awaitSDK(endedContext{context.Background()}, p, func() (persistentStream, error) {
+		return stream, nil
+	}, func(s persistentStream, err error) {
+		if err == nil {
+			_ = s.Close()
+		}
+	})
+	if got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("awaitSDK = %v, %v; want the context's error", got, err)
+	}
+	p.background.Wait()
+	if stream.stream().open {
+		t.Fatal("the stream that raced the context's end was left open")
+	}
+}
