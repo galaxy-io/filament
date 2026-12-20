@@ -71,6 +71,10 @@ func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: marshal request: %w", err)
 	}
+	quarantined, err := json.Marshal(r.Quarantined)
+	if err != nil {
+		return fmt.Errorf("datastore/postgres: marshal run quarantine: %w", err)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: begin: %w", err)
@@ -95,6 +99,7 @@ func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
 		Error:             r.Error,
 		CpuSeconds:        r.CPUSeconds,
 		MemoryPeakBytes:   r.MemoryPeakBytes,
+		Quarantined:       quarantined,
 	})
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: save run: %w", err)
@@ -324,7 +329,7 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 			started:   fromTimestamptz(row.StartedAt),
 			ended:     fromTimestamptz(row.EndedAt),
 			updated:   fromTimestamptz(row.UpdatedAt),
-		}, row.Error, row.CpuSeconds, row.MemoryPeakBytes)
+		}, row.Error, row.CpuSeconds, row.MemoryPeakBytes, row.Quarantined)
 	if err != nil {
 		return filament.RunState{}, err
 	}
@@ -360,7 +365,7 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 		var (
 			runID, tenant, scheduleID, errMsg string
 			status                            int
-			req                               []byte
+			req, quarantined                  []byte
 			records, bytes                    int64
 			times                             runTimes
 			cpuSeconds                        float64
@@ -368,10 +373,10 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 		)
 		if err := rows.Scan(&runID, &tenant, &scheduleID, &status, &req, &records, &bytes,
 			&times.created, &times.scheduled, &times.requested, &times.started, &times.ended, &times.updated,
-			&errMsg, &cpuSeconds, &memoryPeakBytes, &total); err != nil {
+			&errMsg, &cpuSeconds, &memoryPeakBytes, &quarantined, &total); err != nil {
 			return nil, 0, fmt.Errorf("datastore/postgres: scan run: %w", err)
 		}
-		r, err := runFromRaw(runID, tenant, scheduleID, status, req, records, bytes, times, errMsg, cpuSeconds, memoryPeakBytes)
+		r, err := runFromRaw(runID, tenant, scheduleID, status, req, records, bytes, times, errMsg, cpuSeconds, memoryPeakBytes, quarantined)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -393,7 +398,7 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 }
 
 func listRunsQuery(f filament.RunFilter) (string, []any) {
-	q := `SELECT r.id, r.tenant_id, coalesce(r.schedule_id::text, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, count(*) OVER ()
+	q := `SELECT r.id, r.tenant_id, coalesce(r.schedule_id::text, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, r.quarantined, count(*) OVER ()
 	      FROM runs r LEFT JOIN pipelines p ON p.tenant_id = r.tenant_id AND p.id = r.pipeline_id`
 	args := []any{}
 	arg := func(v any) string {
@@ -489,7 +494,7 @@ type runTimes struct {
 	updated   *time.Time
 }
 
-func runFromRaw(runID, tenant, scheduleID string, status int, req []byte, records, bytes int64, times runTimes, errMsg string, cpuSeconds float64, memoryPeakBytes int64) (filament.RunState, error) {
+func runFromRaw(runID, tenant, scheduleID string, status int, req []byte, records, bytes int64, times runTimes, errMsg string, cpuSeconds float64, memoryPeakBytes int64, quarantined []byte) (filament.RunState, error) {
 	var r filament.RunState
 	r.Run = filament.RunID(runID)
 	r.Tenant = filament.TenantID(tenant)
@@ -508,6 +513,9 @@ func runFromRaw(runID, tenant, scheduleID string, status int, req []byte, record
 	r.EndedAt = times.ended
 	if err := json.Unmarshal(req, &r.Request); err != nil {
 		return filament.RunState{}, fmt.Errorf("datastore/postgres: unmarshal request: %w", err)
+	}
+	if err := json.Unmarshal(quarantined, &r.Quarantined); err != nil {
+		return filament.RunState{}, fmt.Errorf("datastore/postgres: unmarshal run quarantine: %w", err)
 	}
 	return r, nil
 }

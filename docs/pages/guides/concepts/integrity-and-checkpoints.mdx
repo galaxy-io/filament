@@ -102,8 +102,11 @@ namespace. Each row includes the run ID, source resource, primary key when
 available, the reason, and the row as JSON text. A checkpoint covers the rejected
 rows only after their entries are durable. A retry of the same run uses stable
 IDs to deduplicate entries. For keyless snapshots, identical rows are counted
-within each source part, so reordering rows within a part preserves their IDs.
+across the resource, so reordering rows or replanning shards preserves their IDs.
 
-The run and resource status details show the quarantine counts and the
-`run.completed` webhook includes counts by resource and reason. To recover rows,
-correct the source values or mapping and resync the affected resource.
+Run and resource details report quarantine counts after completion or a
+committed pause. A checkpointed resume carries those counts forward, and the
+`run.completed` webhook reports the run totals by resource and reason. After
+a failed attempt, check `_filament_quarantine` for any rows already committed.
+To recover rows, correct the source values or mapping and resync the affected
+resource.

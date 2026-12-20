@@ -83,10 +83,10 @@ func (m *Module) observeRowQuarantine(ctx context.Context, pipeline string, data
 	var summaries []events.RowQuarantineSummary
 	switch d := data.(type) {
 	case events.RunCompletedEvent:
-		summaries = d.Quarantined
+		summaries = d.QuarantineDelta
 	case events.RunPausedEvent:
 		if d.Committed {
-			summaries = d.Quarantined
+			summaries = d.QuarantineDelta
 		}
 	}
 	for _, summary := range summaries {
@@ -95,12 +95,19 @@ func (m *Module) observeRowQuarantine(ctx context.Context, pipeline string, data
 }
 
 func applyRowQuarantine(r *filament.RunState, summaries []events.RowQuarantineSummary) {
+	if summaries != nil {
+		r.Quarantined = summaries
+	}
+	summaries = r.Quarantined
 	if len(summaries) == 0 {
 		return
 	}
 	r.Error = events.QuarantineWarning(summaries, "")
 	for _, summary := range summaries {
 		resource := resourceRef(r, summary.Resource)
+		if resource.Status == filament.RunFailed {
+			continue
+		}
 		resource.Error = events.QuarantineWarning(summaries, summary.Resource)
 		if r.Status == filament.RunCompleted {
 			resource.Status = filament.RunCompleted

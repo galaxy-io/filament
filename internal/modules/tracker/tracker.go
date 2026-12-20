@@ -165,47 +165,16 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if err := m.flushTotals(ctx, f.Tenant, f.Run); err != nil {
 		return err
 	}
-	// Terminal folds promote checkpoints and are idempotent. Apply them before
-	// advancing the dedup high-water mark so a failed promotion can be retried.
 	if status, terminal := terminalFactStatus(f.Data); terminal {
-		if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
-			return err
-		}
-		seen, err := m.advance(ctx, f.Tenant, f.Run, msg.Seq())
-		if err != nil {
-			return err
-		}
-		if !seen {
-			m.observeRowQuarantine(ctx, info.pipeline, f.Data)
-		}
-		if m.log != nil {
-			if seen {
-				m.log.Debug("duplicate terminal fact reapplied",
-					filament.Field{Key: "event.name", Value: "tracker.fact.duplicate"},
-					filament.Field{Key: "fact_name", Value: f.Name},
-					filament.Field{Key: "run_id", Value: string(f.Run)},
-					filament.Field{Key: "stream_sequence", Value: msg.Seq()})
-			} else {
-				m.log.Info("run terminal state persisted",
-					filament.Field{Key: "event.name", Value: "tracker.run.terminal_persisted"},
-					filament.Field{Key: "tenant_id", Value: string(f.Tenant)},
-					filament.Field{Key: "run_id", Value: string(f.Run)},
-					filament.Field{Key: "status", Value: status})
-			}
-		}
-		return nil
+		return m.foldTerminal(ctx, f, msg.Seq(), info.pipeline, status)
 	}
-
-	// Check the high-water mark without advancing it, so a fold that fails is
-	// redelivered and applied instead of being skipped as already seen. Advance
-	// only after the fold succeeds, as the terminal path does.
 	hw, err := m.highWater(ctx, f.Tenant, f.Run)
 	if err != nil {
 		return err
 	}
 	if hw > 0 && msg.Seq() <= hw {
 		m.logDuplicate(f, msg.Seq())
-		return nil // already applied — idempotent no-op
+		return nil
 	}
 	if err := m.applyWithSeq(ctx, f, msg.Seq()); err != nil {
 		return err
@@ -214,6 +183,39 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	// does not get the fact applied twice on redelivery within this process.
 	_, err = m.advance(ctx, f.Tenant, f.Run, msg.Seq())
 	return err
+}
+
+// foldTerminal promotes checkpoints and persists the terminal state before
+// advancing the dedup mark. A redelivery can retry an incomplete fold.
+func (m *Module) foldTerminal(ctx context.Context, f events.Fact, seq uint64, pipeline, status string) error {
+	// Read the durable mark without caching a fold for an already ended run.
+	hw, _, err := m.ds.DedupHighWater(ctx, string(f.Tenant), f.Run)
+	if err != nil {
+		return err
+	}
+	if hw > 0 && seq <= hw {
+		m.logDuplicate(f, seq)
+		return nil
+	}
+	if err := m.applyWithSeq(ctx, f, seq); err != nil {
+		return err
+	}
+	seen, err := m.advance(ctx, f.Tenant, f.Run, seq)
+	if err != nil {
+		return err
+	}
+	if seen {
+		return nil
+	}
+	m.observeRowQuarantine(ctx, pipeline, f.Data)
+	if m.log != nil {
+		m.log.Info("run terminal state persisted",
+			filament.Field{Key: "event.name", Value: "tracker.run.terminal_persisted"},
+			filament.Field{Key: "tenant_id", Value: string(f.Tenant)},
+			filament.Field{Key: "run_id", Value: string(f.Run)},
+			filament.Field{Key: "status", Value: status})
+	}
+	return nil
 }
 
 func (m *Module) logDuplicate(f events.Fact, seq uint64) {
@@ -406,21 +408,23 @@ func (m *Module) completeRun(ctx context.Context, env events.Envelope, d events.
 		// The terminal fact carries the engine's authoritative totals.
 		r.Records = d.Records
 		r.Bytes = d.Bytes
-		applyRowQuarantine(r, d.Quarantined)
 		// resource.failed is best effort, so mark the failed resources
 		// here too or a lost one leaves the run looking complete.
 		for _, name := range d.FailedResources {
 			resourceRef(r, name).Status = filament.RunFailed
 		}
+		applyRowQuarantine(r, d.Quarantined)
 	})
 }
 
 func (m *Module) pauseRun(ctx context.Context, env events.Envelope, d events.RunPausedEvent) error {
 	return m.terminal(ctx, env, "paused", d.Committed, func(r *filament.RunState) {
 		r.Status = filament.RunPaused
+		var summaries []events.RowQuarantineSummary
 		if d.Committed {
-			applyRowQuarantine(r, d.Quarantined)
+			summaries = d.Quarantined
 		}
+		applyRowQuarantine(r, summaries)
 	})
 }
 

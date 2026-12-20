@@ -68,6 +68,13 @@ type RowRejection struct {
 	Message string
 }
 
+// RowQuarantineSummary counts committed rejections without their row values.
+type RowQuarantineSummary struct {
+	Resource string `json:"resource"`
+	Reason   string `json:"reason"`
+	Records  int64  `json:"records"`
+}
+
 // QuarantineEntry contains customer data. It is passed only to the sink.
 type QuarantineEntry struct {
 	ID        string

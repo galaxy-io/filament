@@ -44,8 +44,9 @@ type emitter struct {
 	res        map[string]*tally
 	// latestStream is the newest stream checkpoint seen per resource, merged
 	// from batch.written; it is what the run asks the source to acknowledge.
-	latestStream  map[string]filament.Checkpoint
-	rowQuarantine []events.RowQuarantineSummary
+	latestStream        map[string]filament.Checkpoint
+	rowQuarantine       []events.RowQuarantineSummary
+	committedQuarantine []events.RowQuarantineSummary
 }
 
 type tally struct {
@@ -67,6 +68,7 @@ func (e *emitter) seedProgress(state filament.RunState) {
 	e.mu.Lock()
 	e.runRecords = state.Records
 	e.runBytes = state.Bytes
+	e.committedQuarantine = slices.Clone(state.Quarantined)
 	progressedResources := 0
 	for _, resource := range state.Resources {
 		if resource.Records == 0 && resource.Bytes == 0 {
@@ -368,31 +370,20 @@ func (e *emitter) dropResource(resource string) {
 	delete(e.latestStream, resource)
 }
 
-// completedExcept is completed for a run that isolated resource failures: the
-// healthy resources complete and run.completed names the failed ones. Their
-// resource.failed facts were published before the sink committed.
-func (e *emitter) completedExcept(healthy, failed []string) {
-	defer e.finish()()
-	for _, res := range healthy {
-		records, bytes := e.resourceTally(res)
-		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
-	}
-	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes, FailedResources: failed, Quarantined: e.rowQuarantine})
-}
-
-// completed publishes the run's success terminals — per-resource completions
-// with their tallies, then run.completed with the run totals — detached from
-// run cancellation. Call only after the sink commit has returned, so commit
-// time is charged to the run rather than the terminal-publish window.
-func (e *emitter) completed(resources []string) {
+// completed publishes resource completions followed by the run's final
+// counters. Call after Commit so the quarantine summary covers durable rows.
+func (e *emitter) completed(resources, failed []string) {
 	defer e.finish()()
 	for _, res := range resources {
 		records, bytes := e.resourceTally(res)
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes, Quarantined: e.rowQuarantine})
+	emit(e, events.RunCompleted, "", events.RunCompletedEvent{
+		Records: records, Bytes: bytes, FailedResources: failed,
+		Quarantined:     events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine),
+		QuarantineDelta: e.rowQuarantine,
+	})
 }
 
 func (e *emitter) controlled(signal controlSignal) bool {
@@ -410,9 +401,10 @@ func (e *emitter) controlled(signal controlSignal) bool {
 
 func (e *emitter) paused(committed bool) {
 	defer e.finish()()
-	data := events.RunPausedEvent{Committed: committed}
+	data := events.RunPausedEvent{Committed: committed, Quarantined: e.committedQuarantine}
 	if committed {
-		data.Quarantined = e.rowQuarantine
+		data.Quarantined = events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine)
+		data.QuarantineDelta = e.rowQuarantine
 	}
 	emit(e, events.RunPaused, "", data)
 }

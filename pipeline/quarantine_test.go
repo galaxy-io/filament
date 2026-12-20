@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,11 @@ func runRowQuarantine(t *testing.T, sink filament.Sink, limit, batchRows int, id
 	for _, id := range ids {
 		rows = append(rows, row{resource: "source", id: id, meta: filament.RowMeta{Coarse: true}})
 	}
+	return runPartitionedQuarantine(t, sink, limit, batchRows, nil, [][]row{rows})
+}
+
+func runPartitionedQuarantine(t *testing.T, sink filament.Sink, limit, batchRows int, committed []filament.RowQuarantineSummary, parts [][]row) (*Pipeline, []events.Fact, error) {
+	t.Helper()
 	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
 	policy.DestinationResource = "target"
 	facts := &collector{}
@@ -59,10 +65,26 @@ func runRowQuarantine(t *testing.T, sink filament.Sink, limit, batchRows int, id
 		Tenant: "t1", Run: "r1", Sink: sink, Emit: facts.emit,
 		WritePolicies: map[string]filament.WritePolicy{"source": policy},
 		Options:       filament.RunOptions{BatchMaxRows: batchRows}, FlushInterval: time.Hour,
-		RowQuarantineLimit: limit,
+		RowQuarantineLimit: limit, CommittedQuarantine: committed,
 	})
 	p.Start(context.Background())
-	p.CloseIngest(push(p.Records(), rows))
+	extractErr := func() error {
+		for part, rows := range parts {
+			w, err := p.Records().Builder("source", part, schema)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				w.Int64(row.id)
+				w.String("x")
+				if err := w.EndRow(row.meta); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}()
+	p.CloseIngest(extractErr)
 	err := p.Wait()
 	return p, facts.events(), err
 }
@@ -141,25 +163,65 @@ func TestRowQuarantineFailureStopsCheckpoint(t *testing.T) {
 	}
 }
 
-func TestRowQuarantineReplayIgnoresBatchBoundariesAndOrder(t *testing.T) {
+func TestRowQuarantineReplayIgnoresShardLayoutAndOrder(t *testing.T) {
 	first, replay := new(rowRejectingSink), new(rowRejectingSink)
-	_, _, err := runRowQuarantine(t, first, 2, 2, 1, -2, -2)
+	_, _, err := runPartitionedQuarantine(t, first, 3, 2, nil, [][]row{
+		{{id: 1}, {id: -2}},
+		{{id: -2}, {id: -3}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = runRowQuarantine(t, replay, 2, 3, -2, -2, 1)
+	_, _, err = runPartitionedQuarantine(t, replay, 3, 3, nil, [][]row{
+		{{id: -3}, {id: -2}, {id: -2}, {id: 1}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.rejected) != 2 || len(replay.rejected) != 2 {
-		t.Fatalf("expected two rejects in each read, got %d and %d", len(first.rejected), len(replay.rejected))
-	}
-	if first.rejected[0].ID == first.rejected[1].ID {
-		t.Fatal("distinct identical source records share one ID")
-	}
-	for i, entry := range first.rejected {
-		if entry.ID != replay.rejected[i].ID {
-			t.Fatalf("replayed entry %d changed identity", i)
+	ids := func(entries []filament.QuarantineEntry) []string {
+		out := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			out = append(out, entry.ID)
 		}
+		slices.Sort(out)
+		return out
+	}
+	firstIDs, replayIDs := ids(first.rejected), ids(replay.rejected)
+	if len(firstIDs) != 3 || len(slices.Compact(slices.Clone(firstIDs))) != 3 || !slices.Equal(firstIDs, replayIDs) {
+		t.Fatalf("quarantine IDs changed across replay or collapsed duplicates: %v -> %v", firstIDs, replayIDs)
+	}
+}
+
+func TestQuarantineDistinguishesIdenticalRowsOnResumedCursor(t *testing.T) {
+	prior := []filament.RowQuarantineSummary{{Resource: "source", Reason: "invalid_value", Records: 1}}
+	for _, tc := range []struct {
+		name        string
+		first, next filament.RowMeta
+	}{
+		{name: "source row keys", first: filament.RowMeta{Key: []string{"1"}}, next: filament.RowMeta{Key: []string{"2"}}},
+		{name: "opaque checkpoint", first: filament.RowMeta{}, next: filament.RowMeta{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after, retry := new(rowRejectingSink), new(rowRejectingSink), new(rowRejectingSink)
+			tests := []struct {
+				sink      *rowRejectingSink
+				meta      filament.RowMeta
+				committed []filament.RowQuarantineSummary
+			}{
+				{before, tc.first, nil}, {after, tc.next, prior}, {retry, tc.next, prior},
+			}
+			for _, test := range tests {
+				_, _, err := runPartitionedQuarantine(t, test.sink, 1, 2, test.committed, [][]row{{{id: -2, meta: test.meta}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(test.sink.rejected) != 1 {
+					t.Fatalf("expected one rejection, got %v", test.sink.rejected)
+				}
+			}
+			if before.rejected[0].ID == after.rejected[0].ID || after.rejected[0].ID != retry.rejected[0].ID {
+				t.Fatal("resume must distinguish the second row and a retry must retain its ID")
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ package iceberg
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -174,6 +175,14 @@ func parseDecimalText(value string, precision, scale int32) (decimal128.Num, err
 	switch strings.ToLower(strings.TrimLeft(value, "+-")) {
 	case "nan", "inf", "infinity":
 		return decimal128.Num{}, fmt.Errorf("non-finite decimal")
+	}
+	// Arrow converts to a big.Int before checking for overflow. Reject
+	// scientific notation of excessive magnitude before that allocation.
+	if strings.ContainsAny(value, "eEpP") {
+		number, _, err := big.ParseFloat(value, 10, 128, big.ToNearestEven)
+		if err != nil || number.IsInf() || number.MantExp(nil) > 128 {
+			return decimal128.Num{}, fmt.Errorf("decimal exponent is out of range")
+		}
 	}
 	return decimal128.FromString(value, precision, scale)
 }

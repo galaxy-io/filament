@@ -32,6 +32,18 @@ type rowQuarantine struct {
 	counts      map[string]int
 	reasons     map[string]map[string]int64
 	occurrences map[[32]byte]int
+	committed   map[string]int64
+}
+
+func committedQuarantineCounts(limit int, summaries []filament.RowQuarantineSummary) map[string]int64 {
+	if limit <= 0 || len(summaries) == 0 {
+		return nil
+	}
+	counts := make(map[string]int64)
+	for _, summary := range summaries {
+		counts[summary.Resource] += summary.Records
+	}
+	return counts
 }
 
 // quarantineRows returns an owned filtered batch when any rows were rejected.
@@ -64,12 +76,12 @@ func (p *Pipeline) quarantineRows(ctx context.Context, b *arrowbatch.Batch, poli
 	if err != nil {
 		return nil, err
 	}
+	defer good.Release()
 	if err := p.writeQuarantine(ctx, sink, b, rejections); err != nil {
-		good.Release()
 		return nil, err
 	}
 	p.rowQuarantine.record(b.Resource, rejections)
-	return good, nil
+	return good.Retain(), nil
 }
 
 func (q *rowQuarantine) reserve(resource string, count int) error {
@@ -191,13 +203,20 @@ func (q *rowQuarantine) entry(run filament.RunID, b *arrowbatch.Batch, bad filam
 	if err != nil {
 		return filament.QuarantineEntry{}, err
 	}
-	// The full payload distinguishes changes to the same key. For a keyless
-	// snapshot, count identical rows in each part so their IDs survive changes
-	// in row order and batch boundaries across a replay.
-	identity := []string{string(run), b.Resource, operation, string(rowJSON)}
+	// The payload distinguishes different contents of the same key. If a
+	// transform removed the key, use the source's cursor key when available.
+	identity := []any{string(run), b.Resource, operation, string(rowJSON)}
 	keyless := len(key) == 0 || len(key) != len(keys)
 	if keyless {
-		identity = append(identity, strconv.Itoa(b.Part))
+		if sourceKey := b.RowKey(bad.Index); len(sourceKey) > 0 {
+			identity = append(identity, sourceKey)
+			keyless = false
+		} else if prior := q.committed[b.Resource]; prior > 0 {
+			// Only checkpointed pauses commit a prefix of a read. Rows in the
+			// next interval can match a row in that prefix, so count them in
+			// a separate namespace. A full snapshot retry starts at zero.
+			identity = append(identity, prior)
+		}
 	}
 	encoded, err := json.Marshal(identity)
 	if err != nil {
@@ -205,6 +224,8 @@ func (q *rowQuarantine) entry(run filament.RunID, b *arrowbatch.Batch, bad filam
 	}
 	id := sha256.Sum256(encoded)
 	if keyless {
+		// The multiset of IDs belongs to the resource, independent of shard
+		// splits or scheduling during a full snapshot replay.
 		id = q.withOccurrence(id)
 	}
 	return filament.QuarantineEntry{

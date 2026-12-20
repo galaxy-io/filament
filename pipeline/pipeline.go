@@ -78,6 +78,8 @@ type Config struct {
 	Failures FailurePolicy
 	// RowQuarantineLimit enables sink-side quarantine when positive.
 	RowQuarantineLimit int
+	// CommittedQuarantine contains prior committed counts for this run.
+	CommittedQuarantine []filament.RowQuarantineSummary
 }
 
 // FunctionBatch sizes and parallelizes alchemy calls; zero fields take the defaults.
@@ -198,7 +200,7 @@ func New(cfg Config) *Pipeline {
 		sink:             cfg.Sink,
 		emit:             emit,
 		writePolicies:    cfg.WritePolicies,
-		opts:             arrowbatch.Options{MaxRows: rows, MaxBytes: bytes},
+		opts:             arrowbatch.Options{MaxRows: rows, MaxBytes: bytes, RetainRowKeys: cfg.RowQuarantineLimit > 0},
 		flushIvl:         ivl,
 		writers:          writers,
 		log:              cfg.Log,
@@ -220,7 +222,9 @@ func New(cfg Config) *Pipeline {
 		tickDone:         make(chan struct{}),
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
-		rowQuarantine:    rowQuarantine{limit: cfg.RowQuarantineLimit},
+		rowQuarantine: rowQuarantine{
+			limit: cfg.RowQuarantineLimit, committed: committedQuarantineCounts(cfg.RowQuarantineLimit, cfg.CommittedQuarantine),
+		},
 	}
 }
 

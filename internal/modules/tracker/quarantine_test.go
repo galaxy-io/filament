@@ -2,6 +2,7 @@ package tracker
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,5 +30,60 @@ func TestCompletedRunReportsQuarantinedRows(t *testing.T) {
 	}
 	if len(state.Resources) != 1 || state.Resources[0].Status != filament.RunCompleted || !strings.Contains(state.Resources[0].Error, "invalid_decimal") || !strings.Contains(state.Resources[0].Error, "invalid_uuid") {
 		t.Fatalf("unexpected resource warnings: %+v", state.Resources)
+	}
+}
+
+func TestQuarantineSurvivesResumeAndStalePauseDelivery(t *testing.T) {
+	m, ds, _ := isolationRun(t)
+	ctx := context.Background()
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	prior := []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 2}}
+	pause := events.RunPausedEvent{Committed: true, Quarantined: prior, QuarantineDelta: prior}
+	deliver(t, m, 1, events.RunPaused, env, pause)
+	deliver(t, m, 2, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+	deliver(t, m, 3, events.RunStarted, env, events.RunStartedEvent{})
+	deliver(t, m, 1, events.RunPaused, env, pause)
+	state, err := ds.LoadRun(ctx, env.Tenant, env.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunRunning || !slices.Equal(state.Quarantined, prior) {
+		t.Fatalf("old pause changed resumed state: status=%d quarantined=%v", state.Status, state.Quarantined)
+	}
+
+	totals := []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 3}}
+	deliver(t, m, 4, events.RunPaused, env, events.RunPausedEvent{
+		Committed: true, Quarantined: totals,
+		QuarantineDelta: []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 1}},
+	})
+	deliver(t, m, 5, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+	deliver(t, m, 6, events.RunStarted, env, events.RunStartedEvent{})
+	deliver(t, m, 7, events.RunCompleted, env, events.RunCompletedEvent{Quarantined: totals})
+	deliver(t, m, 4, events.RunPaused, env, pause)
+	state, err = ds.LoadRun(ctx, env.Tenant, env.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunCompleted || !slices.Equal(state.Quarantined, totals) || !strings.Contains(state.Error, "3 rows quarantined") {
+		t.Fatalf("unexpected completed state: %+v", state)
+	}
+}
+
+func TestQuarantineWarningPreservesResourceFailure(t *testing.T) {
+	m, ds, _ := isolationRun(t)
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	resource := env
+	resource.Resource = "users"
+	deliver(t, m, 1, events.ResourceFailed, resource, events.ResourceFailedEvent{Error: "read failed"})
+	deliver(t, m, 2, events.RunCompleted, env, events.RunCompletedEvent{
+		FailedResources: []string{"users"},
+		Quarantined:     []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 1}},
+	})
+	state, err := ds.LoadRun(context.Background(), env.Tenant, env.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Resources) != 1 || state.Resources[0].Status != filament.RunFailed || state.Resources[0].Error != "read failed" {
+		t.Fatalf("quarantine overwrote resource failure: %+v", state.Resources)
 	}
 }

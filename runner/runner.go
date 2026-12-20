@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/galaxy-io/filament"
@@ -316,8 +317,9 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			CDC:          plan.RequiresCDC,
 			CDCAppend:    filament.IsCDCAppend(spec.IngestionTypes),
 		},
-		Failures:           failurePolicy(spec, plan, src, snk),
-		RowQuarantineLimit: quarantineLimit,
+		Failures:            failurePolicy(spec, plan, src, snk),
+		RowQuarantineLimit:  quarantineLimit,
+		CommittedQuarantine: em.committedQuarantine,
 	})
 	p.Start(ctx)
 
@@ -404,9 +406,9 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	}
 	publishCommitBytes(em, snk)
 	if len(quarantined) > 0 {
-		em.completedExcept(healthyResources(resources, quarantined), pipeline.QuarantinedResources(quarantined))
+		em.completed(healthyResources(resources, quarantined), pipeline.QuarantinedResources(quarantined))
 	} else {
-		em.completed(resources)
+		em.completed(resources, nil)
 	}
 	acknowledgeDurableChanges(ctx, deps, spec, src, em.streamCheckpoints())
 	cleanupRetiredReplicationStreams(ctx, deps, spec, src)
@@ -491,6 +493,9 @@ func seedEmitterProgress(ctx context.Context, ds filament.DataStore, tenant fila
 		return err
 	}
 	if state.Status == filament.RunPartial {
+		// A partial attempt's written counters are attempt-local, but it
+		// can follow a pause whose quarantine already committed.
+		em.committedQuarantine = slices.Clone(state.Quarantined)
 		return nil
 	}
 	em.seedProgress(state)

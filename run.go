@@ -361,6 +361,8 @@ type RunState struct {
 	Resources []ResourceState
 	Records   int64
 	Bytes     int64
+	// Quarantined holds the summaries published at the last committed boundary.
+	Quarantined []RowQuarantineSummary
 
 	// Lifecycle stamps, first-write-wins in the store. Created on insert,
 	// scheduled at the occurrence's fire time, requested when run.requested is

@@ -16,9 +16,10 @@ import (
 // Batch must be passed by pointer. On successful handoff, ownership transfers to
 // the receiver; callers retain ownership when a handoff returns an error.
 type Batch struct {
-	refs atomic.Int64
-	rows arrow.RecordBatch
-	ops  Operations
+	refs    atomic.Int64
+	rows    arrow.RecordBatch
+	ops     Operations
+	rowKeys [][]string
 
 	Resource string
 	Part     int
@@ -44,6 +45,7 @@ func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 	out := &Batch{
 		rows:     rows,
 		ops:      b.ops,
+		rowKeys:  b.rowKeys,
 		Resource: b.Resource,
 		Part:     b.Part,
 		Seq:      b.Seq,
@@ -85,6 +87,15 @@ func (b *Batch) Op(i int) rowmodel.Operation {
 	return b.ops.At(i)
 }
 
+// RowKey returns the borrowed cursor key for row i, if the builder retained
+// it. Callers must not modify the slice.
+func (b *Batch) RowKey(i int) []string {
+	if b.rowKeys == nil {
+		return nil
+	}
+	return b.rowKeys[i]
+}
+
 // SeqString returns Seq as a base-10 token for subjects and dedup keys.
 func (b *Batch) SeqString() string { return strconv.FormatUint(b.Seq, 10) }
 
@@ -115,6 +126,7 @@ func (b *Batch) Release() {
 			b.rows = nil
 		}
 		b.ops = Operations{}
+		b.rowKeys = nil
 		b.Control = nil
 	}
 }

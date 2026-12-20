@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,33 @@ func newTestStore(t *testing.T) *postgres.Store {
 		t.Fatalf("EnsureTenant: %v", err)
 	}
 	return store
+}
+
+func TestStore_RunQuarantineSurvivesResume(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	run := filament.RunState{
+		Run: runOne, Tenant: tenantA, Status: filament.RunPaused,
+		Quarantined: []filament.RowQuarantineSummary{{Resource: "orders", Reason: "invalid_decimal", Records: 2}},
+	}
+	if err := store.SaveRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := store.TransitionRun(ctx, run.Tenant, run.Run, []filament.RunStatus{filament.RunPaused}, filament.RunRequested,
+		filament.RunTransitionOptions{ResetExecution: true, PreserveProgress: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(resumed.Quarantined, run.Quarantined) {
+		t.Fatalf("resume quarantine = %v, want %v", resumed.Quarantined, run.Quarantined)
+	}
+	runs, _, err := store.ListRuns(ctx, filament.RunFilter{Tenant: tenantA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || !slices.Equal(runs[0].Quarantined, run.Quarantined) {
+		t.Fatalf("listed runs lost quarantine: %v", runs)
+	}
 }
 
 func TestStore_RunLifecycle(t *testing.T) {

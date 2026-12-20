@@ -90,3 +90,14 @@ func TestQuarantineDecimalAndReplay(t *testing.T) {
 		t.Fatalf("quarantined rows after replay = %d, want 2", got)
 	}
 }
+
+func TestQuarantineRejectsOversizedDecimalExponents(t *testing.T) {
+	for _, value := range []string{"1e1000000000", "1p1000000000", "-Inf"} {
+		if _, err := parseDecimalText(value, 38, 9); err == nil {
+			t.Errorf("%s unexpectedly fit in decimal(38,9)", value)
+		}
+	}
+	if _, err := parseDecimalText("1e3", 38, 9); err != nil {
+		t.Fatalf("representable scientific notation failed: %v", err)
+	}
+}

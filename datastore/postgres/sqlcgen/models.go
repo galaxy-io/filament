@@ -254,6 +254,7 @@ type Run struct {
 	UpdatedAt         pgtype.Timestamptz
 	LastCommittedAt   pgtype.Timestamptz
 	ResumeCommandSeq  int64
+	Quarantined       []byte
 }
 
 type RunDedupSeen struct {

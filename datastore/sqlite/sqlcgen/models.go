@@ -162,6 +162,7 @@ type Run struct {
 	CreatedAt         int64
 	UpdatedAt         int64
 	ResumeCommandSeq  int64
+	Quarantined       string
 }
 
 type RunDedupSeen struct {
