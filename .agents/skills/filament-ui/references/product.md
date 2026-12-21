@@ -146,7 +146,7 @@ The calls an engineer would otherwise guess at. Each follows from the flows abov
 | How live? | **Poll only while something is active** (a run running, a schedule about to fire), through the query's `refetchInterval` function. Otherwise rely on focus refetch. Streams only for a run's activity feed. |
 | Confirm? | Only for delete and for anything that drops data or credentials, by typed name. Never for run, rename or save. |
 | Timestamps? | **Relative with an absolute tooltip** in lists, cards and banners ("3m ago", tooltip with the local date, time and zone). **Absolute** in drawers, detail rows and run info. Proto `0n` is `EMPTY_VALUE`. |
-| Failure text? | **Stacked.** A plain one-line summary, then the server's raw message in mono, selectable, always visible. Toasts carry the raw message as their description through `getErrorMessage`. |
+| Failure text? | **Stacked.** A plain one-line summary, then the server's raw message in mono, selectable, always visible. Toasts carry the raw message as their description through `getErrorMessage`. A refused call is the one exception. Its toast says the person has no access and to ask an admin. |
 | Bulk actions or row selection? | **Ask first.** No table has selection today. Propose the design and wait for a yes. |
 | Category color? | From the **one registry map** of domain concept to `RoleColor`. Transforms are blue, schedules are yellow. A new concept gets an entry there, never a hue picked in a feature. |
 | Status color? | Only for status, through `variant` or the run hue map. A healthy screen is monochrome. |

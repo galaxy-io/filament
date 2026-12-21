@@ -28,7 +28,7 @@ import {
   useSuspenseGetPipelineQuery,
 } from "@/api/queries/pipelines";
 
-import { toConfirmError } from "@/utils/errors";
+import { mapAccessDeniedError } from "@/utils/errors";
 
 const PipelineSettingsPageDanger: FC = () => {
   const navigate = useFilamentNavigate();
@@ -49,7 +49,7 @@ const PipelineSettingsPageDanger: FC = () => {
     onConfirm: (_, { onSuccess, onError }) =>
       deletePipeline(create(DeletePipelineRequestSchema, { id }), {
         onSuccess,
-        onError: (error) => onError(toConfirmError(error)),
+        onError: (error) => onError(mapAccessDeniedError(error)),
       }),
     onConfirmed: () => {
       void navigate({ to: FilamentPath.PIPELINES, replace: true });

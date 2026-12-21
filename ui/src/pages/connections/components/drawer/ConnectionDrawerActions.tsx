@@ -18,7 +18,7 @@ import { Flow } from "@/module/types";
 
 import { useDeleteConnectionMutation } from "@/api/queries/connections";
 
-import { toConfirmError } from "@/utils/errors";
+import { mapAccessDeniedError } from "@/utils/errors";
 
 interface ConnectionDrawerActionsProps {
   connection: Connection;
@@ -47,7 +47,7 @@ const ConnectionDrawerActions: FC<ConnectionDrawerActionsProps> = ({
     onConfirm: (c, { onSuccess, onError }) =>
       deleteConnection(create(DeleteConnectionRequestSchema, { id: c.id }), {
         onSuccess,
-        onError: (error) => onError(toConfirmError(error)),
+        onError: (error) => onError(mapAccessDeniedError(error)),
       }),
     onConfirmed: onClose,
   });
