@@ -927,3 +927,18 @@ func TestExactlyOnceAttemptWithoutRepeatsKeepsItsStream(t *testing.T) {
 		t.Fatalf("evidence = %+v, streams created %d", e, server.created)
 	}
 }
+
+// Only exactly_once needs a source whose replay repeats its rows, so a
+// continuous run plans it only with such a source.
+func TestExactlyOnceRequiresARepeatableReplay(t *testing.T) {
+	s := &Sink{}
+	for delivery, want := range map[string]bool{"": false, "at_least_once": false, "exactly_once": true, " exactly_once ": true} {
+		got, err := s.RequiresRepeatableReplay(filament.NewConfig(map[string]any{"delivery": delivery}))
+		if err != nil || got != want {
+			t.Fatalf("delivery %q: %v, %v, want %v", delivery, got, err, want)
+		}
+	}
+	if _, err := s.RequiresRepeatableReplay(filament.NewConfig(map[string]any{"delivery": "twice"})); err == nil {
+		t.Fatal("unknown delivery accepted")
+	}
+}

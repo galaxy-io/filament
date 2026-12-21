@@ -90,6 +90,15 @@ type EpochBounded interface {
 	EpochBoundary(cfg Config) (Boundary, error)
 }
 
+// ReplayBound is the optional sink contract for a sink whose pipeline config
+// can promise a guarantee that only holds when a replay repeats the records
+// it replays, such as exactly-once delivery that skips what a replay already
+// landed. A continuous run whose source does not declare ReplayRepeatable
+// fails planning when RequiresRepeatableReplay reports true.
+type ReplayBound interface {
+	RequiresRepeatableReplay(cfg Config) (bool, error)
+}
+
 // EvidenceSink is the optional sink contract for destination-owned state that
 // a continuous epoch certifies together with its source positions, such as a
 // destination stream's identity and the last offset a commit made durable.
