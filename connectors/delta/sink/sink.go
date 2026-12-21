@@ -75,8 +75,9 @@ type table struct {
 	mu   sync.Mutex
 	log  *deltalog.Table
 	snap *deltalog.Snapshot
-	// seen is the last version this session read in EnsureSchema or
-	// committed. A replace fails if another writer committed after it.
+	// seen is the version this session read in its first EnsureSchema, or
+	// the last one it committed on top of that. A replace fails if another
+	// writer committed after it.
 	seen       int64
 	mode       writeMode
 	primaryKey []string

@@ -148,8 +148,10 @@ func (d *dataFiles) open(ctx context.Context, schema *arrow.Schema) error {
 	rel := fmt.Sprintf("part-00000-%s-c000.snappy.parquet", uuid.NewString())
 	key := d.table.Key(rel)
 	// The file outlives the Apply that starts it, so only discard, or the
-	// Apply or Commit working on it, cancels it.
+	// Apply or Commit working on it, cancels it. Starting it writes the
+	// Parquet header to the upload, which this Apply can cancel too.
 	fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer context.AfterFunc(ctx, cancel)()
 	w, err := d.store.Create(fctx, key)
 	if err != nil {
 		cancel()
