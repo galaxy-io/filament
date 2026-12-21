@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/galaxy-io/filament/schema"
+
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -50,11 +52,13 @@ type RunSpec struct {
 	// resource uses the sink's defaults.
 	SinkConfigs map[string]map[string]any
 	// Resync names resources read from the beginning again by this run.
-	Resync    []string
-	Source    Ref
-	Sink      Ref
-	Resources []string
-	Selectors []string
+	Resync        []string
+	Source        Ref
+	Sink          Ref
+	Resources     []string
+	Selectors     []string
+	SchemaReviews map[string]schema.Review `json:",omitempty"`
+	PendingTables []string                 `json:",omitempty"`
 	// IngestionTypes maps each resource to its ingestion type; the "" entry is
 	// the route default for resources not explicitly listed.
 	IngestionTypes map[string]IngestionType
@@ -125,6 +129,8 @@ type RunRequest struct {
 	SinkConnectionID   string
 	Resources          []string
 	Selectors          []string
+	SchemaReviews      map[string]schema.Review `json:",omitempty"`
+	PendingTables      []string                 `json:",omitempty"`
 	// IngestionTypes maps each resource to its ingestion type; the "" entry is
 	// the route default for resources not explicitly listed.
 	IngestionTypes  map[string]IngestionType
@@ -412,6 +418,10 @@ const (
 	// Owned entirely by the control plane: the scheduler creates it and promotes
 	// it to RunRequested at fire; nothing downstream ever sees it.
 	RunScheduled
+	// ResourceAwaitingReview is a resource-only status. No writes were started.
+	ResourceAwaitingReview
+	// ResourceSchemaRejected is a table held by a saved decision.
+	ResourceSchemaRejected
 )
 
 // Workload is what a dispatcher can prove about the worker it launched for a
@@ -1039,7 +1049,7 @@ func (s RunState) ExecutionSpec() RunSpec {
 		Partitions:        r.Partitions,
 		SinkConfigs:       r.SinkConfigs,
 		Resync:            r.Resync,
-		Source:            r.Source, Sink: r.Sink, Resources: r.Resources, Selectors: r.Selectors,
+		Source:            r.Source, Sink: r.Sink, Resources: r.Resources, Selectors: r.Selectors, PendingTables: r.PendingTables, SchemaReviews: r.SchemaReviews,
 		IngestionTypes: r.IngestionTypes, Options: r.Options,
 		WorkerConfiguration: r.WorkerConfiguration,
 		WritePolicies:       r.WritePolicies,

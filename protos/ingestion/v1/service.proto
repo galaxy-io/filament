@@ -333,6 +333,19 @@ service IngestionService {
   }
 
   // Runs; compile + submit a pipeline, then list / snapshot / signal.
+  rpc CheckPipelineSchema(CheckPipelineSchemaRequest) returns (CheckPipelineSchemaResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "pipeline"
+      action: ACTION_INVOKE
+      id_field: "pipeline_id"
+    };
+  }
+  rpc ListSchemaReviews(ListSchemaReviewsRequest) returns (ListSchemaReviewsResponse) {
+    option (latchkey.v1.requires) = {
+      kind: "pipeline"
+      action: ACTION_READ
+    };
+  }
   rpc RunPipeline(RunPipelineRequest) returns (RunPipelineResponse) {
     option (latchkey.v1.requires) = {
       kind: "pipeline"
@@ -350,6 +363,12 @@ service IngestionService {
       action: ACTION_UPDATE
       id_field: "pipeline_id"
       if_set: "resync_resources"
+    };
+    option (latchkey.v1.requires) = {
+      kind: "pipeline"
+      action: ACTION_UPDATE
+      id_field: "pipeline_id"
+      if_set: "new_generation_tokens"
     };
   }
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {

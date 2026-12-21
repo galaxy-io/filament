@@ -26,7 +26,7 @@ func (e *resourceError) Unwrap() error { return e.err }
 // schemas for each named resource. It is a no-op when the sink isn't
 // schema-aware. A transform is applied to the source schema before the CDC and
 // audit shaping, so the DDL matches what the pipeline writes.
-func ensureSchemas(ctx context.Context, snk filament.Sink, spec *filament.RunSpec, schemas map[string]rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, conformance *pipeline.Conformance, p *pipeline.Pipeline) error {
+func ensureSchemas(ctx context.Context, em *emitter, snk filament.Sink, spec *filament.RunSpec, schemas map[string]rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, conformance *pipeline.Conformance, p *pipeline.Pipeline) error {
 	sch, ok := snk.(filament.Schematized)
 	if !ok {
 		return nil
@@ -38,7 +38,7 @@ func ensureSchemas(ctx context.Context, snk filament.Sink, spec *filament.RunSpe
 		return err
 	}
 	for _, res := range spec.Resources {
-		if err := ensureSchema(ctx, sch, *spec, schemas[res], def, contracts, conformance, res); err != nil {
+		if err := ensureSchema(ctx, em, sch, *spec, schemas[res], def, contracts, conformance, res); err != nil {
 			failure := &resourceError{resource: res, err: err}
 			var block *schemadrift.BlockError
 			if ctx.Err() != nil || !errors.As(err, &block) || block.Resource != destinationOf(*spec, res) {
@@ -64,7 +64,8 @@ func filterPreparation(spec *filament.RunSpec, p *pipeline.Pipeline) error {
 	return nil
 }
 
-func ensureSchema(ctx context.Context, sch filament.Schematized, spec filament.RunSpec, schema rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, conformance *pipeline.Conformance, res string) error {
+func ensureSchema(ctx context.Context, em *emitter, sch filament.Schematized, spec filament.RunSpec, schema rowmodel.Schema, def *transform.Definition, contracts transform.Contracts, conformance *pipeline.Conformance, res string) error {
+	sourceModel := schema
 	ingestionType := filament.TypeFor(spec.IngestionTypes, res)
 	if def != nil {
 		if schema.Resource == "" {
@@ -85,7 +86,7 @@ func ensureSchema(ctx context.Context, sch filament.Schematized, spec filament.R
 		return err
 	}
 	destination, schema := destinationSchema(res, schema, spec.WritePolicies)
-	if err := sch.EnsureSchema(ctx, destination, schema); err != nil {
+	if err := prepareDestination(ctx, em, sch, conformance, res, destination, sourceModel, schema); err != nil {
 		return fmt.Errorf("ensure schema for %q: %w", res, err)
 	}
 	return nil

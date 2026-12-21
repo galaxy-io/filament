@@ -22,11 +22,11 @@ func Fields() []filament.ConfigField {
 		{Name: "workspace_url", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Databricks workspace URL, e.g. https://dbc-xxxxxxxx.cloud.databricks.com"},
 		{Name: "zerobus_endpoint", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Zerobus ingest gRPC endpoint, e.g. <workspace-id>.zerobus.<region>.cloud.databricks.com"},
 		{Name: "client_id", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "OAuth service-principal application ID"},
-		{Name: "client_secret", Type: filament.FieldSecret, Required: true, Scope: filament.ScopeConnection, Help: "OAuth service-principal secret"},
-		{Name: "warehouse_id", Type: filament.FieldString, Scope: filament.ScopeConnection, Help: "SQL warehouse ID that runs the DDL and grants when create_table is enabled"},
+		{Name: "client_secret", PreservesContinuity: true, Type: filament.FieldSecret, Required: true, Scope: filament.ScopeConnection, Help: "OAuth service-principal secret"},
+		{Name: "warehouse_id", PreservesContinuity: true, Type: filament.FieldString, Scope: filament.ScopeConnection, Help: "SQL warehouse ID that runs the DDL and grants when create_table is enabled"},
 		{Name: "catalog", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Unity Catalog catalog holding the destination schemas and tables. The service principal is granted on it."},
 		{Name: "schema", Type: filament.FieldString, Default: DefaultSchema, Scope: filament.ScopePipeline, Help: "Destination schema. Empty defaults to the normalized source connection name."},
-		{Name: "create_table", Type: filament.FieldBool, Default: false, Scope: filament.ScopePipeline, Help: "Create the destination schema and Delta tables if they do not exist and grant the service principal on them (requires warehouse_id)."},
-		{Name: "ipc_compression", Type: filament.FieldEnum, Default: CompressionNone, Enum: []filament.EnumOption{{Value: CompressionNone, Label: "None"}, {Value: CompressionLZ4, Label: "LZ4"}, {Value: CompressionZstd, Label: "Zstd"}}, Scope: filament.ScopePipeline, Help: "Arrow IPC compression codec used on the Zerobus ingest stream."},
+		{Name: "create_table", PreservesContinuity: true, Type: filament.FieldBool, Default: false, Scope: filament.ScopePipeline, Help: "Create the destination schema and Delta tables if they do not exist and grant the service principal on them (requires warehouse_id)."},
+		{Name: "ipc_compression", PreservesContinuity: true, Type: filament.FieldEnum, Default: CompressionNone, Enum: []filament.EnumOption{{Value: CompressionNone, Label: "None"}, {Value: CompressionLZ4, Label: "LZ4"}, {Value: CompressionZstd, Label: "Zstd"}}, Scope: filament.ScopePipeline, Help: "Arrow IPC compression codec used on the Zerobus ingest stream."},
 	}
 }

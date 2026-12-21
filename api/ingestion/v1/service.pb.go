@@ -25,7 +25,7 @@ var File_ingestion_v1_service_proto protoreflect.FileDescriptor
 
 const file_ingestion_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1aingestion/v1/service.proto\x12\fingestion.v1\x1a\x1aingestion/v1/alchemy.proto\x1a\x1fingestion/v1/capabilities.proto\x1a\x1eingestion/v1/connections.proto\x1a\x1dingestion/v1/connectors.proto\x1a\x1cingestion/v1/notifiers.proto\x1a\x1cingestion/v1/pipelines.proto\x1a\x17ingestion/v1/runs.proto\x1a\"ingestion/v1/transformations.proto\x1a\x1aingestion/v1/version.proto\x1a\x1bingestion/v1/webhooks.proto\x1a\x19latchkey/v1/options.proto2\xc6)\n" +
+	"\x1aingestion/v1/service.proto\x12\fingestion.v1\x1a\x1aingestion/v1/alchemy.proto\x1a\x1fingestion/v1/capabilities.proto\x1a\x1eingestion/v1/connections.proto\x1a\x1dingestion/v1/connectors.proto\x1a\x1cingestion/v1/notifiers.proto\x1a\x1cingestion/v1/pipelines.proto\x1a\x17ingestion/v1/runs.proto\x1a\"ingestion/v1/transformations.proto\x1a\x1aingestion/v1/version.proto\x1a\x1bingestion/v1/webhooks.proto\x1a\x19latchkey/v1/options.proto2\xff+\n" +
 	"\x10IngestionService\x12n\n" +
 	"\x0eListConnectors\x12#.ingestion.v1.ListConnectorsRequest\x1a$.ingestion.v1.ListConnectorsResponse\"\x11\x92\xb5\x18\r\n" +
 	"\tconnector\x10\x01\x12h\n" +
@@ -116,11 +116,16 @@ const file_ingestion_v1_service_proto_rawDesc = "" +
 	"\x15ListPipelineNotifiers\x12*.ingestion.v1.ListPipelineNotifiersRequest\x1a+.ingestion.v1.ListPipelineNotifiersResponse\"\x10\x92\xb5\x18\f\n" +
 	"\bpipeline\x10\x01\x12\x92\x01\n" +
 	"\x16DeletePipelineNotifier\x12+.ingestion.v1.DeletePipelineNotifierRequest\x1a,.ingestion.v1.DeletePipelineNotifierResponse\"\x1d\x92\xb5\x18\x19\n" +
-	"\bpipeline\x10\x03\x1a\vpipeline_id\x12\xd3\x01\n" +
-	"\vRunPipeline\x12 .ingestion.v1.RunPipelineRequest\x1a!.ingestion.v1.RunPipelineResponse\"\x7f\x92\xb5\x18\x19\n" +
+	"\bpipeline\x10\x03\x1a\vpipeline_id\x12\x89\x01\n" +
+	"\x13CheckPipelineSchema\x12(.ingestion.v1.CheckPipelineSchemaRequest\x1a).ingestion.v1.CheckPipelineSchemaResponse\"\x1d\x92\xb5\x18\x19\n" +
+	"\bpipeline\x10\x05\x1a\vpipeline_id\x12v\n" +
+	"\x11ListSchemaReviews\x12&.ingestion.v1.ListSchemaReviewsRequest\x1a'.ingestion.v1.ListSchemaReviewsResponse\"\x10\x92\xb5\x18\f\n" +
+	"\bpipeline\x10\x01\x12\x88\x02\n" +
+	"\vRunPipeline\x12 .ingestion.v1.RunPipelineRequest\x1a!.ingestion.v1.RunPipelineResponse\"\xb3\x01\x92\xb5\x18\x19\n" +
 	"\bpipeline\x10\x05\x1a\vpipeline_id\x92\xb5\x18/\n" +
 	"\bpipeline\x10\x03\x1a\vpipeline_id*\x14worker_configuration\x92\xb5\x18+\n" +
-	"\bpipeline\x10\x03\x1a\vpipeline_id*\x10resync_resources\x12V\n" +
+	"\bpipeline\x10\x03\x1a\vpipeline_id*\x10resync_resources\x92\xb5\x180\n" +
+	"\bpipeline\x10\x03\x1a\vpipeline_id*\x15new_generation_tokens\x12V\n" +
 	"\bListRuns\x12\x1d.ingestion.v1.ListRunsRequest\x1a\x1e.ingestion.v1.ListRunsResponse\"\v\x92\xb5\x18\a\n" +
 	"\x03run\x10\x01\x12P\n" +
 	"\x06GetRun\x12\x1b.ingestion.v1.GetRunRequest\x1a\x1c.ingestion.v1.GetRunResponse\"\v\x92\xb5\x18\a\n" +
@@ -173,50 +178,54 @@ var file_ingestion_v1_service_proto_goTypes = []any{
 	(*UpdatePipelineNotifierRequest)(nil),  // 29: ingestion.v1.UpdatePipelineNotifierRequest
 	(*ListPipelineNotifiersRequest)(nil),   // 30: ingestion.v1.ListPipelineNotifiersRequest
 	(*DeletePipelineNotifierRequest)(nil),  // 31: ingestion.v1.DeletePipelineNotifierRequest
-	(*RunPipelineRequest)(nil),             // 32: ingestion.v1.RunPipelineRequest
-	(*ListRunsRequest)(nil),                // 33: ingestion.v1.ListRunsRequest
-	(*GetRunRequest)(nil),                  // 34: ingestion.v1.GetRunRequest
-	(*SignalRunRequest)(nil),               // 35: ingestion.v1.SignalRunRequest
-	(*TailRunRequest)(nil),                 // 36: ingestion.v1.TailRunRequest
-	(*GetVersionRequest)(nil),              // 37: ingestion.v1.GetVersionRequest
-	(*ListConnectorsResponse)(nil),         // 38: ingestion.v1.ListConnectorsResponse
-	(*GetConnectorResponse)(nil),           // 39: ingestion.v1.GetConnectorResponse
-	(*ValidateConfigResponse)(nil),         // 40: ingestion.v1.ValidateConfigResponse
-	(*DiscoverResourcesResponse)(nil),      // 41: ingestion.v1.DiscoverResourcesResponse
-	(*GetResourceColumnsResponse)(nil),     // 42: ingestion.v1.GetResourceColumnsResponse
-	(*CreateConnectionResponse)(nil),       // 43: ingestion.v1.CreateConnectionResponse
-	(*UpdateConnectionResponse)(nil),       // 44: ingestion.v1.UpdateConnectionResponse
-	(*GetConnectionResponse)(nil),          // 45: ingestion.v1.GetConnectionResponse
-	(*ListConnectionsResponse)(nil),        // 46: ingestion.v1.ListConnectionsResponse
-	(*DeleteConnectionResponse)(nil),       // 47: ingestion.v1.DeleteConnectionResponse
-	(*GetWebhookEndpointResponse)(nil),     // 48: ingestion.v1.GetWebhookEndpointResponse
-	(*PutWebhookEndpointResponse)(nil),     // 49: ingestion.v1.PutWebhookEndpointResponse
-	(*GetWebhookDeliveryURLResponse)(nil),  // 50: ingestion.v1.GetWebhookDeliveryURLResponse
-	(*ValidatePipelineResponse)(nil),       // 51: ingestion.v1.ValidatePipelineResponse
-	(*ListTransformFunctionsResponse)(nil), // 52: ingestion.v1.ListTransformFunctionsResponse
-	(*ValidateTransformResponse)(nil),      // 53: ingestion.v1.ValidateTransformResponse
-	(*ListAlchemyFunctionsResponse)(nil),   // 54: ingestion.v1.ListAlchemyFunctionsResponse
-	(*GetAlchemyFunctionResponse)(nil),     // 55: ingestion.v1.GetAlchemyFunctionResponse
-	(*CreatePipelineResponse)(nil),         // 56: ingestion.v1.CreatePipelineResponse
-	(*CreatePipelineVersionResponse)(nil),  // 57: ingestion.v1.CreatePipelineVersionResponse
-	(*UpdatePipelineResponse)(nil),         // 58: ingestion.v1.UpdatePipelineResponse
-	(*GetPipelineResponse)(nil),            // 59: ingestion.v1.GetPipelineResponse
-	(*GetPipelineVersionResponse)(nil),     // 60: ingestion.v1.GetPipelineVersionResponse
-	(*ListPipelineVersionsResponse)(nil),   // 61: ingestion.v1.ListPipelineVersionsResponse
-	(*ListPipelinesResponse)(nil),          // 62: ingestion.v1.ListPipelinesResponse
-	(*DeletePipelineResponse)(nil),         // 63: ingestion.v1.DeletePipelineResponse
-	(*CreatePipelineScheduleResponse)(nil), // 64: ingestion.v1.CreatePipelineScheduleResponse
-	(*UpdatePipelineScheduleResponse)(nil), // 65: ingestion.v1.UpdatePipelineScheduleResponse
-	(*CreatePipelineNotifierResponse)(nil), // 66: ingestion.v1.CreatePipelineNotifierResponse
-	(*UpdatePipelineNotifierResponse)(nil), // 67: ingestion.v1.UpdatePipelineNotifierResponse
-	(*ListPipelineNotifiersResponse)(nil),  // 68: ingestion.v1.ListPipelineNotifiersResponse
-	(*DeletePipelineNotifierResponse)(nil), // 69: ingestion.v1.DeletePipelineNotifierResponse
-	(*RunPipelineResponse)(nil),            // 70: ingestion.v1.RunPipelineResponse
-	(*ListRunsResponse)(nil),               // 71: ingestion.v1.ListRunsResponse
-	(*GetRunResponse)(nil),                 // 72: ingestion.v1.GetRunResponse
-	(*SignalRunResponse)(nil),              // 73: ingestion.v1.SignalRunResponse
-	(*TailRunResponse)(nil),                // 74: ingestion.v1.TailRunResponse
-	(*GetVersionResponse)(nil),             // 75: ingestion.v1.GetVersionResponse
+	(*CheckPipelineSchemaRequest)(nil),     // 32: ingestion.v1.CheckPipelineSchemaRequest
+	(*ListSchemaReviewsRequest)(nil),       // 33: ingestion.v1.ListSchemaReviewsRequest
+	(*RunPipelineRequest)(nil),             // 34: ingestion.v1.RunPipelineRequest
+	(*ListRunsRequest)(nil),                // 35: ingestion.v1.ListRunsRequest
+	(*GetRunRequest)(nil),                  // 36: ingestion.v1.GetRunRequest
+	(*SignalRunRequest)(nil),               // 37: ingestion.v1.SignalRunRequest
+	(*TailRunRequest)(nil),                 // 38: ingestion.v1.TailRunRequest
+	(*GetVersionRequest)(nil),              // 39: ingestion.v1.GetVersionRequest
+	(*ListConnectorsResponse)(nil),         // 40: ingestion.v1.ListConnectorsResponse
+	(*GetConnectorResponse)(nil),           // 41: ingestion.v1.GetConnectorResponse
+	(*ValidateConfigResponse)(nil),         // 42: ingestion.v1.ValidateConfigResponse
+	(*DiscoverResourcesResponse)(nil),      // 43: ingestion.v1.DiscoverResourcesResponse
+	(*GetResourceColumnsResponse)(nil),     // 44: ingestion.v1.GetResourceColumnsResponse
+	(*CreateConnectionResponse)(nil),       // 45: ingestion.v1.CreateConnectionResponse
+	(*UpdateConnectionResponse)(nil),       // 46: ingestion.v1.UpdateConnectionResponse
+	(*GetConnectionResponse)(nil),          // 47: ingestion.v1.GetConnectionResponse
+	(*ListConnectionsResponse)(nil),        // 48: ingestion.v1.ListConnectionsResponse
+	(*DeleteConnectionResponse)(nil),       // 49: ingestion.v1.DeleteConnectionResponse
+	(*GetWebhookEndpointResponse)(nil),     // 50: ingestion.v1.GetWebhookEndpointResponse
+	(*PutWebhookEndpointResponse)(nil),     // 51: ingestion.v1.PutWebhookEndpointResponse
+	(*GetWebhookDeliveryURLResponse)(nil),  // 52: ingestion.v1.GetWebhookDeliveryURLResponse
+	(*ValidatePipelineResponse)(nil),       // 53: ingestion.v1.ValidatePipelineResponse
+	(*ListTransformFunctionsResponse)(nil), // 54: ingestion.v1.ListTransformFunctionsResponse
+	(*ValidateTransformResponse)(nil),      // 55: ingestion.v1.ValidateTransformResponse
+	(*ListAlchemyFunctionsResponse)(nil),   // 56: ingestion.v1.ListAlchemyFunctionsResponse
+	(*GetAlchemyFunctionResponse)(nil),     // 57: ingestion.v1.GetAlchemyFunctionResponse
+	(*CreatePipelineResponse)(nil),         // 58: ingestion.v1.CreatePipelineResponse
+	(*CreatePipelineVersionResponse)(nil),  // 59: ingestion.v1.CreatePipelineVersionResponse
+	(*UpdatePipelineResponse)(nil),         // 60: ingestion.v1.UpdatePipelineResponse
+	(*GetPipelineResponse)(nil),            // 61: ingestion.v1.GetPipelineResponse
+	(*GetPipelineVersionResponse)(nil),     // 62: ingestion.v1.GetPipelineVersionResponse
+	(*ListPipelineVersionsResponse)(nil),   // 63: ingestion.v1.ListPipelineVersionsResponse
+	(*ListPipelinesResponse)(nil),          // 64: ingestion.v1.ListPipelinesResponse
+	(*DeletePipelineResponse)(nil),         // 65: ingestion.v1.DeletePipelineResponse
+	(*CreatePipelineScheduleResponse)(nil), // 66: ingestion.v1.CreatePipelineScheduleResponse
+	(*UpdatePipelineScheduleResponse)(nil), // 67: ingestion.v1.UpdatePipelineScheduleResponse
+	(*CreatePipelineNotifierResponse)(nil), // 68: ingestion.v1.CreatePipelineNotifierResponse
+	(*UpdatePipelineNotifierResponse)(nil), // 69: ingestion.v1.UpdatePipelineNotifierResponse
+	(*ListPipelineNotifiersResponse)(nil),  // 70: ingestion.v1.ListPipelineNotifiersResponse
+	(*DeletePipelineNotifierResponse)(nil), // 71: ingestion.v1.DeletePipelineNotifierResponse
+	(*CheckPipelineSchemaResponse)(nil),    // 72: ingestion.v1.CheckPipelineSchemaResponse
+	(*ListSchemaReviewsResponse)(nil),      // 73: ingestion.v1.ListSchemaReviewsResponse
+	(*RunPipelineResponse)(nil),            // 74: ingestion.v1.RunPipelineResponse
+	(*ListRunsResponse)(nil),               // 75: ingestion.v1.ListRunsResponse
+	(*GetRunResponse)(nil),                 // 76: ingestion.v1.GetRunResponse
+	(*SignalRunResponse)(nil),              // 77: ingestion.v1.SignalRunResponse
+	(*TailRunResponse)(nil),                // 78: ingestion.v1.TailRunResponse
+	(*GetVersionResponse)(nil),             // 79: ingestion.v1.GetVersionResponse
 }
 var file_ingestion_v1_service_proto_depIdxs = []int32{
 	0,  // 0: ingestion.v1.IngestionService.ListConnectors:input_type -> ingestion.v1.ListConnectorsRequest
@@ -251,52 +260,56 @@ var file_ingestion_v1_service_proto_depIdxs = []int32{
 	29, // 29: ingestion.v1.IngestionService.UpdatePipelineNotifier:input_type -> ingestion.v1.UpdatePipelineNotifierRequest
 	30, // 30: ingestion.v1.IngestionService.ListPipelineNotifiers:input_type -> ingestion.v1.ListPipelineNotifiersRequest
 	31, // 31: ingestion.v1.IngestionService.DeletePipelineNotifier:input_type -> ingestion.v1.DeletePipelineNotifierRequest
-	32, // 32: ingestion.v1.IngestionService.RunPipeline:input_type -> ingestion.v1.RunPipelineRequest
-	33, // 33: ingestion.v1.IngestionService.ListRuns:input_type -> ingestion.v1.ListRunsRequest
-	34, // 34: ingestion.v1.IngestionService.GetRun:input_type -> ingestion.v1.GetRunRequest
-	35, // 35: ingestion.v1.IngestionService.SignalRun:input_type -> ingestion.v1.SignalRunRequest
-	36, // 36: ingestion.v1.IngestionService.TailRun:input_type -> ingestion.v1.TailRunRequest
-	37, // 37: ingestion.v1.IngestionService.GetVersion:input_type -> ingestion.v1.GetVersionRequest
-	38, // 38: ingestion.v1.IngestionService.ListConnectors:output_type -> ingestion.v1.ListConnectorsResponse
-	39, // 39: ingestion.v1.IngestionService.GetConnector:output_type -> ingestion.v1.GetConnectorResponse
-	40, // 40: ingestion.v1.IngestionService.ValidateConfig:output_type -> ingestion.v1.ValidateConfigResponse
-	41, // 41: ingestion.v1.IngestionService.DiscoverResources:output_type -> ingestion.v1.DiscoverResourcesResponse
-	42, // 42: ingestion.v1.IngestionService.GetResourceColumns:output_type -> ingestion.v1.GetResourceColumnsResponse
-	43, // 43: ingestion.v1.IngestionService.CreateConnection:output_type -> ingestion.v1.CreateConnectionResponse
-	44, // 44: ingestion.v1.IngestionService.UpdateConnection:output_type -> ingestion.v1.UpdateConnectionResponse
-	45, // 45: ingestion.v1.IngestionService.GetConnection:output_type -> ingestion.v1.GetConnectionResponse
-	46, // 46: ingestion.v1.IngestionService.ListConnections:output_type -> ingestion.v1.ListConnectionsResponse
-	47, // 47: ingestion.v1.IngestionService.DeleteConnection:output_type -> ingestion.v1.DeleteConnectionResponse
-	48, // 48: ingestion.v1.IngestionService.GetWebhookEndpoint:output_type -> ingestion.v1.GetWebhookEndpointResponse
-	49, // 49: ingestion.v1.IngestionService.PutWebhookEndpoint:output_type -> ingestion.v1.PutWebhookEndpointResponse
-	50, // 50: ingestion.v1.IngestionService.GetWebhookDeliveryURL:output_type -> ingestion.v1.GetWebhookDeliveryURLResponse
-	51, // 51: ingestion.v1.IngestionService.ValidatePipeline:output_type -> ingestion.v1.ValidatePipelineResponse
-	52, // 52: ingestion.v1.IngestionService.ListTransformFunctions:output_type -> ingestion.v1.ListTransformFunctionsResponse
-	53, // 53: ingestion.v1.IngestionService.ValidateTransform:output_type -> ingestion.v1.ValidateTransformResponse
-	54, // 54: ingestion.v1.IngestionService.ListAlchemyFunctions:output_type -> ingestion.v1.ListAlchemyFunctionsResponse
-	55, // 55: ingestion.v1.IngestionService.GetAlchemyFunction:output_type -> ingestion.v1.GetAlchemyFunctionResponse
-	56, // 56: ingestion.v1.IngestionService.CreatePipeline:output_type -> ingestion.v1.CreatePipelineResponse
-	57, // 57: ingestion.v1.IngestionService.CreatePipelineVersion:output_type -> ingestion.v1.CreatePipelineVersionResponse
-	58, // 58: ingestion.v1.IngestionService.UpdatePipeline:output_type -> ingestion.v1.UpdatePipelineResponse
-	59, // 59: ingestion.v1.IngestionService.GetPipeline:output_type -> ingestion.v1.GetPipelineResponse
-	60, // 60: ingestion.v1.IngestionService.GetPipelineVersion:output_type -> ingestion.v1.GetPipelineVersionResponse
-	61, // 61: ingestion.v1.IngestionService.ListPipelineVersions:output_type -> ingestion.v1.ListPipelineVersionsResponse
-	62, // 62: ingestion.v1.IngestionService.ListPipelines:output_type -> ingestion.v1.ListPipelinesResponse
-	63, // 63: ingestion.v1.IngestionService.DeletePipeline:output_type -> ingestion.v1.DeletePipelineResponse
-	64, // 64: ingestion.v1.IngestionService.CreatePipelineSchedule:output_type -> ingestion.v1.CreatePipelineScheduleResponse
-	65, // 65: ingestion.v1.IngestionService.UpdatePipelineSchedule:output_type -> ingestion.v1.UpdatePipelineScheduleResponse
-	66, // 66: ingestion.v1.IngestionService.CreatePipelineNotifier:output_type -> ingestion.v1.CreatePipelineNotifierResponse
-	67, // 67: ingestion.v1.IngestionService.UpdatePipelineNotifier:output_type -> ingestion.v1.UpdatePipelineNotifierResponse
-	68, // 68: ingestion.v1.IngestionService.ListPipelineNotifiers:output_type -> ingestion.v1.ListPipelineNotifiersResponse
-	69, // 69: ingestion.v1.IngestionService.DeletePipelineNotifier:output_type -> ingestion.v1.DeletePipelineNotifierResponse
-	70, // 70: ingestion.v1.IngestionService.RunPipeline:output_type -> ingestion.v1.RunPipelineResponse
-	71, // 71: ingestion.v1.IngestionService.ListRuns:output_type -> ingestion.v1.ListRunsResponse
-	72, // 72: ingestion.v1.IngestionService.GetRun:output_type -> ingestion.v1.GetRunResponse
-	73, // 73: ingestion.v1.IngestionService.SignalRun:output_type -> ingestion.v1.SignalRunResponse
-	74, // 74: ingestion.v1.IngestionService.TailRun:output_type -> ingestion.v1.TailRunResponse
-	75, // 75: ingestion.v1.IngestionService.GetVersion:output_type -> ingestion.v1.GetVersionResponse
-	38, // [38:76] is the sub-list for method output_type
-	0,  // [0:38] is the sub-list for method input_type
+	32, // 32: ingestion.v1.IngestionService.CheckPipelineSchema:input_type -> ingestion.v1.CheckPipelineSchemaRequest
+	33, // 33: ingestion.v1.IngestionService.ListSchemaReviews:input_type -> ingestion.v1.ListSchemaReviewsRequest
+	34, // 34: ingestion.v1.IngestionService.RunPipeline:input_type -> ingestion.v1.RunPipelineRequest
+	35, // 35: ingestion.v1.IngestionService.ListRuns:input_type -> ingestion.v1.ListRunsRequest
+	36, // 36: ingestion.v1.IngestionService.GetRun:input_type -> ingestion.v1.GetRunRequest
+	37, // 37: ingestion.v1.IngestionService.SignalRun:input_type -> ingestion.v1.SignalRunRequest
+	38, // 38: ingestion.v1.IngestionService.TailRun:input_type -> ingestion.v1.TailRunRequest
+	39, // 39: ingestion.v1.IngestionService.GetVersion:input_type -> ingestion.v1.GetVersionRequest
+	40, // 40: ingestion.v1.IngestionService.ListConnectors:output_type -> ingestion.v1.ListConnectorsResponse
+	41, // 41: ingestion.v1.IngestionService.GetConnector:output_type -> ingestion.v1.GetConnectorResponse
+	42, // 42: ingestion.v1.IngestionService.ValidateConfig:output_type -> ingestion.v1.ValidateConfigResponse
+	43, // 43: ingestion.v1.IngestionService.DiscoverResources:output_type -> ingestion.v1.DiscoverResourcesResponse
+	44, // 44: ingestion.v1.IngestionService.GetResourceColumns:output_type -> ingestion.v1.GetResourceColumnsResponse
+	45, // 45: ingestion.v1.IngestionService.CreateConnection:output_type -> ingestion.v1.CreateConnectionResponse
+	46, // 46: ingestion.v1.IngestionService.UpdateConnection:output_type -> ingestion.v1.UpdateConnectionResponse
+	47, // 47: ingestion.v1.IngestionService.GetConnection:output_type -> ingestion.v1.GetConnectionResponse
+	48, // 48: ingestion.v1.IngestionService.ListConnections:output_type -> ingestion.v1.ListConnectionsResponse
+	49, // 49: ingestion.v1.IngestionService.DeleteConnection:output_type -> ingestion.v1.DeleteConnectionResponse
+	50, // 50: ingestion.v1.IngestionService.GetWebhookEndpoint:output_type -> ingestion.v1.GetWebhookEndpointResponse
+	51, // 51: ingestion.v1.IngestionService.PutWebhookEndpoint:output_type -> ingestion.v1.PutWebhookEndpointResponse
+	52, // 52: ingestion.v1.IngestionService.GetWebhookDeliveryURL:output_type -> ingestion.v1.GetWebhookDeliveryURLResponse
+	53, // 53: ingestion.v1.IngestionService.ValidatePipeline:output_type -> ingestion.v1.ValidatePipelineResponse
+	54, // 54: ingestion.v1.IngestionService.ListTransformFunctions:output_type -> ingestion.v1.ListTransformFunctionsResponse
+	55, // 55: ingestion.v1.IngestionService.ValidateTransform:output_type -> ingestion.v1.ValidateTransformResponse
+	56, // 56: ingestion.v1.IngestionService.ListAlchemyFunctions:output_type -> ingestion.v1.ListAlchemyFunctionsResponse
+	57, // 57: ingestion.v1.IngestionService.GetAlchemyFunction:output_type -> ingestion.v1.GetAlchemyFunctionResponse
+	58, // 58: ingestion.v1.IngestionService.CreatePipeline:output_type -> ingestion.v1.CreatePipelineResponse
+	59, // 59: ingestion.v1.IngestionService.CreatePipelineVersion:output_type -> ingestion.v1.CreatePipelineVersionResponse
+	60, // 60: ingestion.v1.IngestionService.UpdatePipeline:output_type -> ingestion.v1.UpdatePipelineResponse
+	61, // 61: ingestion.v1.IngestionService.GetPipeline:output_type -> ingestion.v1.GetPipelineResponse
+	62, // 62: ingestion.v1.IngestionService.GetPipelineVersion:output_type -> ingestion.v1.GetPipelineVersionResponse
+	63, // 63: ingestion.v1.IngestionService.ListPipelineVersions:output_type -> ingestion.v1.ListPipelineVersionsResponse
+	64, // 64: ingestion.v1.IngestionService.ListPipelines:output_type -> ingestion.v1.ListPipelinesResponse
+	65, // 65: ingestion.v1.IngestionService.DeletePipeline:output_type -> ingestion.v1.DeletePipelineResponse
+	66, // 66: ingestion.v1.IngestionService.CreatePipelineSchedule:output_type -> ingestion.v1.CreatePipelineScheduleResponse
+	67, // 67: ingestion.v1.IngestionService.UpdatePipelineSchedule:output_type -> ingestion.v1.UpdatePipelineScheduleResponse
+	68, // 68: ingestion.v1.IngestionService.CreatePipelineNotifier:output_type -> ingestion.v1.CreatePipelineNotifierResponse
+	69, // 69: ingestion.v1.IngestionService.UpdatePipelineNotifier:output_type -> ingestion.v1.UpdatePipelineNotifierResponse
+	70, // 70: ingestion.v1.IngestionService.ListPipelineNotifiers:output_type -> ingestion.v1.ListPipelineNotifiersResponse
+	71, // 71: ingestion.v1.IngestionService.DeletePipelineNotifier:output_type -> ingestion.v1.DeletePipelineNotifierResponse
+	72, // 72: ingestion.v1.IngestionService.CheckPipelineSchema:output_type -> ingestion.v1.CheckPipelineSchemaResponse
+	73, // 73: ingestion.v1.IngestionService.ListSchemaReviews:output_type -> ingestion.v1.ListSchemaReviewsResponse
+	74, // 74: ingestion.v1.IngestionService.RunPipeline:output_type -> ingestion.v1.RunPipelineResponse
+	75, // 75: ingestion.v1.IngestionService.ListRuns:output_type -> ingestion.v1.ListRunsResponse
+	76, // 76: ingestion.v1.IngestionService.GetRun:output_type -> ingestion.v1.GetRunResponse
+	77, // 77: ingestion.v1.IngestionService.SignalRun:output_type -> ingestion.v1.SignalRunResponse
+	78, // 78: ingestion.v1.IngestionService.TailRun:output_type -> ingestion.v1.TailRunResponse
+	79, // 79: ingestion.v1.IngestionService.GetVersion:output_type -> ingestion.v1.GetVersionResponse
+	40, // [40:80] is the sub-list for method output_type
+	0,  // [0:40] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name

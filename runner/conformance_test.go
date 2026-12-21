@@ -26,6 +26,31 @@ type conformSource struct {
 	extracted []string
 }
 
+func TestReviewWaitsWithoutFailureOrEmptyCommit(t *testing.T) {
+	for _, resources := range [][]string{{"blocked"}, {"blocked", "good"}} {
+		src, sink := &conformSource{}, &blockingSchemaSink{err: &schema.PendingError{BlockError: &schema.BlockError{Resource: "blocked"}}}
+		out := runToTerminal(t, src, sink, filament.RunOptions{IsolateResourceFailures: true}, resources...)
+		done, ok := out.terminal(t).Data.(events.RunCompletedEvent)
+		if !ok || !slices.Equal(done.PendingResources, []string{"blocked"}) || len(done.FailedResources) > 0 {
+			t.Fatalf("completion %+v", out.terminal(t).Data)
+		}
+		if _, failed := out.resourceFailed("blocked"); failed || out.resourceCompleted("blocked") || !slices.Equal(src.extracted, resources[1:]) || sink.commits != len(resources)-1 {
+			t.Fatalf("failed=%v read=%v commits=%d", failed, src.extracted, sink.commits)
+		}
+	}
+}
+
+func TestRejectedSchemaHoldsOnlyThatResource(t *testing.T) {
+	for _, resources := range [][]string{{"blocked"}, {"blocked", "good"}} {
+		src, sink := &conformSource{}, &blockingSchemaSink{err: &schema.RejectedError{BlockError: &schema.BlockError{Resource: "blocked"}}}
+		out := runToTerminal(t, src, sink, filament.RunOptions{IsolateResourceFailures: true}, resources...)
+		done, ok := out.terminal(t).Data.(events.RunCompletedEvent)
+		if !ok || !slices.Equal(done.RejectedResources, []string{"blocked"}) || len(done.PendingResources)+len(done.FailedResources) != 0 || !slices.Equal(src.extracted, resources[1:]) || sink.commits != len(resources)-1 {
+			t.Fatalf("unexpected hold %+v", out.terminal(t).Data)
+		}
+	}
+}
+
 func (*conformSource) Schema(_ context.Context, resource string) (filament.RecordSchema, error) {
 	return filament.RecordSchema{Resource: resource, Fields: []filament.SchemaField{
 		{Name: "id", Logical: filament.LogicalInt64},

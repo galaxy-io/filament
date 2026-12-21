@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,6 +41,19 @@ type Module struct {
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
 	now   func() time.Time // the clock, replaced in tests
+}
+
+func (m *Module) schemaFact(ctx context.Context, f events.Fact, seq uint64) (bool, error) {
+	switch d := f.Data.(type) {
+	case events.SchemaVerifiedEvent:
+		return true, m.confirmSchema(ctx, f, seq)
+	case events.SchemaCheckedEvent:
+		return true, m.recordCheck(ctx, f, d, seq)
+	case events.SchemaRevisionEvent:
+		return true, m.recordSchema(ctx, f, d, seq)
+	default:
+		return false, nil
+	}
 }
 
 // bmAccount counts written rows per bitmap shard against the shard's expected total. A
@@ -104,6 +118,72 @@ func (m *Module) Mount(ctx context.Context, d module.Deps) error {
 	return nil
 }
 
+func (m *Module) confirmSchema(ctx context.Context, f events.Fact, seq uint64) error {
+	store, ok := m.ds.(filament.SchemaProposalStore)
+	if !ok {
+		return nil
+	}
+	return store.ConfirmSchema(ctx, f.Tenant, f.Run, seq, f.Resource)
+}
+
+func (m *Module) recordCheck(ctx context.Context, f events.Fact, check events.SchemaCheckedEvent, seq uint64) error {
+	store, ok := m.ds.(filament.SchemaCheckStore)
+	if !ok {
+		return nil
+	}
+	opened, err := store.ObserveSchemaCheck(ctx, f.Tenant, seq, filament.SchemaCheck(check))
+	if err != nil || !opened || m.bus == nil {
+		return err
+	}
+	return events.Emit(ctx, m.bus, events.SchemaReview, f.Envelope, events.SchemaReviewEvent{Outcome: check.Review.Revision.Outcome, PipelineID: check.PipelineID})
+}
+
+func (m *Module) applyCompleted(ctx context.Context, env events.Envelope, d events.RunCompletedEvent) error {
+	// A run that isolated resource failures committed only its healthy
+	// resources. A failed resource's cursor is promoted only when its
+	// writes were durable on Apply; commit-gated progress was aborted.
+	skip := m.uncommittedFailures(env.Run, d.FailedResources)
+	for _, name := range slices.Concat(d.PendingResources, d.RejectedResources) {
+		if skip == nil {
+			skip = map[string]bool{}
+		}
+		skip[name] = true
+	}
+	return m.terminalExcept(ctx, env, "completed", "", true, skip, d.Resources, func(r *filament.RunState) {
+		r.Status = filament.RunCompleted
+		// The terminal fact carries the engine's authoritative totals.
+		r.Records = d.Records
+		r.Bytes = d.Bytes
+		// resource.failed is best effort, so mark the failed resources
+		// here too or a lost one leaves the run looking complete.
+		for _, name := range d.RejectedResources {
+			resourceRef(r, name).Status = filament.ResourceSchemaRejected
+		}
+		for _, name := range d.PendingResources {
+			resourceRef(r, name).Status = filament.ResourceAwaitingReview
+		}
+		for _, name := range d.FailedResources {
+			resourceRef(r, name).Status = filament.RunFailed
+		}
+	})
+}
+
+func (m *Module) recordSchema(ctx context.Context, f events.Fact, revision events.SchemaRevisionEvent, seq uint64) error {
+	if store, ok := m.ds.(filament.SchemaHistoryStore); ok {
+		if err := store.RecordSchema(ctx, f.Tenant, f.Run, seq, filament.SchemaRevision(revision)); err != nil {
+			return err
+		}
+	}
+	if store, ok := m.ds.(filament.SchemaReviewStore); ok {
+		opened, err := store.ObserveSchema(ctx, f.Tenant, f.Run, seq, filament.SchemaRevision(revision))
+		if err != nil || !opened || m.bus == nil {
+			return err
+		}
+		return events.Emit(ctx, m.bus, events.SchemaReview, f.Envelope, events.SchemaReviewEvent{Outcome: revision.Outcome})
+	}
+	return nil
+}
+
 // onFact folds a fact into persisted state. Returning nil acks the message;
 // returning an error naks it for redelivery.
 //
@@ -135,6 +215,10 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	// Records read and rejected change no run state: they are counted and acked.
 	if m.observeRecords(ctx, f) {
 		return nil
+	}
+	// Schema observations never move progress or the dedup high-water mark.
+	if handled, err := m.schemaFact(ctx, f, msg.Seq()); handled {
+		return err
 	}
 	// Facts apply would ignore (notification reports, per-batch observability)
 	// change neither run state nor the dedup mark, so they cost no store call.
@@ -316,6 +400,10 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		m.flushResource(ctx, env.Tenant, env.Run, env.Resource)
 		return nil
 
+	case events.ResourceSchemaRejectedEvent:
+		return m.mutate(ctx, env, func(r *filament.RunState) { resourceRef(r, env.Resource).Status = filament.ResourceSchemaRejected })
+	case events.ResourceAwaitingReviewEvent:
+		return m.mutate(ctx, env, func(r *filament.RunState) { resourceRef(r, env.Resource).Status = filament.ResourceAwaitingReview })
 	case events.ResourceFailedEvent:
 		if err := m.mutate(ctx, env, func(r *filament.RunState) {
 			rs := resourceRef(r, env.Resource)
@@ -394,24 +482,6 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 		}
 	}
 	return nil
-}
-
-func (m *Module) applyCompleted(ctx context.Context, env events.Envelope, d events.RunCompletedEvent) error {
-	// A run that isolated resource failures committed only its healthy
-	// resources. A failed resource's cursor is promoted only when its
-	// writes were durable on Apply; commit-gated progress was aborted.
-	skip := m.uncommittedFailures(env.Run, d.FailedResources)
-	return m.terminalExcept(ctx, env, "completed", "", true, skip, d.Resources, func(r *filament.RunState) {
-		r.Status = filament.RunCompleted
-		// The terminal fact carries the engine's authoritative totals.
-		r.Records = d.Records
-		r.Bytes = d.Bytes
-		// resource.failed is best effort, so mark the failed resources
-		// here too or a lost one leaves the run looking complete.
-		for _, name := range d.FailedResources {
-			resourceRef(r, name).Status = filament.RunFailed
-		}
-	})
 }
 
 // applyConformed adds a batch's alteration counts to its resource, so the run

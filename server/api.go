@@ -112,6 +112,7 @@ func New(worker filament.Worker, store filament.DataStore, orch runSubmitter, bu
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.compiler.Secrets = s.secrets
 	return s
 }
 

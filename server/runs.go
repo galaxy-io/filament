@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"time"
+
+	"github.com/galaxy-io/filament/rowmodel"
 
 	"connectrpc.com/connect"
 
@@ -94,7 +98,38 @@ func (a *Server) GetRun(ctx context.Context, req *connect.Request[ingestionv1.Ge
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&ingestionv1.GetRunResponse{Snapshot: &ingestionv1.RunSnapshot{Run: info, Resources: resources}}), nil
+	snapshot := &ingestionv1.RunSnapshot{Run: info, Resources: resources}
+	if store, ok := a.store.(filament.SchemaHistoryStore); ok && req.Msg.IncludeSchemaHistory {
+		revisions, err := store.SchemaHistory(ctx, tenant, filament.RunID(req.Msg.RunId))
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		reviews, err := a.historyReviews(ctx, tenant, state.Request, revisions)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		for _, r := range revisions {
+			revision := schemaRevisionProto(r)
+			revision.ReviewState = historyDecision(r, reviews[r.Resource])
+			snapshot.SchemaHistory = append(snapshot.SchemaHistory, revision)
+		}
+	}
+	return connect.NewResponse(&ingestionv1.GetRunResponse{Snapshot: snapshot}), nil
+}
+
+func historySize(n int) int32 {
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return 0
+	}
+	return int32(n)
+}
+
+func historyColumns(model rowmodel.Schema) []*ingestionv1.SchemaColumn {
+	cols := make([]*ingestionv1.SchemaColumn, 0, len(model.Fields))
+	for _, f := range model.Fields {
+		cols = append(cols, &ingestionv1.SchemaColumn{Name: f.Name, Type: string(f.Logical), Nullable: f.Nullable, PrimaryKey: slices.Contains(model.PrimaryKey, f.Name), Precision: historySize(f.Precision), Scale: historySize(f.Scale), Length: int64(f.Length), ResolutionMicros: historySize(f.Resolution)})
+	}
+	return cols
 }
 
 // SignalRun validates transport concerns and delegates lifecycle policy to the

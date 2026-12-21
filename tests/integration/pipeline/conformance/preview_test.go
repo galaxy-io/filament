@@ -63,8 +63,23 @@ func TestPreviewThenWiden(t *testing.T) {
 	if err != nil || revision.Outcome != "pending approval" || len(revision.Proposals) != 2 {
 		t.Fatalf("review %+v err %v", revision, err)
 	}
+	for _, p := range revision.Proposals {
+		review.Approved[p.Column] = p.Token
+	}
+	spec.SchemaReviews = map[string]schema.Review{name: review}
 	var width int
 	if err := my.RootDB.QueryRowContext(ctx, "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='schema_preview' AND TABLE_NAME='schema_preview_items' AND COLUMN_NAME='label'").Scan(&width); err != nil || width != 5 {
 		t.Fatalf("preview changed width %d, %v", width, err)
+	}
+	spec.Run = "widen"
+	if got := runPair(t, ctx, sources, sinks, spec); got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+		t.Fatal(got)
+	}
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='schema_preview' AND TABLE_NAME='schema_preview_items' AND COLUMN_NAME='label'").Scan(&width); err != nil || width != 32 {
+		t.Fatalf("approved width %d, %v", width, err)
+	}
+	var rows int
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT count(*) FROM schema_preview.schema_preview_items WHERE label='beyond five' AND amount=45678.1234").Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("widened data %d, %v", rows, err)
 	}
 }
