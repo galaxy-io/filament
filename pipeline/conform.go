@@ -2,12 +2,14 @@ package pipeline
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/rowmodel"
+	schemadrift "github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/transform"
 )
@@ -24,6 +26,9 @@ type Conformance struct {
 	Rules *conform.Registry
 	// Destinations holds live column bounds keyed by source resource.
 	Destinations map[string]conform.Destination
+	SafeWiden    bool
+	Reviews      map[string]schemadrift.Review
+	ReviewScope  string
 }
 
 // Landed is the schema a resource's batches carry to the sink, given the
@@ -40,6 +45,27 @@ func (c *Conformance) Landed(shaped rowmodel.Schema) (rowmodel.Schema, error) {
 
 func (c *Conformance) compile(shaped rowmodel.Schema, from conform.Profile, source rowmodel.Schema, transformed *transform.Plan) (*conform.Plan, error) {
 	live := c.Destinations[shaped.Resource]
+	review := c.Reviews[shaped.Resource]
+	if len(review.ColumnTypes) > 0 {
+		if !c.SafeWiden {
+			return nil, fmt.Errorf("column sizes require safe_widen")
+		}
+		var err error
+		live, err = overrideColumns(shaped, live, review)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.SafeWiden {
+		keep := review.KeepLimits
+		if len(review.ColumnTypes) > 0 {
+			keep = slices.Clone(keep)
+			for name := range review.ColumnTypes {
+				keep = append(keep, name)
+			}
+		}
+		shaped, live = widenDestination(shaped, live, keep)
+	}
 	opts := []conform.Option{conform.WithMode(c.Mode), conform.WithColumns(live), conform.WithSourceSchema(source)}
 	if transformed != nil {
 		opts = append(opts, conform.WithOutputColumn(transformed.OutputColumn))
@@ -48,6 +74,33 @@ func (c *Conformance) compile(shaped rowmodel.Schema, from conform.Profile, sour
 		opts = append(opts, conform.WithRules(c.Rules))
 	}
 	return conform.Compile(shaped, from, c.To, opts...)
+}
+
+// Plan against the proposed widths only when the sink will verify the entire
+// resulting physical schema under lock before accepting any rows.
+func widenDestination(shaped rowmodel.Schema, live conform.Destination, keep []string) (rowmodel.Schema, conform.Destination) {
+	shaped = shaped.Clone()
+	live.Fields = slices.Clone(live.Fields)
+	indices := make(map[string]int, len(live.Fields))
+	for i, f := range live.Fields {
+		indices[f.Name] = i
+	}
+	for i, f := range shaped.Fields {
+		if f.Logical == rowmodel.LogicalString && f.Length == 0 {
+			f.Length = schemadrift.VarcharLength(f.Native)
+			shaped.Fields[i] = f
+		}
+		j, ok := indices[f.Name]
+		if !ok || slices.Contains(keep, f.Name) || slices.Contains(shaped.PrimaryKey, f.Name) || slices.Contains(live.PrimaryKey, f.Name) || !schemadrift.Wider(live.Fields[j], f) {
+			continue
+		}
+		live.Fields[j].Logical = f.Logical
+		live.Fields[j].Native = f.Native
+		live.Fields[j].Length = f.Length
+		live.Fields[j].Precision = f.Precision
+		live.Fields[j].Scale = f.Scale
+	}
+	return shaped, live
 }
 
 // conformFor compiles the conformance of one resource against the layout its

@@ -8,6 +8,7 @@ import (
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/pipeline"
 	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 )
 
@@ -19,6 +20,9 @@ func conformanceFor(spec filament.RunSpec, src filament.Source, snk filament.Sin
 	c := &pipeline.Conformance{
 		From: filament.TypeProfileOf(src, src.Spec().Types),
 		To:   filament.TypeProfileOf(snk, snk.Spec().Types),
+	}
+	if policy, ok := snk.(filament.SchemaPolicySink); ok {
+		c.SafeWiden = policy.SchemaPolicy() == schema.SafeWiden
 	}
 	if spec.Options.DisableConformance {
 		c.Mode = conform.Enforce

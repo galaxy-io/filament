@@ -71,7 +71,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	mode := t.modeFor(resource)
 	resumable := t.resumableFor(resource)
 	if t.evolution != "" {
-		if err := t.reconcileSchema(ctx, checked, ddl); err != nil {
+		if err := t.reconcileSchema(ctx, &checked, ddl); err != nil {
 			return err
 		}
 	} else if err := t.legacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {

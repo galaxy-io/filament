@@ -121,6 +121,15 @@ func (t *Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 // does no DDL beyond CREATE DATABASE — tables are created per resource by
 // EnsureSchema before extraction.
 func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
+	return t.open(ctx, run, true)
+}
+
+// OpenInspection skips database creation and uses the existing catalog.
+func (t *Sink) OpenInspection(ctx context.Context, cfg filament.Config) error {
+	return t.open(ctx, filament.RunSpec{Sink: filament.Ref{Config: cfg.Raw()}}, false)
+}
+
+func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) error {
 	cfg := filament.NewConfig(run.Sink.Config)
 	policy, err := schemaPolicy(cfg.String("schema_evolution"))
 	if err != nil {
@@ -145,20 +154,24 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	t.written.Store(0)
 	t.tables = map[string]*table{}
 
-	bootstrap := *mc
-	bootstrap.DBName = ""
-	bdb, err := mysqlconnection.Open(ctx, mysqlconnection.Resolved{DriverConfig: &bootstrap})
-	if err != nil {
-		return fmt.Errorf("mysql sink: open: %w", err)
+	if create {
+		bootstrap := *mc
+		bootstrap.DBName = ""
+		bdb, err := mysqlconnection.Open(ctx, mysqlconnection.Resolved{DriverConfig: &bootstrap})
+		if err != nil {
+			return fmt.Errorf("mysql sink: open: %w", err)
+		}
+		_, err = bdb.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(t.database))
+		_ = bdb.Close()
+		if err != nil {
+			t.release()
+			return fmt.Errorf("mysql sink: create database %q: %w", t.database, err)
+		}
+		mc.DBName = t.database
+	} else {
+		// Inspection queries information_schema by name, even before creation.
+		mc.DBName = ""
 	}
-	_, err = bdb.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(t.database))
-	_ = bdb.Close()
-	if err != nil {
-		t.release()
-		return fmt.Errorf("mysql sink: create database %q: %w", t.database, err)
-	}
-
-	mc.DBName = t.database
 	// The source renders timestamps in UTC; a same-engine timestamp column must
 	// read them back in the same zone.
 	if mc.Params == nil {

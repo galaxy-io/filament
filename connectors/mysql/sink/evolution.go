@@ -35,6 +35,21 @@ func schemaPolicy(value string) (schema.Policy, error) {
 	return p, p.Validate()
 }
 
+// PreviewModels reads canonical physical models without locking or changing the table.
+// Reconciliation repeats inspection under protection before applying a plan.
+func (t *Sink) PreviewModels(ctx context.Context, dest string, landed rowmodel.Schema, exists bool) (rowmodel.Schema, rowmodel.Schema, error) {
+	layout, err := t.rowLayout(ctx, dest, landed)
+	if err != nil {
+		return rowmodel.Schema{}, rowmodel.Schema{}, err
+	}
+	want, err := physicalSchema(dest, landed, layout.columnTypes(landed, false))
+	if err != nil || !exists {
+		return rowmodel.Schema{}, want, err
+	}
+	got, err := inspectSchema(ctx, t.db, t.database, dest)
+	return got, want, err
+}
+
 func blocked(resource, reason string) error {
 	return &schema.BlockError{Resource: resource, Reasons: []string{reason}}
 }
@@ -155,11 +170,46 @@ func (t mysqlSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, error)
 	return inspectSchema(ctx, t.conn, t.database, t.resource)
 }
 
+func (t mysqlSchemaTarget) ApplyChanges(ctx context.Context, changes []schema.Change) error {
+	clauses := make([]string, len(changes))
+	for i, c := range changes {
+		f := c.After
+		name := quoteIdent(f.Name)
+		if c.Kind == schema.AddField {
+			clauses[i] = "ADD COLUMN " + name + " " + f.Native
+			continue
+		}
+		// MODIFY discards any column comment unless it is restated.
+		var commented bool
+		if err := t.conn.QueryRowContext(ctx, "SELECT COLUMN_COMMENT <> '' FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND COLUMN_NAME=?", t.database, t.resource, f.Name).Scan(&commented); err != nil {
+			return err
+		}
+		if commented {
+			return blocked(t.resource, fmt.Sprintf("widening column %q would discard its comment", f.Name))
+		}
+		definition := f.Native
+		if f.Logical == rowmodel.LogicalString {
+			definition += " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+		}
+		if f.Nullable {
+			definition += " NULL"
+		} else {
+			definition += " NOT NULL"
+		}
+		clauses[i] = "MODIFY COLUMN " + name + " " + definition
+	}
+	return t.alter(ctx, clauses)
+}
+
 func (t mysqlSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel.Field) error {
 	clauses := make([]string, len(fields))
 	for i, f := range fields {
 		clauses[i] = "ADD COLUMN " + quoteIdent(f.Name) + " " + f.Native + " NULL"
 	}
+	return t.alter(ctx, clauses)
+}
+
+func (t mysqlSchemaTarget) alter(ctx context.Context, clauses []string) error {
 	if _, err := t.conn.ExecContext(ctx, "ALTER TABLE "+t.qualified()+" "+strings.Join(clauses, ", ")); err != nil {
 		return err
 	}
@@ -169,7 +219,7 @@ func (t mysqlSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel.Fi
 
 // DDL commits independently. Discard this dedicated connection to release all
 // explicit locks even after cancellation or an uncertain ALTER response.
-func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, ddl string) error {
+func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, ddl string) error {
 	conn, err := t.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -185,7 +235,7 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, ddl
 	if err := target.lock(ctx); err != nil {
 		return err
 	}
-	if err := schema.Reconcile(ctx, target, desired, t.evolution); err != nil {
+	if err := schema.ReconcileModel(ctx, target, desired, t.evolution); err != nil {
 		return err
 	}
 	if t.modeFor(desired.Resource) == filament.WriteReplace {

@@ -73,8 +73,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		if err := t.reconcileSchema(ctx, &checked, ddl); err != nil {
 			return err
 		}
-		for i, f := range checked.Fields {
-			types[i] = f.Native
+		// Retained columns belong to the validation model only.
+		for i := range types {
+			types[i] = checked.Fields[i].Native
 		}
 	} else if err := t.ensureLegacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
 		return err

@@ -245,6 +245,34 @@ func TestPostgresReconcileBlocksBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestPostgresRetainedColumn(t *testing.T) {
+	pg := testcontainers.SharedPostgres(t)
+	ctx, s, spec, ns := driftSink(t, pg, "strict", filament.IngestionFullAppend, false)
+	q := items(ns)
+	if _, err := pg.Pool().Exec(ctx, "CREATE TABLE "+q+" (id bigint PRIMARY KEY, legacy text, name text)"); err != nil {
+		t.Fatal(err)
+	}
+	model := driftModel()
+	review := schema.Review{RetainColumns: []string{"legacy"}}
+	if err := s.EnsureSchema(schema.WithReview(ctx, review, nil), "items", model); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	batch := oneRow(t, model, 1, "one")
+	if _, err := s.Apply(ctx, batch, filament.ApplyOptions{Policy: spec.WritePolicies["items"]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	if err := pg.Pool().QueryRow(ctx, "SELECT name FROM "+q+" WHERE id=1 AND legacy IS NULL").Scan(&name); err != nil || name != "one" {
+		t.Fatalf("retained column write: name=%q err=%v", name, err)
+	}
+}
+
 func TestPostgresLegacyTypes(t *testing.T) {
 	pg := testcontainers.SharedPostgres(t)
 	for _, policy := range []string{"strict", "nullable_add"} {
