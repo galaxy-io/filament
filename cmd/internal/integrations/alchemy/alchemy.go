@@ -36,9 +36,12 @@ func (c Config) Worker(next filament.Worker) filament.Worker {
 // FromEnv reads GALAXY_ALCHEMY_SERVER_URL, else GALAXY_ALCHEMY_URL (neither
 // disables alchemy), ALCHEMY_BATCH_MAX_BYTES and ALCHEMY_MAX_IN_FLIGHT. With
 // GALAXY_ALCHEMY_TOKEN_FILE set, every call carries that file's token, such as
-// a projected service account token Alchemy's proxy provider trusts.
+// a projected service account token Alchemy's proxy provider trusts. The token
+// goes only to GALAXY_ALCHEMY_SERVER_URL, the operator's trusted address for
+// the API, and straight there, never through an HTTP proxy.
 func FromEnv() (Config, error) {
-	url := cmp.Or(os.Getenv("GALAXY_ALCHEMY_SERVER_URL"), os.Getenv("GALAXY_ALCHEMY_URL"))
+	serverURL := os.Getenv("GALAXY_ALCHEMY_SERVER_URL")
+	url := cmp.Or(serverURL, os.Getenv("GALAXY_ALCHEMY_URL"))
 	if url == "" {
 		return Config{}, nil
 	}
@@ -48,10 +51,12 @@ func FromEnv() (Config, error) {
 	}
 	transport := http.DefaultTransport
 	if path := os.Getenv("GALAXY_ALCHEMY_TOKEN_FILE"); path != "" {
-		if err := checkTokenURL(url); err != nil {
-			return Config{}, err
+		if serverURL == "" {
+			return Config{}, errors.New("alchemy: GALAXY_ALCHEMY_TOKEN_FILE needs GALAXY_ALCHEMY_SERVER_URL, the address the token is sent to")
 		}
-		transport = alchemy.BearerFile{Path: path, Base: transport}
+		direct := http.DefaultTransport.(*http.Transport).Clone()
+		direct.Proxy = nil
+		transport = alchemy.BearerFile{Path: path, Base: direct}
 	}
 	httpClient := &http.Client{
 		Transport: otelhttp.NewTransport(transport),
@@ -66,13 +71,13 @@ func FromEnv() (Config, error) {
 	return Config{Client: client, Functions: client, FunctionBatch: batch}, nil
 }
 
-// RequireOneTenant refuses GALAXY_ALCHEMY_TOKEN_FILE with Alchemy configured
+// RequireOneTenant refuses GALAXY_ALCHEMY_TOKEN_FILE with GALAXY_ALCHEMY_SERVER_URL
 // unless this deployment serves one tenant: authentication off, or
 // AUTH_PROVIDER=proxy pinned by AUTH_PROXY_TENANT. Alchemy answers a token's caller in the one tenant it
 // serves, so calls for any other tenant would land there. The server reads
 // the authentication variables, so it checks this for every process.
 func RequireOneTenant(getenv func(string) string) error {
-	if getenv("GALAXY_ALCHEMY_TOKEN_FILE") == "" || cmp.Or(getenv("GALAXY_ALCHEMY_SERVER_URL"), getenv("GALAXY_ALCHEMY_URL")) == "" {
+	if getenv("GALAXY_ALCHEMY_TOKEN_FILE") == "" || getenv("GALAXY_ALCHEMY_SERVER_URL") == "" {
 		return nil
 	}
 	switch provider := getenv("AUTH_PROVIDER"); {

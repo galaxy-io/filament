@@ -174,7 +174,7 @@ variables.
 | `GALAXY_ALCHEMY_SERVER_URL` | `GALAXY_ALCHEMY_URL` | Alchemy API that Filament calls. Set it when Filament reaches Alchemy at an internal address. With both URLs unset, the Alchemy source and Alchemy steps are off |
 | `ALCHEMY_BATCH_MAX_BYTES` | `16777216` | Transform steps only. Arrow bytes batched into one function call, at most 64 MiB. A call whose encoded input is over Alchemy's 64 MiB limit is split by rows |
 | `ALCHEMY_MAX_IN_FLIGHT` | `4` | Transform steps only. Function calls a run keeps in flight |
-| `GALAXY_ALCHEMY_TOKEN_FILE` | unset | File holding a bearer token every call to Alchemy carries, such as a projected Kubernetes service account token. Read on every call, so a rotated token takes effect at once. With a token, the Alchemy URL must use https unless it names loopback or a cluster-local Service, such as a bare Service name or one ending in `.svc` or `.cluster.local`. Unset sends no token |
+| `GALAXY_ALCHEMY_TOKEN_FILE` | unset | File holding a bearer token every call to Alchemy carries, such as a projected Kubernetes service account token. Read on every call, so a rotated token takes effect at once. Needs `GALAXY_ALCHEMY_SERVER_URL`, the only address the token is sent to, and the token goes straight there, never through an HTTP proxy. So point that URL at https or at Alchemy's address inside the cluster. Unset sends no token |
 
 With a URL set, an invalid batch value still stops the process at start, even
 when only the source uses Alchemy.

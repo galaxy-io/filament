@@ -141,7 +141,9 @@ jobs:
           helm template filament charts/filament --set existingSecret=runtime-byo --set auth.enabled=true --set auth.zitadel.issuer=https://id.example.com --set auth.zitadel.existingSecret=zitadel-byo > /dev/null
           helm template filament charts/filament --set auth.enabled=true --set auth.type=proxy --set auth.proxy.issuer=https://edge.example.com --set auth.proxy.jwksUrl=https://edge.example.com/.well-known/jwks.json --set auth.proxy.tenant=t1 --set auth.proxy.services.issuer=https://oidc.example.com/id/1 --set auth.proxy.services.jwksUrl=https://oidc.example.com/id/1/keys --set "auth.proxy.services.allowed[0]=system:serviceaccount:t1:data-lake" --set alchemy.serverUrl=http://alchemy:8780 --set alchemy.tokenAudience=alchemy > /dev/null
           unpinned=$(helm template filament charts/filament --set auth.enabled=true --set auth.type=proxy --set auth.proxy.issuer=https://edge.example.com --set auth.proxy.jwksUrl=https://edge.example.com/.well-known/jwks.json --set alchemy.serverUrl=http://alchemy:8780 --set alchemy.tokenAudience=alchemy 2>&1 || true)
-          grep -q "alchemy.tokenAudience needs" <<< "$unpinned"
+          grep -q "alchemy.tokenAudience needs auth" <<< "$unpinned"
+          nourl=$(helm template filament charts/filament --set galaxy.productUrls.alchemy=https://alchemy.example.com --set alchemy.tokenAudience=alchemy 2>&1 || true)
+          grep -q "alchemy.tokenAudience needs alchemy.serverUrl" <<< "$nourl"
 
       - name: Package
         run: helm package charts/filament --destination /tmp

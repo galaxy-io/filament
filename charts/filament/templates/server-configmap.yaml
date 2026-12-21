@@ -86,6 +86,9 @@ data:
   {{- end }}
 
   # Alchemy
+  {{- if and .Values.alchemy.tokenAudience (not .Values.alchemy.serverUrl) }}
+  {{- fail "alchemy.tokenAudience needs alchemy.serverUrl: the token is sent only to that address" }}
+  {{- end }}
   {{- if and (include "filament.alchemyToken.enabled" .) .Values.auth.enabled (or (ne .Values.auth.type "proxy") (not .Values.auth.proxy.tenant)) }}
   {{- fail "alchemy.tokenAudience needs auth.enabled=false, or auth.type=proxy with auth.proxy.tenant: Alchemy answers the token in the one tenant it serves" }}
   {{- end }}

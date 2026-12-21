@@ -136,7 +136,7 @@ app.kubernetes.io/component: server
 {{- end -}}
 
 {{- define "filament.alchemyToken.enabled" -}}
-{{- if and .Values.alchemy.tokenAudience (.Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy) -}}true{{- end -}}
+{{- if and .Values.alchemy.tokenAudience .Values.alchemy.serverUrl -}}true{{- end -}}
 {{- end -}}
 
 {{- define "filament.alchemyToken.volume" -}}

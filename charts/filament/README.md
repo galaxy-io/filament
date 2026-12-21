@@ -277,7 +277,7 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | alchemy.batchMaxBytes | int | `0` | Arrow bytes batched into one alchemy call, stored as `ALCHEMY_BATCH_MAX_BYTES`. Zero takes the 16 MiB default; at most 64 MiB. |
 | alchemy.maxInFlight | int | `0` | Alchemy calls a run keeps in flight, stored as `ALCHEMY_MAX_IN_FLIGHT`. Zero takes the default of 4. |
 | alchemy.serverUrl | string | `""` | Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables the alchemy source and alchemy steps. |
-| alchemy.tokenAudience | string | `""` | Audience of the projected service account token every call to Alchemy carries, such as `alchemy`. Needs `auth.enabled=false`, or `auth.type=proxy` with `auth.proxy.tenant`, because Alchemy answers the token in the one tenant it serves, which must be the same tenant. Empty sends no token. |
+| alchemy.tokenAudience | string | `""` | Audience of the projected service account token every call to Alchemy carries, such as `alchemy`. Needs `alchemy.serverUrl`, the only address the token is sent to. Also needs `auth.enabled=false`, or `auth.type=proxy` with `auth.proxy.tenant`, because Alchemy answers the token in the one tenant it serves, which must be the same tenant. Empty sends no token. |
 
 ## Vendored PostgreSQL parameters
 

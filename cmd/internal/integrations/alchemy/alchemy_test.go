@@ -110,29 +110,23 @@ func TestRequireOneTenant(t *testing.T) {
 	}
 }
 
-func TestFromEnvTokenURL(t *testing.T) {
-	t.Setenv("GALAXY_ALCHEMY_URL", "")
-	for raw, allowed := range map[string]bool{
-		"https://alchemy.example.com":                      true,
-		"http://alchemy-server:8780":                       true,
-		"http://alchemy-server.tenant-1.svc:8780":          true,
-		"http://alchemy-server.tenant-1.svc.cluster.local": true,
-		"http://localhost:8780":                            true,
-		"http://127.0.0.1:8780":                            true,
-		"http://[::1]:8780":                                true,
-		"http://alchemy.example.com":                       false,
-		"http://10.0.0.5:8780":                             false,
-		"http://alchemy.example.com.evil:8780/x.svc":       false,
+// TestFromEnvTokenNeedsServerURL checks the token goes only to the API address
+// the operator set, never to the UI address it would otherwise fall back to.
+func TestFromEnvTokenNeedsServerURL(t *testing.T) {
+	for name, tc := range map[string]struct {
+		serverURL, uiURL, token string
+		refused                 bool
+	}{
+		"token with the server URL":     {serverURL: "http://10.0.0.5:8780", token: "/t"},
+		"token with only the UI URL":    {uiURL: "https://alchemy.example.com", token: "/t", refused: true},
+		"no token with only the UI URL": {uiURL: "https://alchemy.example.com"},
 	} {
-		t.Run(raw, func(t *testing.T) {
-			t.Setenv("GALAXY_ALCHEMY_SERVER_URL", raw)
-			t.Setenv("GALAXY_ALCHEMY_TOKEN_FILE", "/t")
-			if _, err := FromEnv(); (err == nil) != allowed {
-				t.Fatalf("FromEnv err = %v, allowed want %v", err, allowed)
-			}
-			t.Setenv("GALAXY_ALCHEMY_TOKEN_FILE", "")
-			if _, err := FromEnv(); err != nil {
-				t.Fatalf("without a token every URL is fine, got %v", err)
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GALAXY_ALCHEMY_SERVER_URL", tc.serverURL)
+			t.Setenv("GALAXY_ALCHEMY_URL", tc.uiURL)
+			t.Setenv("GALAXY_ALCHEMY_TOKEN_FILE", tc.token)
+			if _, err := FromEnv(); (err != nil) != tc.refused {
+				t.Fatalf("FromEnv err = %v, refused want %v", err, tc.refused)
 			}
 		})
 	}

@@ -486,8 +486,9 @@ alchemy:
   # -- Alchemy calls a run keeps in flight, stored as `ALCHEMY_MAX_IN_FLIGHT`. Zero takes the default of 4.
   maxInFlight: 0
   # -- Audience of the projected service account token every call to Alchemy carries, such as `alchemy`. Needs
-  # `auth.enabled=false`, or `auth.type=proxy` with `auth.proxy.tenant`, because Alchemy answers the token in the one
-  # tenant it serves, which must be the same tenant. Empty sends no token.
+  # `alchemy.serverUrl`, the only address the token is sent to. Also needs `auth.enabled=false`, or `auth.type=proxy`
+  # with `auth.proxy.tenant`, because Alchemy answers the token in the one tenant it serves, which must be the same
+  # tenant. Empty sends no token.
   tokenAudience: ""
 
 # Vendored Bitnami PostgreSQL configuration.
