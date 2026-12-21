@@ -290,3 +290,32 @@ func TestMySQLLiveWidths(t *testing.T) {
 		t.Fatalf("live result: %v, %v", ok, err)
 	}
 }
+
+func TestMySQLWideDecimalRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	my := testcontainers.SharedMySQL(t)
+	const amount = "1234567890123456789012345678901234567890.12"
+	for _, stmt := range []string{
+		"CREATE TABLE wide_amounts (id integer PRIMARY KEY, amount decimal(50,2))",
+		"INSERT INTO wide_amounts VALUES (1," + amount + ")",
+	} {
+		if _, err := my.DB.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
+	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
+	got := runPair(t, ctx, sources, sinks, filament.RunSpec{
+		Run: "create", Resources: []string{"wide_amounts"},
+		Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+		Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "wide_dest"}},
+	})
+	if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+		t.Fatal(got)
+	}
+	var value string
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM wide_dest.wide_amounts").Scan(&value); err != nil || value != amount {
+		t.Fatal(value, err)
+	}
+}

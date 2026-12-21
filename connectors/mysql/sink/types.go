@@ -17,6 +17,7 @@ import (
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/schema"
 )
 
 // engine is the source engine whose native type spellings this sink reuses.
@@ -157,7 +158,12 @@ const maxTime = 838*time.Hour + 59*time.Minute + 59*time.Second
 
 type decimalStorage struct{ conform.Decimal }
 
-func (d decimalStorage) ForField(_ string, _, live rowmodel.Field) conform.Constraint {
+func (d decimalStorage) ForField(_ string, source, live rowmodel.Field) conform.Constraint {
+	if live.Name == "" && source.Precision == 0 {
+		if p, s := schema.DecimalSize(source); p > 0 && p <= d.MaxPrecision && s >= 0 && s <= min(p, d.MaxScale) {
+			d.FixedPrecision, d.FixedScale = p, s
+		}
+	}
 	// Fit directly to the integer grid before checking the unsigned range.
 	if bounds, ok := integerBounds(live.Native); ok && bounds.Unsigned64 {
 		d.FixedPrecision, d.FixedScale = 20, 0

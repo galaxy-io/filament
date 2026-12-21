@@ -161,3 +161,28 @@ func TestTypeProfileNarrowsADecimalMySQLCannotDeclare(t *testing.T) {
 		t.Errorf("lands as %s, want decimal(65,25)", got)
 	}
 }
+
+func TestWideNativeDecimal(t *testing.T) {
+	model := rowmodel.Schema{Engine: engine, Fields: []rowmodel.Field{{Name: "amount", Logical: rowmodel.LogicalDecimal, Native: "decimal(50,2)", Nullable: true}}}
+	plan, err := conform.Compile(model, conform.Profile{}, typeProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := columnType(plan.Schema().Fields[0], false); got != "decimal(50,2)" {
+		t.Fatal(got)
+	}
+	const value = "1234567890123456789012345678901234567890.12"
+	b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+	defer b.Release()
+	b.Field(0).(*array.StringBuilder).Append(value)
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+	out, changes, err := plan.Apply(nil, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Release()
+	if col := out.Column(0).(*array.String); col.IsNull(0) || col.Value(0) != value || len(changes) != 0 {
+		t.Fatal(col, changes)
+	}
+}
