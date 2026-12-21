@@ -171,6 +171,8 @@ type SinkSpec struct {
 // SinkCapabilities advertises the optional contracts and write modes a sink
 // supports, so the engine can match it to an ingestion type.
 type SinkCapabilities struct {
+	// PartialUpdateModes lists the write policies that preserve omitted update fields.
+	PartialUpdateModes []WriteMode
 	// ReusableSession permits repeated Begin/Commit boundaries on one open sink.
 	// Otherwise the runner opens a fresh instance for each finite write.
 	ReusableSession bool

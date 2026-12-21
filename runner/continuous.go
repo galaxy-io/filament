@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -169,7 +170,7 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	if err := prepareContinuousSchemas(readCtx, &cfg, state); err != nil {
 		return stop.interrupted(runCtx, err)
 	}
-	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg)})
+	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg), PartialUpdates: partialUpdateResources(cfg)})
 	if err != nil {
 		return stop.interrupted(runCtx, err)
 	}
@@ -526,6 +527,32 @@ func retainedResources(cfg ContinuousConfig) map[string]bool {
 		retained[resource] = true
 	}
 	return retained
+}
+
+// partialUpdateResources negotiates locally with the executing sink. A
+// transform must never evaluate a null placeholder as a column value.
+func partialUpdateResources(cfg ContinuousConfig) map[string]bool {
+	modes := cfg.Sink.Spec().Capabilities.PartialUpdateModes
+	var allowed map[string]bool
+	for _, name := range cfg.Spec.Resources {
+		policy, ok := cfg.Spec.WritePolicies[name]
+		if !ok {
+			policy = cfg.Spec.WritePolicies[""]
+		}
+		if !slices.Contains(modes, policy.Capability.Mode) {
+			continue
+		}
+		if cfg.transform != nil {
+			if _, ok := cfg.transform.Resources[name]; ok {
+				continue
+			}
+		}
+		if allowed == nil {
+			allowed = make(map[string]bool)
+		}
+		allowed[name] = true
+	}
+	return allowed
 }
 
 // appendedResources names the resources written to an append destination.

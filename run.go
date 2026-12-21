@@ -744,6 +744,9 @@ func (p WritePolicy) ValidateOps(resource string, ops []Operation) error {
 // ValidateBatch checks keyed writes have non-null, non-empty identity and rejects operations
 // the policy does not accept. Nullable source IDs remain valid for unkeyed writes.
 func (p WritePolicy) ValidateBatch(resource string, batch *arrowbatch.Batch) error {
+	if batch.HasPartialUpdates() && p.Capability.Mode != WriteMerge {
+		return fmt.Errorf("resource %q requires merge for partial updates", resource)
+	}
 	if p.Capability.RequiresPK && batch.NumRows() > 0 {
 		for _, key := range p.Keys {
 			indices := batch.Rows().Schema().FieldIndices(key)
