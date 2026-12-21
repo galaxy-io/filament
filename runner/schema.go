@@ -37,6 +37,8 @@ func ensureSchemas(ctx context.Context, em *emitter, snk filament.Sink, spec *fi
 	if err := filterPreparation(spec, p); err != nil {
 		return err
 	}
+	var replacements []func() error
+	ctx = schemadrift.WithDeferredReplacements(ctx, func(reset func() error) { replacements = append(replacements, reset) })
 	for _, res := range spec.Resources {
 		if err := ensureSchema(ctx, em, sch, *spec, schemas[res], def, contracts, conformance, res); err != nil {
 			failure := &resourceError{resource: res, err: err}
@@ -49,7 +51,15 @@ func ensureSchemas(ctx context.Context, em *emitter, snk filament.Sink, spec *fi
 			}
 		}
 	}
-	return filterPreparation(spec, p)
+	if err := filterPreparation(spec, p); err != nil {
+		return err
+	}
+	for _, reset := range replacements {
+		if err := reset(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Never pass an empty selection to a source that might interpret it as all.

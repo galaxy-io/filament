@@ -65,6 +65,23 @@ func ReconcileModel(ctx context.Context, target Target, model *rowmodel.Schema, 
 	return err
 }
 
+type replacementKey struct{}
+
+// WithDeferredReplacements collects destructive resets during bounded preparation.
+// The runner releases them only after all review gates have been resolved.
+func WithDeferredReplacements(ctx context.Context, enqueue func(func() error)) context.Context {
+	return context.WithValue(ctx, replacementKey{}, enqueue)
+}
+
+// DeferReplacement reports whether the runner took ownership of the reset.
+func DeferReplacement(ctx context.Context, reset func() error) bool {
+	enqueue, ok := ctx.Value(replacementKey{}).(func(func() error))
+	if ok {
+		enqueue(reset)
+	}
+	return ok
+}
+
 func applyChanges(ctx context.Context, target Target, resource string, changes []Change) error {
 	fields := make([]rowmodel.Field, 0, len(changes))
 	for _, change := range changes {

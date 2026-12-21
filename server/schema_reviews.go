@@ -129,7 +129,7 @@ func (a *Server) ListSchemaReviews(ctx context.Context, req *connect.Request[ing
 	}
 	for _, row := range rows {
 		edge := graph.Edge(row)
-		if edge == nil {
+		if edge == nil || row.Revision.Outcome == "missing" {
 			continue
 		}
 		if req.Msg.PendingOnly && len(row.Proposals) == 0 && !needsReview(edge, row.Revision) {

@@ -10,6 +10,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/internal/resolution"
 	"github.com/galaxy-io/filament/runner"
 )
 
@@ -42,6 +43,14 @@ func (c *Compiler) CheckSchema(ctx context.Context, bus eventbus.Bus, target fil
 	if err != nil {
 		return 0, err
 	}
+	var pending []filament.SchemaReview
+	if store, ok := c.Store.(filament.SchemaReviewStore); ok {
+		pending, err = store.PipelineSchemaReviews(ctx, tenant, id, true)
+		if err != nil {
+			return 0, err
+		}
+	}
+	routes := resolution.Index(graph)
 	checkID := uuid.NewString()
 	var checks []filament.SchemaCheck
 	for _, group := range groups {
@@ -49,6 +58,7 @@ func (c *Compiler) CheckSchema(ctx context.Context, bus eventbus.Bus, target fil
 		if err != nil {
 			return 0, err
 		}
+		rows = closeMissingMatches(routes, group.key, rows, pending)
 		for _, r := range rows {
 			checks = append(checks, filament.SchemaCheck{PipelineID: id, VersionID: version.Id, Review: filament.SchemaReview{Route: group.key, SourceID: group.source.ConnectionId, SinkID: group.sink.ConnectionId, CheckID: checkID, Revision: r}})
 		}
@@ -63,6 +73,25 @@ func (c *Compiler) CheckSchema(ctx context.Context, bus eventbus.Bus, target fil
 		}
 	}
 	return len(checks), nil
+}
+
+// Only a successful catalog refresh can close an earlier discovery hold.
+func closeMissingMatches(routes resolution.Graph, route string, rows []filament.SchemaRevision, pending []filament.SchemaReview) []filament.SchemaRevision {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.Resource] = true
+	}
+	for _, row := range pending {
+		r := row.Revision
+		if row.Route != route || r.Policy != "review" || seen[r.Resource] {
+			continue
+		}
+		edge := routes.Edge(row)
+		if edge != nil && edge.ReviewMatches && edge.IncludePattern != "" && edge.Resource != r.Resource {
+			rows = append(rows, filament.SchemaRevision{Resource: r.Resource, Destination: r.Destination, Outcome: "missing"})
+		}
+	}
+	return rows
 }
 
 func (c *Compiler) inspectRoute(ctx context.Context, worker filament.SchemaPreviewWorker, tenant filament.TenantID, id string, g *routeGroup, connections map[string]filament.Connection) ([]filament.SchemaRevision, error) {

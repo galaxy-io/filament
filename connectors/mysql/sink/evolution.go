@@ -219,7 +219,7 @@ func (t mysqlSchemaTarget) alter(ctx context.Context, clauses []string) error {
 
 // DDL commits independently. Discard this dedicated connection to release all
 // explicit locks even after cancellation or an uncertain ALTER response.
-func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, ddl string) error {
+func (t *Sink) withLockedTable(ctx context.Context, resource, ddl string, apply func(mysqlSchemaTarget) error) error {
 	conn, err := t.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -228,21 +228,56 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, dd
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		_ = conn.Close()
 	}()
-	if _, err := conn.ExecContext(ctx, ddl+" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"); err != nil {
-		return err
+	if ddl != "" {
+		if _, err := conn.ExecContext(ctx, ddl+" ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"); err != nil {
+			return err
+		}
 	}
-	target := mysqlSchemaTarget{conn: conn, database: t.database, resource: desired.Resource}
+	target := mysqlSchemaTarget{conn: conn, database: t.database, resource: resource}
 	if err := target.lock(ctx); err != nil {
 		return err
 	}
-	if err := schema.ReconcileModel(ctx, target, desired, t.evolution); err != nil {
-		return err
-	}
-	if t.modeFor(desired.Resource) == filament.WriteReplace {
-		// Clear only after complete validation, while the explicit lock is held.
-		_, err = conn.ExecContext(ctx, "TRUNCATE TABLE "+target.qualified())
-	}
+	return apply(target)
+}
+
+func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, ddl string, pending bool) error {
+	return t.withLockedTable(ctx, desired.Resource, ddl, func(target mysqlSchemaTarget) error {
+		if err := schema.ReconcileModel(ctx, target, desired, t.evolution); err != nil {
+			return err
+		}
+		if !pending && t.modeFor(desired.Resource) == filament.WriteReplace {
+			return target.truncate(ctx)
+		}
+		return nil
+	})
+}
+
+func (target mysqlSchemaTarget) truncate(ctx context.Context) error {
+	_, err := target.conn.ExecContext(ctx, "TRUNCATE TABLE "+target.qualified())
 	return err
+}
+
+func deferReplacement(ctx context.Context, t *Sink, resource string) bool {
+	return schema.DeferReplacement(ctx, func() error {
+		tbl := t.tables[resource]
+		if tbl == nil || !tbl.replacementPending {
+			return nil
+		}
+		return t.withLockedTable(ctx, resource, "", func(target mysqlSchemaTarget) error {
+			actual, err := target.Inspect(ctx)
+			if err != nil {
+				return err
+			}
+			if _, err := schema.ResolveNamed(actual, tbl.model, schema.Strict); err != nil {
+				return err
+			}
+			if err := target.truncate(ctx); err != nil {
+				return err
+			}
+			tbl.replacementPending = false
+			return nil
+		})
+	})
 }
 
 func inspectSchema(ctx context.Context, q schemaQuerier, database, resource string) (rowmodel.Schema, error) {

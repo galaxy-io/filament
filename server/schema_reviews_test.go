@@ -5,6 +5,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/internal/resolution"
 	"github.com/galaxy-io/filament/schema"
 )
 
@@ -30,5 +31,28 @@ func TestSavedReviewDecisions(t *testing.T) {
 	r.Proposals[1].Token = "new"
 	if !needsReview(e, r) {
 		t.Fatal("stale approval accepted")
+	}
+}
+
+func TestHistoryDecisionAfterCleanInspections(t *testing.T) {
+	waiting := filament.SchemaRevision{Resource: "items", Destination: "items", Outcome: "pending approval", Policy: "safe_widen", Proposals: []schema.Proposal{{Column: "cost", Kind: "type", Allowed: true, Token: "widen"}}}
+	var entry resolution.Entry
+	entry.Observe(waiting, 1, resolution.Origin{Run: "waiting"})
+	prepared := waiting
+	prepared.Outcome = "prepared"
+	run := resolution.Origin{Run: "approved"}
+	entry.Observe(prepared, 2, run)
+	if !entry.Confirm(3, run) {
+		t.Fatal("commit not confirmed")
+	}
+	clean := prepared
+	clean.Proposals = nil
+	clean.Inspected = true
+	clean.Outcome = "checked"
+	for seq := int64(4); seq <= 5; seq++ {
+		entry.Observe(clean, seq, resolution.Origin{Check: "clean"})
+		if got := historyDecision(waiting, entry.SchemaReview); got != resolution.Applied || entry.Pending() {
+			t.Fatalf("decision %q", got)
+		}
 	}
 }

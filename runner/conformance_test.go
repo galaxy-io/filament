@@ -227,7 +227,20 @@ func (s *exactSource) Extract(ctx context.Context, sink filament.RecordSink, opt
 
 type inspectingSink struct{ conformSink }
 
+func TestReplacementWaitsForLaterReview(t *testing.T) {
+	for _, isolate := range []bool{false, true} {
+		for _, err := range []error{&schema.PendingError{BlockError: &schema.BlockError{Resource: "blocked"}}, &schema.RejectedError{BlockError: &schema.BlockError{Resource: "blocked"}}} {
+			sink := &blockingSchemaSink{err: err}
+			runToTerminal(t, &conformSource{}, sink, filament.RunOptions{IsolateResourceFailures: isolate}, "good", "blocked")
+			if !sink.queued || sink.reset != isolate {
+				t.Fatalf("isolate=%v queued=%v reset=%v", isolate, sink.queued, sink.reset)
+			}
+		}
+	}
+}
+
 type blockingSchemaSink struct {
+	queued, reset bool
 	conformSink
 	err error
 }
@@ -236,6 +249,8 @@ func (s *blockingSchemaSink) EnsureSchema(ctx context.Context, resource string, 
 	if resource == "blocked" {
 		return s.err
 	}
+	sinkReset := func() error { s.reset = true; return nil }
+	s.queued = schema.DeferReplacement(ctx, sinkReset)
 	return s.conformSink.EnsureSchema(ctx, resource, model)
 }
 
