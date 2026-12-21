@@ -158,3 +158,15 @@ func TestEnsureSchemaFoldsIdentifierCase(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureSchemaRejectsFieldsThatFoldTogether(t *testing.T) {
+	s := &Sink{pool: fakeRedshift(t), schema: "public", tables: make(map[string]tableDefinition)}
+	model := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "Id", Logical: rowmodel.LogicalInt64},
+	}}
+	err := s.EnsureSchema(t.Context(), "orders", model)
+	if err == nil || !strings.Contains(err.Error(), `duplicate field "Id"`) {
+		t.Fatalf("err = %v, want duplicate field", err)
+	}
+}

@@ -132,15 +132,18 @@ func defineTable(schema, table string, model rowmodel.Schema, mode filament.Writ
 	}
 
 	fields := make(map[string]rowmodel.Field, len(model.Fields))
+	folded := make(map[string]bool, len(model.Fields))
 	columns := make([]columnDefinition, len(model.Fields))
 	definitions := make([]string, len(model.Fields))
 	for i, field := range model.Fields {
 		if err := validateIdentifier("field", field.Name); err != nil {
 			return tableDefinition{}, err
 		}
-		if _, exists := fields[field.Name]; exists {
+		// Redshift folds identifiers to lowercase, so "id" and "Id" are one column.
+		if folded[strings.ToLower(field.Name)] {
 			return tableDefinition{}, fmt.Errorf("schema contains duplicate field %q", field.Name)
 		}
+		folded[strings.ToLower(field.Name)] = true
 		fields[field.Name] = field
 		typ, stageType := columnTypes(field)
 		identifier := quoteIdent(field.Name)
