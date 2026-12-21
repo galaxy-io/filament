@@ -123,7 +123,11 @@ func columnType(f rowmodel.Field, sameEngine bool) string {
 		return "double"
 	case rowmodel.LogicalDecimal:
 		if f.Precision > 0 {
-			return "decimal(" + strconv.Itoa(f.Precision) + "," + strconv.Itoa(f.Scale) + ")"
+			typ := decimalType(f.Precision, f.Scale)
+			if f.Native == typ+" unsigned" {
+				return typ + " unsigned"
+			}
+			return typ
 		}
 		return "decimal(65,30)"
 	case rowmodel.LogicalBytes:
@@ -156,12 +160,26 @@ var (
 
 const maxTime = 838*time.Hour + 59*time.Minute + 59*time.Second
 
+func decimalType(precision, scale int) string {
+	return "decimal(" + strconv.Itoa(precision) + "," + strconv.Itoa(scale) + ")"
+}
+
 type decimalStorage struct{ conform.Decimal }
 
 func (d decimalStorage) ForField(_ string, source, live rowmodel.Field) conform.Constraint {
 	if live.Name == "" && source.Precision == 0 {
 		if p, s := schema.DecimalSize(source); p > 0 && p <= d.MaxPrecision && s >= 0 && s <= min(p, d.MaxScale) {
 			d.FixedPrecision, d.FixedScale = p, s
+			if source.Native == decimalType(p, s)+" unsigned" {
+				d.FixedNative = source.Native
+			}
+		}
+	}
+	// An existing decimal controls signedness even when the scale changes.
+	if live.Logical == rowmodel.LogicalDecimal && live.Precision > 0 {
+		typ := decimalType(live.Precision, live.Scale)
+		if live.Native == typ+" unsigned" || live.Native == typ && strings.HasSuffix(source.Native, " unsigned") {
+			d.FixedNative = live.Native
 		}
 	}
 	// Fit directly to the integer grid before checking the unsigned range.

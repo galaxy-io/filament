@@ -291,6 +291,39 @@ func TestMySQLLiveWidths(t *testing.T) {
 	}
 }
 
+func TestMySQLWideUnsignedDecimalRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	my := testcontainers.SharedMySQL(t)
+	const amount = "1234567890123456789012345678901234567890.12"
+	for _, stmt := range []string{
+		"CREATE TABLE unsigned_amounts (id integer PRIMARY KEY, amount decimal(50,2) unsigned)",
+		"INSERT INTO unsigned_amounts VALUES (1," + amount + ")",
+	} {
+		if _, err := my.DB.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
+	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
+	got := runPair(t, ctx, sources, sinks, filament.RunSpec{
+		Run: "create", Resources: []string{"unsigned_amounts"},
+		Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+		Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "unsigned_amount_dest"}},
+	})
+	if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+		t.Fatal(got)
+	}
+	var value string
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM unsigned_amount_dest.unsigned_amounts").Scan(&value); err != nil || value != amount {
+		t.Fatal(value, err)
+	}
+	var typ string
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='unsigned_amount_dest' AND TABLE_NAME='unsigned_amounts' AND COLUMN_NAME='amount'").Scan(&typ); err != nil || typ != "decimal(50,2) unsigned" {
+		t.Fatal(typ, err)
+	}
+}
+
 func TestMySQLWideDecimalRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	my := testcontainers.SharedMySQL(t)
