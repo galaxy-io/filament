@@ -627,12 +627,15 @@ func (s *Source) identityCovered(ctx context.Context, resource string, selected 
 // identityFix is how to give a table a replica identity that logs its key.
 const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a unique index with every primary-key column as a key column, not an INCLUDE column"
 
-// checkReplicaIdentities refuses a table whose replica identity index leaves
-// out a primary-key column. Postgres logs the old row of an update or delete as
-// the identity columns alone, so a delete would reach the stream with no key to
-// delete by, and a key change that keeps the identity would log no old key.
-// Each leaf partition's identity is checked, and so is the partitioned table's,
-// whose identity names the key columns the stream is told about.
+// checkReplicaIdentities refuses a table without a replica identity, whose
+// updates and deletes Postgres rejects once it is published, and one whose
+// replica identity index leaves out a primary-key column. Postgres logs the old
+// row of an update or delete as the identity columns alone, so a delete would
+// reach the stream with no key to delete by, and a key change that keeps the
+// identity would log no old key.
+// Each leaf partition's identity is checked, and so is the partitioned table's
+// index, which names the key columns the stream is told about. A partitioned
+// table may have REPLICA IDENTITY NOTHING, since its leaves log the rows.
 func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string) error {
 	for _, resource := range resources {
 		pks, err := s.lookupPrimaryKey(ctx, s.schema, resource)
@@ -647,16 +650,22 @@ func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string)
 			return err
 		}
 		for _, id := range identities {
+			table := s.schema + "." + resource
+			if !id.root {
+				table = "partition " + id.namespace + "." + id.relation + " of " + table
+			}
+			if id.kind == "n" && !id.partitioned {
+				return fmt.Errorf("postgres cdc: %s has REPLICA IDENTITY NOTHING, so Postgres would reject its updates and deletes once it is published; %s", table, identityFix)
+			}
 			if id.kind != "i" {
 				continue
+			}
+			if id.index == "" {
+				return fmt.Errorf("postgres cdc: replica identity index of %s was dropped, which leaves it no replica identity; %s", table, identityFix)
 			}
 			for _, pk := range pks {
 				if slices.Contains(id.columns, pk.name) {
 					continue
-				}
-				table := s.schema + "." + resource
-				if !id.root {
-					table = "partition " + id.namespace + "." + id.relation + " of " + table
 				}
 				return fmt.Errorf("postgres cdc: replica identity index %q of %s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", id.index, table, pk.name, identityFix)
 			}
@@ -677,9 +686,10 @@ type replicaIdentity struct {
 	partitioned bool
 	// kind is relreplident: d (primary key), n (nothing), f (full) or i (index).
 	kind string
-	// index and columns name the identity index of kind i and its key columns,
-	// in order. Postgres neither logs its INCLUDE columns in an old row nor
-	// requires a publication's column list to cover them.
+	// index and columns name the identity index of kind i, empty once it is
+	// dropped, and its key columns, in order. Postgres neither logs its INCLUDE
+	// columns in an old row nor requires a publication's column list to cover
+	// them.
 	index   string
 	columns []string
 }

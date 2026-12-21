@@ -83,6 +83,38 @@ With `schema_evolution` disabled, `EnsureSchema` runs per resource before extrac
    nullability changes are not applied. An incompatible type change fails later
    when a write cannot cast the value.
 
+**Source keys with INCLUDE columns**
+
+Earlier versions counted the `INCLUDE` columns of a PostgreSQL source's primary
+key as key columns. A source key of `PRIMARY KEY (id) INCLUDE (email)` created a
+destination table keyed on `(id, email)`. Filament now keys that table on `id`
+alone and doesn't change the existing table for you.
+
+Until you migrate it, upserts and merges into the table fail with `there is no
+unique or exclusion constraint matching the ON CONFLICT specification`. With a
+schema policy enabled, the run stops with `schema_blocked` instead.
+
+1. Pause the pipeline.
+2. Look for duplicates. The old key kept a second row when only `email` changed.
+
+   ```sql PostgreSQL
+   SELECT id FROM landing.users GROUP BY id HAVING count(*) > 1;
+   ```
+
+3. If the query returns rows, delete the outdated ones. If you can't tell which
+   are outdated, empty the table and plan to resync it.
+4. Replace the key. The old key made `email` `NOT NULL`, so drop that too if the
+   source column is nullable.
+
+   ```sql PostgreSQL
+   ALTER TABLE landing.users
+     DROP CONSTRAINT users_pkey,
+     ALTER COLUMN email DROP NOT NULL,
+     ADD PRIMARY KEY (id);
+   ```
+
+5. Resume the pipeline, or resync the table if you emptied it.
+
 **Schema drift rules**
 
 Enable `strict` or `nullable_add` to compare the complete requested schema with

@@ -333,6 +333,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - PostgreSQL logs an update's or delete's old row as the table's replica identity. Filament deletes and moves rows by primary key, so the identity must include it.
     - `REPLICA IDENTITY DEFAULT` and `FULL` include it. So does `USING INDEX` on a unique index with every primary-key column as a key column. PostgreSQL doesn't log an index's `INCLUDE` columns, so a primary-key column there doesn't count.
     - A run refuses a table whose identity index leaves out a primary-key column, before it changes the publication or reads the slot. A delete from that table couldn't remove its row, and a key change would leave the old row behind.
+    - A run also refuses a table with `REPLICA IDENTITY NOTHING` or a dropped identity index. PostgreSQL rejects updates and deletes on such a table once it is published, so your application's writes would fail.
     - A stream that is running when a table's identity changes that way stops at the table's next change. A leaf partition's identity change can go unnoticed for longer, as described under Partitioned tables.
     - To recover, set a supported identity and resync the table. The changes made in between can't be applied. A continuous resync into Iceberg empties the destination table first. For other destinations, empty the table yourself before the resync.
 
@@ -363,7 +364,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - CDC on a partitioned table needs PostgreSQL 13 or later.
     - A managed publication sets `publish_via_partition_root`, so changes arrive under the parent's name. An administrator's publication must set it too.
     - Each leaf partition's own replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the publication whole.
-    - A run refuses a leaf whose identity index leaves out a primary-key column, as it does a table.
+    - A run refuses a leaf whose identity index leaves out a primary-key column, or that has no replica identity, as it does a table. The parent itself may have `REPLICA IDENTITY NOTHING`.
     - PostgreSQL can report the root's identity for a leaf's changes, so a running stream may not see a leaf's identity change. It stops at the first update or delete whose old row lacks the key. Until then inserts still apply. An update that changes the key but not the index's key columns logs no old row, so it applies as an update of the new key and leaves the old row behind.
     - Stop the stream before you change a leaf's identity index. The next start checks every leaf.
 
@@ -372,6 +373,12 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - `ATTACH PARTITION` of a table that already holds rows adds them without WAL inserts, even while the table is being copied. Resync the resource to read them.
     - `DETACH PARTITION` removes rows without WAL deletes.
     - A foreign table partition has no WAL and can't be read by ctid, so a full read or snapshot that includes one fails.
+  </Accordion>
+
+  <Accordion title="Primary keys with INCLUDE columns">
+    - Only the key columns of a primary key identify a row. Its `INCLUDE` columns are read as ordinary columns.
+    - Earlier versions counted them as key columns. Saved snapshot and incremental checkpoints carry over and keep their position.
+    - Destination tables created by those versions keep the wider key. Migrate a PostgreSQL destination before you resume, as described under Table management in the [PostgreSQL sink](/pages/connectors/sinks/postgres).
   </Accordion>
 
   <Accordion title="Tables without a primary key">

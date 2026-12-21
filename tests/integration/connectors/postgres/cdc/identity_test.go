@@ -4,6 +4,7 @@ package cdc_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +43,10 @@ func TestPostgresCDCRefusesIdentityIndexWithoutKey(t *testing.T) {
 	pg := testcontainers.SharedPostgresCDC(t)
 	tableSetup, tableIdentity := identityTable("cdc_identity_nokey", false)
 	partsSetup, partsIdentity := identityTable("cdc_identity_nokey_parts", true)
+	nothingSetup, _ := identityTable("cdc_identity_nothing", false)
+	nothingPartsSetup, _ := identityTable("cdc_identity_nothing_parts", true)
+	droppedSetup, droppedIdentity := identityTable("cdc_identity_dropped", false)
+	droppedPartsSetup, droppedPartsIdentity := identityTable("cdc_identity_dropped_parts", true)
 	for _, tc := range []struct{ name, table, setup, want string }{
 		{"table", "cdc_identity_nokey", tableSetup + tableIdentity, `replica identity index "cdc_identity_nokey_code" of public.cdc_identity_nokey leaves out primary-key column "id"`},
 		{"partition", "cdc_identity_nokey_parts", partsSetup + partsIdentity, `replica identity index "cdc_identity_nokey_parts_eu_code" of partition public.cdc_identity_nokey_parts_eu of public.cdc_identity_nokey_parts leaves out primary-key column "id"`},
@@ -51,6 +56,24 @@ func TestPostgresCDCRefusesIdentityIndexWithoutKey(t *testing.T) {
 			CREATE UNIQUE INDEX cdc_identity_include_id_code ON cdc_identity_include_id (code) INCLUDE (id);
 			ALTER TABLE cdc_identity_include_id REPLICA IDENTITY USING INDEX cdc_identity_include_id_code;
 		`, `replica identity index "cdc_identity_include_id_code" of public.cdc_identity_include_id leaves out primary-key column "id"`},
+		// Publishing either would make Postgres reject the application's writes.
+		{
+			"nothing", "cdc_identity_nothing", nothingSetup + `ALTER TABLE cdc_identity_nothing REPLICA IDENTITY NOTHING;`,
+			`public.cdc_identity_nothing has REPLICA IDENTITY NOTHING`,
+		},
+		{
+			"partition with nothing", "cdc_identity_nothing_parts", nothingPartsSetup + `ALTER TABLE cdc_identity_nothing_parts_eu REPLICA IDENTITY NOTHING;`,
+			`partition public.cdc_identity_nothing_parts_eu of public.cdc_identity_nothing_parts has REPLICA IDENTITY NOTHING`,
+		},
+		// The table still says USING INDEX, but no index is left to name.
+		{
+			"dropped index", "cdc_identity_dropped", droppedSetup + droppedIdentity + `DROP INDEX cdc_identity_dropped_code;`,
+			`replica identity index of public.cdc_identity_dropped was dropped`,
+		},
+		{
+			"dropped partition index", "cdc_identity_dropped_parts", droppedPartsSetup + droppedPartsIdentity + `DROP INDEX cdc_identity_dropped_parts_eu_code;`,
+			`replica identity index of partition public.cdc_identity_dropped_parts_eu of public.cdc_identity_dropped_parts was dropped`,
+		},
 		// The leaf shares its root's name, so only its schema tells them apart.
 		{"partition in another schema", "cdc_identity_orders", `
 			CREATE SCHEMA cdc_identity_archive;
@@ -108,6 +131,49 @@ func TestPostgresCDCRefusesIdentityIndexWithoutKey(t *testing.T) {
 				refused(t, plan.ConsumerName, err)
 			})
 		})
+	}
+}
+
+// A partitioned table's own REPLICA IDENTITY NOTHING does not matter while its
+// leaves log their keys, so it is not refused.
+func TestPostgresCDCStreamsPartitionedTableWithIdentityNothing(t *testing.T) {
+	ctx := context.Background()
+	pg := testcontainers.SharedPostgresCDC(t)
+	const table = "cdc_identity_nothing_root"
+	create, _ := identityTable(table, true)
+	if _, err := pg.Pool().Exec(ctx, create+`ALTER TABLE cdc_identity_nothing_root REPLICA IDENTITY NOTHING;`); err != nil {
+		t.Fatal(err)
+	}
+	src := pgsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "slot_name": "filament_test_identity_nothing_root"})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	initial := &testutil.CollectSink{}
+	defer initial.Release()
+	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(ctx, `UPDATE cdc_identity_nothing_root SET id = 3 WHERE id = 1; DELETE FROM cdc_identity_nothing_root WHERE id = 2;`); err != nil {
+		t.Fatal(err)
+	}
+	changes := &testutil.CollectSink{}
+	defer changes.Release()
+	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
+		Resources:   []string{table},
+		Checkpoints: map[string]filament.Checkpoint{table: testutil.StreamCheckpoint(t, initial.Records, table)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range testutil.DataRecords(changes.Records) {
+		got = append(got, fmt.Sprintf("%d %s", r.Op, r.ID))
+	}
+	want := []string{
+		fmt.Sprintf("%d eu\x1f1", filament.OpDelete), fmt.Sprintf("%d eu\x1f3", filament.OpInsert), fmt.Sprintf("%d eu\x1f2", filament.OpDelete),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("replayed changes = %q, want %q", got, want)
 	}
 }
 
@@ -188,6 +254,14 @@ func TestPostgresSchemaKeepsCompositeKeyOrder(t *testing.T) {
 	want := []string{"seq", "region", "id"}
 	if !slices.Equal(schema.PrimaryKey, want) {
 		t.Errorf("schema key = %v, want %v", schema.PrimaryKey, want)
+	}
+	discovered, err := src.Discover(ctx, filament.DiscoverOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(discovered.Resources, func(r filament.Resource) bool { return r.Name == table })
+	if i < 0 || !slices.Equal(discovered.Resources[i].PrimaryKey, want) {
+		t.Errorf("discovered resource %d of %+v, want %s keyed on %v", i, discovered.Resources, table, want)
 	}
 	plan, err := src.PlanResume(ctx, []string{table}, nil)
 	if err != nil {
