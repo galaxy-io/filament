@@ -239,7 +239,8 @@ func mergeTempSQL(name string, idents, types []string) string {
 // WITH, it would not: a batch that deletes one row and inserts another with
 // the same value of a unique non-key column would fail on the deleted row. The
 // two statements go in one string, one round trip in the caller's transaction.
-func mergeSQL(tbl *table) string {
+func mergeSQL(tbl *table) string { return mergeFrom(tbl, tbl.mergeTemp) }
+func mergeFrom(tbl *table, stage string) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}
 	match := make([]string, len(keys))
@@ -256,7 +257,7 @@ func mergeSQL(tbl *table) string {
 	cols, keyList := strings.Join(tbl.idents, ", "), strings.Join(keys, ", ")
 	del := strconv.Itoa(int(rowmodel.OpDelete))
 	last := func(selected string) string {
-		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, tbl.mergeTemp, keyList)
+		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, stage, keyList)
 	}
 	q := fmt.Sprintf("DELETE FROM %s AS t USING %s WHERE %s AND s._op = %s; "+
 		"INSERT INTO %s (%s) SELECT %s FROM %s WHERE s._op <> %s ON CONFLICT (%s) DO ",

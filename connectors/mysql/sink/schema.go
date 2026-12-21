@@ -8,6 +8,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -119,11 +120,16 @@ func (tbl *table) prepareMerge(resource string, fields []rowmodel.Field, types [
 		}
 		defs = append(defs, def+" NULL")
 	}
-	defs = append(defs, mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
+	tbl.mask = quoteIdent(sqlfold.MaskName(fields))
+	defs = append(defs, tbl.mask+" TEXT NULL", mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
 	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
 	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
 	tbl.mergeJSON = append(append([]bool{}, tbl.json...), false, false)
 
+	tbl.prepareFold()
+}
+
+func (tbl *table) prepareFold() {
 	keys := make([]string, len(tbl.keyIdx))
 	on := make([]string, len(tbl.keyIdx))
 	for n, i := range tbl.keyIdx {

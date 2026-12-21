@@ -55,7 +55,7 @@ type table struct {
 	// The merge path's temp table (its name, DDL, load columns and their JSON
 	// marks), the two statements that fold it, and the join delete of the
 	// direct path. Empty for a keyless table. exactKeys picks the direct path.
-	mergeTemp, mergeTempSQL        string
+	mask, mergeTemp, mergeTempSQL  string
 	mergeIdents                    []string
 	mergeJSON                      []bool
 	mergeDeleteSQL, mergeUpsertSQL string
