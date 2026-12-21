@@ -32,7 +32,9 @@ import {
 import PipelineCanvasEdge from "@/pages/pipelines/canvas/edges/PipelineCanvasEdge";
 import { getPlaceholderNodes } from "@/pages/pipelines/canvas/graph/layout";
 import { canConnectEdge, expandConnection } from "@/pages/pipelines/canvas/graph/rules";
+import { getCanvasEdgeKey } from "@/pages/pipelines/canvas/graph/serialize";
 import { usePipelineCanvasRunningEdgeIds } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasRunningEdgeIds";
+import { usePipelineCanvasSchemaChanges } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSchemaChanges";
 import { usePipelineCanvasSelection } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSelection";
 import { usePipelineCanvasSourceNodeResources } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSourceNodeResources";
 import { usePipelineCanvasValidation } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasValidation";
@@ -194,10 +196,22 @@ const PipelineCanvasFlow: FC = () => {
   const runningEdgeIds = usePipelineCanvasRunningEdgeIds(state.edges, state.nodes);
 
   const { invalidEdgeIds } = usePipelineCanvasValidation();
+  const { changedEdgeKeys } = usePipelineCanvasSchemaChanges();
   const styledEdges = useMemo(
     () =>
-      mapEdgesToStyledEdges(selectedEdges, selectedNodes, theme, runningEdgeIds, invalidEdgeIds),
-    [selectedEdges, selectedNodes, theme, runningEdgeIds, invalidEdgeIds],
+      mapEdgesToStyledEdges(
+        selectedEdges,
+        selectedNodes,
+        theme,
+        runningEdgeIds,
+        invalidEdgeIds,
+        new Set(
+          selectedEdges
+            .filter((edge) => changedEdgeKeys.has(getCanvasEdgeKey(edge)))
+            .map((edge) => edge.id),
+        ),
+      ),
+    [selectedEdges, selectedNodes, theme, runningEdgeIds, invalidEdgeIds, changedEdgeKeys],
   );
 
   return (

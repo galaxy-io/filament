@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -62,7 +63,19 @@ func (a *cliApp) startRun(ctx context.Context, args []string) error {
 	if len(runIDs) == 0 && spec.Run != "" {
 		runIDs = append(runIDs, string(spec.Run))
 	}
-	_, err = fmt.Fprintf(a.statusWriter(), "Run %s completed: %d records, %d bytes.\n", strings.Join(runIDs, ", "), result.Records, result.Bytes)
+	if _, err = fmt.Fprintf(a.statusWriter(), "Run %s completed: %d records, %d bytes.\n", strings.Join(runIDs, ", "), result.Records, result.Bytes); err != nil {
+		return err
+	}
+	return printAwaitingReview(a.statusWriter(), result.AwaitingReview)
+}
+
+// printAwaitingReview names the tables a run skipped because their schema
+// changes need approval. The rest of the run is unaffected.
+func printAwaitingReview(w io.Writer, tables []string) error {
+	if len(tables) == 0 {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "Paused until you approve their schema changes: %s. Review them on the pipeline's page in Filament.\n", strings.Join(tables, ", "))
 	return err
 }
 

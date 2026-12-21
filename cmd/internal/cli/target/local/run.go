@@ -111,9 +111,11 @@ func (t *Target) tailLocal(ctx context.Context, group model.RunGroup, observe fu
 				event := runEvent(ref, fact.Resource, "failed")
 				event.Error = payload.Error
 				notifyRunObserver(observe, event)
+			case events.ResourceAwaitingReview.Name():
+				notifyRunObserver(observe, runEvent(ref, fact.Resource, model.StatusAwaitingReview))
 			case events.RunCompleted.Name():
 				payload := fact.Data.(events.RunCompletedEvent)
-				return model.RunResult{Runs: group.Runs, Status: "complete", Records: payload.Records, Bytes: payload.Bytes}, nil
+				return model.RunResult{Runs: group.Runs, Status: "complete", Records: payload.Records, Bytes: payload.Bytes, AwaitingReview: payload.PendingResources}, nil
 			case events.RunFailed.Name():
 				return model.RunResult{}, fmt.Errorf("run failed: %s", fact.Data.(events.RunFailedEvent).Error)
 			case events.RunPartial.Name():

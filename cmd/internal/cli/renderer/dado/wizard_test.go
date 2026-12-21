@@ -117,3 +117,19 @@ func TestRunProgressViewRendersGrid(t *testing.T) {
 		t.Errorf("summary = %q", summary)
 	}
 }
+
+func TestRunProgressViewShowsTablesPausedForReview(t *testing.T) {
+	t.Parallel()
+	row := &runRow{name: "orders", state: rowRunning}
+	applyRunUpdate(row, resourceProgressUpdate{resource: "orders", status: model.StatusAwaitingReview})
+	view := &runProgressView{theme: filamentTheme(true), rows: []*runRow{{name: "customers", state: rowRunning}, row}}
+	result := model.RunResult{Status: "complete", Records: 3, AwaitingReview: []string{"orders"}}
+	settleRows(view, result, nil)
+	var p style.Painter
+	if lines := view.lines(p); !strings.Contains(lines, "Paused, schema changes to approve") {
+		t.Errorf("scrollback lines =\n%s", lines)
+	}
+	if got := runSummaryLine(p, 2, result, time.Second, nil); got != "✓ Synced 1 resources · 3 rows · 1s · 1 paused for review" {
+		t.Errorf("summary = %q", got)
+	}
+}

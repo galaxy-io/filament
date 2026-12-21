@@ -229,6 +229,8 @@ func applyRunUpdate(row *runRow, update resourceProgressUpdate) {
 		row.err = update.err
 	case "complete":
 		row.state = rowDone
+	case model.StatusAwaitingReview:
+		row.state = rowReview
 	default:
 		row.state = rowRunning
 	}

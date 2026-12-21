@@ -24,6 +24,10 @@ import type {
   PipelineCanvasEdgeData,
 } from "@/pages/pipelines/canvas/types";
 import { isConnectionNode } from "@/pages/pipelines/canvas/utils";
+import {
+  carryPipelineSchemaRules,
+  getPipelineSchemaEdgeFields,
+} from "@/pages/pipelines/components/schema/rules";
 
 export const getCanvasEdgeResource = (
   edge: Pick<CanvasEdge, "sourceHandle">,
@@ -125,6 +129,7 @@ export const mapCanvasStateToVersionRequest = (
       resource: getCanvasEdgeResource(edge),
       toNode: edge.target,
       selector: baseEdge?.selector ?? "",
+      ...getPipelineSchemaEdgeFields(baseEdge),
       ...getCanvasEdgeConfig(edge, baseEdge),
       ...(executionMode === ExecutionMode.CONTINUOUS
         ? { readMode: ReadMode.UNSPECIFIED, cursors: [], transform: undefined }
@@ -134,6 +139,6 @@ export const mapCanvasStateToVersionRequest = (
 
   return create(CreatePipelineVersionRequestSchema, {
     pipelineId,
-    graph: { nodes, edges },
+    graph: { nodes, edges: carryPipelineSchemaRules(edges, baseVersion?.graph) },
   });
 };

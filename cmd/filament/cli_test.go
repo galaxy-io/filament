@@ -107,3 +107,16 @@ func TestRunCancelCommandWired(t *testing.T) {
 		t.Fatalf("command = %q, want cancel", command.Name())
 	}
 }
+
+func TestPrintAwaitingReview(t *testing.T) {
+	var out strings.Builder
+	if err := printAwaitingReview(&out, nil); err != nil || out.Len() != 0 {
+		t.Fatalf("nothing paused printed %q, %v", out.String(), err)
+	}
+	if err := printAwaitingReview(&out, []string{"orders", "customers"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "orders, customers") {
+		t.Fatalf("output = %q", out.String())
+	}
+}

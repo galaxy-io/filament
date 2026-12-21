@@ -20,6 +20,7 @@ import {
   type Pipeline,
   type PipelineEdge,
   PipelineEdgeSchema,
+  PipelineGraphSchema,
   type PipelineNode,
   PipelineNodeSchema,
   type ResourceColumnSelection,
@@ -41,6 +42,8 @@ import {
   createResourcePartitionSelections,
   createResourceSinkConfigs,
 } from "@/pages/pipelines/components/resource/utils";
+import { applyPipelineSchemaRules } from "@/pages/pipelines/components/schema/rules";
+import type { PipelineSchemaRules } from "@/pages/pipelines/components/schema/types";
 import { parseWorkerConfiguration } from "@/pages/pipelines/components/worker/utils";
 
 const createNodes = (
@@ -171,6 +174,8 @@ export const mapCreatePipelineStateToVersionRequest = ({
   executionMode,
   pipelineId,
   webhook,
+  schemaRules,
+  schemaNodeIds,
 }: {
   sourceConnection: Connection | null;
   rowsBySink: Record<Connection["id"], CreatePipelineModalResourceRow[]>;
@@ -180,20 +185,27 @@ export const mapCreatePipelineStateToVersionRequest = ({
   executionMode: ExecutionMode;
   pipelineId: Pipeline["id"];
   webhook: WebhookSpec | undefined;
+  schemaRules: PipelineSchemaRules;
+  schemaNodeIds: Set<Connection["id"]>;
 }): CreatePipelineVersionRequest =>
   create(CreatePipelineVersionRequestSchema, {
     pipelineId,
-    graph: {
-      nodes: createNodes(sourceConnection, sinks, nodeConfigs),
-      edges: createEdges({
-        sourceConnection,
-        rowsBySink,
-        sinks,
-        hasReadLevers:
-          replication !== ReplicationMode.CDC && executionMode !== ExecutionMode.CONTINUOUS,
-        webhook,
+    graph: applyPipelineSchemaRules({
+      rules: schemaRules,
+      nodeIds: schemaNodeIds,
+      resources: Object.values(rowsBySink)[0]?.map((row) => row.name) ?? [],
+      graph: create(PipelineGraphSchema, {
+        nodes: createNodes(sourceConnection, sinks, nodeConfigs),
+        edges: createEdges({
+          sourceConnection,
+          rowsBySink,
+          sinks,
+          hasReadLevers:
+            replication !== ReplicationMode.CDC && executionMode !== ExecutionMode.CONTINUOUS,
+          webhook,
+        }),
       }),
-    },
+    }),
   });
 
 export const mapCreatePipelineStateToRequest = (

@@ -48,7 +48,12 @@ type RunResult struct {
 	Status  string
 	Records int64
 	Bytes   int64
+	// AwaitingReview lists tables skipped until their schema changes are approved.
+	AwaitingReview []string
 }
+
+// StatusAwaitingReview marks a table skipped until its schema changes are approved.
+const StatusAwaitingReview = "awaiting review"
 
 // RunEvent is a target-neutral resource progress update.
 type RunEvent struct {

@@ -21,6 +21,7 @@ const (
 	rowDone
 	rowFailed
 	rowCancelled
+	rowReview
 )
 
 type runRow struct {
@@ -95,7 +96,7 @@ func (v *runProgressView) lines(p style.Painter) string {
 		case rowFailed:
 			painted = p.Error(marker)
 			word = p.Error(word)
-		case rowCancelled, rowPending:
+		case rowCancelled, rowPending, rowReview:
 			word = p.Muted(word)
 		}
 		count := rows[index][1]
@@ -126,7 +127,7 @@ func (v *runProgressView) wordStyle(row *runRow) tcell.Style {
 	switch row.state {
 	case rowFailed:
 		return v.theme.Error
-	case rowCancelled, rowPending:
+	case rowCancelled, rowPending, rowReview:
 		return v.theme.Muted
 	default:
 		return v.theme.Text
@@ -149,7 +150,7 @@ func (v *runProgressView) marker(row *runRow) (string, tcell.Style) {
 		return v.theme.Status.SuccessMarker, v.theme.Success
 	case rowFailed:
 		return v.theme.Status.FailureMarker, v.theme.Error
-	case rowCancelled:
+	case rowCancelled, rowReview:
 		return v.theme.Status.CancelledMarker, v.theme.Muted
 	default:
 		return v.theme.Status.PendingMarker, v.theme.Muted
@@ -166,6 +167,8 @@ func (v *runProgressView) word(row *runRow) string {
 		return row.err
 	case rowCancelled:
 		return "Cancelled"
+	case rowReview:
+		return "Paused, schema changes to approve"
 	default:
 		return "Waiting"
 	}
@@ -183,5 +186,9 @@ func runSummaryLine(p style.Painter, rows int, result model.RunResult, elapsed t
 	if runErr != nil {
 		return p.Error("✗ run failed") + " " + p.Muted("· "+runErr.Error())
 	}
-	return p.Success("✓ Synced") + fmt.Sprintf(" %d resources · %s rows · %s", rows, style.Count(result.Records), humanDuration(elapsed))
+	summary := p.Success("✓ Synced") + fmt.Sprintf(" %d resources · %s rows · %s", rows-len(result.AwaitingReview), style.Count(result.Records), humanDuration(elapsed))
+	if paused := len(result.AwaitingReview); paused > 0 {
+		summary += fmt.Sprintf(" · %d paused for review", paused)
+	}
+	return summary
 }

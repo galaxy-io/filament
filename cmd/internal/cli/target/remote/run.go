@@ -77,6 +77,7 @@ func (t *Target) TailRun(ctx context.Context, group model.RunGroup, observe func
 	for i, result := range results {
 		total.Records += result.records
 		total.Bytes += result.bytes
+		total.AwaitingReview = append(total.AwaitingReview, result.awaitingReview...)
 		if statusRank(result.status) > statusRank(total.Status) {
 			total.Status = result.status
 		}
@@ -109,6 +110,8 @@ type tailResult struct {
 	status  string
 	records int64
 	bytes   int64
+
+	awaitingReview []string
 }
 
 func (t *Target) tailOne(ctx context.Context, ref model.RunRef, observe func(model.RunEvent)) (tailResult, error) {
@@ -135,8 +138,16 @@ func (t *Target) tailOne(ctx context.Context, ref model.RunRef, observe func(mod
 			update := runEvent(ref, event.GetResource(), "failed")
 			update.Error = fields.GetError()
 			observe(update)
+		case events.ResourceAwaitingReview.Name():
+			observe(runEvent(ref, event.GetResource(), model.StatusAwaitingReview))
 		case events.RunCompleted.Name():
-			return tailResult{status: "complete", records: fields.GetRecords(), bytes: fields.GetBytes()}, nil
+			result := tailResult{status: "complete", records: fields.GetRecords(), bytes: fields.GetBytes()}
+			// A late subscriber only sees the terminal event, so the held tables
+			// come from the saved run.
+			if saved, err := t.client.GetRun(ctx, connect.NewRequest(&ingestionv1.GetRunRequest{RunId: ref.ID})); err == nil {
+				result.awaitingReview = saved.Msg.GetSnapshot().GetRun().GetPendingResources()
+			}
+			return result, nil
 		case events.RunFailed.Name():
 			return tailResult{status: "failed"}, fmt.Errorf("run %s failed: %s", ref.ID, fields.GetError())
 		case events.RunPartial.Name():
