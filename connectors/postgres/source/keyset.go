@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,6 +66,9 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 		// completed-shard Done flags, and the original mode) — unless a ctid plan fails its
 		// rewrite guard, in which case the physical cursor is stale and the table re-plans.
 		if prevKs, ok := checkpoint.ParseKeyset(prev[table]); ok && len(prevKs.Shards) > 0 {
+			if prevKs, err = s.withoutIncludeColumns(ctx, table, pks, prevKs); err != nil {
+				return nil, err
+			}
 			if intact, err := s.ctidGuardIntact(ctx, table, prevKs); err != nil {
 				return nil, err
 			} else if intact {
@@ -101,6 +105,40 @@ func (s *Source) PlanResume(ctx context.Context, resources []string, prev map[st
 		plan[table] = ks.ToCheckpoint(table)
 	}
 	return plan, nil
+}
+
+// withoutIncludeColumns drops the INCLUDE columns of the primary key's index
+// from a checkpoint of an earlier version, which counted them as key columns.
+// They come after the key, which is unique without them, so every cursor keeps
+// its place. A checkpoint of any other key is returned as it is.
+func (s *Source) withoutIncludeColumns(ctx context.Context, table string, pks []pkColumn, ks checkpoint.KeysetCheckpoint) (checkpoint.KeysetCheckpoint, error) {
+	key, keep := ks.Cols, len(pks)
+	if ks.Mode == checkpoint.ModeIncremental && len(key) > 0 {
+		key, keep = key[1:], keep+1 // the cursor column comes first
+	}
+	if len(key) <= len(pks) {
+		return ks, nil
+	}
+	indexed, err := s.primaryIndexColumns(ctx, s.schema, table)
+	if err != nil {
+		return ks, fmt.Errorf("lookup primary index %q: %w", table, err)
+	}
+	if !slices.Equal(key, indexed) {
+		return ks, nil
+	}
+	return truncateKey(ks, keep), nil
+}
+
+// truncateKey keeps the first n key columns of a checkpoint and its cursors. A
+// cursor may be that short already. Lo and Hi bound the leading column, or
+// heap blocks, so they stand.
+func truncateKey(ks checkpoint.KeysetCheckpoint, n int) checkpoint.KeysetCheckpoint {
+	ks.Cols, ks.Types = ks.Cols[:min(n, len(ks.Cols))], ks.Types[:min(n, len(ks.Types))]
+	ks.Shards = slices.Clone(ks.Shards)
+	for i, sh := range ks.Shards {
+		ks.Shards[i].Key = sh.Key[:min(n, len(sh.Key))]
+	}
+	return ks
 }
 
 // planKeyset lays out a fresh (first-run) keyset checkpoint. When the LEADING primary-key

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -14,16 +16,18 @@ import (
 type pkColumn struct{ name, typ string }
 
 // lookupPrimaryKey returns the primary-key columns of schema.table in key order.
-// An empty result means no primary key.
+// The index's INCLUDE columns, which indkey lists after the key, are not part of
+// it. An empty result means no primary key.
 func (s *Source) lookupPrimaryKey(ctx context.Context, schema, table string) ([]pkColumn, error) {
 	const q = `
 SELECT a.attname, format_type(a.atttypid, a.atttypmod)
 FROM   pg_index i
 JOIN   pg_class cl ON cl.oid = i.indrelid
 JOIN   pg_namespace ns ON ns.oid = cl.relnamespace
-JOIN   pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(i.indkey)
-WHERE  ns.nspname = $1 AND cl.relname = $2 AND i.indisprimary
-ORDER  BY array_position(i.indkey, a.attnum)`
+CROSS  JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+JOIN   pg_attribute a ON a.attrelid = cl.oid AND a.attnum = k.attnum
+WHERE  ns.nspname = $1 AND cl.relname = $2 AND i.indisprimary AND k.ord <= i.indnkeyatts
+ORDER  BY k.ord`
 	rows, err := s.pool.Query(ctx, q, schema, table)
 	if err != nil {
 		return nil, err
@@ -38,6 +42,24 @@ ORDER  BY array_position(i.indkey, a.attnum)`
 		pks = append(pks, pkColumn{name: name, typ: typ})
 	}
 	return pks, rows.Err()
+}
+
+// primaryIndexColumns returns every column of the primary key's index, the key
+// in order and then its INCLUDE columns. Earlier versions took them all for the
+// key, so it is the key their checkpoints name.
+func (s *Source) primaryIndexColumns(ctx context.Context, schema, table string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT a.attname
+FROM   pg_index i
+JOIN   pg_class cl ON cl.oid = i.indrelid
+JOIN   pg_namespace ns ON ns.oid = cl.relnamespace
+JOIN   pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(i.indkey)
+WHERE  ns.nspname = $1 AND cl.relname = $2 AND i.indisprimary
+ORDER  BY array_position(i.indkey, a.attnum)`, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Schema returns the column schema of one table: every live column in attribute

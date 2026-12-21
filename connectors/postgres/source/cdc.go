@@ -625,7 +625,7 @@ func (s *Source) identityCovered(ctx context.Context, resource string, selected 
 }
 
 // identityFix is how to give a table a replica identity that logs its key.
-const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a unique index that includes the primary key"
+const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a unique index with every primary-key column as a key column, not an INCLUDE column"
 
 // checkReplicaIdentities refuses a table whose replica identity index leaves
 // out a primary-key column. Postgres logs the old row of an update or delete as
@@ -655,8 +655,8 @@ func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string)
 					continue
 				}
 				table := s.schema + "." + resource
-				if id.relation != resource {
-					table = "partition " + s.schema + "." + id.relation + " of " + table
+				if !id.root {
+					table = "partition " + id.namespace + "." + id.relation + " of " + table
 				}
 				return fmt.Errorf("postgres cdc: replica identity index %q of %s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", id.index, table, pk.name, identityFix)
 			}
@@ -668,13 +668,18 @@ func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string)
 // replicaIdentity is the replica identity of one relation a table's changes
 // come from.
 type replicaIdentity struct {
-	relation string
+	// root marks the table itself. A leaf partition can be in another schema,
+	// under the same name as its root.
+	root                bool
+	namespace, relation string
 	// partitioned marks a partitioned table, which stores no rows. Its leaf
 	// partitions log their changes under their own identities.
 	partitioned bool
 	// kind is relreplident: d (primary key), n (nothing), f (full) or i (index).
 	kind string
-	// index and columns name the identity index of kind i, columns in order.
+	// index and columns name the identity index of kind i and its key columns,
+	// in order. Postgres neither logs its INCLUDE columns in an old row nor
+	// requires a publication's column list to cover them.
 	index   string
 	columns []string
 }
@@ -682,15 +687,17 @@ type replicaIdentity struct {
 // replicaIdentities returns the replica identity of the table and, when it is
 // partitioned, of each leaf partition.
 func (s *Source) replicaIdentities(ctx context.Context, resource string) ([]replicaIdentity, error) {
-	rows, err := s.pool.Query(ctx, `SELECT l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
+	rows, err := s.pool.Query(ctx, `SELECT l.oid = c.oid, ln.nspname, l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
 			SELECT a.attname
 			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 			JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum = k.attnum
+			WHERE k.ord <= i.indnkeyatts
 			ORDER BY k.ord)::text[]
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_class l ON l.oid = c.oid
 			OR (c.relkind = 'p' AND l.oid IN (SELECT relid FROM pg_partition_tree(c.oid) WHERE isleaf))
+		JOIN pg_namespace ln ON ln.oid = l.relnamespace
 		LEFT JOIN pg_index i ON i.indrelid = l.oid AND i.indisreplident
 		LEFT JOIN pg_class ri ON ri.oid = i.indexrelid
 		WHERE n.nspname = $1 AND c.relname = $2`, s.schema, resource)
@@ -701,7 +708,7 @@ func (s *Source) replicaIdentities(ctx context.Context, resource string) ([]repl
 	var identities []replicaIdentity
 	for rows.Next() {
 		var id replicaIdentity
-		if err := rows.Scan(&id.relation, &id.partitioned, &id.kind, &id.index, &id.columns); err != nil {
+		if err := rows.Scan(&id.root, &id.namespace, &id.relation, &id.partitioned, &id.kind, &id.index, &id.columns); err != nil {
 			return nil, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
 		}
 		identities = append(identities, id)

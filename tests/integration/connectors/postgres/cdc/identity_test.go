@@ -4,11 +4,13 @@ package cdc_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/checkpoint"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
 	testcontainers "github.com/galaxy-io/filament/tests/testcontainers"
@@ -38,33 +40,162 @@ func identityTable(name string, partitioned bool) (create, identity string) {
 func TestPostgresCDCRefusesIdentityIndexWithoutKey(t *testing.T) {
 	ctx := context.Background()
 	pg := testcontainers.SharedPostgresCDC(t)
-	for _, tc := range []struct{ name, table, want string }{
-		{"table", "cdc_identity_nokey", `replica identity index "cdc_identity_nokey_code" of public.cdc_identity_nokey leaves out primary-key column "id"`},
-		{"partition", "cdc_identity_nokey_parts", `replica identity index "cdc_identity_nokey_parts_eu_code" of partition public.cdc_identity_nokey_parts_eu of public.cdc_identity_nokey_parts leaves out primary-key column "id"`},
+	tableSetup, tableIdentity := identityTable("cdc_identity_nokey", false)
+	partsSetup, partsIdentity := identityTable("cdc_identity_nokey_parts", true)
+	for _, tc := range []struct{ name, table, setup, want string }{
+		{"table", "cdc_identity_nokey", tableSetup + tableIdentity, `replica identity index "cdc_identity_nokey_code" of public.cdc_identity_nokey leaves out primary-key column "id"`},
+		{"partition", "cdc_identity_nokey_parts", partsSetup + partsIdentity, `replica identity index "cdc_identity_nokey_parts_eu_code" of partition public.cdc_identity_nokey_parts_eu of public.cdc_identity_nokey_parts leaves out primary-key column "id"`},
+		// Postgres logs an identity index's key columns, not its INCLUDE columns.
+		{"key only in INCLUDE", "cdc_identity_include_id", `
+			CREATE TABLE cdc_identity_include_id (id bigint PRIMARY KEY, code text NOT NULL);
+			CREATE UNIQUE INDEX cdc_identity_include_id_code ON cdc_identity_include_id (code) INCLUDE (id);
+			ALTER TABLE cdc_identity_include_id REPLICA IDENTITY USING INDEX cdc_identity_include_id_code;
+		`, `replica identity index "cdc_identity_include_id_code" of public.cdc_identity_include_id leaves out primary-key column "id"`},
+		// The leaf shares its root's name, so only its schema tells them apart.
+		{"partition in another schema", "cdc_identity_orders", `
+			CREATE SCHEMA cdc_identity_archive;
+			CREATE TABLE cdc_identity_orders (region text NOT NULL, id bigint NOT NULL, code text NOT NULL, PRIMARY KEY (region, id)) PARTITION BY LIST (region);
+			CREATE TABLE cdc_identity_archive.cdc_identity_orders PARTITION OF cdc_identity_orders FOR VALUES IN ('eu');
+			CREATE UNIQUE INDEX cdc_identity_orders_code ON cdc_identity_archive.cdc_identity_orders (region, code);
+			ALTER TABLE cdc_identity_archive.cdc_identity_orders REPLICA IDENTITY USING INDEX cdc_identity_orders_code;
+		`, `replica identity index "cdc_identity_orders_code" of partition cdc_identity_archive.cdc_identity_orders of public.cdc_identity_orders leaves out primary-key column "id"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			create, identity := identityTable(tc.table, tc.name == "partition")
-			if _, err := pg.Pool().Exec(ctx, create+identity); err != nil {
+			if _, err := pg.Pool().Exec(ctx, tc.setup); err != nil {
 				t.Fatal(err)
 			}
-			slot := "filament_test_" + tc.table
-			src := pgsource.New()
-			if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "slot_name": slot})); err != nil {
-				t.Fatal(err)
+			refused := func(t *testing.T, slot string, err error) {
+				t.Helper()
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("start = %v, want %s", err, tc.want)
+				}
+				var published, slotted bool
+				if err := pg.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1),
+					EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = $1)`, slot).Scan(&published, &slotted); err != nil {
+					t.Fatal(err)
+				}
+				if published || slotted {
+					t.Errorf("a refused table left publication=%v slot=%v, want neither", published, slotted)
+				}
 			}
-			defer func() { _ = src.Teardown(context.Background()) }()
-			err := src.ExtractChanges(ctx, &testutil.CollectSink{}, filament.ChangeExtractOpts{Resources: []string{tc.table}})
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("ExtractChanges = %v, want %s", err, tc.want)
-			}
-			var published bool
-			if err := pg.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`, slot).Scan(&published); err != nil {
-				t.Fatal(err)
-			}
-			if published {
-				t.Fatal("a refused table created its publication")
-			}
+			t.Run("bounded", func(t *testing.T) {
+				slot := "filament_test_" + tc.table
+				src := pgsource.New()
+				if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "slot_name": slot})); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = src.Teardown(context.Background()) }()
+				refused(t, slot, src.ExtractChanges(ctx, &testutil.CollectSink{}, filament.ChangeExtractOpts{Resources: []string{tc.table}}))
+			})
+			t.Run("continuous", func(t *testing.T) {
+				src := pgsource.New()
+				if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "replication": "cdc"})); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = src.Teardown(context.Background()) }()
+				plan, err := src.PlanReplicationStream(filament.ReplicationStreamPlanningRequest{ReplicationStreamID: tc.table, Config: filament.NewConfig(nil)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+					Resources:      []string{tc.table},
+					Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: tc.table, Generation: 1, Token: 1},
+					CheckAuthority: func(context.Context) error { return nil },
+				})
+				if session != nil {
+					defer func() { _ = session.Close(context.Background()) }()
+				}
+				refused(t, plan.ConsumerName, err)
+			})
 		})
+	}
+}
+
+// An INCLUDE column of the primary key's index is no part of the key, so an
+// identity without it is complete and rows are keyed without it.
+func TestPostgresCDCKeyExcludesPrimaryKeyIncludeColumns(t *testing.T) {
+	ctx := context.Background()
+	pg := testcontainers.SharedPostgresCDC(t)
+	const table, slot = "cdc_identity_pk_include", "filament_test_identity_pk_include"
+	if _, err := pg.Pool().Exec(ctx, `
+		CREATE TABLE cdc_identity_pk_include (id bigint NOT NULL, payload text, PRIMARY KEY (id) INCLUDE (payload));
+		CREATE UNIQUE INDEX cdc_identity_pk_include_id ON cdc_identity_pk_include (id);
+		ALTER TABLE cdc_identity_pk_include REPLICA IDENTITY USING INDEX cdc_identity_pk_include_id;
+		INSERT INTO cdc_identity_pk_include VALUES (1, 'a'), (2, 'b');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	src := pgsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "slot_name": slot})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	schema, err := src.Schema(ctx, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(schema.PrimaryKey, []string{"id"}) {
+		t.Errorf("schema key = %v, want id alone", schema.PrimaryKey)
+	}
+	initial := &testutil.CollectSink{}
+	defer initial.Release()
+	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+		t.Fatalf("bootstrap = %v", err)
+	}
+	if rows := testutil.DataRecords(initial.Records); len(rows) != 2 {
+		t.Fatalf("bootstrap rows = %#v, want 2", rows)
+	}
+	if _, err := pg.Pool().Exec(ctx, `DELETE FROM cdc_identity_pk_include WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	changes := &testutil.CollectSink{}
+	defer changes.Release()
+	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
+		Resources:   []string{table},
+		Checkpoints: map[string]filament.Checkpoint{table: testutil.StreamCheckpoint(t, initial.Records, table)},
+	}); err != nil {
+		t.Fatalf("replay = %v", err)
+	}
+	// The record's ID is its key columns, which the batch schema names.
+	rows := testutil.DataRecords(changes.Records)
+	if len(rows) != 1 || rows[0].Op != filament.OpDelete || rows[0].ID != "1" {
+		t.Fatalf("replayed changes = %#v, want the delete of 1", rows)
+	}
+}
+
+// A composite key keeps its declared order and native types, whatever order
+// the table's columns and the INCLUDE list are in.
+func TestPostgresSchemaKeepsCompositeKeyOrder(t *testing.T) {
+	ctx := context.Background()
+	pg := testcontainers.SharedPostgresCDC(t)
+	const table = "cdc_identity_composite"
+	if _, err := pg.Pool().Exec(ctx, `
+		CREATE TABLE cdc_identity_composite (
+			note text, id bigint NOT NULL, region varchar(8) NOT NULL, seq integer NOT NULL,
+			PRIMARY KEY (seq, region, id) INCLUDE (note));
+	`); err != nil {
+		t.Fatal(err)
+	}
+	src := pgsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN()})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(context.Background()) }()
+	schema, err := src.Schema(ctx, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"seq", "region", "id"}
+	if !slices.Equal(schema.PrimaryKey, want) {
+		t.Errorf("schema key = %v, want %v", schema.PrimaryKey, want)
+	}
+	plan, err := src.PlanResume(ctx, []string{table}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyset, ok := checkpoint.ParseKeyset(plan[table])
+	if !ok || !slices.Equal(keyset.Cols, want) || !slices.Equal(keyset.Types, []string{"integer", "character varying(8)", "bigint"}) {
+		t.Errorf("planned key = %v %v, want %v in their native types", keyset.Cols, keyset.Types, want)
 	}
 }
 

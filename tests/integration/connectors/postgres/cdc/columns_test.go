@@ -283,3 +283,56 @@ func TestPostgresCDCColumnSelectionKeepsIndexIdentityWritable(t *testing.T) {
 		t.Fatalf("WAL columns = %v, want id,secret", got)
 	}
 }
+
+// Postgres requires a column list to cover the identity index's key columns
+// alone, so a selection without its INCLUDE column still publishes as a list.
+func TestPostgresCDCColumnSelectionOmitsIdentityIncludeColumn(t *testing.T) {
+	ctx := context.Background()
+	pg := testcontainers.SharedPostgresCDC(t)
+	const table, slot = "cdc_include_identity", "filament_test_include_identity"
+	if _, err := pg.Pool().Exec(ctx, `
+		CREATE TABLE cdc_include_identity (id bigint PRIMARY KEY, name text NOT NULL, secret text);
+		CREATE UNIQUE INDEX cdc_include_identity_id ON cdc_include_identity (id) INCLUDE (secret);
+		ALTER TABLE cdc_include_identity REPLICA IDENTITY USING INDEX cdc_include_identity_id;
+		INSERT INTO cdc_include_identity VALUES (1, 'Ada', 'hidden'), (2, 'Bob', 'hidden');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	src := pgsource.New()
+	if err := src.Configure(ctx, filament.NewConfig(map[string]any{"dsn": pg.DSN(), "slot_name": slot})); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Teardown(ctx) }()
+	if err := src.SelectColumns(map[string][]string{table: {"id", "name"}}); err != nil {
+		t.Fatal(err)
+	}
+	initial := &testutil.CollectSink{}
+	defer initial.Release()
+	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := publishedColumns(t, pg, slot, table); strings.Join(got, ",") != "id,name" {
+		t.Errorf("published columns = %v, want the selection id,name", got)
+	}
+	if _, err := pg.Pool().Exec(ctx, `
+		UPDATE cdc_include_identity SET name = 'Grace' WHERE id = 1;
+		DELETE FROM cdc_include_identity WHERE id = 2;
+	`); err != nil {
+		t.Fatalf("application write blocked by the publication: %v", err)
+	}
+	changes := &testutil.CollectSink{}
+	defer changes.Release()
+	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
+		Resources:   []string{table},
+		Checkpoints: map[string]filament.Checkpoint{table: testutil.StreamCheckpoint(t, initial.Records, table)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows := testutil.DataRecords(changes.Records)
+	if len(rows) != 2 || rows[0].Op != filament.OpUpdate || rows[0].ID != "1" || rows[1].Op != filament.OpDelete || rows[1].ID != "2" {
+		t.Fatalf("replayed changes = %#v, want the update of 1 and the delete of 2", rows)
+	}
+	if got := batchColumns(t, changes, table); strings.Join(got, ",") != "id,name" {
+		t.Fatalf("WAL columns = %v, want id,name", got)
+	}
+}

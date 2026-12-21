@@ -60,7 +60,11 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		}
 		cols := append([]string{cursor.name}, pkNames(pks)...)
 		types := append([]string{cursor.typ}, pkTypes(pks)...)
-		if reused, ok := sqlcursor.ReusePlan(table, prev[table], cols, types, start); ok {
+		prior, err := s.incrementalWithoutIncludeColumns(ctx, table, pks, prev[table], lookback)
+		if err != nil {
+			return nil, fmt.Errorf("incremental %q: %w", table, err)
+		}
+		if reused, ok := sqlcursor.ReusePlan(table, prior, cols, types, start); ok {
 			plan[table] = reused
 			continue
 		}
@@ -84,6 +88,25 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		plan[table] = backfill.ToCheckpoint(table)
 	}
 	return plan, nil
+}
+
+// incrementalWithoutIncludeColumns is withoutIncludeColumns for a watermark or
+// a backfill in progress, which also carries the watermark it ends in.
+func (s *Source) incrementalWithoutIncludeColumns(ctx context.Context, table string, pks []pkColumn, prev filament.Checkpoint, lookback int) (filament.Checkpoint, error) {
+	old, ok := checkpoint.ParseKeyset(prev)
+	if !ok {
+		return prev, nil
+	}
+	ks, err := s.withoutIncludeColumns(ctx, table, pks, old)
+	if err != nil || len(ks.Cols) == len(old.Cols) {
+		return prev, err
+	}
+	if promoted, ok := checkpoint.PromoteIncrementalBackfill(prev); ok {
+		watermark, _ := checkpoint.ParseKeyset(promoted)
+		watermark = truncateKey(watermark, 1+len(pks))
+		ks = checkpoint.AsIncrementalBackfill(ks, watermark.Cols, watermark.Types, watermark.Shards[0].Key, lookback)
+	}
+	return ks.ToCheckpoint(table), nil
 }
 
 // configureCursors applies this plan's cursor configuration to each planned
