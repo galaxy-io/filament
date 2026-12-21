@@ -652,11 +652,11 @@ func tableMapStringLength(meta uint16) int {
 	if meta < 256 {
 		return int(meta)
 	}
-	b0, b1 := uint8(meta>>8), uint8(meta)
+	b0, b1 := int(meta>>8), int(meta&0xff)
 	if b0&0x30 != 0x30 {
-		return int(uint16(b1) | (uint16((b0&0x30)^0x30) << 4))
+		return b1 | (((b0 & 0x30) ^ 0x30) << 4)
 	}
-	return int(b1)
+	return b1
 }
 
 // keyOf renders the primary-key tuple with each value length-prefixed, to
