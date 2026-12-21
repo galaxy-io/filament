@@ -100,6 +100,9 @@ func (s *Sink) ensureDestination(ctx context.Context, state *tableState) error {
 func (s *Sink) createStage(ctx context.Context, state *tableState) error {
 	schema := tableSchema(state.model, true)
 	schema = append(schema, &bigquery.FieldSchema{Name: state.definition.operation.name, Type: bigquery.IntegerFieldType}, &bigquery.FieldSchema{Name: state.definition.ordinal.name, Type: bigquery.IntegerFieldType})
+	if mask := state.definition.mask.name; mask != "" {
+		schema = append(schema, &bigquery.FieldSchema{Name: mask, Type: bigquery.StringFieldType})
+	}
 	err := s.client.DatasetInProject(s.project, s.dataset).Table(state.stage).Create(ctx, &bigquery.TableMetadata{Schema: schema, ExpirationTime: time.Now().Add(stageLifetime)})
 	if err != nil {
 		return err

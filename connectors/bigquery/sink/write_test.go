@@ -39,6 +39,7 @@ import (
 )
 
 type fakeBigQuery struct {
+	masks []string
 	storagepb.UnimplementedBigQueryWriteServer
 	mu                                              sync.Mutex
 	tables                                          map[string]json.RawMessage
@@ -291,7 +292,14 @@ func (f *fakeBigQuery) AppendRows(stream storagepb.BigQueryWrite_AppendRowsServe
 			return fmt.Errorf("empty IPC: %v", err)
 		}
 		record := reader.RecordBatch()
-		ordinal := record.Column(int(record.NumCols() - 1)).(*array.Int64)
+		last := int(record.NumCols() - 1)
+		if masks, ok := record.Column(last).(*array.String); ok {
+			for i := range masks.Len() {
+				f.masks = append(f.masks, strings.Clone(masks.Value(i)))
+			}
+			last--
+		}
+		ordinal := record.Column(last).(*array.Int64)
 		for i := 0; i < ordinal.Len(); i++ {
 			f.ordinals[request.WriteStream] = append(f.ordinals[request.WriteStream], ordinal.Value(i))
 		}
