@@ -163,7 +163,9 @@ func BatchMaskName(b *arrowbatch.Batch) string {
 	return MaskName(fields)
 }
 
-// Record appends the operation, ordinal and optional inheritance mask to a Parquet stage.
+// Record appends the operation, ordinal and optional inheritance mask for a
+// single-batch Parquet stage. Ordinals start at zero. Callers combining batches
+// in one stage must assign their own ordinals across the entire stage.
 func Record(batch *arrowbatch.Batch, op, ord, mask string) arrow.RecordBatch {
 	n := batch.NumRows()
 	operationBuilder := array.NewInt16Builder(memory.DefaultAllocator)

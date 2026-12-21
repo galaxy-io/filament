@@ -3,7 +3,6 @@ package pipeline
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -184,7 +183,7 @@ func (s *slot) Chunk(b *arrowbatch.Batch) error {
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(s.p.sink.Spec().Capabilities.PartialUpdateModes, policy.Capability.Mode) {
+		if !s.p.sink.Spec().Capabilities.SupportsPartialUpdates(policy.Capability.Mode) {
 			return fmt.Errorf("pipeline: destination cannot preserve unchanged fields for %q", s.resource)
 		}
 	}

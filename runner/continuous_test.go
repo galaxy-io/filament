@@ -1126,11 +1126,19 @@ func TestContinuousFailedOpenKeepsItsError(t *testing.T) {
 
 func TestPartialUpdatesRequireSupportedModeAndNoTransform(t *testing.T) {
 	merge := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	caps := filament.SinkCapabilities{PartialUpdateModes: []filament.WriteMode{filament.WriteMerge, filament.WriteUpsert}}
 	cfg := ContinuousConfig{
-		Sink: specSink{spec: filament.SinkSpec{Capabilities: filament.SinkCapabilities{PartialUpdateModes: []filament.WriteMode{filament.WriteMerge}}}},
-		Spec: filament.RunSpec{Resources: []string{"jobs", "events", "history"}, WritePolicies: map[string]filament.WritePolicy{
-			"": merge, "events": merge, "history": filament.WritePolicyForIngestion(filament.IngestionCDCAppend),
-		}, Transform: `{"version":1,"resources":{"events":{"steps":[{"compute":{"note":{"upper":[{"col":"note"}]}}}]}}}`},
+		Sink: specSink{spec: filament.SinkSpec{Capabilities: caps}},
+		Spec: filament.RunSpec{
+			Resources: []string{"jobs", "events", "history", "upserts"},
+			WritePolicies: map[string]filament.WritePolicy{
+				"":        merge,
+				"events":  merge,
+				"history": filament.WritePolicyForIngestion(filament.IngestionCDCAppend),
+				"upserts": filament.WritePolicyForIngestion(filament.IngestionIncrementalUpsert),
+			},
+			Transform: `{"version":1,"resources":{"events":{"steps":[{"compute":{"note":{"upper":[{"col":"note"}]}}}]}}}`,
+		},
 	}
 	if err := prepareContinuousTransform(t.Context(), &cfg); err != nil {
 		t.Fatal(err)

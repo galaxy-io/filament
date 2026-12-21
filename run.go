@@ -741,10 +741,12 @@ func (p WritePolicy) ValidateOps(resource string, ops []Operation) error {
 	return nil
 }
 
+func (m WriteMode) allowsPartialUpdates() bool { return m == WriteMerge }
+
 // ValidateBatch checks keyed writes have non-null, non-empty identity and rejects operations
 // the policy does not accept. Nullable source IDs remain valid for unkeyed writes.
 func (p WritePolicy) ValidateBatch(resource string, batch *arrowbatch.Batch) error {
-	if batch.HasPartialUpdates() && p.Capability.Mode != WriteMerge {
+	if batch.HasPartialUpdates() && !p.Capability.Mode.allowsPartialUpdates() {
 		return fmt.Errorf("resource %q requires merge for partial updates", resource)
 	}
 	if p.Capability.RequiresPK && batch.NumRows() > 0 {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -532,14 +531,14 @@ func retainedResources(cfg ContinuousConfig) map[string]bool {
 // partialUpdateResources negotiates locally with the executing sink. A
 // transform must never evaluate a null placeholder as a column value.
 func partialUpdateResources(cfg ContinuousConfig) map[string]bool {
-	modes := cfg.Sink.Spec().Capabilities.PartialUpdateModes
+	caps := cfg.Sink.Spec().Capabilities
 	var allowed map[string]bool
 	for _, name := range cfg.Spec.Resources {
 		policy, ok := cfg.Spec.WritePolicies[name]
 		if !ok {
 			policy = cfg.Spec.WritePolicies[""]
 		}
-		if !slices.Contains(modes, policy.Capability.Mode) {
+		if !caps.SupportsPartialUpdates(policy.Capability.Mode) {
 			continue
 		}
 		if cfg.transform != nil {
