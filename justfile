@@ -15,6 +15,12 @@ container := 'bash scripts/container.sh'
 default:
     @just --list
 
+# Start the isolated Postgres demo, apply --migrate, or run --check
+[group('dev')]
+[positional-arguments]
+schema-demo *args:
+    python3 scripts/schema-demo/demo.py "$@"
+
 # Start Postgres and NATS; `down [volumes]` stops
 [group('dev')]
 infra mode="up" scope="":
