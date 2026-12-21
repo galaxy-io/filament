@@ -233,25 +233,7 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 		a.Params["pass"] = referenceTemplate(spec.Password)
 	case "select":
 		a.Type = "select"
-		var spec struct {
-			Field string `yaml:"field"`
-			Cases map[string]struct {
-				Required []string `yaml:"required"`
-				Auth     AuthSpec `yaml:"auth"`
-			} `yaml:"cases"`
-		}
-		if err := value.Decode(&spec); err != nil {
-			return err
-		}
-		cases := map[string]any{}
-		for name, choice := range spec.Cases {
-			required := make([]any, len(choice.Required))
-			for i, field := range choice.Required {
-				required[i] = field
-			}
-			cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
-		}
-		a.Params["field"], a.Params["cases"] = spec.Field, cases
+		return a.decodeSelect(value)
 	case "json_login":
 		a.Type = strategy
 		return value.Decode(&a.Params)
@@ -293,6 +275,29 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 	default:
 		return fmt.Errorf("unknown auth strategy %q", strategy)
 	}
+	return nil
+}
+
+func (a *AuthSpec) decodeSelect(value *yaml.Node) error {
+	var spec struct {
+		Field string `yaml:"field"`
+		Cases map[string]struct {
+			Required []string `yaml:"required"`
+			Auth     AuthSpec `yaml:"auth"`
+		} `yaml:"cases"`
+	}
+	if err := value.Decode(&spec); err != nil {
+		return err
+	}
+	cases := map[string]any{}
+	for name, choice := range spec.Cases {
+		required := make([]any, len(choice.Required))
+		for i, field := range choice.Required {
+			required[i] = field
+		}
+		cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
+	}
+	a.Params["field"], a.Params["cases"] = spec.Field, cases
 	return nil
 }
 

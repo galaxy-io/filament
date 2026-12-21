@@ -228,7 +228,7 @@ func (a *jsonLogin) exchange(ctx context.Context, step, method string, body any,
 		}
 		return fmt.Errorf("%w: session request failed", errs.ErrAuthRefresh)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("%w: session endpoint returned HTTP %d", errs.ErrAuthRefresh, resp.StatusCode)
 	}
