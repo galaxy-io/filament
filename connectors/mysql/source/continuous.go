@@ -566,7 +566,7 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 				return err
 			}
 		}
-		if err := t.dec.appendBinlogRow(w, row); err != nil {
+		if err := t.dec.appendBinlogRow(w, row, e.Table); err != nil {
 			return fmt.Errorf("mysql continuous: %s row: %w", name, err)
 		}
 		s.seq++
@@ -684,7 +684,7 @@ func (s *binlogSession) namedDeletes(t *streamTable, typ replication.EventType, 
 			}
 			row[i] = logged[at]
 		}
-		if err := t.dec.appendBinlogRow(w, row); err != nil {
+		if err := t.dec.appendBinlogRow(w, row, e.Table); err != nil {
 			return n, fmt.Errorf("mysql continuous: %s row: %w", e.Table.Table, err)
 		}
 		s.seq++

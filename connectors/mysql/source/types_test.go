@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -213,5 +214,43 @@ func TestParseDatetime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTypeForBinary verifies BINARY(N) carries its declared width for binlog
+// padding, while varbinary/blob and widthless binary stay raw.
+func TestTypeForBinary(t *testing.T) {
+	if got := typeFor("binary", "binary(16)"); got.logical != rowmodel.LogicalBytes || got.parse == nil || got.fixedBinary != 16 || got.binlog != nil {
+		t.Fatalf("typeFor(binary, binary(16)) = %+v, want LogicalBytes with fixedBinary 16 and no binlog hook", got)
+	}
+	for _, tc := range []struct{ dataType, fullType string }{
+		{"varbinary", "varbinary(16)"},
+		{"tinyblob", "tinyblob"},
+		{"blob", "blob"},
+		{"mediumblob", "mediumblob"},
+		{"longblob", "longblob"},
+		{"binary", "binary"},
+		{"binary", "binary()"},
+		{"binary", "binary(bad)"},
+		{"binary", "binary(0)"},
+	} {
+		if got := typeFor(tc.dataType, tc.fullType); got.logical != rowmodel.LogicalBytes || got.fixedBinary != 0 || got.binlog != nil {
+			t.Errorf("typeFor(%q, %q) = %+v, want LogicalBytes with no binlog padding", tc.dataType, tc.fullType, got)
+		}
+	}
+	// A value already at or beyond the width passes through untouched, no truncation.
+	full := []byte{1, 2, 3, 4, 0x00}
+	if got := padBinary(full, 4); !bytes.Equal(got, full) {
+		t.Errorf("full-length binary(4) = %x, want %x", got, full)
+	}
+	long := []byte{1, 2, 3, 4, 5}
+	if got := padBinary(long, 4); !bytes.Equal(got, long) {
+		t.Errorf("oversized binary(4) = %x, want %x", got, long)
+	}
+	if got := padBinary([]byte{1, 2}, 4); !bytes.Equal(got, []byte{1, 2, 0, 0}) {
+		t.Errorf("short binary(4) = %x, want 01020000", got)
+	}
+	if got := padBinary([]byte{1, 2}, 0); !bytes.Equal(got, []byte{1, 2}) {
+		t.Errorf("zero-width binary = %x, want 0102", got)
 	}
 }

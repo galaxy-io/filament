@@ -19,7 +19,7 @@ func binlogStrings(t *testing.T, cols []column, row []any) ([]*string, error) {
 	dec := newRowDecoder("t", cols, nil)
 	c := &collect{}
 	b := arrowbatch.NewBuilder(arrowbatch.Schema(dec.schema), nil, arrowbatch.Options{MaxRows: 1}, c)
-	if err := dec.appendBinlogRow(b, row); err != nil {
+	if err := dec.appendBinlogRow(b, row, nil); err != nil {
 		return nil, err
 	}
 	if err := b.EndRow(rowmodel.Meta{}); err != nil {
