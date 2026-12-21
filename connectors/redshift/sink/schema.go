@@ -42,6 +42,16 @@ type tableDefinition struct {
 	replacementSQL string
 }
 
+// foldIdent lowercases ASCII letters only, as Redshift does.
+func foldIdent(identifier string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, identifier)
+}
+
 // quoteIdent preserves an identifier exactly and escapes embedded quotes.
 func quoteIdent(identifier string) string {
 	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
@@ -73,7 +83,7 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, model rowmodel
 		return fmt.Errorf("redshift sink: inspect columns on %s: %w", table.qualified, err)
 	}
 	for _, column := range table.columns {
-		if existing[strings.ToLower(column.name)] {
+		if existing[foldIdent(column.name)] {
 			continue
 		}
 		// Redshift supports one ADD COLUMN per ALTER and has no IF NOT EXISTS
@@ -115,7 +125,7 @@ func (s *Sink) columnSet(ctx context.Context, resource string) (map[string]bool,
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		columns[strings.ToLower(name)] = true
+		columns[foldIdent(name)] = true
 	}
 	return columns, rows.Err()
 }
@@ -140,10 +150,10 @@ func defineTable(schema, table string, model rowmodel.Schema, mode filament.Writ
 			return tableDefinition{}, err
 		}
 		// Redshift folds identifiers to lowercase, so "id" and "Id" are one column.
-		if folded[strings.ToLower(field.Name)] {
+		if folded[foldIdent(field.Name)] {
 			return tableDefinition{}, fmt.Errorf("schema contains duplicate field %q", field.Name)
 		}
-		folded[strings.ToLower(field.Name)] = true
+		folded[foldIdent(field.Name)] = true
 		fields[field.Name] = field
 		typ, stageType := columnTypes(field)
 		identifier := quoteIdent(field.Name)

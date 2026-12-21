@@ -93,16 +93,16 @@ func serveRedshift(backend *pgproto3.Backend) {
 
 func execRedshift(tables map[string][]string, query string) ([]string, error) {
 	if match := createRE.FindStringSubmatch(query); match != nil {
-		table := strings.ToLower(match[1])
+		table := foldIdent(match[1])
 		if _, exists := tables[table]; !exists {
 			for _, column := range columnRE.FindAllStringSubmatch(query, -1) {
-				tables[table] = append(tables[table], strings.ToLower(column[1]))
+				tables[table] = append(tables[table], foldIdent(column[1]))
 			}
 		}
 		return nil, nil
 	}
 	if match := alterRE.FindStringSubmatch(query); match != nil {
-		table, added := strings.ToLower(match[1]), strings.ToLower(match[2])
+		table, added := foldIdent(match[1]), foldIdent(match[2])
 		if slices.Contains(tables[table], added) {
 			return nil, fmt.Errorf("column %q of relation %s already exists", added, table)
 		}
@@ -168,5 +168,25 @@ func TestEnsureSchemaRejectsFieldsThatFoldTogether(t *testing.T) {
 	err := s.EnsureSchema(t.Context(), "orders", model)
 	if err == nil || !strings.Contains(err.Error(), `duplicate field "Id"`) {
 		t.Fatalf("err = %v, want duplicate field", err)
+	}
+}
+
+func TestEnsureSchemaKeepsNonASCIICase(t *testing.T) {
+	s := &Sink{pool: fakeRedshift(t), schema: "public", tables: make(map[string]tableDefinition)}
+	for _, name := range []string{"ä", "Ä"} {
+		model := rowmodel.Schema{Fields: []rowmodel.Field{
+			{Name: "id", Logical: rowmodel.LogicalInt64},
+			{Name: name, Logical: rowmodel.LogicalInt64, Nullable: true},
+		}}
+		if err := s.EnsureSchema(t.Context(), "orders", model); err != nil {
+			t.Fatalf("field %q: %v", name, err)
+		}
+	}
+	columns, err := s.columnSet(t.Context(), "orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) != 3 {
+		t.Fatalf("columns = %v, want id, ä and Ä", columns)
 	}
 }
