@@ -383,3 +383,65 @@ func TestFlushRequestDuringBackpressureDoesNotSplitNextBatch(t *testing.T) {
 		t.Fatal("new flush request was lost")
 	}
 }
+
+func TestUpdateFieldMasks(t *testing.T) {
+	c := &collect{}
+	b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 11}, c)
+	defer b.Close()
+	for i := range 22 {
+		b.Int64(int64(i))
+		b.Null()
+		b.Null()
+		b.Null()
+		var indexes []int
+		if i == 1 || i == 9 {
+			indexes = []int{1, 3}
+		}
+		if err := b.EndRow(rowmodel.Meta{Op: rowmodel.OpUpdate, Unchanged: indexes}); err != nil {
+			t.Fatal(err)
+		}
+		clear(indexes)
+	}
+	first, second := c.chunks[0], c.chunks[1]
+	defer first.Release()
+	defer second.Release()
+	if !first.HasPartialUpdates() || second.HasPartialUpdates() {
+		t.Fatal("masks leaked across chunks")
+	}
+	for i := range 11 {
+		for j := range 4 {
+			if first.IsUnchanged(i, j) != ((i == 1 || i == 9) && (j == 1 || j == 3)) {
+				t.Fatalf("unexpected mask at (%d,%d)", i, j)
+			}
+		}
+	}
+	if first.IntegrityCRC() == CRC(first.Rows(), first.Operations()) || second.IntegrityCRC() != CRC(second.Rows(), second.Operations()) {
+		t.Fatal("incorrect mask integrity")
+	}
+	first.Rows().Retain()
+	copy := first.WithRows(first.Rows())
+	defer copy.Release()
+	if !copy.IsUnchanged(9, 3) || copy.IntegrityCRC() != first.IntegrityCRC() {
+		t.Fatal("WithRows lost masks")
+	}
+}
+
+func TestRejectInvalidUnchanged(t *testing.T) {
+	for _, meta := range []rowmodel.Meta{
+		{Op: rowmodel.OpInsert, Unchanged: []int{1}},
+		{Op: rowmodel.OpDelete, Unchanged: []int{1}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{0}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{1, 1}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{4}},
+	} {
+		b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 1}, &collect{})
+		b.Int64(1)
+		b.Null()
+		b.Null()
+		b.Null()
+		if err := b.EndRow(meta); err == nil {
+			t.Errorf("accepted %+v", meta)
+		}
+		b.Close()
+	}
+}
