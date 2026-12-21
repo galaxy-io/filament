@@ -13,8 +13,8 @@ import (
 
 // beginEpoch resumes the sink from the evidence certified so far and starts
 // the epoch's write.
-func beginEpoch(ctx context.Context, spec filament.RunSpec, dst filament.Sink, certified map[string]filament.ReceiptEvidence, repeats map[string]bool) error {
-	if err := resumeEvidence(ctx, dst, destinationEvidence(spec, certified, repeats)); err != nil {
+func beginEpoch(ctx context.Context, spec filament.RunSpec, dst filament.Sink, evidence *attemptEvidence, repeats map[string]bool) error {
+	if err := resumeEvidence(ctx, dst, destinationEvidence(spec, evidence.certified, repeats, evidence.thisAttempt)); err != nil {
 		return err
 	}
 	return dst.Begin(ctx)
@@ -51,15 +51,34 @@ func epochReceipts(spec filament.RunSpec, dst filament.Sink, resources map[strin
 	return receipts, nil
 }
 
+// attemptEvidence is the evidence certified so far in an attempt, keyed by
+// source resource, and which resources the attempt certified itself.
+type attemptEvidence struct {
+	certified   map[string]filament.ReceiptEvidence
+	thisAttempt map[string]bool
+}
+
+func newAttemptEvidence(stored map[string]filament.ReceiptEvidence) *attemptEvidence {
+	return &attemptEvidence{certified: filament.MergeEvidence(stored, nil), thisAttempt: map[string]bool{}}
+}
+
+// certify applies the receipts of an epoch this attempt certified.
+func (e *attemptEvidence) certify(receipts []filament.EpochReceipt) {
+	e.certified = filament.MergeEvidence(e.certified, receipts)
+	for _, receipt := range receipts {
+		e.thisAttempt[receipt.Resource] = receipt.Evidence != nil
+	}
+}
+
 // destinationEvidence keys the certified evidence of the run's resources by the
-// destination names the sink sees, each with whether its replay repeats.
-// Evidence of a resource the run no longer writes stays in the store and is
-// not handed over.
-func destinationEvidence(spec filament.RunSpec, certified map[string]filament.ReceiptEvidence, repeats map[string]bool) map[string]filament.ResumedEvidence {
+// destination names the sink sees, each with whether its replay repeats and
+// whether this attempt certified it. Evidence of a resource the run no longer
+// writes stays in the store and is not handed over.
+func destinationEvidence(spec filament.RunSpec, certified map[string]filament.ReceiptEvidence, repeats, thisAttempt map[string]bool) map[string]filament.ResumedEvidence {
 	out := make(map[string]filament.ResumedEvidence, len(certified))
 	for _, resource := range spec.Resources {
 		if evidence, ok := certified[resource]; ok {
-			out[destinationOf(spec, resource)] = filament.ResumedEvidence{Evidence: *evidence.Clone(), Repeats: repeats[resource]}
+			out[destinationOf(spec, resource)] = filament.ResumedEvidence{Evidence: *evidence.Clone(), Repeats: repeats[resource], ThisAttempt: thisAttempt[resource]}
 		}
 	}
 	return out
