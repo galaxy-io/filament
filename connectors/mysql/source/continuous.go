@@ -43,7 +43,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err := lifecycle.CheckAuthority(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.checkContinuousServer(ctx); err != nil {
+	if err := s.checkContinuousServer(ctx, opts); err != nil {
 		return nil, err
 	}
 	tracked, err := s.streamTables(ctx, opts.Resources)
@@ -63,6 +63,29 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	certified, start, err := s.resumeSet(ctx, domain, positions, work.since())
 	if err != nil {
 		return nil, err
+	}
+	// A restarted destination may already have applied a later delete than
+	// the certified GTID set. Bound that uncertainty on this server only.
+	var restart gomysql.Position
+	for name, t := range tracked {
+		if !s.partialAllowed(opts, name) {
+			continue
+		}
+		t.partial = true
+		if work.table(name) != nil {
+			continue
+		}
+		if !cursors[name].Done {
+			t.partial = false
+			continue
+		}
+		if restart.Name == "" {
+			restart, err = s.masterPosition(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		t.repairThrough = restart
 	}
 	activated := streamkit.PendingMembers(opts)
 	if work != nil {
@@ -120,7 +143,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 }
 
 // checkContinuousServer rejects a server whose binlog cannot carry a stream.
-func (s *Source) checkContinuousServer(ctx context.Context) error {
+func (s *Source) checkContinuousServer(ctx context.Context, opts filament.StreamOpenOpts) error {
 	var gtid, format, image, metadata string
 	if err := s.db.QueryRowContext(ctx, "SELECT @@gtid_mode, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata").Scan(&gtid, &format, &image, &metadata); err != nil {
 		return fmt.Errorf("mysql continuous: read binlog settings: %w", err)
@@ -133,14 +156,23 @@ func (s *Source) checkContinuousServer(ctx context.Context) error {
 		return fmt.Errorf("mysql continuous: gtid_mode is %s, want ON", gtid)
 	case !strings.EqualFold(format, "ROW"):
 		return fmt.Errorf("mysql continuous: binlog_format is %s, want ROW", format)
-	case !strings.EqualFold(image, "FULL"):
-		return fmt.Errorf("mysql continuous: binlog_row_image is %s, want FULL", image)
 	case !strings.EqualFold(metadata, "FULL"):
 		// Only FULL names a change's columns, which tells a change logged
 		// before a column change from one after it.
 		return fmt.Errorf("mysql continuous: binlog_row_metadata is %s, want FULL; run SET PERSIST binlog_row_metadata = FULL, or set it in the parameter group on a managed server", metadata)
 	}
+	if !strings.EqualFold(image, "FULL") {
+		for _, name := range opts.Resources {
+			if !(strings.EqualFold(image, "MINIMAL") || strings.EqualFold(image, "NOBLOB")) || !s.partialAllowed(opts, name) {
+				return fmt.Errorf("mysql continuous: binlog_row_image is %s, want FULL for %s without an initial copy and partial-update merge support", image, name)
+			}
+		}
+	}
 	return nil
+}
+
+func (s *Source) partialAllowed(opts filament.StreamOpenOpts, name string) bool {
+	return s.snapshotMode == filament.SnapshotInitial && opts.PartialUpdates[name] && !opts.Appends[name]
 }
 
 // streamTables loads each streamed table's decoder. Each must have a key.
@@ -257,13 +289,16 @@ func (s *Source) resumeSet(ctx context.Context, domain filament.DomainKey, posit
 
 // streamTable is one streamed table's decoder and the writer its rows go to.
 type streamTable struct {
-	dec    *rowDecoder
-	writer arrowbatch.RowWriter
+	partial       bool
+	repairThrough gomysql.Position
+	dec           *rowDecoder
+	writer        arrowbatch.RowWriter
 }
 
 // binlogSession decodes binlog events for a streamkit.LogSession. Only the
 // session's reader calls it.
 type binlogSession struct {
+	repair *imageWindow
 	domain filament.DomainKey
 	source *Source
 	tables map[string]*streamTable
@@ -288,6 +323,7 @@ type binlogSession struct {
 }
 
 var (
+	_ streamkit.LogReadGuard                         = (*binlogSession)(nil)
 	_ streamkit.LogDecoder[*replication.BinlogEvent] = (*binlogSession)(nil)
 	_ streamkit.BaselineReader                       = (*binlogSession)(nil)
 	_ streamkit.BaselineGate                         = (*binlogSession)(nil)
@@ -301,7 +337,14 @@ func (s *binlogSession) InTransaction() bool { return s.inflight != "" }
 // Decode applies one binlog event.
 func (s *binlogSession) Decode(ctx context.Context, out filament.StreamRecordSink, ev *replication.BinlogEvent) (streamkit.LogStep, error) {
 	s.advance(ev)
-	return s.decode(ctx, out, ev)
+	step, err := s.decode(ctx, out, ev)
+	if err == nil && s.repair != nil && !s.InTransaction() && s.read.Name != "" && s.read.Compare(s.repair.end) >= 0 {
+		if s.repair.missing != 0 {
+			err = fmt.Errorf("mysql continuous: %d missing predecessors without corresponding deletes through %s", s.repair.missing, s.repair.end)
+		}
+		s.EndRead()
+	}
+	return step, err
 }
 
 // advance moves the binlog position read through to the end of ev. A rotate
@@ -359,7 +402,7 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		// A transaction a writer tagged, on MySQL 8.4.
 		return step, s.begin(ctx, &e.GTIDEvent)
 	case *replication.RowsEvent:
-		rows, err := s.rows(ev.Header.EventType, e)
+		rows, err := s.rows(ctx, ev.Header.EventType, e)
 		step.Rows = rows
 		return step, err
 	case *replication.XIDEvent:
@@ -509,7 +552,7 @@ func (s *binlogSession) after() (filament.Position, error) {
 }
 
 // rows appends a rows event of a streamed table.
-func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent) (int, error) {
+func (s *binlogSession) rows(ctx context.Context, typ replication.EventType, e *replication.RowsEvent) (int, error) {
 	if string(e.Table.Schema) != s.source.database {
 		return 0, nil
 	}
@@ -521,7 +564,8 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if s.inflight == "" {
 		return 0, fmt.Errorf("mysql continuous: rows of %s outside a transaction", name)
 	}
-	if partialImage(e) {
+	sparse := partialImage(e)
+	if sparse && !t.partial {
 		return 0, errPartialImage(name)
 	}
 	if s.xa {
@@ -533,6 +577,14 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 		return 0, fmt.Errorf("mysql continuous: a change to %s was logged without column names; set binlog_row_metadata to FULL and resync the entire stream from a new position", name)
 	}
 	owner := s.baseline.table(name)
+	if sparse {
+		if isPartialUpdate(typ) {
+			return 0, errPartialJSON(name)
+		}
+		if err := prepareImages(t.dec, typ, e); err != nil {
+			return 0, fmt.Errorf("mysql continuous: %s: %w", name, err)
+		}
+	}
 	if s.replaying {
 		return 0, s.replay(owner, typ, e)
 	}
@@ -560,9 +612,20 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 	if err != nil {
 		return 0, err
 	}
-	return appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any) error {
+	return appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any, index int) error {
 		if owner != nil {
 			if owns, err := owner.owns(op, row, s.txn); err != nil || !owns {
+				return err
+			}
+		}
+		var missing []int
+		if sparse && op == rowmodel.OpUpdate {
+			missing = e.SkippedColumns[index]
+		}
+		if t.partial && (s.repair != nil || len(missing) > 0) {
+			var covered bool
+			missing, covered, err = s.reconcileImage(ctx, t, owner, op, row, missing)
+			if err != nil || covered {
 				return err
 			}
 		}
@@ -570,7 +633,7 @@ func (s *binlogSession) rows(typ replication.EventType, e *replication.RowsEvent
 			return fmt.Errorf("mysql continuous: %s row: %w", name, err)
 		}
 		s.seq++
-		return w.EndRow(rowmodel.Meta{Op: op, LSN: string(at.Value), Seq: s.seq})
+		return w.EndRow(rowmodel.Meta{Op: op, LSN: string(at.Value), Seq: s.seq, Unchanged: missing})
 	})
 }
 
@@ -589,7 +652,7 @@ func (s *binlogSession) writer(name string, t *streamTable) (arrowbatch.RowWrite
 // appendChanges hands one rows event's changes to push. An update that keeps
 // its key is an update of the after image. One that changes it is a delete of
 // the before image and an insert of the after image.
-func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, push func(rowmodel.Operation, []any) error) (int, error) {
+func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, push func(rowmodel.Operation, []any, int) error) (int, error) {
 	dec.unsign(rows)
 	n := 0
 	switch {
@@ -598,8 +661,8 @@ func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, pus
 		if isDeleteRows(typ) {
 			op = rowmodel.OpDelete
 		}
-		for _, row := range rows {
-			if err := push(op, row); err != nil {
+		for i, row := range rows {
+			if err := push(op, row, i); err != nil {
 				return n, err
 			}
 			n++
@@ -609,17 +672,17 @@ func appendChanges(dec *rowDecoder, typ replication.EventType, rows [][]any, pus
 		for i := 0; i+1 < len(rows); i += 2 {
 			before, after := rows[i], rows[i+1]
 			if dec.keyOf(before) != dec.keyOf(after) {
-				if err := push(rowmodel.OpDelete, before); err != nil {
+				if err := push(rowmodel.OpDelete, before, i); err != nil {
 					return n, err
 				}
 				n++
-				if err := push(rowmodel.OpInsert, after); err != nil {
+				if err := push(rowmodel.OpInsert, after, i+1); err != nil {
 					return n, err
 				}
 				n++
 				continue
 			}
-			if err := push(rowmodel.OpUpdate, after); err != nil {
+			if err := push(rowmodel.OpUpdate, after, i+1); err != nil {
 				return n, err
 			}
 			n++
@@ -719,7 +782,7 @@ func (s *binlogSession) refusePartial(owner *baselineTable, name string, e *repl
 	if owner == nil {
 		return errPartialJSON(name)
 	}
-	_, err := appendChanges(owner.dec, replication.PARTIAL_UPDATE_ROWS_EVENT, e.Rows, func(op rowmodel.Operation, row []any) error {
+	_, err := appendChanges(owner.dec, replication.PARTIAL_UPDATE_ROWS_EVENT, e.Rows, func(op rowmodel.Operation, row []any, _ int) error {
 		owns, err := owner.owns(op, row, s.txn)
 		if err != nil || !owns {
 			return err
