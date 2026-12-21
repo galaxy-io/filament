@@ -645,6 +645,7 @@
               "additionalProperties": false,
               "properties": {
                 "more": { "type": "string", "minLength": 1 },
+                "last": { "type": "string", "minLength": 1 },
                 "next": { "type": "string", "minLength": 1 },
                 "verify_boundary": { "type": "boolean" },
                 "start": { "type": "integer", "minimum": 0 },
@@ -662,6 +663,7 @@
                 "number": { "type": "string" },
                 "size": { "type": "string" },
                 "page_size": { "type": "integer", "minimum": 1 },
+                "last": { "type": "string", "minLength": 1 },
                 "total_pages": { "type": "string" },
                 "more": { "type": "string", "minLength": 1 },
                 "start": { "type": "integer", "enum": [0, 1] }

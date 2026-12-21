@@ -789,6 +789,47 @@ resources:
 	}
 }
 
+func TestSessionAndLastPageDeclarations(t *testing.T) {
+	const base = `version: 1
+name: example
+display_name: Example
+description: Session example.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+  auth:
+    json_login:
+      login_url: https://example.com/login
+      body: {user: "{{ config.user }}"}
+      refresh_url: https://example.com/refresh
+resources:
+  - name: items
+    path: /items
+    response:
+      records: $.items
+      pagination:
+        page: {number: query.page, size: query.size, page_size: 10, last: meta.done}
+`
+	m, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Connection.Auth.Type != "json_login" || m.Resources[0].Pagination.LastPagePath != "meta.done" {
+		t.Fatal("lost session or pagination settings")
+	}
+	for _, invalid := range []string{
+		strings.Replace(base, "https://example.com/login", "http://example.com/login", 1),
+		strings.Replace(base, "config.user", "parent.user", 1),
+		strings.Replace(base, "last: meta.done", "last: meta.done, more: meta.more", 1),
+		strings.Replace(base, "page: {number: query.page, size: query.size", "offset: {offset: query.offset, limit: query.size, next: meta.next", 1),
+	} {
+		if _, err := Parse([]byte(invalid)); err == nil {
+			t.Fatal("accepted invalid session or pagination declaration")
+		}
+	}
+}
+
 func TestJSONLoginDeclarations(t *testing.T) {
 	const base = `version: 1
 name: example

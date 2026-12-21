@@ -165,6 +165,11 @@ the pair so the next request starts a new session.
 
 ## Response validation and field projections
 
+- Page and offset pagination accept `last: meta.last` for a required boolean
+  end marker. A false value continues even on a short page. Offsets advance
+  by the number of rows returned. An empty nonterminal page fails the read.
+  Use this alone without `more`, `next` or `total_pages`.
+
 - `response.strict_records` rejects missing or null record paths and nonobject
   array entries. `empty_object` allows a missing array when the named envelope
   is an empty object. `required_objects` validates surrounding objects.

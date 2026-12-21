@@ -507,8 +507,9 @@ type PaginationSpec struct {
 	Type   string `yaml:"type"`             // cursor | offset | page | link_header | next_url | none
 
 	// Shared by cursor, offset, and page pagination.
-	InjectInto  string `yaml:"inject_into,omitempty"` // body | query | header (cursor only)
-	HasMorePath string `yaml:"has_more_path,omitempty"`
+	InjectInto   string `yaml:"inject_into,omitempty"` // body | query | header (cursor only)
+	LastPagePath string `yaml:"last_page_path,omitempty" json:",omitempty"`
+	HasMorePath  string `yaml:"has_more_path,omitempty"`
 
 	// cursor
 	CursorPath  string `yaml:"cursor_path,omitempty"`
@@ -643,6 +644,7 @@ func (p *PaginationSpec) decodeLastRecord(value *yaml.Node) error {
 
 func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	var spec struct {
+		Last           string `yaml:"last"`
 		Start          int    `yaml:"start"`
 		PageSizeFrom   string `yaml:"page_size_from"`
 		More           string `yaml:"more"`
@@ -655,6 +657,10 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	if err := value.Decode(&spec); err != nil {
 		return err
 	}
+	if spec.Last != "" && (spec.More != "" || spec.Next != "") {
+		return fmt.Errorf("pagination cannot combine last with another continuation signal")
+	}
+	p.LastPagePath = spec.Last
 	offsetTarget, offsetParam := paginationTarget(spec.Offset)
 	limitTarget, limitParam := paginationTarget(spec.Limit)
 	if offsetTarget != limitTarget || (offsetTarget != "query" && offsetTarget != "body" && offsetTarget != "state") {
@@ -675,6 +681,7 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		Number     string `yaml:"number"`
 		Size       string `yaml:"size"`
 		PageSize   int    `yaml:"page_size"`
+		Last       string `yaml:"last"`
 		TotalPages string `yaml:"total_pages"`
 		More       string `yaml:"more"`
 		Start      *int   `yaml:"start"`
@@ -682,6 +689,10 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 	if err := value.Decode(&spec); err != nil {
 		return err
 	}
+	if spec.Last != "" && (spec.More != "" || spec.TotalPages != "") {
+		return fmt.Errorf("pagination cannot combine last with another continuation signal")
+	}
+	p.LastPagePath = spec.Last
 	numberTarget, numberParam := paginationTarget(spec.Number)
 	sizeTarget, sizeParam := paginationTarget(spec.Size)
 	if numberTarget != sizeTarget || (numberTarget != "query" && numberTarget != "body") {
