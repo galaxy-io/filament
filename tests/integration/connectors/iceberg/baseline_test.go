@@ -77,6 +77,8 @@ func TestBaselineWindowReplacesTable(t *testing.T) {
 }
 
 type warehouse struct {
+	schema        rowmodel.Schema
+	mode          string
 	uri, location string
 	policy        filament.WritePolicy
 }
@@ -87,6 +89,7 @@ func newWarehouse(t *testing.T) *warehouse {
 	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
 	policy.Resource, policy.Keys = "events", []string{"id"}
 	return &warehouse{
+		schema:   events,
 		uri:      "file:" + filepath.Join(dir, "catalog.db") + "?_pragma=busy_timeout(10000)",
 		location: "file://" + filepath.Join(dir, "warehouse"),
 		policy:   policy,
@@ -102,7 +105,7 @@ func (w *warehouse) epoch(t *testing.T, def *transform.Definition, write func(*p
 	if err := sink.Open(ctx, filament.RunSpec{
 		Run: "baseline", StartedAt: time.Now(), Resources: []string{"events"}, WritePolicies: policies,
 		Sink: filament.Ref{Connector: "iceberg", Config: map[string]any{
-			"namespace": "test",
+			"namespace": "test", "update_mode": w.mode,
 			"catalog": map[string]any{
 				"provider": "generic", "type": "sql", "uri": w.uri, "warehouse": w.location,
 				"properties": map[string]any{"sql.driver": "sqlite", "sql.dialect": "sqlite", "init_catalog_tables": "true"},
@@ -112,7 +115,7 @@ func (w *warehouse) epoch(t *testing.T, def *transform.Definition, write func(*p
 		t.Fatal(err)
 	}
 	defer func() { _ = sink.Close(context.WithoutCancel(ctx)) }()
-	if err := sink.EnsureSchema(ctx, "events", events); err != nil {
+	if err := sink.EnsureSchema(ctx, "events", w.schema); err != nil {
 		t.Fatal(err)
 	}
 	if err := sink.Begin(ctx); err != nil {
