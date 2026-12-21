@@ -46,8 +46,9 @@ type SchemaCheckStore interface {
 }
 
 // SchemaReviewScope binds approvals to the same endpoints on preview and execution.
-func SchemaReviewScope(tenant TenantID, pipeline, route, source, sink string) string {
-	return fmt.Sprintf("%q", []string{string(tenant), pipeline, route, source, sink})
+func SchemaReviewScope(tenant TenantID, pipeline, route, source, sink string, destination Ref) string {
+	cfg := NewConfig(destination.Config)
+	return fmt.Sprintf("%q", []string{string(tenant), pipeline, route, source, sink, cfg.String("schema"), cfg.String("database")})
 }
 
 // SchemaReviewStore retains open decisions independently of run retention.

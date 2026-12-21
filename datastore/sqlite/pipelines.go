@@ -72,10 +72,7 @@ func (s *Store) CreatePipelineWithSchedule(ctx context.Context, p *ingestionv1.P
 // single-writer connection serializes the read-max-insert the postgres store
 // expresses with a locking CTE.
 func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.TenantID, pipelineID string, v *ingestionv1.PipelineVersion) (*ingestionv1.PipelineVersion, error) {
-	graph, err := protojson.Marshal(v.GetGraph())
-	if err != nil {
-		return nil, fmt.Errorf("datastore/sqlite: marshal graph: %w", err)
-	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: begin pipeline version: %w", err)
@@ -90,6 +87,14 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 		baseID, prior = base.ID, []byte(base.Graph)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
+	}
+	v, previous, err := resolution.PrepareVersion(prior, v)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := protojson.Marshal(v.GetGraph())
+	if err != nil {
+		return nil, fmt.Errorf("datastore/sqlite: marshal graph: %w", err)
 	}
 	version, err := q.NextPipelineVersion(ctx, sqlcgen.NextPipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -110,7 +115,7 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 	if err != nil {
 		return nil, fmt.Errorf("datastore/sqlite: create pipeline version: %w", err)
 	}
-	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, prior, v, row.Version); err != nil {
+	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, previous, v, row.Version); err != nil {
 		return nil, err
 	}
 	if err := q.SetCurrentPipelineVersion(ctx, sqlcgen.SetCurrentPipelineVersionParams{

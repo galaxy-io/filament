@@ -80,10 +80,7 @@ func (s *Store) CreatePipelineWithSchedule(ctx context.Context, p *ingestionv1.P
 
 // CreatePipelineVersion appends an immutable graph version to a pipeline.
 func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.TenantID, pipelineID string, v *ingestionv1.PipelineVersion) (*ingestionv1.PipelineVersion, error) {
-	graph, err := protojson.Marshal(v.GetGraph())
-	if err != nil {
-		return nil, fmt.Errorf("datastore/postgres: marshal graph: %w", err)
-	}
+
 	id := uuid.NewString()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -99,6 +96,14 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
+	v, previous, err := resolution.PrepareVersion(prior, v)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := protojson.Marshal(v.GetGraph())
+	if err != nil {
+		return nil, fmt.Errorf("datastore/postgres: marshal graph: %w", err)
+	}
 	row, err := q.CreatePipelineVersion(ctx, sqlcgen.CreatePipelineVersionParams{TenantID: string(tenant), PipelineID: pipelineID, ID: id, Graph: graph, CreatedByUserID: pgtype.Text{String: v.CreatedByUserId, Valid: v.CreatedByUserId != ""}})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("pipeline %q: %w", pipelineID, filament.ErrNotFound)
@@ -106,7 +111,7 @@ func (s *Store) CreatePipelineVersion(ctx context.Context, tenant filament.Tenan
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: create pipeline version: %w", err)
 	}
-	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, prior, v, row.Version); err != nil {
+	if err := resolution.SaveVersion(ctx, schemaRepo{ctx, q, string(tenant), pipelineID}, baseID, previous, v, row.Version); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

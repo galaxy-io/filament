@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/galaxy-io/filament"
 	v1 "github.com/galaxy-io/filament/api/ingestion/v1"
@@ -44,27 +45,39 @@ func Fold(repo Repository, row filament.SchemaReview, seq uint64, version int64,
 	return opened, repo.Save(entry)
 }
 
-// SaveVersion projects all affected decisions before the version becomes visible.
-func SaveVersion(ctx context.Context, repo Repository, base string, raw []byte, v *v1.PipelineVersion, number int64) error {
-	if err := CheckBase(ctx, base); err != nil {
-		return err
-	}
+// PrepareVersion removes carried decisions before serializing the immutable graph.
+func PrepareVersion(raw []byte, v *v1.PipelineVersion) (*v1.PipelineVersion, Graph, error) {
 	previous := &v1.PipelineGraph{}
 	if len(raw) > 0 {
 		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, previous); err != nil {
-			return err
+			return nil, nil, err
 		}
+	}
+	prior := Index(previous)
+	v = proto.CloneOf(v)
+	Index(v.Graph).clearCarried(prior)
+	return v, prior, nil
+}
+
+// SaveVersion projects all affected decisions before the version becomes visible.
+func SaveVersion(ctx context.Context, repo Repository, base string, previous Graph, v *v1.PipelineVersion, number int64) error {
+	if err := CheckBase(ctx, base); err != nil {
+		return err
 	}
 	rows, err := repo.List(false)
 	if err != nil {
 		return err
 	}
 	graph := Index(v.Graph)
-	if err := graph.Validate(Index(previous), rows); err != nil {
+	if err := graph.Validate(previous, rows); err != nil {
 		return err
 	}
 	for _, row := range rows {
-		row.Decide(graph.Edge(row.SchemaReview), Origin{Version: number, Actor: v.CreatedByUserId})
+		edge := graph.Edge(row.SchemaReview)
+		if prev := previous[row.Route]; edge != nil && prev != nil && graph[row.Route].namespace != prev.namespace {
+			edge = nil
+		}
+		row.Decide(edge, Origin{Version: number, Actor: v.CreatedByUserId})
 		if len(row.Events) > 0 {
 			if err := repo.Save(row); err != nil {
 				return err

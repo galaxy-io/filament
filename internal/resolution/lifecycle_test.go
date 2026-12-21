@@ -3,6 +3,9 @@ package resolution
 import (
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
+
 	"github.com/galaxy-io/filament"
 	v1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -140,5 +143,42 @@ func TestVerifiedDrop(t *testing.T) {
 	current.Before = current.Landed
 	if !verified(prior, current, p) {
 		t.Fatal("missing column did not confirm drop")
+	}
+}
+
+func TestRepointingClearsOnlyCarriedDecisions(t *testing.T) {
+	for _, change := range []string{"table", "connection", "schema", "database"} {
+		t.Run(change, func(t *testing.T) {
+			node := &v1.PipelineNode{Id: "b", ConnectionId: "sink"}
+			edge := &v1.PipelineEdge{FromNode: "a", ToNode: "b", Resource: "items", ReviewSchema: true, ApprovedChanges: map[string]string{"a": "old"}, RejectedChanges: map[string]string{"b": "old"}}
+			v := &v1.PipelineVersion{Graph: &v1.PipelineGraph{Nodes: []*v1.PipelineNode{node}, Edges: []*v1.PipelineEdge{edge}}}
+			raw, err := protojson.Marshal(v.Graph)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "table":
+				edge.DestinationResource = "other"
+			case "connection":
+				node.ConnectionId = "new"
+			default:
+				node.Config = &structpb.Struct{Fields: map[string]*structpb.Value{change: structpb.NewStringValue("production")}}
+				if filament.SchemaReviewScope("t", "p", "r", "s", "d", filament.Ref{}) == filament.SchemaReviewScope("t", "p", "r", "s", "d", filament.Ref{Config: node.Config.AsMap()}) {
+					t.Fatal("approval scope unchanged")
+				}
+			}
+			next, prev, err := PrepareVersion(raw, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := next.Graph.Edges[0]
+			if len(saved.ApprovedChanges)+len(saved.RejectedChanges) != 0 || !saved.ReviewSchema || Index(next.Graph).Validate(prev, nil) != nil {
+				t.Fatal(saved)
+			}
+			saved.ApprovedChanges = map[string]string{"foo": "unknown"}
+			if Index(next.Graph).Validate(prev, nil) != ErrStale {
+				t.Fatal("new, unverified approval accepted")
+			}
+		})
 	}
 }

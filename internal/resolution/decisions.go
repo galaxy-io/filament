@@ -33,6 +33,7 @@ func CheckBase(ctx context.Context, id string) error {
 
 type route struct {
 	source, sink string
+	namespace    [2]string
 	tables       map[string]*v1.PipelineEdge
 	patterns     []*v1.PipelineEdge
 }
@@ -43,14 +44,17 @@ type Graph map[string]*route
 // Index builds a lookup for decisions, including discovery templates.
 func Index(g *v1.PipelineGraph) Graph {
 	nodes := map[string]string{}
+	namespaces := map[string][2]string{}
 	for _, n := range g.GetNodes() {
 		nodes[n.Id] = n.ConnectionId
+		fields := n.GetConfig().GetFields()
+		namespaces[n.Id] = [2]string{fields["schema"].GetStringValue(), fields["database"].GetStringValue()}
 	}
 	out := Graph{}
 	for _, edge := range g.GetEdges() {
 		key := fmt.Sprintf("route/%s/%s", edge.FromNode, edge.ToNode)
 		if out[key] == nil {
-			out[key] = &route{source: nodes[edge.FromNode], sink: nodes[edge.ToNode], tables: map[string]*v1.PipelineEdge{}}
+			out[key] = &route{source: nodes[edge.FromNode], sink: nodes[edge.ToNode], namespace: namespaces[edge.ToNode], tables: map[string]*v1.PipelineEdge{}}
 		}
 		r := out[key]
 		r.tables[edge.Resource] = edge
@@ -154,11 +158,45 @@ func decision(edge *v1.PipelineEdge, r filament.SchemaRevision, p filament.Schem
 	return Pending
 }
 
+func (r *route) sameEndpoints(other *route) bool {
+	return other != nil && r.source == other.source && r.sink == other.sink && r.namespace == other.namespace
+}
+
+// Clear only decisions copied from the old mapping. Fresh submissions still
+// have to pass validation against an observation on the new mapping.
+func (g Graph) clearCarried(previous Graph) {
+	for k, r := range g {
+		prev := previous[k]
+		if prev == nil {
+			continue
+		}
+		for name, edge := range r.tables {
+			old := prev.tables[name]
+			if old == nil || r.sameEndpoints(prev) && old.DestinationResource == edge.DestinationResource {
+				continue
+			}
+			for col, token := range edge.ApprovedChanges {
+				if token != "" && old.ApprovedChanges[col] == token {
+					delete(edge.ApprovedChanges, col)
+				}
+			}
+			for col, token := range edge.RejectedChanges {
+				if token != "" && old.RejectedChanges[col] == token {
+					delete(edge.RejectedChanges, col)
+				}
+			}
+		}
+	}
+}
+
 // Validate compares only new decisions. Historical tokens can remain on
 // unchanged edges after their corresponding proposals have been applied.
 func (g Graph) Validate(previous Graph, entries []Entry) error {
 	current := map[*v1.PipelineEdge]map[string]string{}
 	for _, e := range entries {
+		if prev := previous[e.Route]; prev != nil && g[e.Route] != nil && prev.namespace != g[e.Route].namespace {
+			continue
+		}
 		if edge := g.Edge(e.SchemaReview); edge != nil && edge.Resource == e.Revision.Resource && (edge.DestinationResource == e.Revision.Destination || edge.DestinationResource == "" && edge.Resource == e.Revision.Destination) {
 			for _, p := range e.Proposals {
 				if p.State == Pending || p.State == Approved || p.State == Rejected {
@@ -173,7 +211,7 @@ func (g Graph) Validate(previous Graph, entries []Entry) error {
 	for key, r := range g {
 		for name, edge := range r.tables {
 			var old *v1.PipelineEdge
-			if prev := previous[key]; prev != nil && r.source == prev.source && r.sink == prev.sink {
+			if prev := previous[key]; r.sameEndpoints(prev) {
 				old = prev.tables[name]
 				if old.GetDestinationResource() != edge.DestinationResource {
 					old = nil
