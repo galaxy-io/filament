@@ -707,6 +707,43 @@
             "password": { "type": "string" }
           }
         },
+        "json_login": {
+          "type": "object",
+          "required": ["login_url", "body"],
+          "additionalProperties": false,
+          "dependentRequired": {
+            "refresh_method": ["refresh_url"],
+            "refresh_query": ["refresh_url"],
+            "refresh_body": ["refresh_url", "refresh_method"],
+            "refresh_tokens": ["refresh_url"],
+            "refresh_token_path": ["refresh_url"]
+          },
+          "if": { "required": ["refresh_body"] },
+          "then": { "properties": { "refresh_method": { "enum": ["POST", "PUT"] } } },
+          "properties": {
+            "login_url": { "type": "string", "pattern": "^https://[^{}#]+$" },
+            "login_method": { "enum": ["POST", "PUT"] },
+            "body": { "type": "object", "minProperties": 1 },
+            "refresh_url": { "type": "string", "pattern": "^https://[^{}#]+$" },
+            "refresh_method": { "enum": ["GET", "POST", "PUT"] },
+            "refresh_query": { "type": "object", "additionalProperties": { "type": "string" } },
+            "refresh_body": { "type": "object" },
+            "refresh_tokens": {
+              "type": "object",
+              "required": ["refresh_token"],
+              "additionalProperties": false,
+              "properties": {
+                "refresh_token": { "type": "string", "pattern": "^[^{} ]+$" },
+                "access_token": { "type": "string", "pattern": "^[^{} ]+$" }
+              }
+            },
+            "token_field": { "type": "string", "pattern": "^[^{}]+$" },
+            "access_token_path": { "type": "string", "pattern": "^[^{}]+$" },
+            "refresh_token_path": { "type": "string", "pattern": "^[^{}]+$" },
+            "expires_in_path": { "type": "string", "pattern": "^[^{}]+$" },
+            "header_prefix": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._~-]*$" }
+          }
+        },
         "oauth2": {
           "type": "object",
           "required": ["token_url", "client_id", "client_secret"],

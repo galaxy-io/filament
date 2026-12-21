@@ -109,6 +109,60 @@ An optional `fallback_token: config.access_token` allows manual access-token
 connections when all refresh credentials are absent. Partial refresh credentials
 are rejected. Initial browser authorization remains external to Filament.
 
+## JSON login sessions
+
+Use `auth.json_login` when an API accepts credentials as a JSON object and
+returns a short-lived access token. Credentials come from connection config.
+Store passwords and other secrets in fields of type `secret`.
+
+```yaml
+connection:
+  base_url: https://api.example.com
+  auth:
+    json_login:
+      login_url: https://auth.example.com/login
+      body:
+        email: "{{ config.username }}"
+        password: "{{ config.password }}"
+      refresh_url: https://auth.example.com/renew
+      refresh_method: POST
+      refresh_body:
+        client: "{{ config.client_id }}"
+      refresh_tokens: {refresh_token: renewalKey}
+      token_field: data.session
+      access_token_path: keys.access
+      refresh_token_path: keys.refresh
+      expires_in_path: lifetime
+      header_prefix: Token
+```
+
+This example reads `data.session.keys.access`, sends it as
+`Authorization: Token <access>` and posts `client` and `renewalKey` to renew.
+The value of `renewalKey` comes from `data.session.keys.refresh`.
+
+- **Login** requires a fixed HTTPS `login_url` and a JSON object in `body`.
+  The `login_method` defaults to POST and also accepts PUT.
+- **Renewal** is optional. Without `refresh_url`, Filament logs in again
+  before expiry or on a 401. With a fixed HTTPS `refresh_url`, the default
+  GET sends both `access_token` and `refresh_token` as query parameters.
+  POST and PUT send only `refresh_token` in JSON by default. Use
+  `refresh_query` for extra query parameters on any method and
+  `refresh_body` for extra JSON fields on POST or PUT. Redact query
+  strings in proxy logs when using GET.
+- **Outgoing names** in `refresh_tokens` replace the method defaults.
+  Provide a `refresh_token` name and optionally an `access_token` name.
+  Each names one top-level property or query parameter.
+- **Response paths** are relative to `token_field`, which defaults to the
+  response root. Both endpoints must return a successful JSON response
+  with a string access token and a positive integer lifetime in seconds.
+  With renewal enabled, both responses must also include a refresh token.
+  The default paths are `access_token`, `refresh_token` and `expires_in`.
+  The default `header_prefix` is `Bearer`.
+
+Filament keeps tokens in memory per configured connector. It serializes
+renewal and retries a rejected request once. A failed renewal discards
+the pair so the next request starts a new session.
+
 ## Response validation and field projections
 
 - `response.strict_records` rejects missing or null record paths and nonobject

@@ -788,3 +788,43 @@ resources:
 		}
 	}
 }
+
+func TestJSONLoginDeclarations(t *testing.T) {
+	const base = `version: 1
+name: example
+display_name: Example
+description: JSON session example.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+  auth:
+    json_login:
+      login_url: https://example.com/login
+      body: {credentials: {password: "{{ config.password }}"}}
+      %s
+resources:
+  - name: items
+    path: /items
+`
+	const endpoint = "refresh_url: https://example.com/refresh\n      "
+	for _, tc := range []struct {
+		settings string
+		valid    bool
+	}{
+		{"", true},
+		{endpoint + "refresh_method: POST\n      refresh_tokens: {refresh_token: key}\n      refresh_body: {rotate: true}\n      access_token_path: tokens.access\n      header_prefix: Token", true},
+		{"login_method: GET", false},
+		{"refresh_method: PUT", false},
+		{endpoint + "refresh_body: {enabled: true}", false},
+		{endpoint + "refresh_method: GET\n      refresh_body: {}", false},
+		{endpoint + "refresh_tokens: {access_token: key}", false},
+		{endpoint + "refresh_method: PUT\n      refresh_body: {id: '{{ parent.id }}'}", false},
+		{"header_prefix: bad prefix", false},
+		{"expires_in_path: ''", false},
+	} {
+		if _, err := Parse([]byte(fmt.Sprintf(base, tc.settings))); (err == nil) != tc.valid {
+			t.Errorf("settings %q: valid=%v, err=%v", tc.settings, tc.valid, err)
+		}
+	}
+}

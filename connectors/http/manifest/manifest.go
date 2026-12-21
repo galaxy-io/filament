@@ -186,7 +186,7 @@ type Connection struct {
 }
 
 // AuthSpec is a loose, strategy-keyed auth descriptor. The `type` field selects
-// an authenticator implementation (bearer|header|query|basic|oauth2_cc|hmac|chain);
+// an authenticator implementation (bearer|header|query|basic|json_login|oauth2_cc|hmac|chain);
 // all other fields are passed through to the implementation as params.
 type AuthSpec struct {
 	Type   string         `yaml:"type"`
@@ -252,6 +252,9 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 			cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
 		}
 		a.Params["field"], a.Params["cases"] = spec.Field, cases
+	case "json_login":
+		a.Type = strategy
+		return value.Decode(&a.Params)
 	case "oauth2":
 		a.Type = "oauth2_cc"
 		var spec struct {
