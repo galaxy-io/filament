@@ -80,14 +80,16 @@ func prepareImages(dec *rowDecoder, typ replication.EventType, e *replication.Ro
 // In particular enum, set, bit and text values must bypass binlog conversion.
 type snapshotField []byte
 
-type imageKey struct{ table, key string }
-type imageWindow struct {
-	tx        *sql.Tx
-	dedicated *sql.DB
-	end       gomysql.Position
-	touched   map[imageKey]bool // true while waiting for a covering delete
-	missing   int
-}
+type (
+	imageKey    struct{ table, key string }
+	imageWindow struct {
+		tx        *sql.Tx
+		dedicated *sql.DB
+		end       gomysql.Position
+		touched   map[imageKey]bool // true while waiting for a covering delete
+		missing   int
+	}
+)
 
 func (s *binlogSession) HoldCut() bool { return s.repair != nil }
 
@@ -155,11 +157,12 @@ func (s *binlogSession) reconcileImage(ctx context.Context, t *streamTable, owne
 	key := imageKey{t.dec.schema.Resource, t.dec.keyOf(row)}
 	pending, seen := w.touched[key]
 	if pending {
-		if op == rowmodel.OpDelete {
+		switch op {
+		case rowmodel.OpDelete:
 			w.missing--
-		} else if op == rowmodel.OpUpdate {
+		case rowmodel.OpUpdate:
 			return nil, true, nil
-		} else {
+		default:
 			return nil, false, fmt.Errorf("mysql continuous: %s inserted before expected delete", key.table)
 		}
 	}
@@ -210,12 +213,13 @@ func (w *imageWindow) seed(ctx context.Context, src *Source, dec *rowDecoder, ro
 		columns[j] = quoteIdent(dec.schema.Fields[i].Name)
 		dest[j] = &values[j]
 	}
+	//nolint:gosec // All identifiers are quoted and key values are bound parameters.
 	query := "SELECT " + strings.Join(columns, ",") + " FROM " + src.qualified(dec.schema.Resource) + " WHERE " + strings.Join(conditions, " AND ")
 	rows, err := w.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
 		return false, rows.Err()
 	}

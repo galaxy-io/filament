@@ -25,12 +25,14 @@ type inheritedFields struct {
 	size    int64
 	batches map[int]map[int]inheritedRow
 }
-type inheritedRow map[int]*inheritedValue
-type inheritedValue struct {
-	fixed  scalar.Scalar // fixed-width values own no references to the input arrays
-	offset int64
-	length int // -1 is SQL NULL
-}
+type (
+	inheritedRow   map[int]*inheritedValue
+	inheritedValue struct {
+		fixed  scalar.Scalar // fixed-width values own no references to the input arrays
+		offset int64
+		length int // -1 is SQL NULL
+	}
+)
 
 func (f *inheritedFields) close() {
 	if f.file != nil {
@@ -50,59 +52,8 @@ type predecessor struct {
 func (m *mutation) resolve(ctx context.Context, it *iceTable) error {
 	rb := m.rb
 	need := map[string]*predecessor{}
-	indexes := make([]int, len(rb.keyIdx))
-	for i := range indexes {
-		indexes[i] = i
-	}
 	f := &m.inherited
-	f.batches = make(map[int]map[int]inheritedRow)
-	err := rb.streamKeys(func(bi int, keys arrow.RecordBatch) error {
-		mask, ok := rb.masks[bi]
-		if !ok {
-			return nil
-		}
-		for i := range int(keys.NumRows()) {
-			if !bitutil.BitIsSet(m.last[bi], i) {
-				continue
-			}
-			var fields inheritedRow
-			for c := range rb.schema.NumFields() {
-				if !mask.At(i, c) {
-					continue
-				}
-				field := rb.schema.Field(c)
-				dst, ok := it.schema.FindFieldByName(field.Name)
-				model, err := arrowbatch.FieldOf(field)
-				if !ok || err != nil || !dst.Type.Equals(logicalToIceType(model)) || model.Logical == rowmodel.LogicalUUID {
-					return fmt.Errorf("unsupported inherited column %q (%s)", field.Name, field.Type)
-				}
-				if fields == nil {
-					fields = make(inheritedRow)
-				}
-				fields[c] = nil
-			}
-			if len(fields) == 0 {
-				continue
-			}
-			if f.batches[bi] == nil {
-				f.batches[bi] = make(map[int]inheritedRow)
-			}
-			f.batches[bi][i] = fields
-			p := &predecessor{fields: fields, keys: make([]any, len(indexes))}
-			for n := range indexes {
-				lit, err := keyLiteral(keys.Column(n), i)
-				if err != nil {
-					return err
-				}
-				if raw, ok := lit.([]byte); ok {
-					lit = slices.Clone(raw)
-				}
-				p.keys[n] = lit
-			}
-			need[keyOf(keys, indexes, i)] = p
-		}
-		return ctx.Err()
-	})
+	err := m.collectPredecessors(ctx, it, need)
 	if err != nil || len(need) == 0 {
 		return err
 	}
@@ -165,12 +116,70 @@ func (m *mutation) resolve(ctx context.Context, it *iceTable) error {
 	return nil
 }
 
+// collectPredecessors records the columns needed by the final mutation of each key.
+func (m *mutation) collectPredecessors(ctx context.Context, it *iceTable, need map[string]*predecessor) error {
+	rb := m.rb
+	indexes := make([]int, len(rb.keyIdx))
+	for i := range indexes {
+		indexes[i] = i
+	}
+	f := &m.inherited
+	f.batches = make(map[int]map[int]inheritedRow)
+	return rb.streamKeys(func(bi int, keys arrow.RecordBatch) error {
+		mask, ok := rb.masks[bi]
+		if !ok {
+			return nil
+		}
+		for i := range int(keys.NumRows()) {
+			if !bitutil.BitIsSet(m.last[bi], i) {
+				continue
+			}
+			var fields inheritedRow
+			for c := range rb.schema.NumFields() {
+				if !mask.At(i, c) {
+					continue
+				}
+				field := rb.schema.Field(c)
+				dst, ok := it.schema.FindFieldByName(field.Name)
+				model, err := arrowbatch.FieldOf(field)
+				if !ok || err != nil || !dst.Type.Equals(logicalToIceType(model)) || model.Logical == rowmodel.LogicalUUID {
+					return fmt.Errorf("unsupported inherited column %q (%s)", field.Name, field.Type)
+				}
+				if fields == nil {
+					fields = make(inheritedRow)
+				}
+				fields[c] = nil
+			}
+			if len(fields) == 0 {
+				continue
+			}
+			if f.batches[bi] == nil {
+				f.batches[bi] = make(map[int]inheritedRow)
+			}
+			f.batches[bi][i] = fields
+			p := &predecessor{fields: fields, keys: make([]any, len(indexes))}
+			for n := range indexes {
+				lit, err := keyLiteral(keys.Column(n), i)
+				if err != nil {
+					return err
+				}
+				if raw, ok := lit.([]byte); ok {
+					lit = slices.Clone(raw)
+				}
+				p.keys[n] = lit
+			}
+			need[keyOf(keys, indexes, i)] = p
+		}
+		return ctx.Err()
+	})
+}
+
 // lookup scans a bounded group of keys at the snapshot used by the commit.
 // The Iceberg scan applies prior equality and position deletes.
 func (m *mutation) lookup(ctx context.Context, it *iceTable, missing map[string]*predecessor) error {
 	keys := m.rb.policy.Keys
 	columns := slices.Clone(keys)
-	var literals [][]any
+	literals := make([][]any, 0, len(missing))
 	for _, p := range missing {
 		literals = append(literals, p.keys)
 		for c, v := range p.fields {
@@ -301,60 +310,73 @@ func (f *inheritedFields) live(ctx context.Context, rows arrow.RecordBatch, keep
 
 func (f *inheritedFields) fill(rows arrow.RecordBatch, start int, resolved map[int]inheritedRow, cols map[int]bool) (arrow.RecordBatch, error) {
 	fields := slices.Clone(rows.Columns())
+	owned := make([]arrow.Array, 0, len(cols))
+	defer func() {
+		for _, a := range owned {
+			a.Release()
+		}
+	}()
 	for c := range cols {
-		col := fields[c]
-		b := array.NewBuilder(memory.DefaultAllocator, col.DataType())
-		defer b.Release()
-		for i := range int(rows.NumRows()) {
-			v := resolved[start+i][c]
-			if v == nil {
-				if col.IsNull(i) {
-					b.AppendNull()
-					continue
-				}
-				switch a := col.(type) {
-				case *array.String:
-					b.(*array.StringBuilder).Append(a.Value(i))
-				case *array.Binary:
-					b.(*array.BinaryBuilder).Append(a.Value(i))
-				default:
-					value, err := scalar.GetScalar(col, i)
-					if err != nil {
-						return nil, err
-					}
-					if err := scalar.Append(b, value); err != nil {
-						return nil, err
-					}
-				}
-				continue
-			}
-			if v.length < 0 {
+		col, err := f.fillColumn(fields[c], c, start, resolved)
+		if err != nil {
+			return nil, err
+		}
+		fields[c] = col
+		owned = append(owned, col)
+	}
+	return array.NewRecordBatch(rows.Schema(), fields, rows.NumRows()), nil
+}
+
+func (f *inheritedFields) fillColumn(col arrow.Array, c, start int, resolved map[int]inheritedRow) (arrow.Array, error) {
+	b := array.NewBuilder(memory.DefaultAllocator, col.DataType())
+	defer b.Release()
+	for i := range col.Len() {
+		v := resolved[start+i][c]
+		if v == nil {
+			if col.IsNull(i) {
 				b.AppendNull()
 				continue
 			}
-			if v.fixed != nil {
-				if err := appendFixed(b, v.fixed); err != nil {
+			switch a := col.(type) {
+			case *array.String:
+				b.(*array.StringBuilder).Append(a.Value(i))
+			case *array.Binary:
+				b.(*array.BinaryBuilder).Append(a.Value(i))
+			default:
+				value, err := scalar.GetScalar(col, i)
+				if err != nil {
 					return nil, err
 				}
-				continue
+				if err := scalar.Append(b, value); err != nil {
+					return nil, err
+				}
 			}
-			data := make([]byte, v.length)
-			if _, err := f.file.ReadAt(data, v.offset); err != nil {
+			continue
+		}
+		if v.length < 0 {
+			b.AppendNull()
+			continue
+		}
+		if v.fixed != nil {
+			if err := appendFixed(b, v.fixed); err != nil {
 				return nil, err
 			}
-			switch a := b.(type) {
-			case *array.StringBuilder:
-				a.Append(string(data))
-			case *array.BinaryBuilder:
-				a.Append(data)
-			default:
-				return nil, fmt.Errorf("cannot inherit bytes into %s", b.Type())
-			}
+			continue
 		}
-		fields[c] = b.NewArray()
-		defer fields[c].Release()
+		data := make([]byte, v.length)
+		if _, err := f.file.ReadAt(data, v.offset); err != nil {
+			return nil, err
+		}
+		switch a := b.(type) {
+		case *array.StringBuilder:
+			a.Append(string(data))
+		case *array.BinaryBuilder:
+			a.Append(data)
+		default:
+			return nil, fmt.Errorf("cannot inherit bytes into %s", b.Type())
+		}
 	}
-	return array.NewRecordBatch(rows.Schema(), fields, rows.NumRows()), nil
+	return b.NewArray(), nil
 }
 
 // Undo the storage conversions in conform when a value comes from a prior

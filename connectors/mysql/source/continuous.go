@@ -64,28 +64,8 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err != nil {
 		return nil, err
 	}
-	// A restarted destination may already have applied a later delete than
-	// the certified GTID set. Bound that uncertainty on this server only.
-	var restart gomysql.Position
-	for name, t := range tracked {
-		if !s.partialAllowed(opts, name) {
-			continue
-		}
-		t.partial = true
-		if work.table(name) != nil {
-			continue
-		}
-		if !cursors[name].Done {
-			t.partial = false
-			continue
-		}
-		if restart.Name == "" {
-			restart, err = s.masterPosition(ctx)
-			if err != nil {
-				return nil, err
-			}
-		}
-		t.repairThrough = restart
+	if err := s.configurePartialTables(ctx, opts, tracked, work, cursors); err != nil {
+		return nil, err
 	}
 	activated := streamkit.PendingMembers(opts)
 	if work != nil {
@@ -142,6 +122,34 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	return streamkit.NewLogSession(ctx, sessionOpts)
 }
 
+func (s *Source) configurePartialTables(ctx context.Context, opts filament.StreamOpenOpts, tracked map[string]*streamTable, work *baselineWork, cursors map[string]streamkit.BaselineCursor) error {
+	// A restarted destination may already have applied a later delete than
+	// the certified GTID set. Bound that uncertainty on this server only.
+	var restart gomysql.Position
+	var err error
+	for name, t := range tracked {
+		if !s.partialAllowed(opts, name) {
+			continue
+		}
+		t.partial = true
+		if work.table(name) != nil {
+			continue
+		}
+		if !cursors[name].Done {
+			t.partial = false
+			continue
+		}
+		if restart.Name == "" {
+			restart, err = s.masterPosition(ctx)
+			if err != nil {
+				return err
+			}
+		}
+		t.repairThrough = restart
+	}
+	return nil
+}
+
 // checkContinuousServer rejects a server whose binlog cannot carry a stream.
 func (s *Source) checkContinuousServer(ctx context.Context, opts filament.StreamOpenOpts) error {
 	var gtid, format, image, metadata string
@@ -162,8 +170,9 @@ func (s *Source) checkContinuousServer(ctx context.Context, opts filament.Stream
 		return fmt.Errorf("mysql continuous: binlog_row_metadata is %s, want FULL; run SET PERSIST binlog_row_metadata = FULL, or set it in the parameter group on a managed server", metadata)
 	}
 	if !strings.EqualFold(image, "FULL") {
+		partial := strings.EqualFold(image, "MINIMAL") || strings.EqualFold(image, "NOBLOB")
 		for _, name := range opts.Resources {
-			if !(strings.EqualFold(image, "MINIMAL") || strings.EqualFold(image, "NOBLOB")) || !s.partialAllowed(opts, name) {
+			if !partial || !s.partialAllowed(opts, name) {
 				return fmt.Errorf("mysql continuous: binlog_row_image is %s, want FULL for %s without an initial copy and partial-update merge support", image, name)
 			}
 		}
@@ -604,6 +613,10 @@ func (s *binlogSession) rows(ctx context.Context, typ replication.EventType, e *
 	if isPartialUpdate(typ) {
 		return 0, s.refusePartial(owner, name, e)
 	}
+	return s.appendRows(ctx, name, t, owner, typ, e, sparse)
+}
+
+func (s *binlogSession) appendRows(ctx context.Context, name string, t *streamTable, owner *baselineTable, typ replication.EventType, e *replication.RowsEvent, sparse bool) (int, error) {
 	w, err := s.writer(name, t)
 	if err != nil {
 		return 0, err

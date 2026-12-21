@@ -153,6 +153,7 @@ func (s *Sink) writeFold(ctx context.Context, table tableDefinition, batch *arro
 			plan.Columns = append(plan.Columns, col.identifier)
 		}
 		plan.Fields.Add(batch)
+		//nolint:gosec // The stage name and fold query use quoted identifiers. Row values stay in the stage.
 		if _, err := tx.ExecContext(ctx, "INSERT INTO "+resolved+" "+plan.Query()); err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("snowflake resolve %s: %w", batch.Resource, err)
 		}

@@ -19,11 +19,13 @@ import (
 	"github.com/galaxy-io/filament/tests/testcontainers"
 )
 
-type scanner interface{ Scan(...any) error }
-type destination interface {
-	filament.Sink
-	EnsureSchema(context.Context, string, rowmodel.Schema) error
-}
+type (
+	scanner     interface{ Scan(...any) error }
+	destination interface {
+		filament.Sink
+		EnsureSchema(context.Context, string, rowmodel.Schema) error
+	}
+)
 
 func TestSQLPartialMerge(t *testing.T) {
 	t.Run("Postgres", func(t *testing.T) {
@@ -56,7 +58,8 @@ func exercise(t *testing.T, s destination, cfg map[string]any, query func(string
 	ctx := t.Context()
 	const resource = "partial_records"
 	schema := rowmodel.Schema{Resource: resource, PrimaryKey: []string{"id"}, Fields: []rowmodel.Field{
-		{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "a", Logical: rowmodel.LogicalString, Nullable: true}, {Name: "b", Logical: rowmodel.LogicalString, Nullable: true}}}
+		{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "a", Logical: rowmodel.LogicalString, Nullable: true}, {Name: "b", Logical: rowmodel.LogicalString, Nullable: true},
+	}}
 	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
 	policy.Keys = schema.PrimaryKey
 	must := func(err error) {

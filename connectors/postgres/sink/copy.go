@@ -124,7 +124,7 @@ func (c *copier) encodeBinary(dst []byte, rows arrow.RecordBatch, lo, hi int, or
 			dst = binary.BigEndian.AppendUint16(dst, uint16(ops(i))) //nolint:gosec // operation code
 		}
 		if c.partial != nil {
-			dst = binary.BigEndian.AppendUint32(dst, uint32(len(c.cols)))
+			dst = binary.BigEndian.AppendUint32(dst, uint32(len(c.cols))) //nolint:gosec // One mask byte per column in the 16-bit COPY column count.
 			dst = sqlfold.AppendMask(dst, c.partial, i)
 		}
 	}

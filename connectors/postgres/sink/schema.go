@@ -190,7 +190,7 @@ func stageID(tbl *table) string {
 	h := sha256.New()
 	h.Write([]byte(tbl.qualified))
 	for i, name := range tbl.idents {
-		fmt.Fprintf(h, "\x00%s\x00%s", name, tbl.types[i])
+		_, _ = fmt.Fprintf(h, "\x00%s\x00%s", name, tbl.types[i])
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)[:16])
 }
@@ -255,6 +255,7 @@ func mergeTempSQL(name string, idents, types []string) string {
 // the same value of a unique non-key column would fail on the deleted row. The
 // two statements go in one string, one round trip in the caller's transaction.
 func mergeSQL(tbl *table) string { return mergeFrom(tbl, tbl.mergeTemp) }
+
 func mergeFrom(tbl *table, stage string) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}

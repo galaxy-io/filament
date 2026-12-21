@@ -174,7 +174,8 @@ func TestToastDuringCopy(t *testing.T) {
 			opts := filament.StreamOpenOpts{
 				Resources: []string{"events"}, PartialUpdates: map[string]bool{"events": true}, CommittedPositions: filament.DomainPositions{},
 				Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "exec", StreamID: "toast-copy", Generation: 1},
-				CheckAuthority: func(context.Context) error { return nil }}
+				CheckAuthority: func(context.Context) error { return nil },
+			}
 			var session filament.StreamSession
 			var probe *toastProbe
 			open := func() {

@@ -133,17 +133,31 @@ func (s *walSession) reconcileToast(ctx context.Context, msg pglogrepl.Message, 
 	}
 	var fields []int
 	if update && r.commitLSN < through {
-		for _, i := range rel.cols {
-			if i >= 0 && tuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !slices.Contains(rel.keys, i) {
-				if !fullOld || !materialized(old, i) {
-					fields = append(fields, i)
-				}
-			}
-		}
+		fields = rel.omittedToast(tuple, old, fullOld)
 	}
 	if s.repair == nil && len(fields) == 0 {
 		return false, nil
 	}
+	return s.repairToastRow(ctx, rel, tuple, old, fields, start, update, deleted)
+}
+
+func (rel *cdcRelation) omittedToast(tuple, old *pglogrepl.TupleData, fullOld bool) []int {
+	var fields []int
+
+	for _, i := range rel.cols {
+		if i >= 0 && tuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !slices.Contains(rel.keys, i) {
+			if !fullOld || !materialized(old, i) {
+				fields = append(fields, i)
+			}
+		}
+	}
+
+	return fields
+}
+
+func (s *walSession) repairToastRow(ctx context.Context, rel *cdcRelation, tuple, old *pglogrepl.TupleData, fields []int, start pglogrepl.LSN, update, deleted bool) (bool, error) {
+	r := s.decoder
+	name := rel.message.RelationName
 	keys, err := rel.keyOf(tuple)
 	if err != nil {
 		return false, err
@@ -209,7 +223,8 @@ func (w *toastWindow) seed(ctx context.Context, rel *cdcRelation, tuple *pglogre
 		columns[n] = pgx.Identifier{m.Columns[i].Name}.Sanitize()
 	}
 	conditions := make([]string, len(keys))
-	args := []any{pgx.QueryExecModeExec, pgx.QueryResultFormats{pgx.TextFormatCode}}
+	args := make([]any, 2, 2+len(rel.keys))
+	args[0], args[1] = pgx.QueryExecModeExec, pgx.QueryResultFormats{pgx.TextFormatCode}
 	for n, i := range rel.keys {
 		conditions[n] = pgx.Identifier{m.Columns[i].Name}.Sanitize() + " = $" + strconv.Itoa(n+1)
 		args = append(args, keys[n])

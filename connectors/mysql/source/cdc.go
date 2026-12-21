@@ -644,6 +644,7 @@ func valueBytes(v any) []byte {
 func (s *Source) masterPosition(ctx context.Context) (gomysql.Position, error) {
 	return binlogEnd(ctx, s.db)
 }
+
 func binlogEnd(ctx context.Context, q querier) (gomysql.Position, error) {
 	for _, stmt := range []string{"SHOW BINARY LOG STATUS", "SHOW MASTER STATUS"} {
 		rows, err := q.QueryContext(ctx, stmt)
