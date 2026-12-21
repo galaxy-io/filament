@@ -249,10 +249,11 @@ those cases the replay lands every row again.
 
 The first epoch that writes a table opens a new stream, and Zerobus assigns its
 ID. That ID becomes durable only with the epoch's certificate, so a failure in
-that window can land the table's first rows twice. A later epoch resumes the
-same stream when its replay repeats the same rows. Otherwise, as with an
-unordered source or a table whose baseline had not finished when the attempt
-started, each epoch opens a new stream.
+that window can land the table's first rows twice. Later epochs resume the same
+stream. When an attempt starts without a replay that repeats the same rows, as
+with an unordered source or a table whose baseline had not finished, its first
+write to each table opens a new stream again, with the same window, and its
+later writes resume that one.
 
 The mode has costs.
 

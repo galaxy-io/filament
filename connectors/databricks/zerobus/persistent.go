@@ -101,11 +101,13 @@ type streamEvidence struct {
 }
 
 // resumed is the certified evidence ResumeEvidence handed over for one
-// destination, its version, and whether its replay repeats.
+// destination, its version, whether its replay repeats, and whether this
+// attempt certified it.
 type resumed struct {
 	streamEvidence
-	version int
-	repeats bool
+	version     int
+	repeats     bool
+	thisAttempt bool
 }
 
 // persistentWrite is one destination's persistent stream during an epoch.
@@ -203,7 +205,7 @@ func (s *Sink) ResumeEvidence(_ context.Context, certified map[string]filament.R
 		if e.Table != s.qualify(destination) {
 			continue
 		}
-		p.evidence[destination] = resumed{streamEvidence: e, version: r.Evidence.Version, repeats: r.Repeats}
+		p.evidence[destination] = resumed{streamEvidence: e, version: r.Evidence.Version, repeats: r.Repeats, thisAttempt: r.ThisAttempt}
 	}
 	return nil
 }
@@ -279,8 +281,8 @@ func (s *Sink) applyPersistent(ctx context.Context, b *arrowbatch.Batch) (filame
 }
 
 // persistentWrite returns the destination's stream for this write, opening it
-// on first use: resumed from certified evidence when the replay repeats, and
-// new otherwise. A new stream takes protobuf records, and a resumed one the
+// on first use: resumed from certified evidence when the replay repeats or
+// this attempt certified it, and new otherwise. A new stream takes protobuf records, and a resumed one the
 // record type it has.
 func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persistentWrite, error) {
 	p := s.persistent
@@ -293,11 +295,13 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 	}
 	table := s.qualify(destination)
 	certified, resuming := p.evidence[destination]
-	// A replay that may hold other rows lands all of them, on a new stream: a
-	// worker that froze in a lost epoch can still append to the certified
-	// stream when its SDK recovers it, and a later skip would count those rows
-	// as its own.
-	if !resuming || !certified.repeats {
+	// A replay that may hold other rows lands all of them. A worker of an
+	// earlier attempt that froze in a lost epoch can still append to the
+	// stream that attempt certified when its SDK recovers it, and a later skip
+	// would count those rows as its own. So the attempt's first write without
+	// Repeats opens a new stream, and its later writes resume that one, which
+	// only this attempt writes to.
+	if !resuming || (!certified.repeats && !certified.thisAttempt) {
 		return s.newPersistentWrite(ctx, destination, table, enc)
 	}
 	records, descriptor, err := enc.forVersion(certified.version)
@@ -317,8 +321,12 @@ func (s *Sink) persistentWrite(ctx context.Context, destination string) (*persis
 		return nil, fmt.Errorf("databrickszerobus sink: stream for %s committed offset %d, behind the certified %d", table, watermark, certified.Offset)
 	}
 	// Rows past the certified offset landed in an epoch that was never
-	// certified. The replay holds them first, so it skips them.
+	// certified. A replay that repeats holds them first, so it skips them.
+	// Otherwise the write lands every row and counts those as landed.
 	w := &persistentWrite{stream: stream, enc: records, version: certified.version, last: certified.Offset, next: watermark + 1, skip: watermark - certified.Offset}
+	if !certified.repeats {
+		w.last, w.skip = watermark, 0
+	}
 	p.writes[destination] = w
 	return w, nil
 }

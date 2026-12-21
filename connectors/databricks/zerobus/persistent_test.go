@@ -234,6 +234,16 @@ func (w eosWrite) commit(repeats bool) map[string]filament.ResumedEvidence {
 	return out
 }
 
+// sameAttempt hands evidence on to the next epoch of the attempt that
+// certified it, without Repeats.
+func sameAttempt(evidence map[string]filament.ResumedEvidence) map[string]filament.ResumedEvidence {
+	out := map[string]filament.ResumedEvidence{}
+	for destination, e := range evidence {
+		out[destination] = filament.ResumedEvidence{Evidence: e.Evidence, ThisAttempt: true}
+	}
+	return out
+}
+
 func usersBatch(t *testing.T, ids []int64) *arrowbatch.Batch {
 	t.Helper()
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(testSchema()))
@@ -878,5 +888,42 @@ func TestExactlyOnceOpenThatRacesTheContextEndIsClosed(t *testing.T) {
 	p.background.Wait()
 	if stream.stream().open {
 		t.Fatal("the stream that raced the context's end was left open")
+	}
+}
+
+// An attempt that starts without Repeats, as the first attempt of a pipeline
+// does during its baseline, writes every epoch to the stream its first write
+// opened. When a later certification is lost, the next attempt, with Repeats,
+// finds the lost rows on that stream and skips them.
+func TestExactlyOnceAttemptWithoutRepeatsKeepsItsStream(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(false)
+	second := openEOS(t, server, sameAttempt(certified))
+	if err := second.apply(ids(3, 4), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified = second.commit(false)
+	if e := offsetOf(t, certified); e.Stream != "stream-1" || e.Offset != 3 {
+		t.Fatalf("evidence after the attempt's second epoch = %+v, want the stream its first write opened", e)
+	}
+	lost := openEOS(t, server, sameAttempt(certified))
+	if err := lost.apply(ids(5, 6), 2); err != nil {
+		t.Fatal(err)
+	}
+	_ = lost.commit(false) // committed, never certified
+	replay := openEOS(t, server, map[string]filament.ResumedEvidence{"users": {Evidence: certified["users"].Evidence, Repeats: true}})
+	if err := replay.apply(ids(5, 7), 3); err != nil {
+		t.Fatal(err)
+	}
+	next := replay.commit(true)
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 7); !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 6 || server.created != 1 {
+		t.Fatalf("evidence = %+v, streams created %d", e, server.created)
 	}
 }
