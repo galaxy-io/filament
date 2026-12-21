@@ -69,6 +69,7 @@ export const usePipelineCanvasPanelResourceOptions = (edge: CanvasEdge) => {
               resource,
               destinationResource: edge.data?.destinationResource,
               includePattern: edge.data?.includePattern,
+              reviewMatches: edge.data?.reviewMatches,
               keepLimits: edge.data?.keepLimits,
               retainColumns: edge.data?.retainColumns,
               columnTypes: edge.data?.columnTypes,

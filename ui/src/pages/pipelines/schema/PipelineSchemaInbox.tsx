@@ -35,6 +35,7 @@ import { usePipelineHasUnsavedChanges } from "@/pages/pipelines/hooks/usePipelin
 import { usePipelineSave } from "@/pages/pipelines/hooks/usePipelineSave";
 import PipelineSchemaReviewActions from "@/pages/pipelines/schema/PipelineSchemaReviewActions";
 import PipelineSchemaRoute from "@/pages/pipelines/schema/PipelineSchemaRoute";
+import PipelineSchemaTableRead from "@/pages/pipelines/schema/PipelineSchemaTableRead";
 import { isResolved, type ReviewRow } from "@/pages/pipelines/schema/useSchemaReviews";
 
 import { LIST_SEARCH_DEBOUNCE_MS } from "@/constants";
@@ -169,18 +170,21 @@ const PipelineSchemaInbox: FC<Props> = ({
               </Flex>
               <Divider />
               {current.added ? (
-                <Flex alignItems={AlignItems.CENTER} gap={12} padding={16}>
-                  <Text>Table approved</Text>
-                  <Button
-                    label="Undo"
-                    variant={ButtonVariant.SECONDARY}
-                    isDisabled={isSaving}
-                    onClick={() => {
-                      if (current.added)
-                        applyEdgeChanges([{ type: "remove", id: current.added.id }]);
-                    }}
-                  />
-                </Flex>
+                <>
+                  <PipelineSchemaTableRead edge={current.added} disabled={isSaving || stale} />
+                  <Flex alignItems={AlignItems.CENTER} gap={12} padding={16}>
+                    <Text>Table approved</Text>
+                    <Button
+                      label="Undo"
+                      variant={ButtonVariant.SECONDARY}
+                      isDisabled={isSaving}
+                      onClick={() => {
+                        if (current.added)
+                          applyEdgeChanges([{ type: "remove", id: current.added.id }]);
+                      }}
+                    />
+                  </Flex>
+                </>
               ) : (
                 <PipelineSchemaReviewActions
                   key={current.key}
