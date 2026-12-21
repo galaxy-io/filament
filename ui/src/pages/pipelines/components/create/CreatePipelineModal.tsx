@@ -2,6 +2,7 @@ import { type FC, useState } from "react";
 
 import { match } from "ts-pattern";
 
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import Box, { BoxVariant } from "@galaxy-io/dls/layout/Box";
 import Flex, { FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import PendingLayout from "@galaxy-io/dls/layout/PendingLayout";
@@ -33,8 +34,6 @@ import {
 import { usePipelineResourceSinkFields } from "@/pages/pipelines/components/resource/hooks/usePipelineResourceSinkFields";
 
 import { useGetConnectionQueries } from "@/api/queries/connections";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 interface CreatePipelineModalProps {
   isOpen: boolean;
