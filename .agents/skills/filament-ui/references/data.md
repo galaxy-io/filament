@@ -83,7 +83,7 @@ Naming inside the file.
 |---|---|
 | `createXInput(…)` | Builds the request from an id or URL state so every caller hits the same cache entry. `createGetPipelineInput(id)`, `createGetConnectionInput(id)`, `createListPipelinesInput(search)`, `createListConnectionsInput(kind, search)`. |
 | `createXQueryKey(input?, transport?)` | Only when something invalidates it, and exported only when another file does. Called with no input it matches the whole family. |
-| `createXQueryOptions` | Only for `useQueries`, the host's `beforeLoad` probes (`createGetAuthConfigQueryOptions`, `createGetSessionQueryOptions`) and imperative `queryClient.fetchQuery` reads such as the webhook endpoint sync. |
+| `createXQueryOptions` | Only for `useQueries` and imperative `queryClient.fetchQuery` reads such as the webhook endpoint sync. |
 | `useXQuery({ input, options })` | Plain query. Resource defaults go before `...options`. |
 | `useSuspenseXQuery({ input })` | For pages. Takes no `enabled`. |
 | `useXInfiniteQuery` / `useSuspenseXInfiniteQuery` | Server pagination with `pageParamKey: "pagination"`. Pages flatten with `data.pages.flatMap((page) => page.items)` in a `useMemo`. |
@@ -96,7 +96,7 @@ Rules.
 - **Invalidation lives in the mutation hook's `onSettled`, never at a call site.** Invalidate every family the mutation can change. `useUpdateConnectionMutation` invalidates list, get, discover, columns and validate. Invalidate, never `setQueryData`.
 - **Polling is a private function of the data.** `getListPipelinesRefetchInterval`, `getListRunsRefetchInterval`, `getGetRunRefetchInterval` and `getActiveRunsRefetchInterval` return `ACTIVE_RUNS_REFETCH_INTERVAL` while a run is active, a wait until the next scheduled run, or `false`. The hook passes `refetchInterval: (query) => getXRefetchInterval(query.state.data?.…)` before `...options`. The metrics hooks set no interval. Observability panels pass the user's `refreshInterval` search param through `OBSERVABILITY_REFRESH_INTERVAL_TO_MS_MAP`.
 - **Catalogs never go stale.** `useListConnectorsQuery`, `useGetConnectorQuery` and `useSuspenseListTransformFunctionsQuery` set `staleTime: Number.POSITIVE_INFINITY` in the hook.
-- **Probes** spread `PROBE_QUERY_OPTIONS` (no retry, `networkMode: "always"`, never stale, no focus refetch). Discover, columns and the canvas resource lookups use it, and so does `useGetSessionQuery`. Server validations (`useValidatePipelineQuery`, `useValidateTransformQuery`) set `retry: false` in the hook.
+- **Probes** spread `PROBE_QUERY_OPTIONS` (no retry, `networkMode: "always"`, never stale, no focus refetch). Discover, columns and the canvas resource lookups use it. Server validations (`useValidatePipelineQuery`, `useValidateTransformQuery`) set `retry: false` in the hook.
 - **Server search.** `createListSearchInput({ q, sortBy, sortOrder })` trims `q` to `MAX_LIST_SEARCH_LENGTH` and sends it as `search`, so a match on an unloaded page is still found. The create-pipeline pane and the canvas selector search the same way.
 
 ### Shaped hooks
@@ -130,7 +130,7 @@ export const useGetConnectionQueries = (
 - `useListRunsInfiniteQuery` and its suspense twin pass `select: selectUniqueRunPages`, which drops a run already seen on an earlier page when polling shifts the cursor.
 - `useListActivePipelineRunsQuery(pipelineId)` and `useSuspenseListActivePipelineRunsQuery(pipelineId)` build their input privately (`status: [...ACTIVE_RUN_STATUSES]`, `ACTIVE_PIPELINE_RUNS_PAGE_SIZE`) and poll on the pipeline schedule's `nextFireAt`.
 - `useConnectionWebhookSpec(connection)` in `components/webhooks/hooks/` returns the connector spec's `webhook` block only when that connection receives webhooks. Every webhook surface (drawer, create flows, canvas, endpoint sync) branches on it, never on a connector name. Delivery URLs come from `GetWebhookDeliveryURL`, which answers before an endpoint exists.
-- `useCanManageTeam({ enabled })` in `api/queries/auth.ts` is a `select` on `ListMembers` that returns `canManage` as `boolean | undefined`. Compare with `=== true` or `=== false`, because `undefined` means not known yet.
+- The `AuthService` queries live in `@galaxy-io/identity-ui`, not in `api/queries/`. The host reads permissions through `useIdentityCanManage({ enabled })`.
 - `useRefreshObservabilityQueries()` in `api/queries/metrics.ts` returns a callback that invalidates timeseries, aggregate, runs, connections and pipelines for the current transport and resolves once they refetch.
 - `useTailRunsStream(runIds)` uses `experimental_streamedQuery` with `batchIterable` (150ms batches), a reducer capped at 2000 events and `gcTime: 0`. When the server closes the stream the query errors and nothing reconnects.
 
@@ -158,14 +158,14 @@ const request = create(UpdatePipelineRequestSchema, {
 
 | Surface | Fetch with | Loading shows as |
 |---|---|---|
-| A route page and the sections it composes (`PipelinesPage`, `PipelinePage`, `PipelineSettingsPageGeneral`, `TeamPage`, `ServiceAccountsPage`) | `useSuspenseXQuery`, `useSuspenseXInfiniteQuery` | The router's `FilamentPendingComponent`, a DLS `PendingLayout`. Nothing to write. |
+| A route page and the sections it composes (`PipelinesPage`, `PipelinePage`, `PipelineSettingsPageGeneral`) | `useSuspenseXQuery`, `useSuspenseXInfiniteQuery` | The router's `FilamentPendingComponent`, a DLS `PendingLayout`. Nothing to write. |
 | An overlay mounted by `FilamentLayout` (drawer, modals) | plain `useXQuery` with `enabled` | `PendingLayout` for the body, `ErrorLayout` with a Close button on `isError` |
 | A dashboard panel | plain `useXQuery` per panel | `isLoading` on the chart, table or `BigNumber` |
 | A cell or inline value that fetches its own entity (`PipelineName`, `PipelineFlowTile`) | plain `useXQuery` | a `Skeleton` in a sized `Box`, or `ConnectorTileShimmer` |
 | An expanded table row (`PipelineHistoryRunInfo`) | plain `useXQuery` | `isError` text, then a `Skeleton`, then content |
 
 - Pages suspend once, then everything paints together. There are no route loaders for page data. The standalone's `__root` and `_app` `beforeLoad` call `ensureQueryData` only to gate auth (the config and the session).
-- A page gated on a permission suspends on the query that answers it first, then renders a child that suspends on the gated data. `ServiceAccountsPage` reads `canManage` from `useSuspenseListMembersQuery` and only then mounts `SettingsServiceAccountsContent`, so a member never requests service accounts.
+- A page gated on a permission suspends on the query that answers it first, then renders a child that suspends on the gated data. `ServiceAccountsPage` in `@galaxy-io/identity-ui` does this: it reads `canManage` from the members query and only then mounts the list, so a member never requests service accounts.
 - Overlays never suspend. They sit above the route's boundary, so a suspend there would blank the app.
 - **Gate on `isLoading`, never `isPending`.** A disabled query pends forever.
 - A definitive 404 passes `retry: false` (`ConnectionDrawer`, `EditConnectionModal`).
@@ -204,7 +204,7 @@ if (!kindConnections.length) {
 - **Never resolve an entity from the first page of a list.** A list holds 25 rows. A lookup through it fails silently for row 26. Use the Get query, or `useGetConnectionQueries(ids)` for several.
 - Entity props survive in three places. A `.map()` row gets its row. A direct child gets the object its parent already holds (`ConnectionDrawerHeader`). A presentational component with several origins (`PipelineFlow`, `Field`) gets what it renders.
 - The `{ pipelineId, pipeline? }` shape with `enabled: !initialPipeline` lets a row pass what it has and a deep link fetch what it lacks.
-- The host reads the session from the `/_app` route context. Library pages cannot import host routes, so they call `useGetSessionQuery()` (`TeamPage`).
+- The host reads the session with `useIdentitySession()` from `@galaxy-io/identity-ui/hooks`. Library pages never read it.
 
 ## Mutations at the call site
 
@@ -234,7 +234,7 @@ const handleSave = () => {
 - When the trigger shows no progress of its own (a row menu that closes on select), use `toast.promise(mutateAsync(request), { loading, success, error })`, so one toast goes from "Starting run..." to "Run started" or "Start failed". `usePipelineRun` and the pipelines table's schedule toggle do this. A button with `isLoading` already shows progress, so it keeps plain `mutate` and a toast on settle.
 - Branch on a code with `ConnectError.from(error).code` only when it changes the copy. In `EditConnectionModal` a `Code.Aborted` becomes "Connection changed elsewhere".
 - Otherwise `mutateAsync` only for sequences. `CreatePipelineModalFooter` creates the pipeline, then its version, then each notifier, toasts "Pipeline created without all notifiers" when a later step fails, and still navigates.
-- Deletes go through `useConfirm` (`src/hooks/useConfirm.ts`), which owns the target, the toasts and the close. See [screens.md](./screens.md).
+- Deletes go through the DLS `useConfirm` (`@galaxy-io/dls/hooks/useConfirm`), which owns the target, the toasts and the close. See [screens.md](./screens.md).
 - Navigate after success only when the thing on screen is gone (a delete) or the result lives elsewhere (a created pipeline opens its canvas).
 
 ## Gotchas that have cost real time
