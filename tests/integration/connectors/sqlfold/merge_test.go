@@ -129,3 +129,71 @@ func exercise(t *testing.T, s destination, cfg map[string]any, query func(string
 	must(s.Abort(ctx))
 	check()
 }
+
+// Force both writes through one PostgreSQL session so its temp tables survive
+// across batches, even when the resource or the set of columns changes.
+func TestPostgresPartialStageReuse(t *testing.T) {
+	for _, tc := range []struct{ name, first, second string }{
+		{"long names", strings.Repeat("a", 50) + "x", strings.Repeat("a", 50) + "y"},
+		{"new column", "evolving", "evolving"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := testcontainers.SharedPostgres(t)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+			policy.Keys = []string{"id"}
+			s := postgres.New()
+			cfg := map[string]any{"dsn": db.DSN() + "&pool_max_conns=1", "schema": "landing"}
+			must(s.Open(ctx, filament.RunSpec{Run: "partial", Sink: filament.Ref{Config: cfg}, WritePolicies: map[string]filament.WritePolicy{"": policy}}))
+			defer s.Close(ctx)
+			model := rowmodel.Schema{Resource: tc.first, PrimaryKey: policy.Keys, Fields: []rowmodel.Field{
+				{Name: "id", Logical: rowmodel.LogicalInt64}, {Name: "note", Logical: rowmodel.LogicalString},
+			}}
+			apply := func() {
+				t.Helper()
+				var r receiver
+				w := arrowbatch.NewBuilder(arrowbatch.Schema(model), nil, arrowbatch.Options{MaxRows: 1}, &r)
+				defer w.Close()
+				w.Int64(1)
+				w.Null()
+				if len(model.Fields) == 3 {
+					w.String("updated")
+				}
+				must(w.EndRow(rowmodel.Meta{Op: rowmodel.OpUpdate, Unchanged: []int{1}}))
+				defer r.batch.Release()
+				r.batch.Resource = model.Resource
+				_, err := s.Apply(ctx, r.batch, filament.ApplyOptions{Policy: policy})
+				must(err)
+			}
+			seed := func() {
+				t.Helper()
+				_, err := db.Pool().Exec(ctx, "INSERT INTO landing."+model.Resource+" (id,note) VALUES (1,'keep')")
+				must(err)
+			}
+			must(s.EnsureSchema(ctx, model.Resource, model))
+			seed()
+			must(s.Begin(ctx))
+			apply()
+			model.Resource = tc.second
+			model.Fields = append(model.Fields, rowmodel.Field{Name: "status", Logical: rowmodel.LogicalString, Nullable: true})
+			must(s.EnsureSchema(ctx, model.Resource, model))
+			if tc.first != tc.second {
+				seed()
+			}
+			apply()
+			apply()
+			must(s.Commit(ctx))
+			var note, status string
+			must(db.Pool().QueryRow(ctx, "SELECT note,status FROM landing."+model.Resource+" WHERE id=1").Scan(&note, &status))
+			if note != "keep" || status != "updated" {
+				t.Fatalf("got note=%q status=%q", note, status)
+			}
+		})
+	}
+}

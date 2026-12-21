@@ -230,7 +230,7 @@ func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b 
 	stage, ddl := tbl.mergeTemp, tbl.mergeTempSQL
 	var plan sqlfold.Plan
 	if b.HasPartialUpdates() {
-		stage = pgx.Identifier{"_filament_partial_" + b.Resource}.Sanitize()
+		stage = tbl.partialTemp
 		mask := pgx.Identifier{sqlfold.BatchMaskName(b)}.Sanitize()
 		ddl = mergeTempSQL(stage, append(slices.Clone(tbl.idents), mask), append(slices.Clone(tbl.types), "text"))
 		plan = sqlfold.Plan{Stage: stage, Target: tbl.qualified, Op: "_op", Ord: "_ord", Mask: mask, Columns: tbl.idents, Keys: pick(tbl.idents, tbl.keyIdx)}

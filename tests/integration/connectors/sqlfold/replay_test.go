@@ -97,7 +97,7 @@ func TestToastReplayAfterDelete(t *testing.T) {
 	}
 	must(dest.Commit(ctx))
 	var count int
-	must(pg.Pool().QueryRow(ctx, "SELECT count(*) FROM landing.events WHERE id=1 OR note<>$1 OR n<>2", note).Scan(&count))
+	must(pg.Pool().QueryRow(ctx, "SELECT count(*) FROM landing.events WHERE id=1 OR note IS DISTINCT FROM $1 OR n IS DISTINCT FROM 2", note).Scan(&count))
 	if count != 0 {
 		t.Fatal("unexpected merged row after replay")
 	}

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strconv"
@@ -87,8 +88,10 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		}
 	}
 	if len(tbl.keyIdx) > 0 {
-		tbl.temp = pgx.Identifier{"_filament_" + resource}.Sanitize()
-		tbl.mergeTemp = pgx.Identifier{"_filament_" + resource + "_merge"}.Sanitize()
+		id := stageID(tbl)
+		tbl.temp = pgx.Identifier{"_filament_upsert_" + id}.Sanitize()
+		tbl.mergeTemp = pgx.Identifier{"_filament_merge_" + id}.Sanitize()
+		tbl.partialTemp = pgx.Identifier{"_filament_partial_" + id}.Sanitize()
 		tbl.tempSQL = tempTableSQL(tbl.temp, idents, types, true)
 		tbl.upsertSQL = upsertSQL(tbl)
 		tbl.mergeTempSQL = mergeTempSQL(tbl.mergeTemp, idents, types)
@@ -178,6 +181,18 @@ func columnType(f rowmodel.Field, keepNative bool) string {
 	default:
 		return "text"
 	}
+}
+
+// Temp tables survive pool reuse. Include the destination and ordered COPY
+// layout so a schema change cannot reuse stale columns. The fixed-width ID
+// leaves room for each stage prefix within PostgreSQL's 63-byte limit.
+func stageID(tbl *table) string {
+	h := sha256.New()
+	h.Write([]byte(tbl.qualified))
+	for i, name := range tbl.idents {
+		fmt.Fprintf(h, "\x00%s\x00%s", name, tbl.types[i])
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)[:16])
 }
 
 // tempTableSQL creates the per-connection scratch table a key-based fold loads

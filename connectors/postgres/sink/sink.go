@@ -67,7 +67,7 @@ type table struct {
 	// position for the upsert, and with their operation too for the merge) and
 	// fold from there; the statements are built once.
 	tempSQL, upsertSQL, mergeTempSQL, mergeSQL string
-	temp, mergeTemp                            string
+	temp, mergeTemp, partialTemp               string
 }
 
 // resumableFor reports whether one resource's writes are idempotent by key —

@@ -240,6 +240,9 @@ func TestToastDuringCopy(t *testing.T) {
 				step(time.Minute, true)
 			}
 			open() // the copy is certified but all six changes are still in WAL
+			// One read boundary is intentional. Repair must hold the cut through
+			// the delete of key 30 even with MaxRecords set to one. Draining
+			// multiple epochs here would hide a premature checkpoint.
 			step(time.Second, true)
 			if probe.changes != 6 {
 				t.Fatalf("replayed %d of 6 changes", probe.changes)
