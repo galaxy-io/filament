@@ -262,6 +262,40 @@ func TestUpdateListsTheLogWhenLastCheckpointDoesNotParse(t *testing.T) {
 	}
 }
 
+func TestUpdateListsTheLogWhenLastCheckpointIsBehindTheMissingVersion(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	tbl := NewTable(store, "t")
+	createTable(t, tbl, Column("id", "long"))
+	snap, err := tbl.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v := int64(1); v <= 3; v++ {
+		if err := tbl.Commit(ctx, v, addFiles(fmt.Sprintf("%d.parquet", v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tbl.Update(ctx, snap); err != nil || snap.Version != 3 {
+		t.Fatalf("version %d, err %v", snap.Version, err)
+	}
+	// Another engine checkpoints at 5 and cleans up 4 and 5, and leaves
+	// _last_checkpoint at 2. The marker is a hint, and the listing has the
+	// newer checkpoint.
+	for v := int64(4); v <= 6; v++ {
+		if err := tbl.Commit(ctx, v, addFiles(fmt.Sprintf("%d.parquet", v))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(store.objects, "t/_delta_log/00000000000000000004.json")
+	delete(store.objects, "t/_delta_log/00000000000000000005.json")
+	store.objects["t/_delta_log/00000000000000000005.checkpoint.parquet"] = []byte("checkpoint")
+	store.objects["t/_delta_log/_last_checkpoint"] = []byte(`{"version":2,"size":3}`)
+	if _, err := tbl.Update(ctx, snap); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported instead of treating version 4 as the log end", err)
+	}
+}
+
 func TestLoadRefusesLogsItCannotReplay(t *testing.T) {
 	ctx := context.Background()
 	for name, keys := range map[string][]string{

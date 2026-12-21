@@ -130,8 +130,25 @@ func (s *store) Get(ctx context.Context, key string) ([]byte, error) {
 	return data, err
 }
 
+// listAttempts is how often a listing of a local directory starts over when a
+// file it found is gone by the time it is read.
+const listAttempts = 5
+
 // List returns every key under prefix.
 func (s *store) List(ctx context.Context, prefix string) ([]string, error) {
+	for attempt := 1; ; attempt++ {
+		keys, err := s.list(ctx, prefix)
+		// Another writer's temp file in a local directory can be linked to
+		// its key and removed between the directory read and the stat of it.
+		// The next listing sees what it became.
+		if err != nil && s.dir != "" && gcerrors.Code(err) == gcerrors.NotFound && attempt < listAttempts {
+			continue
+		}
+		return keys, err
+	}
+}
+
+func (s *store) list(ctx context.Context, prefix string) ([]string, error) {
 	var keys []string
 	it := s.bucket.List(&blob.ListOptions{Prefix: prefix})
 	for {
