@@ -231,6 +231,41 @@ func read(t *testing.T, ctx context.Context, db *sql.DB, database string) []stri
 	return rows
 }
 
+func TestMySQLSignedDecimalDriftPreservesSnapshot(t *testing.T) {
+	ctx := t.Context()
+	my := testcontainers.SharedMySQL(t)
+	exec := func(stmt string) {
+		t.Helper()
+		if _, err := my.DB.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE amounts (id integer PRIMARY KEY, amount decimal(12,2) unsigned)")
+	exec("INSERT INTO amounts VALUES (1, 42.50)")
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
+	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
+	spec := filament.RunSpec{
+		Run: "initial", Resources: []string{"amounts"},
+		Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+		Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "drift_dest", "schema_evolution": "strict"}},
+	}
+	if got := runPair(t, ctx, sources, sinks, spec); got.terminal != events.RunCompleted.Name() {
+		t.Fatal(got)
+	}
+	exec("ALTER TABLE amounts MODIFY amount decimal(12,2)")
+	exec("UPDATE amounts SET amount = -1.25")
+	spec.Run = "signed"
+	got := runPair(t, ctx, sources, sinks, spec)
+	if got.terminal != events.RunFailed.Name() || !strings.Contains(got.err, "schema_blocked") {
+		t.Errorf("expected a schema block before replacement, got %+v", got)
+	}
+	var value string
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM drift_dest.amounts WHERE id=1").Scan(&value); err != nil || value != "42.50" {
+		t.Fatalf("previous snapshot amount=%q err=%v", value, err)
+	}
+}
+
 func TestMySQLUnsignedBigintRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	my := testcontainers.SharedMySQL(t)

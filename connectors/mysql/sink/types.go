@@ -175,10 +175,11 @@ func (d decimalStorage) ForField(_ string, source, live rowmodel.Field) conform.
 			}
 		}
 	}
-	// An existing decimal controls signedness even when the scale changes.
-	if live.Logical == rowmodel.LogicalDecimal && live.Precision > 0 {
+	// Only an unsigned source can adopt either destination spelling.
+	// A signed source must expose drift before checked replacement truncates.
+	if live.Logical == rowmodel.LogicalDecimal && live.Precision > 0 && strings.HasSuffix(source.Native, " unsigned") {
 		typ := decimalType(live.Precision, live.Scale)
-		if live.Native == typ+" unsigned" || live.Native == typ && strings.HasSuffix(source.Native, " unsigned") {
+		if live.Native == typ+" unsigned" || live.Native == typ {
 			d.FixedNative = live.Native
 		}
 	}

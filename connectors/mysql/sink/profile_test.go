@@ -190,3 +190,38 @@ func TestWideNativeDecimal(t *testing.T) {
 		})
 	}
 }
+
+func TestDecimalSignednessWithLiveColumn(t *testing.T) {
+	for _, source := range []struct {
+		native    string
+		precision int
+	}{
+		{"decimal(12,2)", 12}, {"decimal(12,2) unsigned", 12},
+		{"decimal(50,2)", 0}, {"decimal(50,2) unsigned", 0},
+		{"numeric(12,2)", 12}, {"", 0},
+	} {
+		for _, target := range []string{"decimal(12,2)", "decimal(12,2) unsigned"} {
+			t.Run(source.native+" to "+target, func(t *testing.T) {
+				f := rowmodel.Field{Name: "amount", Logical: rowmodel.LogicalDecimal, Native: source.native, Precision: source.precision}
+				if source.precision > 0 {
+					f.Scale = 2
+				}
+				var live conform.Destination
+				if err := addLiveColumn(&live, rowmodel.Field{Name: f.Name, Native: target}); err != nil {
+					t.Fatal(err)
+				}
+				plan, err := conform.Compile(rowmodel.Schema{Fields: []rowmodel.Field{f}}, conform.Profile{}, typeProfile, conform.WithColumns(live))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := "decimal(12,2)"
+				if source.native == "decimal(12,2) unsigned" || source.native == "decimal(50,2) unsigned" {
+					want = target
+				}
+				if got := columnType(plan.Schema().Fields[0], false); got != want {
+					t.Fatalf("planned %s, want %s", got, want)
+				}
+			})
+		}
+	}
+}
