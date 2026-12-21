@@ -15,6 +15,7 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// ErrBase signals that a partial update has no unique surviving predecessor.
 var ErrBase = errors.New("partial update has a missing or ambiguous predecessor or follows a delete without a replacement; resync the resource")
 
 // AppendMask writes a staging-only string, one character per input column. A 1
@@ -50,6 +51,7 @@ func MaskArray(b *arrowbatch.Batch) arrow.Array {
 // single publication. Only those columns need a window for their assignments.
 type Fields map[int]bool
 
+// Add includes every column inherited by at least one row in b.
 func (f *Fields) Add(b *arrowbatch.Batch) {
 	if !b.HasPartialUpdates() {
 		return
@@ -105,7 +107,8 @@ func (p Plan) Query() string {
 		"ROW_NUMBER() OVER (" + partition + " ORDER BY " + ord + " DESC) AS mutation_rank",
 		"MAX(CASE WHEN " + op + " = " + del + " THEN " + ord + " ELSE -1 END) OVER (" + partition + ") AS deleted_at",
 	}
-	var output, invalid []string
+	output := make([]string, 0, len(p.Columns)+3)
+	invalid := make([]string, 0, len(p.Fields)*2+1)
 	substring := "SUBSTRING"
 	if p.BigQuery {
 		substring = "SUBSTR"
@@ -136,6 +139,7 @@ func (p Plan) Query() string {
 	return "SELECT " + strings.Join(output, ", ") + " FROM (SELECT " + strings.Join(ranked, ", ") + " FROM " + p.Stage + " AS s) AS f LEFT JOIN " + p.Target + " AS t ON " + strings.Join(joins, " AND ") + " WHERE f.mutation_rank = 1"
 }
 
+// Check returns SQL to count unresolved rows in the materialized fold.
 func (p Plan) Check(fold string) string {
 	return "SELECT COUNT(*) FROM " + fold + " WHERE " + p.Mask + " <> 0"
 }

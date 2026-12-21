@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/apache/arrow-go/v18/arrow/bitutil"
+
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -24,11 +25,13 @@ func (b *Batch) HasPartialUpdates() bool { return b.unchanged.columns != nil }
 func (b *Batch) IsUnchanged(row, column int) bool { return b.unchanged.At(row, column) }
 
 // HasColumn reports whether any row inherits this field.
-func (u Unchanged) HasColumn(column int) bool { return u.columns != nil && len(u.columns[column]) > 0 }
+func (u Unchanged) HasColumn(column int) bool {
+	return column >= 0 && column < len(u.columns) && len(u.columns[column]) > 0
+}
 
 // At reports whether the field at row, column is inherited.
 func (u Unchanged) At(row, column int) bool {
-	if u.columns == nil {
+	if row < 0 || column < 0 || column >= len(u.columns) {
 		return false
 	}
 	mask := u.columns[column]
