@@ -139,6 +139,11 @@ Schema evolution is add-only. Existing columns are not dropped, renamed, or
 altered. Redshift primary-key constraints are informational. Filament uses the
 key fields itself when applying upserts, deletes, and CDC merges.
 
+Redshift folds ASCII letters in identifiers to lowercase, so the sink matches
+schema, table, and column names case-insensitively. A resource with two fields
+that differ only in case, such as `id` and `Id`, fails before any DDL runs.
+Clusters with `enable_case_sensitive_identifier` turned on are not supported.
+
 Every Filament-created permanent table uses `DISTSTYLE AUTO`, `SORTKEY AUTO`,
 and `ENCODE AUTO`, allowing Redshift to evolve distribution, sorting, and
 compression based on the workload. See AWS's
