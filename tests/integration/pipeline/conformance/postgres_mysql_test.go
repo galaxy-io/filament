@@ -341,21 +341,34 @@ func TestMySQLWideUnsignedDecimalRoundTrip(t *testing.T) {
 	sources, sinks := registry.NewSources(), registry.NewSinks()
 	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
 	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
-	got := runPair(t, ctx, sources, sinks, filament.RunSpec{
-		Run: "create", Resources: []string{"unsigned_amounts"},
-		Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
-		Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "unsigned_amount_dest"}},
-	})
-	if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
-		t.Fatal(got)
-	}
-	var value string
-	if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM unsigned_amount_dest.unsigned_amounts").Scan(&value); err != nil || value != amount {
-		t.Fatal(value, err)
-	}
-	var typ string
-	if err := my.RootDB.QueryRowContext(ctx, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='unsigned_amount_dest' AND TABLE_NAME='unsigned_amounts' AND COLUMN_NAME='amount'").Scan(&typ); err != nil || typ != "decimal(50,2) unsigned" {
-		t.Fatal(typ, err)
+	for _, run := range []filament.RunID{"create", "repeat", "widen_unsigned", "widen_signed"} {
+		suffix := " unsigned"
+		if run == "widen_signed" {
+			suffix = ""
+		}
+		if run == "widen_unsigned" || run == "widen_signed" {
+			for _, stmt := range []string{"DELETE FROM unsigned_amount_dest.unsigned_amounts", "ALTER TABLE unsigned_amount_dest.unsigned_amounts MODIFY amount decimal(30,2)" + suffix} {
+				if _, err := my.RootDB.ExecContext(ctx, stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		got := runPair(t, ctx, sources, sinks, filament.RunSpec{
+			Run: run, Resources: []string{"unsigned_amounts"},
+			Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+			Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "unsigned_amount_dest", "schema_evolution": "safe_widen"}},
+		})
+		if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+			t.Fatal(got)
+		}
+		var value string
+		if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM unsigned_amount_dest.unsigned_amounts").Scan(&value); err != nil || value != amount {
+			t.Fatal(value, err)
+		}
+		var typ string
+		if err := my.RootDB.QueryRowContext(ctx, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='unsigned_amount_dest' AND TABLE_NAME='unsigned_amounts' AND COLUMN_NAME='amount'").Scan(&typ); err != nil || typ != "decimal(50,2)"+suffix {
+			t.Fatal(typ, err)
+		}
 	}
 }
 

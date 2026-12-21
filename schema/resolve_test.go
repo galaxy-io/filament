@@ -14,6 +14,8 @@ func TestResolveNamed(t *testing.T) {
 		allow   bool
 	}{
 		{"numeric(7,2)", "numeric(9,4)", rowmodel.LogicalDecimal, true},
+		{"decimal(30,2)", "decimal(50,2) unsigned", rowmodel.LogicalDecimal, false},
+		{"decimal(30,2) unsigned", "decimal(50,2) unsigned", rowmodel.LogicalDecimal, true},
 		{"decimal(7,2)", "decimal(8,4)", rowmodel.LogicalDecimal, false},
 		{"numeric(7,2)", "numeric(9,1)", rowmodel.LogicalDecimal, false},
 		{"varchar(30)", "varchar(50)", rowmodel.LogicalString, true},

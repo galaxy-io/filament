@@ -3,6 +3,7 @@ package pipeline
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -91,6 +92,10 @@ func widenDestination(shaped rowmodel.Schema, live conform.Destination, keep []s
 			shaped.Fields[i] = f
 		}
 		j, ok := indices[f.Name]
+		// A signed destination must still hold its existing negative values.
+		if ok && f.Logical == rowmodel.LogicalDecimal && !strings.HasSuffix(live.Fields[j].Native, " unsigned") {
+			f.Native = strings.TrimSuffix(f.Native, " unsigned")
+		}
 		if !ok || slices.Contains(keep, f.Name) || slices.Contains(shaped.PrimaryKey, f.Name) || slices.Contains(live.PrimaryKey, f.Name) || !schemadrift.Wider(live.Fields[j], f) {
 			continue
 		}

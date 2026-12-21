@@ -80,6 +80,10 @@ func Wider(a, b rowmodel.Field) bool {
 		if b.Logical != a.Logical {
 			return false
 		}
+		// More digits cannot compensate for losing the negative range.
+		if strings.HasSuffix(b.Native, " unsigned") && !strings.HasSuffix(a.Native, " unsigned") {
+			return false
+		}
 		p, s := DecimalSize(a)
 		q, t := DecimalSize(b)
 		return p > 0 && q > p && s >= 0 && s <= p && t >= s && q-t >= p-s
