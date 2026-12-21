@@ -161,8 +161,9 @@ The sink refuses an existing table it cannot write safely.
 A `timestamp` without a zone keeps its wall-clock value and reads back as UTC,
 because `timestamp_ntz` needs a newer protocol than many readers support. A
 decimal without a precision, such as a PostgreSQL `numeric`, is rounded to 9
-decimal places. PostgreSQL and MySQL also report a column wider than 38 digits
-without a precision, so it lands the same way. A value its column cannot hold
+decimal places and keeps up to 29 digits before the point. PostgreSQL and MySQL
+also report a column wider than 38 digits without a precision, so it lands the
+same way. A value its column cannot hold
 lands as null, such as a decimal with more digits before the point than the
 column allows, or a decimal `NaN` or infinity. [Type conformance](/pages/guides/concepts/conformance) describes these
 rules and how a run reports each value it rounds or nulls.

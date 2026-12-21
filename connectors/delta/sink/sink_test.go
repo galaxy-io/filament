@@ -488,6 +488,76 @@ func TestReplaceFailsWhenAnotherWriterCommitsDuringIt(t *testing.T) {
 	}
 }
 
+func TestReplaceFailsWhenAnotherWriterCommitsBeforeALaterEnsureSchema(t *testing.T) {
+	withExtra := ordersSchema
+	withExtra.Fields = append(slices.Clone(ordersSchema.Fields), rowmodel.Field{Name: "extra", Logical: rowmodel.LogicalString, Nullable: true})
+	for name, later := range map[string]rowmodel.Schema{"same schema": ordersSchema, "added column": withExtra} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			env := newTestEnv(t)
+			env.run(t, filament.IngestionFullReplace, 0, 10)
+			s := env.open(t, filament.IngestionFullReplace)
+			if err := s.EnsureSchema(ctx, "orders", ordersSchema); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Begin(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Apply(ctx, idBatch(t, ordersSchema, 10, 10), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullReplace)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := foreignAppend(env.localStore(t))(ctx, "lake/orders/_delta_log/00000000000000000002.json"); err != nil {
+				t.Fatal(err)
+			}
+			// The pipeline prepares the table again before the commit. That
+			// reads the other writer's append and must not accept it.
+			if err := s.EnsureSchema(ctx, "orders", later); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Commit(ctx); !errors.Is(err, deltalog.ErrConflict) {
+				t.Fatalf("err = %v, want ErrConflict", err)
+			}
+			if err := s.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if snap := env.snapshot(t); len(snap.Files()) != 2 {
+				t.Fatalf("version %d files %v, want the other writer's append kept", snap.Version, snap.Files())
+			}
+		})
+	}
+}
+
+func TestReplaceAddingAColumnDuringTheRunStillCommits(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullReplace, 0, 10)
+	s := env.open(t, filament.IngestionFullReplace)
+	if err := s.EnsureSchema(ctx, "orders", ordersSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(ctx, idBatch(t, ordersSchema, 10, 10), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullReplace)}); err != nil {
+		t.Fatal(err)
+	}
+	withExtra := ordersSchema
+	withExtra.Fields = append(slices.Clone(ordersSchema.Fields), rowmodel.Field{Name: "extra", Logical: rowmodel.LogicalString, Nullable: true})
+	// The sink's own ADD COLUMNS commit is not another writer's.
+	if err := s.EnsureSchema(ctx, "orders", withExtra); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if snap := env.snapshot(t); snap.Version != 3 || len(snap.Files()) != 1 {
+		t.Fatalf("version %d files %v, want the replace after the added column", snap.Version, snap.Files())
+	}
+}
+
 func TestReplaceAcrossEpochsSeesItsOwnCommits(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t)

@@ -45,7 +45,8 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	defer t.mu.Unlock()
 	t.mode = s.writeModeFor(resource)
 	t.primaryKey = slices.Clone(schema.PrimaryKey)
-	if t.snap == nil {
+	first := t.snap == nil
+	if first {
 		if t.snap, err = t.log.Load(ctx); err != nil {
 			return errorf("%s: read table: %w", resource, err)
 		}
@@ -54,9 +55,19 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		if _, err := t.log.Update(ctx, t.snap); err != nil {
 			return errorf("%s: read table: %w", resource, err)
 		}
+		// The session reads the table in its first EnsureSchema. A later
+		// call keeps that reading, so a replace still fails on commits
+		// another writer made since, and only this sink's commits move it.
+		if first {
+			t.seen = t.snap.Version
+		}
+		read := t.snap.Version
 		// A commit is read back on the next pass, and a lost race is tried
 		// again against the winner's table.
 		committed, err := prepareTable(ctx, t, schema, columns)
+		if err == nil && committed && t.seen == read {
+			t.seen = read + 1
+		}
 		if err == nil && !committed {
 			break
 		}
@@ -67,7 +78,6 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 			return errorf("%s: %w", resource, cmp.Or(err, errors.New("the table kept changing")))
 		}
 	}
-	t.seen = t.snap.Version
 	s.mu.Lock()
 	s.tables[resource] = t
 	s.mu.Unlock()
