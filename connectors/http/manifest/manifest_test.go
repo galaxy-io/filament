@@ -108,6 +108,11 @@ resources:
 	}{
 		{`{status: 404, body_path: errors, body_equals: [No results]}`, true},
 		{`{status: 404}`, false},
+		{`{status: 404, status_only: true}`, true},
+		{`{status: 403, status_only: true}`, false},
+		{`{status: 404, status_only: true, body_path: errors}`, false},
+		{`{status: 404, status_only: true, body_equals: [No results]}`, false},
+		{`{status: 404, status_only: true, body_path: errors, body_equals: [No results]}`, false},
 		{`{body_path: errors, body_equals: [No results]}`, false},
 		{`{status: 404, body_path: "", body_equals: [No results]}`, false},
 		{`{status: 404, body_path: errors, body_equals: []}`, false},
@@ -691,5 +696,95 @@ resources:
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestOffsetNextDeclaration(t *testing.T) {
+	const base = `version: 1
+name: positions
+display_name: Positions
+description: Numeric pagination.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: rows
+    path: /rows
+    fields: {id: string}
+    response:
+      records: $.data
+      pagination:
+        offset: {offset: query.start, limit: query.size, page_size: 10, next: meta.next%s}
+`
+	m, err := Parse([]byte(fmt.Sprintf(base, "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Resources[0].Pagination.NextOffsetPath; got != "meta.next" {
+		t.Fatalf("next path = %q", got)
+	}
+	if _, err := Parse([]byte(fmt.Sprintf(base, ", more: meta.more"))); err == nil {
+		t.Fatal("accepted competing offset signals")
+	}
+	verified := strings.Replace(fmt.Sprintf(base, ", verify_boundary: true"), "    fields:", "    restart_on_resume: true\n    primary_key: [id]\n    fields:", 1)
+	m, err = Parse([]byte(verified))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Resources[0].Pagination.VerifyBoundary || !m.Resources[0].Response.StrictRecords {
+		t.Fatal("expected verified offsets with strict records")
+	}
+	for _, change := range [][2]string{
+		{"next: meta.next, ", ""},
+		{"page_size: 10", "page_size: 1"},
+		{"restart_on_resume: true", "restart_on_resume: false"},
+		{"primary_key: [id]", "incremental: {cursor_field: id, comparator: lex, start_param: since, inject_into: query}\n    primary_key: [id]"},
+	} {
+		if _, err := Parse([]byte(strings.Replace(verified, change[0], change[1], 1))); err == nil || !strings.Contains(err.Error(), "verify_boundary") {
+			t.Errorf("change %v: %v", change, err)
+		}
+	}
+}
+
+func TestIncrementalBodyValueDeclaration(t *testing.T) {
+	const base = `version: 1
+name: items
+display_name: Items
+description: Filtered items.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: https://example.com}
+resources:
+  - name: items
+    path: /query
+    method: POST
+    body: {encoding: json, template: {object: items}}
+    fields: {changed: timestamptz}
+    incremental:
+      cursor_field: changed
+      comparator: time
+      inject_into: %s
+      start_param: filters
+      body_value: [{gte: {changed: "%s"}}]
+`
+	for _, strategy := range []string{"next_url: meta.next", "link: next"} {
+		doc := strings.Replace(fmt.Sprintf(base, "body", "{{ state.value }}"), "    incremental:", "    response:\n      records: $.data\n      pagination: {"+strategy+"}\n    incremental:", 1)
+		if _, err := Parse([]byte(doc)); err == nil || !strings.Contains(err.Error(), "bypass watermark") {
+			t.Errorf("strategy %s: %v", strategy, err)
+		}
+	}
+	conflict := strings.Replace(fmt.Sprintf(base, "body", "{{ state.value }}"), "object: items", "filters: [active]", 1)
+	if _, err := Parse([]byte(conflict)); err == nil {
+		t.Fatal("accepted overwrite of existing filters")
+	}
+	for _, tc := range []struct {
+		target, value string
+		valid         bool
+	}{
+		{"body", "{{ state.value }}", true}, {"query", "{{ state.value }}", false}, {"body", "fixed", false}, {"body", "{{ state.unknown }}", false},
+	} {
+		if _, err := Parse([]byte(fmt.Sprintf(base, tc.target, tc.value))); (err == nil) != tc.valid {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }

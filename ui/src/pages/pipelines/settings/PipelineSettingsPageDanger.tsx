@@ -5,6 +5,7 @@ import { TrashIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import Alert, { AlertVariant } from "@galaxy-io/dls/feedback/Alert";
+import { useConfirm } from "@galaxy-io/dls/hooks/useConfirm";
 import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import ConfirmDialog from "@galaxy-io/dls/modal/ConfirmDialog";
 import Text, { TextSize, TextVariant, TextWeight } from "@galaxy-io/dls/text/Text";
@@ -26,8 +27,6 @@ import {
   useDeletePipelineMutation,
   useSuspenseGetPipelineQuery,
 } from "@/api/queries/pipelines";
-
-import { useConfirm } from "@/hooks/useConfirm";
 
 const PipelineSettingsPageDanger: FC = () => {
   const navigate = useFilamentNavigate();

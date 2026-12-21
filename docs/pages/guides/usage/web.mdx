@@ -1,172 +1,139 @@
 ---
 title: "Filament web app"
-sidebarTitle: "Web"
+sidebarTitle: "Web app"
 description: "The web app that ships inside the Filament server, for building pipelines on a canvas, running them, and watching progress."
 ---
 
-The web app ships inside the server binary and serves at its root, `:8080` by
-default. It is a client of the [ConnectRPC API](/pages/api-reference/service/introduction)
-and nothing else. Every button maps to an RPC you can call yourself, so
-anything you do here is scriptable later.
+The web app ships inside the Filament server and opens at its root, port `8080` by default. You build pipelines on a canvas, run them and watch them from one place.
 
-<Frame caption="The Filament web app">
-  <img className="block dark:hidden" src="/assets/images/filament-light.png" alt="Filament web app in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-dark.png" alt="Filament web app in dark mode" />
-</Frame>
+Everything it does goes through the [API](/pages/api-reference/service/introduction), so anything you click here can be scripted later.
 
-Three objects make up the model, and the navbar follows them:
-
-- A **connection** is a configured connector. Credentials plus connection-scoped
-  settings, saved once and reused.
-- A **pipeline** is a graph of connections. Edges route resources from a source
-  to a sink, each carrying a read mode and a write mode.
-- A **run** is one execution of a pipeline route, tracked from request to
-  verified write.
+<CardGroup cols={3}>
+  <Card title="Connections">
+    A source or sink, saved once with its credentials and reused.
+  </Card>
+  <Card title="Pipelines">
+    Routes from a source's tables to a sink, each with a read mode and a write mode.
+  </Card>
+  <Card title="Runs">
+    One execution of a pipeline, tracked from request to verified write.
+  </Card>
+</CardGroup>
 
 ## Observability
 
-The landing page. A banner names any pipeline whose latest run failed, with
-its raw error one click away. Three tiles cover runs, throughput and usage
-over the timeframe you pick, each with a chart and the pipelines behind it.
-Throughput and usage can split their chart by pipeline or by status.
-Throughput switches between records and volume, usage between CPU and
-memory, and runs between past and upcoming, which History follows. Below them, the pipelines that need
-attention get a bar per hour or day beside what is scheduled next and every source and sink with the pipelines
-that use it. History lists every run. The charts come from the metrics
-service, which aggregates the same run rows the rest of the app reads.
+The landing page shows how every pipeline is doing over the last 24 hours, 7 days or 30 days.
 
-<Frame caption="Observability, the landing page">
-  <img className="block dark:hidden" src="/assets/images/filament-observability-light.png" alt="Observability dashboard in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-observability-dark.png" alt="Observability dashboard in dark mode" />
-</Frame>
+<img className="shot" src="/images/screenshots/webapp-observability.png" alt="The Observability page with run, throughput and usage charts above a list of pipelines and upcoming scheduled runs" />
 
-## Connections
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Failing pipelines</div>
+    <p>A banner names any pipeline whose latest run failed. Its error is one click away.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Runs, throughput and usage</div>
+    <p>Three charts, each with the pipelines behind it. Switch throughput between records and volume, and usage between CPU and memory.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Scheduled</div>
+    <p>What runs next, beside a bar per hour or day for each pipeline.</p>
+  </div>
+</div>
+</Visibility>
 
-Sources and Sinks each list what you have already connected. A card carries
-the connector it uses, how many pipelines depend on it, and its current
-version, which is the optimistic lock that keeps concurrent edits from
-overwriting each other.
+<Visibility for="agents">
+  - **Failing pipelines**: A banner names any pipeline whose latest run failed. Its error is one click away.
+  - **Runs, throughput and usage**: Three charts, each with the pipelines behind it. Switch throughput between records and volume, and usage between CPU and memory.
+  - **Scheduled**: What runs next, beside a bar per hour or day for each pipeline.
+</Visibility>
 
-<Frame caption="Saved sources">
-  <img className="block dark:hidden" src="/assets/images/filament-connections-light.png" alt="Saved source connections in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-connections-dark.png" alt="Saved source connections in dark mode" />
-</Frame>
+## Sources and sinks
 
-New source opens the connector catalog. It shows the connectors compiled into
-the running server and labels each one alpha, beta, or stable.
+**Sources** and **Sinks** list what you have connected. Each card shows the connector, how many pipelines use it and its version.
 
-<Frame caption="The connector catalog">
-  <img className="block dark:hidden" src="/assets/images/filament-connections-create-light.png" alt="Connector catalog in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-connections-create-dark.png" alt="Connector catalog in dark mode" />
-</Frame>
+<img className="shot" src="/images/screenshots/webapp-sources.png" alt="The Sources page with four connected sources" />
 
-Connecting one generates a form from that connector's config schema. The
-connector declares its fields, types, defaults, and visibility rules, and the
-form renders exactly those. Postgres CDC settings, for example, appear only
-once you set replication to `cdc`.
+**New source** opens the catalog of connectors your server includes. Pick one and Filament builds the form from that connector's own settings, so you only see the fields that apply.
 
-Two details worth knowing:
+<img className="shot" src="/images/screenshots/webapp-catalog.png" alt="The New source catalog with a search box and a card for each connector" />
 
-- **Scope.** Connections hold connection-scoped fields only, the ones that
-  describe reaching the system. Pipeline-scoped fields like a destination
-  schema are set later, per pipeline.
-- **Secrets.** Secret-typed fields are extracted on save and stored through
-  the configured secrets provider. Reads return them masked, and editing
-  leaves a stored secret in place unless you submit a new value.
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Connection settings only</div>
+    <p>A connection holds what it takes to reach the system. Settings such as a destination schema are set later, on each pipeline.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Secrets stay hidden</div>
+    <p>Passwords and keys are stored through your secrets provider and shown masked. Editing a connection keeps a stored secret unless you enter a new one.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Validate before you save</div>
+    <p>Choose <strong>Validate</strong> to check the connection, then <strong>Create connection</strong>.</p>
+  </div>
+</div>
+</Visibility>
 
-Before saving, the server checks required fields, value types, and other local
-configuration rules. It does not make a live connection at this point, so an
-unreachable hostname or rejected password can still fail during discovery or
-a run.
+<Visibility for="agents">
+  - **Connection settings only**: A connection holds what it takes to reach the system. Settings such as a destination schema are set later, on each pipeline.
+  - **Secrets stay hidden**: Passwords and keys are stored through your secrets provider and shown masked. Editing a connection keeps a stored secret unless you enter a new one.
+  - **Validate before you save**: Choose **Validate** to check the connection, then **Create connection**.
+</Visibility>
 
 ## Pipelines
 
-The list view shows each pipeline with its schedule, recent run outcomes, and
-last duration. Opening one gives you the canvas, the history, and the
-settings.
+The list shows each pipeline with its recent runs, last run, status, duration and records. A calendar icon marks the ones on a schedule.
 
-<Frame caption="The pipelines list">
-  <img className="block dark:hidden" src="/assets/images/filament-pipelines-light.png" alt="Pipelines list in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-pipelines-dark.png" alt="Pipelines list in dark mode" />
-</Frame>
+<img className="shot" src="/images/screenshots/webapp-pipelines.png" alt="The Pipelines page listing four pipelines with their recent runs and status" />
+
+Open a pipeline to get its canvas, history and settings.
 
 ### Canvas
 
-The canvas edits the pipeline graph. Nodes are connections and edges route
-selected resources between them. Standard sources let you choose full or
-incremental reads and an appropriate destination write mode. CDC sources use
-the connection's change stream and let the route append events or merge them
-into current state. Incremental reads may also need a cursor column.
-[Replication modes](/pages/guides/concepts/replication-modes) explains the
-valid combinations.
+The canvas is the pipeline as a graph. Sources and sinks are nodes, and a line routes each selected table to a sink.
 
-Edits are validated as you work. Unmet requirements appear on the
-edge itself, so a table without a primary key blocks an upsert route before
-you save rather than failing at run time.
+<img className="shot" src="/images/screenshots/webapp-canvas.png" alt="A pipeline on its canvas, with three tables of a PostgreSQL source routed to a sink" />
 
-Saving creates a new immutable pipeline version. In-flight runs keep executing
-against the version they started with. Running a continuous pipeline again
-after a save hands the live stream over to the new version, so a table you
-added is read in full and joins the stream.
+Problems show on the line itself while you edit. A table without a primary key blocks an upsert route before you save, not at run time. [Replication modes](/pages/guides/concepts/replication-modes) lists the combinations that work.
 
-The Run button opens the run modal. Run now starts the pipeline as configured.
-Changing a section makes it a custom run for that run only. Resources lists
-every routed resource, and one set to Resync is read from the beginning again.
-On a bounded pipeline with a standard source, unchecking a resource leaves it
-out of that run. Worker configuration overrides the pod template. Reset puts
-every section back to its default.
+Saving creates a new version. Runs already in flight finish on the version they started with.
 
-<Frame caption="The pipeline canvas">
-  <img className="block dark:hidden" src="/assets/images/filament-pipeline-canvas-light.png" alt="Pipeline canvas in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-pipeline-canvas-dark.png" alt="Pipeline canvas in dark mode" />
-</Frame>
+### Run
+
+**Run** opens the run dialog. **Run now** starts the pipeline as configured.
+
+<img className="shot" src="/images/screenshots/webapp-run.png" alt="The run dialog with Resources and Worker configuration sections and a Run now button" />
+
+Change a section to make a custom run, for that run only. **Resources** can leave a table out or read it again from the beginning. **Worker configuration** sizes the machine the run uses. **Reset** puts every section back.
 
 ### History
 
-Every run, newest first, with per-resource record and byte tallies and a
-final status. An active run streams, so progress arrives as the engine
-publishes it rather than on a poll.
+Every run, newest first, with its duration, records and volume. Open a run to see each table. A run in progress updates live.
 
-Statuses map directly to engine states. A failed run that saved resumable
-progress enters `PARTIAL` and continues from its last checkpoint when
-requested again. See
-[Runs and recovery](/pages/guides/concepts/runs-and-recovery).
+<img className="shot" src="/images/screenshots/webapp-history.png" alt="The History tab listing runs with their status, duration, records and volume" />
 
-<Frame caption="Run history">
-  <img className="block dark:hidden" src="/assets/images/filament-pipeline-history-light.png" alt="Pipeline run history in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-pipeline-history-dark.png" alt="Pipeline run history in dark mode" />
-</Frame>
+A failed run that saved its progress shows as `PARTIAL` and picks up from there when you run it again. See [Runs and recovery](/pages/guides/concepts/runs-and-recovery).
 
 ### Settings
 
-Name and description, a cron schedule with a timezone and an overlap policy,
-and the worker configuration that sizes the machines runs execute on.
-Metadata edits apply in place and do not create a version.
+The name and description, a cron schedule with a timezone, notifiers and the worker configuration. These apply in place and don't create a version.
 
-<Frame caption="Pipeline settings">
-  <img className="block dark:hidden" src="/assets/images/filament-pipeline-settings-light.png" alt="Pipeline settings in light mode" />
-  <img className="hidden dark:block" src="/assets/images/filament-pipeline-settings-dark.png" alt="Pipeline settings in dark mode" />
-</Frame>
+<img className="shot" src="/images/screenshots/webapp-settings.png" alt="The Settings tab with the name, description and an hourly schedule" />
 
 ## Contributing to the web app
 
 For contributors, the web app lives in `ui/` as a React 18 and TypeScript app
-built with Vite:
+built with Vite.
 
-- **Routing and data.** TanStack Router with file-based routes in
-  `src/host/routes/`, and TanStack Query for server state. API calls go through
-  ConnectRPC's web transport with `connect-query` bindings.
-- **Generated types.** `src/gen/` holds the protobuf-generated TypeScript.
-  Never edit it by hand. `pnpm codegen` (or `just gen` at the repo root)
-  regenerates it with `buf` after a proto change.
-- **Design system.** Components, tokens, and theming come from
-  [`@galaxy-io/dls`](https://www.npmjs.com/package/@galaxy-io/dls). The app
-  mounts its stylesheet and `GalaxyThemeProvider` in `src/host/main.tsx`. Browse the
-  catalog at [storybook.getgalaxy.io](https://storybook.getgalaxy.io) before
-  building anything new.
-- **Styling and the canvas.** Component-local styles use Linaria. The canvas
-  is built on `@xyflow/react`. Icons are Phosphor.
-- **Formatting.** Biome formats and lints the UI.
+| | |
+| --- | --- |
+| **Routing and data** | TanStack Router with file-based routes in `src/host/routes/`, and TanStack Query for server state. API calls go through ConnectRPC's web transport with `connect-query` bindings. |
+| **Generated types** | `src/gen/` holds the protobuf-generated TypeScript. Never edit it by hand. `pnpm codegen` (or `just gen` at the repo root) regenerates it with `buf` after a proto change. |
+| **Design system** | Components, tokens, and theming come from [`@galaxy-io/dls`](https://www.npmjs.com/package/@galaxy-io/dls). The app mounts its stylesheet and `GalaxyThemeProvider` in `src/host/main.tsx`. Browse the catalog at [storybook.getgalaxy.io](https://storybook.getgalaxy.io) before building anything new. |
+| **Styling and the canvas** | Component-local styles use Linaria. The canvas is built on `@xyflow/react`. Icons are Phosphor. |
+| **Formatting** | Biome formats and lints the UI. |
 
 The server serves the compiled bundle only when built with the `embedui` tag,
 which `just binaries` and the published images do. For development, `just ui`

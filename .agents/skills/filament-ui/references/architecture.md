@@ -46,7 +46,7 @@ The package surface is the `exports` map in `ui/package.json`, and nothing else 
 | `./pages/<Page>` | `pages/**/<Page>.tsx` | `ObservabilityPage`, `PipelinesPage`, `PipelinePage`, `PipelineCanvasPage`, `PipelineHistoryPage`, `PipelineSettingsPage`, `SourcesPage`, `SinksPage`, `NotFoundPage` |
 | `./styles.css` | the build | every `filament-*` class plus xyflow's stylesheet |
 
-`vite.lib.config.ts` derives its entries from `exports`, so a new subpath is one line in `package.json`. `TeamPage` and `ServiceAccountsPage` stay standalone-only because the host owns identity.
+`vite.lib.config.ts` derives its entries from `exports`, so a new subpath is one line in `package.json`. Team and Service accounts are not in this package: the standalone host mounts them, with sign in, registration and invites, from `@galaxy-io/identity-ui`.
 
 ## Folder map
 
@@ -55,10 +55,8 @@ ui/src
 ├── host/                    standalone-only, never imported by library code
 │   ├── main.tsx · App.tsx · router.tsx · style.css · routeTree.gen.ts
 │   ├── api/                 transport, queryClient, TransportQueryClientProvider
-│   ├── auth/                session types, auth hooks, invite and login helpers
+│   ├── identity/            the @galaxy-io/identity-ui config and route options
 │   ├── layouts/app/         AppLayout, the account menu, the command palette
-│   ├── layouts/auth/        the login / register / invite shell
-│   ├── pages/auth/          LoginPage, RegisterPage, InvitePage
 │   └── routes/              file routes that spread the module's route options
 ├── module/                  the package surface and the contract every page relies on
 │   ├── FilamentLayout.tsx · FilamentErrorComponent.tsx · FilamentPendingComponent.tsx
@@ -70,17 +68,16 @@ ui/src
 │   ├── NotFoundPage.tsx
 │   ├── pipelines/           PipelinesPage, PipelinePage, PipelineCanvasPage, PipelineHistoryPage, PipelineSettingsPage
 │   ├── connections/         ConnectionsPage, SourcesPage, SinksPage
-│   ├── observability/       ObservabilityPage
-│   └── settings/            TeamPage, ServiceAccountsPage (standalone routes only)
+│   └── observability/       ObservabilityPage
 ├── components/              pieces two or more features use
 │   ├── connections/         ConnectorTile, ConnectorLogoTile, ConnectionKindChip, …
 │   ├── pipelines/           PipelineCard, PipelineFlow, PipelineName, …
 │   ├── runs/                PipelineRunStatus, PipelineRunStatusBeacon, PipelineRunDuration, …
 │   ├── fields/              schema-driven form fields (Field, FieldString, FieldSecret, …)
-│   └── BaseHeader · DocsLink · EmptyGraphic · IconTile · KeyValueList · ListSearch · RouterLink
+│   └── BaseHeader · DocsLink · EmptyGraphic · KeyValueList · ListSearch · RouterLink
 ├── layouts/main/            MainLayout (DLS AppFrame) and MainLayoutSidebar
 ├── api/queries/             one file per resource
-├── hooks/                   app-generic hooks (useConfirm, useOverlaySession, useOverlayRecord)
+├── hooks/                   app-generic hooks (useOverlayRecord)
 ├── utils/                   app-generic helpers (errors, format, naming, runs, select, sort, validation)
 ├── constants.ts             IS_DEBUG, docs and community URLs, debounce timings, ACTIVE_RUN_STATUSES
 └── gen/                     generated protobuf clients and messages
@@ -123,7 +120,7 @@ pages/pipelines
 - **Zero comments.** The only comment allowed in `ui/` TypeScript, TSX, CSS and config is a `biome-ignore` directive, plus the fixture's one `@ts-expect-error`. Encode a constraint in a name instead.
 - **No `index.ts` barrels.** Import the file.
 - **Hooks are named exports** in `hooks/useX.ts`, never default, prefixed with the feature. App-generic hooks stay unprefixed.
-- **No effects in `.tsx`.** An effect lives only in a named `hooks/useX.ts` that syncs one external system (`usePipelineCanvasSelectionReveal`, `usePipelineRunNow`).
+- **No effects in `.tsx`.** An effect lives only in a named `hooks/useX.ts` that syncs one external system (`usePipelineCanvasSelectionReveal`, `useObservabilityScrollTakeover`).
 
 ## Per-folder files
 
@@ -148,7 +145,7 @@ pages/pipelines
 | Query hook | `useXQuery`, `useSuspenseXQuery`, `useXInfiniteQuery`, `useXMutation` | `useGetPipelineQuery`, `useDeletePipelineMutation` |
 | Module surface | one product prefix | `FilamentLayout`, `FilamentPath`, `useFilament*`, `filament*RouteOptions` |
 
-The prefix is the folder. Everything under `pages/pipelines` is `Pipeline*` or `Pipelines*`, canvas pieces are `PipelineCanvas*`, `pages/settings/components/team/` holds `SettingsTeam*`.
+The prefix is the folder. Everything under `pages/pipelines` is `Pipeline*` or `Pipelines*` and canvas pieces are `PipelineCanvas*`.
 
 ## Imports
 
@@ -162,6 +159,7 @@ import { ArrowRightIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import { ModalSize } from "@galaxy-io/dls/modal/Modal";
 
 import { type Connection, ConnectionSchema } from "@/gen/ingestion/v1/connections_pb";
@@ -175,8 +173,6 @@ import ConnectionForm from "@/pages/connections/components/form/ConnectionForm";
 import { useFilamentLayoutSearch } from "@/module/hooks";
 
 import { useGetConnectionQuery } from "@/api/queries/connections";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { IS_DEBUG } from "@/constants";
 
@@ -204,7 +200,7 @@ import { getErrorMessage } from "@/utils/errors";
 - **Branch per enum member with `match`** from `ts-pattern`, so a new member fails to compile.
 - **Shared view state lives in the URL**, not in a context. See [routing.md](./routing.md).
 - **Reducer surfaces share one shape.** `XProvider.tsx` + `actions.ts` + `reducer.ts` + `types.ts` + `utils.ts` (with `createInitialXState`). The provider exports `useXState` and `useXActions` and keeps dispatch private. Cases are private `function` helpers behind a delegating `switch`. The model is `pages/pipelines/canvas/providers/canvas/`. See [forms.md](./forms.md).
-- **Overlays stay mounted.** They take `isOpen` and their record as props, and `useOverlaySession(isOpen)` gives a key that resets their state on every open.
+- **Overlays stay mounted.** They take `isOpen` and their record as props, and the DLS `useOverlaySession(isOpen)` gives a key that resets their state on every open.
 
 ## Styling inside the app
 

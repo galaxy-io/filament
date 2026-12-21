@@ -126,7 +126,7 @@ PipelineCanvasPanelLayout          ResizablePanels hasDividers, storageKey filam
 
 ## Confirmation
 
-- `useConfirm` (`hooks/useConfirm.ts`) holds the target, runs the mutation, toasts success and failure, closes, then calls `onConfirmed`.
+- `useConfirm` (DLS `hooks/useConfirm`) holds the target, runs the mutation, toasts success and failure, closes, then calls `onConfirmed`.
 - DLS `ConfirmDialog` with `isDestructive`, a question header ("Delete connection?"), a consequence description, a verb label and `confirmValue` for type-to-confirm. It consumes the promise `handleConfirm` returns, so there is no `isPending` plumbing. A caveat is an `Alert` passed as `children`.
 - Gate a dialog on its host's `isOpen` too (`isOpen && confirmIsOpen`) so it closes with its drawer.
 - Create forms and info dialogs are a plain `Modal`.
