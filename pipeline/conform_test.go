@@ -336,3 +336,18 @@ func TestFlaggedNullFollowsRenames(t *testing.T) {
 		}
 	}
 }
+
+func TestWidenTextBackedDecimal(t *testing.T) {
+	for _, native := range []string{"numeric(50,2)", "decimal(50,2)"} {
+		f := rowmodel.Field{Name: "amount", Logical: rowmodel.LogicalDecimal, Native: native}
+		old := rowmodel.Field{Name: f.Name, Logical: f.Logical, Precision: 38, Scale: 2}
+		c := Conformance{SafeWiden: true, To: conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{f.Logical: {conform.Decimal{Unbounded: true}}}}, Destinations: map[string]conform.Destination{"items": {Schema: rowmodel.Schema{Fields: []rowmodel.Field{old}}}}}
+		got, err := c.Landed(rowmodel.Schema{Resource: "items", Fields: []rowmodel.Field{f}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if field := got.Fields[0]; field.Precision != 50 || field.Scale != 2 {
+			t.Fatal(field)
+		}
+	}
+}

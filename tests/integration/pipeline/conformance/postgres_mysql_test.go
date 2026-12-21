@@ -374,16 +374,25 @@ func TestMySQLWideDecimalRoundTrip(t *testing.T) {
 	sources, sinks := registry.NewSources(), registry.NewSinks()
 	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
 	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
-	got := runPair(t, ctx, sources, sinks, filament.RunSpec{
-		Run: "create", Resources: []string{"wide_amounts"},
-		Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
-		Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "wide_dest"}},
-	})
-	if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
-		t.Fatal(got)
-	}
-	var value string
-	if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM wide_dest.wide_amounts").Scan(&value); err != nil || value != amount {
-		t.Fatal(value, err)
+	for _, run := range []filament.RunID{"create", "widen"} {
+		if run == "widen" {
+			for _, stmt := range []string{"DELETE FROM wide_dest.wide_amounts", "ALTER TABLE wide_dest.wide_amounts MODIFY amount decimal(30,2)"} {
+				if _, err := my.RootDB.ExecContext(ctx, stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		got := runPair(t, ctx, sources, sinks, filament.RunSpec{
+			Run: run, Resources: []string{"wide_amounts"},
+			Source: filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+			Sink:   filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "wide_dest", "schema_evolution": "safe_widen"}},
+		})
+		if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+			t.Fatal(run, got)
+		}
+		var value string
+		if err := my.RootDB.QueryRowContext(ctx, "SELECT amount FROM wide_dest.wide_amounts").Scan(&value); err != nil || value != amount {
+			t.Fatal(run, value, err)
+		}
 	}
 }

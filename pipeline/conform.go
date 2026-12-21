@@ -97,6 +97,9 @@ func widenDestination(shaped rowmodel.Schema, live conform.Destination, keep []s
 		live.Fields[j].Logical = f.Logical
 		live.Fields[j].Native = f.Native
 		live.Fields[j].Length = f.Length
+		if f.Logical == rowmodel.LogicalDecimal {
+			f.Precision, f.Scale = schemadrift.DecimalSize(f)
+		}
 		live.Fields[j].Precision = f.Precision
 		live.Fields[j].Scale = f.Scale
 	}
