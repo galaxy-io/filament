@@ -28,6 +28,8 @@ import {
   useSuspenseGetPipelineQuery,
 } from "@/api/queries/pipelines";
 
+import { toConfirmError } from "@/utils/errors";
+
 const PipelineSettingsPageDanger: FC = () => {
   const navigate = useFilamentNavigate();
   const { id } = usePipelineParams();
@@ -47,7 +49,7 @@ const PipelineSettingsPageDanger: FC = () => {
     onConfirm: (_, { onSuccess, onError }) =>
       deletePipeline(create(DeletePipelineRequestSchema, { id }), {
         onSuccess,
-        onError,
+        onError: (error) => onError(toConfirmError(error)),
       }),
     onConfirmed: () => {
       void navigate({ to: FilamentPath.PIPELINES, replace: true });

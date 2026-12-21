@@ -34,7 +34,7 @@ import {
   useUpdatePipelineNotifierMutation,
 } from "@/api/queries/notifiers";
 
-import { getErrorMessage } from "@/utils/errors";
+import { getErrorMessage, toConfirmError } from "@/utils/errors";
 
 const mapNotifierToRow = (notifier: Notifier): PipelineNotifier => ({
   ...mapNotifierToPipelineNotifierState(notifier),
@@ -59,7 +59,7 @@ const PipelineSettingsPageNotifications: FC = () => {
     onConfirm: (row, { onSuccess, onError }) =>
       deleteNotifier(
         create(DeletePipelineNotifierRequestSchema, { pipelineId, notifierId: row.id }),
-        { onSuccess, onError },
+        { onSuccess, onError: (error) => onError(toConfirmError(error)) },
       ),
   });
 
