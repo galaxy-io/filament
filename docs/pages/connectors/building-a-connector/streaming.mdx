@@ -184,6 +184,10 @@ hold fewer rows than the one it replays, and an unordered source can interleave
 its domains another way. Without `Repeats` the sink lands every replayed row
 again.
 
+`ThisAttempt` reports that an earlier epoch of the current attempt certified the
+evidence. When it is false, the evidence comes from an earlier attempt, and a
+worker of that attempt that has not stopped yet may still be writing past it.
+
 A resync, a destination change, or a resource that rejoins the stream restarts
 its baseline. Whether that baseline empties the destination depends on the sink
 and the write policy. An append policy keeps what the destination holds, and so
