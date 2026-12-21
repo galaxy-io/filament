@@ -221,7 +221,9 @@ boundary across the route.
 </Accordion>
 <Accordion title="Failure behavior">
 
-`Abort` deletes the data files a table wrote before commit. If a commit landed
+`Abort` deletes the data files a table wrote before commit. This is best
+effort. If a deletion fails, `Abort` logs the error and the file stays in
+storage, so check for and remove leftover files after an unclean stop. If a commit landed
 or may have landed, its files are kept, because the log may hold the commit
 even though the write reported an error. When the sink cannot tell whether a commit
 landed, it reads the version back and looks for its own transaction ID. If it
@@ -231,10 +233,13 @@ still cannot tell, the run fails and reports the outcome as unknown.
 or any table that committed before a later one failed. A run that fails after
 a table committed and is retried can append the same rows again, so the sink
 delivers at-least-once. Failed runs are listed by run ID in the runs API.
-When the retry of a failed run writes all of its rows again, as a full sync
-does, you can first drop rows whose `_filament_run_id` belongs to the failed
-run. Don't do this for a continuous run. It resumes after its last committed
-epoch, so the rows it already committed are not written again.
+When you know the retry of a failed run writes the same rows again, you can
+first drop rows whose `_filament_run_id` belongs to the failed run. A full
+sync alone does not make sure of that, because it reads the source as it is
+now, and a source that changed since the failed run leaves rows you can't
+restore after dropping them. Don't do this for a continuous run. It resumes
+after its last committed epoch, so the rows it already committed are not
+written again.
 
 </Accordion>
 </AccordionGroup>

@@ -209,10 +209,12 @@ func (t *Table) Update(ctx context.Context, snap *Snapshot) ([]*Commit, error) {
 // engine's log cleanup deleted after a checkpoint. A checkpoint at or past
 // the missing version means newer versions exist, and committing the missing
 // one would rewrite history that readers no longer look at. Engines that
-// clean up the log write _last_checkpoint when they checkpoint, so it is
-// read rather than listing the log on every commit. Another writer may have
-// committed the version and checkpointed since it was read, so it is read
-// again first, and returned when it is there now.
+// clean up the log write _last_checkpoint when they checkpoint, but the file
+// is a hint that can name an older checkpoint, so the log is listed as well.
+// That is one listing each time Update reaches the end of the log, which is
+// once per commit. Another writer may have committed the version and
+// checkpointed since it was read, so it is read again first, and returned
+// when it is there now.
 func (t *Table) checkNotCleanedUp(ctx context.Context, missing int64) ([]byte, bool, error) {
 	checkpoint, err := t.lastCheckpoint(ctx)
 	if err != nil || checkpoint < missing {
@@ -228,28 +230,29 @@ func (t *Table) checkNotCleanedUp(ctx context.Context, missing int64) ([]byte, b
 	return data, true, nil
 }
 
-// lastCheckpoint is the version _last_checkpoint names, or -1 without one.
-// When the file does not parse, as when it was cut short, the newest
-// checkpoint in a listing of the log stands in for it.
+// lastCheckpoint is the newest checkpoint of the log, or -1 without one. It
+// is the later of the version _last_checkpoint names and the newest
+// checkpoint in a listing of the log. The file can be missing, cut short, or
+// behind a checkpoint that another engine wrote after it.
 func (t *Table) lastCheckpoint(ctx context.Context) (int64, error) {
+	newest := int64(-1)
 	data, err := t.store.Get(ctx, t.Key("_delta_log/_last_checkpoint"))
-	if errors.Is(err, ErrNotFound) {
-		return -1, nil
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
 		return 0, fmt.Errorf("read _last_checkpoint: %w", err)
-	}
-	var last struct {
-		Version *int64 `json:"version"`
-	}
-	if json.Unmarshal(data, &last) == nil && last.Version != nil {
-		return *last.Version, nil
+	default:
+		var last struct {
+			Version *int64 `json:"version"`
+		}
+		if json.Unmarshal(data, &last) == nil && last.Version != nil {
+			newest = *last.Version
+		}
 	}
 	keys, err := t.store.List(ctx, t.logDir())
 	if err != nil {
 		return 0, fmt.Errorf("list log: %w", err)
 	}
-	newest := int64(-1)
 	for _, key := range keys {
 		if v, ok := checkpointVersion(path.Base(key)); ok {
 			newest = max(newest, v)

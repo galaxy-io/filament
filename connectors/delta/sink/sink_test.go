@@ -744,3 +744,64 @@ func TestCommitInfoIsValidJSON(t *testing.T) {
 		}
 	}
 }
+
+// afterSchemaCommitStore lets another writer take the next version right
+// after the sink commits its ADD COLUMNS.
+type afterSchemaCommitStore struct {
+	deltalog.Store
+	once  sync.Once
+	other func(ctx context.Context, key string) error
+}
+
+func (a *afterSchemaCommitStore) PutIfAbsent(ctx context.Context, key string, data []byte) error {
+	if err := a.Store.PutIfAbsent(ctx, key, data); err != nil {
+		return err
+	}
+	if !strings.Contains(string(data), `"operation":"ADD COLUMNS"`) {
+		return nil
+	}
+	var err error
+	a.once.Do(func() {
+		// The next version is the one after the key's number.
+		base := filepath.Base(key)
+		var v int
+		if _, scanErr := fmt.Sscanf(base, "%d.json", &v); scanErr != nil {
+			err = scanErr
+			return
+		}
+		err = a.other(ctx, filepath.Join(filepath.Dir(key), fmt.Sprintf("%020d.json", v+1)))
+	})
+	return err
+}
+
+func TestReplaceFailsWhenAnotherWriterCommitsAfterTheSinksOwnSchemaCommit(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullReplace, 0, 10)
+	s := env.open(t, filament.IngestionFullReplace)
+	s.logStore = &afterSchemaCommitStore{Store: s.logStore, other: foreignAppend(s.logStore)}
+	withExtra := ordersSchema
+	withExtra.Fields = append(slices.Clone(ordersSchema.Fields), rowmodel.Field{Name: "extra", Logical: rowmodel.LogicalString, Nullable: true})
+	// The sink adds the column at version 2, and another writer commits
+	// version 3 before the sink reads its own commit back. The read-back is
+	// a retry of the same first EnsureSchema, and it must not take that
+	// commit as one the run has seen.
+	if err := s.EnsureSchema(ctx, "orders", withExtra); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(ctx, idBatch(t, withExtra, 10, 10), filament.ApplyOptions{Policy: policyFor(filament.IngestionFullReplace)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); !errors.Is(err, deltalog.ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if snap := env.snapshot(t); snap.Version != 3 || len(snap.Files()) != 2 {
+		t.Fatalf("version %d files %v, want the other writer's append kept", snap.Version, snap.Files())
+	}
+}
