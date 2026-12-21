@@ -46,6 +46,8 @@ const createRunTableColumns = (
       <PipelineRunStatus
         status={row.status}
         failedResources={row.failedResources}
+        pendingResources={row.pendingResources}
+        rejectedResources={row.rejectedResources}
         error={row.error}
         executionStatus={row.executionStatus}
       />

@@ -97,6 +97,14 @@ export const pipelineCanvasSearchSchema = z.object({
 
 export type PipelineCanvasSearch = z.infer<typeof pipelineCanvasSearchSchema>;
 
+export const pipelineSchemaSearchSchema = z.object({
+  schemaView: z.enum(["tables", "history"]).optional().catch(undefined),
+  schemaSearch: z.string().optional().catch(undefined),
+  schemaHistory: z.enum(["all", "proposals", "settings", "runs"]).optional().catch(undefined),
+  schemaRun: z.string().min(1).optional().catch(undefined),
+});
+export type PipelineSchemaSearch = z.infer<typeof pipelineSchemaSearchSchema>;
+
 export const pipelineHistorySearchSchema = z.object({
   runId: z.array(z.string()).optional().catch(undefined),
 });

@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { IngestionService } from "@/gen/ingestion/v1/service_pb";
 
 import { createGetPipelineQueryKey, createListPipelinesQueryKey } from "@/api/queries/pipelines";
-import { createListRunsQueryKey } from "@/api/queries/runs";
+import { createListRunsQueryKey, createSchemaReviewsQueryKey } from "@/api/queries/runs";
 
 export const useCreatePipelineVersionMutation = (
   options: UseMutationOptions<
@@ -17,6 +17,9 @@ export const useCreatePipelineVersionMutation = (
   return useMutation(IngestionService.method.createPipelineVersion, {
     ...options,
     onSettled: (...args) => {
+      void queryClient.invalidateQueries({
+        queryKey: createSchemaReviewsQueryKey(args[2].pipelineId, transport),
+      });
       void queryClient.invalidateQueries({
         queryKey: createListPipelinesQueryKey(undefined, transport),
       });

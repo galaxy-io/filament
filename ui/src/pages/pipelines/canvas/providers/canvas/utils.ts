@@ -6,7 +6,6 @@ import type {
 export const createInitialPipelineCanvasState = (
   graph: PipelineCanvasGraph,
 ): PipelineCanvasState => ({
-  nodes: graph.nodes,
-  edges: graph.edges,
+  ...graph,
   activeMode: null,
 });

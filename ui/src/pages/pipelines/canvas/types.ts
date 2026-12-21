@@ -57,6 +57,16 @@ export type PipelineCanvasEdgeData = Pick<PipelineEdge, "readMode" | "writeMode"
   sinkConfigs?: PipelineEdge["sinkConfigs"];
   transform?: PipelineCanvasEdgeTransform;
   destinationResource?: string;
+  includePattern?: string;
+  reviewMatches?: boolean;
+  ignoredTables?: PipelineEdge["ignoredTables"];
+  reviewSchema?: PipelineEdge["reviewSchema"];
+  rejectedChanges?: PipelineEdge["rejectedChanges"];
+  approvedChanges?: PipelineEdge["approvedChanges"];
+  keepLimits?: PipelineEdge["keepLimits"];
+  columnTypes?: PipelineEdge["columnTypes"];
+  hourlySchemaCheck?: boolean;
+  retainColumns?: PipelineEdge["retainColumns"];
 };
 
 export type CanvasEdge = Edge<PipelineCanvasEdgeData>;

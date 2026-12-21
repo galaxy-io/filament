@@ -22,6 +22,8 @@ export const OBSERVABILITY_RUNS_TABLE_BASE_COLUMNS: TableColumn<RunInfo>[] = [
       <PipelineRunStatus
         status={row.status}
         failedResources={row.failedResources}
+        pendingResources={row.pendingResources}
+        rejectedResources={row.rejectedResources}
         error={row.error}
         executionStatus={row.executionStatus}
       />

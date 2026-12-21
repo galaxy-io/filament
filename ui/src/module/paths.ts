@@ -11,6 +11,7 @@ export enum FilamentPath {
   PIPELINE = "./pipelines/$id",
   PIPELINE_CANVAS = "./pipelines/$id/canvas",
   PIPELINE_HISTORY = "./pipelines/$id/history",
+  PIPELINE_SCHEMA = "./pipelines/$id/schema",
   PIPELINE_SETTINGS = "./pipelines/$id/settings",
   SOURCES = "./sources",
   SINKS = "./sinks",

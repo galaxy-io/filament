@@ -7,7 +7,7 @@ import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
 import Text, { TextSize } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 
-import type { RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
+import { type RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
 import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
 import {
@@ -20,6 +20,8 @@ interface PipelineRunStatusProps {
   status: RunStatus;
   error?: RunInfo["error"];
   executionStatus?: RunInfo["executionStatus"];
+  rejectedResources?: RunInfo["rejectedResources"];
+  pendingResources?: RunInfo["pendingResources"];
   failedResources?: RunInfo["failedResources"];
 }
 
@@ -28,11 +30,22 @@ const PipelineRunStatus: FC<PipelineRunStatusProps> = ({
   error,
   executionStatus,
   failedResources = [],
+  pendingResources = [],
+  rejectedResources = [],
 }) => {
   const failuresReason = isPipelineRunCompletedWithFailures(status, failedResources)
     ? formatPipelineRunFailedResources(failedResources)
     : undefined;
-  const reason = executionStatus?.reason || error || failuresReason;
+  const held = pendingResources.length + rejectedResources.length;
+  const reason = [
+    executionStatus?.reason || error || failuresReason,
+    pendingResources.length
+      ? `Held for review during this run · ${pendingResources.join(", ")}`
+      : undefined,
+    rejectedResources.length ? `Schema rejected · ${rejectedResources.join(", ")}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <Flex alignItems={AlignItems.CENTER} gap={8}>
@@ -43,6 +56,7 @@ const PipelineRunStatus: FC<PipelineRunStatusProps> = ({
       />
       <Text size={TextSize.BODY_SM} lineClamp={1}>
         {getPipelineRunStatusLabel(status, failedResources, executionStatus)}
+        {held > 0 && status === RunStatus.COMPLETED && ` · ${held} held`}
       </Text>
       {reason && (
         <Icon

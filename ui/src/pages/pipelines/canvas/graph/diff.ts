@@ -42,8 +42,18 @@ const getEdgeConfigKey = ({
   sinkConfigs,
   transform,
   destinationResource,
+  includePattern,
+  reviewMatches,
+  ignoredTables,
+  reviewSchema,
+  rejectedChanges,
+  approvedChanges,
+  keepLimits,
+  columnTypes,
+  hourlySchemaCheck,
+  retainColumns,
 }: PipelineCanvasEdgeData): string =>
-  `${JSON.stringify(destinationResource ?? "")}|${readMode}|${writeMode}|${cursors
+  `${JSON.stringify([includePattern, reviewMatches, ignoredTables, reviewSchema, getCanonicalJson(rejectedChanges ?? {}), getCanonicalJson(approvedChanges ?? {}), keepLimits, retainColumns, getCanonicalJson(columnTypes ?? {}), hourlySchemaCheck])}|${JSON.stringify(destinationResource ?? "")}|${readMode}|${writeMode}|${cursors
     .map(
       (cursor) =>
         `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}:${JSON.stringify(cursor.start)}`,

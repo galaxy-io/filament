@@ -13,6 +13,7 @@ import {
   observabilitySearchSchema,
   pipelineCanvasSearchSchema,
   pipelineHistorySearchSchema,
+  pipelineSchemaSearchSchema,
   pipelineSearchSchema,
   pipelinesSearchSchema,
 } from "@/module/schemas";
@@ -30,6 +31,9 @@ const createFilamentRouteOptions = <TOptions extends object>(
   ...options,
 });
 
+export const pipelineSchemaRouteOptions = createFilamentRouteOptions({
+  validateSearch: pipelineSchemaSearchSchema,
+});
 const connectionsRouteOptions = {
   validateSearch: connectionsSearchSchema,
 };

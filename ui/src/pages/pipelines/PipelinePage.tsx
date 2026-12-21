@@ -14,9 +14,10 @@ import PipelineCanvasProvider from "@/pages/pipelines/canvas/providers/canvas/Pi
 import PipelinePageActions from "@/pages/pipelines/components/header/PipelinePageActions";
 import PipelinePageHeading from "@/pages/pipelines/components/header/PipelinePageHeading";
 import PipelinePagePreviewBanner from "@/pages/pipelines/components/header/PipelinePagePreviewBanner";
-import PipelinePageScheduleBanner from "@/pages/pipelines/components/header/PipelinePageScheduleBanner";
+import PipelinePageReviewBanner from "@/pages/pipelines/components/header/PipelinePageReviewBanner";
 import PipelinePageTabs from "@/pages/pipelines/components/header/PipelinePageTabs";
 import { usePipelinePreviewVersion } from "@/pages/pipelines/hooks/usePipelinePreviewVersion";
+import PipelineSchemaReviewProvider from "@/pages/pipelines/schema/PipelineSchemaReviewProvider";
 
 import { usePipelineParams } from "@/module/hooks";
 import { createFilamentHref, FilamentPath } from "@/module/paths";
@@ -68,14 +69,16 @@ const PipelinePage: FC = () => {
       graph={graph}
       isReadOnly={Boolean(previewed)}
     >
-      <PageLayout
-        header={<PipelinePageHeading />}
-        actions={<PipelinePageActions />}
-        tabs={<PipelinePageTabs />}
-        banner={previewed ? <PipelinePagePreviewBanner /> : <PipelinePageScheduleBanner />}
-      >
-        <Outlet />
-      </PageLayout>
+      <PipelineSchemaReviewProvider version={version}>
+        <PageLayout
+          header={<PipelinePageHeading />}
+          actions={<PipelinePageActions />}
+          tabs={<PipelinePageTabs />}
+          banner={previewed ? <PipelinePagePreviewBanner /> : <PipelinePageReviewBanner />}
+        >
+          <Outlet />
+        </PageLayout>
+      </PipelineSchemaReviewProvider>
     </PipelineCanvasProvider>
   );
 };

@@ -95,7 +95,6 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
   const { data: pipelineData } = useSuspenseGetPipelineQuery({
     input: createGetPipelineInput(id),
   });
-  const currentVersion = pipelineData.pipeline?.currentVersion;
   const executionMode = pipelineData.pipeline?.executionMode;
   const state = usePipelineCanvasState();
 
@@ -105,10 +104,10 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
         ValidatePipelineRequestSchema,
         create(ValidatePipelineRequestSchema, {
           executionMode,
-          graph: mapCanvasStateToVersionRequest(state, id, currentVersion, executionMode).graph,
+          graph: mapCanvasStateToVersionRequest(state, id, executionMode).graph,
         }),
       ),
-    [state, id, currentVersion, executionMode],
+    [state, id, executionMode],
   );
   const debouncedJson = useDebouncedValue(requestJson, VALIDATION_DEBOUNCE_MS);
   const input = useMemo(

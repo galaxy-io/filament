@@ -30,7 +30,7 @@ src/host/routes
         ├── observability.tsx · pipelines/index.tsx · sources.tsx · sinks.tsx
         ├── pipelines/$id.tsx        ...pipelineRouteOptions, PipelinePage
         ├── pipelines/$id/index.tsx  redirect → canvas
-        ├── pipelines/$id/canvas.tsx · history.tsx · settings.tsx
+        ├── pipelines/$id/canvas.tsx · history.tsx · schema.tsx · settings.tsx
         └── settings/team.tsx · service-accounts.tsx    standalone only
 ```
 

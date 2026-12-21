@@ -63,6 +63,8 @@ const PipelinePageActiveRunActions: FC<PipelinePageActiveRunActionsProps> = ({ r
       <PipelineRunStatus
         status={run.status}
         failedResources={run.failedResources}
+        pendingResources={run.pendingResources}
+        rejectedResources={run.rejectedResources}
         executionStatus={run.executionStatus}
         error={run.error}
       />

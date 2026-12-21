@@ -39,6 +39,11 @@ export const usePipelineCanvasPanelResourceOptions = (edge: CanvasEdge) => {
     () =>
       create(ValidatePipelineRequestSchema, {
         executionMode,
+        previewSchema:
+          !!resource &&
+          !edge.data?.transform &&
+          ["postgres", "mysql"].includes(sourceConnection?.connector ?? "") &&
+          ["postgres", "mysql"].includes(sinkConnection?.connector ?? ""),
         graph: create(PipelineGraphSchema, {
           nodes:
             sourceConnection && sinkConnection
@@ -63,6 +68,10 @@ export const usePipelineCanvasPanelResourceOptions = (edge: CanvasEdge) => {
               toNode: edge.target,
               resource,
               destinationResource: edge.data?.destinationResource,
+              includePattern: edge.data?.includePattern,
+              keepLimits: edge.data?.keepLimits,
+              retainColumns: edge.data?.retainColumns,
+              columnTypes: edge.data?.columnTypes,
               readMode: edge.data?.readMode ?? ReadMode.UNSPECIFIED,
               writeMode: edge.data?.writeMode ?? WriteMode.UNSPECIFIED,
               cursors: edge.data?.cursors ?? [],

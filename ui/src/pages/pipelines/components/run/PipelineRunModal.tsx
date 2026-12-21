@@ -20,6 +20,7 @@ import {
   PIPELINE_RUN_MODAL_RESOURCES_CARET_SIZE,
   PIPELINE_RUN_MODAL_TITLE_ICON_SIZE,
 } from "@/pages/pipelines/components/run/constants";
+import PipelineContinuityDialog from "@/pages/pipelines/components/run/PipelineContinuityDialog";
 import PipelineRunModalResourcesPane from "@/pages/pipelines/components/run/PipelineRunModalResourcesPane";
 import PipelineRunModalSectionChip from "@/pages/pipelines/components/run/PipelineRunModalSectionChip";
 import type {
@@ -76,7 +77,7 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
   onClose,
 }) => {
   const navigate = useFilamentNavigate();
-  const { startRun, isRunning } = usePipelineRun();
+  const { startRun, isRunning, continuity } = usePipelineRun();
   const { workerConfiguration, currentVersion } = pipeline;
   const resources = getPipelineResources(currentVersion);
   const { sourceId, sinkIds } = mapVersionNodesToFlowEndpoints(currentVersion?.graph?.nodes ?? []);
@@ -148,114 +149,117 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      header={
-        <Flex alignItems={AlignItems.CENTER} gap={8}>
-          <Icon
-            component={PlayIcon}
-            size={PIPELINE_RUN_MODAL_TITLE_ICON_SIZE}
-            weight={IconWeight.FILL}
-            variant={IconVariant.PRIMARY}
-          />
-          <Text size={TextSize.BODY_LG} weight={TextWeight.MEDIUM}>
-            Run
-          </Text>
-          <PipelineFlow sourceId={sourceId} sinkIds={sinkIds} size={PipelineFlowSize.SMALL} />
-          <Text size={TextSize.BODY_LG} weight={TextWeight.MEDIUM}>
-            {pipelineName}
-          </Text>
-        </Flex>
-      }
-      ariaLabel={`Run ${pipelineName}`}
-      size={ModalSize.MEDIUM}
-      aside={
-        hasResourceOptions && state.isResourcesPaneOpen ? (
-          <PipelineRunModalResourcesPane
-            resources={resources}
-            selectedResources={runResources}
-            resyncResources={state.resyncResources}
-            isDefault={isResourcesDefault}
-            canSubset={canSubset}
-            canResync={canResync}
-            onSelectedChange={handleSelectedResourcesChange}
-            onResyncChange={handleResyncResourcesChange}
-            onClose={() => handleResourcesPaneToggle(false)}
-          />
-        ) : null
-      }
-      footer={
-        <Flex justifyContent={JustifyContent.END} gap={8} fillWidth>
-          <Button
-            label="Reset"
-            variant={ButtonVariant.SECONDARY}
-            isDisabled={isDefault}
-            onClick={handleReset}
-          />
-          <Button
-            label={isDefault ? "Run now" : "Start custom run"}
-            icon={PlayIcon}
-            iconWeight={IconWeight.FILL}
-            variant={ButtonVariant.PRIMARY}
-            hotKeys={["mod", "enter"]}
-            shouldBindHotKey
-            isLoading={isRunning}
-            isDisabled={!!parsed.error || runResources.length === 0}
-            onClick={handleRun}
-          />
-        </Flex>
-      }
-      hasDividers
-      onOpenChange={(isOpen) => {
-        if (!isOpen) onClose();
-      }}
-    >
-      <Flex direction={FlexDirection.COLUMN} alignItems={AlignItems.STRETCH} gap={12}>
-        {hasResourceOptions && (
-          <Widget
-            isInteractive
-            ariaLabel={state.isResourcesPaneOpen ? "Close resources" : "Open resources"}
-            isDisabled={resources.length === 0}
-            onClick={() => handleResourcesPaneToggle(!state.isResourcesPaneOpen)}
-          >
-            <Flex
-              alignItems={AlignItems.CENTER}
-              justifyContent={JustifyContent.SPACE_BETWEEN}
-              gap={8}
+    <>
+      <Modal
+        isOpen={isOpen}
+        header={
+          <Flex alignItems={AlignItems.CENTER} gap={8}>
+            <Icon
+              component={PlayIcon}
+              size={PIPELINE_RUN_MODAL_TITLE_ICON_SIZE}
+              weight={IconWeight.FILL}
+              variant={IconVariant.PRIMARY}
+            />
+            <Text size={TextSize.BODY_LG} weight={TextWeight.MEDIUM}>
+              Run
+            </Text>
+            <PipelineFlow sourceId={sourceId} sinkIds={sinkIds} size={PipelineFlowSize.SMALL} />
+            <Text size={TextSize.BODY_LG} weight={TextWeight.MEDIUM}>
+              {pipelineName}
+            </Text>
+          </Flex>
+        }
+        ariaLabel={`Run ${pipelineName}`}
+        size={ModalSize.MEDIUM}
+        aside={
+          hasResourceOptions && state.isResourcesPaneOpen ? (
+            <PipelineRunModalResourcesPane
+              resources={resources}
+              selectedResources={runResources}
+              resyncResources={state.resyncResources}
+              isDefault={isResourcesDefault}
+              canSubset={canSubset}
+              canResync={canResync}
+              onSelectedChange={handleSelectedResourcesChange}
+              onResyncChange={handleResyncResourcesChange}
+              onClose={() => handleResourcesPaneToggle(false)}
+            />
+          ) : null
+        }
+        footer={
+          <Flex justifyContent={JustifyContent.END} gap={8} fillWidth>
+            <Button
+              label="Reset"
+              variant={ButtonVariant.SECONDARY}
+              isDisabled={isDefault}
+              onClick={handleReset}
+            />
+            <Button
+              label={isDefault ? "Run now" : "Start custom run"}
+              icon={PlayIcon}
+              iconWeight={IconWeight.FILL}
+              variant={ButtonVariant.PRIMARY}
+              hotKeys={["mod", "enter"]}
+              shouldBindHotKey
+              isLoading={isRunning}
+              isDisabled={!!parsed.error || runResources.length === 0}
+              onClick={handleRun}
+            />
+          </Flex>
+        }
+        hasDividers
+        onOpenChange={(isOpen) => {
+          if (!isOpen) onClose();
+        }}
+      >
+        <Flex direction={FlexDirection.COLUMN} alignItems={AlignItems.STRETCH} gap={12}>
+          {hasResourceOptions && (
+            <Widget
+              isInteractive
+              ariaLabel={state.isResourcesPaneOpen ? "Close resources" : "Open resources"}
+              isDisabled={resources.length === 0}
+              onClick={() => handleResourcesPaneToggle(!state.isResourcesPaneOpen)}
             >
-              <Text
-                size={TextSize.BODY_MD}
-                weight={TextWeight.MEDIUM}
-                variant={state.isResourcesPaneOpen ? TextVariant.PRIMARY : TextVariant.SECONDARY}
+              <Flex
+                alignItems={AlignItems.CENTER}
+                justifyContent={JustifyContent.SPACE_BETWEEN}
+                gap={8}
               >
-                Resources
-              </Text>
-              <Flex alignItems={AlignItems.CENTER} gap={8}>
-                <PipelineRunModalSectionChip isDefault={isResourcesDefault} />
-                <Icon
-                  component={CaretRightIcon}
-                  size={PIPELINE_RUN_MODAL_RESOURCES_CARET_SIZE}
-                  variant={IconVariant.SECONDARY}
-                />
+                <Text
+                  size={TextSize.BODY_MD}
+                  weight={TextWeight.MEDIUM}
+                  variant={state.isResourcesPaneOpen ? TextVariant.PRIMARY : TextVariant.SECONDARY}
+                >
+                  Resources
+                </Text>
+                <Flex alignItems={AlignItems.CENTER} gap={8}>
+                  <PipelineRunModalSectionChip isDefault={isResourcesDefault} />
+                  <Icon
+                    component={CaretRightIcon}
+                    size={PIPELINE_RUN_MODAL_RESOURCES_CARET_SIZE}
+                    variant={IconVariant.SECONDARY}
+                  />
+                </Flex>
               </Flex>
-            </Flex>
+            </Widget>
+          )}
+          <Widget
+            isCollapsible
+            defaultIsOpen
+            header="Worker configuration"
+            actions={<PipelineRunModalSectionChip isDefault={isWorkerDefault} />}
+          >
+            <PipelineWorkerConfigurationEditor
+              value={state.workerConfiguration}
+              onChange={handleWorkerConfigurationChange}
+              error={parsed.error}
+              isPerRun
+            />
           </Widget>
-        )}
-        <Widget
-          isCollapsible
-          defaultIsOpen
-          header="Worker configuration"
-          actions={<PipelineRunModalSectionChip isDefault={isWorkerDefault} />}
-        >
-          <PipelineWorkerConfigurationEditor
-            value={state.workerConfiguration}
-            onChange={handleWorkerConfigurationChange}
-            error={parsed.error}
-            isPerRun
-          />
-        </Widget>
-      </Flex>
-    </Modal>
+        </Flex>
+      </Modal>
+      {continuity && <PipelineContinuityDialog key={continuity.requestId} {...continuity} />}
+    </>
   );
 };
 

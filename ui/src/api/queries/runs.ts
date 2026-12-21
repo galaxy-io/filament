@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 import { create } from "@bufbuild/protobuf";
 import { createClient, type Transport } from "@connectrpc/connect";
 import {
@@ -16,6 +18,7 @@ import {
   type InfiniteData,
   useQueries,
   useQueryClient,
+  useQuery as useTanStackQuery,
 } from "@tanstack/react-query";
 
 import {
@@ -71,7 +74,73 @@ export const createListRunsQueryKey = (input?: ListRunsRequest, transport?: Tran
   });
 };
 
+export const useSchemaTransitionsQuery = (pipelineId: string) =>
+  useQuery(
+    IngestionService.method.listSchemaReviews,
+    { pipelineId, includeTransitions: true, pendingOnly: true },
+    { staleTime: 0, refetchOnMount: "always", refetchInterval: IDLE_RUNS_REFETCH_INTERVAL },
+  );
+
 const IDLE_RUNS_REFETCH_INTERVAL = 30 * 1000;
+
+export const createSchemaReviewsQueryKey = (pipelineId: string | undefined, transport: Transport) =>
+  createConnectQueryKey({
+    schema: IngestionService.method.listSchemaReviews,
+    input: pipelineId ? { pipelineId } : undefined,
+    transport,
+    cardinality: "finite",
+  });
+
+const SCHEMA_CHECK_INTERVAL = 60_000;
+
+export const usePipelineSchemaCheck = (
+  pipelineId: string,
+  versionId: string,
+  enabled: boolean,
+  live: boolean,
+) => {
+  const client = useQueryClient();
+  const transport = useTransport();
+  const key = createConnectQueryKey({
+    schema: IngestionService.method.checkPipelineSchema,
+    input: { pipelineId },
+    transport,
+    cardinality: "finite",
+  });
+  return useTanStackQuery({
+    queryKey: [...key, versionId],
+    enabled,
+    retry: false,
+    staleTime: SCHEMA_CHECK_INTERVAL,
+    refetchInterval: live ? SCHEMA_CHECK_INTERVAL : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    queryFn: async () => {
+      const result = await createClient(IngestionService, transport).checkPipelineSchema({
+        pipelineId,
+      });
+      const queryKey = createSchemaReviewsQueryKey(pipelineId, transport);
+      window.setTimeout(() => {
+        void client.refetchQueries({ queryKey, type: "active" });
+      }, ACTIVE_RUNS_REFETCH_INTERVAL);
+      await client.invalidateQueries({ queryKey });
+      return result;
+    },
+  });
+};
+
+export const useSchemaReviewsQuery = (pipelineId: string, pendingOnly: boolean, watching = false) =>
+  useQuery(
+    IngestionService.method.listSchemaReviews,
+    { pipelineId, pendingOnly },
+    {
+      staleTime: 0,
+      refetchOnMount: "always",
+      refetchInterval:
+        watching && pendingOnly ? ACTIVE_RUNS_REFETCH_INTERVAL : IDLE_RUNS_REFETCH_INTERVAL,
+      refetchOnWindowFocus: true,
+    },
+  );
 
 const getRunsScheduledRefetchInterval = (runs: RunInfo[], floor: number) =>
   getScheduledRefetchInterval(
@@ -137,13 +206,28 @@ export const useListActivePipelineRunsQuery = (pipelineId: RunInfo["pipelineId"]
 
 export const useSuspenseListActivePipelineRunsQuery = (pipelineId: RunInfo["pipelineId"]) => {
   const nextFireAt = usePipelineScheduledFireAt(pipelineId);
-  return useSuspenseQuery(
+  const queryClient = useQueryClient();
+  const transport = useTransport();
+  const result = useSuspenseQuery(
     IngestionService.method.listRuns,
     createListActivePipelineRunsInput(pipelineId),
     {
       refetchInterval: (query) => getActiveRunsRefetchInterval(query.state.data?.runs, nextFireAt),
     },
   );
+  const active = result.data.runs;
+  const previous = useRef(active);
+  useEffect(() => {
+    const finished = previous.current.some(
+      (run) => run.pipelineId === pipelineId && !active.some((next) => next.id === run.id),
+    );
+    previous.current = active;
+    if (finished)
+      void queryClient.invalidateQueries({
+        queryKey: createSchemaReviewsQueryKey(pipelineId, transport),
+      });
+  }, [active, pipelineId, queryClient, transport]);
+  return result;
 };
 
 const selectUniqueRunPages = (data: InfiniteData<ListRunsResponse>) => {
@@ -286,6 +370,9 @@ export const useRunPipelineMutation = (
   return useMutation(IngestionService.method.runPipeline, {
     ...options,
     onSettled: (...args) => {
+      void queryClient.invalidateQueries({
+        queryKey: createSchemaReviewsQueryKey(args[2].pipelineId, transport),
+      });
       void queryClient.invalidateQueries({
         queryKey: createListRunsQueryKey(undefined, transport),
       });

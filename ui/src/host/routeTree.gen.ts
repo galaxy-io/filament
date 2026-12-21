@@ -25,6 +25,7 @@ import { Route as AppFilamentSettingsServiceAccountsRouteImport } from './routes
 import { Route as AppFilamentPipelinesIdRouteImport } from './routes/_app/_filament/pipelines/$id'
 import { Route as AppFilamentPipelinesIdIndexRouteImport } from './routes/_app/_filament/pipelines/$id/index'
 import { Route as AppFilamentPipelinesIdSettingsRouteImport } from './routes/_app/_filament/pipelines/$id/settings'
+import { Route as AppFilamentPipelinesIdSchemaRouteImport } from './routes/_app/_filament/pipelines/$id/schema'
 import { Route as AppFilamentPipelinesIdHistoryRouteImport } from './routes/_app/_filament/pipelines/$id/history'
 import { Route as AppFilamentPipelinesIdCanvasRouteImport } from './routes/_app/_filament/pipelines/$id/canvas'
 
@@ -111,6 +112,12 @@ const AppFilamentPipelinesIdSettingsRoute =
     path: '/settings',
     getParentRoute: () => AppFilamentPipelinesIdRoute,
   } as any)
+const AppFilamentPipelinesIdSchemaRoute =
+  AppFilamentPipelinesIdSchemaRouteImport.update({
+    id: '/schema',
+    path: '/schema',
+    getParentRoute: () => AppFilamentPipelinesIdRoute,
+  } as any)
 const AppFilamentPipelinesIdHistoryRoute =
   AppFilamentPipelinesIdHistoryRouteImport.update({
     id: '/history',
@@ -139,6 +146,7 @@ export interface FileRoutesByFullPath {
   '/pipelines/': typeof AppFilamentPipelinesIndexRoute
   '/pipelines/$id/canvas': typeof AppFilamentPipelinesIdCanvasRoute
   '/pipelines/$id/history': typeof AppFilamentPipelinesIdHistoryRoute
+  '/pipelines/$id/schema': typeof AppFilamentPipelinesIdSchemaRoute
   '/pipelines/$id/settings': typeof AppFilamentPipelinesIdSettingsRoute
   '/pipelines/$id/': typeof AppFilamentPipelinesIdIndexRoute
 }
@@ -156,6 +164,7 @@ export interface FileRoutesByTo {
   '/pipelines': typeof AppFilamentPipelinesIndexRoute
   '/pipelines/$id/canvas': typeof AppFilamentPipelinesIdCanvasRoute
   '/pipelines/$id/history': typeof AppFilamentPipelinesIdHistoryRoute
+  '/pipelines/$id/schema': typeof AppFilamentPipelinesIdSchemaRoute
   '/pipelines/$id/settings': typeof AppFilamentPipelinesIdSettingsRoute
   '/pipelines/$id': typeof AppFilamentPipelinesIdIndexRoute
 }
@@ -177,6 +186,7 @@ export interface FileRoutesById {
   '/_app/_filament/pipelines/': typeof AppFilamentPipelinesIndexRoute
   '/_app/_filament/pipelines/$id/canvas': typeof AppFilamentPipelinesIdCanvasRoute
   '/_app/_filament/pipelines/$id/history': typeof AppFilamentPipelinesIdHistoryRoute
+  '/_app/_filament/pipelines/$id/schema': typeof AppFilamentPipelinesIdSchemaRoute
   '/_app/_filament/pipelines/$id/settings': typeof AppFilamentPipelinesIdSettingsRoute
   '/_app/_filament/pipelines/$id/': typeof AppFilamentPipelinesIdIndexRoute
 }
@@ -197,6 +207,7 @@ export interface FileRouteTypes {
     | '/pipelines/'
     | '/pipelines/$id/canvas'
     | '/pipelines/$id/history'
+    | '/pipelines/$id/schema'
     | '/pipelines/$id/settings'
     | '/pipelines/$id/'
   fileRoutesByTo: FileRoutesByTo
@@ -214,6 +225,7 @@ export interface FileRouteTypes {
     | '/pipelines'
     | '/pipelines/$id/canvas'
     | '/pipelines/$id/history'
+    | '/pipelines/$id/schema'
     | '/pipelines/$id/settings'
     | '/pipelines/$id'
   id:
@@ -234,6 +246,7 @@ export interface FileRouteTypes {
     | '/_app/_filament/pipelines/'
     | '/_app/_filament/pipelines/$id/canvas'
     | '/_app/_filament/pipelines/$id/history'
+    | '/_app/_filament/pipelines/$id/schema'
     | '/_app/_filament/pipelines/$id/settings'
     | '/_app/_filament/pipelines/$id/'
   fileRoutesById: FileRoutesById
@@ -359,6 +372,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFilamentPipelinesIdSettingsRouteImport
       parentRoute: typeof AppFilamentPipelinesIdRoute
     }
+    '/_app/_filament/pipelines/$id/schema': {
+      id: '/_app/_filament/pipelines/$id/schema'
+      path: '/schema'
+      fullPath: '/pipelines/$id/schema'
+      preLoaderRoute: typeof AppFilamentPipelinesIdSchemaRouteImport
+      parentRoute: typeof AppFilamentPipelinesIdRoute
+    }
     '/_app/_filament/pipelines/$id/history': {
       id: '/_app/_filament/pipelines/$id/history'
       path: '/history'
@@ -379,6 +399,7 @@ declare module '@tanstack/react-router' {
 interface AppFilamentPipelinesIdRouteChildren {
   AppFilamentPipelinesIdCanvasRoute: typeof AppFilamentPipelinesIdCanvasRoute
   AppFilamentPipelinesIdHistoryRoute: typeof AppFilamentPipelinesIdHistoryRoute
+  AppFilamentPipelinesIdSchemaRoute: typeof AppFilamentPipelinesIdSchemaRoute
   AppFilamentPipelinesIdSettingsRoute: typeof AppFilamentPipelinesIdSettingsRoute
   AppFilamentPipelinesIdIndexRoute: typeof AppFilamentPipelinesIdIndexRoute
 }
@@ -387,6 +408,7 @@ const AppFilamentPipelinesIdRouteChildren: AppFilamentPipelinesIdRouteChildren =
   {
     AppFilamentPipelinesIdCanvasRoute: AppFilamentPipelinesIdCanvasRoute,
     AppFilamentPipelinesIdHistoryRoute: AppFilamentPipelinesIdHistoryRoute,
+    AppFilamentPipelinesIdSchemaRoute: AppFilamentPipelinesIdSchemaRoute,
     AppFilamentPipelinesIdSettingsRoute: AppFilamentPipelinesIdSettingsRoute,
     AppFilamentPipelinesIdIndexRoute: AppFilamentPipelinesIdIndexRoute,
   }

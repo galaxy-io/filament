@@ -1,9 +1,10 @@
 import { type FC, Suspense, useMemo } from "react";
 
 import type { JsonValue } from "@bufbuild/protobuf";
-import { FlowArrowIcon } from "@phosphor-icons/react";
+import { ArrowRightIcon, FlowArrowIcon, InfoIcon, TableIcon } from "@phosphor-icons/react";
 import { CatchBoundary } from "@tanstack/react-router";
 
+import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import { InputVariant } from "@galaxy-io/dls/inputs/Input";
 import SelectInput, { SelectInputVariant } from "@galaxy-io/dls/inputs/SelectInput";
 import TextInput from "@galaxy-io/dls/inputs/TextInput";
@@ -11,7 +12,7 @@ import { BoxVariant } from "@galaxy-io/dls/layout/Box";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import ScrollArea from "@galaxy-io/dls/layout/ScrollArea";
-import Text, { TextSize } from "@galaxy-io/dls/text/Text";
+import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 
 import { type ConfigField, ConnectorKind, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
@@ -33,6 +34,7 @@ import PipelineCanvasPanelResourceColumnsSection from "@/pages/pipelines/canvas/
 import PipelineCanvasPanelResourceCursorField from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourceCursorField";
 import PipelineCanvasPanelResourceEndpoint from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourceEndpoint";
 import PipelineCanvasPanelResourcePartitionsSection from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourcePartitionsSection";
+import PipelineCanvasTableDiscovery from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasTableDiscovery";
 import PipelineCanvasPanelResourceTransformSection from "@/pages/pipelines/canvas/panel/overview/resource/transform/PipelineCanvasPanelResourceTransformSection";
 import PipelineCanvasPanelResourceTransformSectionError from "@/pages/pipelines/canvas/panel/overview/resource/transform/PipelineCanvasPanelResourceTransformSectionError";
 import PipelineCanvasPanelResourceTransformSectionPending from "@/pages/pipelines/canvas/panel/overview/resource/transform/PipelineCanvasPanelResourceTransformSectionPending";
@@ -360,8 +362,65 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                     fillWidth
                   />
                 )}
+                {resource &&
+                  (sourceConnection?.connector === "postgres" ||
+                    sourceConnection?.connector === "mysql") && (
+                    <PipelineCanvasTableDiscovery
+                      edge={edge}
+                      isDisabled={isReadOnly}
+                      onEnable={() =>
+                        setEdgeConfig(edge.id, {
+                          readMode: configuredReadMode,
+                          writeMode: configuredWriteMode,
+                          cursors,
+                          includePattern: "*",
+                          reviewMatches: true,
+                        })
+                      }
+                    />
+                  )}
               </Flex>
             </PipelineCanvasPanelSection>
+            {verdict && (verdict.schemaPreview.length > 0 || verdict.schemaPreviewError) && (
+              <PipelineCanvasPanelSection
+                icon={TableIcon}
+                header="Schema preview"
+                trailing={
+                  <Icon
+                    component={InfoIcon}
+                    size={14}
+                    variant={IconVariant.TERTIARY}
+                    tooltip="The destination is checked again at run time."
+                  />
+                }
+                isEmpty={false}
+                emptyHeader=""
+                emptyMessage=""
+                hasInset
+              >
+                <Flex
+                  direction={FlexDirection.COLUMN}
+                  alignItems={AlignItems.START}
+                  gap={8}
+                  fillWidth
+                >
+                  {verdict.schemaPreviewError ? (
+                    <Text size={TextSize.BODY_SM} variant={TextVariant.ERROR}>
+                      {verdict.schemaPreviewError}
+                    </Text>
+                  ) : (
+                    verdict.schemaPreview.map((action) => (
+                      <Flex key={action} alignItems={AlignItems.CENTER} gap={8}>
+                        <Icon component={ArrowRightIcon} size={12} variant={IconVariant.TERTIARY} />
+                        <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY}>
+                          {action}
+                        </Text>
+                      </Flex>
+                    ))
+                  )}
+                </Flex>
+              </PipelineCanvasPanelSection>
+            )}
             {isColumnSelectable && (
               <PipelineCanvasPanelResourceColumnsSection
                 columns={columns ?? NO_COLUMNS}

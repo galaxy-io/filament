@@ -30,6 +30,7 @@ import {
   pipelineCanvasSearchSchema,
   pipelineHistorySearchSchema,
   pipelineParamsSchema,
+  pipelineSchemaSearchSchema,
   pipelineSearchSchema,
   pipelinesSearchSchema,
   teamSearchSchema,
@@ -162,6 +163,13 @@ export const usePipelineCanvasSearch = () =>
     strict: false,
     structuralSharing: true,
     select: (search) => pipelineCanvasSearchSchema.parse(search),
+  });
+
+export const usePipelineSchemaSearch = () =>
+  useSearch({
+    strict: false,
+    structuralSharing: true,
+    select: (search) => pipelineSchemaSearchSchema.parse(search),
   });
 
 export const usePipelineHistorySearch = () =>

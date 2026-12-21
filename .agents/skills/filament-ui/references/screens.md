@@ -59,7 +59,7 @@ return (
 - The heading starts with an icon-only `TERTIARY` back button, `ArrowLeftIcon`, `ariaLabel` and `tooltip` "All pipelines", `href={createFilamentHref(FilamentPath.PIPELINES)}`, `as={RouterLink}`.
 - The pipeline name (the `h1`) and its description are DLS `EditableText`. A commit (Enter or blur) saves through `useUpdatePipelineMutation` with the other field unchanged. An empty name toasts the validation message and reverts. The General settings section is keyed on name and description so it re-seeds after an inline edit.
 - `tabs` are DLS `Tabs` whose items link to `FilamentPath` children.
-- `banner` is one `Alert` at a time. A previewed version shows the preview banner, otherwise a scheduled pipeline shows `Alert color="yellow"` with the next run.
+- `banner` is one `Alert` at a time. Version previews take priority, followed by a warning with the pending table count and Review changes action. Otherwise a scheduled pipeline shows `Alert color="yellow"` with the next run.
 - The children render in the `Outlet` and fill `main`.
 
 ## Settings sections
@@ -90,6 +90,10 @@ return (
 - Actions on the thing the drawer shows go in `actions` as a ⋯ `Menu`, Delete last and red. A read-only drawer has no footer.
 - Body blocks, shared with the canvas panel. `KeyValueList` with `KeyValueListRow`s (label on the left, a node on the right, hairline separators), a collapsible section `Widget` with a count `Chip` in `actions` (the chip hides a zero count) and `EmptyLayout size={EmptyLayoutSize.SMALL}` when empty, and a JSON section around `CodeBlock`.
 - A related-entities list inside a drawer is a stack of compact `PipelineCard` rows, not a table.
+
+## Schema resolution
+
+Configuration offers Review new tables once per source and destination pair. All unselected tables require review when enabled. Existing pattern rules can be removed. Approving a match adds a named edge to the draft. Saving a version applies it. The Schema tab switches between Tables and History. The Awaiting approval banner shows the pending table count. Tables edits named routes through the shared canvas draft. Check supported saved versions on open and each minute while Schema is visible. Pause checks in the review modal and version previews. Refresh checks immediately. Check hourly edits the shared draft. Review changes opens a searchable DLS Modal with the selected table in its right aside, following the resource step in pipeline creation. Use compact canvas route rows with source, change summary and sink in the review list. Changes shows each column's current and proposed destination types with one inline action and a menu for alternatives. Full schema compares Source and Expected output including unchanged and audit fields. Keep decisions local until Save. Apply to draft when there are existing canvas edits. Closing the aside retains the decisions. Cancelling the modal discards them. History groups proposal transitions and configuration edits by table, event and outcome in a searchable feed. Keep distinct run timestamps separate. Its Run details filter loads revisions for a selected run. Reject closes an eligible proposal and keeps its table on hold. Tables allows reconsideration. Save sends the edited version ID for concurrency checks. Custom size edits a bounded column in the draft. Keep per-column decisions beside the comparison and reuse the pipeline Save and Undo actions. Expand a resource to compare source, destination and planned columns. History keeps the per-resource Altered count. Keep schema preparation outcomes distinct from data commit status. Run history shows a historical hold separately from the current decision. Only the live review queue indicates work still needed.
 
 ## Canvas
 

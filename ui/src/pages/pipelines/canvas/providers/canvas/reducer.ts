@@ -41,8 +41,7 @@ import { isConnectionNode } from "@/pages/pipelines/canvas/utils";
 function loadGraph(state: PipelineCanvasState, action: LoadGraphAction): PipelineCanvasState {
   return {
     ...state,
-    nodes: action.payload.nodes,
-    edges: action.payload.edges,
+    ...action.payload,
     activeMode: null,
   };
 }
@@ -124,6 +123,7 @@ function settleGraph(state: PipelineCanvasState, action: SettleGraphAction): Pip
   );
   return {
     ...state,
+    baseVersion: version,
     nodes: state.nodes.map((node) => {
       const savedNode = versionNodesById.get(node.id);
       return isConnectionNode(node) &&
