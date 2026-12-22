@@ -85,6 +85,7 @@ const (
 	NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL   NotifierEvent = 4
 	NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED  NotifierEvent = 5
 	NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED    NotifierEvent = 6
+	NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW NotifierEvent = 7
 )
 
 // Enum value maps for NotifierEvent.
@@ -97,6 +98,7 @@ var (
 		4: "NOTIFIER_EVENT_RUN_PARTIAL",
 		5: "NOTIFIER_EVENT_RUN_CANCELED",
 		6: "NOTIFIER_EVENT_RUN_PAUSED",
+		7: "NOTIFIER_EVENT_SCHEMA_REVIEW",
 	}
 	NotifierEvent_value = map[string]int32{
 		"NOTIFIER_EVENT_UNSPECIFIED":   0,
@@ -106,6 +108,7 @@ var (
 		"NOTIFIER_EVENT_RUN_PARTIAL":   4,
 		"NOTIFIER_EVENT_RUN_CANCELED":  5,
 		"NOTIFIER_EVENT_RUN_PAUSED":    6,
+		"NOTIFIER_EVENT_SCHEMA_REVIEW": 7,
 	}
 )
 
@@ -847,7 +850,7 @@ const file_ingestion_v1_notifiers_proto_rawDesc = "" +
 	"\x10NotificationType\x12!\n" +
 	"\x1dNOTIFICATION_TYPE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19NOTIFICATION_TYPE_WEBHOOK\x10\x01\x12\x1b\n" +
-	"\x17NOTIFICATION_TYPE_SLACK\x10\x02*\xf0\x01\n" +
+	"\x17NOTIFICATION_TYPE_SLACK\x10\x02*\x92\x02\n" +
 	"\rNotifierEvent\x12\x1e\n" +
 	"\x1aNOTIFIER_EVENT_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aNOTIFIER_EVENT_RUN_STARTED\x10\x01\x12 \n" +
@@ -855,7 +858,8 @@ const file_ingestion_v1_notifiers_proto_rawDesc = "" +
 	"\x19NOTIFIER_EVENT_RUN_FAILED\x10\x03\x12\x1e\n" +
 	"\x1aNOTIFIER_EVENT_RUN_PARTIAL\x10\x04\x12\x1f\n" +
 	"\x1bNOTIFIER_EVENT_RUN_CANCELED\x10\x05\x12\x1d\n" +
-	"\x19NOTIFIER_EVENT_RUN_PAUSED\x10\x06B\xaf\x01\n" +
+	"\x19NOTIFIER_EVENT_RUN_PAUSED\x10\x06\x12 \n" +
+	"\x1cNOTIFIER_EVENT_SCHEMA_REVIEW\x10\aB\xaf\x01\n" +
 	"\x10com.ingestion.v1B\x0eNotifiersProtoP\x01Z:github.com/galaxy-io/filament/api/ingestion/v1;ingestionv1\xa2\x02\x03IXX\xaa\x02\fIngestion.V1\xca\x02\fIngestion\\V1\xe2\x02\x18Ingestion\\V1\\GPBMetadata\xea\x02\rIngestion::V1b\x06proto3"
 
 var (

@@ -68,6 +68,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-meilisearch-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-meilisearch-light.svg",
 		Version:      "1",
+		Types:        jsonencoder.TypeProfile(),
 		Config:       ConfigSchema(),
 		Capabilities: filament.SinkCapabilities{
 			Schematized:        true,
