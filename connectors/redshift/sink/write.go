@@ -19,6 +19,7 @@ import (
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/internal/encoder"
 	parquetencoder "github.com/galaxy-io/filament/connectors/internal/parquet"
+	"github.com/galaxy-io/filament/internal/sinkstate"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -39,12 +40,22 @@ type encodedLoad struct {
 
 // Apply stages one Parquet batch and its explicit manifest in S3, COPYs it to
 // a session-local Redshift table, and applies the requested policy atomically.
-func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	if s.pool == nil || s.staging == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: write before open")
 	}
 	if batch == nil || batch.Rows() == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: write requires a record batch")
+	}
+	if s.isolate {
+		if err := s.lifecycle.CheckApplyResource(batch.Resource); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+		defer func() {
+			if result != nil {
+				receipt, result = filament.WriteReceipt{}, s.settleApply(batch.Resource, result)
+			}
+		}()
 	}
 	table, ok := s.tables[batch.Resource]
 	if !ok {
@@ -54,12 +65,8 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	if expected := s.modeFor(batch.Resource); expected != "" && mode != expected {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: apply policy %q does not match resource policy %q", mode, expected)
 	}
-	policy := opts.Policy
-	if mode == filament.WriteReplace {
-		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
-	}
-	if err := policy.ValidateBatch(batch.Resource, batch); err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: %w", err)
+	if err := sinkstate.ValidateBatch(s.Name(), opts.Policy, batch, s.isolate); err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	keyed := mode == filament.WriteUpsert || mode == filament.WriteDelete || mode == filament.WriteMerge
 	if keyed && len(table.keys) == 0 {
@@ -103,7 +110,7 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	if err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: stage %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
-	defer s.staging.cleanup(context.WithoutCancel(ctx), staged)
+	defer s.discardStaged(context.WithoutCancel(ctx), batch.Resource, staged)
 
 	if err := s.applyStaged(ctx, table, batch, mode, keyed, token, payloadID, staged); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: apply %s seq %d: %w", batch.Resource, batch.Seq, err)
@@ -133,7 +140,7 @@ func (s *Sink) applyStaged(
 	}
 	for i, manifestURI := range staged.manifestURIs {
 		if _, err := tx.Exec(ctx, s.copySQL(stageName, manifestURI)); err != nil {
-			return fmt.Errorf("COPY manifest %d: %w", i, err)
+			return fmt.Errorf("COPY manifest %d: %w", i, onLoad(err))
 		}
 	}
 	var loaded int
@@ -151,7 +158,7 @@ func (s *Sink) applyStaged(
 	// Serialize mutations of one destination. This also makes the replay-ledger
 	// check authoritative even though Redshift primary keys are informational.
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+destination); err != nil {
-		return fmt.Errorf("lock destination: %w", err)
+		return fmt.Errorf("lock destination: %w", onDestination(err))
 	}
 	applied, err := s.applied(ctx, tx.QueryRow(ctx, "SELECT payload_hash FROM "+s.ledger+" WHERE token = $1 LIMIT 1", token), token, payloadID)
 	if err != nil {
@@ -166,18 +173,18 @@ func (s *Sink) applyStaged(
 
 	if keyed {
 		if _, err := tx.Exec(ctx, createFoldTableSQL(foldName, stageName, table)); err != nil {
-			return fmt.Errorf("fold keys: %w", err)
+			return fmt.Errorf("fold keys: %w", onLoad(err))
 		}
 		if _, err := tx.Exec(ctx, deleteKeysSQL(destination, foldName, table)); err != nil {
-			return fmt.Errorf("delete matching keys: %w", err)
+			return fmt.Errorf("delete matching keys: %w", onDestination(err))
 		}
 		if mode != filament.WriteDelete {
 			if _, err := tx.Exec(ctx, insertFromStageSQL(destination, foldName, table, true)); err != nil {
-				return fmt.Errorf("insert folded rows: %w", err)
+				return fmt.Errorf("insert folded rows: %w", onDestination(err))
 			}
 		}
 	} else if _, err := tx.Exec(ctx, insertFromStageSQL(destination, stageName, table, false)); err != nil {
-		return fmt.Errorf("insert rows: %w", err)
+		return fmt.Errorf("insert rows: %w", onDestination(err))
 	}
 
 	if _, err := tx.Exec(ctx, "INSERT INTO "+s.ledger+
