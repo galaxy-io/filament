@@ -7,6 +7,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/pipeline"
+	"github.com/galaxy-io/filament/schema"
 )
 
 // failurePolicy builds the pipeline's failure policy from the run. Isolation
@@ -42,7 +43,13 @@ func allQuarantined(resources []string, quarantined map[string]pipeline.Quaranti
 // errEveryResourceFailed builds the run error when isolation left nothing to
 // commit, naming the first failed resource's cause.
 func errEveryResourceFailed(quarantined map[string]pipeline.Quarantine) error {
-	names := pipeline.QuarantinedResources(quarantined)
+	names, pending := splitQuarantine(quarantined)
+	if len(names) == 0 {
+		return quarantined[pending[0]].Err
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("no resource ready to commit, %q failed: %w", names[0], quarantined[names[0]].Err)
+	}
 	first := names[0]
 	return fmt.Errorf("every resource failed; %q: %w", first, quarantined[first].Err)
 }
@@ -178,7 +185,12 @@ func settleQuarantine(
 	}
 	defer em.finish()()
 	for _, resource := range names {
+		if heldForReview(quarantined[resource]) {
+			em.reviewHold(resource, quarantined[resource].Err)
+			continue
+		}
 		discarded := discardedOnAbort(spec, resource)
+		em.schemaBlocked(quarantined[resource].Err)
 		if discarded {
 			em.dropResource(resource)
 		}
@@ -209,6 +221,10 @@ func failedWithCauses(em *emitter, err error, resources []string, quarantined ma
 	for _, res := range resources {
 		message := err.Error()
 		if q, ok := quarantined[res]; ok {
+			if heldForReview(q) {
+				em.reviewHold(res, q.Err)
+				continue
+			}
 			message = q.Err.Error()
 		}
 		emit(em, events.ResourceFailed, res, events.ResourceFailedEvent{Error: message})
@@ -218,6 +234,21 @@ func failedWithCauses(em *emitter, err error, resources []string, quarantined ma
 		return
 	}
 	em.fail(err)
+}
+
+func heldForReview(q pipeline.Quarantine) bool {
+	return q.Unprepared && schema.Held(q.Err)
+}
+
+func splitQuarantine(q map[string]pipeline.Quarantine) (failed, pending []string) {
+	for _, name := range pipeline.QuarantinedResources(q) {
+		if heldForReview(q[name]) {
+			pending = append(pending, name)
+		} else {
+			failed = append(failed, name)
+		}
+	}
+	return failed, pending
 }
 
 // healthyResources returns resources minus the quarantined ones, in order.

@@ -16,6 +16,7 @@ import (
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/oauth"
+	"github.com/galaxy-io/filament/pipeline"
 	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/transform"
@@ -36,7 +37,9 @@ type emitter struct {
 	mx       *telemetry.Set
 	pipeline string
 
-	seq atomic.Uint64
+	prepareMu sync.Mutex
+	prepared  map[string]bool
+	seq       atomic.Uint64
 
 	mu         sync.Mutex
 	runRecords int64
@@ -89,8 +92,8 @@ func (e *emitter) seedProgress(state filament.RunState) {
 // measure counts the run's records on mx, under pipeline. It is for a
 // continuous run alone: the control plane counts a bounded run's records from
 // the facts it publishes, and would count them twice.
-func (e *emitter) measure(mx *telemetry.Set, pipeline string) {
-	e.mx, e.pipeline = mx, pipeline
+func (e *emitter) measure(mx *telemetry.Set, pipelineID string) {
+	e.mx, e.pipeline = mx, pipelineID
 }
 
 // next returns the run's next fact sequence. Shared with the pipeline so run
@@ -368,6 +371,10 @@ func (e *emitter) failedAt(err error, resource string, resources []string) {
 	for _, res := range resources {
 		message := aborted
 		if res == resource {
+			if schema.Held(err) {
+				e.reviewHold(res, err)
+				continue
+			}
 			message = err.Error()
 		}
 		emit(e, events.ResourceFailed, res, events.ResourceFailedEvent{Error: message})
@@ -392,17 +399,35 @@ func (e *emitter) dropResource(resource string) {
 	delete(e.latestStream, resource)
 }
 
+func (e *emitter) reviewHold(resource string, err error) {
+	if schema.Rejected(err) {
+		emit(e, events.ResourceSchemaRejected, resource, events.ResourceSchemaRejectedEvent{})
+		return
+	}
+	emit(e, events.ResourceAwaitingReview, resource, events.ResourceAwaitingReviewEvent{})
+}
+
 // completedExcept is completed for a run that isolated resource failures: the
 // healthy resources complete and run.completed names the failed ones. Their
 // resource.failed facts were published before the sink committed.
-func (e *emitter) completedExcept(healthy, failed []string) {
+func (e *emitter) completedExcept(healthy []string, q map[string]pipeline.Quarantine) {
+	failed, held := splitQuarantine(q)
+	var pending, rejected []string
+	for _, name := range held {
+		if schema.Rejected(q[name].Err) {
+			rejected = append(rejected, name)
+		} else {
+			pending = append(pending, name)
+		}
+	}
 	defer e.finish()()
 	for _, res := range healthy {
+		e.confirmPrepared(res)
 		records, bytes := e.resourceTally(res)
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Resources: e.changeTotals(), Records: records, Bytes: bytes, FailedResources: failed})
+	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Resources: e.changeTotals(), Records: records, Bytes: bytes, FailedResources: failed, PendingResources: pending, RejectedResources: rejected})
 }
 
 // completed publishes the run's success terminals — per-resource completions

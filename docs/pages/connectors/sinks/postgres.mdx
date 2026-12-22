@@ -45,7 +45,7 @@ same destination tables.
 | `ssl_mode` | Connection | `prefer` | TLS verification: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` |
 | `schema` | Pipeline | `public` | Destination schema |
 | `mode` | Pipeline | `typed` | Destination table mode. `typed` is the only value. |
-| `schema_evolution` | Pipeline | `disabled` | Use `strict` to block schema differences or `nullable_add` to permit nullable column additions. |
+| `schema_evolution` | Pipeline | `disabled` | `strict` blocks drift. `nullable_add` allows nullable additions. `safe_widen` also allows lossless widening. |
 
 A `schema` left empty is defaulted by the server to the normalized source
 connection name. `Open` sizes a pgx pool to at least the run's snapshot
@@ -105,6 +105,11 @@ savepoint rollback, deferred constraint failure at commit or exceeded failure
 limit rolls back all replacements.
 
 **Schema drift rules**
+
+Choose `safe_widen` to allow nullable additions and widen non-key signed
+integers, bounded varchar columns and bounded decimals. Decimal changes must
+preserve all whole and fractional digits. Widening can wait on locks or rewrite
+a large table. Approved changes can remain if a subsequent data load fails.
 
 Enable `strict` or `nullable_add` to compare the complete requested schema with
 the actual destination table before writing. Both policies create missing tables.

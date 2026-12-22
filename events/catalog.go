@@ -12,6 +12,14 @@ import (
 // configuration, and hook rules survive the cutover unchanged.
 
 type (
+	// SchemaReviewEvent signals a newly opened decision, without data values.
+	SchemaReviewEvent struct{ Outcome, PipelineID string }
+	// SchemaVerifiedEvent confirms a successful sink commit after preparation.
+	SchemaVerifiedEvent struct{}
+	// SchemaCheckedEvent carries one table inspection independent of a run.
+	SchemaCheckedEvent filament.SchemaCheck
+	// SchemaRevisionEvent records the result of schema preparation.
+	SchemaRevisionEvent filament.SchemaRevision
 	// SchemaDetectedEvent reports observed drift before migration or certification.
 	SchemaDetectedEvent schema.Detection
 	// SchemaBlockedEvent reports drift that requires intervention. It carries no rows.
@@ -42,8 +50,10 @@ type (
 		Records   int64           `json:"records"`
 		Bytes     int64           `json:"bytes"`
 		// FailedResources lists resources that failed while the run isolated
-		// resource failures. The sink committed every other resource.
-		FailedResources []string `json:"failedResources,omitempty"`
+		// resource failures. Review holds are reported separately.
+		FailedResources   []string `json:"failedResources,omitempty"`
+		PendingResources  []string `json:"pendingResources,omitempty"`
+		RejectedResources []string `json:"rejectedResources,omitempty"`
 	}
 	// ResourceTotal is one resource's counters as the engine tallied them.
 	ResourceTotal struct {
@@ -141,6 +151,11 @@ type (
 		Records int64 `json:"records"`
 		Bytes   int64 `json:"bytes"`
 	}
+	// ResourceAwaitingReviewEvent marks a table skipped before extraction.
+	ResourceAwaitingReviewEvent struct{}
+	// ResourceSchemaRejectedEvent marks a table held by a saved rejection.
+	ResourceSchemaRejectedEvent struct{}
+
 	// ResourceFailedEvent carries the error that ended a resource.
 	ResourceFailedEvent struct {
 		Error string `json:"error"`
@@ -299,14 +314,20 @@ var (
 	RunCommandSkipped  = define[RunCommandSkippedEvent]("run.command_skipped")
 	Heartbeat          = define[HeartbeatEvent]("run.heartbeat")
 
-	ResourceStarted     = define[ResourceStartedEvent]("resource.started")
-	PageFetched         = define[PageFetchedEvent]("resource.page_fetched")
-	FanOutStarted       = define[FanOutStartedEvent]("resource.fan_out_started")
-	ResourceCompleted   = define[ResourceCompletedEvent]("resource.completed")
-	SchemaDetected      = define[SchemaDetectedEvent]("schema.detected")
-	SchemaBlocked       = define[SchemaBlockedEvent]("schema.blocked")
-	ResourceFailed      = define[ResourceFailedEvent]("resource.failed")
-	ResourceQuarantined = define[ResourceQuarantinedEvent]("resource.quarantined")
+	ResourceStarted        = define[ResourceStartedEvent]("resource.started")
+	PageFetched            = define[PageFetchedEvent]("resource.page_fetched")
+	FanOutStarted          = define[FanOutStartedEvent]("resource.fan_out_started")
+	ResourceCompleted      = define[ResourceCompletedEvent]("resource.completed")
+	SchemaChecked          = define[SchemaCheckedEvent]("schema.checked")
+	SchemaVerified         = define[SchemaVerifiedEvent]("schema.verified")
+	SchemaReview           = define[SchemaReviewEvent]("schema.review")
+	SchemaRevision         = define[SchemaRevisionEvent]("schema.revision")
+	ResourceSchemaRejected = define[ResourceSchemaRejectedEvent]("resource.schema_rejected")
+	ResourceAwaitingReview = define[ResourceAwaitingReviewEvent]("resource.awaiting_review")
+	SchemaDetected         = define[SchemaDetectedEvent]("schema.detected")
+	SchemaBlocked          = define[SchemaBlockedEvent]("schema.blocked")
+	ResourceFailed         = define[ResourceFailedEvent]("resource.failed")
+	ResourceQuarantined    = define[ResourceQuarantinedEvent]("resource.quarantined")
 
 	BatchBuffered            = define[BatchBufferedEvent]("batch.buffered")
 	BatchTransformed         = define[BatchTransformedEvent]("batch.transformed")

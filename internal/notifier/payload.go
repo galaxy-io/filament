@@ -64,6 +64,12 @@ type (
 func Project(f events.Fact) (json.RawMessage, error) {
 	var body any
 	switch d := f.Data.(type) {
+	case events.SchemaReviewEvent:
+		id := "run_id"
+		if d.PipelineID != "" {
+			id = "check_id"
+		}
+		body = map[string]any{"type": f.Name, id: string(f.Run), "at": f.At, "resource": f.Resource, "outcome": d.Outcome}
 	case events.RunStartedEvent:
 		body = RunStarted{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunCompletedEvent:

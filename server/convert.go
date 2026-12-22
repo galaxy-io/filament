@@ -30,6 +30,10 @@ func runStatusToProto(status filament.RunStatus) ingestionv1.RunStatus {
 		return ingestionv1.RunStatus_RUN_STATUS_PAUSED
 	case filament.RunPartial:
 		return ingestionv1.RunStatus_RUN_STATUS_PARTIAL
+	case filament.ResourceSchemaRejected:
+		return ingestionv1.RunStatus_RUN_STATUS_SCHEMA_REJECTED
+	case filament.ResourceAwaitingReview:
+		return ingestionv1.RunStatus_RUN_STATUS_AWAITING_REVIEW
 	case filament.RunScheduled:
 		return ingestionv1.RunStatus_RUN_STATUS_SCHEDULED
 	default:
@@ -55,6 +59,10 @@ func runStatusesFromProto(statuses []ingestionv1.RunStatus) []filament.RunStatus
 			out = append(out, filament.RunPaused)
 		case ingestionv1.RunStatus_RUN_STATUS_PARTIAL:
 			out = append(out, filament.RunPartial)
+		case ingestionv1.RunStatus_RUN_STATUS_SCHEMA_REJECTED:
+			out = append(out, filament.ResourceSchemaRejected)
+		case ingestionv1.RunStatus_RUN_STATUS_AWAITING_REVIEW:
+			out = append(out, filament.ResourceAwaitingReview)
 		case ingestionv1.RunStatus_RUN_STATUS_SCHEDULED:
 			out = append(out, filament.RunScheduled)
 		}
@@ -102,7 +110,9 @@ func runInfoToProto(state filament.RunState) *ingestionv1.RunInfo {
 		SourceConnectionId: state.Request.SourceConnectionID,
 		SinkConnectionId:   state.Request.SinkConnectionID,
 		Resources:          state.Request.Resources,
-		FailedResources:    failedResources(state.Resources),
+		FailedResources:    resourcesWithStatus(state.Resources, filament.RunFailed),
+		RejectedResources:  resourcesWithStatus(state.Resources, filament.ResourceSchemaRejected),
+		PendingResources:   resourcesWithStatus(state.Resources, filament.ResourceAwaitingReview),
 		AlteredValues:      alteredValues(state.Resources),
 		CpuSeconds:         state.CPUSeconds,
 		MemoryPeakBytes:    state.MemoryPeakBytes,
@@ -113,12 +123,10 @@ func runInfoToProto(state filament.RunState) *ingestionv1.RunInfo {
 	}
 }
 
-// failedResources names the resources that ended failed. A completed run with
-// any is one that isolated those failures.
-func failedResources(resources []filament.ResourceState) []string {
+func resourcesWithStatus(resources []filament.ResourceState, status filament.RunStatus) []string {
 	var out []string
 	for _, r := range resources {
-		if r.Status == filament.RunFailed {
+		if r.Status == status {
 			out = append(out, r.Resource)
 		}
 	}
@@ -293,6 +301,10 @@ func runStatusEventType(status filament.RunStatus) string {
 		return events.ResourceStarted.Name()
 	case filament.RunCompleted:
 		return events.ResourceCompleted.Name()
+	case filament.ResourceSchemaRejected:
+		return events.ResourceSchemaRejected.Name()
+	case filament.ResourceAwaitingReview:
+		return events.ResourceAwaitingReview.Name()
 	case filament.RunFailed:
 		return events.ResourceFailed.Name()
 	case filament.RunCanceled:

@@ -70,8 +70,10 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	ddl += "\n)"
 	mode := t.modeFor(resource)
 	resumable := t.resumableFor(resource)
+	var pending bool
 	if t.evolution != "" {
-		if err := t.reconcileSchema(ctx, checked, ddl); err != nil {
+		pending = mode == filament.WriteReplace && deferReplacement(ctx, t, resource)
+		if err := t.reconcileSchema(ctx, &checked, ddl, pending); err != nil {
 			return err
 		}
 	} else if err := t.legacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
@@ -85,7 +87,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	for i := range all {
 		all[i] = i
 	}
-	tbl := &table{model: checked, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), json: make([]bool, len(types))}
+	tbl := &table{model: checked, replacementPending: pending, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), json: make([]bool, len(types))}
 	for i, typ := range types {
 		tbl.json[i] = strings.EqualFold(strings.TrimSpace(typ), "json")
 	}

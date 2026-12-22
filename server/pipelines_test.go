@@ -305,6 +305,11 @@ func TestCreatePipelineWithAGraph(t *testing.T) {
 	if _, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "bad", Graph: graph("audit")})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("an invalid graph: %v, want invalid argument", err)
 	}
+	invalidPattern := graph("orders")
+	invalidPattern.Edges[0].IncludePattern = "orders**"
+	if _, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "bad pattern", Graph: invalidPattern})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid pattern on creation: %v, want invalid argument", err)
+	}
 	listed, err := api.ListPipelines(ctx, connect.NewRequest(&ingestionv1.ListPipelinesRequest{}))
 	if err != nil {
 		t.Fatal(err)
@@ -319,6 +324,12 @@ func TestCreatePipelineWithAGraph(t *testing.T) {
 	}
 	if created.Msg.GetPipeline().GetCurrentVersion() == nil {
 		t.Error("CreatePipeline did not return the version it saved")
+	}
+	_, err = api.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
+		PipelineId: created.Msg.GetPipeline().GetId(), Graph: invalidPattern,
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid pattern on version save: %v, want invalid argument", err)
 	}
 	_, err = api.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
 		PipelineId: created.Msg.GetPipeline().GetId(), Graph: graph("orders"), ExpectedVersionId: "stale",

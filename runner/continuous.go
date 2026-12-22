@@ -308,6 +308,7 @@ func publishCertified(cfg ContinuousConfig, dst filament.Sink, receipts []filame
 	cfg.pipelineEvents.certified()
 	publishCommitBytes(cfg.events, dst)
 	for _, receipt := range receipts {
+		cfg.events.confirmPrepared(receipt.Resource)
 		emit(cfg.events, events.CheckpointSaved, receipt.Resource, events.CheckpointSavedEvent{})
 	}
 }
@@ -458,7 +459,7 @@ func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) erro
 				return err
 			}
 			destination, model := destinationSchema(resource, shaped, cfg.Spec.WritePolicies)
-			if err := schemaSink.EnsureSchema(runCtx, destination, model); err != nil {
+			if err := prepareDestination(runCtx, cfg.events, schemaSink, cfg.conformance, resource, destination, cfg.Schemas[resource], model); err != nil {
 				return err
 			}
 		}
@@ -640,7 +641,7 @@ func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*
 				}
 			}
 			destination, actual := destinationSchema(resource, schema, spec.WritePolicies)
-			return schemaSink.EnsureSchema(ctx, destination, actual)
+			return prepareDestination(ctx, cfg.events, schemaSink, cfg.conformance, resource, destination, cfg.Schemas[resource], actual)
 		}
 	}
 	if cfg.events != nil {
@@ -654,6 +655,7 @@ func emitContinuousStarted(cfg ContinuousConfig) {
 	spec := cfg.Spec
 	if cfg.events != nil {
 		emit(cfg.events, events.RunStarted, "", events.RunStartedEvent{})
+		emitPendingTables(cfg.events, spec)
 		for _, resource := range spec.Resources {
 			emit(cfg.events, events.ResourceStarted, resource, events.ResourceStartedEvent{})
 		}

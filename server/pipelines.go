@@ -181,7 +181,7 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 func (a *Server) prepareGraph(ctx context.Context, tenant filament.TenantID, graph *ingestionv1.PipelineGraph, execution ingestionv1.ExecutionMode) error {
 	nodes, edges := graph.GetNodes(), graph.GetEdges()
 	for _, validate := range []func([]*ingestionv1.PipelineEdge) error{
-		validateCursorConfigs, validateColumnSelections, validatePartitionSelections, validateSinkConfigs,
+		compile.ValidatePatterns, validateCursorConfigs, validateColumnSelections, validatePartitionSelections, validateSinkConfigs,
 	} {
 		if err := validate(edges); err != nil {
 			return connect.NewError(connect.CodeInvalidArgument, err)
@@ -735,9 +735,24 @@ func (a *Server) submitPipeline(ctx context.Context, tenant filament.TenantID, r
 		return nil, compileError(err)
 	}
 	var edgeRuns []*ingestionv1.PipelineEdgeRun
+	admitted, err := reviewStreams(ctx, a.store, compiled, req.GetNewGenerationTokens())
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range compiled {
+		if prior, ok := admitted[c.Submission.Request.IdempotencyKey]; ok {
+			info, err := a.runInfo(ctx, prior)
+			if err != nil {
+				return nil, err
+			}
+			edgeRuns = append(edgeRuns, &ingestionv1.PipelineEdgeRun{PipelineEdgeKey: c.Edge, Run: info})
+			continue
+		}
 		run, err := a.orch.Submit(ctx, c.Submission)
 		if err != nil {
+			if review := streamReviewError(err); review != nil {
+				return nil, review
+			}
 			if errors.Is(err, filament.ErrRunOverlap) {
 				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 			}

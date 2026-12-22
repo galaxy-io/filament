@@ -142,14 +142,23 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 			}
 		}
 	}
-	if err := t.open(ctx, run); err != nil {
+	if err := t.open(ctx, run, true); err != nil {
 		return err
 	}
 	t.session.lifecycle.Open()
 	return nil
 }
 
-func (t *Sink) open(ctx context.Context, run filament.RunSpec) error {
+// OpenInspection opens only the catalog connection, without creating a schema.
+func (t *Sink) OpenInspection(ctx context.Context, cfg filament.Config) error {
+	if err := t.open(ctx, filament.RunSpec{Sink: filament.Ref{Config: cfg.Raw()}}, false); err != nil {
+		return err
+	}
+	t.session.lifecycle.Open()
+	return nil
+}
+
+func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) error {
 	cfg := filament.NewConfig(run.Sink.Config)
 	policy, err := schemaPolicy(cfg.String("schema_evolution"))
 	if err != nil {
@@ -189,6 +198,9 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec) error {
 	if err := t.pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&t.serverVersion); err != nil {
 		t.release()
 		return fmt.Errorf("postgres sink: read server version: %w", err)
+	}
+	if !create {
+		return nil
 	}
 	if _, err := t.pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{t.schema}.Sanitize()); err != nil {
 		t.release()

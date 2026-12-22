@@ -60,7 +60,7 @@ func (s *Source) Spec() filament.ConnectorSpec {
 				VisibleWhen: &filament.FieldCondition{Field: "replication", Values: []string{replicationCDC}},
 				Help:        "MiB of rows a continuous stream's copy holds in memory per window. Larger windows copy faster and take more memory",
 			},
-			{Name: "max_conns", Type: filament.FieldInt, Scope: filament.ScopePipeline, Help: "Maximum source database connections. With CDC, also how many shards the initial snapshot reads at once (4 when unset)"},
+			{Name: "max_conns", PreservesContinuity: true, Type: filament.FieldInt, Scope: filament.ScopePipeline, Help: "Maximum source database connections. With CDC, also how many shards the initial snapshot reads at once (4 when unset)"},
 			{Name: "isolation", Type: filament.FieldEnum, Default: isolationAuto, Enum: []filament.EnumOption{
 				{Value: isolationAuto, Label: "Snapshot when allowed"},
 				{Value: isolationSnapshot, Label: "Snapshot"},

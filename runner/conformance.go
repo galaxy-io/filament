@@ -8,6 +8,7 @@ import (
 	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/pipeline"
 	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 )
 
@@ -17,8 +18,13 @@ import (
 // open, because a sink's bounds may depend on its configuration.
 func conformanceFor(spec filament.RunSpec, src filament.Source, snk filament.Sink) *pipeline.Conformance {
 	c := &pipeline.Conformance{
-		From: filament.TypeProfileOf(src, src.Spec().Types),
-		To:   filament.TypeProfileOf(snk, snk.Spec().Types),
+		Reviews:     spec.SchemaReviews,
+		ReviewScope: filament.SchemaReviewScope(spec.Tenant, spec.PipelineID, spec.CheckpointRoute, spec.SourceConnectionID, spec.SinkConnectionID, spec.Sink),
+		From:        filament.TypeProfileOf(src, src.Spec().Types),
+		To:          filament.TypeProfileOf(snk, snk.Spec().Types),
+	}
+	if policy, ok := snk.(filament.SchemaPolicySink); ok {
+		c.SafeWiden = policy.SchemaPolicy() == schema.SafeWiden
 	}
 	if spec.Options.DisableConformance {
 		c.Mode = conform.Enforce

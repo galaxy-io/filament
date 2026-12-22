@@ -34,6 +34,7 @@ import type {
 import { PipelineCanvasNodeType } from "@/pages/pipelines/canvas/types";
 import { usePipelineNodeConfig } from "@/pages/pipelines/components/node/hooks/usePipelineNodeConfig";
 import PipelineNodeConfigFields from "@/pages/pipelines/components/node/PipelineNodeConfigFields";
+import { isPipelineSchemaConnector } from "@/pages/pipelines/components/schema/rules";
 
 import { formatIdentifier } from "@/utils/naming";
 
@@ -71,7 +72,13 @@ const PipelineCanvasPanelNodeDetail: FC<PipelineCanvasPanelNodeDetailProps> = ({
     : undefined;
 
   const configValue = node.data.config ?? {};
-  const nodeConfig = usePipelineNodeConfig(connection, kind, configValue, defaultSchema);
+  const nodeConfig = usePipelineNodeConfig(
+    connection,
+    kind,
+    configValue,
+    defaultSchema,
+    isPipelineSchemaConnector(upstreamConnection?.connector),
+  );
 
   return (
     <>

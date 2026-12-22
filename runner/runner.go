@@ -196,6 +196,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	if incremental, checkpointed := partitionCheckpointing(spec); plan.RequiresCDC || len(incremental) > 0 || len(checkpointed) > 0 {
 		spec.Options.SnapshotParallelism = 1
 	}
+	emitPendingTables(em, spec)
 	// Resource preparation is part of the run's visible work. Announce resources
 	// before schema discovery and destination DDL so observers do not show an
 	// active run with every resource still waiting during a slow sink startup.
@@ -281,13 +282,20 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	// Keep the original selection for terminal facts and isolate failed
 	// destinations from DDL, cursor resets and extraction.
 	readSpec := spec
-	if err := ensureSchemas(extractCtx, snk, &readSpec, schemas, transformDef, contracts, conformance, p); err != nil {
+	if err := ensureSchemas(extractCtx, em, snk, &readSpec, schemas, transformDef, contracts, conformance, p); err != nil {
 		abortSink(ctx, deps, snk)
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
 		err = telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("ensure schema: %w", err))
 		if q := p.Quarantined(); len(q) > 0 {
+			if failed, pending := splitQuarantine(q); len(failed) == 0 && allQuarantined(spec.Resources, q) {
+				for _, res := range pending {
+					em.reviewHold(res, q[res].Err)
+				}
+				em.completedExcept(nil, q)
+				return nil
+			}
 			failedWithCauses(em, err, spec.Resources, q, false)
 			return nil
 		}
@@ -413,7 +421,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	}
 	publishCommitBytes(em, snk)
 	if len(quarantined) > 0 {
-		em.completedExcept(healthyResources(resources, quarantined), pipeline.QuarantinedResources(quarantined))
+		em.completedExcept(healthyResources(resources, quarantined), quarantined)
 	} else {
 		em.completed(resources)
 	}
