@@ -252,8 +252,8 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, dd
 	})
 }
 
-func (target mysqlSchemaTarget) truncate(ctx context.Context) error {
-	_, err := target.conn.ExecContext(ctx, "TRUNCATE TABLE "+target.qualified())
+func (t mysqlSchemaTarget) truncate(ctx context.Context) error {
+	_, err := t.conn.ExecContext(ctx, "TRUNCATE TABLE "+t.qualified())
 	return err
 }
 

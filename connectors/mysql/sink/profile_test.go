@@ -196,9 +196,12 @@ func TestDecimalSignednessWithLiveColumn(t *testing.T) {
 		native    string
 		precision int
 	}{
-		{"decimal(12,2)", 12}, {"decimal(12,2) unsigned", 12},
-		{"decimal(50,2)", 0}, {"decimal(50,2) unsigned", 0},
-		{"numeric(12,2)", 12}, {"", 0},
+		{"decimal(12,2)", 12},
+		{"decimal(12,2) unsigned", 12},
+		{"decimal(50,2)", 0},
+		{"decimal(50,2) unsigned", 0},
+		{"numeric(12,2)", 12},
+		{"", 0},
 	} {
 		for _, target := range []string{"decimal(12,2)", "decimal(12,2) unsigned"} {
 			t.Run(source.native+" to "+target, func(t *testing.T) {

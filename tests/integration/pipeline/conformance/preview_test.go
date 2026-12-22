@@ -96,10 +96,12 @@ func TestReviewPreservesEarlierMySQLReplacement(t *testing.T) {
 	sources, sinks := registry.NewSources(), registry.NewSinks()
 	sources.Register("postgres", func() filament.Source { return pgsource.New() })
 	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
-	spec := filament.RunSpec{Tenant: "t1", Run: "baseline", Resources: []string{"hold_a", "hold_b"},
+	spec := filament.RunSpec{
+		Tenant: "t1", Run: "baseline", Resources: []string{"hold_a", "hold_b"},
 		Source:        filament.Ref{Connector: "postgres", Config: map[string]any{"dsn": pg.DSN(), "schema": "public"}},
 		Sink:          filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.RootDSN, "database": "hold_snapshot", "schema_evolution": "safe_widen"}},
-		SchemaReviews: map[string]schema.Review{"hold_b": {Required: true}}}
+		SchemaReviews: map[string]schema.Review{"hold_b": {Required: true}},
+	}
 	if got := runPair(t, ctx, sources, sinks, spec); got.terminal != events.RunCompleted.Name() {
 		t.Fatal(got)
 	}
