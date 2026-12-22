@@ -123,5 +123,3 @@ export const PIPELINE_SCHEMA_REVIEW_NAME_WIDTH = 200;
 export const PIPELINE_SCHEMA_REVIEW_TITLE = "Review schema changes";
 
 export const PIPELINE_SCHEMA_UNSAVED_HINT = "Save or undo your edits first";
-
-export const PIPELINE_SCHEMA_RULES_TILE_SIZE = 24;

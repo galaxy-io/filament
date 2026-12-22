@@ -155,9 +155,8 @@ export const useObservabilitySearch = () =>
 | `useObservabilitySearch` | dashboard view state, with defaults applied |
 | `usePipelineSearch`, `usePipelineCanvasSearch`, `usePipelineHistorySearch` | `version`, the canvas selection, expanded runs |
 | `usePipelineParams` | `{ id }` under `$id` |
-| `useTeamSearch` | the standalone Team page |
 
-`strict: false` returns the nearest match's raw search, which is why parsing in `select` matters. A parent reading a child's param gets a parsed value, not a raw string that TypeScript claims is validated. The host session is the exception, read with `useRouteContext({ from: "/_app" })` in `src/host/**`.
+`strict: false` returns the nearest match's raw search, which is why parsing in `select` matters. A parent reading a child's param gets a parsed value, not a raw string that TypeScript claims is validated. The host session is the exception, read with `useIdentitySession()` from `@galaxy-io/identity-ui/hooks` in `src/host/**`.
 
 ## Writing
 
@@ -189,11 +188,14 @@ Never write an absolute path (`to: "/pipelines"`) or a route id (`from: "/_app/â
 
 ## Auth in the tree (standalone only)
 
-- `__root` `beforeLoad` fetches `GetAuthConfig` once and puts `authConfig` in context.
-- `_app` `beforeLoad` returns `DEFAULT_SESSION` when `authConfig.issuer` is empty, otherwise fetches `GetSession` and redirects to `/login?returnTo=` **only** on `Code.Unauthenticated`. Any other error propagates, so an identity-provider outage renders the root error instead of a login page that blames the user.
-- Host code reads the session with `useRouteContext({ from: "/_app" })`. Seed avatars from `session.userId`, never from email or name.
-- `useSignOut` (`host/auth/hooks/useSignOut.ts`) calls the Logout RPC, navigates to `/login` with `replace`, then clears the query client.
-- Library code never reads the session. A library surface that depends on permissions asks the API (`useCanManageTeam`), and gates its query with `enabled` so a signed-out view sends nothing.
+Sign in, registration, invites, the account menu, Team and Service accounts come from `@galaxy-io/identity-ui`. The standalone host mounts them; the library never imports the package (it is a devDependency, and `check:package` keeps it out of `dist/`).
+
+- `host/identity/routes.ts` creates the package's route options once, with the host's query client and transport. `host/identity/constants.ts` holds `IDENTITY_CONFIG` (the Filament wordmark, the aside links, the CLI login command) and `IDENTITY_SETTINGS_BASE`. `App.tsx` wraps the router in `IdentityProvider`.
+- `__root` `beforeLoad` is `identity.loadConfig`: it fetches `GetAuthConfig` once and puts `authConfig` in context.
+- `_app` `beforeLoad` is `identity.requireSession`. It returns a signed-out session when `authConfig.issuer` is empty, otherwise fetches `GetSession` and redirects to `/login?returnTo=` **only** on `Code.Unauthenticated`. Any other error propagates, so an identity-provider outage renders an error instead of a login page that blames the user.
+- `login`, `register` and `invite.$token` spread the matching route options and take their component from the package's page entry. `settings/route.tsx` spreads `settingsLayoutRouteOptions`, which marks the base that `settings/team` and `settings/service-accounts` resolve against.
+- Host code reads the session with `useIdentitySession()` and signs out with `useIdentitySignOut()`. The account menu is `IdentityAccountMenu` (Filament passes its sidebar's collapsed state and the GitHub item), and the palette's Settings entries are `useIdentityCommandItems`.
+- Library code never reads the session. A library surface that depends on permissions asks the API, and gates its query with `enabled` so a signed-out view sends nothing.
 
 ## URL-driven overlays
 

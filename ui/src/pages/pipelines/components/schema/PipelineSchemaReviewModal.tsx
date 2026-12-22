@@ -4,6 +4,7 @@ import { styled } from "@linaria/react";
 import { CheckCircleIcon } from "@phosphor-icons/react";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import EmptyLayout from "@galaxy-io/dls/layout/EmptyLayout";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import Flex, { FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
@@ -31,8 +32,6 @@ import { usePipelineSchemaTableDetails } from "@/pages/pipelines/components/sche
 import { usePipelineSchemaTableEdit } from "@/pages/pipelines/components/schema/hooks/usePipelineSchemaTableEdit";
 import PipelineSchemaReviewModalGroup from "@/pages/pipelines/components/schema/PipelineSchemaReviewModalGroup";
 import { usePipelineHasUnsavedChanges } from "@/pages/pipelines/hooks/usePipelineHasUnsavedChanges";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { getErrorMessage } from "@/utils/errors";
 

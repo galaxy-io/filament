@@ -16,7 +16,10 @@ func (s *Source) Spec() filament.ConnectorSpec {
 		Version:      "2",
 		Types:        typeProfile,
 		Modes:        []filament.ReadMode{filament.ModeFull, filament.ModeIncremental, filament.ModeCDC},
-		Stream:       &filament.StreamCapabilities{Input: filament.InputChanges, EmitsOps: []filament.Operation{filament.OpInsert, filament.OpUpdate, filament.OpDelete}, Ordering: []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}, Delivery: filament.DeliveryReplayableAtLeastOnce},
+		// No ReplayRepeatable: a stream resumes from its GTID set on whichever
+		// server is primary, and after a failover the new primary may lack
+		// transactions the old one sent.
+		Stream: &filament.StreamCapabilities{Input: filament.InputChanges, EmitsOps: []filament.Operation{filament.OpInsert, filament.OpUpdate, filament.OpDelete}, Ordering: []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}, Delivery: filament.DeliveryReplayableAtLeastOnce},
 		SourcePolicies: filament.SourcePolicies(
 			filament.IngestionFullReplace,
 			filament.IngestionFullUpsert,

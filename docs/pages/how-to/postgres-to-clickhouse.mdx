@@ -149,6 +149,7 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
 
 ## Good to know
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Deletes</div>
@@ -171,6 +172,15 @@ You build two pipelines. One rebuilds small tables from scratch. The other reads
     <p>The ClickHouse user needs access to the <code>default</code> database, because Filament creates databases from there.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Deletes**: Incremental reads can't see a deleted row, and the ClickHouse sink doesn't support CDC. Schedule a full replace, or mark rows deleted with a `deleted_at` column.
+  - **Cursor index**: On a large table, an index on `(updated_at, id)` keeps incremental reads fast.
+  - **When rows appear**: A replace load becomes visible when the run commits. Append and upsert loads write to the live table, so rows appear during the run.
+  - **Schema changes**: New PostgreSQL columns are added to the ClickHouse tables. Type changes and dropped columns aren't applied.
+  - **Permissions**: The ClickHouse user needs access to the `default` database, because Filament creates databases from there.
+</Visibility>
 
 <Note>
   **Something not working?**

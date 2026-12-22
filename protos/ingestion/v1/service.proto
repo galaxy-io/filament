@@ -223,6 +223,12 @@ service IngestionService {
       kind: "pipeline"
       action: ACTION_CREATE
     };
+    option (latchkey.v1.requires) = {
+      kind: "connection"
+      action: ACTION_USE
+      id_field: "graph.nodes[].connection_id"
+      if_set: "graph"
+    };
   }
   rpc CreatePipelineVersion(CreatePipelineVersionRequest) returns (CreatePipelineVersionResponse) {
     option (latchkey.v1.requires) = {

@@ -1123,8 +1123,12 @@ type CreatePipelineRequest struct {
 	ExecutionMode ExecutionMode `protobuf:"varint,5,opt,name=execution_mode,json=executionMode,proto3,enum=ingestion.v1.ExecutionMode" json:"execution_mode,omitempty"`
 	// Defaults to false, which isolates resource failures in bounded runs.
 	FailOnError bool `protobuf:"varint,6,opt,name=fail_on_error,json=failOnError,proto3" json:"fail_on_error,omitempty"`
+	// graph is the first version, saved with the pipeline so a caller who may
+	// create but not update a pipeline is never left with an empty one. Omit it
+	// to create the pipeline with no version.
+	Graph *PipelineGraph `protobuf:"bytes,7,opt,name=graph,proto3" json:"graph,omitempty"`
 	// Defaults to false, which fits values to the sink's types and counts them.
-	DisableConformance bool `protobuf:"varint,7,opt,name=disable_conformance,json=disableConformance,proto3" json:"disable_conformance,omitempty"`
+	DisableConformance bool `protobuf:"varint,8,opt,name=disable_conformance,json=disableConformance,proto3" json:"disable_conformance,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -1199,6 +1203,13 @@ func (x *CreatePipelineRequest) GetFailOnError() bool {
 		return x.FailOnError
 	}
 	return false
+}
+
+func (x *CreatePipelineRequest) GetGraph() *PipelineGraph {
+	if x != nil {
+		return x.Graph
+	}
+	return nil
 }
 
 func (x *CreatePipelineRequest) GetDisableConformance() bool {
@@ -2360,15 +2371,16 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"\x06config\x18\x03 \x01(\v2$.ingestion.v1.PipelineScheduleConfigR\x06config\x12 \n" +
 	"\fnext_fire_at\x18\x04 \x01(\x03R\n" +
 	"nextFireAt\x12\"\n" +
-	"\rlast_fired_at\x18\x05 \x01(\x03R\vlastFiredAt\"\xfe\x02\n" +
+	"\rlast_fired_at\x18\x05 \x01(\x03R\vlastFiredAt\"\xb1\x03\n" +
 	"\x15CreatePipelineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12@\n" +
 	"\bschedule\x18\x03 \x01(\v2$.ingestion.v1.PipelineScheduleConfigR\bschedule\x12T\n" +
 	"\x14worker_configuration\x18\x04 \x01(\v2!.ingestion.v1.WorkerConfigurationR\x13workerConfiguration\x12B\n" +
 	"\x0eexecution_mode\x18\x05 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12\"\n" +
-	"\rfail_on_error\x18\x06 \x01(\bR\vfailOnError\x12/\n" +
-	"\x13disable_conformance\x18\a \x01(\bR\x12disableConformance\"\x88\x01\n" +
+	"\rfail_on_error\x18\x06 \x01(\bR\vfailOnError\x121\n" +
+	"\x05graph\x18\a \x01(\v2\x1b.ingestion.v1.PipelineGraphR\x05graph\x12/\n" +
+	"\x13disable_conformance\x18\b \x01(\bR\x12disableConformance\"\x88\x01\n" +
 	"\x16CreatePipelineResponse\x122\n" +
 	"\bpipeline\x18\x01 \x01(\v2\x16.ingestion.v1.PipelineR\bpipeline\x12:\n" +
 	"\bschedule\x18\x02 \x01(\v2\x1e.ingestion.v1.PipelineScheduleR\bschedule\"\x82\x01\n" +
@@ -2544,32 +2556,33 @@ var file_ingestion_v1_pipelines_proto_depIdxs = []int32{
 	10, // 25: ingestion.v1.CreatePipelineRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
 	41, // 26: ingestion.v1.CreatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
 	42, // 27: ingestion.v1.CreatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	9,  // 28: ingestion.v1.CreatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
-	11, // 29: ingestion.v1.CreatePipelineResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
-	10, // 30: ingestion.v1.CreatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
-	11, // 31: ingestion.v1.CreatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
-	10, // 32: ingestion.v1.UpdatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
-	11, // 33: ingestion.v1.UpdatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
-	7,  // 34: ingestion.v1.CreatePipelineVersionRequest.graph:type_name -> ingestion.v1.PipelineGraph
-	8,  // 35: ingestion.v1.CreatePipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
-	41, // 36: ingestion.v1.UpdatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
-	42, // 37: ingestion.v1.UpdatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	9,  // 38: ingestion.v1.UpdatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
-	9,  // 39: ingestion.v1.GetPipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
-	8,  // 40: ingestion.v1.GetPipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
-	43, // 41: ingestion.v1.ListPipelineVersionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	44, // 42: ingestion.v1.ListPipelineVersionsRequest.sorting:type_name -> ingestion.v1.SortingRequest
-	8,  // 43: ingestion.v1.ListPipelineVersionsResponse.versions:type_name -> ingestion.v1.PipelineVersion
-	45, // 44: ingestion.v1.ListPipelineVersionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	43, // 45: ingestion.v1.ListPipelinesRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	44, // 46: ingestion.v1.ListPipelinesRequest.sorting:type_name -> ingestion.v1.SortingRequest
-	9,  // 47: ingestion.v1.ListPipelinesResponse.pipelines:type_name -> ingestion.v1.Pipeline
-	45, // 48: ingestion.v1.ListPipelinesResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	49, // [49:49] is the sub-list for method output_type
-	49, // [49:49] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	7,  // 28: ingestion.v1.CreatePipelineRequest.graph:type_name -> ingestion.v1.PipelineGraph
+	9,  // 29: ingestion.v1.CreatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
+	11, // 30: ingestion.v1.CreatePipelineResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
+	10, // 31: ingestion.v1.CreatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
+	11, // 32: ingestion.v1.CreatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
+	10, // 33: ingestion.v1.UpdatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
+	11, // 34: ingestion.v1.UpdatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
+	7,  // 35: ingestion.v1.CreatePipelineVersionRequest.graph:type_name -> ingestion.v1.PipelineGraph
+	8,  // 36: ingestion.v1.CreatePipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
+	41, // 37: ingestion.v1.UpdatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
+	42, // 38: ingestion.v1.UpdatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	9,  // 39: ingestion.v1.UpdatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
+	9,  // 40: ingestion.v1.GetPipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
+	8,  // 41: ingestion.v1.GetPipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
+	43, // 42: ingestion.v1.ListPipelineVersionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	44, // 43: ingestion.v1.ListPipelineVersionsRequest.sorting:type_name -> ingestion.v1.SortingRequest
+	8,  // 44: ingestion.v1.ListPipelineVersionsResponse.versions:type_name -> ingestion.v1.PipelineVersion
+	45, // 45: ingestion.v1.ListPipelineVersionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	43, // 46: ingestion.v1.ListPipelinesRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	44, // 47: ingestion.v1.ListPipelinesRequest.sorting:type_name -> ingestion.v1.SortingRequest
+	9,  // 48: ingestion.v1.ListPipelinesResponse.pipelines:type_name -> ingestion.v1.Pipeline
+	45, // 49: ingestion.v1.ListPipelinesResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	50, // [50:50] is the sub-list for method output_type
+	50, // [50:50] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_v1_pipelines_proto_init() }

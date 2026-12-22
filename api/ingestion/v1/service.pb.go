@@ -25,7 +25,7 @@ var File_ingestion_v1_service_proto protoreflect.FileDescriptor
 
 const file_ingestion_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1aingestion/v1/service.proto\x12\fingestion.v1\x1a\x1aingestion/v1/alchemy.proto\x1a\x1fingestion/v1/capabilities.proto\x1a\x1eingestion/v1/connections.proto\x1a\x1dingestion/v1/connectors.proto\x1a\x1cingestion/v1/notifiers.proto\x1a\x1cingestion/v1/pipelines.proto\x1a\x17ingestion/v1/runs.proto\x1a\"ingestion/v1/transformations.proto\x1a\x1aingestion/v1/version.proto\x1a\x1bingestion/v1/webhooks.proto\x1a\x19latchkey/v1/options.proto2\xff+\n" +
+	"\x1aingestion/v1/service.proto\x12\fingestion.v1\x1a\x1aingestion/v1/alchemy.proto\x1a\x1fingestion/v1/capabilities.proto\x1a\x1eingestion/v1/connections.proto\x1a\x1dingestion/v1/connectors.proto\x1a\x1cingestion/v1/notifiers.proto\x1a\x1cingestion/v1/pipelines.proto\x1a\x17ingestion/v1/runs.proto\x1a\"ingestion/v1/transformations.proto\x1a\x1aingestion/v1/version.proto\x1a\x1bingestion/v1/webhooks.proto\x1a\x19latchkey/v1/options.proto2\xb6,\n" +
 	"\x10IngestionService\x12n\n" +
 	"\x0eListConnectors\x12#.ingestion.v1.ListConnectorsRequest\x1a$.ingestion.v1.ListConnectorsResponse\"\x11\x92\xb5\x18\r\n" +
 	"\tconnector\x10\x01\x12h\n" +
@@ -84,9 +84,11 @@ const file_ingestion_v1_service_proto_rawDesc = "" +
 	"\x14ListAlchemyFunctions\x12).ingestion.v1.ListAlchemyFunctionsRequest\x1a*.ingestion.v1.ListAlchemyFunctionsResponse\"\x10\x92\xb5\x18\f\n" +
 	"\bpipeline\x10\x01\x12y\n" +
 	"\x12GetAlchemyFunction\x12'.ingestion.v1.GetAlchemyFunctionRequest\x1a(.ingestion.v1.GetAlchemyFunctionResponse\"\x10\x92\xb5\x18\f\n" +
-	"\bpipeline\x10\x01\x12m\n" +
-	"\x0eCreatePipeline\x12#.ingestion.v1.CreatePipelineRequest\x1a$.ingestion.v1.CreatePipelineResponse\"\x10\x92\xb5\x18\f\n" +
-	"\bpipeline\x10\x02\x12\xbe\x01\n" +
+	"\bpipeline\x10\x01\x12\xa3\x01\n" +
+	"\x0eCreatePipeline\x12#.ingestion.v1.CreatePipelineRequest\x1a$.ingestion.v1.CreatePipelineResponse\"F\x92\xb5\x18\f\n" +
+	"\bpipeline\x10\x02\x92\xb5\x182\n" +
+	"\n" +
+	"connection\x10\x06\x1a\x1bgraph.nodes[].connection_id*\x05graph\x12\xbe\x01\n" +
 	"\x15CreatePipelineVersion\x12*.ingestion.v1.CreatePipelineVersionRequest\x1a+.ingestion.v1.CreatePipelineVersionResponse\"L\x92\xb5\x18\x19\n" +
 	"\bpipeline\x10\x03\x1a\vpipeline_id\x92\xb5\x18+\n" +
 	"\n" +
