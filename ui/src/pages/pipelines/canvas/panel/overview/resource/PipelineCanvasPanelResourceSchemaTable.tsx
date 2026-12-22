@@ -1,13 +1,9 @@
 import { type FC, useMemo } from "react";
 
-import { styled } from "@linaria/react";
-
-import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import InfiniteTable, { InfiniteTableSize } from "@galaxy-io/dls/table/InfiniteTable";
 import type { TableColumn } from "@galaxy-io/dls/table/types";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
-import { t } from "@galaxy-io/dls/theme/tokens/t";
 
 import type { ResourceColumn } from "@/gen/ingestion/v1/connectors_pb";
 
@@ -15,20 +11,7 @@ import { PIPELINE_RESOURCE_COLUMNS_TABLE_INSET } from "@/pages/pipelines/compone
 import { formatPipelineSchemaColumnType } from "@/pages/pipelines/components/schema/changes";
 import type { PipelineSchemaColumns } from "@/pages/pipelines/components/schema/types";
 
-const SOURCE_COLUMN_WIDTH = 116;
-const DESTINATION_COLUMN_WIDTH = 120;
-
-const TypeChip = styled(Chip)`
-  && {
-    --gx-chip-padding: ${t.space[4]};
-  }
-
-  && * {
-    font-family: ${t.font.mono.family};
-    font-size: ${t.font.mono.size.body_sm};
-    letter-spacing: normal;
-  }
-`;
+const TYPE_COLUMN_WIDTH = 116;
 
 interface SchemaTableRow {
   name: ResourceColumn["name"];
@@ -58,10 +41,12 @@ const SCHEMA_TABLE_COLUMNS: TableColumn<SchemaTableRow>[] = [
   {
     id: "source",
     header: "Source",
-    width: SOURCE_COLUMN_WIDTH,
+    width: TYPE_COLUMN_WIDTH,
     cell: ({ row }) =>
       row.isRemoved ? (
-        <Chip label="Removed" variant={ChipVariant.TERTIARY} size={ChipSize.SMALL} />
+        <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY} lineClamp={1}>
+          Removed
+        </Text>
       ) : (
         <Text
           size={TextSize.BODY_SM}
@@ -76,24 +61,27 @@ const SCHEMA_TABLE_COLUMNS: TableColumn<SchemaTableRow>[] = [
   {
     id: "destination",
     header: "Destination",
-    width: DESTINATION_COLUMN_WIDTH,
+    width: TYPE_COLUMN_WIDTH,
     cell: ({ row }) => {
       if (!row.isSelected && !row.isRemoved) {
-        return <Chip label="Excluded" variant={ChipVariant.TERTIARY} size={ChipSize.SMALL} />;
+        return (
+          <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY} lineClamp={1}>
+            Excluded
+          </Text>
+        );
       }
       if (!row.destination) {
-        return <Chip label="Pending" variant={ChipVariant.WARNING} size={ChipSize.SMALL} />;
-      }
-      if (row.isChanged) {
         return (
-          <TypeChip label={row.destination} variant={ChipVariant.WARNING} size={ChipSize.SMALL} />
+          <Text size={TextSize.BODY_SM} variant={TextVariant.WARNING} lineClamp={1}>
+            Pending
+          </Text>
         );
       }
       return (
         <Text
           size={TextSize.BODY_SM}
           family={FontFamily.MONO}
-          variant={TextVariant.TERTIARY}
+          variant={row.isChanged ? TextVariant.WARNING : TextVariant.TERTIARY}
           lineClamp={1}
         >
           {row.destination}
