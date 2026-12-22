@@ -12,6 +12,7 @@ import PipelineSettingsPageGeneral from "@/pages/pipelines/settings/PipelineSett
 import PipelineSettingsPageNotifications from "@/pages/pipelines/settings/PipelineSettingsPageNotifications";
 import PipelineSettingsPageResourceFailures from "@/pages/pipelines/settings/PipelineSettingsPageResourceFailures";
 import PipelineSettingsPageSchedule from "@/pages/pipelines/settings/PipelineSettingsPageSchedule";
+import PipelineSettingsPageSchema from "@/pages/pipelines/settings/PipelineSettingsPageSchema";
 
 import { usePipelineParams } from "@/module/hooks";
 
@@ -36,10 +37,14 @@ const PipelineSettingsPage: FC = () => {
         gap={12}
         padding={16}
         minWidth={400}
-        maxWidth={640}
+        maxWidth={880}
       >
         <PipelineSettingsPageGeneral key={`${data.pipeline.name}:${data.pipeline.description}`} />
         <PipelineSettingsPageSchedule />
+        <PipelineSettingsPageSchema
+          key={data.pipeline.currentVersion?.id}
+          pipeline={data.pipeline}
+        />
         <PipelineSettingsPageNotifications />
         <PipelineSettingsPageResourceFailures key={String(data.pipeline.failOnError)} />
         <PipelineSettingsPageConformance

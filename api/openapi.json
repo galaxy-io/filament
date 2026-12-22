@@ -6,6 +6,69 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/ingestion.v1.IngestionService/CheckPipelineSchema": {
+      "post": {
+        "tags": [
+          "ingestion.v1.IngestionService"
+        ],
+        "summary": "CheckPipelineSchema",
+        "description": "Runs; compile + submit a pipeline, then list / snapshot / signal.",
+        "operationId": "ingestion.v1.IngestionService.CheckPipelineSchema",
+        "parameters": [
+          {
+            "name": "Connect-Protocol-Version",
+            "in": "header",
+            "description": "Define the version of the Connect protocol",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/connect-protocol-version"
+            },
+            "example": 1
+          },
+          {
+            "name": "Connect-Timeout-Ms",
+            "in": "header",
+            "description": "Define the timeout, in ms",
+            "schema": {
+              "$ref": "#/components/schemas/connect-timeout-header"
+            },
+            "example": 1000
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ingestion.v1.CheckPipelineSchemaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/connect.error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ingestion.v1.CheckPipelineSchemaResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ingestion.v1.IngestionService/CreateConnection": {
       "post": {
         "tags": [
@@ -1625,6 +1688,68 @@
         }
       }
     },
+    "/ingestion.v1.IngestionService/ListSchemaReviews": {
+      "post": {
+        "tags": [
+          "ingestion.v1.IngestionService"
+        ],
+        "summary": "ListSchemaReviews",
+        "operationId": "ingestion.v1.IngestionService.ListSchemaReviews",
+        "parameters": [
+          {
+            "name": "Connect-Protocol-Version",
+            "in": "header",
+            "description": "Define the version of the Connect protocol",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/connect-protocol-version"
+            },
+            "example": 1
+          },
+          {
+            "name": "Connect-Timeout-Ms",
+            "in": "header",
+            "description": "Define the timeout, in ms",
+            "schema": {
+              "$ref": "#/components/schemas/connect-timeout-header"
+            },
+            "example": 1000
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ingestion.v1.ListSchemaReviewsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/connect.error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ingestion.v1.ListSchemaReviewsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ingestion.v1.IngestionService/ListTransformFunctions": {
       "post": {
         "tags": [
@@ -1756,7 +1881,6 @@
           "ingestion.v1.IngestionService"
         ],
         "summary": "RunPipeline",
-        "description": "Runs; compile + submit a pipeline, then list / snapshot / signal.",
         "operationId": "ingestion.v1.IngestionService.RunPipeline",
         "parameters": [
           {
@@ -2704,6 +2828,29 @@
         "additionalProperties": false,
         "description": "CandidateValue is one value the user may pick to satisfy a requirement."
       },
+      "ingestion.v1.CheckPipelineSchemaRequest": {
+        "type": "object",
+        "properties": {
+          "pipelineId": {
+            "type": "string",
+            "title": "pipeline_id"
+          }
+        },
+        "title": "CheckPipelineSchemaRequest",
+        "additionalProperties": false
+      },
+      "ingestion.v1.CheckPipelineSchemaResponse": {
+        "type": "object",
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "title": "checked",
+            "format": "int32"
+          }
+        },
+        "title": "CheckPipelineSchemaResponse",
+        "additionalProperties": false
+      },
       "ingestion.v1.ConfigField": {
         "type": "object",
         "properties": {
@@ -2781,6 +2928,11 @@
             "type": "string",
             "title": "public_key_field",
             "description": "public_key_field makes a secret field an SSH private key and names the\n sibling that receives its public half. The server generates the key when\n none is supplied."
+          },
+          "preservesContinuity": {
+            "type": "boolean",
+            "title": "preserves_continuity",
+            "description": "The connector guarantees edits to this field preserve stream identity."
           }
         },
         "title": "ConfigField",
@@ -3843,6 +3995,10 @@
           "runId": {
             "type": "string",
             "title": "run_id"
+          },
+          "includeSchemaHistory": {
+            "type": "boolean",
+            "title": "include_schema_history"
           }
         },
         "title": "GetRunRequest",
@@ -4328,6 +4484,46 @@
         "title": "ListRunsResponse",
         "additionalProperties": false
       },
+      "ingestion.v1.ListSchemaReviewsRequest": {
+        "type": "object",
+        "properties": {
+          "pipelineId": {
+            "type": "string",
+            "title": "pipeline_id"
+          },
+          "includeTransitions": {
+            "type": "boolean",
+            "title": "include_transitions"
+          },
+          "pendingOnly": {
+            "type": "boolean",
+            "title": "pending_only"
+          }
+        },
+        "title": "ListSchemaReviewsRequest",
+        "additionalProperties": false
+      },
+      "ingestion.v1.ListSchemaReviewsResponse": {
+        "type": "object",
+        "properties": {
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaReview"
+            },
+            "title": "reviews"
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaTransition"
+            },
+            "title": "transitions"
+          }
+        },
+        "title": "ListSchemaReviewsResponse",
+        "additionalProperties": false
+      },
       "ingestion.v1.ListTransformFunctionsRequest": {
         "type": "object",
         "properties": {
@@ -4477,7 +4673,8 @@
           "NOTIFIER_EVENT_RUN_FAILED",
           "NOTIFIER_EVENT_RUN_PARTIAL",
           "NOTIFIER_EVENT_RUN_CANCELED",
-          "NOTIFIER_EVENT_RUN_PAUSED"
+          "NOTIFIER_EVENT_RUN_PAUSED",
+          "NOTIFIER_EVENT_SCHEMA_REVIEW"
         ],
         "description": "NotifierEvent identifies an event kind a notifier can deliver. Unspecified is\n an input sentinel and cannot be persisted."
       },
@@ -5661,6 +5858,20 @@
             "title": "altered_values",
             "format": "int64",
             "description": "altered_values counts the values this run changed to fit the sink's\n types, across every resource. The run's resources carry the breakdown."
+          },
+          "pendingResources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "pending_resources"
+          },
+          "rejectedResources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "rejected_resources"
           }
         },
         "title": "RunInfo",
@@ -5770,6 +5981,14 @@
             },
             "title": "resources",
             "description": "resources limits a bounded run to these routed resources. Empty runs every\n routed resource. A continuous run, or a change-stream route named in part,\n always runs all of its resources, so such a subset is rejected."
+          },
+          "newGenerationTokens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "new_generation_tokens",
+            "description": "Confirms the exact generation changes returned by a previous failed precondition."
           }
         },
         "title": "RunPipelineRequest",
@@ -5871,6 +6090,13 @@
             "type": "string",
             "title": "at_seq",
             "format": "int64"
+          },
+          "schemaHistory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaRevision"
+            },
+            "title": "schema_history"
           }
         },
         "title": "RunSnapshot",
@@ -5888,9 +6114,244 @@
           "RUN_STATUS_CANCELED",
           "RUN_STATUS_PAUSED",
           "RUN_STATUS_PARTIAL",
-          "RUN_STATUS_SCHEDULED"
+          "RUN_STATUS_SCHEDULED",
+          "RUN_STATUS_AWAITING_REVIEW",
+          "RUN_STATUS_SCHEMA_REJECTED"
         ],
         "description": "RunStatus is the persisted lifecycle state of a run."
+      },
+      "ingestion.v1.SchemaColumn": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "name"
+          },
+          "type": {
+            "type": "string",
+            "title": "type"
+          },
+          "nullable": {
+            "type": "boolean",
+            "title": "nullable"
+          },
+          "primaryKey": {
+            "type": "boolean",
+            "title": "primary_key"
+          },
+          "precision": {
+            "type": "integer",
+            "title": "precision",
+            "format": "int32"
+          },
+          "scale": {
+            "type": "integer",
+            "title": "scale",
+            "format": "int32"
+          },
+          "length": {
+            "type": "string",
+            "title": "length",
+            "format": "int64"
+          },
+          "resolutionMicros": {
+            "type": "integer",
+            "title": "resolution_micros",
+            "format": "int32",
+            "description": "Microseconds per tick for time and timestamp columns. Zero means unspecified."
+          }
+        },
+        "title": "SchemaColumn",
+        "additionalProperties": false
+      },
+      "ingestion.v1.SchemaProposal": {
+        "type": "object",
+        "properties": {
+          "column": {
+            "type": "string",
+            "title": "column"
+          },
+          "kind": {
+            "type": "string",
+            "title": "kind"
+          },
+          "token": {
+            "type": "string",
+            "title": "token"
+          },
+          "allowed": {
+            "type": "boolean",
+            "title": "allowed"
+          }
+        },
+        "title": "SchemaProposal",
+        "additionalProperties": false
+      },
+      "ingestion.v1.SchemaReview": {
+        "type": "object",
+        "properties": {
+          "fromNode": {
+            "type": "string",
+            "title": "from_node"
+          },
+          "toNode": {
+            "type": "string",
+            "title": "to_node"
+          },
+          "runId": {
+            "type": "string",
+            "title": "run_id"
+          },
+          "revision": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ingestion.v1.SchemaRevision"
+              }
+            ],
+            "title": "revision"
+          },
+          "checkId": {
+            "type": "string",
+            "title": "check_id"
+          },
+          "proposals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaTransition"
+            },
+            "title": "proposals"
+          }
+        },
+        "title": "SchemaReview",
+        "additionalProperties": false
+      },
+      "ingestion.v1.SchemaRevision": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "type": "string",
+            "title": "resource"
+          },
+          "destination": {
+            "type": "string",
+            "title": "destination"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "outcome"
+          },
+          "policy": {
+            "type": "string",
+            "title": "policy"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "changes"
+          },
+          "source": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaColumn"
+            },
+            "title": "source"
+          },
+          "landed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaColumn"
+            },
+            "title": "landed"
+          },
+          "destinationBefore": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaColumn"
+            },
+            "title": "destination_before"
+          },
+          "inspected": {
+            "type": "boolean",
+            "title": "inspected"
+          },
+          "proposals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ingestion.v1.SchemaProposal"
+            },
+            "title": "proposals"
+          },
+          "reviewState": {
+            "type": "string",
+            "title": "review_state",
+            "description": "Latest matching decision. The preparation outcome stays immutable."
+          }
+        },
+        "title": "SchemaRevision",
+        "additionalProperties": false
+      },
+      "ingestion.v1.SchemaTransition": {
+        "type": "object",
+        "properties": {
+          "proposalId": {
+            "type": "string",
+            "title": "proposal_id"
+          },
+          "resource": {
+            "type": "string",
+            "title": "resource"
+          },
+          "column": {
+            "type": "string",
+            "title": "column"
+          },
+          "kind": {
+            "type": "string",
+            "title": "kind"
+          },
+          "state": {
+            "type": "string",
+            "title": "state"
+          },
+          "changedAt": {
+            "type": "string",
+            "title": "changed_at",
+            "format": "int64"
+          },
+          "actor": {
+            "type": "string",
+            "title": "actor"
+          },
+          "version": {
+            "type": "string",
+            "title": "version",
+            "format": "int64"
+          },
+          "runId": {
+            "type": "string",
+            "title": "run_id"
+          },
+          "checkId": {
+            "type": "string",
+            "title": "check_id"
+          },
+          "destination": {
+            "type": "string",
+            "title": "destination"
+          },
+          "route": {
+            "type": "string",
+            "title": "route"
+          },
+          "token": {
+            "type": "string",
+            "title": "token"
+          }
+        },
+        "title": "SchemaTransition",
+        "additionalProperties": false
       },
       "ingestion.v1.SignalRunRequest": {
         "type": "object",

@@ -9,6 +9,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/events"
+	schemadrift "github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 )
 
@@ -193,6 +194,9 @@ func (p *Pipeline) quarantine(f Failure, unprepared bool) error {
 	close(g.done)
 	g.mu.Unlock()
 
+	if unprepared && schemadrift.Held(f.Err) {
+		return nil
+	}
 	failed := p.quarantinedCount.Add(1)
 	if limit := p.policy.MaxFailedResources; limit > 0 && int(failed) > limit {
 		return fmt.Errorf("%d resources failed, more than the limit of %d: %w", failed, limit, f.Err)

@@ -63,8 +63,57 @@ func TestPreviewThenWiden(t *testing.T) {
 	if err != nil || revision.Outcome != "pending approval" || len(revision.Proposals) != 2 {
 		t.Fatalf("review %+v err %v", revision, err)
 	}
+	for _, p := range revision.Proposals {
+		review.Approved[p.Column] = p.Token
+	}
+	spec.SchemaReviews = map[string]schema.Review{name: review}
 	var width int
 	if err := my.RootDB.QueryRowContext(ctx, "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='schema_preview' AND TABLE_NAME='schema_preview_items' AND COLUMN_NAME='label'").Scan(&width); err != nil || width != 5 {
 		t.Fatalf("preview changed width %d, %v", width, err)
+	}
+	spec.Run = "widen"
+	if got := runPair(t, ctx, sources, sinks, spec); got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+		t.Fatal(got)
+	}
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='schema_preview' AND TABLE_NAME='schema_preview_items' AND COLUMN_NAME='label'").Scan(&width); err != nil || width != 32 {
+		t.Fatalf("approved width %d, %v", width, err)
+	}
+	var rows int
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT count(*) FROM schema_preview.schema_preview_items WHERE label='beyond five' AND amount=45678.1234").Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("widened data %d, %v", rows, err)
+	}
+}
+
+func TestReviewPreservesEarlierMySQLReplacement(t *testing.T) {
+	ctx := t.Context()
+	pg, my := testcontainers.SharedPostgres(t), testcontainers.SharedMySQL(t)
+	if _, err := pg.Pool().Exec(ctx, `CREATE TABLE hold_a (id integer PRIMARY KEY);
+ INSERT INTO hold_a VALUES (1);
+ CREATE TABLE hold_b (id integer PRIMARY KEY);
+ INSERT INTO hold_b VALUES (2);`); err != nil {
+		t.Fatal(err)
+	}
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("postgres", func() filament.Source { return pgsource.New() })
+	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
+	spec := filament.RunSpec{
+		Tenant: "t1", Run: "baseline", Resources: []string{"hold_a", "hold_b"},
+		Source:        filament.Ref{Connector: "postgres", Config: map[string]any{"dsn": pg.DSN(), "schema": "public"}},
+		Sink:          filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.RootDSN, "database": "hold_snapshot", "schema_evolution": "safe_widen"}},
+		SchemaReviews: map[string]schema.Review{"hold_b": {Required: true}},
+	}
+	if got := runPair(t, ctx, sources, sinks, spec); got.terminal != events.RunCompleted.Name() {
+		t.Fatal(got)
+	}
+	if _, err := pg.Pool().Exec(ctx, "DELETE FROM hold_a; ALTER TABLE hold_b ADD COLUMN extra integer"); err != nil {
+		t.Fatal(err)
+	}
+	spec.Run = "held"
+	if got := runPair(t, ctx, sources, sinks, spec); got.terminal != events.RunFailed.Name() || !strings.Contains(got.err, "review required") {
+		t.Fatal(got)
+	}
+	var id int
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT id FROM hold_snapshot.hold_a").Scan(&id); err != nil || id != 1 {
+		t.Fatalf("snapshot id=%d err=%v", id, err)
 	}
 }

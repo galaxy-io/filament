@@ -43,14 +43,15 @@ type Sink struct {
 // renderer, and the merge path's temp table and fold. resumable marks a
 // table whose writes are idempotent by key, so a resume must preserve its rows.
 type table struct {
-	model     rowmodel.Schema
-	input     *arrow.Schema
-	qualified string
-	idents    []string // quoted column names, schema order
-	keyIdx    []int    // primary-key positions in schema order
-	resumable bool
-	rows      *loader // LOAD DATA renderer over every column
-	json      []bool  // columns of type json, loaded through a utf8mb4 conversion
+	model              rowmodel.Schema
+	input              *arrow.Schema
+	qualified          string
+	idents             []string // quoted column names, schema order
+	keyIdx             []int    // primary-key positions in schema order
+	replacementPending bool
+	resumable          bool
+	rows               *loader // LOAD DATA renderer over every column
+	json               []bool  // columns of type json, loaded through a utf8mb4 conversion
 
 	// The merge path's temp table (its name, DDL, load columns and their JSON
 	// marks), the two statements that fold it, and the join delete of the
@@ -205,7 +206,7 @@ func (t *Sink) Abort(ctx context.Context) error {
 	// other Abort path.)
 	var cleanupErr error
 	for resource, tbl := range t.tables {
-		if t.modeFor(resource) != filament.WriteReplace || tbl.resumable {
+		if t.modeFor(resource) != filament.WriteReplace || tbl.resumable || tbl.replacementPending {
 			continue
 		}
 		if _, err := t.db.ExecContext(ctx, "TRUNCATE "+tbl.qualified); err != nil {

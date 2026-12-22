@@ -1,12 +1,16 @@
 package compile
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/structpb"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/runner"
 )
 
 // ValidatePatterns accepts a single wildcard per named template. Explicit
@@ -40,6 +44,48 @@ func ValidatePatternSource(e *ingestionv1.PipelineEdge, connector string) error 
 		return fmt.Errorf("%w: table patterns require a Postgres or MySQL source", ErrInvalid)
 	}
 	return nil
+}
+
+func (c *Compiler) expandTables(ctx context.Context, tenant filament.TenantID, pending map[string][]string, edges []*ingestionv1.PipelineEdge, nodes map[string]*ingestionv1.PipelineNode, connections map[string]filament.Connection) ([]*ingestionv1.PipelineEdge, error) {
+	if err := ValidatePatterns(edges); err != nil {
+		return nil, err
+	}
+	catalog := map[string][]filament.Resource{}
+	for _, e := range edges {
+		if e.GetIncludePattern() == "" {
+			continue
+		}
+		if _, ok := catalog[e.FromNode]; ok {
+			continue
+		}
+		ref, err := c.resolveNodeRef(ctx, nodes[e.FromNode], connections)
+		if err != nil {
+			return nil, err
+		}
+		if err := ValidatePatternSource(e, ref.Connector); err != nil {
+			return nil, err
+		}
+		// Deep-copy nested overlays before resolving secret paths. Never carry
+		// the discovery credentials into the durable submission.
+		cfg, err := filamentConfigCopy(ref.Config)
+		if err != nil {
+			return nil, err
+		}
+		ref.Config = cfg
+		spec := filament.RunSpec{Tenant: tenant, Source: ref}
+		if err := runner.ResolveConfigRefs(ctx, c.Secrets, &spec); err != nil {
+			return nil, err
+		}
+		resources, err := c.Worker.Discover(ctx, ref.Connector, filament.NewConfig(spec.Source.Config), filament.DiscoverOpts{Refresh: true})
+		if err != nil {
+			return nil, fmt.Errorf("discover tables for %q: %w", e.FromNode, err)
+		}
+		catalog[e.FromNode] = resources
+	}
+	if len(catalog) == 0 {
+		return edges, nil
+	}
+	return matchTables(edges, catalog, pending)
 }
 
 func matchTables(edges []*ingestionv1.PipelineEdge, catalog map[string][]filament.Resource, pending map[string][]string) ([]*ingestionv1.PipelineEdge, error) {
@@ -83,4 +129,12 @@ func matchTables(edges []*ingestionv1.PipelineEdge, catalog map[string][]filamen
 		return nil, err
 	}
 	return out, nil
+}
+
+func filamentConfigCopy(cfg map[string]any) (map[string]any, error) {
+	v, err := structpb.NewStruct(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return v.AsMap(), nil
 }

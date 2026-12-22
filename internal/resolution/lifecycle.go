@@ -35,7 +35,12 @@ type Entry struct {
 // proves the requested change landed. An empty diff alone proves nothing.
 func (e *Entry) reconcileMissing(p *filament.SchemaTransition, prior filament.SchemaRevision, o Origin) bool {
 	r := e.Revision
-	if p.State == Superseded || p.State == Rejected || p.State == Applied {
+	// Keep the last applied decision visible to the waiting run across
+	// clean checks. A new diff starts its own occurrence.
+	if p.State == Applied {
+		return p.Destination == r.Destination && len(r.Proposals) == 0 && (r.Outcome == "checked" || r.Outcome == "prepared")
+	}
+	if p.State == Superseded || p.State == Rejected {
 		return false
 	}
 	if p.State == Approved && p.Destination == r.Destination {

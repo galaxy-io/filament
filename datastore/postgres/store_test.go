@@ -1083,6 +1083,7 @@ func TestStore_ReplicationStreamLifecycleAndCheckpoints(t *testing.T) {
 	// A continuity-breaking edit creates a new stream generation and slot.
 	fork := reusedDesired
 	fork.ContinuityFingerprint = "changed-sink"
+	confirmGeneration(t, store, &fork)
 	forked, err := store.ResolveReplicationStream(ctx, fork)
 	if err != nil {
 		t.Fatalf("ResolveReplicationStream fork: %v", err)
@@ -1145,6 +1146,7 @@ func TestStore_ReplicationStreamAdmissionRollsBackOnRouteOverlap(t *testing.T) {
 	second.ID = replicationTwo
 	second.ConsumerName = "filament_60000000000040008000000000000002"
 	second.ContinuityFingerprint = "second"
+	confirmGeneration(t, store, &second)
 	err = store.CreateRunWithReplicationStream(ctx, filament.RunState{
 		Run: runHighWater, Tenant: tenantA, Status: filament.RunRequested,
 		Request: filament.RunRequest{

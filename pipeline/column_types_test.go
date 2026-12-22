@@ -8,6 +8,21 @@ import (
 	schemadrift "github.com/galaxy-io/filament/schema"
 )
 
+func TestPendingDoesNotConsumeFailureLimit(t *testing.T) {
+	p := New(Config{Failures: FailurePolicy{Isolate: true, MaxFailedResources: 1}})
+	for _, name := range []string{"a", "b"} {
+		if err := p.FailPreparation(name, &schemadrift.PendingError{BlockError: &schemadrift.BlockError{Resource: name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.FailPreparation("bad", &schemadrift.BlockError{Resource: "bad"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.FailPreparation("worse", &schemadrift.BlockError{Resource: "worse"}); err == nil {
+		t.Fatal("expected failure limit")
+	}
+}
+
 func TestCustomSizes(t *testing.T) {
 	actual := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{{Name: "name", Logical: rowmodel.LogicalString, Length: 10}, {Name: "cost", Logical: rowmodel.LogicalDecimal, Precision: 8, Scale: 2}}}
 	input := actual.Clone()
