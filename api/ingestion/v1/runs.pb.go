@@ -26,40 +26,46 @@ const (
 type RunStatus int32
 
 const (
-	RunStatus_RUN_STATUS_UNSPECIFIED RunStatus = 0
-	RunStatus_RUN_STATUS_REQUESTED   RunStatus = 1
-	RunStatus_RUN_STATUS_RUNNING     RunStatus = 2
-	RunStatus_RUN_STATUS_COMPLETED   RunStatus = 3
-	RunStatus_RUN_STATUS_FAILED      RunStatus = 4
-	RunStatus_RUN_STATUS_CANCELED    RunStatus = 5
-	RunStatus_RUN_STATUS_PAUSED      RunStatus = 6
-	RunStatus_RUN_STATUS_PARTIAL     RunStatus = 7
-	RunStatus_RUN_STATUS_SCHEDULED   RunStatus = 8
+	RunStatus_RUN_STATUS_UNSPECIFIED     RunStatus = 0
+	RunStatus_RUN_STATUS_REQUESTED       RunStatus = 1
+	RunStatus_RUN_STATUS_RUNNING         RunStatus = 2
+	RunStatus_RUN_STATUS_COMPLETED       RunStatus = 3
+	RunStatus_RUN_STATUS_FAILED          RunStatus = 4
+	RunStatus_RUN_STATUS_CANCELED        RunStatus = 5
+	RunStatus_RUN_STATUS_PAUSED          RunStatus = 6
+	RunStatus_RUN_STATUS_PARTIAL         RunStatus = 7
+	RunStatus_RUN_STATUS_SCHEDULED       RunStatus = 8
+	RunStatus_RUN_STATUS_AWAITING_REVIEW RunStatus = 9
+	RunStatus_RUN_STATUS_SCHEMA_REJECTED RunStatus = 10
 )
 
 // Enum value maps for RunStatus.
 var (
 	RunStatus_name = map[int32]string{
-		0: "RUN_STATUS_UNSPECIFIED",
-		1: "RUN_STATUS_REQUESTED",
-		2: "RUN_STATUS_RUNNING",
-		3: "RUN_STATUS_COMPLETED",
-		4: "RUN_STATUS_FAILED",
-		5: "RUN_STATUS_CANCELED",
-		6: "RUN_STATUS_PAUSED",
-		7: "RUN_STATUS_PARTIAL",
-		8: "RUN_STATUS_SCHEDULED",
+		0:  "RUN_STATUS_UNSPECIFIED",
+		1:  "RUN_STATUS_REQUESTED",
+		2:  "RUN_STATUS_RUNNING",
+		3:  "RUN_STATUS_COMPLETED",
+		4:  "RUN_STATUS_FAILED",
+		5:  "RUN_STATUS_CANCELED",
+		6:  "RUN_STATUS_PAUSED",
+		7:  "RUN_STATUS_PARTIAL",
+		8:  "RUN_STATUS_SCHEDULED",
+		9:  "RUN_STATUS_AWAITING_REVIEW",
+		10: "RUN_STATUS_SCHEMA_REJECTED",
 	}
 	RunStatus_value = map[string]int32{
-		"RUN_STATUS_UNSPECIFIED": 0,
-		"RUN_STATUS_REQUESTED":   1,
-		"RUN_STATUS_RUNNING":     2,
-		"RUN_STATUS_COMPLETED":   3,
-		"RUN_STATUS_FAILED":      4,
-		"RUN_STATUS_CANCELED":    5,
-		"RUN_STATUS_PAUSED":      6,
-		"RUN_STATUS_PARTIAL":     7,
-		"RUN_STATUS_SCHEDULED":   8,
+		"RUN_STATUS_UNSPECIFIED":     0,
+		"RUN_STATUS_REQUESTED":       1,
+		"RUN_STATUS_RUNNING":         2,
+		"RUN_STATUS_COMPLETED":       3,
+		"RUN_STATUS_FAILED":          4,
+		"RUN_STATUS_CANCELED":        5,
+		"RUN_STATUS_PAUSED":          6,
+		"RUN_STATUS_PARTIAL":         7,
+		"RUN_STATUS_SCHEDULED":       8,
+		"RUN_STATUS_AWAITING_REVIEW": 9,
+		"RUN_STATUS_SCHEMA_REJECTED": 10,
 	}
 )
 
@@ -533,9 +539,11 @@ type RunPipelineRequest struct {
 	// resources limits a bounded run to these routed resources. Empty runs every
 	// routed resource. A continuous run, or a change-stream route named in part,
 	// always runs all of its resources, so such a subset is rejected.
-	Resources     []string `protobuf:"bytes,6,rep,name=resources,proto3" json:"resources,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Resources []string `protobuf:"bytes,6,rep,name=resources,proto3" json:"resources,omitempty"`
+	// Confirms the exact generation changes returned by a previous failed precondition.
+	NewGenerationTokens []string `protobuf:"bytes,7,rep,name=new_generation_tokens,json=newGenerationTokens,proto3" json:"new_generation_tokens,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RunPipelineRequest) Reset() {
@@ -610,6 +618,74 @@ func (x *RunPipelineRequest) GetResources() []string {
 	return nil
 }
 
+func (x *RunPipelineRequest) GetNewGenerationTokens() []string {
+	if x != nil {
+		return x.NewGenerationTokens
+	}
+	return nil
+}
+
+// StreamContinuityReview accompanies a RunPipeline failed precondition.
+type StreamContinuityReview struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Route         string                 `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Token         string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamContinuityReview) Reset() {
+	*x = StreamContinuityReview{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamContinuityReview) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamContinuityReview) ProtoMessage() {}
+
+func (x *StreamContinuityReview) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamContinuityReview.ProtoReflect.Descriptor instead.
+func (*StreamContinuityReview) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StreamContinuityReview) GetRoute() string {
+	if x != nil {
+		return x.Route
+	}
+	return ""
+}
+
+func (x *StreamContinuityReview) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *StreamContinuityReview) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
 // PipelineEdgeRun ties one compiled pipeline edge to the run it produced.
 type PipelineEdgeRun struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -621,7 +697,7 @@ type PipelineEdgeRun struct {
 
 func (x *PipelineEdgeRun) Reset() {
 	*x = PipelineEdgeRun{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[4]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -633,7 +709,7 @@ func (x *PipelineEdgeRun) String() string {
 func (*PipelineEdgeRun) ProtoMessage() {}
 
 func (x *PipelineEdgeRun) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[4]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -646,7 +722,7 @@ func (x *PipelineEdgeRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PipelineEdgeRun.ProtoReflect.Descriptor instead.
 func (*PipelineEdgeRun) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{4}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PipelineEdgeRun) GetPipelineEdgeKey() string {
@@ -672,7 +748,7 @@ type RunPipelineResponse struct {
 
 func (x *RunPipelineResponse) Reset() {
 	*x = RunPipelineResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[5]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -684,7 +760,7 @@ func (x *RunPipelineResponse) String() string {
 func (*RunPipelineResponse) ProtoMessage() {}
 
 func (x *RunPipelineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[5]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -697,7 +773,7 @@ func (x *RunPipelineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunPipelineResponse.ProtoReflect.Descriptor instead.
 func (*RunPipelineResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{5}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RunPipelineResponse) GetEdgeRuns() []*PipelineEdgeRun {
@@ -709,19 +785,24 @@ func (x *RunPipelineResponse) GetEdgeRuns() []*PipelineEdgeRun {
 
 // RunResourceState reports progress for one resource in a run.
 type RunResourceState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ResourceName  string                 `protobuf:"bytes,1,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
-	Status        RunStatus              `protobuf:"varint,2,opt,name=status,proto3,enum=ingestion.v1.RunStatus" json:"status,omitempty"`
-	Records       int64                  `protobuf:"varint,3,opt,name=records,proto3" json:"records,omitempty"`
-	Bytes         int64                  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	ResourceName string                 `protobuf:"bytes,1,opt,name=resource_name,json=resourceName,proto3" json:"resource_name,omitempty"`
+	Status       RunStatus              `protobuf:"varint,2,opt,name=status,proto3,enum=ingestion.v1.RunStatus" json:"status,omitempty"`
+	Records      int64                  `protobuf:"varint,3,opt,name=records,proto3" json:"records,omitempty"`
+	Bytes        int64                  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	Error        string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// altered_values counts the values changed to fit the sink's types. It is
+	// a distinct count. One value may appear under several rules.
+	AlteredValues int64 `protobuf:"varint,6,opt,name=altered_values,json=alteredValues,proto3" json:"altered_values,omitempty"`
+	// conformed breaks altered_values down by column and rule.
+	Conformed     []*ConformedValues `protobuf:"bytes,7,rep,name=conformed,proto3" json:"conformed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunResourceState) Reset() {
 	*x = RunResourceState{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[6]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -733,7 +814,7 @@ func (x *RunResourceState) String() string {
 func (*RunResourceState) ProtoMessage() {}
 
 func (x *RunResourceState) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[6]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -746,7 +827,7 @@ func (x *RunResourceState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunResourceState.ProtoReflect.Descriptor instead.
 func (*RunResourceState) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{6}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RunResourceState) GetResourceName() string {
@@ -784,6 +865,101 @@ func (x *RunResourceState) GetError() string {
 	return ""
 }
 
+func (x *RunResourceState) GetAlteredValues() int64 {
+	if x != nil {
+		return x.AlteredValues
+	}
+	return 0
+}
+
+func (x *RunResourceState) GetConformed() []*ConformedValues {
+	if x != nil {
+		return x.Conformed
+	}
+	return nil
+}
+
+// ConformedValues counts the values one conformance rule altered in one
+// column. It carries no row values.
+type ConformedValues struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Column string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	// rule names what was altered and why, such as decimal.nan.
+	Rule string `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
+	// action is what the rule did to the value, such as null or round.
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	Values int64  `protobuf:"varint,4,opt,name=values,proto3" json:"values,omitempty"`
+	// Sum values minus repeated across rules to get the distinct total.
+	RepeatedValues int64 `protobuf:"varint,5,opt,name=repeated_values,json=repeatedValues,proto3" json:"repeated_values,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ConformedValues) Reset() {
+	*x = ConformedValues{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConformedValues) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConformedValues) ProtoMessage() {}
+
+func (x *ConformedValues) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConformedValues.ProtoReflect.Descriptor instead.
+func (*ConformedValues) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ConformedValues) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *ConformedValues) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
+func (x *ConformedValues) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ConformedValues) GetValues() int64 {
+	if x != nil {
+		return x.Values
+	}
+	return 0
+}
+
+func (x *ConformedValues) GetRepeatedValues() int64 {
+	if x != nil {
+		return x.RepeatedValues
+	}
+	return 0
+}
+
 // RunInfo is the run-level persisted state exposed by the API.
 type RunInfo struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -818,13 +994,18 @@ type RunInfo struct {
 	// failed_resources names the resources that failed in this run. A completed
 	// run with failed resources isolated them and committed the rest.
 	FailedResources []string `protobuf:"bytes,22,rep,name=failed_resources,json=failedResources,proto3" json:"failed_resources,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// altered_values counts the values this run changed to fit the sink's
+	// types, across every resource. The run's resources carry the breakdown.
+	AlteredValues     int64    `protobuf:"varint,23,opt,name=altered_values,json=alteredValues,proto3" json:"altered_values,omitempty"`
+	PendingResources  []string `protobuf:"bytes,24,rep,name=pending_resources,json=pendingResources,proto3" json:"pending_resources,omitempty"`
+	RejectedResources []string `protobuf:"bytes,25,rep,name=rejected_resources,json=rejectedResources,proto3" json:"rejected_resources,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RunInfo) Reset() {
 	*x = RunInfo{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -836,7 +1017,7 @@ func (x *RunInfo) String() string {
 func (*RunInfo) ProtoMessage() {}
 
 func (x *RunInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[7]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -849,7 +1030,7 @@ func (x *RunInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunInfo.ProtoReflect.Descriptor instead.
 func (*RunInfo) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{7}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RunInfo) GetTenantId() string {
@@ -1006,18 +1187,40 @@ func (x *RunInfo) GetFailedResources() []string {
 	return nil
 }
 
+func (x *RunInfo) GetAlteredValues() int64 {
+	if x != nil {
+		return x.AlteredValues
+	}
+	return 0
+}
+
+func (x *RunInfo) GetPendingResources() []string {
+	if x != nil {
+		return x.PendingResources
+	}
+	return nil
+}
+
+func (x *RunInfo) GetRejectedResources() []string {
+	if x != nil {
+		return x.RejectedResources
+	}
+	return nil
+}
+
 type RunSnapshot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           *RunInfo               `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
 	Resources     []*RunResourceState    `protobuf:"bytes,2,rep,name=resources,proto3" json:"resources,omitempty"`
 	AtSeq         uint64                 `protobuf:"varint,3,opt,name=at_seq,json=atSeq,proto3" json:"at_seq,omitempty"`
+	SchemaHistory []*SchemaRevision      `protobuf:"bytes,4,rep,name=schema_history,json=schemaHistory,proto3" json:"schema_history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSnapshot) Reset() {
 	*x = RunSnapshot{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1029,7 +1232,7 @@ func (x *RunSnapshot) String() string {
 func (*RunSnapshot) ProtoMessage() {}
 
 func (x *RunSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[8]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1042,7 +1245,7 @@ func (x *RunSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSnapshot.ProtoReflect.Descriptor instead.
 func (*RunSnapshot) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{8}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RunSnapshot) GetRun() *RunInfo {
@@ -1066,16 +1269,742 @@ func (x *RunSnapshot) GetAtSeq() uint64 {
 	return 0
 }
 
-type GetRunRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+func (x *RunSnapshot) GetSchemaHistory() []*SchemaRevision {
+	if x != nil {
+		return x.SchemaHistory
+	}
+	return nil
+}
+
+type SchemaRevision struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Resource          string                 `protobuf:"bytes,1,opt,name=resource,proto3" json:"resource,omitempty"`
+	Destination       string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	Outcome           string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Policy            string                 `protobuf:"bytes,4,opt,name=policy,proto3" json:"policy,omitempty"`
+	Changes           []string               `protobuf:"bytes,5,rep,name=changes,proto3" json:"changes,omitempty"`
+	Source            []*SchemaColumn        `protobuf:"bytes,6,rep,name=source,proto3" json:"source,omitempty"`
+	Landed            []*SchemaColumn        `protobuf:"bytes,7,rep,name=landed,proto3" json:"landed,omitempty"`
+	DestinationBefore []*SchemaColumn        `protobuf:"bytes,8,rep,name=destination_before,json=destinationBefore,proto3" json:"destination_before,omitempty"`
+	Inspected         bool                   `protobuf:"varint,9,opt,name=inspected,proto3" json:"inspected,omitempty"`
+	Proposals         []*SchemaProposal      `protobuf:"bytes,10,rep,name=proposals,proto3" json:"proposals,omitempty"`
+	// Latest matching decision. The preparation outcome stays immutable.
+	ReviewState   string `protobuf:"bytes,11,opt,name=review_state,json=reviewState,proto3" json:"review_state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
+func (x *SchemaRevision) Reset() {
+	*x = SchemaRevision{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SchemaRevision) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SchemaRevision) ProtoMessage() {}
+
+func (x *SchemaRevision) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SchemaRevision.ProtoReflect.Descriptor instead.
+func (*SchemaRevision) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SchemaRevision) GetResource() string {
+	if x != nil {
+		return x.Resource
+	}
+	return ""
+}
+
+func (x *SchemaRevision) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *SchemaRevision) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *SchemaRevision) GetPolicy() string {
+	if x != nil {
+		return x.Policy
+	}
+	return ""
+}
+
+func (x *SchemaRevision) GetChanges() []string {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+func (x *SchemaRevision) GetSource() []*SchemaColumn {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *SchemaRevision) GetLanded() []*SchemaColumn {
+	if x != nil {
+		return x.Landed
+	}
+	return nil
+}
+
+func (x *SchemaRevision) GetDestinationBefore() []*SchemaColumn {
+	if x != nil {
+		return x.DestinationBefore
+	}
+	return nil
+}
+
+func (x *SchemaRevision) GetInspected() bool {
+	if x != nil {
+		return x.Inspected
+	}
+	return false
+}
+
+func (x *SchemaRevision) GetProposals() []*SchemaProposal {
+	if x != nil {
+		return x.Proposals
+	}
+	return nil
+}
+
+func (x *SchemaRevision) GetReviewState() string {
+	if x != nil {
+		return x.ReviewState
+	}
+	return ""
+}
+
+type SchemaProposal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Column        string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Token         string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	Allowed       bool                   `protobuf:"varint,4,opt,name=allowed,proto3" json:"allowed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SchemaProposal) Reset() {
+	*x = SchemaProposal{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SchemaProposal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SchemaProposal) ProtoMessage() {}
+
+func (x *SchemaProposal) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SchemaProposal.ProtoReflect.Descriptor instead.
+func (*SchemaProposal) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SchemaProposal) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *SchemaProposal) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SchemaProposal) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *SchemaProposal) GetAllowed() bool {
+	if x != nil {
+		return x.Allowed
+	}
+	return false
+}
+
+type CheckPipelineSchemaRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PipelineId    string                 `protobuf:"bytes,1,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckPipelineSchemaRequest) Reset() {
+	*x = CheckPipelineSchemaRequest{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckPipelineSchemaRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckPipelineSchemaRequest) ProtoMessage() {}
+
+func (x *CheckPipelineSchemaRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckPipelineSchemaRequest.ProtoReflect.Descriptor instead.
+func (*CheckPipelineSchemaRequest) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *CheckPipelineSchemaRequest) GetPipelineId() string {
+	if x != nil {
+		return x.PipelineId
+	}
+	return ""
+}
+
+type CheckPipelineSchemaResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Checked       int32                  `protobuf:"varint,1,opt,name=checked,proto3" json:"checked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckPipelineSchemaResponse) Reset() {
+	*x = CheckPipelineSchemaResponse{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckPipelineSchemaResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckPipelineSchemaResponse) ProtoMessage() {}
+
+func (x *CheckPipelineSchemaResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckPipelineSchemaResponse.ProtoReflect.Descriptor instead.
+func (*CheckPipelineSchemaResponse) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *CheckPipelineSchemaResponse) GetChecked() int32 {
+	if x != nil {
+		return x.Checked
+	}
+	return 0
+}
+
+type SchemaTransition struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProposalId    string                 `protobuf:"bytes,1,opt,name=proposal_id,json=proposalId,proto3" json:"proposal_id,omitempty"`
+	Resource      string                 `protobuf:"bytes,2,opt,name=resource,proto3" json:"resource,omitempty"`
+	Column        string                 `protobuf:"bytes,3,opt,name=column,proto3" json:"column,omitempty"`
+	Kind          string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
+	State         string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	ChangedAt     int64                  `protobuf:"varint,6,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"`
+	Actor         string                 `protobuf:"bytes,7,opt,name=actor,proto3" json:"actor,omitempty"`
+	Version       int64                  `protobuf:"varint,8,opt,name=version,proto3" json:"version,omitempty"`
+	RunId         string                 `protobuf:"bytes,9,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	CheckId       string                 `protobuf:"bytes,10,opt,name=check_id,json=checkId,proto3" json:"check_id,omitempty"`
+	Destination   string                 `protobuf:"bytes,11,opt,name=destination,proto3" json:"destination,omitempty"`
+	Route         string                 `protobuf:"bytes,12,opt,name=route,proto3" json:"route,omitempty"`
+	Token         string                 `protobuf:"bytes,13,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SchemaTransition) Reset() {
+	*x = SchemaTransition{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SchemaTransition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SchemaTransition) ProtoMessage() {}
+
+func (x *SchemaTransition) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SchemaTransition.ProtoReflect.Descriptor instead.
+func (*SchemaTransition) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SchemaTransition) GetProposalId() string {
+	if x != nil {
+		return x.ProposalId
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetResource() string {
+	if x != nil {
+		return x.Resource
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetChangedAt() int64 {
+	if x != nil {
+		return x.ChangedAt
+	}
+	return 0
+}
+
+func (x *SchemaTransition) GetActor() string {
+	if x != nil {
+		return x.Actor
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *SchemaTransition) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetCheckId() string {
+	if x != nil {
+		return x.CheckId
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetRoute() string {
+	if x != nil {
+		return x.Route
+	}
+	return ""
+}
+
+func (x *SchemaTransition) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type ListSchemaReviewsRequest struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	PipelineId         string                 `protobuf:"bytes,1,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
+	IncludeTransitions bool                   `protobuf:"varint,3,opt,name=include_transitions,json=includeTransitions,proto3" json:"include_transitions,omitempty"`
+	PendingOnly        bool                   `protobuf:"varint,2,opt,name=pending_only,json=pendingOnly,proto3" json:"pending_only,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ListSchemaReviewsRequest) Reset() {
+	*x = ListSchemaReviewsRequest{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSchemaReviewsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSchemaReviewsRequest) ProtoMessage() {}
+
+func (x *ListSchemaReviewsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSchemaReviewsRequest.ProtoReflect.Descriptor instead.
+func (*ListSchemaReviewsRequest) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ListSchemaReviewsRequest) GetPipelineId() string {
+	if x != nil {
+		return x.PipelineId
+	}
+	return ""
+}
+
+func (x *ListSchemaReviewsRequest) GetIncludeTransitions() bool {
+	if x != nil {
+		return x.IncludeTransitions
+	}
+	return false
+}
+
+func (x *ListSchemaReviewsRequest) GetPendingOnly() bool {
+	if x != nil {
+		return x.PendingOnly
+	}
+	return false
+}
+
+type SchemaReview struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FromNode      string                 `protobuf:"bytes,1,opt,name=from_node,json=fromNode,proto3" json:"from_node,omitempty"`
+	ToNode        string                 `protobuf:"bytes,2,opt,name=to_node,json=toNode,proto3" json:"to_node,omitempty"`
+	RunId         string                 `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Revision      *SchemaRevision        `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	CheckId       string                 `protobuf:"bytes,5,opt,name=check_id,json=checkId,proto3" json:"check_id,omitempty"`
+	Proposals     []*SchemaTransition    `protobuf:"bytes,6,rep,name=proposals,proto3" json:"proposals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SchemaReview) Reset() {
+	*x = SchemaReview{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SchemaReview) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SchemaReview) ProtoMessage() {}
+
+func (x *SchemaReview) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SchemaReview.ProtoReflect.Descriptor instead.
+func (*SchemaReview) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SchemaReview) GetFromNode() string {
+	if x != nil {
+		return x.FromNode
+	}
+	return ""
+}
+
+func (x *SchemaReview) GetToNode() string {
+	if x != nil {
+		return x.ToNode
+	}
+	return ""
+}
+
+func (x *SchemaReview) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *SchemaReview) GetRevision() *SchemaRevision {
+	if x != nil {
+		return x.Revision
+	}
+	return nil
+}
+
+func (x *SchemaReview) GetCheckId() string {
+	if x != nil {
+		return x.CheckId
+	}
+	return ""
+}
+
+func (x *SchemaReview) GetProposals() []*SchemaTransition {
+	if x != nil {
+		return x.Proposals
+	}
+	return nil
+}
+
+type ListSchemaReviewsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Reviews       []*SchemaReview        `protobuf:"bytes,1,rep,name=reviews,proto3" json:"reviews,omitempty"`
+	Transitions   []*SchemaTransition    `protobuf:"bytes,2,rep,name=transitions,proto3" json:"transitions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSchemaReviewsResponse) Reset() {
+	*x = ListSchemaReviewsResponse{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSchemaReviewsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSchemaReviewsResponse) ProtoMessage() {}
+
+func (x *ListSchemaReviewsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSchemaReviewsResponse.ProtoReflect.Descriptor instead.
+func (*ListSchemaReviewsResponse) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListSchemaReviewsResponse) GetReviews() []*SchemaReview {
+	if x != nil {
+		return x.Reviews
+	}
+	return nil
+}
+
+func (x *ListSchemaReviewsResponse) GetTransitions() []*SchemaTransition {
+	if x != nil {
+		return x.Transitions
+	}
+	return nil
+}
+
+type SchemaColumn struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Name       string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Type       string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Nullable   bool                   `protobuf:"varint,3,opt,name=nullable,proto3" json:"nullable,omitempty"`
+	PrimaryKey bool                   `protobuf:"varint,4,opt,name=primary_key,json=primaryKey,proto3" json:"primary_key,omitempty"`
+	Precision  int32                  `protobuf:"varint,5,opt,name=precision,proto3" json:"precision,omitempty"`
+	Scale      int32                  `protobuf:"varint,6,opt,name=scale,proto3" json:"scale,omitempty"`
+	Length     int64                  `protobuf:"varint,7,opt,name=length,proto3" json:"length,omitempty"`
+	// Microseconds per tick for time and timestamp columns. Zero means unspecified.
+	ResolutionMicros int32 `protobuf:"varint,8,opt,name=resolution_micros,json=resolutionMicros,proto3" json:"resolution_micros,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SchemaColumn) Reset() {
+	*x = SchemaColumn{}
+	mi := &file_ingestion_v1_runs_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SchemaColumn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SchemaColumn) ProtoMessage() {}
+
+func (x *SchemaColumn) ProtoReflect() protoreflect.Message {
+	mi := &file_ingestion_v1_runs_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SchemaColumn.ProtoReflect.Descriptor instead.
+func (*SchemaColumn) Descriptor() ([]byte, []int) {
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SchemaColumn) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SchemaColumn) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *SchemaColumn) GetNullable() bool {
+	if x != nil {
+		return x.Nullable
+	}
+	return false
+}
+
+func (x *SchemaColumn) GetPrimaryKey() bool {
+	if x != nil {
+		return x.PrimaryKey
+	}
+	return false
+}
+
+func (x *SchemaColumn) GetPrecision() int32 {
+	if x != nil {
+		return x.Precision
+	}
+	return 0
+}
+
+func (x *SchemaColumn) GetScale() int32 {
+	if x != nil {
+		return x.Scale
+	}
+	return 0
+}
+
+func (x *SchemaColumn) GetLength() int64 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
+func (x *SchemaColumn) GetResolutionMicros() int32 {
+	if x != nil {
+		return x.ResolutionMicros
+	}
+	return 0
+}
+
+type GetRunRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	RunId                string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	IncludeSchemaHistory bool                   `protobuf:"varint,2,opt,name=include_schema_history,json=includeSchemaHistory,proto3" json:"include_schema_history,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
 func (x *GetRunRequest) Reset() {
 	*x = GetRunRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1087,7 +2016,7 @@ func (x *GetRunRequest) String() string {
 func (*GetRunRequest) ProtoMessage() {}
 
 func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[9]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1100,7 +2029,7 @@ func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunRequest.ProtoReflect.Descriptor instead.
 func (*GetRunRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{9}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetRunRequest) GetRunId() string {
@@ -1108,6 +2037,13 @@ func (x *GetRunRequest) GetRunId() string {
 		return x.RunId
 	}
 	return ""
+}
+
+func (x *GetRunRequest) GetIncludeSchemaHistory() bool {
+	if x != nil {
+		return x.IncludeSchemaHistory
+	}
+	return false
 }
 
 type GetRunResponse struct {
@@ -1119,7 +2055,7 @@ type GetRunResponse struct {
 
 func (x *GetRunResponse) Reset() {
 	*x = GetRunResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1131,7 +2067,7 @@ func (x *GetRunResponse) String() string {
 func (*GetRunResponse) ProtoMessage() {}
 
 func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[10]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1144,7 +2080,7 @@ func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunResponse.ProtoReflect.Descriptor instead.
 func (*GetRunResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{10}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetRunResponse) GetSnapshot() *RunSnapshot {
@@ -1172,7 +2108,7 @@ type ListRunsRequest struct {
 
 func (x *ListRunsRequest) Reset() {
 	*x = ListRunsRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1184,7 +2120,7 @@ func (x *ListRunsRequest) String() string {
 func (*ListRunsRequest) ProtoMessage() {}
 
 func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[11]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1197,7 +2133,7 @@ func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunsRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{11}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListRunsRequest) GetPipelineId() string {
@@ -1266,7 +2202,7 @@ type ListRunsResponse struct {
 
 func (x *ListRunsResponse) Reset() {
 	*x = ListRunsResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +2214,7 @@ func (x *ListRunsResponse) String() string {
 func (*ListRunsResponse) ProtoMessage() {}
 
 func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[12]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +2227,7 @@ func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunsResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{12}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListRunsResponse) GetRuns() []*RunInfo {
@@ -1321,7 +2257,7 @@ type SignalRunRequest struct {
 
 func (x *SignalRunRequest) Reset() {
 	*x = SignalRunRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +2269,7 @@ func (x *SignalRunRequest) String() string {
 func (*SignalRunRequest) ProtoMessage() {}
 
 func (x *SignalRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[13]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +2282,7 @@ func (x *SignalRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalRunRequest.ProtoReflect.Descriptor instead.
 func (*SignalRunRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{13}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SignalRunRequest) GetRunId() string {
@@ -1381,7 +2317,7 @@ type SignalRunResponse struct {
 
 func (x *SignalRunResponse) Reset() {
 	*x = SignalRunResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +2329,7 @@ func (x *SignalRunResponse) String() string {
 func (*SignalRunResponse) ProtoMessage() {}
 
 func (x *SignalRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[14]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +2342,7 @@ func (x *SignalRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalRunResponse.ProtoReflect.Descriptor instead.
 func (*SignalRunResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{14}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SignalRunResponse) GetExecutionStatus() *ExecutionStatus {
@@ -1428,7 +2364,7 @@ type TailRunRequest struct {
 
 func (x *TailRunRequest) Reset() {
 	*x = TailRunRequest{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1440,7 +2376,7 @@ func (x *TailRunRequest) String() string {
 func (*TailRunRequest) ProtoMessage() {}
 
 func (x *TailRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[15]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1453,7 +2389,7 @@ func (x *TailRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailRunRequest.ProtoReflect.Descriptor instead.
 func (*TailRunRequest) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{15}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TailRunRequest) GetRunId() string {
@@ -1489,7 +2425,7 @@ type RunEventFields struct {
 
 func (x *RunEventFields) Reset() {
 	*x = RunEventFields{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1501,7 +2437,7 @@ func (x *RunEventFields) String() string {
 func (*RunEventFields) ProtoMessage() {}
 
 func (x *RunEventFields) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[16]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1514,7 +2450,7 @@ func (x *RunEventFields) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEventFields.ProtoReflect.Descriptor instead.
 func (*RunEventFields) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{16}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RunEventFields) GetRecords() int64 {
@@ -1592,7 +2528,7 @@ type RunEvent struct {
 
 func (x *RunEvent) Reset() {
 	*x = RunEvent{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1604,7 +2540,7 @@ func (x *RunEvent) String() string {
 func (*RunEvent) ProtoMessage() {}
 
 func (x *RunEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[17]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +2553,7 @@ func (x *RunEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEvent.ProtoReflect.Descriptor instead.
 func (*RunEvent) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{17}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RunEvent) GetTenantId() string {
@@ -1685,7 +2621,7 @@ type TailRunResponse struct {
 
 func (x *TailRunResponse) Reset() {
 	*x = TailRunResponse{}
-	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1697,7 +2633,7 @@ func (x *TailRunResponse) String() string {
 func (*TailRunResponse) ProtoMessage() {}
 
 func (x *TailRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ingestion_v1_runs_proto_msgTypes[18]
+	mi := &file_ingestion_v1_runs_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1710,7 +2646,7 @@ func (x *TailRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailRunResponse.ProtoReflect.Descriptor instead.
 func (*TailRunResponse) Descriptor() ([]byte, []int) {
-	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{18}
+	return file_ingestion_v1_runs_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TailRunResponse) GetEvent() *RunEvent {
@@ -1747,7 +2683,7 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\x10checkpoint_every\x18\x06 \x01(\x05R\x0fcheckpointEvery\x12B\n" +
 	"\x0eexecution_mode\x18\a \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12'\n" +
 	"\rfail_on_error\x18\b \x01(\bH\x00R\vfailOnError\x88\x01\x01B\x10\n" +
-	"\x0e_fail_on_error\"\xab\x02\n" +
+	"\x0e_fail_on_error\"\xdf\x02\n" +
 	"\x12RunPipelineRequest\x12\x1f\n" +
 	"\vpipeline_id\x18\x01 \x01(\tR\n" +
 	"pipelineId\x12!\n" +
@@ -1755,18 +2691,31 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\aoptions\x18\x03 \x01(\v2\x18.ingestion.v1.RunOptionsR\aoptions\x12T\n" +
 	"\x14worker_configuration\x18\x04 \x01(\v2!.ingestion.v1.WorkerConfigurationR\x13workerConfiguration\x12)\n" +
 	"\x10resync_resources\x18\x05 \x03(\tR\x0fresyncResources\x12\x1c\n" +
-	"\tresources\x18\x06 \x03(\tR\tresources\"f\n" +
+	"\tresources\x18\x06 \x03(\tR\tresources\x122\n" +
+	"\x15new_generation_tokens\x18\a \x03(\tR\x13newGenerationTokens\"\\\n" +
+	"\x16StreamContinuityReview\x12\x14\n" +
+	"\x05route\x18\x01 \x01(\tR\x05route\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\"f\n" +
 	"\x0fPipelineEdgeRun\x12*\n" +
 	"\x11pipeline_edge_key\x18\x01 \x01(\tR\x0fpipelineEdgeKey\x12'\n" +
 	"\x03run\x18\x02 \x01(\v2\x15.ingestion.v1.RunInfoR\x03run\"Q\n" +
 	"\x13RunPipelineResponse\x12:\n" +
-	"\tedge_runs\x18\x01 \x03(\v2\x1d.ingestion.v1.PipelineEdgeRunR\bedgeRuns\"\xae\x01\n" +
+	"\tedge_runs\x18\x01 \x03(\v2\x1d.ingestion.v1.PipelineEdgeRunR\bedgeRuns\"\x92\x02\n" +
 	"\x10RunResourceState\x12#\n" +
 	"\rresource_name\x18\x01 \x01(\tR\fresourceName\x12/\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x17.ingestion.v1.RunStatusR\x06status\x12\x18\n" +
 	"\arecords\x18\x03 \x01(\x03R\arecords\x12\x14\n" +
 	"\x05bytes\x18\x04 \x01(\x03R\x05bytes\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05error\"\xc0\x06\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12%\n" +
+	"\x0ealtered_values\x18\x06 \x01(\x03R\ralteredValues\x12;\n" +
+	"\tconformed\x18\a \x03(\v2\x1d.ingestion.v1.ConformedValuesR\tconformed\"\x96\x01\n" +
+	"\x0fConformedValues\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x12\n" +
+	"\x04rule\x18\x02 \x01(\tR\x04rule\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12\x16\n" +
+	"\x06values\x18\x04 \x01(\x03R\x06values\x12'\n" +
+	"\x0frepeated_values\x18\x05 \x01(\x03R\x0erepeatedValues\"\xc3\a\n" +
 	"\aRunInfo\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1f\n" +
@@ -1795,13 +2744,83 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\x0eexecution_mode\x18\x13 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12H\n" +
 	"\x10execution_status\x18\x14 \x01(\v2\x1d.ingestion.v1.ExecutionStatusR\x0fexecutionStatus\x12\x1c\n" +
 	"\tresources\x18\x15 \x03(\tR\tresources\x12)\n" +
-	"\x10failed_resources\x18\x16 \x03(\tR\x0ffailedResources\"\x8b\x01\n" +
+	"\x10failed_resources\x18\x16 \x03(\tR\x0ffailedResources\x12%\n" +
+	"\x0ealtered_values\x18\x17 \x01(\x03R\ralteredValues\x12+\n" +
+	"\x11pending_resources\x18\x18 \x03(\tR\x10pendingResources\x12-\n" +
+	"\x12rejected_resources\x18\x19 \x03(\tR\x11rejectedResources\"\xd0\x01\n" +
 	"\vRunSnapshot\x12'\n" +
 	"\x03run\x18\x01 \x01(\v2\x15.ingestion.v1.RunInfoR\x03run\x12<\n" +
 	"\tresources\x18\x02 \x03(\v2\x1e.ingestion.v1.RunResourceStateR\tresources\x12\x15\n" +
-	"\x06at_seq\x18\x03 \x01(\x04R\x05atSeq\"&\n" +
+	"\x06at_seq\x18\x03 \x01(\x04R\x05atSeq\x12C\n" +
+	"\x0eschema_history\x18\x04 \x03(\v2\x1c.ingestion.v1.SchemaRevisionR\rschemaHistory\"\xca\x03\n" +
+	"\x0eSchemaRevision\x12\x1a\n" +
+	"\bresource\x18\x01 \x01(\tR\bresource\x12 \n" +
+	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x18\n" +
+	"\aoutcome\x18\x03 \x01(\tR\aoutcome\x12\x16\n" +
+	"\x06policy\x18\x04 \x01(\tR\x06policy\x12\x18\n" +
+	"\achanges\x18\x05 \x03(\tR\achanges\x122\n" +
+	"\x06source\x18\x06 \x03(\v2\x1a.ingestion.v1.SchemaColumnR\x06source\x122\n" +
+	"\x06landed\x18\a \x03(\v2\x1a.ingestion.v1.SchemaColumnR\x06landed\x12I\n" +
+	"\x12destination_before\x18\b \x03(\v2\x1a.ingestion.v1.SchemaColumnR\x11destinationBefore\x12\x1c\n" +
+	"\tinspected\x18\t \x01(\bR\tinspected\x12:\n" +
+	"\tproposals\x18\n" +
+	" \x03(\v2\x1c.ingestion.v1.SchemaProposalR\tproposals\x12!\n" +
+	"\freview_state\x18\v \x01(\tR\vreviewState\"l\n" +
+	"\x0eSchemaProposal\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\x12\x18\n" +
+	"\aallowed\x18\x04 \x01(\bR\aallowed\"=\n" +
+	"\x1aCheckPipelineSchemaRequest\x12\x1f\n" +
+	"\vpipeline_id\x18\x01 \x01(\tR\n" +
+	"pipelineId\"7\n" +
+	"\x1bCheckPipelineSchemaResponse\x12\x18\n" +
+	"\achecked\x18\x01 \x01(\x05R\achecked\"\xe0\x02\n" +
+	"\x10SchemaTransition\x12\x1f\n" +
+	"\vproposal_id\x18\x01 \x01(\tR\n" +
+	"proposalId\x12\x1a\n" +
+	"\bresource\x18\x02 \x01(\tR\bresource\x12\x16\n" +
+	"\x06column\x18\x03 \x01(\tR\x06column\x12\x12\n" +
+	"\x04kind\x18\x04 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x1d\n" +
+	"\n" +
+	"changed_at\x18\x06 \x01(\x03R\tchangedAt\x12\x14\n" +
+	"\x05actor\x18\a \x01(\tR\x05actor\x12\x18\n" +
+	"\aversion\x18\b \x01(\x03R\aversion\x12\x15\n" +
+	"\x06run_id\x18\t \x01(\tR\x05runId\x12\x19\n" +
+	"\bcheck_id\x18\n" +
+	" \x01(\tR\acheckId\x12 \n" +
+	"\vdestination\x18\v \x01(\tR\vdestination\x12\x14\n" +
+	"\x05route\x18\f \x01(\tR\x05route\x12\x14\n" +
+	"\x05token\x18\r \x01(\tR\x05token\"\x8f\x01\n" +
+	"\x18ListSchemaReviewsRequest\x12\x1f\n" +
+	"\vpipeline_id\x18\x01 \x01(\tR\n" +
+	"pipelineId\x12/\n" +
+	"\x13include_transitions\x18\x03 \x01(\bR\x12includeTransitions\x12!\n" +
+	"\fpending_only\x18\x02 \x01(\bR\vpendingOnly\"\xee\x01\n" +
+	"\fSchemaReview\x12\x1b\n" +
+	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12\x17\n" +
+	"\ato_node\x18\x02 \x01(\tR\x06toNode\x12\x15\n" +
+	"\x06run_id\x18\x03 \x01(\tR\x05runId\x128\n" +
+	"\brevision\x18\x04 \x01(\v2\x1c.ingestion.v1.SchemaRevisionR\brevision\x12\x19\n" +
+	"\bcheck_id\x18\x05 \x01(\tR\acheckId\x12<\n" +
+	"\tproposals\x18\x06 \x03(\v2\x1e.ingestion.v1.SchemaTransitionR\tproposals\"\x93\x01\n" +
+	"\x19ListSchemaReviewsResponse\x124\n" +
+	"\areviews\x18\x01 \x03(\v2\x1a.ingestion.v1.SchemaReviewR\areviews\x12@\n" +
+	"\vtransitions\x18\x02 \x03(\v2\x1e.ingestion.v1.SchemaTransitionR\vtransitions\"\xec\x01\n" +
+	"\fSchemaColumn\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1a\n" +
+	"\bnullable\x18\x03 \x01(\bR\bnullable\x12\x1f\n" +
+	"\vprimary_key\x18\x04 \x01(\bR\n" +
+	"primaryKey\x12\x1c\n" +
+	"\tprecision\x18\x05 \x01(\x05R\tprecision\x12\x14\n" +
+	"\x05scale\x18\x06 \x01(\x05R\x05scale\x12\x16\n" +
+	"\x06length\x18\a \x01(\x03R\x06length\x12+\n" +
+	"\x11resolution_micros\x18\b \x01(\x05R\x10resolutionMicros\"\\\n" +
 	"\rGetRunRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"G\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x124\n" +
+	"\x16include_schema_history\x18\x02 \x01(\bR\x14includeSchemaHistory\"G\n" +
 	"\x0eGetRunResponse\x125\n" +
 	"\bsnapshot\x18\x01 \x01(\v2\x19.ingestion.v1.RunSnapshotR\bsnapshot\"\xf7\x02\n" +
 	"\x0fListRunsRequest\x12\x1f\n" +
@@ -1855,7 +2874,7 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\x06fields\x18\a \x01(\v2\x1c.ingestion.v1.RunEventFieldsR\x06fields\x12\x1b\n" +
 	"\tis_replay\x18\b \x01(\bR\bisReplay\"?\n" +
 	"\x0fTailRunResponse\x12,\n" +
-	"\x05event\x18\x01 \x01(\v2\x16.ingestion.v1.RunEventR\x05event*\xec\x01\n" +
+	"\x05event\x18\x01 \x01(\v2\x16.ingestion.v1.RunEventR\x05event*\xac\x02\n" +
 	"\tRunStatus\x12\x1a\n" +
 	"\x16RUN_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RUN_STATUS_REQUESTED\x10\x01\x12\x16\n" +
@@ -1865,7 +2884,10 @@ const file_ingestion_v1_runs_proto_rawDesc = "" +
 	"\x13RUN_STATUS_CANCELED\x10\x05\x12\x15\n" +
 	"\x11RUN_STATUS_PAUSED\x10\x06\x12\x16\n" +
 	"\x12RUN_STATUS_PARTIAL\x10\a\x12\x18\n" +
-	"\x14RUN_STATUS_SCHEDULED\x10\b*\x80\x01\n" +
+	"\x14RUN_STATUS_SCHEDULED\x10\b\x12\x1e\n" +
+	"\x1aRUN_STATUS_AWAITING_REVIEW\x10\t\x12\x1e\n" +
+	"\x1aRUN_STATUS_SCHEMA_REJECTED\x10\n" +
+	"*\x80\x01\n" +
 	"\tRunSignal\x12\x1a\n" +
 	"\x16RUN_SIGNAL_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10RUN_SIGNAL_PAUSE\x10\x01\x12\x15\n" +
@@ -1902,69 +2924,90 @@ func file_ingestion_v1_runs_proto_rawDescGZIP() []byte {
 }
 
 var file_ingestion_v1_runs_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_ingestion_v1_runs_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_ingestion_v1_runs_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_ingestion_v1_runs_proto_goTypes = []any{
-	(RunStatus)(0),              // 0: ingestion.v1.RunStatus
-	(RunSignal)(0),              // 1: ingestion.v1.RunSignal
-	(ExecutionDesiredState)(0),  // 2: ingestion.v1.ExecutionDesiredState
-	(ExecutionObservedState)(0), // 3: ingestion.v1.ExecutionObservedState
-	(*ExecutionStatus)(nil),     // 4: ingestion.v1.ExecutionStatus
-	(*RatePolicy)(nil),          // 5: ingestion.v1.RatePolicy
-	(*RunOptions)(nil),          // 6: ingestion.v1.RunOptions
-	(*RunPipelineRequest)(nil),  // 7: ingestion.v1.RunPipelineRequest
-	(*PipelineEdgeRun)(nil),     // 8: ingestion.v1.PipelineEdgeRun
-	(*RunPipelineResponse)(nil), // 9: ingestion.v1.RunPipelineResponse
-	(*RunResourceState)(nil),    // 10: ingestion.v1.RunResourceState
-	(*RunInfo)(nil),             // 11: ingestion.v1.RunInfo
-	(*RunSnapshot)(nil),         // 12: ingestion.v1.RunSnapshot
-	(*GetRunRequest)(nil),       // 13: ingestion.v1.GetRunRequest
-	(*GetRunResponse)(nil),      // 14: ingestion.v1.GetRunResponse
-	(*ListRunsRequest)(nil),     // 15: ingestion.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),    // 16: ingestion.v1.ListRunsResponse
-	(*SignalRunRequest)(nil),    // 17: ingestion.v1.SignalRunRequest
-	(*SignalRunResponse)(nil),   // 18: ingestion.v1.SignalRunResponse
-	(*TailRunRequest)(nil),      // 19: ingestion.v1.TailRunRequest
-	(*RunEventFields)(nil),      // 20: ingestion.v1.RunEventFields
-	(*RunEvent)(nil),            // 21: ingestion.v1.RunEvent
-	(*TailRunResponse)(nil),     // 22: ingestion.v1.TailRunResponse
-	(ExecutionMode)(0),          // 23: ingestion.v1.ExecutionMode
-	(*WorkerConfiguration)(nil), // 24: ingestion.v1.WorkerConfiguration
-	(*PaginationRequest)(nil),   // 25: ingestion.v1.PaginationRequest
-	(*SortingRequest)(nil),      // 26: ingestion.v1.SortingRequest
-	(*PaginationResponse)(nil),  // 27: ingestion.v1.PaginationResponse
-	(*structpb.Struct)(nil),     // 28: google.protobuf.Struct
+	(RunStatus)(0),                      // 0: ingestion.v1.RunStatus
+	(RunSignal)(0),                      // 1: ingestion.v1.RunSignal
+	(ExecutionDesiredState)(0),          // 2: ingestion.v1.ExecutionDesiredState
+	(ExecutionObservedState)(0),         // 3: ingestion.v1.ExecutionObservedState
+	(*ExecutionStatus)(nil),             // 4: ingestion.v1.ExecutionStatus
+	(*RatePolicy)(nil),                  // 5: ingestion.v1.RatePolicy
+	(*RunOptions)(nil),                  // 6: ingestion.v1.RunOptions
+	(*RunPipelineRequest)(nil),          // 7: ingestion.v1.RunPipelineRequest
+	(*StreamContinuityReview)(nil),      // 8: ingestion.v1.StreamContinuityReview
+	(*PipelineEdgeRun)(nil),             // 9: ingestion.v1.PipelineEdgeRun
+	(*RunPipelineResponse)(nil),         // 10: ingestion.v1.RunPipelineResponse
+	(*RunResourceState)(nil),            // 11: ingestion.v1.RunResourceState
+	(*ConformedValues)(nil),             // 12: ingestion.v1.ConformedValues
+	(*RunInfo)(nil),                     // 13: ingestion.v1.RunInfo
+	(*RunSnapshot)(nil),                 // 14: ingestion.v1.RunSnapshot
+	(*SchemaRevision)(nil),              // 15: ingestion.v1.SchemaRevision
+	(*SchemaProposal)(nil),              // 16: ingestion.v1.SchemaProposal
+	(*CheckPipelineSchemaRequest)(nil),  // 17: ingestion.v1.CheckPipelineSchemaRequest
+	(*CheckPipelineSchemaResponse)(nil), // 18: ingestion.v1.CheckPipelineSchemaResponse
+	(*SchemaTransition)(nil),            // 19: ingestion.v1.SchemaTransition
+	(*ListSchemaReviewsRequest)(nil),    // 20: ingestion.v1.ListSchemaReviewsRequest
+	(*SchemaReview)(nil),                // 21: ingestion.v1.SchemaReview
+	(*ListSchemaReviewsResponse)(nil),   // 22: ingestion.v1.ListSchemaReviewsResponse
+	(*SchemaColumn)(nil),                // 23: ingestion.v1.SchemaColumn
+	(*GetRunRequest)(nil),               // 24: ingestion.v1.GetRunRequest
+	(*GetRunResponse)(nil),              // 25: ingestion.v1.GetRunResponse
+	(*ListRunsRequest)(nil),             // 26: ingestion.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),            // 27: ingestion.v1.ListRunsResponse
+	(*SignalRunRequest)(nil),            // 28: ingestion.v1.SignalRunRequest
+	(*SignalRunResponse)(nil),           // 29: ingestion.v1.SignalRunResponse
+	(*TailRunRequest)(nil),              // 30: ingestion.v1.TailRunRequest
+	(*RunEventFields)(nil),              // 31: ingestion.v1.RunEventFields
+	(*RunEvent)(nil),                    // 32: ingestion.v1.RunEvent
+	(*TailRunResponse)(nil),             // 33: ingestion.v1.TailRunResponse
+	(ExecutionMode)(0),                  // 34: ingestion.v1.ExecutionMode
+	(*WorkerConfiguration)(nil),         // 35: ingestion.v1.WorkerConfiguration
+	(*PaginationRequest)(nil),           // 36: ingestion.v1.PaginationRequest
+	(*SortingRequest)(nil),              // 37: ingestion.v1.SortingRequest
+	(*PaginationResponse)(nil),          // 38: ingestion.v1.PaginationResponse
+	(*structpb.Struct)(nil),             // 39: google.protobuf.Struct
 }
 var file_ingestion_v1_runs_proto_depIdxs = []int32{
 	2,  // 0: ingestion.v1.ExecutionStatus.desired_state:type_name -> ingestion.v1.ExecutionDesiredState
 	3,  // 1: ingestion.v1.ExecutionStatus.observed_state:type_name -> ingestion.v1.ExecutionObservedState
 	5,  // 2: ingestion.v1.RunOptions.rate_limit:type_name -> ingestion.v1.RatePolicy
-	23, // 3: ingestion.v1.RunOptions.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	34, // 3: ingestion.v1.RunOptions.execution_mode:type_name -> ingestion.v1.ExecutionMode
 	6,  // 4: ingestion.v1.RunPipelineRequest.options:type_name -> ingestion.v1.RunOptions
-	24, // 5: ingestion.v1.RunPipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
-	11, // 6: ingestion.v1.PipelineEdgeRun.run:type_name -> ingestion.v1.RunInfo
-	8,  // 7: ingestion.v1.RunPipelineResponse.edge_runs:type_name -> ingestion.v1.PipelineEdgeRun
+	35, // 5: ingestion.v1.RunPipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
+	13, // 6: ingestion.v1.PipelineEdgeRun.run:type_name -> ingestion.v1.RunInfo
+	9,  // 7: ingestion.v1.RunPipelineResponse.edge_runs:type_name -> ingestion.v1.PipelineEdgeRun
 	0,  // 8: ingestion.v1.RunResourceState.status:type_name -> ingestion.v1.RunStatus
-	0,  // 9: ingestion.v1.RunInfo.status:type_name -> ingestion.v1.RunStatus
-	23, // 10: ingestion.v1.RunInfo.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	4,  // 11: ingestion.v1.RunInfo.execution_status:type_name -> ingestion.v1.ExecutionStatus
-	11, // 12: ingestion.v1.RunSnapshot.run:type_name -> ingestion.v1.RunInfo
-	10, // 13: ingestion.v1.RunSnapshot.resources:type_name -> ingestion.v1.RunResourceState
-	12, // 14: ingestion.v1.GetRunResponse.snapshot:type_name -> ingestion.v1.RunSnapshot
-	0,  // 15: ingestion.v1.ListRunsRequest.status:type_name -> ingestion.v1.RunStatus
-	25, // 16: ingestion.v1.ListRunsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	26, // 17: ingestion.v1.ListRunsRequest.sorting:type_name -> ingestion.v1.SortingRequest
-	11, // 18: ingestion.v1.ListRunsResponse.runs:type_name -> ingestion.v1.RunInfo
-	27, // 19: ingestion.v1.ListRunsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	1,  // 20: ingestion.v1.SignalRunRequest.signal:type_name -> ingestion.v1.RunSignal
-	4,  // 21: ingestion.v1.SignalRunResponse.execution_status:type_name -> ingestion.v1.ExecutionStatus
-	28, // 22: ingestion.v1.RunEventFields.checkpoint:type_name -> google.protobuf.Struct
-	20, // 23: ingestion.v1.RunEvent.fields:type_name -> ingestion.v1.RunEventFields
-	21, // 24: ingestion.v1.TailRunResponse.event:type_name -> ingestion.v1.RunEvent
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	12, // 9: ingestion.v1.RunResourceState.conformed:type_name -> ingestion.v1.ConformedValues
+	0,  // 10: ingestion.v1.RunInfo.status:type_name -> ingestion.v1.RunStatus
+	34, // 11: ingestion.v1.RunInfo.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	4,  // 12: ingestion.v1.RunInfo.execution_status:type_name -> ingestion.v1.ExecutionStatus
+	13, // 13: ingestion.v1.RunSnapshot.run:type_name -> ingestion.v1.RunInfo
+	11, // 14: ingestion.v1.RunSnapshot.resources:type_name -> ingestion.v1.RunResourceState
+	15, // 15: ingestion.v1.RunSnapshot.schema_history:type_name -> ingestion.v1.SchemaRevision
+	23, // 16: ingestion.v1.SchemaRevision.source:type_name -> ingestion.v1.SchemaColumn
+	23, // 17: ingestion.v1.SchemaRevision.landed:type_name -> ingestion.v1.SchemaColumn
+	23, // 18: ingestion.v1.SchemaRevision.destination_before:type_name -> ingestion.v1.SchemaColumn
+	16, // 19: ingestion.v1.SchemaRevision.proposals:type_name -> ingestion.v1.SchemaProposal
+	15, // 20: ingestion.v1.SchemaReview.revision:type_name -> ingestion.v1.SchemaRevision
+	19, // 21: ingestion.v1.SchemaReview.proposals:type_name -> ingestion.v1.SchemaTransition
+	21, // 22: ingestion.v1.ListSchemaReviewsResponse.reviews:type_name -> ingestion.v1.SchemaReview
+	19, // 23: ingestion.v1.ListSchemaReviewsResponse.transitions:type_name -> ingestion.v1.SchemaTransition
+	14, // 24: ingestion.v1.GetRunResponse.snapshot:type_name -> ingestion.v1.RunSnapshot
+	0,  // 25: ingestion.v1.ListRunsRequest.status:type_name -> ingestion.v1.RunStatus
+	36, // 26: ingestion.v1.ListRunsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	37, // 27: ingestion.v1.ListRunsRequest.sorting:type_name -> ingestion.v1.SortingRequest
+	13, // 28: ingestion.v1.ListRunsResponse.runs:type_name -> ingestion.v1.RunInfo
+	38, // 29: ingestion.v1.ListRunsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	1,  // 30: ingestion.v1.SignalRunRequest.signal:type_name -> ingestion.v1.RunSignal
+	4,  // 31: ingestion.v1.SignalRunResponse.execution_status:type_name -> ingestion.v1.ExecutionStatus
+	39, // 32: ingestion.v1.RunEventFields.checkpoint:type_name -> google.protobuf.Struct
+	31, // 33: ingestion.v1.RunEvent.fields:type_name -> ingestion.v1.RunEventFields
+	32, // 34: ingestion.v1.TailRunResponse.event:type_name -> ingestion.v1.RunEvent
+	35, // [35:35] is the sub-list for method output_type
+	35, // [35:35] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_v1_runs_proto_init() }
@@ -1976,15 +3019,15 @@ func file_ingestion_v1_runs_proto_init() {
 	file_ingestion_v1_pagination_proto_init()
 	file_ingestion_v1_sorting_proto_init()
 	file_ingestion_v1_runs_proto_msgTypes[2].OneofWrappers = []any{}
-	file_ingestion_v1_runs_proto_msgTypes[11].OneofWrappers = []any{}
-	file_ingestion_v1_runs_proto_msgTypes[13].OneofWrappers = []any{}
+	file_ingestion_v1_runs_proto_msgTypes[22].OneofWrappers = []any{}
+	file_ingestion_v1_runs_proto_msgTypes[24].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ingestion_v1_runs_proto_rawDesc), len(file_ingestion_v1_runs_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   19,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -43,8 +43,7 @@ func encoderFor(f arrow.Field, l rowmodel.LogicalType, dst mssql.RawColumn) enco
 		case v == nil:
 			rb.Null()
 		case isString && text:
-			// The typed append encodes for the column's code page. The
-			// boxed path would send the UTF-8 bytes as they are.
+			// Use the driver's code-page-aware string append.
 			rb.String(s)
 		default:
 			rb.Value(v)
@@ -56,7 +55,7 @@ func encoderFor(f arrow.Field, l rowmodel.LogicalType, dst mssql.RawColumn) enco
 // characterColumn reports whether RawBulk.String can fill a column type.
 func characterColumn(t mssql.TDSType) bool {
 	switch t {
-	case mssql.TDSNVarChar, mssql.TDSNChar, mssql.TDSBigVarChar, mssql.TDSBigChar, mssql.TDSXml:
+	case mssql.TDSNVarChar, mssql.TDSNChar, mssql.TDSBigVarChar, mssql.TDSBigChar, mssql.TDSText, mssql.TDSNText, mssql.TDSXml:
 		return true
 	}
 	return false
@@ -117,7 +116,7 @@ func directEncoder(f arrow.Field, dst mssql.RawColumn) encodeFn {
 				return nil
 			}
 		}
-	case mssql.TDSNVarChar, mssql.TDSNChar, mssql.TDSBigVarChar, mssql.TDSBigChar:
+	case mssql.TDSNVarChar, mssql.TDSNChar, mssql.TDSBigVarChar, mssql.TDSBigChar, mssql.TDSText, mssql.TDSNText:
 		if f.Type.ID() == arrow.STRING {
 			return func(rb *mssql.RawBulk, col arrow.Array, i int) error {
 				rb.String(col.(*array.String).Value(i))

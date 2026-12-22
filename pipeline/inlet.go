@@ -10,6 +10,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/rowmodel"
 	schemadrift "github.com/galaxy-io/filament/schema"
@@ -43,6 +44,15 @@ type registeredSchema struct {
 	preparation *schemaPreparation
 	arrow       *arrow.Schema
 	plan        *transform.Plan // nil → the resource bypasses the transformer pool
+	conform     *conform.Plan   // nil → the run has no conformance stage
+}
+
+// landed is the schema the sink sees: the model, fitted to its types.
+func (r registeredSchema) landed() rowmodel.Schema {
+	if r.conform == nil {
+		return r.output.Clone()
+	}
+	return r.conform.Schema()
 }
 
 var _ arrowbatch.Inlet = (*inlet)(nil)
@@ -96,7 +106,11 @@ func (in *inlet) Builder(resource string, part int, supplied rowmodel.Schema) (a
 				return nil, err
 			}
 		}
-		registered = registeredSchema{model: schema, output: output, arrow: want, preparation: &schemaPreparation{}, plan: plan}
+		fitted, err := p.conformFor(resource, output, layout, plan)
+		if err != nil {
+			return nil, err
+		}
+		registered = registeredSchema{model: schema, output: output, arrow: want, preparation: &schemaPreparation{}, plan: plan, conform: fitted}
 		p.schemas[resource] = registered
 	}
 	if _, exists := p.builders[key]; exists {

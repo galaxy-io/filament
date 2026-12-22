@@ -29,6 +29,9 @@ const PipelinesTableColumnRecentRunsTooltip: FC<PipelinesTableColumnRecentRunsTo
     ...(run.failedResources.length > 0
       ? [{ label: "Failed resources", value: formatNumber(run.failedResources.length) }]
       : []),
+    ...(run.pendingResources.length > 0
+      ? [{ label: "Paused for review", value: formatNumber(run.pendingResources.length) }]
+      : []),
   ];
 
   return (

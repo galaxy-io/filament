@@ -28,6 +28,15 @@ type Batch struct {
 	// Control is a borrowed, immutable stream marker, independent of Drained.
 	Control *rowmodel.Control
 	Last    rowmodel.Meta
+	// Flagged counts source substitutions. It is immutable after handoff.
+	Flagged []Flag
+}
+
+// Flag counts nulls appended for one column and rule in a batch.
+type Flag struct {
+	Column string
+	Rule   string
+	Values int64
 }
 
 // NewBatch takes ownership of rows and ops. Ops must not be mutated afterward.
@@ -50,6 +59,7 @@ func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 		Cursor:   b.Cursor,
 		Drained:  b.Drained,
 		Last:     b.Last,
+		Flagged:  b.Flagged,
 	}
 	out.refs.Store(1)
 	return out
@@ -116,5 +126,6 @@ func (b *Batch) Release() {
 		}
 		b.ops = Operations{}
 		b.Control = nil
+		b.Flagged = nil
 	}
 }

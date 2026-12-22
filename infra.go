@@ -13,6 +13,12 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// RunProgressStore saves a batch fold and its bus high-water mark in the
+// same transaction. A duplicate sequence leaves the stored run untouched.
+type RunProgressStore interface {
+	SaveRunProgress(ctx context.Context, run RunState, seq uint64) error
+}
+
 // DataStore persists run, resource, checkpoint, and dedup state — the
 // control plane's system of record.
 type DataStore interface {
@@ -191,16 +197,19 @@ const (
 // of one pipeline route. ConsumerName is connector-specific: a PostgreSQL slot,
 // Kafka consumer group, or NATS durable consumer.
 type ReplicationStream struct {
-	ID                           string
-	Tenant                       TenantID
-	PipelineID                   string
-	Route                        string
-	Generation                   int64
-	SourceConnectionID           string
-	SinkConnectionID             string
-	ConsumerName                 string
-	ConsumerConfig               map[string]any
-	ContinuityFingerprint        string
+	ID                    string
+	Tenant                TenantID
+	PipelineID            string
+	Route                 string
+	Generation            int64
+	SourceConnectionID    string
+	SinkConnectionID      string
+	ConsumerName          string
+	ConsumerConfig        map[string]any
+	ContinuityFingerprint string
+	// Admission-only evidence. Neither value is persisted in a run request.
+	LegacyFingerprint            string `json:"-"`
+	NewGenerationToken           string `json:"-"`
 	Status                       ReplicationStreamStatus
 	CreatedFromPipelineVersionID string
 	Error                        string

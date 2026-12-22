@@ -37,6 +37,7 @@ type text struct {
 // event reads the fields any exported run event may carry.
 type event struct {
 	RunID     string    `json:"run_id"`
+	CheckID   string    `json:"check_id"`
 	At        time.Time `json:"at"`
 	Records   int64     `json:"records"`
 	Bytes     int64     `json:"bytes"`
@@ -57,6 +58,7 @@ var statuses = map[ingestionv1.NotifierEvent]struct{ color, label string }{
 	ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL:   {amber, "partially completed"},
 	ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED:  {grey, "canceled"},
 	ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED:    {grey, "paused"},
+	ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW: {amber, "needs schema review"},
 }
 
 const separator = " · "
@@ -77,8 +79,14 @@ func render(n notifier.Notification) (message, error) {
 		name = n.PipelineID
 	}
 
+	reference := e.RunID
+	if e.CheckID != "" {
+		reference = "Check " + e.CheckID
+	}
 	summary := "Filament run " + status.label
 	switch n.TriggerEvent {
+	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW:
+		summary = "Schema review required" + separator + escape(n.Resource)
 	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_COMPLETED:
 		summary += separator + formatRecords(e.Records) + separator + formatBytes(e.Bytes)
 	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED:
@@ -94,7 +102,7 @@ func render(n notifier.Notification) (message, error) {
 		Fallback: "Filament run " + status.label + separator + name,
 		Blocks: []block{
 			{Type: "section", Text: mrkdwn("*" + escape(name) + "*\n" + summary)},
-			{Type: "context", Elements: []text{*mrkdwn(escape(e.RunID) + separator + timestamp(e.At))}},
+			{Type: "context", Elements: []text{*mrkdwn(escape(reference) + separator + timestamp(e.At))}},
 		},
 	}}}, nil
 }
