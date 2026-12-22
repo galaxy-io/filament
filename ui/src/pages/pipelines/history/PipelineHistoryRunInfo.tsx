@@ -17,6 +17,7 @@ import {
   GetRunRequestSchema,
   type RunInfo,
   type RunResourceState,
+  RunResourceStateSchema,
   RunStatus,
 } from "@/gen/ingestion/v1/runs_pb";
 
@@ -24,16 +25,24 @@ import PipelineRunStatus from "@/components/runs/PipelineRunStatus";
 
 import PipelineHistoryRunInfoAlteredColumn from "@/pages/pipelines/history/components/PipelineHistoryRunInfoAlteredColumn";
 import PipelineHistoryRunInfoConnectionColumn from "@/pages/pipelines/history/components/PipelineHistoryRunInfoConnectionColumn";
+import PipelineHistoryRunInfoSchemaChangesColumn from "@/pages/pipelines/history/components/PipelineHistoryRunInfoSchemaChangesColumn";
 import {
-  PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_ALTERED,
   PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_SINK,
-  PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_STATUS,
   PIPELINE_HISTORY_RUN_INFO_LOADING_WIDTH,
   PIPELINE_HISTORY_RUN_INFO_TABLE_INSET,
+  PIPELINE_HISTORY_RUN_TABLE_COLUMN_MIN_WIDTH_SCHEMA,
+  PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_DURATION,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_RECORDS,
+  PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STARTED,
+  PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STATUS,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VOLUME,
 } from "@/pages/pipelines/history/constants";
 import PipelineHistoryRunContinuousSummary from "@/pages/pipelines/history/PipelineHistoryRunContinuousSummary";
+import {
+  getPipelineHistoryPausedTables,
+  getPipelineHistoryResourceStatus,
+} from "@/pages/pipelines/history/schema";
+import type { PipelineHistorySchemaChange } from "@/pages/pipelines/history/types";
 
 import { useGetRunQuery } from "@/api/queries/runs";
 
@@ -41,21 +50,43 @@ import { formatTimestamp } from "@/utils/format";
 
 interface PipelineHistoryRunInfoProps {
   runId: RunInfo["id"];
+  changes: PipelineHistorySchemaChange[];
 }
 
-const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
+const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId, changes }) => {
   const { data, isLoading, isError } = useGetRunQuery({
-    input: create(GetRunRequestSchema, { runId }),
+    input: create(GetRunRequestSchema, { runId, includeSchemaHistory: true }),
   });
   const sourceConnectionId = data?.snapshot?.run?.sourceConnectionId ?? "";
   const sinkConnectionId = data?.snapshot?.run?.sinkConnectionId ?? "";
 
-  const columns = useMemo<TableColumn<RunResourceState>[]>(
-    () => [
+  const revisionByResource = useMemo(
+    () =>
+      new Map(
+        (data?.snapshot?.schemaHistory ?? []).map(
+          (revision) => [revision.resource, revision] as const,
+        ),
+      ),
+    [data?.snapshot?.schemaHistory],
+  );
+
+  const columns = useMemo<TableColumn<RunResourceState>[]>(() => {
+    return [
+      {
+        id: "status",
+        header: "Status",
+        width: PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STATUS,
+        cell: ({ row }) => (
+          <PipelineRunStatus
+            {...getPipelineHistoryResourceStatus(row, revisionByResource.get(row.resourceName))}
+          />
+        ),
+      },
       {
         id: "resource",
         header: "Resource",
         isRowHeader: true,
+        width: PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STARTED,
         cell: ({ row }) => (
           <PipelineHistoryRunInfoConnectionColumn
             connectionId={sourceConnectionId}
@@ -64,10 +95,15 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
         ),
       },
       {
-        id: "status",
-        header: "Status",
-        width: PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_STATUS,
-        cell: ({ row }) => <PipelineRunStatus status={row.status} error={row.error} />,
+        id: "schemaChanges",
+        header: "Schema changes",
+        minWidth: PIPELINE_HISTORY_RUN_TABLE_COLUMN_MIN_WIDTH_SCHEMA,
+        cell: ({ row }) => (
+          <PipelineHistoryRunInfoSchemaChangesColumn
+            changes={changes.filter(({ transition }) => transition.resource === row.resourceName)}
+            revision={revisionByResource.get(row.resourceName)}
+          />
+        ),
       },
       {
         id: "sink",
@@ -76,10 +112,16 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
         cell: () => <PipelineHistoryRunInfoConnectionColumn connectionId={sinkConnectionId} />,
       },
       {
+        id: "altered",
+        header: "Altered",
+        width: PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_DURATION,
+        align: "right",
+        cell: ({ row }) => <PipelineHistoryRunInfoAlteredColumn resource={row} />,
+      },
+      {
         id: "records",
         header: "Records",
-        width:
-          PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_RECORDS - PIPELINE_HISTORY_RUN_INFO_TABLE_INSET,
+        width: PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_RECORDS,
         align: "right",
         cell: ({ row }) => (
           <Text size={TextSize.BODY_SM} family={FontFamily.MONO}>
@@ -88,17 +130,9 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
         ),
       },
       {
-        id: "altered",
-        header: "Altered",
-        width: PIPELINE_HISTORY_RUN_INFO_COLUMN_WIDTH_ALTERED,
-        align: "right",
-        cell: ({ row }) => <PipelineHistoryRunInfoAlteredColumn resource={row} />,
-      },
-      {
         id: "volume",
         header: "Volume",
-        width:
-          PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VOLUME - PIPELINE_HISTORY_RUN_INFO_TABLE_INSET,
+        width: PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VOLUME,
         align: "right",
         cell: ({ row }) => (
           <Text size={TextSize.BODY_SM} family={FontFamily.MONO}>
@@ -106,11 +140,19 @@ const PipelineHistoryRunInfo: FC<PipelineHistoryRunInfoProps> = ({ runId }) => {
           </Text>
         ),
       },
-    ],
-    [sourceConnectionId, sinkConnectionId],
-  );
+    ];
+  }, [sourceConnectionId, sinkConnectionId, changes, revisionByResource]);
 
-  const resources = data?.snapshot?.resources ?? [];
+  const resources = useMemo(() => {
+    const recorded = data?.snapshot?.resources ?? [];
+    const names = new Set(recorded.map((resource) => resource.resourceName));
+    const paused = getPipelineHistoryPausedTables(changes)
+      .filter((resourceName) => !names.has(resourceName))
+      .map((resourceName) =>
+        create(RunResourceStateSchema, { resourceName, status: RunStatus.AWAITING_REVIEW }),
+      );
+    return [...recorded, ...paused];
+  }, [data?.snapshot?.resources, changes]);
   const isEmpty = resources.length === 0;
 
   const altered = data?.snapshot?.run?.alteredValues ?? 0n;
