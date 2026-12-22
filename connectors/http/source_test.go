@@ -1272,7 +1272,12 @@ func TestCaptureOnlyParentGatesChildFanOutOnSince(t *testing.T) {
 	ctx := context.Background()
 	var threadRequests int
 	var replyRequests []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/threads":
