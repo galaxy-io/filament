@@ -56,6 +56,7 @@ type fakeBigQuery struct {
 	requests                                        chan int64
 	disconnectAfter                                 int
 	rejectAppends                                   bool
+	rejectStage                                     string // rejects appends to this stage's streams only
 	requestOffsets                                  []int64
 }
 
@@ -258,7 +259,7 @@ func (f *fakeBigQuery) AppendRows(stream storagepb.BigQueryWrite_AppendRowsServe
 		if len(schema) == 0 {
 			return status.Error(codes.InvalidArgument, "missing Arrow schema")
 		}
-		if f.rejectAppends {
+		if f.rejectAppends || (f.rejectStage != "" && strings.Contains(request.WriteStream, "/tables/"+f.rejectStage+"/")) {
 			if err := sendResponse(&storagepb.AppendRowsResponse{Response: &storagepb.AppendRowsResponse_Error{Error: status.New(codes.InvalidArgument, "invalid append schema").Proto()}}); err != nil {
 				return err
 			}
