@@ -788,3 +788,84 @@ resources:
 		}
 	}
 }
+
+func TestSessionAndLastPageDeclarations(t *testing.T) {
+	const base = `version: 1
+name: example
+display_name: Example
+description: Session example.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+  auth:
+    json_login:
+      login_url: https://example.com/login
+      body: {user: "{{ config.user }}"}
+      refresh_url: https://example.com/refresh
+resources:
+  - name: items
+    path: /items
+    response:
+      records: $.items
+      pagination:
+        page: {number: query.page, size: query.size, page_size: 10, last: meta.done}
+`
+	m, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Connection.Auth.Type != "json_login" || m.Resources[0].Pagination.LastPagePath != "meta.done" {
+		t.Fatal("lost session or pagination settings")
+	}
+	for _, invalid := range []string{
+		strings.Replace(base, "https://example.com/login", "http://example.com/login", 1),
+		strings.Replace(base, "config.user", "parent.user", 1),
+		strings.Replace(base, "last: meta.done", "last: meta.done, more: meta.more", 1),
+		strings.Replace(base, "page: {number: query.page, size: query.size", "offset: {offset: query.offset, limit: query.size, next: meta.next", 1),
+	} {
+		if _, err := Parse([]byte(invalid)); err == nil {
+			t.Fatal("accepted invalid session or pagination declaration")
+		}
+	}
+}
+
+func TestJSONLoginDeclarations(t *testing.T) {
+	const base = `version: 1
+name: example
+display_name: Example
+description: JSON session example.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+  auth:
+    json_login:
+      login_url: https://example.com/login
+      body: {credentials: {password: "{{ config.password }}"}}
+      %s
+resources:
+  - name: items
+    path: /items
+`
+	const endpoint = "refresh_url: https://example.com/refresh\n      "
+	for _, tc := range []struct {
+		settings string
+		valid    bool
+	}{
+		{"", true},
+		{endpoint + "refresh_method: POST\n      refresh_tokens: {refresh_token: key}\n      refresh_body: {rotate: true}\n      access_token_path: tokens.access\n      header_prefix: Token", true},
+		{"login_method: GET", false},
+		{"refresh_method: PUT", false},
+		{endpoint + "refresh_body: {enabled: true}", false},
+		{endpoint + "refresh_method: GET\n      refresh_body: {}", false},
+		{endpoint + "refresh_tokens: {access_token: key}", false},
+		{endpoint + "refresh_method: PUT\n      refresh_body: {id: '{{ parent.id }}'}", false},
+		{"header_prefix: bad prefix", false},
+		{"expires_in_path: ''", false},
+	} {
+		if _, err := Parse([]byte(fmt.Sprintf(base, tc.settings))); (err == nil) != tc.valid {
+			t.Errorf("settings %q: valid=%v, err=%v", tc.settings, tc.valid, err)
+		}
+	}
+}
