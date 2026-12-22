@@ -29,4 +29,6 @@ export interface IngestionV1CreatePipelineRequest {
      *  to create the pipeline with no version.
      */
     graph?: Filament.IngestionV1PipelineGraph;
+    /** Defaults to false, which fits values to the sink's types and counts them. */
+    disableConformance?: boolean;
 }
