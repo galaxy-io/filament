@@ -62,6 +62,20 @@ data:
   AUTH_BOOTSTRAP_CLIENT_ID: {{ . | quote }}
   {{- end }}
   {{- end }}
+  {{- if eq .Values.auth.type "proxy" }}
+  AUTH_ISSUER: {{ required "auth.proxy.issuer is required for auth.type=proxy" .Values.auth.proxy.issuer | quote }}
+  AUTH_PROXY_JWKS_URL: {{ required "auth.proxy.jwksUrl is required for auth.type=proxy" .Values.auth.proxy.jwksUrl | quote }}
+  AUTH_PROXY_AUDIENCE: {{ required "auth.proxy.audience is required for auth.type=proxy" .Values.auth.proxy.audience | quote }}
+  {{- with .Values.auth.proxy.tenant }}
+  AUTH_PROXY_TENANT: {{ . | quote }}
+  {{- end }}
+  AUTH_PROXY_PROCEDURES: {{ .Values.auth.proxy.procedures | quote }}
+  {{- with .Values.auth.proxy.services.issuer }}
+  AUTH_PROXY_SERVICES_ISSUER: {{ . | quote }}
+  AUTH_PROXY_SERVICES_JWKS_URL: {{ required "auth.proxy.services.jwksUrl is required with auth.proxy.services.issuer" $.Values.auth.proxy.services.jwksUrl | quote }}
+  AUTH_PROXY_SERVICES_ALLOWED: {{ required "auth.proxy.services.allowed is required with auth.proxy.services.issuer" (join "," $.Values.auth.proxy.services.allowed) | quote }}
+  {{- end }}
+  {{- end }}
   {{- with .Values.auth.bootstrap.tenant }}
   AUTH_BOOTSTRAP_TENANT: {{ . | quote }}
   {{- end }}
@@ -72,8 +86,17 @@ data:
   {{- end }}
 
   # Alchemy
+  {{- if and .Values.alchemy.tokenAudience (not .Values.alchemy.serverUrl) }}
+  {{- fail "alchemy.tokenAudience needs alchemy.serverUrl: the token is sent only to that address" }}
+  {{- end }}
+  {{- if and (include "filament.alchemyToken.enabled" .) .Values.auth.enabled (or (ne .Values.auth.type "proxy") (not .Values.auth.proxy.tenant)) }}
+  {{- fail "alchemy.tokenAudience needs auth.enabled=false, or auth.type=proxy with auth.proxy.tenant: Alchemy answers the token in the one tenant it serves" }}
+  {{- end }}
   {{- with .Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy }}
   GALAXY_ALCHEMY_SERVER_URL: {{ . | quote }}
+  {{- end }}
+  {{- if include "filament.alchemyToken.enabled" . }}
+  GALAXY_ALCHEMY_TOKEN_FILE: /var/run/secrets/alchemy/token
   {{- end }}
 
   # Observability
