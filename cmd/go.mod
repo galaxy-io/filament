@@ -47,7 +47,7 @@ require github.com/go-jose/go-jose/v4 v4.1.9
 
 require (
 	github.com/galaxy-io/latchkey v0.5.0
-	github.com/galaxy-io/modules/latchkey v0.2.0
+	github.com/galaxy-io/modules/latchkey v0.2.1
 )
 
 require (
