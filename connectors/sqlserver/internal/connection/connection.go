@@ -144,7 +144,7 @@ func (p Profile) authField(visible *filament.FieldCondition) filament.ConfigFiel
 	fields := []filament.ConfigField{
 		{Name: "type", Type: filament.FieldEnum, Required: true, Default: AuthSQL, Help: "Authentication method", Enum: p.authTypes()},
 		{Name: "username", Type: filament.FieldString, Required: true, VisibleWhen: when(AuthSQL), Help: p.Name() + " login"},
-		{Name: "password", Type: filament.FieldSecret, Required: true, VisibleWhen: when(AuthSQL), Help: p.Name() + " password"},
+		{Name: "password", PreservesContinuity: true, Type: filament.FieldSecret, Required: true, VisibleWhen: when(AuthSQL), Help: p.Name() + " password"},
 	}
 	if p == AzureSQL {
 		fields = append(fields,

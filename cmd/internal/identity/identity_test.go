@@ -109,7 +109,7 @@ func TestProxyServices(t *testing.T) {
 	t.Setenv("AUTH_PROXY_SERVICES_ISSUER", issuer)
 	t.Setenv("AUTH_PROXY_SERVICES_JWKS_URL", keys.URL)
 	t.Setenv("AUTH_PROXY_SERVICES_ALLOWED", "system:serviceaccount:tenant-1:data-lake")
-	auth, err := FromEnv(t.Context())
+	auth, err := FromEnv(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func gateway(t *testing.T) func(audience, tenant, rpc string) string {
 // that signs with its own key, so the variables reach the verifier as meant.
 func TestProxyVerifiesAssertions(t *testing.T) {
 	sign := gateway(t)
-	auth, err := FromEnv(t.Context())
+	auth, err := FromEnv(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func (directory) EnsureUser(_ context.Context, _, userID string) (string, error)
 // itself. Procedures is on by default, so without it every call is refused.
 func TestProxyProcedureThroughConnect(t *testing.T) {
 	sign := gateway(t)
-	auth, err := FromEnv(t.Context())
+	auth, err := FromEnv(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

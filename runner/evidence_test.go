@@ -296,9 +296,10 @@ func TestContinuousReplayResumesFromCertifiedEvidence(t *testing.T) {
 	}
 }
 
-// A replay repeats a resource's rows only from a strictly ordered source, past
-// a resource's baseline, on a stream that has certified positions.
-func TestReplayRepeatsOnlyLogChangesInStrictOrder(t *testing.T) {
+// A replay repeats a resource's rows only from a source that declares a
+// repeatable replay, past a resource's baseline, on a stream that has
+// certified positions. Strict order alone is not enough.
+func TestReplayRepeatsOnlyWhenTheSourceDeclaresIt(t *testing.T) {
 	log := filament.DomainKey{Incarnation: "source", Domain: "log"}
 	cursor := func(c streamkit.BaselineCursor) filament.Position {
 		t.Helper()
@@ -318,8 +319,9 @@ func TestReplayRepeatsOnlyLogChangesInStrictOrder(t *testing.T) {
 	active := filament.ReplicationStreamResourceActive
 	membership := map[string]filament.ReplicationStreamResourceStatus{"log": active, "done": active, "windowed": active, "planned": active, "pending": filament.ReplicationStreamResourcePending}
 	resources := []string{"log", "done", "windowed", "planned", "pending", "unknown"}
-	strict := filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}}}
-	got := replayRepeats(strict, filament.StreamState{CommittedPositions: positions, Membership: membership}, resources)
+	strict := []filament.Ordering{filament.OrderingGlobalStrict, filament.OrderingTransaction}
+	repeatable := filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: strict, Replay: filament.ReplayRepeatable}}
+	got := replayRepeats(repeatable, filament.StreamState{CommittedPositions: positions, Membership: membership}, resources)
 	want := map[string]bool{"log": true, "done": true, "windowed": false, "planned": false, "pending": false, "unknown": false}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("repeats = %v, want %v", got, want)
@@ -328,10 +330,10 @@ func TestReplayRepeatsOnlyLogChangesInStrictOrder(t *testing.T) {
 		source filament.ConnectorSpec
 		state  filament.StreamState
 	}{
-		"unordered source": {filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingNone}}}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
-		"partition order":  {filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingPartition}}}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
-		"no stream":        {filament.ConnectorSpec{}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
-		"fresh stream":     {strict, filament.StreamState{Membership: membership}},
+		"strict order without the promise": {filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: strict}}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
+		"unordered source":                 {filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Ordering: []filament.Ordering{filament.OrderingNone}}}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
+		"no stream":                        {filament.ConnectorSpec{}, filament.StreamState{CommittedPositions: positions, Membership: membership}},
+		"fresh stream":                     {repeatable, filament.StreamState{Membership: membership}},
 	} {
 		if got := replayRepeats(c.source, c.state, resources); slices.Contains(slices.Collect(maps.Values(got)), true) {
 			t.Fatalf("%s: repeats = %v, want none", name, got)
@@ -339,13 +341,13 @@ func TestReplayRepeatsOnlyLogChangesInStrictOrder(t *testing.T) {
 	}
 }
 
-// The runner hands the bit over with the evidence. The fixture's source makes
-// no ordering promise, so the same run without one never repeats.
+// The runner hands the bit over with the evidence. The same run from a source
+// that makes no replay promise never repeats.
 func TestContinuousResumesWithReplayRepeats(t *testing.T) {
-	for _, ordering := range [][]filament.Ordering{{filament.OrderingGlobalStrict}, nil} {
+	for _, replay := range []filament.ReplayGuarantee{filament.ReplayRepeatable, ""} {
 		cfg, store, src, _ := continuousFixture(t)
 		cfg.MaxEpochs = 1
-		src.ordering = ordering
+		src.replay = replay
 		store.state.CommittedPositions = filament.DomainPositions{{Incarnation: "source", Domain: "log"}: {Codec: "opaque", Value: []byte("1")}}
 		store.state.Membership = map[string]filament.ReplicationStreamResourceStatus{"events": filament.ReplicationStreamResourceActive}
 		store.state.CommittedEvidence = map[string]filament.ReceiptEvidence{"events": evidenceOf("stored")}
@@ -354,9 +356,9 @@ func TestContinuousResumesWithReplayRepeats(t *testing.T) {
 		if err := RunContinuous(context.Background(), cfg); err != nil {
 			t.Fatal(err)
 		}
-		want := len(ordering) > 0
+		want := replay == filament.ReplayRepeatable
 		if got := sink.resumed[0]["events"]; got.Repeats != want || string(got.Evidence.Payload) != "stored" {
-			t.Fatalf("ordering %v: resumed %+v, want repeats %v", ordering, got, want)
+			t.Fatalf("replay %q: resumed %+v, want repeats %v", replay, got, want)
 		}
 	}
 }

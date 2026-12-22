@@ -30,6 +30,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-redshift-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-redshift-light.svg",
 		Version:      "1",
+		Types:        typeProfile,
 		Config: filament.ConfigSchema{Fields: append(redshiftconnection.Fields(),
 			filament.ConfigField{Name: "schema", Type: filament.FieldString, Default: redshiftconnection.DefaultSchema, Scope: filament.ScopePipeline, Help: "Destination schema. Empty defaults to the connection schema."},
 			filament.ConfigField{Name: "staging_prefix", Type: filament.FieldString, Default: redshiftconnection.DefaultStagingPrefix, Scope: filament.ScopePipeline, Help: "Base key prefix for transient Parquet files and COPY manifests; the pipeline ID is appended automatically."},

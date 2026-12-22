@@ -311,9 +311,9 @@ true. Set `server.webhooks.publicBaseURL` to that Ingress host.
 When `AUTH_PROVIDER` is unset, the API and web application are unauthenticated.
 </Warning>
 
-With Zitadel or Keycloak, signing in needs a Filament role in the identity
-provider. Before this release, a Zitadel session needed none, so give each
-Zitadel user without a role one before upgrading.
+With Zitadel or Keycloak, signing in needs a Filament role or the `member`
+grant in the identity provider. Zitadel sessions used to need neither, so
+give each Zitadel user without one a role before upgrading.
 
 #### Gateway assertions
 
@@ -344,6 +344,26 @@ treats the caller as a service in `AUTH_PROXY_TENANT`.
 
 Only the server reads authentication variables.
 
+### Access control
+
+With an identity provider, Filament can hand its access decisions to
+[Latchkey](https://latchkey.getgalaxy.io). See
+[Access control](/pages/guides/deployment/access-control) for what each mode
+does.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LATCHKEY_MODE` | `off` | `off`, `shadow` or `remote`. `shadow` and `remote` need `AUTH_PROVIDER`. Chart value `latchkey.mode` |
+| `LATCHKEY_ADDR` | unset | Latchkey service address, such as `http://latchkey:8080`. Required in `shadow` and `remote`. Chart value `latchkey.addr` |
+| `LATCHKEY_TOKEN_FILE` | unset | File holding the token the server calls Latchkey with, read on every call so a rotated token is picked up. Required in `shadow` and `remote`, and refused when empty. The chart mounts a projected service account token with audience `latchkey.tokenAudience` |
+
+Latchkey must list the server's identity as the owner of the `filament`
+domain in `LATCHKEY_DOMAINS`. In Kubernetes that is
+`service:system:serviceaccount:<namespace>:<server service account>`.
+The server is not ready in `remote` mode until Latchkey has accepted its kinds.
+
+Only the server reads these variables.
+
 ## Control plane
 
 <Warning>
@@ -358,6 +378,7 @@ coordinating schedules and runs.
 | `DISPATCH_MODE` | `kubernetes` | Run execution mode, either `kubernetes` or `worker` |
 | `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps |
 | `REAPER_STALE_AFTER_SECONDS` | `300` | Time without a worker heartbeat before a running run is failed |
+| `USAGE_DATA` | `on` | Anonymous daily usage report. `log` writes it to the log instead of sending it, and any value other than `on` or `log` turns it off. See [Usage data](/pages/guides/deployment/usage-data) |
 
 In `kubernetes` mode, the control plane creates a dedicated worker Job for each
 run, and each worker reports heartbeats with cgroup CPU and memory usage. In
@@ -432,7 +453,7 @@ NATS server, SQLite datastore, and read-only environment secret provider.
 | `NATS_STORE_DIR` | `<temporary directory>/filament-standalone` | Embedded JetStream storage directory |
 | `STORE_PATH` | `<NATS_STORE_DIR>/filament.db` | SQLite database path |
 
-Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS`, the `GALAXY_<PRODUCT>_URL` variables and the [Alchemy](#alchemy) variables. Its secret provider
+Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS`, the `GALAXY_<PRODUCT>_URL` variables, the [Alchemy](#alchemy) variables and the [usage data](/pages/guides/deployment/usage-data) variables. Its secret provider
 maps a reference such as `postgres-creds/dsn` to `POSTGRES_CREDS_DSN`. It
 cannot create, update, or delete secrets.
 

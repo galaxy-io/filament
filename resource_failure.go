@@ -58,3 +58,11 @@ type ResourceIsolatingSink interface {
 	IsolatesResources() bool
 	AbortResource(ctx context.Context, resource string) error
 }
+
+// ResourceCommitPreparer checks staged writes against their destinations
+// after Apply drains and before Commit. Rejected destinations remain
+// abortable. Any session error requires aborting the entire write.
+type ResourceCommitPreparer interface {
+	ResourceIsolatingSink
+	PrepareResourceCommit(ctx context.Context) ([]ResourceError, error)
+}

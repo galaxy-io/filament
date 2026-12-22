@@ -107,8 +107,8 @@ type continuousTestSource struct {
 	ackStarted chan struct{}
 	block      bool
 	opened     chan struct{}
-	// ordering is the ordering the source's stream capabilities promise.
-	ordering []filament.Ordering
+	// replay is the replay guarantee the source's stream capabilities promise.
+	replay filament.ReplayGuarantee
 }
 
 func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error) {
@@ -116,7 +116,7 @@ func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error)
 }
 
 func (s *continuousTestSource) Spec() filament.ConnectorSpec {
-	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Ordering: s.ordering, Delivery: filament.DeliveryReplayableAtLeastOnce}}
+	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Delivery: filament.DeliveryReplayableAtLeastOnce, Replay: s.replay}}
 }
 
 func (*continuousTestSource) Configure(context.Context, filament.Config) error { return nil }

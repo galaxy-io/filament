@@ -236,10 +236,15 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 	}
 
 	// Exercise the PostgreSQL sink's ordered merge path with the decoded stream.
+	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	policy.Resource = "cdc_users"
+	policy.Keys = []string{"id"}
 	dst := pgsink.New()
 	if err := dst.Open(ctx, filament.RunSpec{
-		Run: "cdc-sink", IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionCDCMerge},
-		Sink: filament.Ref{Config: map[string]any{"dsn": pg.DSN(), "schema": "cdc_dst"}},
+		Run:            "cdc-sink",
+		WritePolicies:  map[string]filament.WritePolicy{policy.Resource: policy},
+		IngestionTypes: map[string]filament.IngestionType{policy.Resource: filament.IngestionCDCMerge},
+		Sink:           filament.Ref{Config: map[string]any{"dsn": pg.DSN(), "schema": "cdc_dst"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -254,9 +259,6 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 	if err := dst.EnsureSchema(ctx, "cdc_users", schema); err != nil {
 		t.Fatal(err)
 	}
-	policy := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
-	policy.Resource = "cdc_users"
-	policy.Keys = []string{"id"}
 	if err := testutil.ApplyAll(ctx, dst, initial.BatchesFor("cdc_users"), policy); err != nil {
 		t.Fatal(err)
 	}

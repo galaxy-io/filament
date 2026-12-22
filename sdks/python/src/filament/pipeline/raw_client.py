@@ -45,6 +45,7 @@ class RawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1CreatePipelineResponse]:
         """
@@ -71,6 +72,11 @@ class RawPipelineClient:
         fail_on_error : typing.Optional[bool]
             Defaults to false, which isolates resource failures in bounded runs.
 
+        graph : typing.Optional[IngestionV1PipelineGraph]
+            graph is the first version, saved with the pipeline so a caller who may
+             create but not update a pipeline is never left with an empty one. Omit it
+             to create the pipeline with no version.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -93,6 +99,9 @@ class RawPipelineClient:
                 ),
                 "executionMode": execution_mode,
                 "failOnError": fail_on_error,
+                "graph": convert_and_respect_annotation_metadata(
+                    object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
+                ),
             },
             headers={
                 "content-type": "application/json",
@@ -580,6 +589,7 @@ class AsyncRawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1CreatePipelineResponse]:
         """
@@ -606,6 +616,11 @@ class AsyncRawPipelineClient:
         fail_on_error : typing.Optional[bool]
             Defaults to false, which isolates resource failures in bounded runs.
 
+        graph : typing.Optional[IngestionV1PipelineGraph]
+            graph is the first version, saved with the pipeline so a caller who may
+             create but not update a pipeline is never left with an empty one. Omit it
+             to create the pipeline with no version.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -628,6 +643,9 @@ class AsyncRawPipelineClient:
                 ),
                 "executionMode": execution_mode,
                 "failOnError": fail_on_error,
+                "graph": convert_and_respect_annotation_metadata(
+                    object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
+                ),
             },
             headers={
                 "content-type": "application/json",

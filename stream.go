@@ -47,6 +47,9 @@ type (
 	Ordering string
 	// DeliveryGuarantee describes input replay and loss semantics.
 	DeliveryGuarantee string
+	// ReplayGuarantee describes what a replay from certified positions
+	// delivers.
+	ReplayGuarantee string
 )
 
 // Source input, ordering, and delivery capabilities are negotiated independently.
@@ -60,6 +63,11 @@ const (
 	OrderingGlobalStrict          Ordering          = "global_strict"
 	DeliveryReplayableAtLeastOnce DeliveryGuarantee = "replayable_at_least_once"
 	DeliveryBestEffort            DeliveryGuarantee = "best_effort"
+	// ReplayRepeatable promises that a replay from certified positions
+	// delivers the same records in the same order as the reads that certified
+	// past them did. A source change that could break this, such as a failover
+	// to another server, must start a new domain incarnation.
+	ReplayRepeatable ReplayGuarantee = "repeatable"
 )
 
 // StreamCapabilities describes source input, ordering, and replay guarantees.
@@ -69,6 +77,10 @@ type StreamCapabilities struct {
 	Input    InputSemantics
 	Ordering []Ordering
 	Delivery DeliveryGuarantee
+	// Replay is empty for a source whose replay can deliver other records or
+	// another order, such as one that resumes on another server after a
+	// failover.
+	Replay ReplayGuarantee
 }
 
 // Boundary defines soft record, byte, idle, and age targets for one epoch.

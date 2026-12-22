@@ -27,6 +27,7 @@ func RefFromProto(ref *workerv1.Ref) (filament.ConnectorRef, error) {
 // engine facts it omits.
 func SourceToProto(spec filament.ConnectorSpec) *workerv1.Source {
 	out := &workerv1.Source{
+		Custom:   spec.IsCustom,
 		Spec:     SourceSpecToProto(spec),
 		Policies: sourcePoliciesToProto(spec.SourcePolicies),
 		Resources: &workerv1.ResourceCapabilities{
@@ -64,6 +65,7 @@ func SourceFromProto(source *workerv1.Source) (filament.ConnectorSpec, error) {
 		}
 		spec.Modes = append(spec.Modes, decoded)
 	}
+	spec.IsCustom = source.GetCustom()
 	if spec.SourcePolicies, err = sourcePoliciesFromProto(source.GetPolicies()); err != nil {
 		return filament.ConnectorSpec{}, fmt.Errorf("source %q: %w", spec.Name, err)
 	}
