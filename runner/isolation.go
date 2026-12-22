@@ -49,7 +49,11 @@ func errEveryResourceFailed(quarantined map[string]pipeline.Quarantine) error {
 
 // destinationOf is the name the sink knows a resource by.
 func destinationOf(spec filament.RunSpec, resource string) string {
-	if policy, ok := spec.WritePolicies[resource]; ok && policy.DestinationResource != "" {
+	policy, ok := spec.WritePolicies[resource]
+	if !ok {
+		policy = spec.WritePolicies[""]
+	}
+	if policy.DestinationResource != "" {
 		return policy.DestinationResource
 	}
 	return resource
@@ -78,7 +82,7 @@ func replaces(spec filament.RunSpec, resource string) bool {
 
 // settleQuarantine resolves quarantined resources before the sink commits the
 // rest: it aborts each one's sink writes, then publishes its resource.failed.
-// An isolating sink is told about every failed resource, written or not, so
+// An isolating sink is told about every failed resource it opened, written or not, so
 // a commit-time replacement is never published empty over existing data. A
 // sink that does not isolate only ever has unwritten resources quarantined.
 // An abort that fails leaves the destination uncertain, so it fails the run.
@@ -90,6 +94,7 @@ func settleQuarantine(
 	em *emitter,
 	resources []string,
 	quarantined map[string]pipeline.Quarantine,
+	unopened planningFailures,
 ) error {
 	names := pipeline.QuarantinedResources(quarantined)
 	isolating, _ := sink.(filament.ResourceIsolatingSink)
@@ -97,18 +102,22 @@ func settleQuarantine(
 	// A sink knows resources by destination name. Aborting a destination a
 	// healthy resource also writes would discard that resource's rows while
 	// the run reports it complete, so a shared destination cannot isolate.
+	opened := names
+	if len(unopened) > 0 {
+		opened = healthyResources(names, unopened)
+	}
 	healthyDestinations := map[string]string{}
 	for _, resource := range healthyResources(resources, quarantined) {
 		healthyDestinations[destinationOf(spec, resource)] = resource
 	}
-	for _, resource := range names {
+	for _, resource := range opened {
 		if healthy, shared := healthyDestinations[destinationOf(spec, resource)]; shared {
 			return fmt.Errorf("resource %q failed but shares destination %q with %q, so it cannot be isolated: %w",
 				resource, destinationOf(spec, resource), healthy, quarantined[resource].Err)
 		}
 	}
 	_, schematized := sink.(filament.Schematized)
-	for _, resource := range names {
+	for _, resource := range opened {
 		if !quarantined[resource].Applied && !sinkIsolates {
 			// ensureSchemas registered the destination before extraction, and
 			// a sink that cannot abort it may publish the replacement empty.

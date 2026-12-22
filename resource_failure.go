@@ -58,3 +58,19 @@ type ResourceIsolatingSink interface {
 	IsolatesResources() bool
 	AbortResource(ctx context.Context, resource string) error
 }
+
+// ResourceWriteDrainer is an optional extension for isolating sinks that finish
+// Apply work asynchronously. After the last Apply and before AbortResource or
+// Commit, drain pending writes without publishing them. Return failures by
+// destination name and any session-wide error separately.
+type ResourceWriteDrainer interface {
+	ResourceIsolatingSink
+	DrainResourceWrites(context.Context) (map[string]error, error)
+}
+
+// ResourcePlanningSource allows the runner to plan tables independently
+// under isolation. Only errors local to the named table may be contained.
+type ResourcePlanningSource interface {
+	ResourceIsolatingSource
+	IsResourcePlanningError(error) bool
+}

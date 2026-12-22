@@ -373,7 +373,7 @@ func TestSettleAbortsByDestinationName(t *testing.T) {
 	sink := &isoSink{isolation: true}
 	em := newEmitter(context.Background(), bus, nil, "t1", "settle")
 	quarantined := map[string]pipeline.Quarantine{"orders": {Err: errors.New("denied"), Applied: true}}
-	if err := settleQuarantine(context.Background(), Deps{}, settleSpec(), sink, em, []string{"orders", "users"}, quarantined); err != nil {
+	if err := settleQuarantine(context.Background(), Deps{}, settleSpec(), sink, em, []string{"orders", "users"}, quarantined, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(sink.aborted, []string{"sales_orders"}) {
@@ -387,7 +387,7 @@ func TestSettleRefusesSharedDestination(t *testing.T) {
 	sink := &isoSink{isolation: true}
 	em := newEmitter(context.Background(), bus, nil, "t1", "settle")
 	quarantined := map[string]pipeline.Quarantine{"invoices": {Err: errors.New("denied"), Applied: true}}
-	err := settleQuarantine(context.Background(), Deps{}, settleSpec(), sink, em, []string{"invoices", "refunds"}, quarantined)
+	err := settleQuarantine(context.Background(), Deps{}, settleSpec(), sink, em, []string{"invoices", "refunds"}, quarantined, nil)
 	if err == nil || !strings.Contains(err.Error(), "shares destination") {
 		t.Fatalf("settle = %v, want a shared-destination failure", err)
 	}

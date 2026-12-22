@@ -1,8 +1,12 @@
 package pipeline
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -282,4 +286,42 @@ func (p *Pipeline) dropCause(g *resourceGate) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.err
+}
+
+// DrainResourceWrites brings asynchronous sink failures through the same
+// quarantine rules as Apply. Call after Wait and before reading Quarantined.
+func (p *Pipeline) DrainResourceWrites(ctx context.Context, resources []string) error {
+	sink, ok := p.sink.(filament.ResourceWriteDrainer)
+	if !ok || !p.policy.Isolate || !p.policy.SinkIsolation || p.stream != nil {
+		return nil
+	}
+	failures, err := sink.DrainResourceWrites(ctx)
+	if err != nil {
+		return err
+	}
+	if len(failures) == 0 {
+		return nil
+	}
+	// A destination shared by multiple sources cannot be safely attributed.
+	sources := make(map[string]string, len(failures))
+	for _, name := range resources {
+		policy, _ := p.policyFor(name)
+		dest := cmp.Or(policy.DestinationResource, name)
+		if cause := failures[dest]; cause != nil {
+			if prev, ok := sources[dest]; ok && prev != name {
+				return fmt.Errorf("failed destination %q shared by %q and %q: %w", dest, prev, name, cause)
+			}
+			sources[dest] = name
+		}
+	}
+	for _, dest := range slices.Sorted(maps.Keys(failures)) {
+		name, ok := sources[dest]
+		if !ok {
+			return fmt.Errorf("unmatched sink failure for %q: %w", dest, failures[dest])
+		}
+		if err := p.quarantine(Failure{Scope: ScopeResource, Resource: name, Err: failures[dest]}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
