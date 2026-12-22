@@ -532,6 +532,18 @@ worker_configuration shapes this pipeline's runs. Omit it to configure the
 <dl>
 <dd>
 
+**graph:** `typing.Optional[IngestionV1PipelineGraph]` 
+
+graph is the first version, saved with the pipeline so a caller who may
+ create but not update a pipeline is never left with an empty one. Omit it
+ to create the pipeline with no version.
+    
+</dd>
+</dl>
+
+<dl>
+<dd>
+
 **request_options:** `typing.Optional[RequestOptions]` — Request-specific configuration.
     
 </dd>

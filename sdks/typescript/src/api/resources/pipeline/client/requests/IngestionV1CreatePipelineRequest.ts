@@ -23,4 +23,10 @@ export interface IngestionV1CreatePipelineRequest {
     executionMode?: Filament.IngestionV1ExecutionMode;
     /** Defaults to false, which isolates resource failures in bounded runs. */
     failOnError?: boolean;
+    /**
+     * graph is the first version, saved with the pipeline so a caller who may
+     *  create but not update a pipeline is never left with an empty one. Omit it
+     *  to create the pipeline with no version.
+     */
+    graph?: Filament.IngestionV1PipelineGraph;
 }
