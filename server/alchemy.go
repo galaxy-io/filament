@@ -51,14 +51,10 @@ func (a *Server) contracts(ctx context.Context, tenant filament.TenantID, def *t
 
 // ListAlchemyFunctions pages the caller's alchemy functions for the step picker.
 func (a *Server) ListAlchemyFunctions(ctx context.Context, req *connect.Request[ingestionv1.ListAlchemyFunctionsRequest]) (*connect.Response[ingestionv1.ListAlchemyFunctionsResponse], error) {
-	tenant, err := tenantFromContext(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if a.alchemy == nil {
 		return connect.NewResponse(&ingestionv1.ListAlchemyFunctionsResponse{}), nil
 	}
-	ctx, cancel := context.WithTimeout(alchemy.WithTenant(ctx, tenant), alchemyRPCTimeout)
+	ctx, cancel := context.WithTimeout(ctx, alchemyRPCTimeout)
 	defer cancel()
 	listReq := &functionsv1.ListFunctionsRequest{Search: req.Msg.GetSearch()}
 	if p := req.Msg.GetPagination(); p != nil {
@@ -93,14 +89,10 @@ func (a *Server) ListAlchemyFunctions(ctx context.Context, req *connect.Request[
 
 // GetAlchemyFunction describes one function, for a step that pins it.
 func (a *Server) GetAlchemyFunction(ctx context.Context, req *connect.Request[ingestionv1.GetAlchemyFunctionRequest]) (*connect.Response[ingestionv1.GetAlchemyFunctionResponse], error) {
-	tenant, err := tenantFromContext(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if a.alchemy == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("alchemy is not configured"))
 	}
-	ctx, cancel := context.WithTimeout(alchemy.WithTenant(ctx, tenant), alchemyRPCTimeout)
+	ctx, cancel := context.WithTimeout(ctx, alchemyRPCTimeout)
 	defer cancel()
 	out, err := a.alchemy.Functions().GetFunction(ctx, connect.NewRequest(&functionsv1.GetFunctionRequest{Id: req.Msg.GetId()}))
 	if err != nil {

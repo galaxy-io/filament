@@ -156,11 +156,11 @@ func TestContinuousResumesFreshSinksWithCertifiedEvidence(t *testing.T) {
 	if err := RunContinuous(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(first.resumed) != 1 || resumedPayload(t, first.resumed[0], "events") != "stored" {
-		t.Fatalf("first instance resumes = %+v", first.resumed)
+	if len(first.resumed) != 1 || resumedPayload(t, first.resumed[0], "events") != "stored" || first.resumed[0]["events"].ThisAttempt {
+		t.Fatalf("first instance resumes = %+v, want the stored evidence of an earlier attempt", first.resumed)
 	}
-	if len(second.resumed) != 1 || resumedPayload(t, second.resumed[0], "events") != "first-1" {
-		t.Fatalf("fresh instance resumes = %+v, want the first boundary's evidence", second.resumed)
+	if len(second.resumed) != 1 || resumedPayload(t, second.resumed[0], "events") != "first-1" || !second.resumed[0]["events"].ThisAttempt {
+		t.Fatalf("fresh instance resumes = %+v, want the first boundary's evidence, certified by this attempt", second.resumed)
 	}
 	receipts := store.cert.Certificate.Receipts
 	if len(receipts) != 1 || receipts[0].Evidence == nil || string(receipts[0].Evidence.Payload) != "second-1" {
