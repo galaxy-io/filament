@@ -28,7 +28,7 @@ func TestRunOutcomeMigrationLeavesLegacySequencesUnset(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		if file.Name() >= "00014_run_outcome_seq.sql" {
+		if file.Name() >= "00013_run_quarantine.sql" {
 			continue
 		}
 		data, err := migrations.ReadFile("migrations/" + file.Name())
