@@ -3160,6 +3160,15 @@
             "title": "fail_on_error",
             "description": "Defaults to false, which isolates resource failures in bounded runs."
           },
+          "graph": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ingestion.v1.PipelineGraph"
+              }
+            ],
+            "title": "graph",
+            "description": "graph is the first version, saved with the pipeline so a caller who may\n create but not update a pipeline is never left with an empty one. Omit it\n to create the pipeline with no version."
+          },
           "disableConformance": {
             "type": "boolean",
             "title": "disable_conformance",

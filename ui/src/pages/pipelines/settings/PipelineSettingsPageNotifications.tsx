@@ -2,6 +2,7 @@ import type { FC } from "react";
 
 import { create } from "@bufbuild/protobuf";
 
+import { useConfirm } from "@galaxy-io/dls/hooks/useConfirm";
 import ConfirmDialog from "@galaxy-io/dls/modal/ConfirmDialog";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
 import { useToast } from "@galaxy-io/dls/toast/useToast";
@@ -33,9 +34,7 @@ import {
   useUpdatePipelineNotifierMutation,
 } from "@/api/queries/notifiers";
 
-import { useConfirm } from "@/hooks/useConfirm";
-
-import { getErrorMessage } from "@/utils/errors";
+import { getErrorMessage, mapAccessDeniedError } from "@/utils/errors";
 
 const mapNotifierToRow = (notifier: Notifier): PipelineNotifier => ({
   ...mapNotifierToPipelineNotifierState(notifier),
@@ -60,7 +59,7 @@ const PipelineSettingsPageNotifications: FC = () => {
     onConfirm: (row, { onSuccess, onError }) =>
       deleteNotifier(
         create(DeletePipelineNotifierRequestSchema, { pipelineId, notifierId: row.id }),
-        { onSuccess, onError },
+        { onSuccess, onError: (error) => onError(mapAccessDeniedError(error)) },
       ),
   });
 

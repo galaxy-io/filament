@@ -82,18 +82,9 @@ func (a *Server) PutWebhookEndpoint(ctx context.Context, req *connect.Request[in
 	if err != nil {
 		return nil, err
 	}
-	var previous webhooks.Endpoint
-	if expected > 0 {
-		previous, err = a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, sourceID)
-		if errors.Is(err, filament.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		if previous.Revision != expected {
-			return nil, connect.NewError(connect.CodeAborted, filament.ErrVersionConflict)
-		}
+	previous, err := a.previousWebhookEndpoint(ctx, tenant, sourceID, expected, in.GetPipelineId())
+	if err != nil {
+		return nil, err
 	}
 	ingress, err := webhooks.ParseIngress(spec.Ingress)
 	if err != nil {
@@ -153,6 +144,53 @@ func (a *Server) PutWebhookEndpoint(ctx context.Context, req *connect.Request[in
 	return connect.NewResponse(&ingestionv1.PutWebhookEndpointResponse{
 		Endpoint: a.webhookEndpointProto(endpoint, time.Now()), MintedSecret: minted,
 	}), nil
+}
+
+// previousWebhookEndpoint is the endpoint an update at revision expected
+// replaces, or none for a create. The annotation checks the pipeline the
+// request binds. Moving the endpoint off another live pipeline removes that
+// pipeline's binding, so it needs Update on that pipeline too.
+func (a *Server) previousWebhookEndpoint(ctx context.Context, tenant filament.TenantID, sourceID string, expected int64, pipelineID string) (webhooks.Endpoint, error) {
+	if expected == 0 {
+		return webhooks.Endpoint{}, nil
+	}
+	previous, err := a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, sourceID)
+	if errors.Is(err, filament.ErrNotFound) {
+		return webhooks.Endpoint{}, connect.NewError(connect.CodeNotFound, err)
+	}
+	if err != nil {
+		return webhooks.Endpoint{}, connect.NewError(connect.CodeInternal, err)
+	}
+	if previous.Revision != expected {
+		return webhooks.Endpoint{}, connect.NewError(connect.CodeAborted, filament.ErrVersionConflict)
+	}
+	if previous.PipelineID == "" || previous.PipelineID == pipelineID {
+		return previous, nil
+	}
+	live, err := a.pipelineLive(ctx, tenant, previous.PipelineID)
+	if err != nil {
+		return webhooks.Endpoint{}, err
+	}
+	if live {
+		if err := a.requirePipelineUpdate(ctx, previous.PipelineID); err != nil {
+			return webhooks.Endpoint{}, err
+		}
+	}
+	return previous, nil
+}
+
+// pipelineLive reports whether pipeline id exists and is not deleted. A
+// binding to a deleted pipeline delivers nothing, so moving it off needs no
+// check on that pipeline.
+func (a *Server) pipelineLive(ctx context.Context, tenant filament.TenantID, id string) (bool, error) {
+	pipeline, err := a.store.LoadPipeline(ctx, tenant, id)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, err)
+	}
+	return pipeline.GetDeletedAt() == 0, nil
 }
 
 // webhookSpec returns the webhook spec of an active source connection whose
@@ -267,34 +305,55 @@ func (a *Server) deliveryURL(sourceID string) string {
 	return a.receiver.PublicBaseURL + "/hooks/" + sourceID
 }
 
-// disableWebhookEndpointWhenOff disables the connection's enabled endpoint
-// when cfg turns webhook ingestion off, so deliveries stop with the setting.
-// It runs after the connection is saved, so a rejected save leaves the
-// endpoint as it was.
-func (a *Server) disableWebhookEndpointWhenOff(ctx context.Context, tenant filament.TenantID, stored filament.Connection, cfg filament.Config) error {
+// webhookEndpointToDisable returns the connection's enabled endpoint that
+// saving cfg turns webhooks off for, or nil. Disabling an endpoint bound to a
+// live pipeline stops its deliveries, so like moving it, it needs update on
+// that pipeline. It runs before the connection is saved, so a refusal
+// changes nothing.
+func (a *Server) webhookEndpointToDisable(ctx context.Context, tenant filament.TenantID, stored filament.Connection, cfg filament.Config) (*webhooks.Endpoint, error) {
 	if a.webhooks == nil || stored.Kind != filament.ConnectorKindSource {
-		return nil
+		return nil, nil
 	}
 	source, err := a.worker.SourceSpec(ctx, stored.Connector)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	spec, sourceID := source.Webhook, stored.ID
-	if spec == nil || spec.Enabled(cfg) {
-		return nil
+	if spec := source.Webhook; spec == nil || spec.Enabled(cfg) {
+		return nil, nil
 	}
-	endpoint, err := a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, sourceID)
+	endpoint, err := a.webhooks.LoadWebhookEndpointForTenant(ctx, tenant, stored.ID)
 	if errors.Is(err, filament.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if !endpoint.Enabled {
+		return nil, nil
+	}
+	if endpoint.PipelineID != "" {
+		live, err := a.pipelineLive(ctx, tenant, endpoint.PipelineID)
+		if err != nil {
+			return nil, err
+		}
+		if live {
+			if err := a.requirePipelineUpdate(ctx, endpoint.PipelineID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &endpoint, nil
+}
+
+// disableWebhookEndpoint saves endpoint disabled with its route kept, once
+// the connection that turned webhooks off is saved. A nil endpoint is left
+// alone.
+func (a *Server) disableWebhookEndpoint(ctx context.Context, tenant filament.TenantID, endpoint *webhooks.Endpoint) error {
+	if endpoint == nil {
 		return nil
 	}
 	mutation := webhooks.EndpointMutation{
-		Tenant: tenant, SourceID: sourceID, Verifier: endpoint.Verifier, VerifierParams: endpoint.VerifierParams,
+		Tenant: tenant, SourceID: endpoint.SourceID, Verifier: endpoint.Verifier, VerifierParams: endpoint.VerifierParams,
 		Ingress: endpoint.Ingress, PipelineID: endpoint.PipelineID, RouteKey: endpoint.RouteKey,
 		Resources: endpoint.Resources, SecretRefs: endpoint.SecretRefs, PreviousKeyExpiresAt: endpoint.PreviousKeyExpiresAt,
 		SuccessStatus: endpoint.SuccessStatus, MaxBodyBytes: endpoint.MaxBodyBytes, ExpectedRevision: endpoint.Revision,
@@ -307,7 +366,7 @@ func (a *Server) disableWebhookEndpointWhenOff(ctx context.Context, tenant filam
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("disable webhook endpoint: %w", err))
 	}
 	if a.receiver.Invalidate != nil {
-		a.receiver.Invalidate(sourceID)
+		a.receiver.Invalidate(endpoint.SourceID)
 	}
 	return nil
 }

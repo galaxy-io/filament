@@ -33,6 +33,7 @@ Don't want to run it yourself? [Galaxy Cloud](https://docs.getgalaxy.io) runs Fi
 
 ## What you deploy
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="The server takes requests, the control plane schedules runs, and workers move the data">
   <div className="gx-flow-group">
     <div className="gx-flow-label">A Filament deployment</div>
@@ -45,7 +46,15 @@ Don't want to run it yourself? [Galaxy Cloud](https://docs.getgalaxy.io) runs Fi
     </div>
   </div>
 </div>
+</Visibility>
 
+<Visibility for="agents">
+  The server takes requests, the control plane schedules runs, and workers move the data.
+
+  1. A Filament deployment: Server (API and web app), Control plane (schedules runs), Worker (moves the data)
+</Visibility>
+
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Server</div>
@@ -60,6 +69,13 @@ Don't want to run it yourself? [Galaxy Cloud](https://docs.getgalaxy.io) runs Fi
     <p>The one process that holds the connectors. It answers the server's connector questions and executes runs.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Server**: Serves the API and the web app. It takes connection, pipeline and run requests and saves them.
+  - **Control plane**: Manages schedules and coordinates runs. Run exactly one replica, because several can race.
+  - **Worker**: The one process that holds the connectors. It answers the server's connector questions and executes runs.
+</Visibility>
 
 The server and the control plane never call each other. They coordinate through the datastore and the event bus.
 

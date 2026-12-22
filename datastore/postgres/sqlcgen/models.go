@@ -404,6 +404,11 @@ type Tenant struct {
 	ExternalID      pgtype.Text
 }
 
+type UsageDatum struct {
+	InstallID string
+	CreatedAt pgtype.Timestamptz
+}
+
 type User struct {
 	ID              string
 	TenantID        string

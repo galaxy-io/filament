@@ -754,6 +754,10 @@ response:
 `status` must be a 4xx code. `body_path` uses dot-path syntax and must point to
 an array of strings. The entire array must equal `body_equals`, including case
 and order. Extra messages, a different status, or invalid JSON do not match.
+For endpoints where every 404 means an empty collection, use
+`empty: {status: 404, status_only: true}` under `response`. This option ignores
+the response body and cannot be combined with `body_path` or `body_equals`.
+
 A match ends the page walk without emitting a row or advancing a watermark.
 Rows already read are kept. Throttling rules take precedence.
 

@@ -21,6 +21,7 @@ A run is one execution of one route in a pipeline. This page covers runs that fi
 
 ## When something fails
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">One resource fails</div>
@@ -35,6 +36,13 @@ A run is one execution of one route in a pipeline. This page covers runs that fi
     <p>The run fails and the sink rolls back what it can. A new run starts those resources from their normal beginning.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **One resource fails**: Filament sets that resource aside and the others commit as usual. The run completes and lists what failed. The next run retries it.
+  - **Reading fails**: If every resource has safe progress, the run becomes `partial` and you can resume it.
+  - **Anything else**: The run fails and the sink rolls back what it can. A new run starts those resources from their normal beginning.
+</Visibility>
 
 CDC and continuous runs always stop on the first failure, because every table shares one position in the change stream.
 
