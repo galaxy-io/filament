@@ -4,6 +4,7 @@ package snowflake
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/galaxy-io/filament"
@@ -25,6 +26,14 @@ type Sink struct {
 	// tables is populated during the engine's sequential EnsureSchema pass and
 	// only read once concurrent Apply calls begin, so it needs no lock.
 	tables map[string]tableDefinition
+
+	// isolate is set when the run isolates resource failures. Every Apply
+	// stages and loads one table through its own statement or transaction,
+	// so one table's failure touches no other table.
+	isolate bool
+	// lifecycle tracks per-resource and session failures under isolation.
+	// Strict sessions do not consult it.
+	lifecycle sinkstate.Lifecycle
 }
 
 // New returns an unconfigured Snowflake sink.
@@ -95,27 +104,52 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.schema = schema
 	s.policies = run.WritePolicies
 	s.tables = make(map[string]tableDefinition)
+	s.isolate = run.Options.IsolateResourceFailures
+	s.lifecycle = sinkstate.Lifecycle{}
+	s.lifecycle.Open()
 	return nil
 }
 
-// Commit confirms writes. Snowflake commits schema DDL when issued.
+// Begin admits the run's single write. Under isolation it also opens the
+// lifecycle boundary that tracks resource failures.
+func (s *Sink) Begin(ctx context.Context) error {
+	if err := s.SingleWrite.Begin(ctx); err != nil {
+		return err
+	}
+	if s.isolate {
+		return s.lifecycle.MarkBegun()
+	}
+	return nil
+}
+
+// Commit confirms writes. Snowflake commits schema DDL when issued, and every
+// Apply is durable when it returns, so nothing is promoted here.
 func (s *Sink) Commit(context.Context) error {
+	if s.isolate {
+		if failure := s.lifecycle.Failure(); failure != nil {
+			return fmt.Errorf("snowflake sink: commit after failed write: %w", failure)
+		}
+	}
 	return nil
 }
 
 // Abort removes partial full-replacement data. Other
-// modes are replay-safe or must retain pre-existing destination rows.
+// modes are replay-safe or must retain pre-existing destination rows. Every
+// table is attempted, and any truncation failure is reported.
 func (s *Sink) Abort(ctx context.Context) error {
 	if s.db == nil {
 		return nil
 	}
 	cleanup := context.WithoutCancel(ctx)
+	var errs []error
 	for _, table := range s.tables {
 		if table.replace {
-			_, _ = s.db.ExecContext(cleanup, "TRUNCATE TABLE "+table.qualified) //nolint:gosec // identifier is quoted
+			if _, err := s.db.ExecContext(cleanup, "TRUNCATE TABLE "+table.qualified); err != nil { //nolint:gosec // identifier is quoted
+				errs = append(errs, fmt.Errorf("snowflake sink: truncate replacement %s: %w", table.qualified, err))
+			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s *Sink) modeFor(resource string) filament.WriteMode {
