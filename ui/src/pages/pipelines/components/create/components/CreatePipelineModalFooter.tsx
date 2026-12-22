@@ -89,6 +89,8 @@ const CreatePipelineModalFooter: FC = () => {
           executionMode: state.executionMode,
           pipelineId,
           webhook,
+          schemaRules: state.schemaRules,
+          schemaNodeIds: state.schemaNodeIds,
         });
 
         createPipelineVersion(versionRequest, {

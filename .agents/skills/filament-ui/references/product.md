@@ -46,7 +46,7 @@ There are no exceptions, error pages included. The copy mechanics (sentence case
 Every screen works from **1024px** wide up. At 1024 nothing clips, overlaps or scrolls the page sideways.
 
 - Tables keep the naming column readable and drop or narrow optional columns first.
-- Settings and form columns stay `maxWidth={640}`, so wide screens get whitespace, not long lines.
+- Form columns stay `maxWidth={640}`, so wide screens get whitespace, not long lines. Pipeline Settings goes to `maxWidth={880}`, so the three schema change options sit in one row.
 - Drawers keep their width and the main region gives way. The canvas sidebar and Activity pane resize within their limits, nothing covers the canvas, and the canvas keeps at least 240px on both axes.
 - Nothing is designed below 1024. There is no mobile layout.
 
@@ -102,7 +102,9 @@ Seven flows carry the product, four to set it up and three to operate it. A new 
 
 **Who and why.** Anyone with access starts a run now and follows it to the end.
 
-**The path.** Pipeline header → **Run** opens the run modal (`flow=RUN_PIPELINE`) → **Run now**, or **Start custom run** once a section reads Custom → "Starting run..." becomes "Run started" and the page lands on the Canvas tab with nothing else changed → the header switches to the live run's actions (cancel) → the Activity pane under the canvas shows the run's status in its header and holds the live log when opened. It never opens by itself → History shows the run with a live status square, its activity streaming, its resources filling in → it lands as Completed, Partial or Failed. A completed run with at least one failed resource shows as Partial. It is derived from `RunInfo.failedResources` on a `COMPLETED` run, never the `PARTIAL` status, and borrows Partial's label and `pink` square.
+**The path.** Pipeline header → **Run** opens the run modal (`flow=RUN_PIPELINE`) → **Run now**, or **Start custom run** once a section reads Custom → "Starting run..." becomes "Run started" and the page lands on the Canvas tab with nothing else changed → the header switches to the live run's actions (cancel) → the Activity pane under the canvas shows the run's status in its header and holds the live log when opened. It never opens by itself → History shows the run with a live status square, its activity streaming, its resources filling in → it lands as Completed, Partial or Failed. A completed run with at least one failed resource, or one paused by a schema change, shows as Partial. It is derived from `RunInfo.failedResources` and `RunInfo.pendingResources` on a `COMPLETED` run, never the `PARTIAL` status, and borrows Partial's label and `pink` square.
+
+**Schema changes.** The rule (Apply automatically, Ask first, Never change) is set in New pipeline and in Settings, and is off on pipelines that never chose one. Changes waiting for a decision show as a chip in the pipelines list and on the canvas, a banner in the table's panel, and **Review N schema changes** beside **Run**. That button opens the one place to decide. A tick approves what the row says, the row's menu switches to the alternative, and approving saves a new version that the next run applies. Every change on screen when the modal opens starts ticked, and one that arrives later starts unticked. A sink added on the canvas takes the pipeline's rule. Ask first needs named tables, so it is off for a route that copies every table. A failed check replaces the button with **Schema check failed**, which opens the same modal on the raw error and **Try again**. Decisions act on the saved version, so they wait while the canvas has unsaved edits.
 
 **How it should feel.** Live while it runs and still when it is done. Polling runs only while a run is active, and everything stops moving at the end. Durations and record counts are real numbers in mono.
 

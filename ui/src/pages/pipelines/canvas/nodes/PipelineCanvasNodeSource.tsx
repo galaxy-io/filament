@@ -7,6 +7,7 @@ import { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import { CONNECTOR_KIND_TO_HANDLE_ID_MAP } from "@/pages/pipelines/canvas/constants";
 import { getCanvasEdgeResource } from "@/pages/pipelines/canvas/graph/serialize";
 import { usePipelineCanvasIsConnectionRunning } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasIsConnectionRunning";
+import { usePipelineCanvasSchemaChanges } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSchemaChanges";
 import { usePipelineCanvasSelection } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSelection";
 import { usePipelineCanvasSourceResources } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSourceResources";
 import { usePipelineCanvasValidation } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasValidation";
@@ -19,6 +20,7 @@ import {
   usePipelineCanvasState,
 } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
 import type { PipelineCanvasNodeTableInfo } from "@/pages/pipelines/canvas/types";
+import { formatPipelineSchemaTableStatus } from "@/pages/pipelines/components/schema/changes";
 
 import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/connections";
 
@@ -46,6 +48,7 @@ const PipelineCanvasNodeSource: FC<PipelineCanvasNodeSourceProps> = ({ id, data,
 
   const { edges } = usePipelineCanvasState();
   const { invalidEdgeIds } = usePipelineCanvasValidation();
+  const { groups } = usePipelineCanvasSchemaChanges();
   const tables = useMemo<PipelineCanvasNodeTableInfo[]>(() => {
     const nodeHandleId = CONNECTOR_KIND_TO_HANDLE_ID_MAP[ConnectorKind.SOURCE];
     const connectedNames = [...connectedHandleIds].filter(
@@ -60,13 +63,21 @@ const PipelineCanvasNodeSource: FC<PipelineCanvasNodeSourceProps> = ({ id, data,
         (transformed.get(resource) ?? false) || invalidEdgeIds.has(edge.id),
       );
     }
-    return [...new Set([...discoveredNames, ...connectedNames])].map((name) => ({
+    const schemaStatusByResource = new Map(
+      groups
+        .filter((group) => group.fromNode === id)
+        .map((group) => [group.resource, formatPipelineSchemaTableStatus(group.changes)]),
+    );
+    return [
+      ...new Set([...discoveredNames, ...schemaStatusByResource.keys(), ...connectedNames]),
+    ].map((name) => ({
       name,
       isConnected: connectedHandleIds.has(name),
       hasTransform: transformed.has(name),
       isInvalid: transformed.get(name) ?? false,
+      schemaStatus: schemaStatusByResource.get(name),
     }));
-  }, [discoveredNames, connectedHandleIds, edges, id, invalidEdgeIds]);
+  }, [discoveredNames, connectedHandleIds, edges, id, invalidEdgeIds, groups]);
 
   return (
     <PipelineCanvasNode
