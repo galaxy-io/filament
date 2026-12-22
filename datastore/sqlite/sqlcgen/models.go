@@ -262,6 +262,11 @@ type Tenant struct {
 	UpdatedAt       int64
 }
 
+type UsageDatum struct {
+	InstallID string
+	CreatedAt int64
+}
+
 type User struct {
 	ID              string
 	TenantID        string
