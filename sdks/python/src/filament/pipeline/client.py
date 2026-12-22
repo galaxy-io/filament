@@ -60,6 +60,7 @@ class PipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1CreatePipelineResponse:
         """
@@ -85,6 +86,11 @@ class PipelineClient:
 
         fail_on_error : typing.Optional[bool]
             Defaults to false, which isolates resource failures in bounded runs.
+
+        graph : typing.Optional[IngestionV1PipelineGraph]
+            graph is the first version, saved with the pipeline so a caller who may
+             create but not update a pipeline is never left with an empty one. Omit it
+             to create the pipeline with no version.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -114,6 +120,7 @@ class PipelineClient:
             worker_configuration=worker_configuration,
             execution_mode=execution_mode,
             fail_on_error=fail_on_error,
+            graph=graph,
             request_options=request_options,
         )
         return _response.data
@@ -525,6 +532,7 @@ class AsyncPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1CreatePipelineResponse:
         """
@@ -550,6 +558,11 @@ class AsyncPipelineClient:
 
         fail_on_error : typing.Optional[bool]
             Defaults to false, which isolates resource failures in bounded runs.
+
+        graph : typing.Optional[IngestionV1PipelineGraph]
+            graph is the first version, saved with the pipeline so a caller who may
+             create but not update a pipeline is never left with an empty one. Omit it
+             to create the pipeline with no version.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -587,6 +600,7 @@ class AsyncPipelineClient:
             worker_configuration=worker_configuration,
             execution_mode=execution_mode,
             fail_on_error=fail_on_error,
+            graph=graph,
             request_options=request_options,
         )
         return _response.data

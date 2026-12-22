@@ -167,6 +167,10 @@ message CreatePipelineRequest {
   ExecutionMode execution_mode = 5;
   // Defaults to false, which isolates resource failures in bounded runs.
   bool fail_on_error = 6;
+  // graph is the first version, saved with the pipeline so a caller who may
+  // create but not update a pipeline is never left with an empty one. Omit it
+  // to create the pipeline with no version.
+  PipelineGraph graph = 7;
 }
 
 message CreatePipelineResponse {

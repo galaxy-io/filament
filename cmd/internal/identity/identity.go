@@ -22,8 +22,9 @@ import (
 //
 // AUTH_BOOTSTRAP_TENANT is converged on every boot. AUTH_BOOTSTRAP_ADMIN_EMAIL
 // and AUTH_BOOTSTRAP_ADMIN_PASSWORD administer it and close sign-up:
-// registration is refused.
-func FromEnv(ctx context.Context) (identity.Authenticator, error) {
+// registration is refused. roles says where the providers that manage
+// members keep their roles.
+func FromEnv(ctx context.Context, roles identity.Roles) (identity.Authenticator, error) {
 	switch provider := os.Getenv("AUTH_PROVIDER"); provider {
 	case "":
 		return nil, nil
@@ -51,6 +52,7 @@ func FromEnv(ctx context.Context) (identity.Authenticator, error) {
 				AdminEmail:    os.Getenv("AUTH_BOOTSTRAP_ADMIN_EMAIL"),
 				AdminPassword: os.Getenv("AUTH_BOOTSTRAP_ADMIN_PASSWORD"),
 			},
+			Roles: roles,
 		})
 	// AUTH_ISSUER is the realm URL and filament's client is AUTH_CLIENT_ID and
 	// AUTH_CLIENT_SECRET. With the admin in AUTH_ADMIN_USERNAME and
@@ -77,6 +79,7 @@ func FromEnv(ctx context.Context) (identity.Authenticator, error) {
 				AdminEmail:    os.Getenv("AUTH_BOOTSTRAP_ADMIN_EMAIL"),
 				AdminPassword: os.Getenv("AUTH_BOOTSTRAP_ADMIN_PASSWORD"),
 			},
+			Roles: roles,
 		})
 	default:
 		return nil, fmt.Errorf("identity: unknown AUTH_PROVIDER %q (zitadel, keycloak, proxy)", provider)

@@ -1,0 +1,145 @@
+---
+title: "Usage data"
+sidebarTitle: "Usage data"
+description: "The anonymous report Filament sends once a day, every field in it, and how to turn it off."
+---
+
+Filament sends one anonymous usage report a day. It tells us which versions
+are running, how Filament is deployed, and which connectors and features are
+used, so we know what to build and what to keep working. It never contains the
+names of tenants, pipelines, connections, tables or columns, and never hosts,
+connection settings, queries, transform code, error messages, user IDs or email
+addresses.
+
+## Turn it off
+
+Set `USAGE_DATA=off` on the control plane, or on the standalone process the CLI
+starts. `USAGE_DATA=log` writes the report to the log instead of sending it.
+
+The control plane logs `anonymous usage data is on` at startup while reporting
+is on.
+
+## How it is sent
+
+The control plane sends the report, or the standalone process when you run
+Filament from the CLI. The server and workers never send anything.
+
+An install is one Filament database. The first time the report runs, Filament
+creates a random install ID and stores it with its creation time in the
+`usage_data` table. That row is all Filament stores for usage data. Every count
+in the report is read from the database when the report is built. The ID is not
+derived from anything about your machine or network. Delete the row to get a
+new ID, and a new database gets a new ID too.
+
+Once a UTC day has ended, Filament counts that day and sends one report to
+`https://t.getgalaxy.io`. The request has a 10 second timeout. A report that
+fails is retried an hour later and never affects anything else. Days when
+nothing was running are not sent later. Builds without a release version, such
+as local builds, never send.
+
+Reports are stored without IP addresses or locations and without a profile for
+the install.
+
+## What is sent
+
+This is a complete report.
+
+```json
+{
+  "v": 1,
+  "install": "97a0273160fcfa8bba4e751bc0c3839d",
+  "day": "2026-12-14",
+  "app": {
+    "product": "filament",
+    "version": "0.9.2",
+    "os": "linux",
+    "arch": "arm64",
+    "deployment": "kubernetes",
+    "process": "control-plane",
+    "installed_days": "31-90"
+  },
+  "setup": {
+    "datastore": "postgres",
+    "dispatch": "kubernetes",
+    "secrets": "aws"
+  },
+  "inventory": {
+    "tenants": "1",
+    "members": "2-5",
+    "connections": {
+      "source": { "postgres": 2, "stripe": 1 },
+      "sink": { "snowflake": 1 }
+    },
+    "pipelines": 4,
+    "pipelines_by_mode": { "bounded": 3, "continuous": 1 },
+    "pipelines_scheduled": 3,
+    "pipelines_with_transforms": 1,
+    "replication": { "standard": 3, "cdc": 1 },
+    "notifiers": { "slack": 1 },
+    "webhook_endpoints": 0
+  },
+  "usage": {
+    "runs": { "completed": 41, "failed": 2, "partial": 1 },
+    "runs_by_trigger": { "manual": 6, "schedule": 38 },
+    "runs_by_connector": {
+      "source": { "postgres": { "completed": 30, "failed": 2 }, "stripe": { "completed": 11, "partial": 1 } },
+      "sink": { "snowflake": { "completed": 41, "failed": 2, "partial": 1 } }
+    },
+    "records": "1M-10M",
+    "bytes": "1GB-10GB",
+    "pipelines_created": 1,
+    "connections_created": 0
+  }
+}
+```
+
+It is sent as a PostHog event named `daily_report` with the install ID as its
+distinct ID. The event ID is derived from the install and the day, so a report
+sent twice, for example after a restart, is stored once.
+
+### App
+
+| Field | Values |
+|---|---|
+| `product` | `filament` |
+| `version` | The release version |
+| `os`, `arch` | The operating system and CPU architecture |
+| `deployment` | `kubernetes`, `container` or `binary` |
+| `process` | `control-plane` or `standalone` |
+| `installed_days` | Days since the install ID was created, as a range |
+
+### Setup
+
+| Field | Values |
+|---|---|
+| `datastore` | `postgres` or `sqlite` |
+| `dispatch` | `kubernetes`, `worker` or `inproc` |
+| `secrets` | `datastore`, `aws`, `gcp` or `local` |
+
+### Inventory
+
+Counts at the end of the day.
+
+| Field | Values |
+|---|---|
+| `tenants`, `members` | Ranges such as `1`, `2-5` or `26-100` |
+| `connections` | Live connections by kind and connector. Connectors loaded from `HTTP_MANIFESTS_DIR` are counted as `custom` |
+| `pipelines` | Live pipelines |
+| `pipelines_by_mode` | Bounded and continuous pipelines |
+| `pipelines_scheduled` | Pipelines with an enabled schedule |
+| `pipelines_with_transforms` | Pipelines whose current version has a transform |
+| `replication` | Pipelines with a CDC route, and the rest as `standard` |
+| `notifiers` | Enabled notifiers by type |
+| `webhook_endpoints` | Enabled webhook endpoints |
+
+### Usage
+
+What happened during the day.
+
+| Field | Values |
+|---|---|
+| `runs` | Runs that ended, by status |
+| `runs_by_trigger` | Runs that ended, by whether a schedule started them |
+| `runs_by_connector` | Runs that ended, by the connectors their pipeline version used and by status. A run counts once for each connector |
+| `records`, `bytes` | What those runs moved, as ranges such as `1M-10M` and `1GB-10GB` |
+| `pipelines_created`, `connections_created` | Pipelines and connections created |
