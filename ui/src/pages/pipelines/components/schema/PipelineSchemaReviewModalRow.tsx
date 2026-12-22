@@ -25,7 +25,9 @@ import {
 
 interface PipelineSchemaReviewModalRowProps {
   change: PipelineSchemaChange;
+  sinkName?: string;
   tableDetail?: string;
+  canExcludeColumns: boolean;
   isApproved: boolean;
   isAlternative: boolean;
   onApprovedChange: (isApproved: boolean) => void;
@@ -35,14 +37,19 @@ interface PipelineSchemaReviewModalRowProps {
 
 const PipelineSchemaReviewModalRow: FC<PipelineSchemaReviewModalRowProps> = ({
   change,
+  sinkName,
   tableDetail,
+  canExcludeColumns,
   isApproved,
   isAlternative,
   onApprovedChange,
   onAlternativeChange,
   onEditTable,
 }) => {
-  const alternative = PIPELINE_SCHEMA_CHANGE_KIND_TO_ALTERNATIVE_MAP[change.kind];
+  const alternative =
+    change.kind === PipelineSchemaChangeKind.COLUMN_ADDED && !canExcludeColumns
+      ? undefined
+      : PIPELINE_SCHEMA_CHANGE_KIND_TO_ALTERNATIVE_MAP[change.kind];
   const canApprove = canApprovePipelineSchemaChange(change, isAlternative);
   const isWholeTable = !change.column;
   const name = change.column || "Whole table";
@@ -51,6 +58,7 @@ const PipelineSchemaReviewModalRow: FC<PipelineSchemaReviewModalRowProps> = ({
     : PIPELINE_SCHEMA_CHANGE_KIND_TO_LABEL_MAP[change.kind];
   const columnDetail = isAlternative ? change.alternativeDetail : change.detail;
   const detail = change.kind === PipelineSchemaChangeKind.TABLE_ADDED ? tableDetail : columnDetail;
+  const table = sinkName ? `${change.resource} to ${sinkName}` : change.resource;
 
   return (
     <Flex
@@ -64,7 +72,7 @@ const PipelineSchemaReviewModalRow: FC<PipelineSchemaReviewModalRowProps> = ({
         isChecked={isApproved}
         isDisabled={!canApprove}
         onChange={onApprovedChange}
-        ariaLabel={`Approve ${name} in ${change.resource}`}
+        ariaLabel={`Approve ${name} in ${table}`}
       />
       <FlexItem basis={PIPELINE_SCHEMA_REVIEW_NAME_WIDTH} shrink={0} minWidth={0}>
         <Text
@@ -108,7 +116,7 @@ const PipelineSchemaReviewModalRow: FC<PipelineSchemaReviewModalRowProps> = ({
             icon={DotsThreeIcon}
             size={ButtonSize.SMALL}
             variant={ButtonVariant.TERTIARY}
-            ariaLabel={`Options for ${name} in ${change.resource}`}
+            ariaLabel={`Options for ${name} in ${table}`}
           />
         }
       >

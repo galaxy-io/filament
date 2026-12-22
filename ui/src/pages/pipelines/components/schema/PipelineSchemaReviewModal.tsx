@@ -14,6 +14,7 @@ import { useToast } from "@galaxy-io/dls/toast/useToast";
 
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 
+import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
 import {
   applyPipelineSchemaDecisions,
   formatPipelineSchemaChangeCount,
@@ -56,10 +57,12 @@ const PipelineSchemaReviewModalContent: FC<PipelineSchemaReviewModalProps> = ({
   const check = usePipelineSchemaCheck(pipeline);
   const { decisions, alternativeIds, setApproved, setAlternative } =
     usePipelineSchemaDecisions(changes);
-  const tableDetails = usePipelineSchemaTableDetails(changes);
+  const { tableDetails, columnSelectableResources } = usePipelineSchemaTableDetails(changes);
   const { save, isSaving } = usePipelineSchemaSave(pipeline);
   const editTable = usePipelineSchemaTableEdit();
   const hasUnsavedChanges = usePipelineHasUnsavedChanges();
+  const connections = usePipelineCanvasConnections();
+  const hasManySinks = new Set(groups.map((group) => group.toNode)).size > 1;
 
   const approvedIds = new Set(decisions.map(({ change }) => change.id));
 
@@ -144,8 +147,12 @@ const PipelineSchemaReviewModalContent: FC<PipelineSchemaReviewModalProps> = ({
             <PipelineSchemaReviewModalGroup
               key={group.id}
               group={group}
+              sinkName={
+                hasManySinks ? (connections.get(group.toNode)?.name ?? group.toNode) : undefined
+              }
               hasDivider={index > 0}
               tableDetail={tableDetails.get(group.resource)}
+              canExcludeColumns={columnSelectableResources.has(group.resource)}
               approvedIds={approvedIds}
               alternativeIds={alternativeIds}
               onApprovedChange={setApproved}

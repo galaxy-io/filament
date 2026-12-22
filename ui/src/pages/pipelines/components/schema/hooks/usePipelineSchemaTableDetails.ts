@@ -19,30 +19,38 @@ import {
 import { useGetResourceColumnsQuery } from "@/api/queries/connectors";
 import { PROBE_QUERY_OPTIONS } from "@/api/queries/constants";
 
+const PROBED_KINDS = [PipelineSchemaChangeKind.TABLE_ADDED, PipelineSchemaChangeKind.COLUMN_ADDED];
+
 export const usePipelineSchemaTableDetails = (changes: PipelineSchemaChange[]) => {
   const connections = usePipelineCanvasConnections();
-  const tables = useMemo(
-    () => changes.filter((change) => change.kind === PipelineSchemaChangeKind.TABLE_ADDED),
+  const probed = useMemo(
+    () => changes.filter((change) => PROBED_KINDS.includes(change.kind)),
     [changes],
   );
-  const connectionId = connections.get(tables[0]?.fromNode ?? "")?.id ?? "";
+  const connectionId = connections.get(probed[0]?.fromNode ?? "")?.id ?? "";
 
   const { data } = useGetResourceColumnsQuery({
     input: create(GetResourceColumnsRequestSchema, {
       connectionId,
-      resources: [...new Set(tables.map((change) => change.resource))],
+      resources: [...new Set(probed.map((change) => change.resource))],
     }),
     options: { ...PROBE_QUERY_OPTIONS, enabled: connectionId !== "" },
   });
 
-  return useMemo(
-    () =>
-      new Map<ResourceColumns["resource"], string>(
-        (data?.resources ?? []).map(({ resource, columns }) => [
+  return useMemo(() => {
+    const resources = data?.resources ?? [];
+    return {
+      tableDetails: new Map<ResourceColumns["resource"], string>(
+        resources.map(({ resource, columns }) => [
           resource,
           columns.length ? pluralize("column", columns.length, true) : EMPTY_VALUE,
         ]),
       ),
-    [data?.resources],
-  );
+      columnSelectableResources: new Set<ResourceColumns["resource"]>(
+        resources
+          .filter(({ selectableColumns }) => selectableColumns)
+          .map(({ resource }) => resource),
+      ),
+    };
+  }, [data?.resources]);
 };

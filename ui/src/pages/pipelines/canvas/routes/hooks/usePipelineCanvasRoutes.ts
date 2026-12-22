@@ -19,7 +19,10 @@ import {
   formatPipelineSchemaTableStatus,
   isPipelineSchemaTableAdded,
 } from "@/pages/pipelines/components/schema/changes";
-import type { PipelineSchemaChangeGroup } from "@/pages/pipelines/components/schema/types";
+import type {
+  PipelineSchemaChange,
+  PipelineSchemaChangeGroup,
+} from "@/pages/pipelines/components/schema/types";
 import { usePipelineExecutionMode } from "@/pages/pipelines/hooks/usePipelineExecutionMode";
 
 interface PipelineCanvasRoutesOptions {
@@ -30,7 +33,7 @@ interface PipelineCanvasRoutesOptions {
 type PipelineCanvasRouteDraft = Omit<
   PipelineCanvasRoute,
   "groupIndex" | "groupSize" | "groupSchemaStatus"
->;
+> & { schemaChanges: PipelineSchemaChange[] };
 
 const compareGroups = (
   left: PipelineCanvasRouteDraft[],
@@ -81,9 +84,9 @@ export const usePipelineCanvasRoutes = ({ search, sinkIds }: PipelineCanvasRoute
       ]);
     }
 
-    const schemaStatusByKey = new Map(
-      schemaGroups.map((group) => [group.id, formatPipelineSchemaTableStatus(group.changes)]),
-    );
+    const schemaChangesByKey = new Map(schemaGroups.map((group) => [group.id, group.changes]));
+    const getSchemaStatus = (changes: PipelineSchemaChange[]) =>
+      changes.length ? formatPipelineSchemaTableStatus(changes) : undefined;
     const edgeKeys = new Set(edges.map(getCanvasEdgeKey));
     const discoveredEdges = schemaGroups
       .filter((group) => isPipelineSchemaTableAdded(group.changes) && !edgeKeys.has(group.id))
@@ -95,6 +98,7 @@ export const usePipelineCanvasRoutes = ({ search, sinkIds }: PipelineCanvasRoute
       .map<PipelineCanvasRouteDraft>((edge) => {
         const resource = getCanvasEdgeResource(edge);
         const sourceConnection = connectionByNodeId.get(edge.source);
+        const schemaChanges = schemaChangesByKey.get(getCanvasEdgeKey(edge)) ?? [];
         return {
           edge,
           resource,
@@ -106,7 +110,8 @@ export const usePipelineCanvasRoutes = ({ search, sinkIds }: PipelineCanvasRoute
           issues: issuesByEdgeId.get(edge.id) ?? [],
           isInvalid: invalidEdgeIds.has(edge.id),
           isDiscovered: discoveredIds.has(edge.id),
-          schemaStatus: schemaStatusByKey.get(getCanvasEdgeKey(edge)),
+          schemaStatus: getSchemaStatus(schemaChanges),
+          schemaChanges,
           verdict: edgeValidationByEdgeId.get(edge.id),
         };
       })
@@ -127,14 +132,15 @@ export const usePipelineCanvasRoutes = ({ search, sinkIds }: PipelineCanvasRoute
     return [...groups.values()]
       .map((group) => group.sort(compareSinks))
       .sort(compareGroups)
-      .flatMap((group) =>
-        group.map((draft, groupIndex) => ({
+      .flatMap((group) => {
+        const groupSchemaStatus = getSchemaStatus(group.flatMap((draft) => draft.schemaChanges));
+        return group.map(({ schemaChanges: _schemaChanges, ...draft }, groupIndex) => ({
           ...draft,
           groupIndex,
           groupSize: group.length,
-          groupSchemaStatus: group.find((route) => route.schemaStatus)?.schemaStatus,
-        })),
-      );
+          groupSchemaStatus,
+        }));
+      });
   }, [
     edges,
     connectionByNodeId,

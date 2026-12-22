@@ -15,8 +15,10 @@ import type {
 
 interface PipelineSchemaReviewModalGroupProps {
   group: PipelineSchemaChangeGroup;
+  sinkName?: string;
   hasDivider: boolean;
   tableDetail?: string;
+  canExcludeColumns: boolean;
   approvedIds: Set<PipelineSchemaChange["id"]>;
   alternativeIds: Set<PipelineSchemaChange["id"]>;
   onApprovedChange: (id: PipelineSchemaChange["id"], isApproved: boolean) => void;
@@ -26,8 +28,10 @@ interface PipelineSchemaReviewModalGroupProps {
 
 const PipelineSchemaReviewModalGroup: FC<PipelineSchemaReviewModalGroupProps> = ({
   group,
+  sinkName,
   hasDivider,
   tableDetail,
+  canExcludeColumns,
   approvedIds,
   alternativeIds,
   onApprovedChange,
@@ -40,6 +44,7 @@ const PipelineSchemaReviewModalGroup: FC<PipelineSchemaReviewModalGroupProps> = 
       <Flex
         alignItems={AlignItems.CENTER}
         height={PIPELINE_SCHEMA_REVIEW_GROUP_HEIGHT}
+        gap={8}
         padding={[0, 16]}
       >
         <Text
@@ -50,6 +55,11 @@ const PipelineSchemaReviewModalGroup: FC<PipelineSchemaReviewModalGroupProps> = 
         >
           {group.resource}
         </Text>
+        {sinkName && (
+          <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY} lineClamp={1}>
+            → {sinkName}
+          </Text>
+        )}
       </Flex>
     </Box>
     {group.changes.map((change) => (
@@ -57,7 +67,9 @@ const PipelineSchemaReviewModalGroup: FC<PipelineSchemaReviewModalGroupProps> = 
         <Divider />
         <PipelineSchemaReviewModalRow
           change={change}
+          sinkName={sinkName}
           tableDetail={tableDetail}
+          canExcludeColumns={canExcludeColumns}
           isApproved={approvedIds.has(change.id)}
           isAlternative={alternativeIds.has(change.id)}
           onApprovedChange={(isApproved) => onApprovedChange(change.id, isApproved)}
