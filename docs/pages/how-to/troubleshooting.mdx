@@ -164,7 +164,9 @@ run.
     pipeline's slot if it remains, as under "WAL keeps growing on the source".
 
     The worker log names tables at risk before this happens, with event
-    `postgres.cdc.toast_risk`.
+    `postgres.cdc.toast_risk`. If the check fails, the log has event
+    `postgres.cdc.toast_check_failed` instead and names no tables, so the risk
+    is unknown rather than absent.
   </Accordion>
   <Accordion title="WAL keeps growing on the source">
     **Cause.** A replication slot is not being read, often from a deleted pipeline.
