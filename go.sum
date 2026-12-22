@@ -38,6 +38,8 @@ github.com/galaxy-io/latchkey v0.5.0 h1:rvUlm22b5a5dfuSk/waDfZov7w9NoVRLCENgYi/L
 github.com/galaxy-io/latchkey v0.5.0/go.mod h1:He4WeMqmZp/TB5P7MkIvP+G7b7xkW4/TShhtxQQygFg=
 github.com/galaxy-io/modules/identity v0.4.0 h1:rTe5k+jrYD/qJajxhkbZ4PzfbFR3/f7+77jAwoXRZBo=
 github.com/galaxy-io/modules/identity v0.4.0/go.mod h1:VWI7D69fBcCQjlB32LCOnR9mITQW3vBXNF0KcP3KRPQ=
+github.com/galaxy-io/modules/usage v0.1.0 h1:lEVPmiJOwLJj/zrJPGPMpZDBFiX59xZcRul0SnvsvDU=
+github.com/galaxy-io/modules/usage v0.1.0/go.mod h1:vYz88eNkFE6kX9NLYQih22Lmtzb8/vRxlIjtxA8G8eM=
 github.com/go-faster/city v1.0.1 h1:4WAxSZ3V2Ws4QRDrscLEDcibJY8uf41H6AhXDrNDcGw=
 github.com/go-faster/city v1.0.1/go.mod h1:jKcUJId49qdW3L1qKHH/3wPeUstCVpVSXTM6vO3VcTw=
 github.com/go-faster/errors v0.7.1 h1:MkJTnDoEdi9pDabt1dpWf7AA8/BaSYZqibYyhZ20AYg=

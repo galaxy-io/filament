@@ -121,6 +121,7 @@ message Source {
   repeated SourcePolicy policies = 3;
   ResourceCapabilities resources = 4;
   StreamCapabilities stream = 5;
+  bool custom = 6;
 }
 
 // Sink is a sink spec: the public projection plus its write capabilities.

@@ -358,6 +358,7 @@ coordinating schedules and runs.
 | `DISPATCH_MODE` | `kubernetes` | Run execution mode, either `kubernetes` or `worker` |
 | `REAPER_INTERVAL_SECONDS` | `60` | Interval between stale-run sweeps |
 | `REAPER_STALE_AFTER_SECONDS` | `300` | Time without a worker heartbeat before a running run is failed |
+| `USAGE_DATA` | `on` | Anonymous daily usage report. `log` writes it to the log instead of sending it, and any value other than `on` or `log` turns it off. See [Usage data](/pages/guides/deployment/usage-data) |
 
 In `kubernetes` mode, the control plane creates a dedicated worker Job for each
 run, and each worker reports heartbeats with cgroup CPU and memory usage. In
@@ -432,7 +433,7 @@ NATS server, SQLite datastore, and read-only environment secret provider.
 | `NATS_STORE_DIR` | `<temporary directory>/filament-standalone` | Embedded JetStream storage directory |
 | `STORE_PATH` | `<NATS_STORE_DIR>/filament.db` | SQLite database path |
 
-Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS`, the `GALAXY_<PRODUCT>_URL` variables and the [Alchemy](#alchemy) variables. Its secret provider
+Standalone also reads `LOG_LEVEL`, `NATS_TTL_SECONDS`, the `GALAXY_<PRODUCT>_URL` variables, the [Alchemy](#alchemy) variables and the [usage data](/pages/guides/deployment/usage-data) variables. Its secret provider
 maps a reference such as `postgres-creds/dsn` to `POSTGRES_CREDS_DSN`. It
 cannot create, update, or delete secrets.
 

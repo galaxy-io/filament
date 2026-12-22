@@ -139,6 +139,7 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.7 // indirect
 	github.com/galaxy-io/alchemy/api v0.3.0 // indirect
 	github.com/galaxy-io/latchkey v0.5.0 // indirect
+	github.com/galaxy-io/modules/usage v0.1.0 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
 	github.com/geoarrow/geoarrow-go v0.0.0-20260403143023-f54751c3e3a1 // indirect
 	github.com/go-chi/chi/v5 v5.5.0 // indirect
