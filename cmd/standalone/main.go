@@ -144,7 +144,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	alc, err := alchemy.FromEnv(store)
+	alc, err := alchemy.FromEnv()
 	if err != nil {
 		return err
 	}
