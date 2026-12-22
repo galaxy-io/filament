@@ -61,4 +61,7 @@ func TestRunOutcomeMigrationLeavesLegacySequencesUnset(t *testing.T) {
 	if run.Status != filament.RunPaused || run.OutcomeSeq != 0 {
 		t.Fatalf("run = status %v, outcome sequence %d, want paused with none", run.Status, run.OutcomeSeq)
 	}
+	if len(run.Quarantined) != 0 {
+		t.Fatalf("run quarantine = %v, want none", run.Quarantined)
+	}
 }
