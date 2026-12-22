@@ -1,6 +1,6 @@
 import type { ResourceColumn } from "@/gen/ingestion/v1/connectors_pb";
 import type { PipelineEdge } from "@/gen/ingestion/v1/pipelines_pb";
-import type { SchemaTransition } from "@/gen/ingestion/v1/runs_pb";
+import type { SchemaColumn, SchemaTransition } from "@/gen/ingestion/v1/runs_pb";
 
 export enum PipelineSchemaMode {
   AUTO = "AUTO",
@@ -23,19 +23,29 @@ export enum PipelineSchemaChangeKind {
   OTHER = "OTHER",
 }
 
-export interface PipelineSchemaChange {
-  id: string;
+export interface PipelineSchemaChangeDescription {
   kind: PipelineSchemaChangeKind;
-  fromNode: PipelineEdge["fromNode"];
-  toNode: PipelineEdge["toNode"];
-  resource: PipelineEdge["resource"];
   column: SchemaTransition["column"];
-  token: SchemaTransition["token"];
   detail: string;
   alternativeDetail: string;
   alternativeLabel: string;
-  sourceColumns: ResourceColumn["name"][];
   canApply: boolean;
+}
+
+export interface PipelineSchemaChange extends PipelineSchemaChangeDescription {
+  id: string;
+  fromNode: PipelineEdge["fromNode"];
+  toNode: PipelineEdge["toNode"];
+  resource: PipelineEdge["resource"];
+  token: SchemaTransition["token"];
+  sourceColumns: ResourceColumn["name"][];
+}
+
+export interface PipelineSchemaColumns {
+  source: SchemaColumn[];
+  destination: SchemaColumn[];
+  removed: SchemaColumn[];
+  changed: SchemaTransition["column"][];
 }
 
 export interface PipelineSchemaChangeGroup {

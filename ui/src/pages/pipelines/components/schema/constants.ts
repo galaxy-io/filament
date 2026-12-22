@@ -16,6 +16,10 @@ export const PIPELINE_SCHEMA_POLICY_FIELD = "schema_evolution";
 
 export const PIPELINE_SCHEMA_POLICY_DISABLED = "disabled";
 
+export const PIPELINE_SCHEMA_OPEN_STATES = ["pending", "blocked"];
+
+export const PIPELINE_SCHEMA_PREPARED_OUTCOME = "prepared";
+
 export const PIPELINE_SCHEMA_MATCH_ALL_PATTERN = "*";
 
 export const PIPELINE_SCHEMA_MODES = Object.values(PipelineSchemaMode);

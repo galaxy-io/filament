@@ -102,6 +102,7 @@ const PIPELINES_TABLE_COLUMNS: TableColumn<Pipeline>[] = [
         <PipelineRunStatus
           status={row.lastRun.status}
           failedResources={row.lastRun.failedResources}
+          pendingResources={row.lastRun.pendingResources}
           error={row.lastRun.error}
           executionStatus={row.lastRun.executionStatus}
         />

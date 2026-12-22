@@ -16,7 +16,7 @@ export const PIPELINE_RUN_STATUS_TO_LABEL_MAP: Record<RunStatus, string> = {
   [RunStatus.PAUSED]: "Paused",
   [RunStatus.PARTIAL]: "Partial",
   [RunStatus.SCHEDULED]: "Scheduled",
-  [RunStatus.AWAITING_REVIEW]: "Held for review",
+  [RunStatus.AWAITING_REVIEW]: "Paused",
   [RunStatus.SCHEMA_REJECTED]: "Schema rejected",
 };
 
@@ -30,7 +30,7 @@ export const PIPELINE_RUN_STATUS_TO_HUE_MAP: Record<RunStatus, RoleColor | undef
   [RunStatus.PAUSED]: "teal",
   [RunStatus.PARTIAL]: "pink",
   [RunStatus.SCHEDULED]: "yellow",
-  [RunStatus.AWAITING_REVIEW]: "yellow",
+  [RunStatus.AWAITING_REVIEW]: "warning",
   [RunStatus.SCHEMA_REJECTED]: "orange",
 };
 

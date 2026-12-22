@@ -11,19 +11,28 @@ import {
   PipelineGraphSchema,
   ResourceColumnSelectionSchema,
 } from "@/gen/ingestion/v1/pipelines_pb";
-import type { SchemaColumn, SchemaReview, SchemaTransition } from "@/gen/ingestion/v1/runs_pb";
+import type {
+  SchemaColumn,
+  SchemaReview,
+  SchemaRevision,
+  SchemaTransition,
+} from "@/gen/ingestion/v1/runs_pb";
 
-import { PIPELINE_SCHEMA_CHANGE_KIND_TO_ALTERNATIVE_MAP } from "@/pages/pipelines/components/schema/constants";
+import {
+  PIPELINE_SCHEMA_CHANGE_KIND_TO_ALTERNATIVE_MAP,
+  PIPELINE_SCHEMA_OPEN_STATES,
+  PIPELINE_SCHEMA_PREPARED_OUTCOME,
+} from "@/pages/pipelines/components/schema/constants";
 import {
   type PipelineSchemaChange,
+  type PipelineSchemaChangeDescription,
   type PipelineSchemaChangeGroup,
   PipelineSchemaChangeKind,
+  type PipelineSchemaColumns,
   type PipelineSchemaDecision,
 } from "@/pages/pipelines/components/schema/types";
 
 import { groupBy } from "@/utils/collections";
-
-const OPEN_STATES = ["pending", "blocked"];
 
 const COLUMN_TYPE_TO_SQL_TYPE_MAP: Partial<Record<SchemaColumn["type"], string>> = {
   int16: "smallint",
@@ -32,14 +41,19 @@ const COLUMN_TYPE_TO_SQL_TYPE_MAP: Partial<Record<SchemaColumn["type"], string>>
   string: "text",
 };
 
-const formatColumnType = ({ type, precision, scale, length }: SchemaColumn): string => {
+export const formatPipelineSchemaColumnType = ({
+  type,
+  precision,
+  scale,
+  length,
+}: SchemaColumn): string => {
   if (precision) return `${type}(${precision},${scale})`;
   if (length) return `varchar(${length})`;
   return COLUMN_TYPE_TO_SQL_TYPE_MAP[type] ?? type;
 };
 
 const formatColumnTypes = (columns: SchemaColumn[]): string =>
-  columns.map(formatColumnType).join(", ");
+  columns.map(formatPipelineSchemaColumnType).join(", ");
 
 const formatTypeChange = (before: string, after: string): string =>
   before && after && before !== after ? `${before} → ${after}` : after || before || EMPTY_VALUE;
@@ -79,6 +93,37 @@ const getAlternativeLabel = (
   return "Keep type";
 };
 
+export const describePipelineSchemaTransition = (
+  { landed, destinationBefore, proposals }: SchemaRevision,
+  transition: SchemaTransition,
+): PipelineSchemaChangeDescription => {
+  const { column, token } = transition;
+  const before = destinationBefore.find((candidate) => candidate.name === column);
+  const after = landed.find((candidate) => candidate.name === column);
+  const isAllowed = proposals.some((proposal) => proposal.allowed && proposal.token === token);
+  const kind = getChangeKind(transition, isAllowed, !!before?.primaryKey || !!after?.primaryKey);
+  const isKey = transition.kind === "key";
+  const beforeKey = destinationBefore.filter((candidate) => candidate.primaryKey);
+  const afterKey = landed.filter((candidate) => candidate.primaryKey);
+  const beforeType = before ? formatPipelineSchemaColumnType(before) : "";
+  const afterType = after ? formatPipelineSchemaColumnType(after) : "";
+
+  return {
+    kind,
+    column: isKey ? afterKey.map((candidate) => candidate.name).join(", ") : column,
+    detail: isKey
+      ? formatTypeChange(formatColumnTypes(beforeKey), formatColumnTypes(afterKey))
+      : formatTypeChange(beforeType, afterType),
+    alternativeDetail: beforeType || afterType,
+    alternativeLabel: getAlternativeLabel(kind, before?.type),
+    canApply:
+      kind === PipelineSchemaChangeKind.TABLE_ADDED ||
+      (kind === PipelineSchemaChangeKind.COLUMN_REMOVED
+        ? !!before?.nullable && !before.primaryKey
+        : isAllowed),
+  };
+};
+
 const getReviewChanges = ({
   fromNode,
   toNode,
@@ -86,50 +131,42 @@ const getReviewChanges = ({
   proposals,
 }: SchemaReview): PipelineSchemaChange[] => {
   if (!revision) return [];
-  const { resource, source, landed, destinationBefore } = revision;
-  const allowedTokens = new Set(
-    revision.proposals.filter((proposal) => proposal.allowed).map((proposal) => proposal.token),
-  );
+  const { resource, source } = revision;
 
   return proposals
-    .filter((proposal) => OPEN_STATES.includes(proposal.state))
-    .map((proposal) => {
-      const { column, token } = proposal;
-      const before = destinationBefore.find((candidate) => candidate.name === column);
-      const after = landed.find((candidate) => candidate.name === column);
-      const isAllowed = allowedTokens.has(token);
-      const kind = getChangeKind(proposal, isAllowed, !!before?.primaryKey || !!after?.primaryKey);
-      const isKey = proposal.kind === "key";
-      const beforeKey = destinationBefore.filter((candidate) => candidate.primaryKey);
-      const afterKey = landed.filter((candidate) => candidate.primaryKey);
-      const beforeType = before ? formatColumnType(before) : "";
-      const afterType = after ? formatColumnType(after) : "";
-
-      return {
-        id: [fromNode, toNode, resource, proposal.kind, column, token].join("|"),
-        kind,
-        fromNode,
-        toNode,
-        resource,
-        column: isKey ? afterKey.map((candidate) => candidate.name).join(", ") : column,
-        token,
-        detail: isKey
-          ? formatTypeChange(formatColumnTypes(beforeKey), formatColumnTypes(afterKey))
-          : formatTypeChange(beforeType, afterType),
-        alternativeDetail: beforeType || afterType,
-        alternativeLabel: getAlternativeLabel(kind, before?.type),
-        sourceColumns: source.map((candidate) => candidate.name),
-        canApply:
-          kind === PipelineSchemaChangeKind.TABLE_ADDED ||
-          (kind === PipelineSchemaChangeKind.COLUMN_REMOVED
-            ? !!before?.nullable && !before.primaryKey
-            : isAllowed),
-      };
-    });
+    .filter((proposal) => PIPELINE_SCHEMA_OPEN_STATES.includes(proposal.state))
+    .map((proposal) => ({
+      ...describePipelineSchemaTransition(revision, proposal),
+      id: [fromNode, toNode, resource, proposal.kind, proposal.column, proposal.token].join("|"),
+      fromNode,
+      toNode,
+      resource,
+      token: proposal.token,
+      sourceColumns: source.map((candidate) => candidate.name),
+    }));
 };
 
 export const getPipelineSchemaChanges = (reviews: SchemaReview[]): PipelineSchemaChange[] =>
   reviews.flatMap(getReviewChanges);
+
+export const getPipelineSchemaColumns = ({
+  revision,
+  proposals,
+}: SchemaReview): PipelineSchemaColumns | undefined => {
+  if (!revision?.inspected) return undefined;
+  const { source, landed, destinationBefore, outcome } = revision;
+  const landedNames = new Set(landed.map((column) => column.name));
+  const removed = destinationBefore.filter((column) => !landedNames.has(column.name));
+  return {
+    source,
+    destination:
+      outcome === PIPELINE_SCHEMA_PREPARED_OUTCOME ? [...removed, ...landed] : destinationBefore,
+    removed,
+    changed: proposals
+      .filter((proposal) => PIPELINE_SCHEMA_OPEN_STATES.includes(proposal.state))
+      .map((proposal) => proposal.column),
+  };
+};
 
 const isGroupStuck = ({ changes }: PipelineSchemaChangeGroup): boolean =>
   changes.every((change) => !change.canApply);

@@ -17,7 +17,7 @@ import {
 } from "@/gen/ingestion/v1/runs_pb";
 import { IngestionService } from "@/gen/ingestion/v1/service_pb";
 
-const SCHEMA_REVIEWS_REFETCH_INTERVAL = 30 * 1000;
+export const SCHEMA_REVIEWS_REFETCH_INTERVAL = 30 * 1000;
 const SCHEMA_CHECK_STALE_TIME = 60 * 1000;
 const SCHEMA_CHECK_SETTLE_DELAY = 1000;
 
@@ -25,6 +25,15 @@ export const createListPendingSchemaReviewsInput = (
   pipelineId: Pipeline["id"],
 ): ListSchemaReviewsRequest =>
   create(ListSchemaReviewsRequestSchema, { pipelineId, pendingOnly: true });
+
+export const createListSchemaReviewsInput = (
+  pipelineId: Pipeline["id"],
+): ListSchemaReviewsRequest => create(ListSchemaReviewsRequestSchema, { pipelineId });
+
+export const createListSchemaTransitionsInput = (
+  pipelineId: Pipeline["id"],
+): ListSchemaReviewsRequest =>
+  create(ListSchemaReviewsRequestSchema, { pipelineId, includeTransitions: true });
 
 export const createListSchemaReviewsQueryKey = (
   input?: ListSchemaReviewsRequest,

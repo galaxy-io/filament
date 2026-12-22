@@ -366,6 +366,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
             </PipelineCanvasPanelSection>
             {isColumnSelectable && (
               <PipelineCanvasPanelResourceColumnsSection
+                edge={edge}
                 columns={columns ?? NO_COLUMNS}
                 selected={selectedColumnNames}
                 locked={lockedColumnNames}
