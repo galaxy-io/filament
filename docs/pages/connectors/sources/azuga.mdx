@@ -1,0 +1,162 @@
+---
+title: "Azuga source connector"
+sidebarTitle: "Azuga"
+description: "Read fleet records, equipment, driver activity and reports from Azuga Fleet v3."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-azuga-dark.svg"
+---
+
+Connector ID `azuga`
+
+This preview [HTTP manifest](/pages/connectors/building-a-connector/http-manifests)
+targets [Azuga Fleet v3](https://developer.azuga.com/reference/getting-started).
+It has been checked against the published reference and Postman examples.
+Live account validation is pending.
+
+## Configuration
+
+Use a Fleet account with API access and permission to read vehicles.
+The connection test makes one vehicle list request. The account's
+[roles and permissions](https://developer.azuga.com/reference/authentication-workflow)
+also apply to each selected resource.
+
+| Field | Scope | Default | Description |
+| --- | --- | --- | --- |
+| `username` | Connection | | Required Fleet username. |
+| `password` | Connection | | Required Fleet password. Store it as a secret. |
+| `start_date` | Pipeline | | First day of the reporting window in `YYYY-MM-DD`. |
+| `end_date` | Pipeline | | Last day of the reporting window in `YYYY-MM-DD`. |
+
+Both dates are required for the resources under **Reports and history**.
+Choose a small range first. Each run reads the entire selected interval.
+
+## Resources
+
+Filament selects vehicles, vehicle types, fuel types, owner types,
+groups, drivers, devices and latest locations by default. Select other resources as needed.
+Reseller, SafetyCam and equipment data depend on account access.
+
+### Fleet and people
+
+| Resource | Endpoint | Parent |
+| --- | --- | --- |
+| [`vehicles`](https://developer.azuga.com/reference/view-all-vehicles-1) | `POST /azuga-ws-oauth/v3/trackees` |  |
+| [`vehicle_details`](https://developer.azuga.com/reference/view-single-vehicle-copy) | `GET /azuga-ws-oauth/v3/trackees/{vehicle}` | `vehicles` |
+| [`vehicle_types`](https://developer.azuga.com/reference/trackee-types) | `GET /azuga-ws-oauth/v3/trackees/types` |  |
+| [`fuel_types`](https://developer.azuga.com/reference/trackee-fueltypes) | `GET /azuga-ws-oauth/v3/trackees/fuelTypes` |  |
+| [`owner_types`](https://developer.azuga.com/reference/trackee-ownertypes) | `GET /azuga-ws-oauth/v3/trackees/ownerTypes` |  |
+| [`latest_locations`](https://developer.azuga.com/reference/latest-location) | `POST /azuga-ws-oauth/v3/vehicles/latestlocation` |  |
+| [`vehicle_summary`](https://developer.azuga.com/reference/vehicle-summary) | `POST /azuga-ws-oauth/v3/trackee/summary` |  |
+| [`groups`](https://developer.azuga.com/reference/view-all-groups) | `POST /azuga-ws-oauth/v3/groups.json` |  |
+| [`users`](https://developer.azuga.com/reference/view-users) | `POST /azuga-ws-oauth/v3/users.json` |  |
+| [`drivers`](https://developer.azuga.com/reference/view-all-drivers) | `POST /azuga-ws-oauth/v3/users.json` |  |
+| [`contacts`](https://developer.azuga.com/reference/view-contact-details) | `POST /azuga-ws-oauth/v3/users/contactDetails` | `groups` |
+| [`geofences`](https://developer.azuga.com/reference/view-geofences) | `POST /azuga-ws-oauth/v3/geomarks.json` |  |
+| [`landmark_categories`](https://developer.azuga.com/reference/view-all-categories) | `GET /azuga-ws-oauth/v3/landmark/categories.json` |  |
+| [`trackme_links`](https://developer.azuga.com/reference/get-trackme-links) | `GET /azuga-ws-oauth/v3/trackme/links` |  |
+| [`trackme_status`](https://developer.azuga.com/reference/trackme-check-status) | `GET /azuga-ws-oauth/v3/trackme/alive/{customer}/{link}` | `trackme_links` via vehicle details |
+
+The vehicle key is `trackee_id`. Vehicle details include vehicle and fuel type metadata,
+odometer readings and the last modification time. Owner types arrive as a single JSON list. Contacts have
+one row per group and user association. Geofences include landmarks and use `fence_id` as their key.
+TrackMe status reads the customer ID from each linked vehicle.
+Status is only available for links with a visible vehicle. Protect the destination because TrackMe URLs and tokens
+can grant access to vehicle locations.
+
+### Equipment
+
+| Resource | Endpoint | Parent |
+| --- | --- | --- |
+| [`assets`](https://developer.azuga.com/reference/view-all-assets) | `POST /azuga-ws-oauth/v3/assets.json` |  |
+| [`devices`](https://developer.azuga.com/reference/view-all-devices-1) | `POST /azuga-ws-oauth/v3/devices/get` |  |
+| [`beacons`](https://developer.azuga.com/reference/view-all-beacons) | `POST /azuga-ws-oauth/v3/beacons` |  |
+| [`tablets`](https://developer.azuga.com/reference/view-all-tablets) | `POST /azuga-ws-oauth/v3/tablets/get.json` |  |
+| [`safetycams`](https://developer.azuga.com/reference/view-all-safetycams) | `POST /azuga-ws-oauth/v3/dashcam/get.json` |  |
+| [`temperature_sensors`](https://developer.azuga.com/reference/view-all-sensors) | `GET /azuga-ws-oauth/v3/sensors/temperature.json` |  |
+| [`extensions`](https://developer.azuga.com/reference/view-all-extensions) | `POST /azuga-ws-oauth/v3/asset/extension/list.json` |  |
+
+### Administration and maintenance
+
+| Resource | Endpoint | Parent |
+| --- | --- | --- |
+| [`configurations`](https://developer.azuga.com/reference/read-configs) | `GET /azuga-ws-oauth/v3/configs.json` |  |
+| [`preferences`](https://developer.azuga.com/reference/view-the-preferences) | `GET /azuga-ws-oauth/v3/preferences.json` |  |
+| [`alerts`](https://developer.azuga.com/reference/get-all-alerts) | `POST /azuga-ws-oauth/v3/alerts.json` |  |
+| [`alert_types`](https://developer.azuga.com/reference/alert-types) | `GET /azuga-ws-oauth/v3/alerts/types.json` |  |
+| [`webhooks`](https://developer.azuga.com/reference/view-2) | `GET /azuga-ws-oauth/v3/webhooks.json` |  |
+| [`webhook_event_types`](https://developer.azuga.com/reference/events-types) | `GET /azuga-ws-oauth/v3/eventtypes.json` |  |
+| [`service_types`](https://developer.azuga.com/reference/view-all-service-types) | `GET /azuga-ws-oauth/v3/maintanance/servicetypes.json` |  |
+| [`maintenance_reminders`](https://developer.azuga.com/reference/view-reminders-by-count) | `GET /azuga-ws-oauth/v3/maintanance/remainder/v2.json` |  |
+| [`reminder_counts`](https://developer.azuga.com/reference/view-reminders-by-count) | `GET /azuga-ws-oauth/v3/maintanance/remainder/v2.json` |  |
+| [`reseller_customers`](https://developer.azuga.com/reference/view-all-reseller-customers) | `GET /azuga-ws-oauth/v3/reseller/customers.json` |  |
+
+Reminders and counts use the days filter. Webhook rows describe subscriptions.
+The connector does not receive push events.
+
+### Reports and history
+
+| Resource | Endpoint | Parent |
+| --- | --- | --- |
+| [`driver_scores`](https://developer.azuga.com/reference/scores-report) | `POST /reports/v3/reports/score` |  |
+| [`alert_events`](https://developer.azuga.com/reference/alerts-report) | `POST /reports/v3/reports/allalertreport` |  |
+| [`trips`](https://developer.azuga.com/reference/trips-report) | `POST /reports/v3/reports/trip` |  |
+| [`breadcrumbs`](https://developer.azuga.com/reference/breadcrumbs-report) | `POST /reports/v3/reports/breadcrumb` |  |
+| [`diagnostics`](https://developer.azuga.com/reference/diagnostics-report) | `POST /reports/v3/reports/classic/diagnostics` | `vehicles` |
+| [`geofence_events`](https://developer.azuga.com/reference/v3-geofence-report) | `POST /reports/v3/reports/classic/geofence` | Vehicles and geofences |
+| [`dtc_descriptions`](https://developer.azuga.com/reference/view-dtc-descriptions) | `GET /azuga-ws-oauth/v3/dtc/{code}` | `diagnostics` |
+| [`maintenance_history`](https://developer.azuga.com/reference/view-maintenance-history) | `POST /azuga-ws-oauth/v3/maintanance/reports/scheduledreport.json` |  |
+| [`vehicle_activity`](https://developer.azuga.com/reference/vehicle-summary) | `POST /azuga-ws-oauth/v3/trackee/summary` |  |
+| [`event_videos`](https://developer.azuga.com/reference/eventvideos) | `POST /azuga-ws-oauth/v3/eventVideos.json` |  |
+
+The six reports use UTC day boundaries with Azuga’s `Etc/Greenwich` timezone. Vehicle activity requests a dated
+summary while `vehicle_summary` requests cumulative readings. Maintenance
+history and video requests use clock strings without an offset. Azuga does
+not specify the timezone for these strings.
+Video rows contain metadata. Live streams and video files are excluded.
+
+## Modes
+
+Filament uses full reads because Azuga does not document a change cursor that covers edits and deletions for these resources. Use replacement writes for snapshots and
+resources without a primary key. Appending repeated windows can duplicate
+rows, including repeated diagnostic code descriptions. Upserts alone
+cannot remove records that disappear upstream.
+
+## Behavior
+
+- **Authentication** uses [JSON login](https://developer.azuga.com/reference/authentication-api)
+  at the start of a session. Filament rotates both tokens in memory through
+  the [single-use refresh endpoint](https://developer.azuga.com/reference/refresh-token-api)
+  before expiry or after a 401. Keep token endpoint query strings out of proxy logs.
+- **Pagination** uses 50-row requests for lists that accept query offsets.
+  For latest locations, Filament sends the documented empty JSON object to request all visible vehicles.
+  Videos use 50-row pages starting at 1 as in the
+  [Postman collection](https://developer.azuga.com/docs/postman-collection).
+  Filament stops offset and video reads on a short page. Confirm that your
+  account returns full pages when more rows remain. The six reports use
+  100-row requests and the response's `data.pages.last`
+  flag. Configurations and extensions expose only a limit. Each requests
+  999999 rows once, so a lower server cap can truncate those lists.
+- **Report coverage** depends on visible vehicles for diagnostics and
+  geofence events. Historical rows for vehicles no longer listed can be missed.
+  Geofence events also require currently visible fences. Filament lists fences
+  for each vehicle, then requests each vehicle and fence pair separately.
+  For 100 vehicles and 20 fences, that means at least 2,000 report requests.
+  Select this resource only when that request volume is acceptable.
+- **Report paging** follows the [diagnostics](https://developer.azuga.com/reference/diagnostics-report)
+  and [geofence](https://developer.azuga.com/reference/v3-geofence-report)
+  definitions of `index` as a row offset. The other four reports use zero-based
+  page numbers. The published examples show initial requests only.
+  The score, alert, trip and breadcrumb reports use the empty filter arrays
+  from the Postman collection. Check multi-page counts against Fleet before
+  relying on account-wide totals.
+- **User selection** follows the [users example](https://developer.azuga.com/reference/view-users)
+  with `userType=Users`. Its generated parameter description shows the driver
+  filter instead. Verify the split between users and drivers on your account.
+- **Fields** generally include a `raw` JSON column for remaining properties.
+  Users, drivers, contacts, groups, vehicle details and webhooks use explicit
+  fields to avoid copying embedded credentials. Other resources can include
+  internal provider fields in `raw`. Treat fleet and location data as sensitive.
+- **Rate limits** are set locally to one data request per second per connector.
+  Azuga's [published limits](https://developer.azuga.com/docs/api-rate-limits)
+  describe v4. Check v3 quotas with Azuga before scheduling large reads.
+- **Scope** covers Fleet v3 reads. Writes, custom APIs, separate ELD and v4
+  products, and webhook delivery are outside this source.

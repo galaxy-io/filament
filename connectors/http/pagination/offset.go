@@ -25,6 +25,7 @@ type offsetPaginator struct {
 	pageSize       int
 	injectInto     string
 	lastOffset     int
+	lastPagePath   string
 	hasMorePath    string
 	nextOffsetPath string
 	verifyBoundary bool
@@ -40,6 +41,7 @@ func newOffset(spec manifest.PaginationSpec) (*offsetPaginator, error) {
 	return &offsetPaginator{
 		start:          spec.Start,
 		offsetParam:    spec.OffsetParam,
+		lastPagePath:   spec.LastPagePath,
 		hasMorePath:    spec.HasMorePath,
 		nextOffsetPath: spec.NextOffsetPath,
 		verifyBoundary: spec.VerifyBoundary,
@@ -98,6 +100,13 @@ func (p *offsetPaginator) Next(_ *http.Response, body map[string]any, recordCoun
 	}
 	if p.lastOffset > math.MaxInt-p.pageSize {
 		return State{}, fmt.Errorf("offset pagination overflow")
+	}
+	if p.lastPagePath != "" {
+		last, err := lastPage(body, p.lastPagePath, recordCount)
+		if err != nil || last {
+			return State{Done: last}, err
+		}
+		return State{Offset: p.lastOffset + recordCount}, nil
 	}
 	if p.hasMorePath != "" {
 		more, err := hasMore(body, p.hasMorePath)

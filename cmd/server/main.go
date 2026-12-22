@@ -26,6 +26,7 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/boot"
 	"github.com/galaxy-io/filament/cmd/internal/health"
 	"github.com/galaxy-io/filament/cmd/internal/identity"
+	"github.com/galaxy-io/filament/cmd/internal/integrations/alchemy"
 	"github.com/galaxy-io/filament/cmd/internal/metricsstore"
 	"github.com/galaxy-io/filament/cmd/internal/persistence"
 	"github.com/galaxy-io/filament/cmd/internal/uiconfig"
@@ -153,6 +154,10 @@ func run(ctx context.Context, migrateOnly bool) error {
 // provider means auth is disabled, so the API stays unauthenticated and the
 // UI renders without a session.
 func configFromEnv(ctx context.Context) (*access.Access, authn.Authenticator, ui.Config, error) {
+	// Refuse an Alchemy token in a deployment that serves more than one tenant.
+	if err := alchemy.RequireOneTenant(os.Getenv); err != nil {
+		return nil, nil, ui.Config{}, err
+	}
 	latchkey, err := latchkeyFromEnv()
 	if err != nil {
 		return nil, nil, ui.Config{}, err

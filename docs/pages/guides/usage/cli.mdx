@@ -77,6 +77,7 @@ filament sink create warehouse \
   --sink-dsn-env POSTGRES_SINK_DSN
 ```
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">List</div>
@@ -91,6 +92,13 @@ filament sink create warehouse \
     <p><code>delete</code> asks first unless you pass <code>--force</code>. A connection a pipeline uses can't be deleted.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **List**: `filament source ls` and `filament sink ls`.
+  - **Edit**: `edit` changes only the fields you pass. `--unset source-FIELD` removes an optional one.
+  - **Delete**: `delete` asks first unless you pass `--force`. A connection a pipeline uses can't be deleted.
+</Visibility>
 
 ### Secrets
 
@@ -206,6 +214,7 @@ pipelines:
     write_mode: replace
 ```
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">It is input only</div>
@@ -220,6 +229,13 @@ pipelines:
     <p>The YAML file applies to local contexts.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **It is input only**: The CLI creates or updates what the file declares. Removing an entry doesn't delete it, and things you create elsewhere aren't written back.
+  - **Validate and edit**: `filament config validate` checks the file. `filament config edit` opens it in your editor.
+  - **Local only**: The YAML file applies to local contexts.
+</Visibility>
 
 ## Remote contexts
 

@@ -5,11 +5,6 @@ inputs:
     # worker.v1 is the in-cluster worker contract, not public API.
     exclude_paths:
       - ../protos/worker
-  # AuthService comes from galaxy-io/modules, at the identity release the Go
-  # code requires.
-  - git_repo: https://github.com/galaxy-io/modules.git
-    subdir: identity
-    tag: identity/v0.4.0
   # CallCheckService, which the API never imports.
   - module: buf.build/galaxy-io/latchkey
     paths:

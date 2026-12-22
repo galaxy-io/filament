@@ -106,7 +106,7 @@ All resources use full reads. WebLink has no modified-since filter. Use **full u
 | **Employee fan-out** | Employee resources make one request per employee. Pay statement resources make one request per employee per configured year, and read the employee list once per year. |
 | **Rate limiting** | Throttled at 20 requests per second. WebLink allows up to 25 calls per second and answers HTTP 429 above it. |
 | **Pay statement years** | Add the new year to `pay_statement_years` each January. Selecting a pay statement resource with the setting empty fails the read. |
-| **Missing years** | Paylocity documents HTTP 404 for a year that does not exist for an employee. If it answers 404 for an employee with no pay statements in a configured year, such as one hired later, the pay statement read fails. List only years your employees were paid in until this is confirmed against a live account. |
+| **Missing years** | For pay statement summaries and details, any HTTP 404 ends the read for that employee and year. The connector continues with the remaining employees and years. A 404 from the employee list still counts as an error. |
 - The `raw` column preserves unmapped response fields as JSON.
 
 </Accordion>

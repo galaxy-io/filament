@@ -5,6 +5,8 @@ metadata:
   namespace: {{ include "filament.namespace" . }}
   labels:
     {{- include "filament.server.labels" . | nindent 4 }}
+{{- $latchkeyToken := and .Values.auth.enabled (ne .Values.latchkey.mode "off") }}
+{{- $alchemyToken := include "filament.alchemyToken.enabled" . }}
 spec:
   {{- if not .Values.server.autoscaling.enabled }}
   replicas: {{ .Values.server.replicas }}
@@ -108,16 +110,22 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- end }}
-          {{- if and .Values.auth.enabled (ne .Values.latchkey.mode "off") }}
+          {{- if or $latchkeyToken $alchemyToken }}
           volumeMounts:
+            {{- if $latchkeyToken }}
             - name: latchkey-token
               mountPath: /var/run/secrets/latchkey
               readOnly: true
+            {{- end }}
+            {{- if $alchemyToken }}
+            {{- include "filament.alchemyToken.mount" . | nindent 12 }}
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
-      {{- if and .Values.auth.enabled (ne .Values.latchkey.mode "off") }}
+      {{- if or $latchkeyToken $alchemyToken }}
       volumes:
+        {{- if $latchkeyToken }}
         - name: latchkey-token
           projected:
             sources:
@@ -125,4 +133,8 @@ spec:
                   audience: {{ .Values.latchkey.tokenAudience | quote }}
                   expirationSeconds: 3600
                   path: token
+        {{- end }}
+        {{- if $alchemyToken }}
+        {{- include "filament.alchemyToken.volume" . | nindent 8 }}
+        {{- end }}
       {{- end }}
