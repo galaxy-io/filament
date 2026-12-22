@@ -337,6 +337,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - Each partition of a partitioned table has its own identity. Setting it on the parent doesn't change the partitions, and a partition created later starts with the default. Set `REPLICA IDENTITY FULL` on each partition the warning lists, and on new partitions as you create them.
     - An update that changes the primary key and leaves such a value unchanged stops the run the same way unless the table has `REPLICA IDENTITY FULL`.
     - A destination that keeps its rows when a table is copied again needs the table's changes from before its copy began. On such a destination an update logged before the copy can stop the stream too. Iceberg empties its table instead and isn't affected.
+    - Earlier versions of Filament wrote a null in place of the unchanged value when such an update changed the primary key. After you upgrade, a table the warning names that had key changes may still hold those nulls in its destination. Set `REPLICA IDENTITY FULL` on it and resync it to replace them.
 
     Setting `REPLICA IDENTITY FULL` after the stream stopped doesn't help on its own, because the update is already in WAL. See "Update fails on a large unchanged column" under [PostgreSQL CDC](/pages/how-to/troubleshooting#postgresql-cdc) in Troubleshooting for the recovery steps.
   </Accordion>
