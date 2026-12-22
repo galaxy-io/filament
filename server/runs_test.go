@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/galaxy-io/filament/rowmodel"
+
 	"connectrpc.com/connect"
 	"github.com/galaxy-io/modules/identity"
 
@@ -347,5 +349,12 @@ func TestSignalRunMapsCancelToStopForContinuousRuns(t *testing.T) {
 	}
 	if got := resp.Msg.GetExecutionStatus().GetDesiredState(); got != ingestionv1.ExecutionDesiredState_EXECUTION_DESIRED_STATE_STOPPED {
 		t.Fatalf("execution desired state = %v, want STOPPED", got)
+	}
+}
+
+func TestHistoryColumnResolution(t *testing.T) {
+	cols := historyColumns(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "ts", Logical: rowmodel.LogicalTimestamp, Resolution: 1000}}})
+	if cols[0].ResolutionMicros != 1000 {
+		t.Fatal(cols)
 	}
 }

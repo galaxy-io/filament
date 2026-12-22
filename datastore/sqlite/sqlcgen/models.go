@@ -195,6 +195,14 @@ type RunResourceState struct {
 	Conformance  sql.NullString
 }
 
+type RunSchemaHistory struct {
+	TenantID     string
+	RunID        string
+	ResourceName string
+	EventSeq     int64
+	Snapshot     string
+}
+
 type Schedule struct {
 	ID              string
 	TenantID        string
@@ -212,6 +220,29 @@ type Schedule struct {
 	DeletedByUserID sql.NullString
 	CreatedAt       int64
 	UpdatedAt       int64
+}
+
+type SchemaProposalEvent struct {
+	ID             int64
+	TenantID       string
+	PipelineID     string
+	TransitionData string
+}
+
+type SchemaReview struct {
+	TenantID      string
+	PipelineID    string
+	Route         string
+	SourceID      string
+	SinkID        string
+	ResourceName  string
+	ObservationID string
+	IsCheck       int64
+	EventSeq      int64
+	OpenedSeq     int64
+	Fingerprint   string
+	Snapshot      string
+	Lifecycle     string
 }
 
 type Secret struct {

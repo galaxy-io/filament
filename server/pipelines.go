@@ -11,10 +11,13 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/galaxy-io/modules/identity"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/internal/compile"
 	"github.com/galaxy-io/filament/internal/convert"
+	"github.com/galaxy-io/filament/internal/resolution"
 	"github.com/galaxy-io/filament/internal/runs"
 	scheduledomain "github.com/galaxy-io/filament/internal/schedule"
 )
@@ -80,7 +83,8 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if graph != nil {
-		version, err := a.store.CreatePipelineVersion(ctx, tenant, id, &ingestionv1.PipelineVersion{Graph: graph})
+		caller, _ := identity.CallerFrom(ctx)
+		version, err := a.store.CreatePipelineVersion(ctx, tenant, id, &ingestionv1.PipelineVersion{Graph: graph, CreatedByUserId: caller.ID})
 		if err != nil {
 			// The pipeline is stored first, so it goes again rather than stay
 			// empty behind the error, even if the request was cancelled.
@@ -148,7 +152,12 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 	if err := a.prepareGraph(ctx, tenant, graph, pipeline.GetExecutionMode()); err != nil {
 		return nil, err
 	}
-	v, err := a.store.CreatePipelineVersion(ctx, tenant, req.Msg.GetPipelineId(), &ingestionv1.PipelineVersion{Graph: graph})
+	caller, _ := identity.CallerFrom(ctx)
+	ctx = resolution.WithBase(ctx, req.Msg.ExpectedVersionId)
+	v, err := a.store.CreatePipelineVersion(ctx, tenant, req.Msg.GetPipelineId(), &ingestionv1.PipelineVersion{Graph: graph, CreatedByUserId: caller.ID})
+	if errors.Is(err, resolution.ErrStale) {
+		return nil, connect.NewError(connect.CodeAborted, err)
+	}
 	// A new version can change the routes a scheduled occurrence compiles into
 	// (or make the pipeline compilable for the first time), so refresh the
 	// schedule's pre-created rows to match.
@@ -172,7 +181,7 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 func (a *Server) prepareGraph(ctx context.Context, tenant filament.TenantID, graph *ingestionv1.PipelineGraph, execution ingestionv1.ExecutionMode) error {
 	nodes, edges := graph.GetNodes(), graph.GetEdges()
 	for _, validate := range []func([]*ingestionv1.PipelineEdge) error{
-		validateCursorConfigs, validateColumnSelections, validatePartitionSelections, validateSinkConfigs,
+		compile.ValidatePatterns, validateCursorConfigs, validateColumnSelections, validatePartitionSelections, validateSinkConfigs,
 	} {
 		if err := validate(edges); err != nil {
 			return connect.NewError(connect.CodeInvalidArgument, err)
@@ -726,9 +735,24 @@ func (a *Server) submitPipeline(ctx context.Context, tenant filament.TenantID, r
 		return nil, compileError(err)
 	}
 	var edgeRuns []*ingestionv1.PipelineEdgeRun
+	admitted, err := reviewStreams(ctx, a.store, compiled, req.GetNewGenerationTokens())
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range compiled {
+		if prior, ok := admitted[c.Submission.Request.IdempotencyKey]; ok {
+			info, err := a.runInfo(ctx, prior)
+			if err != nil {
+				return nil, err
+			}
+			edgeRuns = append(edgeRuns, &ingestionv1.PipelineEdgeRun{PipelineEdgeKey: c.Edge, Run: info})
+			continue
+		}
 		run, err := a.orch.Submit(ctx, c.Submission)
 		if err != nil {
+			if review := streamReviewError(err); review != nil {
+				return nil, review
+			}
 			if errors.Is(err, filament.ErrRunOverlap) {
 				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 			}

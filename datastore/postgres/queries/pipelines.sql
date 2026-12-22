@@ -22,8 +22,8 @@ WITH locked AS MATERIALIZED (
 	FROM locked LEFT JOIN pipeline_versions v ON v.pipeline_id = locked.id
 	GROUP BY locked.id
 ), inserted AS (
-	INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph)
-	SELECT sqlc.arg(id), p.tenant_id, sqlc.arg(pipeline_id), next.version, sqlc.arg(graph)
+	INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph, created_by_user_id)
+	SELECT sqlc.arg(id), p.tenant_id, sqlc.arg(pipeline_id), next.version, sqlc.arg(graph), sqlc.narg(created_by_user_id)
 	FROM next
 	JOIN pipelines p ON p.tenant_id = sqlc.arg(tenant_id) AND p.id = next.pipeline_id
   RETURNING id, version, created_at

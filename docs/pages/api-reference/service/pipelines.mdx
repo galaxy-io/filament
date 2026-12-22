@@ -56,6 +56,8 @@ Two invariants.
 | `ValidatePipeline` | Validate an inline, unsaved graph edge by edge |
 | `CreatePipeline` | Create the pipeline's metadata shell |
 | `CreatePipelineVersion` | Validate and persist a new immutable graph version |
+| `CheckPipelineSchema` | Inspect the saved tables without starting a run |
+| `ListSchemaReviews` | Read schema observations and review history |
 | `UpdatePipeline` | Update metadata in place. Never creates a version |
 | `GetPipeline` | Fetch a pipeline with optional expansions |
 | `GetPipelineVersion` | Fetch one version (`0` means current) |
@@ -113,6 +115,34 @@ The only way to change what a pipeline does. The server.
    when the node didn't set it explicitly.
 4. Persists the version as the new current version and refreshes the
    schedule's pre-created scheduled-run rows to point at it.
+
+## Schema reviews
+
+Call `CheckPipelineSchema` with `pipeline_id` to compare saved tables between
+Postgres and MySQL endpoints. The check supports named tables without transforms.
+It publishes observations asynchronously. It does not create tables or advance
+checkpoints. Set `hourly_schema_check` to opt into background checks.
+
+Call `ListSchemaReviews` with `pending_only` for the current queue, or request
+`include_transitions` for the decision history. Subscribe to
+`NOTIFIER_EVENT_SCHEMA_REVIEW` to receive new review notifications.
+
+Save decisions with `CreatePipelineVersion` and the `expected_version_id`
+you reviewed. Set `review_schema` on a named edge to require approval for
+eligible changes. Copy the proposal token into `approved_changes` by column.
+Use `keep_limits` to fit values to existing limits or `retain_columns` to
+preserve omitted nullable columns. The next run checks the live table and
+the sink policy again.
+
+For Postgres and MySQL sources, set `include_pattern` to a pattern with one
+wildcard such as `sales_*`. Enable `review_matches` to hold new tables for
+review. Incremental reads require this setting because each new table needs
+a usable cursor. Add a named edge to approve a table or add its name to
+`ignored_tables` to ignore it.
+
+A saved rejection holds the table without reopening the same proposal. A
+different change requires a new decision. Run history keeps the original
+preparation outcome and shows the current matching decision separately.
 
 ## UpdatePipeline
 

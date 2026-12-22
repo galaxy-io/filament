@@ -341,6 +341,7 @@ func TestRuntimeGenerationReplacement(t *testing.T) {
 	desired.ID = uuid.NewString()
 	desired.ConsumerName = "replacement"
 	desired.ContinuityFingerprint = "different"
+	confirmGeneration(t, f.store, &desired)
 	replacement, err := f.store.ResolveReplicationStream(ctx, desired)
 	if err != nil {
 		t.Fatal(err)

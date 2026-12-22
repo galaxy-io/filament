@@ -299,6 +299,14 @@ type RunResourceState struct {
 	Conformance     []byte
 }
 
+type RunSchemaHistory struct {
+	TenantID     string
+	RunID        string
+	ResourceName string
+	EventSeq     int64
+	Snapshot     string
+}
+
 type Schedule struct {
 	ID              string
 	TenantID        string
@@ -316,6 +324,29 @@ type Schedule struct {
 	DeletedByUserID pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+}
+
+type SchemaProposalEvent struct {
+	ID             int64
+	TenantID       string
+	PipelineID     string
+	TransitionData string
+}
+
+type SchemaReview struct {
+	TenantID      string
+	PipelineID    string
+	Route         string
+	SourceID      string
+	SinkID        string
+	ResourceName  string
+	ObservationID string
+	IsCheck       int32
+	EventSeq      int64
+	OpenedSeq     int64
+	Fingerprint   string
+	Snapshot      string
+	Lifecycle     string
 }
 
 type Secret struct {

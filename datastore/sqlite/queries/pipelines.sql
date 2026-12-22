@@ -18,8 +18,8 @@ WHERE p.tenant_id = @tenant_id AND p.id = @pipeline_id AND p.is_deleted = 0
 GROUP BY p.id;
 
 -- name: InsertPipelineVersion :one
-INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph, created_at, updated_at)
-SELECT @version_id, p.tenant_id, @pipeline_id, @version, @graph, @created_at, @updated_at
+INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph, created_at, updated_at, created_by_user_id)
+SELECT @version_id, p.tenant_id, @pipeline_id, @version, @graph, @created_at, @updated_at, sqlc.narg(created_by_user_id)
 FROM pipelines p WHERE p.tenant_id = @tenant_id AND p.id = @version_pipeline_id
 RETURNING id, version, created_at;
 

@@ -22,7 +22,7 @@ func folds(data any) bool {
 		events.RunCompletedEvent, events.RunFailedEvent, events.RunPartialEvent,
 		events.RunCanceledEvent, events.RunPausedEvent,
 		events.RunPauseCommandedEvent, events.RunResumeCommandedEvent, events.RunCancelCommandedEvent,
-		events.ResourceStartedEvent, events.ResourceCompletedEvent, events.ResourceFailedEvent,
+		events.ResourceStartedEvent, events.ResourceCompletedEvent, events.ResourceFailedEvent, events.ResourceAwaitingReviewEvent, events.ResourceSchemaRejectedEvent,
 		events.BatchWrittenEvent, events.BatchConformedEvent, events.HeartbeatEvent, events.CheckpointSavedEvent:
 		return true
 	}

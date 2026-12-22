@@ -279,9 +279,9 @@ func (q *Queries) GetPipelineVersionByNumber(ctx context.Context, arg GetPipelin
 }
 
 const insertPipelineVersion = `-- name: InsertPipelineVersion :one
-INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph, created_at, updated_at)
-SELECT ?1, p.tenant_id, ?2, ?3, ?4, ?5, ?6
-FROM pipelines p WHERE p.tenant_id = ?7 AND p.id = ?8
+INSERT INTO pipeline_versions (id, tenant_id, pipeline_id, version, graph, created_at, updated_at, created_by_user_id)
+SELECT ?1, p.tenant_id, ?2, ?3, ?4, ?5, ?6, ?7
+FROM pipelines p WHERE p.tenant_id = ?8 AND p.id = ?9
 RETURNING id, version, created_at
 `
 
@@ -292,6 +292,7 @@ type InsertPipelineVersionParams struct {
 	Graph             string
 	CreatedAt         int64
 	UpdatedAt         int64
+	CreatedByUserID   sql.NullString
 	TenantID          string
 	VersionPipelineID string
 }
@@ -310,6 +311,7 @@ func (q *Queries) InsertPipelineVersion(ctx context.Context, arg InsertPipelineV
 		arg.Graph,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.CreatedByUserID,
 		arg.TenantID,
 		arg.VersionPipelineID,
 	)

@@ -22,6 +22,7 @@ enum NotifierEvent {
   NOTIFIER_EVENT_RUN_PARTIAL = 4;
   NOTIFIER_EVENT_RUN_CANCELED = 5;
   NOTIFIER_EVENT_RUN_PAUSED = 6;
+  NOTIFIER_EVENT_SCHEMA_REVIEW = 7;
 }
 
 // Notifier holds settings, plain config, and secret references, never secret

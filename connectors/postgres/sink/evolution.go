@@ -24,6 +24,25 @@ func schemaPolicy(value string) (schema.Policy, error) {
 	return p, p.Validate()
 }
 
+// PreviewModels reads canonical physical models without locking or changing the table.
+// Reconciliation repeats inspection under protection before applying a plan.
+func (t *Sink) PreviewModels(ctx context.Context, dest string, landed rowmodel.Schema, exists bool) (rowmodel.Schema, rowmodel.Schema, error) {
+	want, err := physicalSchema(dest, landed)
+	if err != nil || !exists {
+		return rowmodel.Schema{}, want, err
+	}
+	tx, err := t.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return rowmodel.Schema{}, want, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	got, err := inspectSchema(ctx, tx, t.schema, dest)
+	if err == nil {
+		preserveLegacyTypes(&want, got)
+	}
+	return got, want, err
+}
+
 // SchemaPolicy supplies the rules used for live message-schema negotiation.
 func (t *Sink) SchemaPolicy() schema.Policy { return t.evolution }
 
@@ -240,7 +259,7 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, cr
 	}
 	preserveLegacyTypes(desired, actual)
 	target := &postgresSchemaTarget{tx: tx, namespace: t.schema, resource: desired.Resource, initial: &actual}
-	if err := schema.Reconcile(ctx, target, *desired, t.evolution); err != nil {
+	if err := schema.ReconcileModel(ctx, target, desired, t.evolution); err != nil {
 		return err
 	}
 
@@ -286,11 +305,29 @@ func (t *postgresSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, er
 	return inspectSchema(ctx, t.tx, t.namespace, t.resource)
 }
 
+func (t postgresSchemaTarget) ApplyChanges(ctx context.Context, changes []schema.Change) error {
+	clauses := make([]string, len(changes))
+	for i, c := range changes {
+		f := c.After
+		name := pgx.Identifier{f.Name}.Sanitize()
+		if c.Kind == schema.AddField {
+			clauses[i] = "ADD COLUMN " + name + " " + f.Native
+			continue
+		}
+		clauses[i] = "ALTER COLUMN " + name + " TYPE " + f.Native
+	}
+	return t.alter(ctx, clauses)
+}
+
 func (t postgresSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel.Field) error {
 	clauses := make([]string, len(fields))
 	for i, f := range fields {
 		clauses[i] = "ADD COLUMN " + pgx.Identifier{f.Name}.Sanitize() + " " + f.Native
 	}
+	return t.alter(ctx, clauses)
+}
+
+func (t postgresSchemaTarget) alter(ctx context.Context, clauses []string) error {
 	_, err := t.tx.Exec(ctx, "ALTER TABLE "+pgx.Identifier{t.namespace, t.resource}.Sanitize()+" "+strings.Join(clauses, ", "))
 	return err
 }

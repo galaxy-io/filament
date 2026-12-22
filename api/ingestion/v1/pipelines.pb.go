@@ -193,9 +193,22 @@ type PipelineEdge struct {
 	// An all-resource edge may configure several resources; a resource-specific
 	// edge may configure only its own resource. An omitted resource uses the
 	// sink's defaults.
-	SinkConfigs   []*ResourceSinkConfig `protobuf:"bytes,12,rep,name=sink_configs,json=sinkConfigs,proto3" json:"sink_configs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SinkConfigs []*ResourceSinkConfig `protobuf:"bytes,12,rep,name=sink_configs,json=sinkConfigs,proto3" json:"sink_configs,omitempty"`
+	// An opt-in glob on a named route. The named table stays selected.
+	IncludePattern string `protobuf:"bytes,13,opt,name=include_pattern,json=includePattern,proto3" json:"include_pattern,omitempty"`
+	// Report matching unselected tables without admitting them.
+	ReviewMatches bool     `protobuf:"varint,14,opt,name=review_matches,json=reviewMatches,proto3" json:"review_matches,omitempty"`
+	IgnoredTables []string `protobuf:"bytes,15,rep,name=ignored_tables,json=ignoredTables,proto3" json:"ignored_tables,omitempty"`
+	// Review controls apply only to this named table, never to wildcard matches.
+	ReviewSchema      bool              `protobuf:"varint,16,opt,name=review_schema,json=reviewSchema,proto3" json:"review_schema,omitempty"`
+	ApprovedChanges   map[string]string `protobuf:"bytes,17,rep,name=approved_changes,json=approvedChanges,proto3" json:"approved_changes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	KeepLimits        []string          `protobuf:"bytes,18,rep,name=keep_limits,json=keepLimits,proto3" json:"keep_limits,omitempty"`
+	RetainColumns     []string          `protobuf:"bytes,19,rep,name=retain_columns,json=retainColumns,proto3" json:"retain_columns,omitempty"`
+	ColumnTypes       map[string]string `protobuf:"bytes,20,rep,name=column_types,json=columnTypes,proto3" json:"column_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	HourlySchemaCheck bool              `protobuf:"varint,21,opt,name=hourly_schema_check,json=hourlySchemaCheck,proto3" json:"hourly_schema_check,omitempty"`
+	RejectedChanges   map[string]string `protobuf:"bytes,22,rep,name=rejected_changes,json=rejectedChanges,proto3" json:"rejected_changes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PipelineEdge) Reset() {
@@ -308,6 +321,76 @@ func (x *PipelineEdge) GetPartitions() []*ResourcePartitionSelection {
 func (x *PipelineEdge) GetSinkConfigs() []*ResourceSinkConfig {
 	if x != nil {
 		return x.SinkConfigs
+	}
+	return nil
+}
+
+func (x *PipelineEdge) GetIncludePattern() string {
+	if x != nil {
+		return x.IncludePattern
+	}
+	return ""
+}
+
+func (x *PipelineEdge) GetReviewMatches() bool {
+	if x != nil {
+		return x.ReviewMatches
+	}
+	return false
+}
+
+func (x *PipelineEdge) GetIgnoredTables() []string {
+	if x != nil {
+		return x.IgnoredTables
+	}
+	return nil
+}
+
+func (x *PipelineEdge) GetReviewSchema() bool {
+	if x != nil {
+		return x.ReviewSchema
+	}
+	return false
+}
+
+func (x *PipelineEdge) GetApprovedChanges() map[string]string {
+	if x != nil {
+		return x.ApprovedChanges
+	}
+	return nil
+}
+
+func (x *PipelineEdge) GetKeepLimits() []string {
+	if x != nil {
+		return x.KeepLimits
+	}
+	return nil
+}
+
+func (x *PipelineEdge) GetRetainColumns() []string {
+	if x != nil {
+		return x.RetainColumns
+	}
+	return nil
+}
+
+func (x *PipelineEdge) GetColumnTypes() map[string]string {
+	if x != nil {
+		return x.ColumnTypes
+	}
+	return nil
+}
+
+func (x *PipelineEdge) GetHourlySchemaCheck() bool {
+	if x != nil {
+		return x.HourlySchemaCheck
+	}
+	return false
+}
+
+func (x *PipelineEdge) GetRejectedChanges() map[string]string {
+	if x != nil {
+		return x.RejectedChanges
 	}
 	return nil
 }
@@ -1381,11 +1464,12 @@ func (x *UpdatePipelineScheduleResponse) GetSchedule() *PipelineSchedule {
 }
 
 type CreatePipelineVersionRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PipelineId    string                 `protobuf:"bytes,1,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
-	Graph         *PipelineGraph         `protobuf:"bytes,2,opt,name=graph,proto3" json:"graph,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	PipelineId        string                 `protobuf:"bytes,1,opt,name=pipeline_id,json=pipelineId,proto3" json:"pipeline_id,omitempty"`
+	Graph             *PipelineGraph         `protobuf:"bytes,2,opt,name=graph,proto3" json:"graph,omitempty"`
+	ExpectedVersionId string                 `protobuf:"bytes,3,opt,name=expected_version_id,json=expectedVersionId,proto3" json:"expected_version_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CreatePipelineVersionRequest) Reset() {
@@ -1430,6 +1514,13 @@ func (x *CreatePipelineVersionRequest) GetGraph() *PipelineGraph {
 		return x.Graph
 	}
 	return nil
+}
+
+func (x *CreatePipelineVersionRequest) GetExpectedVersionId() string {
+	if x != nil {
+		return x.ExpectedVersionId
+	}
+	return ""
 }
 
 type CreatePipelineVersionResponse struct {
@@ -2173,7 +2264,8 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"secretRefs\x1a=\n" +
 	"\x0fSecretRefsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe1\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc5\n" +
+	"\n" +
 	"\fPipelineEdge\x12\x1b\n" +
 	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12\x1a\n" +
 	"\bresource\x18\x02 \x01(\tR\bresource\x12\x17\n" +
@@ -2190,7 +2282,27 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"\n" +
 	"partitions\x18\v \x03(\v2(.ingestion.v1.ResourcePartitionSelectionR\n" +
 	"partitions\x12C\n" +
-	"\fsink_configs\x18\f \x03(\v2 .ingestion.v1.ResourceSinkConfigR\vsinkConfigs\"a\n" +
+	"\fsink_configs\x18\f \x03(\v2 .ingestion.v1.ResourceSinkConfigR\vsinkConfigs\x12'\n" +
+	"\x0finclude_pattern\x18\r \x01(\tR\x0eincludePattern\x12%\n" +
+	"\x0ereview_matches\x18\x0e \x01(\bR\rreviewMatches\x12%\n" +
+	"\x0eignored_tables\x18\x0f \x03(\tR\rignoredTables\x12#\n" +
+	"\rreview_schema\x18\x10 \x01(\bR\freviewSchema\x12Z\n" +
+	"\x10approved_changes\x18\x11 \x03(\v2/.ingestion.v1.PipelineEdge.ApprovedChangesEntryR\x0fapprovedChanges\x12\x1f\n" +
+	"\vkeep_limits\x18\x12 \x03(\tR\n" +
+	"keepLimits\x12%\n" +
+	"\x0eretain_columns\x18\x13 \x03(\tR\rretainColumns\x12N\n" +
+	"\fcolumn_types\x18\x14 \x03(\v2+.ingestion.v1.PipelineEdge.ColumnTypesEntryR\vcolumnTypes\x12.\n" +
+	"\x13hourly_schema_check\x18\x15 \x01(\bR\x11hourlySchemaCheck\x12Z\n" +
+	"\x10rejected_changes\x18\x16 \x03(\v2/.ingestion.v1.PipelineEdge.RejectedChangesEntryR\x0frejectedChanges\x1aB\n" +
+	"\x14ApprovedChangesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
+	"\x10ColumnTypesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aB\n" +
+	"\x14RejectedChangesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"a\n" +
 	"\x12ResourceSinkConfig\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12/\n" +
 	"\x06config\x18\x02 \x01(\v2\x17.google.protobuf.StructR\x06config\"O\n" +
@@ -2283,11 +2395,12 @@ const file_ingestion_v1_pipelines_proto_rawDesc = "" +
 	"pipelineId\x12@\n" +
 	"\bschedule\x18\x02 \x01(\v2$.ingestion.v1.PipelineScheduleConfigR\bschedule\"\\\n" +
 	"\x1eUpdatePipelineScheduleResponse\x12:\n" +
-	"\bschedule\x18\x01 \x01(\v2\x1e.ingestion.v1.PipelineScheduleR\bschedule\"r\n" +
+	"\bschedule\x18\x01 \x01(\v2\x1e.ingestion.v1.PipelineScheduleR\bschedule\"\xa2\x01\n" +
 	"\x1cCreatePipelineVersionRequest\x12\x1f\n" +
 	"\vpipeline_id\x18\x01 \x01(\tR\n" +
 	"pipelineId\x121\n" +
-	"\x05graph\x18\x02 \x01(\v2\x1b.ingestion.v1.PipelineGraphR\x05graph\"X\n" +
+	"\x05graph\x18\x02 \x01(\v2\x1b.ingestion.v1.PipelineGraphR\x05graph\x12.\n" +
+	"\x13expected_version_id\x18\x03 \x01(\tR\x11expectedVersionId\"X\n" +
 	"\x1dCreatePipelineVersionResponse\x127\n" +
 	"\aversion\x18\x01 \x01(\v2\x1d.ingestion.v1.PipelineVersionR\aversion\"\x91\x03\n" +
 	"\x15UpdatePipelineRequest\x12\x1f\n" +
@@ -2365,7 +2478,7 @@ func file_ingestion_v1_pipelines_proto_rawDescGZIP() []byte {
 }
 
 var file_ingestion_v1_pipelines_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_ingestion_v1_pipelines_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_ingestion_v1_pipelines_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_ingestion_v1_pipelines_proto_goTypes = []any{
 	(PipelineScheduleOverlapPolicy)(0),     // 0: ingestion.v1.PipelineScheduleOverlapPolicy
 	(*PipelineNode)(nil),                   // 1: ingestion.v1.PipelineNode
@@ -2400,70 +2513,76 @@ var file_ingestion_v1_pipelines_proto_goTypes = []any{
 	(*DeletePipelineRequest)(nil),          // 30: ingestion.v1.DeletePipelineRequest
 	(*DeletePipelineResponse)(nil),         // 31: ingestion.v1.DeletePipelineResponse
 	nil,                                    // 32: ingestion.v1.PipelineNode.SecretRefsEntry
-	(ConnectorKind)(0),                     // 33: ingestion.v1.ConnectorKind
-	(*structpb.Struct)(nil),                // 34: google.protobuf.Struct
-	(ReadMode)(0),                          // 35: ingestion.v1.ReadMode
-	(WriteMode)(0),                         // 36: ingestion.v1.WriteMode
-	(*RunInfo)(nil),                        // 37: ingestion.v1.RunInfo
-	(*WorkerConfiguration)(nil),            // 38: ingestion.v1.WorkerConfiguration
-	(ExecutionMode)(0),                     // 39: ingestion.v1.ExecutionMode
-	(*PaginationRequest)(nil),              // 40: ingestion.v1.PaginationRequest
-	(*SortingRequest)(nil),                 // 41: ingestion.v1.SortingRequest
-	(*PaginationResponse)(nil),             // 42: ingestion.v1.PaginationResponse
+	nil,                                    // 33: ingestion.v1.PipelineEdge.ApprovedChangesEntry
+	nil,                                    // 34: ingestion.v1.PipelineEdge.ColumnTypesEntry
+	nil,                                    // 35: ingestion.v1.PipelineEdge.RejectedChangesEntry
+	(ConnectorKind)(0),                     // 36: ingestion.v1.ConnectorKind
+	(*structpb.Struct)(nil),                // 37: google.protobuf.Struct
+	(ReadMode)(0),                          // 38: ingestion.v1.ReadMode
+	(WriteMode)(0),                         // 39: ingestion.v1.WriteMode
+	(*RunInfo)(nil),                        // 40: ingestion.v1.RunInfo
+	(*WorkerConfiguration)(nil),            // 41: ingestion.v1.WorkerConfiguration
+	(ExecutionMode)(0),                     // 42: ingestion.v1.ExecutionMode
+	(*PaginationRequest)(nil),              // 43: ingestion.v1.PaginationRequest
+	(*SortingRequest)(nil),                 // 44: ingestion.v1.SortingRequest
+	(*PaginationResponse)(nil),             // 45: ingestion.v1.PaginationResponse
 }
 var file_ingestion_v1_pipelines_proto_depIdxs = []int32{
-	33, // 0: ingestion.v1.PipelineNode.kind:type_name -> ingestion.v1.ConnectorKind
-	34, // 1: ingestion.v1.PipelineNode.config:type_name -> google.protobuf.Struct
+	36, // 0: ingestion.v1.PipelineNode.kind:type_name -> ingestion.v1.ConnectorKind
+	37, // 1: ingestion.v1.PipelineNode.config:type_name -> google.protobuf.Struct
 	32, // 2: ingestion.v1.PipelineNode.secret_refs:type_name -> ingestion.v1.PipelineNode.SecretRefsEntry
 	6,  // 3: ingestion.v1.PipelineEdge.cursors:type_name -> ingestion.v1.ResourceCursorConfig
-	35, // 4: ingestion.v1.PipelineEdge.read_mode:type_name -> ingestion.v1.ReadMode
-	36, // 5: ingestion.v1.PipelineEdge.write_mode:type_name -> ingestion.v1.WriteMode
-	34, // 6: ingestion.v1.PipelineEdge.transform:type_name -> google.protobuf.Struct
+	38, // 4: ingestion.v1.PipelineEdge.read_mode:type_name -> ingestion.v1.ReadMode
+	39, // 5: ingestion.v1.PipelineEdge.write_mode:type_name -> ingestion.v1.WriteMode
+	37, // 6: ingestion.v1.PipelineEdge.transform:type_name -> google.protobuf.Struct
 	4,  // 7: ingestion.v1.PipelineEdge.columns:type_name -> ingestion.v1.ResourceColumnSelection
 	5,  // 8: ingestion.v1.PipelineEdge.partitions:type_name -> ingestion.v1.ResourcePartitionSelection
 	3,  // 9: ingestion.v1.PipelineEdge.sink_configs:type_name -> ingestion.v1.ResourceSinkConfig
-	34, // 10: ingestion.v1.ResourceSinkConfig.config:type_name -> google.protobuf.Struct
-	1,  // 11: ingestion.v1.PipelineGraph.nodes:type_name -> ingestion.v1.PipelineNode
-	2,  // 12: ingestion.v1.PipelineGraph.edges:type_name -> ingestion.v1.PipelineEdge
-	7,  // 13: ingestion.v1.PipelineVersion.graph:type_name -> ingestion.v1.PipelineGraph
-	8,  // 14: ingestion.v1.Pipeline.current_version:type_name -> ingestion.v1.PipelineVersion
-	8,  // 15: ingestion.v1.Pipeline.versions:type_name -> ingestion.v1.PipelineVersion
-	37, // 16: ingestion.v1.Pipeline.last_run:type_name -> ingestion.v1.RunInfo
-	11, // 17: ingestion.v1.Pipeline.schedule:type_name -> ingestion.v1.PipelineSchedule
-	38, // 18: ingestion.v1.Pipeline.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
-	39, // 19: ingestion.v1.Pipeline.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	0,  // 20: ingestion.v1.PipelineScheduleConfig.overlap_policy:type_name -> ingestion.v1.PipelineScheduleOverlapPolicy
-	10, // 21: ingestion.v1.PipelineSchedule.config:type_name -> ingestion.v1.PipelineScheduleConfig
-	10, // 22: ingestion.v1.CreatePipelineRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
-	38, // 23: ingestion.v1.CreatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
-	39, // 24: ingestion.v1.CreatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	7,  // 25: ingestion.v1.CreatePipelineRequest.graph:type_name -> ingestion.v1.PipelineGraph
-	9,  // 26: ingestion.v1.CreatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
-	11, // 27: ingestion.v1.CreatePipelineResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
-	10, // 28: ingestion.v1.CreatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
-	11, // 29: ingestion.v1.CreatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
-	10, // 30: ingestion.v1.UpdatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
-	11, // 31: ingestion.v1.UpdatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
-	7,  // 32: ingestion.v1.CreatePipelineVersionRequest.graph:type_name -> ingestion.v1.PipelineGraph
-	8,  // 33: ingestion.v1.CreatePipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
-	38, // 34: ingestion.v1.UpdatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
-	39, // 35: ingestion.v1.UpdatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
-	9,  // 36: ingestion.v1.UpdatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
-	9,  // 37: ingestion.v1.GetPipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
-	8,  // 38: ingestion.v1.GetPipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
-	40, // 39: ingestion.v1.ListPipelineVersionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	41, // 40: ingestion.v1.ListPipelineVersionsRequest.sorting:type_name -> ingestion.v1.SortingRequest
-	8,  // 41: ingestion.v1.ListPipelineVersionsResponse.versions:type_name -> ingestion.v1.PipelineVersion
-	42, // 42: ingestion.v1.ListPipelineVersionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	40, // 43: ingestion.v1.ListPipelinesRequest.pagination:type_name -> ingestion.v1.PaginationRequest
-	41, // 44: ingestion.v1.ListPipelinesRequest.sorting:type_name -> ingestion.v1.SortingRequest
-	9,  // 45: ingestion.v1.ListPipelinesResponse.pipelines:type_name -> ingestion.v1.Pipeline
-	42, // 46: ingestion.v1.ListPipelinesResponse.pagination:type_name -> ingestion.v1.PaginationResponse
-	47, // [47:47] is the sub-list for method output_type
-	47, // [47:47] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	33, // 10: ingestion.v1.PipelineEdge.approved_changes:type_name -> ingestion.v1.PipelineEdge.ApprovedChangesEntry
+	34, // 11: ingestion.v1.PipelineEdge.column_types:type_name -> ingestion.v1.PipelineEdge.ColumnTypesEntry
+	35, // 12: ingestion.v1.PipelineEdge.rejected_changes:type_name -> ingestion.v1.PipelineEdge.RejectedChangesEntry
+	37, // 13: ingestion.v1.ResourceSinkConfig.config:type_name -> google.protobuf.Struct
+	1,  // 14: ingestion.v1.PipelineGraph.nodes:type_name -> ingestion.v1.PipelineNode
+	2,  // 15: ingestion.v1.PipelineGraph.edges:type_name -> ingestion.v1.PipelineEdge
+	7,  // 16: ingestion.v1.PipelineVersion.graph:type_name -> ingestion.v1.PipelineGraph
+	8,  // 17: ingestion.v1.Pipeline.current_version:type_name -> ingestion.v1.PipelineVersion
+	8,  // 18: ingestion.v1.Pipeline.versions:type_name -> ingestion.v1.PipelineVersion
+	40, // 19: ingestion.v1.Pipeline.last_run:type_name -> ingestion.v1.RunInfo
+	11, // 20: ingestion.v1.Pipeline.schedule:type_name -> ingestion.v1.PipelineSchedule
+	41, // 21: ingestion.v1.Pipeline.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
+	42, // 22: ingestion.v1.Pipeline.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	0,  // 23: ingestion.v1.PipelineScheduleConfig.overlap_policy:type_name -> ingestion.v1.PipelineScheduleOverlapPolicy
+	10, // 24: ingestion.v1.PipelineSchedule.config:type_name -> ingestion.v1.PipelineScheduleConfig
+	10, // 25: ingestion.v1.CreatePipelineRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
+	41, // 26: ingestion.v1.CreatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
+	42, // 27: ingestion.v1.CreatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	7,  // 28: ingestion.v1.CreatePipelineRequest.graph:type_name -> ingestion.v1.PipelineGraph
+	9,  // 29: ingestion.v1.CreatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
+	11, // 30: ingestion.v1.CreatePipelineResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
+	10, // 31: ingestion.v1.CreatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
+	11, // 32: ingestion.v1.CreatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
+	10, // 33: ingestion.v1.UpdatePipelineScheduleRequest.schedule:type_name -> ingestion.v1.PipelineScheduleConfig
+	11, // 34: ingestion.v1.UpdatePipelineScheduleResponse.schedule:type_name -> ingestion.v1.PipelineSchedule
+	7,  // 35: ingestion.v1.CreatePipelineVersionRequest.graph:type_name -> ingestion.v1.PipelineGraph
+	8,  // 36: ingestion.v1.CreatePipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
+	41, // 37: ingestion.v1.UpdatePipelineRequest.worker_configuration:type_name -> ingestion.v1.WorkerConfiguration
+	42, // 38: ingestion.v1.UpdatePipelineRequest.execution_mode:type_name -> ingestion.v1.ExecutionMode
+	9,  // 39: ingestion.v1.UpdatePipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
+	9,  // 40: ingestion.v1.GetPipelineResponse.pipeline:type_name -> ingestion.v1.Pipeline
+	8,  // 41: ingestion.v1.GetPipelineVersionResponse.version:type_name -> ingestion.v1.PipelineVersion
+	43, // 42: ingestion.v1.ListPipelineVersionsRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	44, // 43: ingestion.v1.ListPipelineVersionsRequest.sorting:type_name -> ingestion.v1.SortingRequest
+	8,  // 44: ingestion.v1.ListPipelineVersionsResponse.versions:type_name -> ingestion.v1.PipelineVersion
+	45, // 45: ingestion.v1.ListPipelineVersionsResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	43, // 46: ingestion.v1.ListPipelinesRequest.pagination:type_name -> ingestion.v1.PaginationRequest
+	44, // 47: ingestion.v1.ListPipelinesRequest.sorting:type_name -> ingestion.v1.SortingRequest
+	9,  // 48: ingestion.v1.ListPipelinesResponse.pipelines:type_name -> ingestion.v1.Pipeline
+	45, // 49: ingestion.v1.ListPipelinesResponse.pagination:type_name -> ingestion.v1.PaginationResponse
+	50, // [50:50] is the sub-list for method output_type
+	50, // [50:50] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_ingestion_v1_pipelines_proto_init() }
@@ -2483,7 +2602,7 @@ func file_ingestion_v1_pipelines_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ingestion_v1_pipelines_proto_rawDesc), len(file_ingestion_v1_pipelines_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   32,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
