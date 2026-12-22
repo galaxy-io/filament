@@ -186,7 +186,7 @@ type Connection struct {
 }
 
 // AuthSpec is a loose, strategy-keyed auth descriptor. The `type` field selects
-// an authenticator implementation (bearer|header|query|basic|oauth2_cc|hmac|chain);
+// an authenticator implementation (bearer|header|query|basic|json_login|oauth2_cc|hmac|chain);
 // all other fields are passed through to the implementation as params.
 type AuthSpec struct {
 	Type   string         `yaml:"type"`
@@ -233,25 +233,10 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 		a.Params["pass"] = referenceTemplate(spec.Password)
 	case "select":
 		a.Type = "select"
-		var spec struct {
-			Field string `yaml:"field"`
-			Cases map[string]struct {
-				Required []string `yaml:"required"`
-				Auth     AuthSpec `yaml:"auth"`
-			} `yaml:"cases"`
-		}
-		if err := value.Decode(&spec); err != nil {
-			return err
-		}
-		cases := map[string]any{}
-		for name, choice := range spec.Cases {
-			required := make([]any, len(choice.Required))
-			for i, field := range choice.Required {
-				required[i] = field
-			}
-			cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
-		}
-		a.Params["field"], a.Params["cases"] = spec.Field, cases
+		return a.decodeSelect(value)
+	case "json_login":
+		a.Type = strategy
+		return value.Decode(&a.Params)
 	case "oauth2":
 		a.Type = "oauth2_cc"
 		var spec struct {
@@ -290,6 +275,29 @@ func (a *AuthSpec) UnmarshalYAML(node *yaml.Node) error {
 	default:
 		return fmt.Errorf("unknown auth strategy %q", strategy)
 	}
+	return nil
+}
+
+func (a *AuthSpec) decodeSelect(value *yaml.Node) error {
+	var spec struct {
+		Field string `yaml:"field"`
+		Cases map[string]struct {
+			Required []string `yaml:"required"`
+			Auth     AuthSpec `yaml:"auth"`
+		} `yaml:"cases"`
+	}
+	if err := value.Decode(&spec); err != nil {
+		return err
+	}
+	cases := map[string]any{}
+	for name, choice := range spec.Cases {
+		required := make([]any, len(choice.Required))
+		for i, field := range choice.Required {
+			required[i] = field
+		}
+		cases[name] = map[string]any{"type": choice.Auth.Type, "params": choice.Auth.Params, "required": required}
+	}
+	a.Params["field"], a.Params["cases"] = spec.Field, cases
 	return nil
 }
 
@@ -504,8 +512,9 @@ type PaginationSpec struct {
 	Type   string `yaml:"type"`             // cursor | offset | page | link_header | next_url | none
 
 	// Shared by cursor, offset, and page pagination.
-	InjectInto  string `yaml:"inject_into,omitempty"` // body | query | header (cursor only)
-	HasMorePath string `yaml:"has_more_path,omitempty"`
+	InjectInto   string `yaml:"inject_into,omitempty"` // body | query | header (cursor only)
+	LastPagePath string `yaml:"last_page_path,omitempty" json:",omitempty"`
+	HasMorePath  string `yaml:"has_more_path,omitempty"`
 
 	// cursor
 	CursorPath  string `yaml:"cursor_path,omitempty"`
@@ -640,6 +649,7 @@ func (p *PaginationSpec) decodeLastRecord(value *yaml.Node) error {
 
 func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	var spec struct {
+		Last           string `yaml:"last"`
 		Start          int    `yaml:"start"`
 		PageSizeFrom   string `yaml:"page_size_from"`
 		More           string `yaml:"more"`
@@ -652,6 +662,10 @@ func (p *PaginationSpec) decodeOffset(value *yaml.Node) error {
 	if err := value.Decode(&spec); err != nil {
 		return err
 	}
+	if spec.Last != "" && (spec.More != "" || spec.Next != "") {
+		return fmt.Errorf("pagination cannot combine last with another continuation signal")
+	}
+	p.LastPagePath = spec.Last
 	offsetTarget, offsetParam := paginationTarget(spec.Offset)
 	limitTarget, limitParam := paginationTarget(spec.Limit)
 	if offsetTarget != limitTarget || (offsetTarget != "query" && offsetTarget != "body" && offsetTarget != "state") {
@@ -672,6 +686,7 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 		Number     string `yaml:"number"`
 		Size       string `yaml:"size"`
 		PageSize   int    `yaml:"page_size"`
+		Last       string `yaml:"last"`
 		TotalPages string `yaml:"total_pages"`
 		More       string `yaml:"more"`
 		Start      *int   `yaml:"start"`
@@ -679,6 +694,10 @@ func (p *PaginationSpec) decodePage(value *yaml.Node) error {
 	if err := value.Decode(&spec); err != nil {
 		return err
 	}
+	if spec.Last != "" && (spec.More != "" || spec.TotalPages != "") {
+		return fmt.Errorf("pagination cannot combine last with another continuation signal")
+	}
+	p.LastPagePath = spec.Last
 	numberTarget, numberParam := paginationTarget(spec.Number)
 	sizeTarget, sizeParam := paginationTarget(spec.Size)
 	if numberTarget != sizeTarget || (numberTarget != "query" && numberTarget != "body") {

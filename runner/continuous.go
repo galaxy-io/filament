@@ -332,9 +332,9 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 	if state.LastEpoch != nil {
 		epoch = state.LastEpoch.Epoch + 1
 	}
-	// certified follows the store's evidence snapshot, advanced by each
+	// evidence follows the store's evidence snapshot, advanced by each
 	// certified epoch, so every Begin resumes from what is durable.
-	certified := filament.MergeEvidence(state.CommittedEvidence, nil)
+	evidence := newAttemptEvidence(state.CommittedEvidence)
 	// A replay only happens as an attempt starts, so whether it repeats is
 	// decided once, from the state the session opened with.
 	repeats := replayRepeats(cfg.Source.Spec(), state, spec.Resources)
@@ -349,7 +349,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := p.BindEpoch(ref); err != nil {
 			return err
 		}
-		if err := beginEpoch(runCtx, spec, dst, certified, repeats); err != nil {
+		if err := beginEpoch(runCtx, spec, dst, evidence, repeats); err != nil {
 			return err
 		}
 		*activeEpoch = &ref
@@ -398,7 +398,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		}
 		// Publish only certified progress, never tentative Apply results. A lost
 		// commit response verified above has the same durable outcome.
-		certified = filament.MergeEvidence(certified, commit.Certificate.Receipts)
+		evidence.certify(commit.Certificate.Receipts)
 		publishCertified(cfg, dst, commit.Certificate.Receipts)
 		// Historical lookup alone does not authorize acknowledgement.
 		if err := cfg.Store.RenewLease(runCtx, lease, cfg.LeaseTTL); err != nil {

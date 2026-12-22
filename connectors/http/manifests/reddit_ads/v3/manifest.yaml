@@ -29,7 +29,7 @@ config:
     scope: pipeline
     default: "2100-01-01"
     format: date
-    help: Exclusive UTC end date for report resources, as YYYY-MM-DD. The default leaves the window open so each run reads through the latest data. Set a fixed date to stop reports at that day, or if Reddit rejects the open window.
+    help: Last UTC reporting date to include, as YYYY-MM-DD. Reddit includes this day in DATE reports. The default leaves the window open so each run reads through the latest data. Set a fixed date to stop reports at that day, or if Reddit rejects the open window.
 connection:
   base_url: https://ads-api.reddit.com/api/v3
   auth:
