@@ -44,6 +44,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
+	"github.com/galaxy-io/filament/internal/modules/usagedata"
 	"github.com/galaxy-io/filament/internal/modules/webhookretention"
 	"github.com/galaxy-io/filament/module"
 	"github.com/galaxy-io/filament/pipeline"
@@ -77,6 +78,7 @@ type Config struct {
 	webhookBaseURL   string
 	webhookSlots     int
 	webhookRetention *webhookretention.Module
+	usageData        *usagedata.Module
 }
 
 // Option mutates a Config. Options passed to Run override the defaults.
@@ -121,6 +123,9 @@ func WithWebhookInbox(i *inbox.Inbox, publicBaseURL string, maxInFlight int, ret
 		c.webhookInbox, c.webhookBaseURL, c.webhookSlots, c.webhookRetention = i, publicBaseURL, maxInFlight, retention
 	}
 }
+
+// WithUsageData mounts the anonymous daily usage report.
+func WithUsageData(m *usagedata.Module) Option { return func(c *Config) { c.usageData = m } }
 
 // WithUI mounts a handler for the web UI at "/" (default: none). The ui
 // package provides one: app.WithUI(ui.Handler(ui.Config{})). ConnectRPC routes take
@@ -225,6 +230,9 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	if cfg.webhookRetention != nil {
 		modules = append(modules, cfg.webhookRetention)
 	}
+	if cfg.usageData != nil {
+		modules = append(modules, cfg.usageData)
+	}
 	mods, err := module.MountAll(ctx, deps, modules...)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("mount: %w", err)
@@ -249,10 +257,7 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		return nil, nil, nil, fmt.Errorf("run: %w", err)
 	}
 	streams.Start(ctx)
-	sched.Start(ctx)
-	if cfg.webhookRetention != nil {
-		cfg.webhookRetention.Start(ctx)
-	}
+	startTimers(ctx, sched, cfg)
 	if receiver != nil {
 		api.StartWebhookReconciler(ctx)
 	}
@@ -269,6 +274,17 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		mux.Handle("/", cfg.UI)
 	}
 	return mux, h.Mounted(), cleanup, nil
+}
+
+// startTimers starts the timer-driven modules.
+func startTimers(ctx context.Context, sched *scheduler.Module, cfg Config) {
+	sched.Start(ctx)
+	if cfg.webhookRetention != nil {
+		cfg.webhookRetention.Start(ctx)
+	}
+	if cfg.usageData != nil {
+		cfg.usageData.Start(ctx)
+	}
 }
 
 // serve runs mux on ln until ctx is cancelled, then shuts down gracefully.

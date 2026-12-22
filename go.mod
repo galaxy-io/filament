@@ -12,6 +12,7 @@ require (
 	github.com/galaxy-io/latchkey v0.5.0
 	github.com/galaxy-io/modules/identity v0.4.0
 	github.com/galaxy-io/modules/latchkey v0.2.0
+	github.com/galaxy-io/modules/usage v0.1.0
 	github.com/go-mysql-org/go-mysql v1.15.0
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/google/uuid v1.6.0

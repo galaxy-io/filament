@@ -357,6 +357,7 @@
                   "pages/guides/deployment/configuration",
                   "pages/guides/deployment/metrics",
                   "pages/guides/deployment/access-control",
+                  "pages/guides/deployment/usage-data",
                   "pages/benchmarks/overview",
                   {
                     "group": "API",
