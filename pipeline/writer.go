@@ -252,7 +252,7 @@ func (p *Pipeline) writeBatch(ctx context.Context, b *arrowbatch.Batch, opts fil
 		return p.sink.Apply(ctx, b, opts)
 	}
 	b.Rows().Retain()
-	output := arrowbatch.NewBatch(b.Rows(), b.Operations())
+	output := b.WithRows(b.Rows())
 	output.Resource, output.Part, output.Seq = destination, b.Part, b.Seq
 	output.Last = b.Last
 	if b.Cursor != nil {

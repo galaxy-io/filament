@@ -32,6 +32,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		SchemaField: "namespace",
 		Capabilities: filament.SinkCapabilities{
 			Schematized:            true,
+			PartialUpdateModes:     []filament.WriteMode{filament.WriteMerge},
 			PreferredBatchRows:     100_000,
 			PreferredBatchBytes:    preferredBatchBytes,
 			PreferredEpochBoundary: new(commitBoundary(defaultCommitInterval, defaultStageBufLimitBytes)),

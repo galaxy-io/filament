@@ -9,8 +9,37 @@ import (
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/conform"
+	"github.com/galaxy-io/filament/internal/sqlfold/sqlfoldtest"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+func TestMergeInheritedRequiredField(t *testing.T) {
+	mem := checked(t)
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64}, nullable("v", rowmodel.LogicalInt16),
+	}}
+	b := sqlfoldtest.Patch(t, schema)
+	live := schema.Clone()
+	live.Fields[1].Nullable = false
+	live.Fields[1].Logical = rowmodel.LogicalInt32
+	dst := profile(rowmodel.LogicalInt16, conform.LandsAs{Logical: rowmodel.LogicalInt32})
+	plan, err := conform.Compile(schema, conform.Profile{}, dst, conform.WithDestination(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := plan.ApplyMerge(mem, b.Rows(), b.Operations()); !errors.Is(err, conform.ErrViolation) {
+		t.Fatalf("explicit null accepted: %v", err)
+	}
+	rows, changes, err := plan.ApplyMergeBatch(mem, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := b.WithRows(rows)
+	defer out.Release()
+	if !out.IsUnchanged(0, 1) || rows.Column(1).DataType().ID() != arrow.INT32 || len(changes) != 0 {
+		t.Fatalf("inherited value lost during widening: %v, %v", rows, changes)
+	}
+}
 
 func TestMergeDeletePlaceholders(t *testing.T) {
 	mem := checked(t)

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strconv"
@@ -98,8 +99,10 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		}
 	}
 	if len(tbl.keyIdx) > 0 {
-		tbl.temp = pgx.Identifier{"_filament_" + resource}.Sanitize()
-		tbl.mergeTemp = pgx.Identifier{"_filament_" + resource + "_merge"}.Sanitize()
+		id := stageID(tbl)
+		tbl.temp = pgx.Identifier{"_filament_upsert_" + id}.Sanitize()
+		tbl.mergeTemp = pgx.Identifier{"_filament_merge_" + id}.Sanitize()
+		tbl.partialTemp = pgx.Identifier{"_filament_partial_" + id}.Sanitize()
 		tbl.tempSQL = tempTableSQL(tbl.temp, idents, types, true)
 		tbl.upsertSQL = upsertSQL(tbl)
 		tbl.mergeTempSQL = mergeTempSQL(tbl.mergeTemp, idents, types)
@@ -213,6 +216,18 @@ func columnType(f rowmodel.Field, keepNative bool) string {
 	}
 }
 
+// Temp tables survive pool reuse. Include the destination and ordered COPY
+// layout so a schema change cannot reuse stale columns. The fixed-width ID
+// leaves room for each stage prefix within PostgreSQL's 63-byte limit.
+func stageID(tbl *table) string {
+	h := sha256.New()
+	h.Write([]byte(tbl.qualified))
+	for i, name := range tbl.idents {
+		_, _ = fmt.Fprintf(h, "\x00%s\x00%s", name, tbl.types[i])
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)[:16])
+}
+
 // tempTableSQL creates the per-connection scratch table a key-based fold loads
 // into: the given columns, nullable, plus _ord (row order within the batch) when
 // ordered. It is emptied before every load; a merge folds several runs through
@@ -272,7 +287,9 @@ func mergeTempSQL(name string, idents, types []string) string {
 // WITH, it would not: a batch that deletes one row and inserts another with
 // the same value of a unique non-key column would fail on the deleted row. The
 // two statements go in one string, one round trip in the caller's transaction.
-func mergeSQL(tbl *table) string {
+func mergeSQL(tbl *table) string { return mergeFrom(tbl, tbl.mergeTemp) }
+
+func mergeFrom(tbl *table, stage string) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}
 	match := make([]string, len(keys))
@@ -289,7 +306,7 @@ func mergeSQL(tbl *table) string {
 	cols, keyList := strings.Join(tbl.idents, ", "), strings.Join(keys, ", ")
 	del := strconv.Itoa(int(rowmodel.OpDelete))
 	last := func(selected string) string {
-		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, tbl.mergeTemp, keyList)
+		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, stage, keyList)
 	}
 	q := fmt.Sprintf("DELETE FROM %s AS t USING %s WHERE %s AND s._op = %s; "+
 		"INSERT INTO %s (%s) SELECT %s FROM %s WHERE s._op <> %s ON CONFLICT (%s) DO ",

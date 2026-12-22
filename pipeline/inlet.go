@@ -189,6 +189,18 @@ type slot struct {
 var _ arrowbatch.Receiver = (*slot)(nil)
 
 func (s *slot) Chunk(b *arrowbatch.Batch) error {
+	if b.HasPartialUpdates() {
+		if s.p.stream == nil || s.p.transforms(s.resource) {
+			return fmt.Errorf("pipeline: partial updates require an untransformed stream for %q", s.resource)
+		}
+		policy, err := s.p.policyFor(s.resource)
+		if err != nil {
+			return err
+		}
+		if !s.p.sink.Spec().Capabilities.SupportsPartialUpdates(policy.Capability.Mode) {
+			return fmt.Errorf("pipeline: destination cannot preserve unchanged fields for %q", s.resource)
+		}
+	}
 	seq := s.seq
 	s.seq++
 	rows := int64(b.NumRows())

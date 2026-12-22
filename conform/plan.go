@@ -334,13 +334,13 @@ func (p *Plan) Apply(mem memory.Allocator, rec arrow.RecordBatch) (arrow.RecordB
 	return p.ApplyMerge(mem, rec, arrowbatch.Operations{})
 }
 
-func requiredNulls(col arrow.Array, ops arrowbatch.Operations, key bool) int {
+func requiredNulls(col arrow.Array, ops arrowbatch.Operations, key bool, unchanged arrowbatch.Unchanged, idx int) int {
 	n := nullCount(col)
 	if n == 0 || ops.Len() == 0 || key {
 		return n
 	}
 	for i := range col.Len() {
-		if col.IsNull(i) && ops.At(i) == rowmodel.OpDelete {
+		if col.IsNull(i) && (ops.At(i) == rowmodel.OpDelete || unchanged.At(i, idx)) {
 			n--
 		}
 	}
@@ -351,6 +351,15 @@ func requiredNulls(col arrow.Array, ops arrowbatch.Operations, key bool) int {
 // placeholders in their other columns do not violate live NOT NULL bounds.
 // An empty operation vector denotes inserts.
 func (p *Plan) ApplyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrowbatch.Operations) (arrow.RecordBatch, []ColumnAlteration, error) {
+	return p.applyMerge(mem, rec, ops, arrowbatch.Unchanged{})
+}
+
+// ApplyMergeBatch fits a merge batch without treating inherited fields as SQL nulls.
+func (p *Plan) ApplyMergeBatch(mem memory.Allocator, b *arrowbatch.Batch) (arrow.RecordBatch, []ColumnAlteration, error) {
+	return p.applyMerge(mem, b.Rows(), b.Operations(), b.Unchanged())
+}
+
+func (p *Plan) applyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrowbatch.Operations, unchanged arrowbatch.Unchanged) (arrow.RecordBatch, []ColumnAlteration, error) {
 	if ops.Len() != 0 && int64(ops.Len()) != rec.NumRows() {
 		return nil, nil, fmt.Errorf("conformance: got %d operations for %d rows", ops.Len(), rec.NumRows())
 	}
@@ -358,7 +367,7 @@ func (p *Plan) ApplyMerge(mem memory.Allocator, rec arrow.RecordBatch, ops arrow
 		return nil, nil, err
 	}
 	for _, idx := range p.liveRequired {
-		n := requiredNulls(rec.Column(idx), ops, p.keys[p.in.Fields[idx].Name])
+		n := requiredNulls(rec.Column(idx), ops, p.keys[p.in.Fields[idx].Name], unchanged, idx)
 		if n > 0 {
 			return nil, nil, &ViolationError{
 				Resource: p.in.Resource, Column: p.in.Fields[idx].Name,
