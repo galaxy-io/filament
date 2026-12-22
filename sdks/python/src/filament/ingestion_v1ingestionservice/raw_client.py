@@ -12,12 +12,14 @@ from ..core.request_options import RequestOptions
 from ..core.serialization import convert_and_respect_annotation_metadata
 from ..types.connect_timeout_header import ConnectTimeoutHeader
 from ..types.google_protobuf_struct import GoogleProtobufStruct
+from ..types.ingestion_v1check_pipeline_schema_response import IngestionV1CheckPipelineSchemaResponse
 from ..types.ingestion_v1get_alchemy_function_response import IngestionV1GetAlchemyFunctionResponse
 from ..types.ingestion_v1get_version_request import IngestionV1GetVersionRequest
 from ..types.ingestion_v1get_version_response import IngestionV1GetVersionResponse
 from ..types.ingestion_v1get_webhook_delivery_url_response import IngestionV1GetWebhookDeliveryUrlResponse
 from ..types.ingestion_v1get_webhook_endpoint_response import IngestionV1GetWebhookEndpointResponse
 from ..types.ingestion_v1list_alchemy_functions_response import IngestionV1ListAlchemyFunctionsResponse
+from ..types.ingestion_v1list_schema_reviews_response import IngestionV1ListSchemaReviewsResponse
 from ..types.ingestion_v1list_transform_functions_response import IngestionV1ListTransformFunctionsResponse
 from ..types.ingestion_v1pagination_request import IngestionV1PaginationRequest
 from ..types.ingestion_v1put_webhook_endpoint_response import IngestionV1PutWebhookEndpointResponse
@@ -32,6 +34,63 @@ OMIT = typing.cast(typing.Any, ...)
 class RawIngestionV1IngestionserviceClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
+
+    def checkpipelineschema(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[IngestionV1CheckPipelineSchemaResponse]:
+        """
+        Runs; compile + submit a pipeline, then list / snapshot / signal.
+
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[IngestionV1CheckPipelineSchemaResponse]
+            Success
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "ingestion.v1.IngestionService/CheckPipelineSchema",
+            method="POST",
+            json={
+                "pipelineId": pipeline_id,
+            },
+            headers={
+                "content-type": "application/json",
+                "Connect-Timeout-Ms": str(connect_timeout_ms) if connect_timeout_ms is not None else None,
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    IngestionV1CheckPipelineSchemaResponse,
+                    parse_obj_as(
+                        type_=IngestionV1CheckPipelineSchemaResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def getalchemyfunction(
         self,
@@ -320,6 +379,69 @@ class RawIngestionV1IngestionserviceClient:
             )
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def listschemareviews(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        include_transitions: typing.Optional[bool] = OMIT,
+        pending_only: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[IngestionV1ListSchemaReviewsResponse]:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        include_transitions : typing.Optional[bool]
+
+        pending_only : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[IngestionV1ListSchemaReviewsResponse]
+            Success
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "ingestion.v1.IngestionService/ListSchemaReviews",
+            method="POST",
+            json={
+                "pipelineId": pipeline_id,
+                "includeTransitions": include_transitions,
+                "pendingOnly": pending_only,
+            },
+            headers={
+                "content-type": "application/json",
+                "Connect-Timeout-Ms": str(connect_timeout_ms) if connect_timeout_ms is not None else None,
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    IngestionV1ListSchemaReviewsResponse,
+                    parse_obj_as(
+                        type_=IngestionV1ListSchemaReviewsResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def listtransformfunctions(
         self,
         *,
@@ -529,6 +651,63 @@ class RawIngestionV1IngestionserviceClient:
 class AsyncRawIngestionV1IngestionserviceClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._client_wrapper = client_wrapper
+
+    async def checkpipelineschema(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[IngestionV1CheckPipelineSchemaResponse]:
+        """
+        Runs; compile + submit a pipeline, then list / snapshot / signal.
+
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[IngestionV1CheckPipelineSchemaResponse]
+            Success
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "ingestion.v1.IngestionService/CheckPipelineSchema",
+            method="POST",
+            json={
+                "pipelineId": pipeline_id,
+            },
+            headers={
+                "content-type": "application/json",
+                "Connect-Timeout-Ms": str(connect_timeout_ms) if connect_timeout_ms is not None else None,
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    IngestionV1CheckPipelineSchemaResponse,
+                    parse_obj_as(
+                        type_=IngestionV1CheckPipelineSchemaResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     async def getalchemyfunction(
         self,
@@ -804,6 +983,69 @@ class AsyncRawIngestionV1IngestionserviceClient:
                     IngestionV1ListAlchemyFunctionsResponse,
                     parse_obj_as(
                         type_=IngestionV1ListAlchemyFunctionsResponse,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        except ValidationError as e:
+            raise ParsingError(
+                status_code=_response.status_code, headers=dict(_response.headers), body=_response.json(), cause=e
+            )
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def listschemareviews(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        include_transitions: typing.Optional[bool] = OMIT,
+        pending_only: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[IngestionV1ListSchemaReviewsResponse]:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        include_transitions : typing.Optional[bool]
+
+        pending_only : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[IngestionV1ListSchemaReviewsResponse]
+            Success
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "ingestion.v1.IngestionService/ListSchemaReviews",
+            method="POST",
+            json={
+                "pipelineId": pipeline_id,
+                "includeTransitions": include_transitions,
+                "pendingOnly": pending_only,
+            },
+            headers={
+                "content-type": "application/json",
+                "Connect-Timeout-Ms": str(connect_timeout_ms) if connect_timeout_ms is not None else None,
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    IngestionV1ListSchemaReviewsResponse,
+                    parse_obj_as(
+                        type_=IngestionV1ListSchemaReviewsResponse,  # type: ignore
                         object_=_response.json(),
                     ),
                 )
