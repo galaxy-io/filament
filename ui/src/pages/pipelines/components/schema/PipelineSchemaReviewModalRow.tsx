@@ -91,7 +91,7 @@ const PipelineSchemaReviewModalRow: FC<PipelineSchemaReviewModalRowProps> = ({
               size={14}
               weight={IconWeight.FILL}
               variant={IconVariant.ERROR}
-              tooltip="Can't be approved. Change the table or the destination."
+              tooltip="Can't be approved. Change the table or the sink."
               ariaLabel="Can't be approved"
             />
           )}

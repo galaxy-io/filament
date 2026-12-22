@@ -184,9 +184,9 @@ const formatDeclinedDetail = ({
   kind,
   alternativeDetail,
 }: PipelineSchemaChangeDescription): string => {
-  if (kind === PipelineSchemaChangeKind.COLUMN_ADDED) return "Not copied to the destination";
+  if (kind === PipelineSchemaChangeKind.COLUMN_ADDED) return "Not copied to the sink";
   if (kind === PipelineSchemaChangeKind.COLUMN_REMOVED) {
-    return "Removed from the source, kept in the destination";
+    return "Removed from the source, kept in the sink";
   }
   return `Kept as ${alternativeDetail}`;
 };

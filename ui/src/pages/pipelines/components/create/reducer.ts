@@ -23,7 +23,7 @@ import {
   type SetResourceSinkConfigAction,
   type SetResourceWriteModeAction,
   type SetScheduleAction,
-  type SetSchemaRulesAction,
+  type SetSchemaModeAction,
   type SetSinkWriteModeAction,
   type SetSubmittingAction,
   type SetWorkerConfigurationAction,
@@ -329,11 +329,11 @@ function setFailOnError(
   return { ...state, failOnError: action.payload };
 }
 
-function setSchemaRules(
+function setSchemaMode(
   state: CreatePipelineModalState,
-  action: SetSchemaRulesAction,
+  action: SetSchemaModeAction,
 ): CreatePipelineModalState {
-  return { ...state, schemaRules: action.payload };
+  return { ...state, schemaMode: action.payload };
 }
 
 function goToStep(
@@ -411,8 +411,8 @@ const createPipelineModalReducer = (
       return setWorkerConfiguration(state, action);
     case CreatePipelineModalActionType.SET_FAIL_ON_ERROR:
       return setFailOnError(state, action);
-    case CreatePipelineModalActionType.SET_SCHEMA_RULES:
-      return setSchemaRules(state, action);
+    case CreatePipelineModalActionType.SET_SCHEMA_MODE:
+      return setSchemaMode(state, action);
     case CreatePipelineModalActionType.GO_TO_STEP:
       return goToStep(state, action);
     case CreatePipelineModalActionType.GO_BACK:

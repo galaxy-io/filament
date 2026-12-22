@@ -18,10 +18,7 @@ import {
   PIPELINE_SCHEMA_POLICY_DISABLED,
   PIPELINE_SCHEMA_POLICY_FIELD,
 } from "@/pages/pipelines/components/schema/constants";
-import {
-  PipelineSchemaMode,
-  type PipelineSchemaRules,
-} from "@/pages/pipelines/components/schema/types";
+import { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 
 import { groupBy } from "@/utils/collections";
 
@@ -64,21 +61,18 @@ const isEdgeSupported = (edge: PipelineEdge, nodeIds: Set<PipelineNode["id"]>) =
 const getUnnamedSinkIds = (graph: PipelineGraph): Set<PipelineNode["id"]> =>
   new Set(graph.edges.filter((edge) => edge.resource === "").map((edge) => edge.toNode));
 
-export const getPipelineSchemaRules = (graph: PipelineGraph | undefined): PipelineSchemaRules => {
-  const edges = graph?.edges ?? [];
+export const getPipelineSchemaMode = (
+  graph: PipelineGraph | undefined,
+): PipelineSchemaMode | null => {
   const policy = getGraphPolicy(graph);
-  const isHourly = edges.some((edge) => edge.hourlySchemaCheck);
 
-  if (policy === undefined) return { mode: null, isHourly };
+  if (policy === undefined) return null;
   if (policy === PIPELINE_SCHEMA_MODE_TO_POLICY_MAP[PipelineSchemaMode.NEVER]) {
-    return { mode: PipelineSchemaMode.NEVER, isHourly };
+    return PipelineSchemaMode.NEVER;
   }
-  return {
-    mode: edges.some((edge) => edge.reviewSchema)
-      ? PipelineSchemaMode.ASK
-      : PipelineSchemaMode.AUTO,
-    isHourly,
-  };
+  return graph?.edges.some((edge) => edge.reviewSchema)
+    ? PipelineSchemaMode.ASK
+    : PipelineSchemaMode.AUTO;
 };
 
 export const hasPipelineSchemaDiscovery = (graph: PipelineGraph | undefined): boolean => {
@@ -100,7 +94,7 @@ export const hasPipelineSchemaGap = (
   graph: PipelineGraph,
   nodeIds: Set<PipelineNode["id"]>,
 ): boolean => {
-  const { mode } = getPipelineSchemaRules(graph);
+  const mode = getPipelineSchemaMode(graph);
   if (mode === null) return false;
   const isAsking = mode === PipelineSchemaMode.ASK;
   const unnamedSinkIds = getUnnamedSinkIds(graph);
@@ -117,21 +111,20 @@ export const hasPipelineSchemaGap = (
 
 export const applyPipelineSchemaRules = ({
   graph,
-  rules,
+  mode,
   nodeIds,
   resources,
 }: {
   graph: PipelineGraph;
-  rules: PipelineSchemaRules;
+  mode: PipelineSchemaMode | null;
   nodeIds: Set<PipelineNode["id"]>;
   resources: Resource["name"][];
 }): PipelineGraph => {
-  const { mode, isHourly } = rules;
   const next = clone(PipelineGraphSchema, graph);
   if (mode === null) return next;
 
   const isAsking = mode === PipelineSchemaMode.ASK;
-  const hasModeChange = mode !== getPipelineSchemaRules(graph).mode;
+  const hasModeChange = mode !== getPipelineSchemaMode(graph);
   const policy = hasModeChange ? PIPELINE_SCHEMA_MODE_TO_POLICY_MAP[mode] : getGraphPolicy(graph);
   const unnamedSinkIds = getUnnamedSinkIds(graph);
   const ruledSinkIds = new Set<PipelineNode["id"]>();
@@ -149,7 +142,6 @@ export const applyPipelineSchemaRules = ({
     (edge) => isEdgeSupported(edge, nodeIds) && ruledSinkIds.has(edge.toNode),
   );
   for (const edge of edges) {
-    edge.hourlySchemaCheck = isHourly;
     edge.reviewSchema = isAsking && edge.resource !== "";
     if (!isAsking) edge.rejectedChanges = {};
   }
@@ -195,7 +187,6 @@ export const carryPipelineSchemaRules = <T extends PipelineEdgeInit>(
     const added = routeEdges.filter((edge) => !baseResources.has(edge.resource ?? ""));
     for (const edge of added) {
       edge.reviewSchema = baseEdges.some((baseEdge) => baseEdge.reviewSchema);
-      edge.hourlySchemaCheck = baseEdges.some((baseEdge) => baseEdge.hourlySchemaCheck);
     }
 
     const basePattern = baseEdges.find((edge) => edge.includePattern);
@@ -239,7 +230,7 @@ export const inheritPipelineSchemaRules = ({
   baseGraph: PipelineGraph | undefined;
   nodeIds: Set<PipelineNode["id"]>;
 }): PipelineGraph => {
-  const { mode, isHourly } = getPipelineSchemaRules(baseGraph);
+  const mode = getPipelineSchemaMode(baseGraph);
   const policy = getGraphPolicy(baseGraph);
   if (mode === null || policy === undefined) return graph;
 
@@ -263,7 +254,6 @@ export const inheritPipelineSchemaRules = ({
     }
     for (const edge of routeEdges) {
       edge.reviewSchema = isAsking;
-      edge.hourlySchemaCheck = isHourly;
     }
 
     const discovery = getSiblingDiscovery(baseGraph, first.fromNode);

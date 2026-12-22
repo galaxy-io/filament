@@ -15,7 +15,7 @@ import type {
   PipelineResourceStatus,
 } from "@/pages/pipelines/components/resource/types";
 import type { PipelineScheduleState } from "@/pages/pipelines/components/schedule/types";
-import type { PipelineSchemaRules } from "@/pages/pipelines/components/schema/types";
+import type { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 
 import type { FilamentFlowSeed } from "@/module/schemas";
 
@@ -59,7 +59,7 @@ export interface CreatePipelineModalState {
   notifiers: PipelineNotifier[];
   workerConfiguration: string;
   failOnError: Pipeline["failOnError"];
-  schemaRules: PipelineSchemaRules;
+  schemaMode: PipelineSchemaMode;
   isSubmitting: boolean;
 }
 

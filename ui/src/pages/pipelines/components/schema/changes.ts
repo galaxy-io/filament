@@ -154,7 +154,7 @@ export const getPipelineSchemaColumns = ({
   const removed = destinationBefore.filter((column) => !landedNames.has(column.name));
   return {
     source,
-    destination:
+    sink:
       outcome === PIPELINE_SCHEMA_PREPARED_OUTCOME ? [...removed, ...landed] : destinationBefore,
     removed,
     changed: proposals
@@ -227,7 +227,6 @@ const createDiscoveredEdge = (
     readMode: pattern.readMode === ReadMode.INCREMENTAL ? ReadMode.FULL : pattern.readMode,
     writeMode: pattern.writeMode,
     reviewSchema: pattern.reviewSchema,
-    hourlySchemaCheck: pattern.hourlySchemaCheck,
   });
 
 export const applyPipelineSchemaDecisions = (

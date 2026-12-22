@@ -11,7 +11,7 @@ import type {
 } from "@/pages/pipelines/components/notifier/types";
 import type { PipelineResourceSinkConfig } from "@/pages/pipelines/components/resource/types";
 import type { PipelineScheduleState } from "@/pages/pipelines/components/schedule/types";
-import type { PipelineSchemaRules } from "@/pages/pipelines/components/schema/types";
+import type { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 
 export enum CreatePipelineModalActionType {
   SELECT_SOURCE = "SELECT_SOURCE",
@@ -37,7 +37,7 @@ export enum CreatePipelineModalActionType {
   REMOVE_NOTIFIER = "REMOVE_NOTIFIER",
   SET_WORKER_CONFIGURATION = "SET_WORKER_CONFIGURATION",
   SET_FAIL_ON_ERROR = "SET_FAIL_ON_ERROR",
-  SET_SCHEMA_RULES = "SET_SCHEMA_RULES",
+  SET_SCHEMA_MODE = "SET_SCHEMA_MODE",
   GO_TO_STEP = "GO_TO_STEP",
   GO_BACK = "GO_BACK",
   GO_NEXT = "GO_NEXT",
@@ -183,9 +183,9 @@ export interface SetFailOnErrorAction {
   payload: Pipeline["failOnError"];
 }
 
-export interface SetSchemaRulesAction {
-  type: CreatePipelineModalActionType.SET_SCHEMA_RULES;
-  payload: PipelineSchemaRules;
+export interface SetSchemaModeAction {
+  type: CreatePipelineModalActionType.SET_SCHEMA_MODE;
+  payload: PipelineSchemaMode;
 }
 
 export interface GoToStepAction {
@@ -230,7 +230,7 @@ export type CreatePipelineModalAction =
   | RemoveNotifierAction
   | SetWorkerConfigurationAction
   | SetFailOnErrorAction
-  | SetSchemaRulesAction
+  | SetSchemaModeAction
   | GoToStepAction
   | GoBackAction
   | GoNextAction

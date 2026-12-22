@@ -118,7 +118,7 @@ const PipelineSchemaReviewModalContent: FC<PipelineSchemaReviewModalProps> = ({
       return (
         <ErrorLayout
           header="Schema check failed"
-          description="The source and the destination could not be compared."
+          description="The source and the sink could not be compared."
           detail={getErrorMessage(check.error, "Check failed")}
           actions={
             <Button
@@ -136,7 +136,7 @@ const PipelineSchemaReviewModalContent: FC<PipelineSchemaReviewModalProps> = ({
         <EmptyLayout
           icon={CheckCircleIcon}
           header="Nothing to review"
-          description="The destination matches the source."
+          description="The sink matches the source."
         />
       );
     }

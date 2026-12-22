@@ -5,7 +5,7 @@ import { usePipelineCanvasEdgeSaved } from "@/pages/pipelines/canvas/hooks/usePi
 import { usePipelineCanvasReadOnly } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
 import { getPipelineSchemaColumns } from "@/pages/pipelines/components/schema/changes";
-import { getPipelineSchemaRules } from "@/pages/pipelines/components/schema/rules";
+import { getPipelineSchemaMode } from "@/pages/pipelines/components/schema/rules";
 import type { PipelineSchemaColumns } from "@/pages/pipelines/components/schema/types";
 
 import { usePipelineParams } from "@/module/hooks";
@@ -25,7 +25,7 @@ export const usePipelineCanvasEdgeSchema = (
   const { data: pipelineData } = useSuspenseGetPipelineQuery({ input: createGetPipelineInput(id) });
   const { pipeline } = pipelineData;
   const isEnabled =
-    !isReadOnly && isSaved && getPipelineSchemaRules(pipeline?.currentVersion?.graph).mode !== null;
+    !isReadOnly && isSaved && getPipelineSchemaMode(pipeline?.currentVersion?.graph) !== null;
   const edgeKey = getCanvasEdgeKey(edge);
 
   const { data } = useListSchemaReviewsQuery({

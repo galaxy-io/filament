@@ -353,7 +353,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                 ))}
                 {isContinuous && (
                   <TextInput
-                    label="Destination"
+                    label="Sink resource"
                     value={destinationResource}
                     onChange={handleDestinationChange}
                     placeholder={getDefaultDestinationResource(resource)}

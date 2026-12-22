@@ -19,7 +19,7 @@ const TYPE_COLUMN_WIDTH = 116;
 interface SchemaTableRow {
   name: ResourceColumn["name"];
   source: string;
-  destination: string;
+  sink: string;
   isSelected: boolean;
   isRemoved: boolean;
   isChanged: boolean;
@@ -62,8 +62,8 @@ const SCHEMA_TABLE_COLUMNS: TableColumn<SchemaTableRow>[] = [
       ),
   },
   {
-    id: "destination",
-    header: "Destination",
+    id: "sink",
+    header: "Sink",
     width: TYPE_COLUMN_WIDTH,
     cell: ({ row }) => {
       if (!row.isSelected && !row.isRemoved) {
@@ -73,7 +73,7 @@ const SCHEMA_TABLE_COLUMNS: TableColumn<SchemaTableRow>[] = [
           </Text>
         );
       }
-      if (!row.destination) {
+      if (!row.sink) {
         return (
           <Text size={TextSize.BODY_SM} variant={TextVariant.WARNING} lineClamp={1}>
             Pending
@@ -87,7 +87,7 @@ const SCHEMA_TABLE_COLUMNS: TableColumn<SchemaTableRow>[] = [
           variant={row.isChanged ? TextVariant.WARNING : TextVariant.TERTIARY}
           lineClamp={1}
         >
-          {row.destination}
+          {row.sink}
         </Text>
       );
     },
@@ -114,10 +114,8 @@ const PipelineCanvasPanelResourceSchemaTable: FC<PipelineCanvasPanelResourceSche
   const rows = useMemo<SchemaTableRow[]>(() => {
     const names = new Set(columns.map((column) => column.name));
     const sourceByName = new Map(schema.source.map((column) => [column.name, column] as const));
-    const destinationByName = new Map(
-      schema.destination.map(
-        (column) => [column.name, formatPipelineSchemaColumnType(column)] as const,
-      ),
+    const sinkByName = new Map(
+      schema.sink.map((column) => [column.name, formatPipelineSchemaColumnType(column)] as const),
     );
     return [
       ...columns.map(({ name, nativeType, logicalType }) => {
@@ -127,7 +125,7 @@ const PipelineCanvasPanelResourceSchemaTable: FC<PipelineCanvasPanelResourceSche
           source: source
             ? formatPipelineSchemaColumnType(source)
             : formatPipelineSchemaNativeType(nativeType) || logicalType,
-          destination: destinationByName.get(name) ?? "",
+          sink: sinkByName.get(name) ?? "",
           isSelected: selected.includes(name),
           isRemoved: false,
           isChanged: schema.changed.includes(name),
@@ -138,7 +136,7 @@ const PipelineCanvasPanelResourceSchemaTable: FC<PipelineCanvasPanelResourceSche
         .map((column) => ({
           name: column.name,
           source: "",
-          destination: formatPipelineSchemaColumnType(column),
+          sink: formatPipelineSchemaColumnType(column),
           isSelected: false,
           isRemoved: true,
           isChanged: schema.changed.includes(column.name),

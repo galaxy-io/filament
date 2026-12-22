@@ -8,11 +8,6 @@ export enum PipelineSchemaMode {
   NEVER = "NEVER",
 }
 
-export interface PipelineSchemaRules {
-  mode: PipelineSchemaMode | null;
-  isHourly: boolean;
-}
-
 export enum PipelineSchemaChangeKind {
   COLUMN_ADDED = "COLUMN_ADDED",
   COLUMN_REMOVED = "COLUMN_REMOVED",
@@ -43,7 +38,7 @@ export interface PipelineSchemaChange extends PipelineSchemaChangeDescription {
 
 export interface PipelineSchemaColumns {
   source: SchemaColumn[];
-  destination: SchemaColumn[];
+  sink: SchemaColumn[];
   removed: SchemaColumn[];
   changed: SchemaTransition["column"][];
 }

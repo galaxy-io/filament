@@ -3,7 +3,7 @@ import { type FC, useState } from "react";
 import { create } from "@bufbuild/protobuf";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
-import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
+import Flex, { AlignItems, FlexDirection, JustifyContent } from "@galaxy-io/dls/layout/Flex";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { FontFamily } from "@galaxy-io/dls/theme/enums";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
@@ -23,11 +23,11 @@ import PipelineSchemaRulesFields from "@/pages/pipelines/components/schema/Pipel
 import {
   applyPipelineSchemaRules,
   canReviewPipelineSchema,
-  getPipelineSchemaRules,
+  getPipelineSchemaMode,
   hasPipelineSchemaDiscovery,
   hasPipelineSchemaGap,
 } from "@/pages/pipelines/components/schema/rules";
-import type { PipelineSchemaRules } from "@/pages/pipelines/components/schema/types";
+import type { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 import { usePipelineHasUnsavedChanges } from "@/pages/pipelines/hooks/usePipelineHasUnsavedChanges";
 
 import { useDiscoverResourcesQuery } from "@/api/queries/connectors";
@@ -42,14 +42,14 @@ interface PipelineSettingsPageSchemaProps {
 const PipelineSettingsPageSchema: FC<PipelineSettingsPageSchemaProps> = ({ pipeline }) => {
   const { toast } = useToast();
   const graph = pipeline.currentVersion?.graph;
-  const savedRules = getPipelineSchemaRules(graph);
-  const [rules, setRules] = useState<PipelineSchemaRules>(savedRules);
+  const savedMode = getPipelineSchemaMode(graph);
+  const [mode, setMode] = useState<PipelineSchemaMode | null>(savedMode);
   const { save, isSaving } = usePipelineSchemaSave(pipeline);
   const hasUnsavedChanges = usePipelineHasUnsavedChanges();
-  const { nodeIds, sourceConnectionId, isSupported, isLoading, canCheck } =
+  const { nodeIds, sourceConnectionId, isSupported, isLoading } =
     usePipelineSchemaSupport(pipeline);
 
-  const hasChanges = rules.mode !== savedRules.mode || rules.isHourly !== savedRules.isHourly;
+  const hasChanges = mode !== savedMode;
   const hasGap = !!graph && hasPipelineSchemaGap(graph, nodeIds);
   const canSave = hasChanges || hasGap;
   const needsResources = canSave && !hasPipelineSchemaDiscovery(graph);
@@ -71,7 +71,7 @@ const PipelineSettingsPageSchema: FC<PipelineSettingsPageSchemaProps> = ({ pipel
     save(
       applyPipelineSchemaRules({
         graph,
-        rules,
+        mode,
         nodeIds,
         resources: (discovered?.resources ?? []).map((resource) => resource.name),
       }),
@@ -88,7 +88,7 @@ const PipelineSettingsPageSchema: FC<PipelineSettingsPageSchemaProps> = ({ pipel
   };
 
   return (
-    <Widget isCollapsible defaultIsOpen={savedRules.mode !== null} header={PIPELINE_SCHEMA_HEADER}>
+    <Widget isCollapsible defaultIsOpen={savedMode !== null} header={PIPELINE_SCHEMA_HEADER}>
       <Flex alignItems={AlignItems.STRETCH} direction={FlexDirection.COLUMN} gap={12} fillWidth>
         {hasGap && (
           <Text variant={TextVariant.WARNING}>
@@ -104,16 +104,16 @@ const PipelineSettingsPageSchema: FC<PipelineSettingsPageSchemaProps> = ({ pipel
           </Flex>
         )}
         <PipelineSchemaRulesFields
-          rules={rules}
+          mode={mode}
           canAsk={canReviewPipelineSchema(graph, nodeIds)}
-          canCheckHourly={canCheck}
-          onChange={setRules}
-        >
+          onChange={setMode}
+        />
+        <Flex justifyContent={JustifyContent.END} gap={8} fillWidth>
           <Button
             label="Cancel"
             variant={ButtonVariant.SECONDARY}
             isDisabled={!hasChanges || isSaving}
-            onClick={() => setRules(savedRules)}
+            onClick={() => setMode(savedMode)}
           />
           {hasDiscoverError ? (
             <Button
@@ -130,7 +130,7 @@ const PipelineSettingsPageSchema: FC<PipelineSettingsPageSchemaProps> = ({ pipel
               onClick={handleSave}
             />
           )}
-        </PipelineSchemaRulesFields>
+        </Flex>
       </Flex>
     </Widget>
   );

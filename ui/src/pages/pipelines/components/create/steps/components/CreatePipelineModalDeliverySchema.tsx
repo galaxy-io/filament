@@ -10,12 +10,12 @@ import { PIPELINE_SCHEMA_HEADER } from "@/pages/pipelines/components/schema/cons
 import PipelineSchemaRulesFields from "@/pages/pipelines/components/schema/PipelineSchemaRulesFields";
 
 const CreatePipelineModalDeliverySchema: FC = () => {
-  const { schemaRules } = useCreatePipelineModalState();
-  const { setSchemaRules } = useCreatePipelineModalActions();
+  const { schemaMode } = useCreatePipelineModalState();
+  const { setSchemaMode } = useCreatePipelineModalActions();
 
   return (
     <Widget isCollapsible defaultIsOpen header={PIPELINE_SCHEMA_HEADER}>
-      <PipelineSchemaRulesFields rules={schemaRules} onChange={setSchemaRules} />
+      <PipelineSchemaRulesFields mode={schemaMode} onChange={setSchemaMode} />
     </Widget>
   );
 };

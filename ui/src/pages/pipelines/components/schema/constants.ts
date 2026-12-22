@@ -7,7 +7,6 @@ import {
   type PipelineSchemaAlternative,
   PipelineSchemaChangeKind,
   PipelineSchemaMode,
-  type PipelineSchemaRules,
 } from "@/pages/pipelines/components/schema/types";
 
 export const PIPELINE_SCHEMA_HEADER = "Schema changes";
@@ -28,10 +27,7 @@ export const PIPELINE_SCHEMA_MATCH_ALL_PATTERN = "*";
 
 export const PIPELINE_SCHEMA_MODES = Object.values(PipelineSchemaMode);
 
-export const PIPELINE_SCHEMA_DEFAULT_RULES: PipelineSchemaRules = {
-  mode: PipelineSchemaMode.ASK,
-  isHourly: true,
-};
+export const PIPELINE_SCHEMA_DEFAULT_MODE = PipelineSchemaMode.ASK;
 
 export const PIPELINE_SCHEMA_MODE_TO_POLICY_MAP: Record<PipelineSchemaMode, string> = {
   [PipelineSchemaMode.AUTO]: "safe_widen",
@@ -52,9 +48,9 @@ export const PIPELINE_SCHEMA_MODE_TO_LABEL_MAP: Record<PipelineSchemaMode, strin
 };
 
 export const PIPELINE_SCHEMA_MODE_TO_DESCRIPTION_MAP: Record<PipelineSchemaMode, string> = {
-  [PipelineSchemaMode.AUTO]: "Keeps the destination in step",
+  [PipelineSchemaMode.AUTO]: "Keeps the sink in step",
   [PipelineSchemaMode.ASK]: "Waits for your approval",
-  [PipelineSchemaMode.NEVER]: "Leaves the destination as is",
+  [PipelineSchemaMode.NEVER]: "Leaves the sink as is",
 };
 
 export const PIPELINE_SCHEMA_MODE_TO_DETAILS_MAP: Record<PipelineSchemaMode, string> = {
@@ -65,7 +61,7 @@ export const PIPELINE_SCHEMA_MODE_TO_DETAILS_MAP: Record<PipelineSchemaMode, str
 
 export const PIPELINE_SCHEMA_CHANGE_KIND_TO_LABEL_MAP: Record<PipelineSchemaChangeKind, string> = {
   [PipelineSchemaChangeKind.COLUMN_ADDED]: "New column",
-  [PipelineSchemaChangeKind.COLUMN_REMOVED]: "Removed, keep in destination",
+  [PipelineSchemaChangeKind.COLUMN_REMOVED]: "Removed, keep in sink",
   [PipelineSchemaChangeKind.TYPE_WIDENED]: "Wider type",
   [PipelineSchemaChangeKind.TYPE_CHANGED]: "Type changed",
   [PipelineSchemaChangeKind.KEY_CHANGED]: "Primary key changed",

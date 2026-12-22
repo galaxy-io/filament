@@ -6,7 +6,7 @@ import {
   getPipelineSchemaChanges,
   groupPipelineSchemaChanges,
 } from "@/pages/pipelines/components/schema/changes";
-import { getPipelineSchemaRules } from "@/pages/pipelines/components/schema/rules";
+import { getPipelineSchemaMode } from "@/pages/pipelines/components/schema/rules";
 
 import {
   createListPendingSchemaReviewsInput,
@@ -14,7 +14,7 @@ import {
 } from "@/api/queries/schema_reviews";
 
 export const usePipelineSchemaChanges = (pipeline: Pipeline | undefined) => {
-  const isEnabled = getPipelineSchemaRules(pipeline?.currentVersion?.graph).mode !== null;
+  const isEnabled = getPipelineSchemaMode(pipeline?.currentVersion?.graph) !== null;
 
   const { data, error, isLoading, isFetching, refetch } = useListSchemaReviewsQuery({
     input: createListPendingSchemaReviewsInput(pipeline?.id ?? ""),

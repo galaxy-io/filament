@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
 import type { RunInfo } from "@/gen/ingestion/v1/runs_pb";
 
-import { getPipelineSchemaRules } from "@/pages/pipelines/components/schema/rules";
+import { getPipelineSchemaMode } from "@/pages/pipelines/components/schema/rules";
 import { getPipelineHistorySchemaChanges } from "@/pages/pipelines/history/schema";
 import type { PipelineHistorySchemaChangesByRun } from "@/pages/pipelines/history/types";
 
@@ -26,7 +26,7 @@ export const usePipelineHistorySchemaChanges = ({
   const { data } = useListSchemaReviewsQuery({
     input: createListSchemaTransitionsInput(pipeline?.id ?? ""),
     runs,
-    options: { enabled: getPipelineSchemaRules(graph).mode !== null },
+    options: { enabled: getPipelineSchemaMode(graph) !== null },
   });
 
   return useMemo(

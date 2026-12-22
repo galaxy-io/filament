@@ -35,7 +35,7 @@ import {
   type SetResourceSinkConfigAction,
   type SetResourceWriteModeAction,
   type SetScheduleAction,
-  type SetSchemaRulesAction,
+  type SetSchemaModeAction,
   type SetSinkWriteModeAction,
   type SetSubmittingAction,
   type SetWorkerConfigurationAction,
@@ -141,8 +141,8 @@ export const useCreatePipelineModalActions = () => {
         dispatch({ type: CreatePipelineModalActionType.SET_WORKER_CONFIGURATION, payload }),
       setFailOnError: (payload: SetFailOnErrorAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_FAIL_ON_ERROR, payload }),
-      setSchemaRules: (payload: SetSchemaRulesAction["payload"]) =>
-        dispatch({ type: CreatePipelineModalActionType.SET_SCHEMA_RULES, payload }),
+      setSchemaMode: (payload: SetSchemaModeAction["payload"]) =>
+        dispatch({ type: CreatePipelineModalActionType.SET_SCHEMA_MODE, payload }),
       goToStep: (payload: GoToStepAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.GO_TO_STEP, payload }),
       goBack: () => dispatch({ type: CreatePipelineModalActionType.GO_BACK }),

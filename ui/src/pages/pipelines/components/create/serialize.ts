@@ -43,7 +43,7 @@ import {
   createResourceSinkConfigs,
 } from "@/pages/pipelines/components/resource/utils";
 import { applyPipelineSchemaRules } from "@/pages/pipelines/components/schema/rules";
-import type { PipelineSchemaRules } from "@/pages/pipelines/components/schema/types";
+import type { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 import { parseWorkerConfiguration } from "@/pages/pipelines/components/worker/utils";
 
 const createNodes = (
@@ -174,7 +174,7 @@ export const mapCreatePipelineStateToVersionRequest = ({
   executionMode,
   pipelineId,
   webhook,
-  schemaRules,
+  schemaMode,
   schemaNodeIds,
 }: {
   sourceConnection: Connection | null;
@@ -185,13 +185,13 @@ export const mapCreatePipelineStateToVersionRequest = ({
   executionMode: ExecutionMode;
   pipelineId: Pipeline["id"];
   webhook: WebhookSpec | undefined;
-  schemaRules: PipelineSchemaRules;
+  schemaMode: PipelineSchemaMode;
   schemaNodeIds: Set<Connection["id"]>;
 }): CreatePipelineVersionRequest =>
   create(CreatePipelineVersionRequestSchema, {
     pipelineId,
     graph: applyPipelineSchemaRules({
-      rules: schemaRules,
+      mode: schemaMode,
       nodeIds: schemaNodeIds,
       resources: Object.values(rowsBySink)[0]?.map((row) => row.name) ?? [],
       graph: create(PipelineGraphSchema, {
