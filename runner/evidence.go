@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/internal/streamproof"
@@ -22,13 +21,13 @@ func beginEpoch(ctx context.Context, spec filament.RunSpec, dst filament.Sink, e
 
 // replayRepeats reports, for each of the run's resources, whether a replay
 // from the attempt's starting state delivers the same rows in the same order.
-// That takes a source with strict global order, a stream with certified
-// positions, and a resource that was an active member with no unfinished
-// baseline. A replayed baseline window can hold fewer rows than the one it
-// replays.
+// That takes a source that declares a repeatable replay, a stream with
+// certified positions, and a resource that was an active member with no
+// unfinished baseline. A replayed baseline window can hold fewer rows than the
+// one it replays.
 func replayRepeats(source filament.ConnectorSpec, state filament.StreamState, resources []string) map[string]bool {
 	out := make(map[string]bool, len(resources))
-	if source.Stream == nil || !slices.Contains(source.Stream.Ordering, filament.OrderingGlobalStrict) || len(state.CommittedPositions) == 0 {
+	if source.Stream == nil || source.Stream.Replay != filament.ReplayRepeatable || len(state.CommittedPositions) == 0 {
 		return out
 	}
 	for _, resource := range resources {
