@@ -2,6 +2,7 @@ import { type FC, Fragment } from "react";
 
 import { InfoIcon } from "@phosphor-icons/react";
 
+import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import Icon, { IconVariant } from "@galaxy-io/dls/icons/Icon";
 import Flex, { AlignItems } from "@galaxy-io/dls/layout/Flex";
 import Grid, { GridAlignItems } from "@galaxy-io/dls/layout/Grid";
@@ -34,13 +35,11 @@ const PipelineHistoryRunInfoSchemaChangesColumn: FC<
 
   return (
     <Flex alignItems={AlignItems.CENTER} gap={8}>
-      <Text
-        size={TextSize.BODY_SM}
-        variant={summary.isOpen ? TextVariant.WARNING : TextVariant.PRIMARY}
-        lineClamp={1}
-      >
-        {summary.label}
-      </Text>
+      <Chip
+        label={summary.label}
+        variant={summary.isOpen ? ChipVariant.WARNING : ChipVariant.SECONDARY}
+        size={ChipSize.SMALL}
+      />
       {summary.details.length > 0 && (
         <Icon
           component={InfoIcon}
