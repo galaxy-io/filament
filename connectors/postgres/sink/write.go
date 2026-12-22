@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 )
 
 // Apply stages replacements, appends directly, folds upserts through a temp
@@ -227,15 +229,22 @@ func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) 
 }
 
 // mergeInTransaction shares CDC application between batch and epoch commits.
-// The whole batch COPYs into the merge temp table with each row's position and
-// operation, and one statement folds it: the last row per key decides, a
-// delete removes the key and anything else upserts it. Applying the rows in
-// order gives the same table.
+// COPY includes each row's operation and position. Resolve partial rows
+// before applying the existing last-row-per-key merge.
 func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	if tbl.mergeSQL == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: merge on keyless resource %q", b.Resource)
 	}
-	if _, err := tx.Exec(ctx, tbl.mergeTempSQL); err != nil {
+	stage, ddl := tbl.mergeTemp, tbl.mergeTempSQL
+	var plan sqlfold.Plan
+	if b.HasPartialUpdates() {
+		stage = tbl.partialTemp
+		mask := pgx.Identifier{sqlfold.BatchMaskName(b)}.Sanitize()
+		ddl = mergeTempSQL(stage, append(slices.Clone(tbl.idents), mask), append(slices.Clone(tbl.types), "text"))
+		plan = sqlfold.Plan{Stage: stage, Target: tbl.qualified, Op: "_op", Ord: "_ord", Mask: mask, Columns: tbl.idents, Keys: pick(tbl.idents, tbl.keyIdx)}
+		plan.Fields.Add(b)
+	}
+	if _, err := tx.Exec(ctx, ddl); err != nil {
 		return filament.WriteReceipt{}, copyError("merge temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
@@ -244,6 +253,11 @@ func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b 
 		return filament.WriteReceipt{}, err
 	}
 	n := b.NumRows()
+	if b.HasPartialUpdates() {
+		local := *c
+		local.partial = b
+		c = &local
+	}
 	payload, expectedCRC := c.encode(rows, 0, n, true, b.Op)
 	integrity := writeIntegrity{arrow: b.IntegrityCRC()}
 	integrity.encoded = crc32.Update(integrity.encoded, copyCRCTable, payload)
@@ -251,10 +265,28 @@ func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b 
 		return filament.WriteReceipt{}, copyError("verify copy", b.Resource, b.Seq, err)
 	}
 	idents := append(append(make([]string, 0, len(tbl.idents)+2), tbl.idents...), "_ord", "_op")
-	if _, err := tx.Conn().PgConn().CopyFrom(ctx, bytes.NewReader(payload), c.sql(tbl.mergeTemp, idents)); err != nil {
+	if b.HasPartialUpdates() {
+		idents = append(idents, plan.Mask)
+	}
+	if _, err := tx.Conn().PgConn().CopyFrom(ctx, bytes.NewReader(payload), c.sql(stage, idents)); err != nil {
 		return filament.WriteReceipt{}, copyError("copy", b.Resource, b.Seq, err)
 	}
-	if _, err := tx.Exec(ctx, tbl.mergeSQL); err != nil {
+	statement := tbl.mergeSQL
+	if b.HasPartialUpdates() {
+		const folded = "_filament_resolved"
+		if _, err := tx.Exec(ctx, "CREATE TEMP TABLE "+folded+" ON COMMIT DROP AS "+plan.Query()); err != nil {
+			return filament.WriteReceipt{}, fmt.Errorf("postgres resolve %s: %w", b.Resource, err)
+		}
+		var invalid int64
+		if err := tx.QueryRow(ctx, plan.Check(folded)).Scan(&invalid); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+		if invalid != 0 {
+			return filament.WriteReceipt{}, fmt.Errorf("postgres %s: %w", b.Resource, sqlfold.ErrBase)
+		}
+		statement = mergeFrom(tbl, folded) + "; DROP TABLE " + folded
+	}
+	if _, err := tx.Exec(ctx, statement); err != nil {
 		return filament.WriteReceipt{}, copyError("merge", b.Resource, b.Seq, err)
 	}
 	return t.receipt(b, n, int64(len(payload)), integrity), nil
