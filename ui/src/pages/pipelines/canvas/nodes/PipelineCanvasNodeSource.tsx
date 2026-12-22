@@ -24,6 +24,8 @@ import { formatPipelineSchemaTableStatus } from "@/pages/pipelines/components/sc
 
 import { createGetConnectionInput, useGetConnectionQuery } from "@/api/queries/connections";
 
+import { groupBy } from "@/utils/collections";
+
 const PipelineCanvasNodeSource: FC<PipelineCanvasNodeSourceProps> = ({ id, data, selected }) => {
   const isReadOnly = usePipelineCanvasReadOnly();
   const connections = useNodeConnections({ handleType: "source" });
@@ -64,9 +66,15 @@ const PipelineCanvasNodeSource: FC<PipelineCanvasNodeSourceProps> = ({ id, data,
       );
     }
     const schemaStatusByResource = new Map(
-      groups
-        .filter((group) => group.fromNode === id)
-        .map((group) => [group.resource, formatPipelineSchemaTableStatus(group.changes)]),
+      [
+        ...groupBy(
+          groups.filter((group) => group.fromNode === id),
+          (group) => group.resource,
+        ),
+      ].map(([resource, resourceGroups]) => [
+        resource,
+        formatPipelineSchemaTableStatus(resourceGroups.flatMap((group) => group.changes)),
+      ]),
     );
     return [
       ...new Set([...discoveredNames, ...schemaStatusByResource.keys(), ...connectedNames]),
