@@ -172,7 +172,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
           key: go-heavy-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && 'go-heavy-' || '' }}
+          restore-keys: ${{ (github.ref != 'refs/heads/main' || matrix.engine != 'docker') && 'go-heavy-' || '' }}
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
