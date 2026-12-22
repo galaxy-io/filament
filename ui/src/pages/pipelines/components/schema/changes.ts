@@ -201,8 +201,11 @@ export const formatPipelineSchemaChangeCount = (count: number): string =>
 export const formatPipelineSchemaReviewLabel = (count: number): string =>
   `Review ${pluralize("schema change", count, true)}`;
 
+export const isPipelineSchemaTableAdded = (changes: PipelineSchemaChange[]): boolean =>
+  changes.some((change) => change.kind === PipelineSchemaChangeKind.TABLE_ADDED);
+
 export const formatPipelineSchemaTableStatus = (changes: PipelineSchemaChange[]): string =>
-  changes.some((change) => change.kind === PipelineSchemaChangeKind.TABLE_ADDED)
+  isPipelineSchemaTableAdded(changes)
     ? "New table"
     : formatPipelineSchemaChangeCount(changes.length);
 
