@@ -774,6 +774,47 @@ func (a *afterSchemaCommitStore) PutIfAbsent(ctx context.Context, key string, da
 	return err
 }
 
+// beforeSchemaCommitStore lets another writer take the version of the
+// sink's first n ADD COLUMNS commits.
+type beforeSchemaCommitStore struct {
+	deltalog.Store
+	n     int
+	other func(ctx context.Context, key string) error
+}
+
+func (b *beforeSchemaCommitStore) PutIfAbsent(ctx context.Context, key string, data []byte) error {
+	if b.n > 0 && strings.Contains(string(data), `"operation":"ADD COLUMNS"`) {
+		b.n--
+		if err := b.other(ctx, key); err != nil {
+			return err
+		}
+	}
+	return b.Store.PutIfAbsent(ctx, key, data)
+}
+
+func TestEnsureSchemaKeepsTheColumnsItAddsOnItsLastTry(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t)
+	env.run(t, filament.IngestionFullAppend, 0, 10)
+	s := env.open(t, filament.IngestionFullAppend)
+	// The sink loses its version commitRetries times and wins the next.
+	s.logStore = &beforeSchemaCommitStore{Store: s.logStore, n: commitRetries, other: foreignAppend(s.logStore)}
+	withExtra := ordersSchema
+	withExtra.Fields = append(slices.Clone(ordersSchema.Fields), rowmodel.Field{Name: "extra", Logical: rowmodel.LogicalString, Nullable: true})
+	if err := s.EnsureSchema(ctx, "orders", withExtra); err != nil {
+		t.Fatalf("EnsureSchema = %v, want the commit that won on the last try kept", err)
+	}
+	if s.tables["orders"] == nil {
+		t.Fatal("the table was not registered")
+	}
+	if _, ok := env.snapshot(t).Schema.Field("extra"); !ok {
+		t.Fatal("the column was not added")
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReplaceFailsWhenAnotherWriterCommitsAfterTheSinksOwnSchemaCommit(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t)

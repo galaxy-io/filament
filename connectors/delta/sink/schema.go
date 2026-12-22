@@ -72,7 +72,15 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 			return errorf("%s: %w", resource, err)
 		}
 		if attempt == commitRetries {
-			return errorf("%s: %w", resource, cmp.Or(err, errors.New("the table kept changing")))
+			if err != nil {
+				return errorf("%s: %w", resource, cmp.Or(err, errors.New("the table kept changing")))
+			}
+			// The last try committed. Read it back instead of failing a
+			// table that now holds the columns.
+			if _, err := t.log.Update(ctx, t.snap); err != nil {
+				return errorf("%s: read table: %w", resource, err)
+			}
+			break
 		}
 	}
 	s.mu.Lock()
