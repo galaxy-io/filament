@@ -13,11 +13,31 @@ over Arrow Flight. With `create_table` on, the sink creates the destination sche
 and tables itself, so a first run needs one grant on the catalog.
 
 The sink is **append-only**. It advertises `full_append`, `incremental_append`
-and `cdc_append`, and does not replace, upsert, merge or delete. Zerobus delivers
-**at-least-once**, so deduplicate downstream when you need exactly-once results,
-see [Failure behavior](#failure-behavior).
+and `cdc_append`, and does not replace, upsert, merge or delete. By default
+Zerobus delivers **at-least-once**, so deduplicate downstream when you need
+exactly-once results, see [Failure behavior](#failure-behavior). Continuous runs
+can set `delivery` to `exactly_once` instead, see
+[Exactly-once delivery](#exactly-once-delivery).
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **Databricks Zerobus** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-sink-databricks-zerobus.png" alt="The Databricks Zerobus sink connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-databrickszerobus --sink-connector databrickszerobus
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
 
 ## Before you start
+
 
 Zerobus Ingest and the Arrow record format the sink sends are
 [generally available](https://docs.databricks.com/aws/en/ingestion/zerobus-release-stages),
@@ -26,64 +46,8 @@ but only in some regions. Check
 for the regions your cloud supports. Service principals in Databricks Free Edition
 cannot authenticate to Zerobus, so use a workspace on a paid plan.
 
-## Databricks setup
-
-The steps below use `create_table`, which is the recommended path. To write into
-tables someone else manages, see [Use existing tables](#use-existing-tables).
-
-### 1. Find the endpoints
-
-- **Workspace URL** looks like `https://dbc-a1b2c3d4.cloud.databricks.com`. It
-  becomes `workspace_url`.
-- **Workspace ID** is the number after `o=` in the workspace URL.
-- **Region** does not appear in the URL. It is shown under the workspace name in
-  the workspace switcher and in the account console.
-- **Zerobus endpoint** is `<workspace-id>.zerobus.<region>.cloud.databricks.com` on
-  AWS, `<workspace-id>.zerobus.<region>.azuredatabricks.net` on Azure or
-  `<workspace-id>.zerobus.<region>.gcp.databricks.com` on Google Cloud. It becomes
-  `zerobus_endpoint`.
-
-### 2. Create the service principal
-
-1. In **Settings → Identity and access**, add a service principal.
-2. Give it the **Workspace access** entitlement. Without it every token request
-   fails.
-3. Generate an OAuth secret with the **`all-apis`** scope. The scope picker
-   suggests narrower scopes, but none of them covers Zerobus. A secret without
-   `all-apis` fails at `/oidc/v1/token` with
-   `Scopes 'all-apis' are not assigned to the client`.
-4. Use the Application ID as `client_id` and the secret as `client_secret`. The
-   secret is shown only once.
-
-### 3. Grant the catalog
-
-```sql
-GRANT USE CATALOG, CREATE SCHEMA ON CATALOG main TO `<application-id>`;
-```
-
-That is the whole list for Unity Catalog. The principal also needs **Can use** on
-the SQL warehouse that runs the DDL, set in the warehouse's permissions.
-
-### 4. Configure the connection
-
-Set `catalog` and `warehouse_id` on the connection and turn on `create_table` in
-the pipeline. Leave `schema` empty to write into a schema named after the
-normalized source connection name, or set it to pick one.
-
-Before each resource's stream opens, the sink does the following through the
-warehouse.
-
-1. Runs `CREATE SCHEMA IF NOT EXISTS`, once per run.
-2. Grants itself `USE SCHEMA` on the schema.
-3. Runs `CREATE TABLE IF NOT EXISTS` from the resource's schema, including
-   Filament's lineage columns.
-4. Grants itself `SELECT, MODIFY` on the table.
-
-Zerobus authorizes each stream against explicit grants and does not count
-ownership, which is why the sink grants itself on objects it just created. All
-the statements are idempotent, so later runs repeat them safely.
-
 ## Use existing tables
+
 
 With `create_table` off, the sink writes into tables you create and grant.
 
@@ -101,7 +65,7 @@ the source fields.
 > them. Create the table with `TBLPROPERTIES ('pipelines.reset.allowed' = 'false')`
 > to keep those rows through a full refresh.
 
-```sql
+```sql SQL
 CREATE TABLE main.sales.customers (
   id     BIGINT NOT NULL,
   name   STRING,
@@ -126,7 +90,7 @@ plain append does not fit, and `create_table` does not alter an existing table.
 The table always takes the resource's name, so point a `cdc_append` pipeline at
 its own `schema`.
 
-```sql
+```sql SQL
 CREATE TABLE main.sales_history.customers (
   id     BIGINT,
   name   STRING,
@@ -155,16 +119,18 @@ that failed.
 
 ## Configuration
 
+
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `workspace_url` | Connection | — | Databricks workspace URL. Required. Must be an absolute `https://` URL, because the service principal's secret is sent to its OAuth token endpoint. |
-| `zerobus_endpoint` | Connection | — | Zerobus ingest gRPC endpoint. Required. |
-| `client_id` | Connection | — | Service principal application ID. Required. |
-| `client_secret` | Connection | — | Service principal OAuth secret with the `all-apis` scope. Required. Secret. |
-| `catalog` | Connection | — | Unity Catalog catalog for the destination schemas and tables. Required. |
-| `warehouse_id` | Connection | — | SQL warehouse that runs the DDL and grants when `create_table` is on. |
-| `schema` | Pipeline | — | Destination schema. Empty defaults to the normalized source connection name. |
+| `workspace_url` | Connection | | Databricks workspace URL. Required. Must be an absolute `https://` URL, because the service principal's secret is sent to its OAuth token endpoint. |
+| `zerobus_endpoint` | Connection | | Zerobus ingest gRPC endpoint. Required. |
+| `client_id` | Connection | | Service principal application ID. Required. |
+| `client_secret` | Connection | | Service principal OAuth secret with the `all-apis` scope. Required. Secret. |
+| `catalog` | Connection | | Unity Catalog catalog for the destination schemas and tables. Required. |
+| `warehouse_id` | Connection | | SQL warehouse that runs the DDL and grants when `create_table` is on. |
+| `schema` | Pipeline | | Destination schema. Empty defaults to the normalized source connection name. |
 | `create_table` | Pipeline | `false` | Create the schema and tables if they do not exist and grant the principal on them. Requires `warehouse_id`. |
+| `delivery` | Pipeline | `at_least_once` | `at_least_once` or `exactly_once`. Exactly once applies to continuous runs, see [Exactly-once delivery](#exactly-once-delivery). |
 | `ipc_compression` | Pipeline | `none` | Arrow IPC compression on the ingest stream, one of `none`, `lz4` or `zstd`. |
 
 The sink prefers batches no larger than 50,000 rows or approximately 32 MiB.
@@ -175,21 +141,8 @@ principal can see the catalog. When `warehouse_id` is set it also checks the
 principal can see that warehouse. Zerobus authorizes each stream for one table,
 so ingest permissions on a table are checked when the run opens its stream.
 
-## How it works
-
-The sink wraps the official [Zerobus Go SDK](https://github.com/databricks/zerobus-sdk),
-a cgo wrapper over a Rust core. For each selected resource it opens one Arrow
-Flight stream, ingests every batch and flushes to durability on commit.
-
-1. **Open** constructs the Zerobus SDK handle from the workspace URL and gRPC
-   endpoint.
-2. **EnsureSchema** builds the resource's Arrow schema, runs the `create_table`
-   steps when enabled, then opens the stream.
-3. **Apply** serializes the Arrow batch to IPC bytes and calls `IngestBatch`.
-4. **Commit** calls `Flush` on every stream, which blocks until the data is
-   durable, then closes it.
-
 ## Supported write modes
+
 
 The sink advertises `full_append`, `incremental_append` and `cdc_append`. See
 [replication modes](/pages/guides/concepts/replication-modes).
@@ -213,6 +166,7 @@ The sink advertises `full_append`, `incremental_append` and `cdc_append`. See
   latest row per key and drop it when that row is a delete.
 
 ## Table management
+
 
 The sink never drops, renames or alters existing columns. Zerobus only permits
 adding nullable columns to a table, so incompatible schema changes must be
@@ -242,23 +196,8 @@ Delta equivalents.
 `create_table` rejects it. Model such a column manually, for example as `BIGINT`
 microseconds with a source-side transform.
 
-## Write mechanics
-
-Each Arrow batch is serialized to an Arrow IPC stream and handed to `IngestBatch`.
-The SDK applies `ipc_compression` on the Arrow Flight wire and the connector always
-produces uncompressed IPC bytes, so switching codecs never changes how batches are
-built. Ingestion is asynchronous and pipelined. `Commit` calls `Flush` once per
-stream, which blocks until every batch is durably stored.
-
-The sink returns the batch row count and encoded size in each write receipt and
-recomputes the batch integrity CRC at the write boundary. It does not read the
-committed table back.
-
-## Observability
-
-Row and byte counts flow into the engine's run metrics through the write receipt.
-
 ## Runtime requirements
+
 
 The sink links the Zerobus Rust core through cgo, so it is available only in
 the worker's `-libc` image tag. The standalone binary and the CLI do not
@@ -266,7 +205,8 @@ include it.
 
 ## Failure behavior
 
-Zerobus delivers at-least-once. A run that fails after some batches were
+
+With the default delivery, Zerobus delivers at-least-once. A run that fails after some batches were
 acknowledged leaves those rows in the table, and retries can append them again,
 so deduplicate by primary key downstream. A `cdc_append` table repeats keys by
 design, so deduplicate it on the key plus `_filament_source_position` and
@@ -279,26 +219,174 @@ sequence) as the start of its history and ignore rows from earlier runs. Failed 
 by run ID in the runs API, so you can drop rows whose `_filament_run_id`
 belongs to one. `Abort` closes streams without a final flush.
 
-## Troubleshooting
+## Exactly-once delivery
 
-- **`Scopes 'all-apis' are not assigned to the client`** means the OAuth secret
-  was generated without the `all-apis` scope. Generate a new secret with it.
-- **Every token request fails** when the service principal lacks the **Workspace
-  access** entitlement. Add it in the principal's settings.
-- **`401` or `invalid_authorization_details`** means the principal lacks
-  `USE SCHEMA` on the schema or `SELECT, MODIFY` on the table, or the grant was
-  added after the run started. With `create_table` on, the error also lists any
-  grant the sink could not make.
-- **`create_table requires warehouse_id`** means `create_table` is on without a
-  warehouse. Set `warehouse_id` on the connection, or create the tables yourself
-  and turn `create_table` off.
-- **`Schema comparison failed`** or **`field ... does not exist in Delta schema`**
-  means the table is missing Filament's lineage columns (`_filament_run_id`,
-  `_filament_run_started_at`, plus the three CDC columns for `cdc_append`) or a
-  column's type or nullability does not match.
-  Align the table with [Type mapping](#type-mapping), or enable `create_table`.
-- **`logical type "time" has no Delta equivalent`** needs the column remodeled, see
-  [Type mapping](#type-mapping).
-- **Connector `databrickszerobus` not found** means the binary was built without
-  cgo. Run the worker's `-libc` image, see
-  [Runtime requirements](#runtime-requirements).
+With `delivery` set to `exactly_once`, a continuous run writes each table
+through a Zerobus persistent stream, one protobuf record per row. Filament
+certifies the stream ID and the last durable offset with each epoch, in the
+same transaction as the source positions. When a worker stops after the sink
+committed an epoch and before Filament certified it, the next attempt replays
+the epoch, resumes the stream and skips the rows Zerobus had already committed.
+Bounded runs keep the Arrow Flight path and deliver at least once.
+
+Each write still opens an Arrow Flight stream per table and closes it before
+the first record, because that open is where Zerobus checks the schema against
+the Delta table. Without it a `DECIMAL` value with more scale than its column
+would be rounded instead of refused.
+
+Any change to a sink setting, `delivery` included, or to the connector, config
+or secret references of the source or sink connection starts a new stream
+generation with no certified positions. The baseline then lands every table
+again, so settle them before the first run. Renaming a connection keeps the
+generation.
+
+The skip applies only when the replay repeats the same rows in the same order.
+That takes a source that promises strict global order, such as the
+[PostgreSQL CDC source](/pages/connectors/sources/postgres), and a table whose
+baseline has finished. A replayed baseline window can hold fewer rows, and an
+unordered source such as Kafka or NATS can deliver them in another order, so in
+those cases the replay lands every row again.
+
+The first epoch that writes a table opens a new stream, and Zerobus assigns its
+ID. That ID becomes durable only with the epoch's certificate, so a failure in
+that window can land the table's first rows twice. Later epochs resume the same
+stream. When an attempt starts without a replay that repeats the same rows, as
+with an unordered source or a table whose baseline had not finished, its first
+write to each table opens a new stream again, with the same window, and its
+later writes resume that one.
+
+The mode has costs.
+
+- Records go one per row, which is slower than Arrow batches, and
+  `ipc_compression` does not apply.
+- Each epoch resumes and closes each table's stream, which takes about 400 ms
+  per table.
+- Zerobus refuses to resume a stream another session still holds. The sink
+  retries for about three minutes, then fails the attempt, which the runtime
+  retries later.
+- Rows must reach the sink in order, so run with a single writer. A batch that
+  arrives out of order fails the epoch.
+
+Each record is a protobuf message with one field per column, named after the
+column. Filament builds its descriptor from the schema it checks against the
+table, so no `.proto` file is needed. `DATE` is days since the epoch,
+`TIMESTAMP` and `TIMESTAMP_NTZ` are microseconds since the epoch, `DECIMAL` is
+decimal text, and columns that land as `STRING`, JSON included, are strings.
+
+Zerobus supports only ASCII letters, digits and underscores in the column names
+of protobuf records, so a table with any other column name, such as
+`order-id`, gets a stream of JSON records instead. A stream keeps the record
+type it was created with, so a stream created with JSON records goes on taking
+JSON records.
+
+Persistent streams are in development in the Zerobus SDK, and their API can
+change in a minor release.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Databricks setup">
+
+The steps below use `create_table`, which is the recommended path. To write into
+tables someone else manages, see [Use existing tables](#use-existing-tables).
+
+**1. Find the endpoints**
+
+| | |
+| --- | --- |
+| **Workspace URL** | Looks like `https://dbc-a1b2c3d4.cloud.databricks.com`. It becomes `workspace_url`. |
+| **Workspace ID** | Is the number after `o=` in the workspace URL. |
+| **Region** | Does not appear in the URL. It is shown under the workspace name in the workspace switcher and in the account console. |
+| **Zerobus endpoint** | Is `<workspace-id>.zerobus.<region>.cloud.databricks.com` on AWS, `<workspace-id>.zerobus.<region>.azuredatabricks.net` on Azure or `<workspace-id>.zerobus.<region>.gcp.databricks.com` on Google Cloud. It becomes `zerobus_endpoint`. |
+
+**2. Create the service principal**
+
+1. In **Settings → Identity and access**, add a service principal.
+2. Give it the **Workspace access** entitlement. Without it every token request
+   fails.
+3. Generate an OAuth secret with the **`all-apis`** scope. The scope picker
+   suggests narrower scopes, but none of them covers Zerobus. A secret without
+   `all-apis` fails at `/oidc/v1/token` with
+   `Scopes 'all-apis' are not assigned to the client`.
+4. Use the Application ID as `client_id` and the secret as `client_secret`. The
+   secret is shown only once.
+
+**3. Grant the catalog**
+
+```sql SQL
+GRANT USE CATALOG, CREATE SCHEMA ON CATALOG main TO `<application-id>`;
+```
+
+That is the whole list for Unity Catalog. The principal also needs **Can use** on
+the SQL warehouse that runs the DDL, set in the warehouse's permissions.
+
+**4. Configure the connection**
+
+Set `catalog` and `warehouse_id` on the connection and turn on `create_table` in
+the pipeline. Leave `schema` empty to write into a schema named after the
+normalized source connection name, or set it to pick one.
+
+Before each resource's stream opens, the sink does the following through the
+warehouse.
+
+1. Runs `CREATE SCHEMA IF NOT EXISTS`, once per run.
+2. Grants itself `USE SCHEMA` on the schema.
+3. Runs `CREATE TABLE IF NOT EXISTS` from the resource's schema, including
+   Filament's lineage columns.
+4. Grants itself `SELECT, MODIFY` on the table.
+
+Zerobus authorizes each stream against explicit grants and does not count
+ownership, which is why the sink grants itself on objects it just created. All
+the statements are idempotent, so later runs repeat them safely.
+
+</Accordion>
+<Accordion title="How it works">
+
+The sink wraps the official [Zerobus Go SDK](https://github.com/databricks/zerobus-sdk),
+a cgo wrapper over a Rust core. For each selected resource it opens one Arrow
+Flight stream, ingests every batch and flushes to durability on commit.
+
+1. **Open** constructs the Zerobus SDK handle from the workspace URL and gRPC
+   endpoint.
+2. **EnsureSchema** builds the resource's Arrow schema, runs the `create_table`
+   steps when enabled, then opens the stream.
+3. **Apply** serializes the Arrow batch to IPC bytes and calls `IngestBatch`.
+4. **Commit** calls `Flush` on every stream, which blocks until the data is
+   durable, then closes it.
+
+Exactly-once delivery replaces the Arrow Flight stream with a persistent stream
+of protobuf records, see [Exactly-once delivery](#exactly-once-delivery).
+
+</Accordion>
+<Accordion title="Write mechanics">
+
+Each Arrow batch is serialized to an Arrow IPC stream and handed to `IngestBatch`.
+The SDK applies `ipc_compression` on the Arrow Flight wire and the connector always
+produces uncompressed IPC bytes, so switching codecs never changes how batches are
+built. Ingestion is asynchronous and pipelined. `Commit` calls `Flush` once per
+stream, which blocks until every batch is durably stored.
+
+The sink returns the batch row count and encoded size in each write receipt and
+recomputes the batch integrity CRC at the write boundary. It does not read the
+committed table back.
+
+</Accordion>
+<Accordion title="Observability">
+
+Row and byte counts flow into the engine's run metrics through the write receipt.
+
+</Accordion>
+<Accordion title="Troubleshooting">
+
+| | |
+| --- | --- |
+| **`Scopes 'all-apis' are not assigned to the client`** | Means the OAuth secret was generated without the `all-apis` scope. Generate a new secret with it. |
+| **Every token request fails** | When the service principal lacks the **Workspace access** entitlement. Add it in the principal's settings. |
+| **`401` or `invalid_authorization_details`** | Means the principal lacks `USE SCHEMA` on the schema or `SELECT, MODIFY` on the table, or the grant was added after the run started. With `create_table` on, the error also lists any grant the sink could not make. |
+| **`create_table requires warehouse_id`** | Means `create_table` is on without a warehouse. Set `warehouse_id` on the connection, or create the tables yourself and turn `create_table` off. |
+| **`Schema comparison failed`** | Or **`field ... does not exist in Delta schema`** means the table is missing Filament's lineage columns (`_filament_run_id`, `_filament_run_started_at`, plus the three CDC columns for `cdc_append`) or a column's type or nullability does not match. Align the table with [Type mapping](#type-mapping), or enable `create_table`. |
+| **`logical type "time" has no Delta equivalent`** | Needs the column remodeled, see [Type mapping](#type-mapping). |
+| **Connector `databrickszerobus` not found** | Means the binary was built without cgo. Run the worker's `-libc` image, see [Runtime requirements](#runtime-requirements). |
+
+</Accordion>
+</AccordionGroup>

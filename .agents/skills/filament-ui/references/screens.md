@@ -19,7 +19,7 @@ The shells Filament has and the rules a screen inside one follows. Reuse a shell
 
 `MainLayoutSidebar` is a DLS `SidebarNav` with `hasDividers={false}`, `ariaLabel` "Filament", one item per `FilamentNavItem` (`module/nav.ts` maps each to a label, icon, path and keywords), and a footer with the host's `sidebarFooter` above DLS `PoweredBy`. A new top-level destination is one `FilamentNavItem` member with an entry in each map, a `FilamentPath`, a `*RouteOptions` and its route files.
 
-Every page renders DLS `PageLayout`. The one exception is the Observability setup checklist, a full-page onboarding screen with no header row that renders its own `main` and `h1`. A string `header` renders the `h1`. The 64px header row holds `header` on the left and `actions` on the right, then a divider, then `banner`, `tabs` and the `toolbar` row, then `main` (`BASE`, `overflow: hidden`). A page that scrolls wraps its body in `ScrollArea`.
+Every page renders DLS `PageLayout`. A string `header` renders the `h1`. The 64px header row holds `header` on the left and `actions` on the right, then a divider, then `banner`, `tabs` and the `toolbar` row, then `main` (`BASE`, `overflow: hidden`). A page that scrolls wraps its body in `ScrollArea`.
 
 ## List page
 
@@ -111,7 +111,7 @@ PipelineCanvasPanelLayout          ResizablePanels hasDividers, storageKey filam
 - The open panel button is a `MEDIUM` `SECONDARY` icon button. On Canvas it sits top-right in the row of the view switcher, 16px in. On Routes it is the last toolbar item. It hides while the sidebar is open.
 - The Routes toolbar never wraps. It measures its own width with `useElementWidth` and gives way in order. The sinks filter and then the search shrink to their minimums, Add route becomes a plus button, the view switcher drops its labels, and last the sinks filter hides. The toolbar clips its own content, so the frame before it measures never scrolls the pane. The breakpoints are named constants in `routes/constants.ts`.
 - Route rows shrink their source and sink islands down to a minimum. The list scrolls sideways only below that floor, and only the list scrolls, never the toolbar or the page.
-- Activity never opens by itself. Its header shows a square `PipelineRunStatusSwatch` and Running while a run is active. The whole header row is the toggle, a stretched button under the row the way a collapsible `Widget` header works, with the caret as a plain icon. The feed is mono `BODY_SM`, virtualized and follows new lines. Wheel up, ↑, PageUp, Home or grabbing the scrollbar unpins it, and within 24px of the bottom it follows again. While unpinned the visible lines stay put and new events only append.
+- Activity never opens by itself. Its header shows a square `PipelineRunStatusBeacon` and Running while a run is active. The whole header row is the toggle, a stretched button under the row the way a collapsible `Widget` header works, with the caret as a plain icon. The feed is mono `BODY_SM`, virtualized and follows new lines. Wheel up, ↑, PageUp, Home or grabbing the scrollbar unpins it, and within 24px of the bottom it follows again. While unpinned the visible lines stay put and new events only append.
 - Open or closed is the `showActivity` search param, the same way `showPanel` drives the sidebar. Nothing but the header sets it, so a run never opens Activity. Sizes persist in the two storage keys, never in the URL.
 - The panel chrome (open panel, Back, Delete, Close, the activity header) carries no tooltips, only `ariaLabel` ([product.md](./product.md#interaction-rules)).
 
@@ -126,7 +126,7 @@ PipelineCanvasPanelLayout          ResizablePanels hasDividers, storageKey filam
 
 ## Confirmation
 
-- `useConfirm` (`hooks/useConfirm.ts`) holds the target, runs the mutation, toasts success and failure, closes, then calls `onConfirmed`.
+- `useConfirm` (DLS `hooks/useConfirm`) holds the target, runs the mutation, toasts success and failure, closes, then calls `onConfirmed`.
 - DLS `ConfirmDialog` with `isDestructive`, a question header ("Delete connection?"), a consequence description, a verb label and `confirmValue` for type-to-confirm. It consumes the promise `handleConfirm` returns, so there is no `isPending` plumbing. A caveat is an `Alert` passed as `children`.
 - Gate a dialog on its host's `isOpen` too (`isOpen && confirmIsOpen`) so it closes with its drawer.
 - Create forms and info dialogs are a plain `Modal`.
@@ -138,7 +138,7 @@ The three DLS state layouts fill their region. Each has its own size enum (`Empt
 | | Use |
 |---|---|
 | `PendingLayout` | Whole-view loading. The route pending component, a drawer or modal body before its entity arrives, a form body before its schema arrives. |
-| `EmptyLayout` | Nothing to show. `icon` for a plain state, `graphic` for a first-run illustration built from `components/EmptyGraphic`. |
+| `EmptyLayout` | Nothing to show. `icon` for a plain state, `graphic` for a first-run illustration inside `components/EmptyGraphic`, a fixed 560 by 200 frame that fades and clips. The drawing fills the frame so every first-run page reads the same size. |
 | `ErrorLayout` | Something failed, including not found. Always red. `detail={IS_DEBUG ? error.message : undefined}`. |
 
 - Content-shaped loading is a DLS `Skeleton` in a sized `Box`, for table cells, KPI numbers and inline names.
@@ -149,9 +149,11 @@ The three DLS state layouts fill their region. Each has its own size enum (`Empt
 
 - **Category color comes from one registry map** of domain concept to `RoleColor` (transforms blue, schedules yellow). A new concept adds an entry there. A feature never picks a hue inline.
 
-- **Every run status is a square.** `PipelineRunStatusSwatch` (`components/runs/`) draws a DLS `Square` from `PIPELINE_RUN_STATUS_TO_HUE_MAP[status]` (pass `failedResources` so a completed run with failures borrows the Partial label and hue, and `executionStatus` so an active continuous run shows its observed state, see `components/runs/utils.ts`). A Blocked run stays `RUNNING` on the server and reads as failing everywhere it shows, a `RoleColor | undefined` where `undefined` leaves the neutral fill. The same map feeds chart series colours, and run-status charts pass `swatch={ChartSwatch.SQUARE}` so legends match.
+- **Every status mark is a square `Beacon`.** Pass `shape={BeaconShape.SQUARE}` on every `Beacon`. Filament has no round status dot. A plain DLS `Square` is a legend or series key, never a status.
+- **Run status goes through `PipelineRunStatusBeacon`** (`components/runs/`). It draws a square `Beacon` from `PIPELINE_RUN_STATUS_TO_HUE_MAP[status]` (pass `failedResources` so a completed run with failures borrows the Partial label and hue, and `executionStatus` so an active continuous run shows its observed state, see `components/runs/utils.ts`). A Blocked run stays `RUNNING` on the server and reads as failing everywhere it shows, a `RoleColor | undefined` where `undefined` leaves the neutral fill. The same map feeds chart series colours, and run-status charts pass `swatch={ChartSwatch.SQUARE}` so legends match.
 - **One map owns each status colour.** Run status lives in `components/runs/constants.ts`, beside `PIPELINE_RUN_STATUS_TO_LABEL_MAP`. Add a status there and nowhere else.
-- **`Beacon` is the live state of one thing**, never a run status. The connection form's "Connected" is one.
+- **A mark pulses only while the thing is happening now.** `isPipelineRunStatusLive` (`components/runs/utils.ts`) decides for runs from `PIPELINE_RUN_LIVE_STATUSES` (Requested, Running) and `PIPELINE_EXECUTION_LIVE_OBSERVED_STATES` (Starting, Running, Draining, Retrying). Paused, Blocked, Scheduled and every finished status stay still. A webhook endpoint pulses only when Live. Pass `isStatic` on the swatch where it names a status as a category and shows no run, such as a filter option, a notifier event or a tile count.
+- **A run status label stays neutral.** `PipelineRunStatus` composes the swatch with its own `Text`. A `Beacon` with a `label` colours the word and is for non-run state, such as the connection form's "Connected" or a webhook endpoint's "Live".
 - **`Chip` is for small meta badges.** Status through `variant`, category through `color`. Pass `tooltip` on the Chip, never wrap it in `Tooltip`.
 - Permission-gated actions are hidden or passed as `undefined`, not disabled. A page the viewer cannot use renders an `ErrorLayout` ("Admins only").
 

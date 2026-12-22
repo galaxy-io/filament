@@ -33,8 +33,8 @@ actually maintain through extraction and writing.
 
 Implement `StreamSource` to open a reusable `StreamSession`. Opening receives
 the selected resources, certified resume positions, resource membership, and
-the admitted worker identity. Use those positions to resume the existing feed;
-do not silently replace an unavailable position with the latest available one.
+the admitted worker identity. Use those positions to resume the existing feed.
+Do not silently replace an unavailable position with the latest available one.
 
 The runner alternates reads and acknowledgements on the session. A read writes
 typed rows through `StreamRecordSink` and returns the source positions covered
@@ -55,7 +55,7 @@ progress if resuming there would skip the line items. Finish the transaction
 and report its end before returning coverage.
 
 Sources express these boundaries with ordered controls alongside the rows.
-Transaction begin and end markers describe transaction boundaries; a progress
+Transaction begin and end markers describe transaction boundaries. A progress
 boundary can describe a safe position outside a transaction. Sending a control
 flushes the affected builders and waits for preceding sink writes and integrity
 checks. It does not commit the epoch or acknowledge the provider.
@@ -69,7 +69,7 @@ from the rows it received.
 
 Treat record, byte, idle, and age limits as targets for finding that boundary.
 Cancellation is an interruption, never evidence that a transaction completed.
-The current runner accepts domain-position coverage; the inbox-claim types in
+The current runner accepts domain-position coverage. The inbox-claim types in
 the contracts do not provide an implemented inbox execution path.
 
 ## Give bookmarks a stable meaning
@@ -87,7 +87,7 @@ for regression or compares a retried certificate.
 
 Where the source has a stable event identity, preserve it across retries. It
 combines the domain, position, and an ordinal for events sharing a position.
-Do not build that identity from the run or worker attempt: doing so would make
+Do not build that identity from the run or worker attempt. Doing so would make
 a replay look like a new event to a deduplicating sink.
 
 ## Acknowledge only certified work
@@ -152,6 +152,55 @@ same sink lifecycle. `Abort` must preserve previously durable writes. A replay
 can still duplicate append data if destination commit succeeded before the
 runner saved its certificate.
 
+A sink that can recognize its own writes closes that gap with
+`filament.EvidenceSink`. After an epoch's last `Apply` and before `Commit`,
+`Evidence` reports what the commit makes durable, such as a destination stream
+and its last offset. It returns exactly one entry per resource the epoch wrote,
+keyed by destination resource, and each payload is at most 4 KiB. Anything
+else fails the epoch before `Commit`. The store saves the evidence with the
+epoch's certificate, in the same transaction as the source positions. Before
+each `Begin`, `ResumeEvidence` receives the latest certified evidence of each
+of the run's resources that has any. A resource with no certified evidence yet,
+such as one in its first epoch, has no entry. When a worker stops after commit and before
+certification, the next attempt replays the epoch from the previous positions
+with the evidence certified alongside them. Fresh single-write instances
+receive the same evidence before their `Begin`.
+
+The contract belongs to the sink's type, and its config can turn it off. After
+`Open`, `KeepsEvidence` reports whether the write keeps evidence. A sink that
+returns `false`, such as one configured for at-least-once delivery, runs as a
+sink without the contract, and the runner calls neither method on it. Its
+epochs certify no evidence, and each resource they write loses the evidence
+certified before. When the config turns evidence back on, the resource starts
+as it would in its first epoch, so a failure there can duplicate rows but never
+skips one.
+
+Each resource's evidence comes with `Repeats`. It reports that the replay
+delivers the same rows in the same order, so the sink may skip the leading rows
+it already landed. The runner sets it once per attempt. The source must promise
+strict global order, and the resource must have been an active member with no
+unfinished baseline when the attempt started. A replayed baseline window can
+hold fewer rows than the one it replays, and an unordered source can interleave
+its domains another way. Without `Repeats` the sink lands every replayed row
+again.
+
+`ThisAttempt` reports that an earlier epoch of the current attempt certified the
+evidence. When it is false, the evidence comes from an earlier attempt, and a
+worker of that attempt that has not stopped yet may still be writing past it.
+
+A resync, a destination change, or a resource that rejoins the stream restarts
+its baseline. Whether that baseline empties the destination depends on the sink
+and the write policy. An append policy keeps what the destination holds, and so
+does a sink that does not implement `BaselineSink`. The store cannot tell which
+case applies, so it drops the resource's evidence in the same transaction as
+its baseline progress, and the restarted baseline resumes with none. A replay
+of its first epoch then behaves as it would for a sink without evidence.
+Certified evidence is otherwise kept
+by source resource, so put what identifies the destination in the payload and
+ignore evidence that names another one. A retried certification compares
+certificate bytes, so report the same evidence for the same writes. Bounded
+runs never use evidence.
+
 ## Add live message schema support
 
 Implement `filament.MessageSchemaSource.OpenMessageStream` to opt in. The runner
@@ -169,7 +218,7 @@ Buffer one complete epoch within its record, byte, and time limits. Keep its
 messages alive and unacknowledged. Before writing transport fields or rows,
 call the helper with all payloads from that batch.
 
-```go
+```go Go
 columns, writer, err := layouts.Prepare(ctx, out, baseSchema(resource), payloads)
 if err != nil {
     return filament.Coverage{}, err
@@ -264,7 +313,7 @@ rows have not finished writing.
 
 For a sink, test failed writes, uncertain commit responses, repeated lifecycle
 calls, and shutdown with outstanding work. An interruption after destination
-commit but before certificate persistence is especially useful: recovery may
+commit but before certificate persistence is especially useful. Recovery may
 replay that epoch, and the result must match the connector's documented
 duplicate-handling behavior.
 

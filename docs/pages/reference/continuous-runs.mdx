@@ -1,0 +1,139 @@
+---
+title: "Continuous run reference"
+sidebarTitle: "Continuous runs"
+description: "Epoch sizes, epoch certificates, stream membership, worker ownership and recovery."
+---
+
+For the overview, see [Streaming](/pages/guides/concepts/streaming). To build a connector that supports it, see the [streaming connector guide](/pages/connectors/building-a-connector/streaming).
+
+## Requirements
+
+- A source with a reusable stream session. Support for bounded CDC or incremental reads alone doesn't make a source streamable.
+- A datastore that supports the streaming runtime.
+- A sink with compatible write policies and explicit durability. It doesn't need a streaming interface.
+
+Rows written by a continuous run carry the same `_filament_` columns as a bounded run. See [Columns Filament adds](/pages/reference/replication-modes#columns-filament-adds).
+
+## Epoch sizes
+
+A reusable sink keeps its connection open across writes. Other sinks get a fresh instance for each write, including client setup and schema preparation. The source session stays open in both cases.
+
+| Sink session | Default record target | Default read budget |
+| --- | --- | --- |
+| Reusable | 1,000 | 1 second |
+| Fresh instance for each boundary | 100,000 | 30 seconds |
+| Iceberg | 1,000,000 records or 256 MiB | 1 minute |
+
+- A sink can replace the defaults with its own targets. Iceberg does, because every epoch becomes a table snapshot.
+- An explicit `RunOptions.EpochBoundary` overrides them all.
+- These are soft targets, not a guaranteed write frequency. Source transaction boundaries, consumer credit and available input can change the size of an epoch.
+- A source may need to finish a transaction before it returns a safe boundary, even if that exceeds a target.
+- An idle read with no progress doesn't create a certificate. A boundary that safely advances the source position can be certified even when it produces no rows.
+- Epochs are processed one at a time. A slow destination makes the source wait, and the source session must keep its connection alive during that wait.
+
+### Run identity
+
+- The logical run ID stays unchanged.
+- Each destination session gets a separate write identity for its artifacts.
+- S3 and GCS keep the logical run ID in manifests and `{{.Run}}` templates. Their continuous date partitions use the start time of each write, so a long stream can move into a new day.
+
+## The epoch certificate
+
+Before the source may acknowledge progress, Filament establishes three things in order.
+
+1. All rows through the boundary have passed through the pipeline, including the batch integrity checks.
+2. The destination has confirmed the epoch's writes are durable under its connector contract.
+3. Filament has durably recorded the source position and the destination's receipts together in its datastore.
+
+The saved record is the epoch certificate. It ties the source positions, the destination receipts and the completed pipeline work to one stream and one worker attempt. A successful batch write alone can't advance continuous progress.
+
+### Batches and epochs
+
+| | Controls |
+| --- | --- |
+| A batch | How rows move through memory and into the sink |
+| An epoch | How much work is committed and recorded together |
+
+One epoch may contain several batches. An epoch doesn't mean every destination shows its rows at once. PostgreSQL continuous writes use a transaction for each epoch. The NATS sink publishes messages that become visible one by one, and finishing the epoch confirms those publishes.
+
+## Where a stream resumes
+
+- A stream may have more than one bookmark. Kafka partitions each have their own position.
+- Each independently ordered part of a source is an ordering domain. A position belongs to that domain and to one incarnation of the source, so a recreated feed can't reuse progress from an older one.
+- Bookmarks describe source progress, not one order across all rows. Filament checks the source's advertised ordering against the destination's write requirements before it starts.
+
+| What failed | What happens |
+| --- | --- |
+| The worker, before the certificate was saved | The bookmark stays where it was. A later attempt may read the same input again, even if the destination committed it. |
+| The source acknowledgement, after the certificate was saved | The saved position stays valid. A replacement worker starts from it. |
+
+Recovery is at least once. A destination may use stable event identities to remove duplicates, but how strong that protection is belongs to the connector.
+
+## Changing which tables a stream carries
+
+A stream's identity is its source, its sink and its write mode. The tables it carries, their columns and their destination names are its membership. Membership can change without starting the stream over.
+
+Run the pipeline again after you save a version that adds, removes or reshapes a table.
+
+| Table | What happens |
+| --- | --- |
+| Already carried | Keeps streaming from where it was |
+| New | Read in full first, pinned at one consistent point. Its changes before that point are skipped. |
+| Removed | Leaves the publication |
+| Columns or destination changed | Read in full again |
+| Named in `resync_resources` | Read in full again |
+
+- The live run drains its current epoch and ends. The new run takes over the same stream and the same bookmark.
+- The run history shows one run ending and the next starting. Until the live run has drained, the successor waits in the `scheduled` state.
+- Stopping the pipeline while a successor waits cancels the successor.
+- A baseline is read in parts, each certified with the epoch that carries it. A worker that fails during one continues after the last certified part.
+- A table counts as carried once its whole baseline is certified.
+- Append destinations receive the baseline rows again after a resync.
+
+## Pause, resume and stop
+
+- A pause or stop first changes the desired state. The worker sees the request and tries to finish the current epoch within a bounded drain period. Until it finishes, the observed state can be `draining`.
+- A forced cancellation leaves unfinished work uncertified.
+- Resume enables a paused execution again. A stopped execution needs a new start.
+
+## Worker ownership
+
+- Each worker holds a renewable lease. Filament checks ownership when it records progress and before it acknowledges the source.
+- A worker that loses ownership must stop, even if it still has buffered messages.
+- Lease expiry alone can't prove an old worker has stopped affecting the destination. If shutdown can't be confirmed, the execution becomes `blocked` and replacement waits.
+- Attempts that end cleanly can retry with backoff. Repeated failures without progress eventually pause the execution.
+- A write error alone doesn't make cleanup unproven, and neither does a source that fails to close. Local validation failures and confirmed rollbacks can end cleanly.
+- Schema blocks and other admission errors still need their own fix.
+
+### Recovering a blocked execution
+
+A blocked execution recovers once the worker is proven gone.
+
+| Deployment | How the worker is proven gone |
+| --- | --- |
+| Kubernetes | The control plane waits for the lease to expire, then checks the worker's Job and pods. When the Job has finished or been removed and no pod of the run is still running, the attempt is recorded as reaped. |
+| Without Kubernetes | The long-lived worker recovers an attempt that returned inside the running process with its sink closed. If the sink couldn't confirm it closed, or the process itself is killed, the execution stays `blocked`. |
+
+- After a reap, the stream restarts from the last committed position with the usual backoff. The restart can replay the epoch that was in progress.
+- An attempt whose worker never reported carries the reason `worker lost`.
+
+<Warning>
+  Recovery treats a removed pod as stopped. Force delete a worker pod only when its worker is known to be dead. A force deletion skips Kubernetes' own confirmation, and so does deleting a node whose machine is still running.
+</Warning>
+
+### Upgrades and shutdowns
+
+| Event | Reason recorded | What happens |
+| --- | --- | --- |
+| The control plane comes up on a newer release | `yielded for upgrade` | It asks one stale attempt to yield in each reconcile pass. That worker finishes its epoch and exits. The next pass starts a fresh attempt on the current image, with no backoff. |
+| A worker is asked to shut down, such as when its node is drained | `worker shut down` | It stops reading, lets a commit in progress finish and discards the epoch it was reading. The next pass starts a fresh attempt, with no backoff. |
+
+Streams move to a new release one at a time.
+
+## Inspecting a continuous run
+
+Look at the desired and observed execution states, the reason and the last committed time, alongside the logical run status.
+
+- Committed totals come from saved epochs.
+- A quiet feed can stay running without a new commit.
+- A blocked worker can leave the logical run active without progress.

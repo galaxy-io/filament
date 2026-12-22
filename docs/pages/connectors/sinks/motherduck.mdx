@@ -10,22 +10,41 @@ Connector ID `motherduck`
 The MotherDuck sink uses DuckDB's native MotherDuck extension and
 bulk appender. It does not use the PostgreSQL wire endpoint.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **MotherDuck** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-sink-motherduck.png" alt="The MotherDuck sink connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-motherduck --sink-connector motherduck
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `token` | Connection | — | Required MotherDuck service token. Secret. |
-| `database` | Connection | — | Required destination MotherDuck database. It must already exist. |
+| `token` | Connection | | Required MotherDuck service token. Secret. |
+| `database` | Connection | | Required destination MotherDuck database. It must already exist. |
 | `schema` | Pipeline | `main` | Destination schema. |
 
 The sink opens `md:<database>` with the token as DuckDB's
 `motherduck_token` option and creates the configured schema if it does not
 exist. It also sets DuckDB's `custom_user_agent` option to
 `filament/<version>` so MotherDuck can attribute connections to Filament. It prefers batches of 100,000 rows or 64 MiB. Use one sink connection
-per configured snapshot worker; a DuckDB connection is never shared between
+per configured snapshot worker. A DuckDB connection is never shared between
 concurrent writes.
 
 ## Supported write modes
+
 
 | Write mode | Destination table | When data becomes visible |
 |---|---|---|
@@ -43,7 +62,10 @@ destination whose primary key does not match those keys, such as a table an
 earlier append run created, is refused when the run starts rather than
 migrated. Append writes directly to the destination.
 
-## Type mapping
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Type mapping">
 
 | Logical type | DuckDB type |
 | --- | --- |
@@ -64,14 +86,19 @@ additive. DuckDB does not currently support constraints on `ADD COLUMN`, so a
 new non-null source field added to an existing destination is added without the
 constraint.
 
-## Runtime requirements
+</Accordion>
+<Accordion title="Runtime requirements">
 
 The sink links DuckDB natively, so it is available only in the worker's
 `-libc` image tag, which ships with the MotherDuck extension installed. The
 standalone binary and the CLI do not include it.
 
-## Failure behavior
+</Accordion>
+<Accordion title="Failure behavior">
 
 `Abort` removes replace and upsert staging tables. It cannot undo append rows
 already flushed to a live table. The configured token is passed only as a
 DuckDB option and is never included in receipts or error context by Filament.
+
+</Accordion>
+</AccordionGroup>

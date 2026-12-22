@@ -112,8 +112,10 @@ type ReplicationStreamRunStore interface {
 }
 
 // RunTransitionStore applies lifecycle commands with a compare-and-swap on
-// the current status. It is separate from DataStore so adapters can reject run
-// signaling explicitly instead of emulating an unsafe LoadRun/SaveRun race.
+// the current status. The tracker calls it when it folds a pause, resume, or
+// cancel command fact, because a resume clears first-write-wins stamps that
+// SaveRun keeps. It is separate from DataStore so adapters can reject run
+// signaling explicitly instead of emulating it with LoadRun and SaveRun.
 type RunTransitionStore interface {
 	TransitionRun(
 		ctx context.Context,
@@ -127,12 +129,15 @@ type RunTransitionStore interface {
 
 // RunTransitionOptions controls the attempt-local state reset performed by a
 // lifecycle transition. Ended stamps ended_at (first-write-wins) at transition
-// time; set it only on transitions into terminal states, so the row carries an
-// end time even if the async fact fold never lands.
+// time. Set it only on transitions into terminal states, so the row carries an
+// end time before the outcome fact is folded.
 type RunTransitionOptions struct {
 	ResetExecution   bool
 	PreserveProgress bool
 	Ended            bool
+	// CommandSeq is the bus stream sequence of a resume command, persisted on
+	// the run row so redelivery after a tracker restart still recognizes it.
+	CommandSeq uint64
 }
 
 // ResourceCheckpointKey identifies durable progress shared by runs of one
@@ -315,11 +320,6 @@ var ErrRunOverlap = errors.New("run overlaps an active replication route")
 // ScheduleLeaseTTL bounds how long a ClaimDue lease is honored before a
 // schedule is eligible to be reclaimed.
 const ScheduleLeaseTTL = 5 * time.Minute
-
-// TenantDirectory maps a tenant id back to its identity provider's id; "" means no provider minted it.
-type TenantDirectory interface {
-	TenantExternalID(ctx context.Context, id TenantID) (string, error)
-}
 
 // ScheduleStore persists schedules and hands out due ones under a claim, so
 // concurrent schedulers never double-fire.
