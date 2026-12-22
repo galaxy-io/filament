@@ -40,6 +40,15 @@ type tableState struct {
 	stream                              string
 	segment                             hash.Hash
 	stageCreated, publishing, published bool
+	// ctx scopes this table's upload worker. It derives from the session
+	// context, so a session failure still stops every table, while a failure
+	// confined to this table cancels only its own worker. ctx, cancel and done
+	// are set once, with queue, before the worker starts.
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+	// aborted marks a table discarded by AbortResource; Commit skips it.
+	aborted bool
 }
 type uploadBatch struct {
 	schema, data []byte
@@ -60,28 +69,36 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	if err := s.failure(); err != nil {
 		return receipt, err
 	}
+	if err := s.lifecycle.CheckApplyResource(batch.Resource); err != nil {
+		return receipt, err
+	}
 	state, ok := s.tables[batch.Resource]
 	if !ok {
 		return receipt, fmt.Errorf("bigquery sink: no schema ensured for %q", batch.Resource)
 	}
-	if err := s.validateWrite(state, batch, opts.Policy); err != nil {
-		return receipt, err
-	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if err := s.validateWrite(state, batch, opts.Policy); err != nil {
+		// Validation queues nothing, so without isolation it leaves the session
+		// usable exactly as before.
+		if s.isolate && tableScoped(err) {
+			return receipt, s.failResource(state, err)
+		}
+		return receipt, err
+	}
 	if state.segment == nil {
 		state.segment = sha256.New()
 	}
-	// A partially queued Apply must poison the run; publishing its prefix would
-	// otherwise silently lose the rest of the batch.
+	// A partially queued Apply must poison the run (or, under isolation, its
+	// table); publishing its prefix would otherwise silently lose the rest.
 	defer func() {
 		if err != nil {
-			s.fail(err)
+			err = s.settleApply(ctx, state, err)
 		}
 	}()
 	rows, err := stageRecord(state, batch)
 	if err != nil {
-		return receipt, err
+		return receipt, tableFault{err}
 	}
 	defer rows.Release()
 	schemaPayload := ipc.GetSchemaPayload(rows.Schema(), memory.DefaultAllocator)
@@ -92,12 +109,14 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	}
 	if state.queue == nil {
 		state.queue = newUploadQueue()
+		state.ctx, state.cancel = context.WithCancel(s.ctx)
+		state.done = make(chan struct{})
 		s.workers.Add(1)
 		go s.uploadTable(state)
 	}
-	// Both caller cancellation and worker failure must unblock queue pressure.
+	// Caller cancellation and session or table failure must unblock queue pressure.
 	queueCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.ctx, cancel)
+	stop := context.AfterFunc(state.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	started := time.Now()
 	var queueWait time.Duration
@@ -149,7 +168,11 @@ func (s *Sink) validateWrite(state *tableState, batch *arrowbatch.Batch, policy 
 	if mode == filament.WriteReplace {
 		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
 	}
-	return policy.ValidateBatch(batch.Resource, batch)
+	// A batch the planned policy rejects concerns this table's rows only.
+	if err := policy.ValidateBatch(batch.Resource, batch); err != nil {
+		return tableFault{err}
+	}
+	return nil
 }
 
 // fingerprint includes the exact staged schema, operations, ordinals and values.
@@ -243,7 +266,7 @@ func encodeChunks(rows arrow.RecordBatch, schema []byte, limit int, emit func(up
 		return emit(uploadBatch{schema: schema, data: buf.Bytes(), rows: rows.NumRows()})
 	}
 	if rows.NumRows() == 1 {
-		return fmt.Errorf("one row exceeds the %d-byte Arrow request limit", limit)
+		return tableFault{fmt.Errorf("one row exceeds the %d-byte Arrow request limit", limit)}
 	}
 	middle := rows.NumRows() / 2
 	left, right := rows.NewSlice(0, middle), rows.NewSlice(middle, rows.NumRows())
