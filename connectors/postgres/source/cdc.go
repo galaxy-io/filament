@@ -371,13 +371,14 @@ func (s *Source) ensurePublication(ctx context.Context, resources []string) erro
 		return fmt.Errorf("postgres cdc: wal_level is %q, want logical", walLevel)
 	}
 
-	var exists, allTables, inserts, updates, deletes bool
+	var exists, allTables, inserts, updates, deletes, truncates bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname=$1),
 		COALESCE((SELECT puballtables FROM pg_publication WHERE pubname=$1), false),
 		COALESCE((SELECT pubinsert FROM pg_publication WHERE pubname=$1), false),
 		COALESCE((SELECT pubupdate FROM pg_publication WHERE pubname=$1), false),
-		COALESCE((SELECT pubdelete FROM pg_publication WHERE pubname=$1), false)`, s.publication).
-		Scan(&exists, &allTables, &inserts, &updates, &deletes)
+		COALESCE((SELECT pubdelete FROM pg_publication WHERE pubname=$1), false),
+		COALESCE((SELECT pubtruncate FROM pg_publication WHERE pubname=$1), false)`, s.publication).
+		Scan(&exists, &allTables, &inserts, &updates, &deletes, &truncates)
 	if err != nil {
 		return fmt.Errorf("postgres cdc: inspect publication %q: %w", s.publication, err)
 	}
@@ -403,11 +404,11 @@ func (s *Source) ensurePublication(ctx context.Context, resources []string) erro
 		}
 		return nil
 	}
-	if !inserts || !updates || !deletes {
+	if !inserts || !updates || !deletes || !truncates {
 		if !s.managePublication {
-			return fmt.Errorf("postgres cdc: publication %q must publish inserts, updates, and deletes", s.publication)
+			return fmt.Errorf("postgres cdc: publication %q must publish inserts, updates, deletes, and truncates", s.publication)
 		}
-		stmt := "ALTER PUBLICATION " + pgx.Identifier{s.publication}.Sanitize() + " SET (publish = 'insert, update, delete')"
+		stmt := "ALTER PUBLICATION " + pgx.Identifier{s.publication}.Sanitize() + " SET (publish = 'insert, update, delete, truncate')"
 		if _, err := s.pool.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("postgres cdc: configure publication operations: %w", err)
 		}
@@ -458,11 +459,14 @@ func (s *Source) ensurePublication(ctx context.Context, resources []string) erro
 const partitionRootVersion = 130000
 
 // publicationOptions renders the WITH options of a managed publication.
+// Truncate stays in the publish list: omitting it turns truncate
+// publication off, so the decoder never sees the TruncateMessage it
+// rejects and a TRUNCATE would be silently lost.
 func publicationOptions(version int) string {
 	if version < partitionRootVersion {
-		return "publish = 'insert, update, delete'"
+		return "publish = 'insert, update, delete, truncate'"
 	}
-	return "publish = 'insert, update, delete', publish_via_partition_root = true"
+	return "publish = 'insert, update, delete, truncate', publish_via_partition_root = true"
 }
 
 // ensurePartitionRoots turns publish_via_partition_root on. An administrator's
