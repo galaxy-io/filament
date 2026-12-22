@@ -11,6 +11,8 @@ require (
 	github.com/galaxy-io/alchemy/api v0.3.0
 	github.com/galaxy-io/latchkey v0.5.0
 	github.com/galaxy-io/modules/identity v0.4.0
+	github.com/galaxy-io/modules/latchkey v0.2.0
+	github.com/galaxy-io/modules/usage v0.1.0
 	github.com/go-mysql-org/go-mysql v1.15.0
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/google/uuid v1.6.0
@@ -73,6 +75,7 @@ require (
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/gnostic-models v0.7.0 // indirect
+	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/jackc/pgio v1.0.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
