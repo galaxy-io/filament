@@ -1,6 +1,5 @@
 import type { FC } from "react";
 
-import Chip, { ChipSize, ChipVariant } from "@galaxy-io/dls/chips/Chip";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import { EMPTY_VALUE } from "@galaxy-io/dls/utils/format";
 
@@ -25,11 +24,13 @@ const PipelineHistorySchemaChangesColumn: FC<PipelineHistorySchemaChangesColumnP
   }
 
   return (
-    <Chip
-      label={summary.label}
-      variant={summary.isOpen ? ChipVariant.WARNING : ChipVariant.SECONDARY}
-      size={ChipSize.SMALL}
-    />
+    <Text
+      size={TextSize.BODY_SM}
+      variant={summary.isOpen ? TextVariant.WARNING : TextVariant.PRIMARY}
+      lineClamp={1}
+    >
+      {summary.label}
+    </Text>
   );
 };
 
