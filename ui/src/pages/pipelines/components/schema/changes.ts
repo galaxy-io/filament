@@ -69,8 +69,11 @@ const getAlternativeLabel = (
   kind: PipelineSchemaChangeKind,
   type: SchemaColumn["type"] | undefined,
 ): string => {
-  if (kind === PipelineSchemaChangeKind.COLUMN_ADDED) return "Left out";
-  if (kind === PipelineSchemaChangeKind.TABLE_ADDED) return "Ignored";
+  if (
+    kind === PipelineSchemaChangeKind.COLUMN_ADDED ||
+    kind === PipelineSchemaChangeKind.TABLE_ADDED
+  )
+    return "Excluded";
   if (type === "decimal") return "Keep type, round values";
   if (type === "string") return "Keep type, shorten values";
   return "Keep type";

@@ -69,7 +69,7 @@ export const PIPELINE_SCHEMA_CHANGE_KIND_TO_ALTERNATIVE_MAP: Partial<
   Record<PipelineSchemaChangeKind, PipelineSchemaAlternative>
 > = {
   [PipelineSchemaChangeKind.COLUMN_ADDED]: {
-    action: "Leave out",
+    action: "Exclude column",
     undoAction: "Add column",
   },
   [PipelineSchemaChangeKind.TYPE_WIDENED]: {
@@ -77,7 +77,7 @@ export const PIPELINE_SCHEMA_CHANGE_KIND_TO_ALTERNATIVE_MAP: Partial<
     undoAction: "Widen type",
   },
   [PipelineSchemaChangeKind.TABLE_ADDED]: {
-    action: "Ignore table",
+    action: "Exclude table",
     undoAction: "Copy table",
   },
 };
