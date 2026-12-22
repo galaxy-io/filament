@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -17,17 +16,25 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func epochMode(mode filament.WriteMode) bool {
+	return mode == filament.WriteAppend || mode == filament.WriteMerge || mode == filament.WriteUpsert
+}
+
 // EnsureSchema creates resource's typed table from schema (Postgres column types, NOT
-// NULL, primary key), empties it for full-snapshot replace semantics, and prepares the
+// NULL, primary key) without discarding existing rows, and prepares the
 // resource's COPY and fold statements. A pre-existing table gains any new columns
 // (ADD COLUMN IF NOT EXISTS) in legacy mode. With a schema policy enabled, the
-// entire diff is checked before transactional DDL or replace-mode truncation.
+// entire diff is checked before transactional DDL.
 func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmodel.Schema) error {
-	if t.transactionalWrites {
+	if t.transactionalWrites || t.modeFor(resource) == filament.WriteReplace {
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
+
+		if r := t.replacements.tables[resource]; r != nil && r.stage != "" {
+			return fmt.Errorf("postgres sink: cannot re-prepare %q after staging replacement rows", resource)
+		}
 	}
-	if t.transactionalWrites && t.modeFor(resource) != filament.WriteAppend && t.modeFor(resource) != filament.WriteMerge && t.modeFor(resource) != filament.WriteUpsert {
+	if t.transactionalWrites && !epochMode(t.modeFor(resource)) {
 		return filament.ErrEpochMismatch
 	}
 	if t.pool == nil {
@@ -63,10 +70,13 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	ddl += "\n)"
 	mode := t.modeFor(resource)
-	resumable := t.resumableFor(resource)
 	if t.evolution != "" {
-		if err := t.reconcileSchema(ctx, checked, ddl); err != nil {
+		if err := t.reconcileSchema(ctx, &checked, ddl); err != nil {
 			return err
+		}
+		// Retained columns belong to the validation model only.
+		for i := range types {
+			types[i] = checked.Fields[i].Native
 		}
 	} else if err := t.ensureLegacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
 		return err
@@ -77,8 +87,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		qualified: qualified,
 		idents:    idents,
 		types:     types,
-		resumable: resumable || mode == filament.WriteAppend,
-		copier:    map[*arrow.Schema]*copier{},
+	}
+	if mode == filament.WriteReplace && t.evolution == "" {
+		tbl.addColumns = cols
 	}
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {
@@ -145,6 +156,28 @@ FROM unnest($1::text[]) AS t`
 func columnType(f rowmodel.Field, keepNative bool) string {
 	if keepNative && f.Native != "" {
 		return f.Native
+	}
+	if f.Logical == rowmodel.LogicalString && f.Length > 0 {
+		return "varchar(" + strconv.Itoa(f.Length) + ")"
+	}
+	if f.Resolution > 1 {
+		digits := 6
+		for tick := f.Resolution; tick > 1 && digits > 0; tick /= 10 {
+			if tick%10 != 0 {
+				digits = 6
+				break
+			}
+			digits--
+		}
+		suffix := "(" + strconv.Itoa(digits) + ")"
+		switch f.Logical {
+		case rowmodel.LogicalTime:
+			return "time" + suffix
+		case rowmodel.LogicalTimestamp:
+			return "timestamp" + suffix
+		case rowmodel.LogicalTimestampTZ:
+			return "timestamptz" + suffix
+		}
 	}
 	switch f.Logical {
 	case rowmodel.LogicalBool:
@@ -308,6 +341,9 @@ func (t *Sink) installTable(resource string, tbl *table, model rowmodel.Schema) 
 			epoch.previousTables[resource] = t.tables[resource]
 		}
 	}
+	if t.modeFor(resource) == filament.WriteReplace {
+		t.replacements.tables[resource] = &replacement{target: tbl}
+	}
 	t.tables[resource] = tbl
 }
 
@@ -334,12 +370,9 @@ func (t *Sink) ensureLegacySchema(ctx context.Context, resource string, schema r
 	if _, err := exec(ctx, ddl); err != nil {
 		return fmt.Errorf("create %s: %w", qualified, err)
 	}
-	// Only explicit replace mode clears rows from earlier attempts.
+	// Replacement columns are added at publication after the transactional truncate.
 	if t.modeFor(resource) == filament.WriteReplace {
-		// TRUNCATE before any ADD COLUMN so a NOT NULL add lands on an empty table.
-		if _, err := exec(ctx, "TRUNCATE "+qualified); err != nil {
-			return fmt.Errorf("truncate %s: %w", qualified, err)
-		}
+		return nil
 	}
 	if t.transactionalWrites && t.transformedWrite {
 		if err := t.checkTransformColumns(ctx, resource, qualified, schema); err != nil {

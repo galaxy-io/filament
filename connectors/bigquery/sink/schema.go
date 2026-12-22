@@ -17,7 +17,9 @@ const (
 	maxNumericIntegralDigits = 29
 	maxBigNumericScale       = 38
 	maxBigNumericIntegral    = 38
-	maxPrimaryKeyColumns     = 16
+	// Unparameterized BIGNUMERIC has a partial 77th digit in signed 256-bit storage.
+	bigNumericPrecision  = 77
+	maxPrimaryKeyColumns = 16
 )
 
 var datasetPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
@@ -257,6 +259,12 @@ func columnType(field rowmodel.Field) string {
 	case rowmodel.LogicalFloat32, rowmodel.LogicalFloat64:
 		return "FLOAT64"
 	case rowmodel.LogicalDecimal:
+		if field.Native == "bignumeric" && field.Precision == bigNumericPrecision && field.Scale == maxBigNumericScale {
+			return "BIGNUMERIC"
+		}
+		if field.Native == "bignumeric" && field.Precision > 0 && field.Scale >= 0 && field.Scale <= maxBigNumericScale && field.Precision-field.Scale <= maxBigNumericIntegral {
+			return fmt.Sprintf("BIGNUMERIC(%d,%d)", field.Precision, field.Scale)
+		}
 		return decimalType(field.Precision, field.Scale)
 	case rowmodel.LogicalBytes:
 		return "BYTES"

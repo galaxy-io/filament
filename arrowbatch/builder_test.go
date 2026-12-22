@@ -2,6 +2,7 @@ package arrowbatch
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -38,6 +39,59 @@ func testSchema() rowmodel.Schema {
 		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
 		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
 	}}
+}
+
+func TestNullBecauseCountsByChunkColumnAndRule(t *testing.T) {
+	c := &collect{}
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+		{Name: "tax", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+	}}
+	b := NewBuilder(Schema(schema), nil, Options{MaxRows: 2}, c)
+	t.Cleanup(func() {
+		_ = b.Close()
+		for _, chunk := range c.chunks {
+			chunk.Release()
+		}
+	})
+	for _, rule := range []string{"decimal.nan", "decimal.infinity"} {
+		b.NullBecause("decimal.nan")
+		b.NullBecause(rule)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Null()
+	b.Null()
+	if err := b.EndRow(rowmodel.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.chunks) != 2 {
+		t.Fatalf("got %d chunks, want 2", len(c.chunks))
+	}
+	first, second := c.chunks[0], c.chunks[1]
+	want := []Flag{
+		{Column: "amount", Rule: "decimal.nan", Values: 2},
+		{Column: "tax", Rule: "decimal.nan", Values: 1},
+		{Column: "tax", Rule: "decimal.infinity", Values: 1},
+	}
+	if !slices.Equal(first.Flagged, want) || len(second.Flagged) != 0 {
+		t.Fatalf("flags = %+v then %+v", first.Flagged, second.Flagged)
+	}
+	for _, col := range first.Rows().Columns() {
+		if col.NullN() != 2 {
+			t.Fatalf("got %d nulls, want 2", col.NullN())
+		}
+	}
+	first.Rows().Retain()
+	replaced := first.WithRows(first.Rows())
+	defer replaced.Release()
+	if !slices.Equal(replaced.Flagged, want) {
+		t.Fatalf("WithRows lost flags: %+v", replaced.Flagged)
+	}
 }
 
 func TestBuilderFlushesOnMaxRows(t *testing.T) {

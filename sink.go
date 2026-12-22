@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 )
 
 // Sink owns a destination session independently of source execution mode.
@@ -91,6 +92,15 @@ type EpochBounded interface {
 	EpochBoundary(cfg Config) (Boundary, error)
 }
 
+// ReplayBound is the optional sink contract for a sink whose pipeline config
+// can promise a guarantee that only holds when a replay repeats the records
+// it replays, such as exactly-once delivery that skips what a replay already
+// landed. A continuous run whose source does not declare ReplayRepeatable
+// fails planning when RequiresRepeatableReplay reports true.
+type ReplayBound interface {
+	RequiresRepeatableReplay(cfg Config) (bool, error)
+}
+
 // EvidenceSink is the optional sink contract for destination-owned state that
 // a continuous epoch certifies together with its source positions, such as a
 // destination stream's identity and the last offset a commit made durable.
@@ -168,11 +178,22 @@ type SinkSpec struct {
 	Config       ConfigSchema
 	Capabilities SinkCapabilities
 
+	// Types bounds the values this sink can store, independent of any
+	// narrower limits on individual destination columns.
+	Types conform.Profile
+
 	// SchemaField names the pipeline-scoped config field holding where the
 	// sink lands this pipeline's output — a schema, namespace, database, or
 	// key prefix — so the server can default it from the source connection's
 	// normalized name. Empty for sinks without one.
 	SchemaField string
+}
+
+// DestinationProfiler optionally reports live column limits before schema
+// preparation. The name is the resolved destination table. Return an empty
+// destination for a missing table and an error if inspection failed.
+type DestinationProfiler interface {
+	DestinationColumns(ctx context.Context, table string) (conform.Destination, error)
 }
 
 // SinkCapabilities advertises the optional contracts and write modes a sink

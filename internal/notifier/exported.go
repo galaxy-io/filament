@@ -20,6 +20,7 @@ var exported = []struct {
 	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL, events.RunPartial.Name()},
 	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED, events.RunCanceled.Name()},
 	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED, events.RunPaused.Name()},
+	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW, events.SchemaReview.Name()},
 }
 
 // Exported returns the catalog definition of every deliverable event kind.
