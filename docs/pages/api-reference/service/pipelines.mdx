@@ -222,15 +222,17 @@ body carries the event `type` (for example `run.failed`), the `run_id`, and the
 time. `run.completed` adds `records` and `bytes`, and `run.paused` adds
 `committed`.
 
-Three more events report on a continuous pipeline.
+Two more events report on a continuous pipeline.
 `NOTIFIER_EVENT_BATCH_WRITTEN` fires for each batch a continuous run commits
 to a table. Its body is `batch.written` with the `resource`, `records` and
-`bytes`. It fires once per table per batch, so a busy stream sends many.
+`bytes`. It fires once per table per batch, so a busy stream sends many. A
+write that carries no records sends nothing.
 `NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED` fires when a continuous run's worker
 ends with an error. Its body is `stream.attempt_ended` with the `error` text.
 The run itself may be retried or paused afterwards.
-`NOTIFIER_EVENT_SCHEMA_DETECTED` fires when a run sees a schema difference on
-a table. Its body is `schema.detected` with the `resource`, the `side`
+
+`NOTIFIER_EVENT_SCHEMA_DETECTED` fires when a bounded or continuous run sees a
+schema difference on a table. Its body is `schema.detected` with the `resource`, the `side`
 (`source` or `sink`), the `policy` and a list of `changes`. Each change has a
 `kind` such as `add_field` and the `field` it applies to.
 

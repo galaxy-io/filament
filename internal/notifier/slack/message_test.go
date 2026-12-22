@@ -86,6 +86,17 @@ func TestRenderStreamEvents(t *testing.T) {
 	}
 }
 
+func TestFormatChangesBoundsFieldNames(t *testing.T) {
+	changes := make([]change, maxChanges+1)
+	for i := range changes {
+		changes[i] = change{Kind: "add_field", Field: strings.Repeat("x", 3000)}
+	}
+	want := strings.Repeat("add field "+strings.Repeat("x", maxField)+"…, ", maxChanges) + "1 more"
+	if got := formatChanges(changes); got != want {
+		t.Fatalf("formatChanges() is %d characters, want %d", len(got), len(want))
+	}
+}
+
 func TestRenderCoversEveryExportedEvent(t *testing.T) {
 	for _, d := range notifier.Exported() {
 		name := d.Entity + "." + d.Event

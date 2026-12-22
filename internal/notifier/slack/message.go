@@ -77,6 +77,9 @@ const (
 	maxError = 500
 	// maxChanges bounds the schema changes one message lists.
 	maxChanges = 5
+	// maxField bounds one field name in that list, so the section stays
+	// inside Slack's text limit.
+	maxField = 100
 )
 
 const separator = " · "
@@ -155,7 +158,7 @@ func formatChanges(changes []change) string {
 			parts = append(parts, strconv.Itoa(len(changes)-maxChanges)+" more")
 			break
 		}
-		parts = append(parts, strings.TrimSpace(strings.ReplaceAll(c.Kind, "_", " ")+" "+c.Field))
+		parts = append(parts, strings.TrimSpace(strings.ReplaceAll(c.Kind, "_", " ")+" "+truncate(c.Field, maxField)))
 	}
 	return strings.Join(parts, ", ")
 }
