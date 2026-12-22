@@ -62,6 +62,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [Resend](/pages/connectors/sources/resend) | `resend` | Yes | Full |
 | [Sage Intacct](/pages/connectors/sources/sage_intacct) | `sage_intacct` | Yes | Full, incremental (selected resources) |
 | [ServiceTitan](/pages/connectors/sources/servicetitan) | `servicetitan` | No | Full, Incremental |
+| [Shopify](/pages/connectors/sources/shopify) | `shopify` | No | Full, incremental |
 | [Slack](/pages/connectors/sources/slack) | `slack` | No | Full, incremental |
 | [Sentry](/pages/connectors/sources/sentry) | `sentry` | Yes | Full |
 | [Snapchat Ads](/pages/connectors/sources/snapchat_ads) | `snapchat_ads` | Yes | Full |
@@ -543,6 +544,15 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Full, Incremental",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-servicetitan-light.svg"
+  },
+  {
+    "name": "Shopify",
+    "id": "shopify",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/shopify",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-shopify-light.svg"
   },
   {
     "name": "Slack",

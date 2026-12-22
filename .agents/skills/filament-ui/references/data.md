@@ -21,7 +21,7 @@ The transport and the query client belong to the host (`src/host/api/`). Library
 | `host/api/TransportQueryClientProvider.tsx` | `TransportProvider` + `QueryClientProvider`, mounted once in `host/main.tsx` inside `GalaxyProvider`. |
 | `api/utils.ts` | Pagination (`INITIAL_PAGE_PARAM`, `getNextPageParam`), `createListSearchInput` and `createListSortingInput`, the option types `UseInfiniteQueryOptions` and `UseSuspenseQueryOptions`, `InfiniteQueryInput`, and `batchIterable` for streams. |
 | `api/queries/constants.ts` | `PROBE_QUERY_OPTIONS`, `ACTIVE_RUNS_REFETCH_INTERVAL`, `ACTIVE_PIPELINE_RUNS_PAGE_SIZE`. |
-| `utils/errors.ts` | `getErrorMessage(error, fallback)` returns `rawMessage` for a `ConnectError`, so toasts never show the `[code]` prefix. |
+| `utils/errors.ts` | `getErrorMessage(error, fallback)` returns `rawMessage` for a `ConnectError`, so toasts never show the `[code]` prefix. `PermissionDenied` is the one exception and returns `ACCESS_DENIED_MESSAGE`. `mapAccessDeniedError(error)` does the same for an error handed to `useConfirm`. |
 
 ## The query file contract
 
@@ -234,7 +234,7 @@ const handleSave = () => {
 - When the trigger shows no progress of its own (a row menu that closes on select), use `toast.promise(mutateAsync(request), { loading, success, error })`, so one toast goes from "Starting run..." to "Run started" or "Start failed". `usePipelineRun` and the pipelines table's schedule toggle do this. A button with `isLoading` already shows progress, so it keeps plain `mutate` and a toast on settle.
 - Branch on a code with `ConnectError.from(error).code` only when it changes the copy. In `EditConnectionModal` a `Code.Aborted` becomes "Connection changed elsewhere".
 - Otherwise `mutateAsync` only for sequences. `CreatePipelineModalFooter` creates the pipeline, then its version, then each notifier, toasts "Pipeline created without all notifiers" when a later step fails, and still navigates.
-- Deletes go through the DLS `useConfirm` (`@galaxy-io/dls/hooks/useConfirm`), which owns the target, the toasts and the close. See [screens.md](./screens.md).
+- Deletes go through the DLS `useConfirm` (`@galaxy-io/dls/hooks/useConfirm`), which owns the target, the toasts and the close. It words the error itself, so pass `onError: (error) => onError(mapAccessDeniedError(error))`. See [screens.md](./screens.md).
 - Navigate after success only when the thing on screen is gone (a delete) or the result lives elsewhere (a created pipeline opens its canvas).
 
 ## Gotchas that have cost real time

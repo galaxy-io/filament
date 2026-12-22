@@ -281,6 +281,52 @@ func TestCreatePipelineVersionRejectsResourceRequirements(t *testing.T) {
 	}
 }
 
+// A graph in CreatePipeline is the pipeline's first version. A graph that
+// fails validation stores nothing, so no empty pipeline is left behind.
+func TestCreatePipelineWithAGraph(t *testing.T) {
+	ctx := testCtx()
+	api, ids := leverAPI(t)
+	graph := func(resource string) *ingestionv1.PipelineGraph {
+		return &ingestionv1.PipelineGraph{
+			Nodes: []*ingestionv1.PipelineNode{
+				{Id: "src", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, ConnectionId: ids["standard"]},
+				{Id: "snk", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK, ConnectionId: ids["sink"]},
+			},
+			Edges: []*ingestionv1.PipelineEdge{{
+				FromNode: "src", ToNode: "snk", Resource: resource,
+				ReadMode:  ingestionv1.ReadMode_READ_MODE_INCREMENTAL,
+				WriteMode: ingestionv1.WriteMode_WRITE_MODE_UPSERT,
+			}},
+		}
+	}
+
+	if _, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "bad", Graph: graph("audit")})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("an invalid graph: %v, want invalid argument", err)
+	}
+	listed, err := api.ListPipelines(ctx, connect.NewRequest(&ingestionv1.ListPipelinesRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(listed.Msg.GetPipelines()); n != 0 {
+		t.Fatalf("%d pipelines stored after an invalid graph, want 0", n)
+	}
+
+	created, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "orders", Graph: graph("orders")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Msg.GetPipeline().GetCurrentVersion() == nil {
+		t.Error("CreatePipeline did not return the version it saved")
+	}
+	versions, err := api.ListPipelineVersions(ctx, connect.NewRequest(&ingestionv1.ListPipelineVersionsRequest{PipelineId: created.Msg.GetPipeline().GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := versions.Msg.GetVersions(); len(v) != 1 || len(v[0].GetGraph().GetEdges()) != 1 {
+		t.Errorf("versions = %v, want the graph as the first", v)
+	}
+}
+
 // strictSink requires a pipeline-scoped field with no default.
 type strictSink struct{ leverSink }
 
