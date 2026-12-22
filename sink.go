@@ -108,7 +108,8 @@ type EpochBounded interface {
 // replays the epoch from the previous certified positions and resumes the sink
 // with the evidence certified with them. When ResumedEvidence.Repeats is set,
 // the sink can tell which replayed rows it already landed and skip them.
-// Otherwise it lands them all again. An epoch that writes a resource without
+// Otherwise it lands them all again. ResumedEvidence.ThisAttempt tells evidence
+// the current attempt certified from evidence an earlier attempt left. An epoch that writes a resource without
 // evidence, such as one whose sink reported false from KeepsEvidence, drops
 // the resource's evidence, so a later write that keeps evidence starts as it
 // would in a first epoch. A resync, a destination change, or a resource that
@@ -147,6 +148,11 @@ type ResumedEvidence struct {
 	// replays, and a source without strict order can interleave its domains
 	// differently, so without Repeats the sink lands every replayed row.
 	Repeats bool
+	// ThisAttempt reports that an earlier epoch of the current attempt
+	// certified Evidence. It is false for evidence an earlier attempt
+	// certified, which a worker of that attempt that has not stopped yet may
+	// still be writing past.
+	ThisAttempt bool
 }
 
 // SinkSpec is a sink's self-description: identity, config schema, and

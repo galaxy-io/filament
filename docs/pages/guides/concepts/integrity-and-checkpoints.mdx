@@ -6,6 +6,7 @@ description: "How Filament knows a batch arrived unchanged, and where a run star
 
 These two ideas answer different questions.
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Integrity</div>
@@ -16,11 +17,18 @@ These two ideas answer different questions.
     <p>After a run stops, where is it safe to start reading again?</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Integrity**: Did the batch change while it moved through Filament and into the sink?
+  - **Checkpoints**: After a run stops, where is it safe to start reading again?
+</Visibility>
 
 ## Integrity
 
 Filament takes a checksum of every batch just before the sink receives it. The sink takes its own checksum at the last moment it holds the batch. If the two differ, the run fails.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="A batch is checksummed by the pipeline, then by the sink, and the two are compared">
   <div className="gx-flow-group">
     <div className="gx-flow-label">Every batch</div>
@@ -33,6 +41,13 @@ Filament takes a checksum of every batch just before the sink receives it. The s
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  A batch is checksummed by the pipeline, then by the sink, and the two are compared.
+
+  1. Every batch: Batch (checksum taken), Sink (checksum taken again), Compare (a mismatch fails the run)
+</Visibility>
 
 - The check covers values, nulls, row order, column order and operations. It isn't a row count.
 - Some sinks also checksum the exact bytes they send.

@@ -4,7 +4,7 @@ Three kinds of form exist in Filament. Pick the lightest one that fits.
 
 | Form | State | Example |
 |---|---|---|
-| A few fields saved by one button | `useState<XState>` in the component | `pages/pipelines/settings/PipelineSettingsPageGeneral.tsx`, `pages/settings/components/team/SettingsTeamInviteModal.tsx`, `pages/pipelines/components/notifier/PipelineNotifierForm.tsx` |
+| A few fields saved by one button | `useState<XState>` in the component | `pages/pipelines/settings/PipelineSettingsPageGeneral.tsx`, `pages/pipelines/components/notifier/PipelineNotifierForm.tsx` |
 | Fields generated from a connector's schema | `ConnectionFormProvider` reducer + `components/fields/*` | `pages/connections/components/form/` |
 | A multi-step wizard or a graph editor with cross-field rules | a provider folder with actions, reducer and derived state | `pages/pipelines/components/create/`, `pages/pipelines/canvas/providers/canvas/` |
 
@@ -284,7 +284,7 @@ Rules.
 ```
 
 - DLS `Drawer` and `Modal` freeze their children through the exit animation, so there is no retain hook.
-- `useOverlaySession(isOpen)` in `src/hooks/useOverlaySession.ts` returns a key that is `0` before the first open and increments on every open. A modal renders nothing while it is `0`, then passes it as `key` to its provider so each open starts clean.
+- `useOverlaySession(isOpen)` from `@galaxy-io/dls/hooks/useOverlaySession` returns a key that is `0` before the first open and increments on every open. A modal renders nothing while it is `0`, then passes it as `key` to its provider so each open starts clean.
 
 ```tsx
 const CreatePipelineModal: FC<CreatePipelineModalProps> = ({ isOpen, onClose }) => {
@@ -307,7 +307,7 @@ const CreatePipelineModal: FC<CreatePipelineModalProps> = ({ isOpen, onClose }) 
 - A closed overlay fetches nothing. `CreatePipelineModalProvider` passes `isOpen` to `useCreatePipelineResources`, which folds it into every `enabled`.
 - `ConnectionDrawer` needs no session key because it holds no form state. It fetches by `connectionId` with `enabled: !!connectionId, retry: false`.
 - Overlays close with `replace: true`.
-- Page-local dialogs follow the same contract. `SettingsTeamInviteModal` and `SettingsServiceAccountsCreateDialog` stay mounted with `isOpen`, and their page keys them with `useOverlaySession(isOpen)` so each open starts fresh.
+- Page-local dialogs follow the same contract. `PipelineRunModal` and `ConnectionDrawer` stay mounted with `isOpen`, and key their content with `useOverlaySession(isOpen)` so each open starts fresh.
 - An overlay that swaps between two `Modal`s on a URL record (the create-connection selector and configure steps) holds that record through the exit with `useOverlayRecord(isOpen, value)` from `hooks/useOverlayRecord.ts`. It takes primitives only, keeps the last value while closed, and follows the URL while open. A single `Modal` needs nothing, because the DLS keeps its last children through the exit.
 
 ## Effects
@@ -315,20 +315,39 @@ const CreatePipelineModal: FC<CreatePipelineModalProps> = ({ isOpen, onClose }) 
 No `.tsx` file calls `useEffect` or `useLayoutEffect`. An effect lives in a named `hooks/useX.ts` that syncs one external system and is exported as `export const useX`.
 
 ```ts
-export const usePipelineRunNow = (isTicking: boolean) => {
-  const [now, setNow] = useState(() => Date.now());
+import { useEffect, useRef } from "react";
+
+import {
+  getObservabilityWheelDeltaPx,
+  isObservabilityScrolledToEnd,
+} from "@/pages/observability/utils";
+
+export const useObservabilityScrollTakeover = (isEnabled: boolean) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const takeoverRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (!isTicking) return;
-    const interval = setInterval(() => setNow(Date.now()), PIPELINE_RUN_DURATION_TICK_MS);
-    return () => clearInterval(interval);
-  }, [isTicking]);
+    const scroll = scrollRef.current;
+    if (!isEnabled || scroll === null) return;
 
-  return now;
+    const handleWheel = (event: WheelEvent) => {
+      const takeover = takeoverRef.current;
+      if (event.deltaY <= 0 || event.ctrlKey || takeover === null) return;
+      if (!(event.target instanceof Node) || !takeover.contains(event.target)) return;
+      if (isObservabilityScrolledToEnd(scroll)) return;
+      event.preventDefault();
+      scroll.scrollBy({ top: getObservabilityWheelDeltaPx(event, scroll.clientHeight) });
+    };
+
+    scroll.addEventListener("wheel", handleWheel, { passive: false });
+    return () => scroll.removeEventListener("wheel", handleWheel);
+  }, [isEnabled]);
+
+  return { scrollRef, takeoverRef };
 };
 ```
 
-The others are `usePipelineCanvasSelectionReveal` (the xyflow viewport), `usePipelineCanvasNodeIslandMeasurements`, `usePipelineCanvasRoutesVirtualizer` and the host's `useAuthLayoutAsideField`. State that only mirrors props or server data is never an effect. Seed it lazily, re-seed during render, or remount with `key`.
+The others are `usePipelineCanvasSelectionReveal` (the xyflow viewport), `usePipelineCanvasNodeIslandMeasurements` and `usePipelineCanvasRoutesVirtualizer`. A clock is not an effect of ours: `useNow` from the DLS ticks on a shared timer, and only the component that needs it subscribes (`PipelineRunDurationLive`). State that only mirrors props or server data is never an effect. Seed it lazily, re-seed during render, or remount with `key`.
 
 ## Wizard composition
 

@@ -1,5 +1,7 @@
 import { type FC, useCallback } from "react";
 
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
+
 import { ConnectorKind } from "@/gen/ingestion/v1/common_pb";
 import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
@@ -10,7 +12,6 @@ import { useFilamentSearchUpdate } from "@/module/hooks";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 
 import { useOverlayRecord } from "@/hooks/useOverlayRecord";
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 interface CreateConnectionModalProps {
   isOpen: boolean;

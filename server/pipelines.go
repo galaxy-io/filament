@@ -22,7 +22,10 @@ import (
 	scheduledomain "github.com/galaxy-io/filament/internal/schedule"
 )
 
-// CreatePipeline stores a new pipeline and assigns its id.
+// CreatePipeline stores a new pipeline and assigns its id. A graph in the
+// request is validated before anything is stored and saved as the first
+// version, so a caller who may create but not update a pipeline is never left
+// with an empty one.
 func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingestionv1.CreatePipelineRequest]) (*connect.Response[ingestionv1.CreatePipelineResponse], error) {
 	tenant, err := tenantFromContext(ctx)
 	if err != nil {
@@ -51,6 +54,9 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 	}
 	var schedule *filament.ScheduleState
 	if config := req.Msg.GetSchedule(); config != nil {
+		if err := a.requireScheduleInvoke(ctx, id); err != nil {
+			return nil, err
+		}
 		if a.schedules == nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("schedule store is not configured"))
 		}
@@ -60,6 +66,13 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 		}
 		schedule = &state
 	}
+	// The graph is validated last of the checks, since it asks the connectors.
+	graph := req.Msg.GetGraph()
+	if graph != nil {
+		if err := a.prepareGraph(ctx, tenant, graph, execution); err != nil {
+			return nil, err
+		}
+	}
 	var created *ingestionv1.Pipeline
 	if a.schedules != nil {
 		created, err = a.schedules.CreatePipelineWithSchedule(ctx, pipeline, schedule)
@@ -68,6 +81,25 @@ func (a *Server) CreatePipeline(ctx context.Context, req *connect.Request[ingest
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if graph != nil {
+		caller, _ := identity.CallerFrom(ctx)
+		version, err := a.store.CreatePipelineVersion(ctx, tenant, id, &ingestionv1.PipelineVersion{Graph: graph, CreatedByUserId: caller.ID})
+		if err != nil {
+			// The pipeline is stored first, so it goes again rather than stay
+			// empty behind the error, even if the request was cancelled.
+			if deleteErr := a.store.DeletePipeline(context.WithoutCancel(ctx), tenant, id); deleteErr != nil {
+				err = errors.Join(err, fmt.Errorf("delete pipeline %s: %w", id, deleteErr))
+			}
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		created.CurrentVersion = version
+		// The schedule's pre-created rows compile the version just saved.
+		if schedule != nil {
+			if st, err := a.schedules.LoadPipelineSchedule(ctx, tenant, id); err == nil {
+				a.reconcileScheduledRunsBestEffort(ctx, st)
+			}
+		}
 	}
 	res := &ingestionv1.CreatePipelineResponse{Pipeline: created}
 	if schedule != nil {
@@ -104,19 +136,6 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 	if graph == nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("graph is required"))
 	}
-	nodes, edges := graph.GetNodes(), graph.GetEdges()
-	if err := validateCursorConfigs(edges); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	if err := validateColumnSelections(edges); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	if err := validatePartitionSelections(edges); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	if err := validateSinkConfigs(edges); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
 	pipeline, err := a.store.LoadPipeline(ctx, tenant, req.Msg.GetPipelineId())
 	if errors.Is(err, filament.ErrNotFound) {
 		return nil, connect.NewError(connect.CodeNotFound, err)
@@ -130,37 +149,17 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 	if err := a.validateExecution(pipeline.GetExecutionMode()); err != nil {
 		return nil, err
 	}
-	validationCtx, cancel := context.WithTimeout(ctx, resourceColumnsRPCTimeout)
-	defer cancel()
-	validation, err := a.validatePipelineGraph(validationCtx, pipeline.GetTenantId(), nodes, edges, pipeline.GetExecutionMode())
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := a.prepareGraph(ctx, tenant, graph, pipeline.GetExecutionMode()); err != nil {
+		return nil, err
 	}
-	if !validation.GetValid() {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("pipeline graph is invalid: %s", pipelineValidationMessage(validation)))
-	}
-	// Validation resolved each edge's execution mode. A pipeline can hold both
-	// when its source splits execution per resource.
-	bounded := make([]*ingestionv1.PipelineEdge, 0, len(edges))
-	for i, edge := range edges {
-		if validation.GetEdges()[i].GetEffectiveExecutionMode() != ingestionv1.ExecutionMode_EXECUTION_MODE_CONTINUOUS {
-			bounded = append(bounded, edge)
-		} else if edge.GetWriteMode() == ingestionv1.WriteMode_WRITE_MODE_UNSPECIFIED {
-			edge.WriteMode = ingestionv1.WriteMode_WRITE_MODE_APPEND
-		}
-	}
-	if err := a.normalizeEdgeModes(ctx, tenant, nodes, bounded); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
-	}
-	a.defaultSinkSchemas(ctx, tenant, nodes, edges)
 	caller, _ := identity.CallerFrom(ctx)
 	ctx = resolution.WithBase(ctx, req.Msg.ExpectedVersionId)
-	v, err := a.store.CreatePipelineVersion(ctx, tenant, req.Msg.GetPipelineId(), &ingestionv1.PipelineVersion{Graph: graph, CreatedByUserId: string(caller.ID)})
+	v, err := a.store.CreatePipelineVersion(ctx, tenant, req.Msg.GetPipelineId(), &ingestionv1.PipelineVersion{Graph: graph, CreatedByUserId: caller.ID})
 	if errors.Is(err, resolution.ErrStale) {
 		return nil, connect.NewError(connect.CodeAborted, err)
 	}
 	// A new version can change the routes a scheduled occurrence compiles into
-	// (or make the pipeline compilable for the first time) — refresh the
+	// (or make the pipeline compilable for the first time), so refresh the
 	// schedule's pre-created rows to match.
 	if err == nil && a.schedules != nil {
 		if st, scheduleErr := a.schedules.LoadPipelineSchedule(ctx, tenant, req.Msg.GetPipelineId()); scheduleErr == nil {
@@ -174,6 +173,44 @@ func (a *Server) CreatePipelineVersion(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return connect.NewResponse(&ingestionv1.CreatePipelineVersionResponse{Version: v}), nil
+}
+
+// prepareGraph validates graph for a pipeline of execution in tenant and
+// makes its defaults explicit, as a version stores it. Its errors are
+// Connect errors.
+func (a *Server) prepareGraph(ctx context.Context, tenant filament.TenantID, graph *ingestionv1.PipelineGraph, execution ingestionv1.ExecutionMode) error {
+	nodes, edges := graph.GetNodes(), graph.GetEdges()
+	for _, validate := range []func([]*ingestionv1.PipelineEdge) error{
+		validateCursorConfigs, validateColumnSelections, validatePartitionSelections, validateSinkConfigs,
+	} {
+		if err := validate(edges); err != nil {
+			return connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
+	validationCtx, cancel := context.WithTimeout(ctx, resourceColumnsRPCTimeout)
+	defer cancel()
+	validation, err := a.validatePipelineGraph(validationCtx, string(tenant), nodes, edges, execution)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if !validation.GetValid() {
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("pipeline graph is invalid: %s", pipelineValidationMessage(validation)))
+	}
+	// Validation resolved each edge's execution mode. A pipeline can hold both
+	// when its source splits execution per resource.
+	bounded := make([]*ingestionv1.PipelineEdge, 0, len(edges))
+	for i, edge := range edges {
+		if validation.GetEdges()[i].GetEffectiveExecutionMode() != ingestionv1.ExecutionMode_EXECUTION_MODE_CONTINUOUS {
+			bounded = append(bounded, edge)
+		} else if edge.GetWriteMode() == ingestionv1.WriteMode_WRITE_MODE_UNSPECIFIED {
+			edge.WriteMode = ingestionv1.WriteMode_WRITE_MODE_APPEND
+		}
+	}
+	if err := a.normalizeEdgeModes(ctx, tenant, nodes, bounded); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	a.defaultSinkSchemas(ctx, tenant, nodes, edges)
+	return nil
 }
 
 // normalizeEdgeModes makes defaults explicit, validates the available levers,
