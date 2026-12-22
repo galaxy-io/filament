@@ -34,6 +34,11 @@ type Sink struct {
 	policies          map[string]filament.WritePolicy
 	written           atomic.Int64
 
+	// isolate is set when the run isolates resource failures. Only then does
+	// lifecycle gate Apply, so a strict run behaves exactly as before.
+	isolate   bool
+	lifecycle sinkstate.Lifecycle
+
 	// tables is populated entirely during the engine's pre-extract EnsureSchema pass
 	// (sequential), then only read by concurrent Write calls — no lock needed.
 	tables map[string]*table
@@ -144,6 +149,8 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	t.policies = run.WritePolicies
 	t.written.Store(0)
 	t.tables = map[string]*table{}
+	t.isolate = run.Options.IsolateResourceFailures
+	t.lifecycle = sinkstate.Lifecycle{}
 
 	bootstrap := *mc
 	bootstrap.DBName = ""
@@ -173,17 +180,39 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 		db.SetMaxOpenConns(max(n, 4))
 	}
 	t.db = db
+	if t.isolate {
+		t.lifecycle.Open()
+	}
+	return nil
+}
+
+// Begin admits the run's single write and, under isolation, opens the
+// lifecycle that tracks resource and session failures.
+func (t *Sink) Begin(ctx context.Context) error {
+	if err := t.SingleWrite.Begin(ctx); err != nil {
+		return err
+	}
+	if t.isolate {
+		return t.lifecycle.MarkBegun()
+	}
 	return nil
 }
 
 // Commit confirms batches that are already durable. Close releases the pool.
+// Under isolation a session failure rejects the commit.
 func (t *Sink) Commit(context.Context) error {
+	if t.isolate {
+		return t.lifecycle.MarkCommitted()
+	}
 	return nil
 }
 
 // Abort clears only non-resumable replacement tables. Durable append, merge,
 // and upsert effects must survive cleanup of a later failed write.
 func (t *Sink) Abort(ctx context.Context) error {
+	if t.isolate {
+		_ = t.lifecycle.MarkAborted()
+	}
 	if t.db == nil {
 		return nil
 	}

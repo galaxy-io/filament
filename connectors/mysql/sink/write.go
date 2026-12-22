@@ -9,13 +9,27 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sinkstate"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // Apply validates the batch against the run's write policy, then routes it:
 // replace and append load into the table, upsert loads with REPLACE, merge
-// applies the change stream in order.
-func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+// applies the change stream in order. Under isolation a failure confined to
+// the batch's table is returned as a *filament.ResourceError and blocks only
+// that table; any other failure ends the session.
+func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
+	if !t.isolate {
+		return t.apply(ctx, b, opts)
+	}
+	defer func() { result = t.settleApply(b.Resource, result) }()
+	if err := t.lifecycle.CheckApplyResource(b.Resource); err != nil {
+		return filament.WriteReceipt{}, err
+	}
+	return t.apply(ctx, b, opts)
+}
+
+func (t *Sink) apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
 	if t.db == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: write before open")
 	}
@@ -24,26 +38,19 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 		return filament.WriteReceipt{}, fmt.Errorf("mysql sink: no schema ensured for resource %q", b.Resource)
 	}
 	switch opts.Policy.Capability.Mode {
-	case filament.WriteReplace:
-		policy := opts.Policy
-		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
-		if err := policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
-		}
-		return t.write(ctx, tbl, b, false)
-	case filament.WriteAppend:
-		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+	case filament.WriteReplace, filament.WriteAppend:
+		if err := sinkstate.ValidateBatch(t.Name(), opts.Policy, b, t.isolate); err != nil {
+			return filament.WriteReceipt{}, err
 		}
 		return t.write(ctx, tbl, b, false)
 	case filament.WriteUpsert:
-		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+		if err := sinkstate.ValidateBatch(t.Name(), opts.Policy, b, t.isolate); err != nil {
+			return filament.WriteReceipt{}, err
 		}
 		return t.write(ctx, tbl, b, true)
 	case filament.WriteMerge:
-		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("mysql sink: %w", err)
+		if err := sinkstate.ValidateBatch(t.Name(), opts.Policy, b, t.isolate); err != nil {
+			return filament.WriteReceipt{}, err
 		}
 		return t.writeMerge(ctx, tbl, b)
 	default:
@@ -93,7 +100,7 @@ func (tbl *table) load(ctx context.Context, x execer, b *arrowbatch.Batch, sel [
 	}
 	if !replace { // with REPLACE a duplicate is the point and counts twice
 		if landed, err := res.RowsAffected(); err == nil && landed != int64(n) {
-			return 0, 0, fmt.Errorf("mysql sink: load %s seq %d: %d of %d rows landed (duplicate keys?)", b.Resource, b.Seq, landed, n)
+			return 0, 0, &rowsSkipped{fmt.Sprintf("mysql sink: load %s seq %d: %d of %d rows landed (duplicate keys?)", b.Resource, b.Seq, landed, n)}
 		}
 	}
 	if err := firstWarning(ctx, x); err != nil {
@@ -114,11 +121,11 @@ func firstWarning(ctx context.Context, x execer) error {
 		return rows.Err()
 	}
 	var level, msg string
-	var code int
+	var code uint16
 	if err := rows.Scan(&level, &code, &msg); err != nil {
 		return err
 	}
-	return fmt.Errorf("%s %d: %s", strings.ToLower(level), code, msg)
+	return &loadWarning{level: strings.ToLower(level), code: code, msg: msg}
 }
 
 // write loads the whole batch; replace makes duplicate keys overwrite, the
