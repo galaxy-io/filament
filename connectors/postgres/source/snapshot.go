@@ -19,10 +19,20 @@ import (
 // Parallelism) into the shared sink under one exported snapshot; paging within a
 // shard stays sequential. The first shard error cancels the rest and is returned.
 func (s *Source) Extract(ctx context.Context, sink arrowbatch.Inlet, opts filament.ExtractOpts) error {
-	shards, err := s.planShards(ctx, opts.Resources, opts.Parallelism)
-	if err != nil {
-		return err
+	// Plan table by table so one table's failure (a missing relation, no
+	// privilege) is contained under isolation instead of failing the plan.
+	var shards []shard
+	for _, table := range opts.Resources {
+		planned, err := s.planShards(ctx, []string{table}, opts.Parallelism)
+		if err != nil {
+			if err := contain(ctx, sink, table, err); err != nil {
+				return err
+			}
+			continue
+		}
+		shards = append(shards, planned...)
 	}
+	isolate := isolating(sink)
 
 	// Sequential path: one worker reads each shard in turn inside one snapshot,
 	// so a row moving between partitions mid-read is seen exactly once.
@@ -33,8 +43,13 @@ func (s *Source) Extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 		}
 		defer snap.close(ctx)
 		for _, sh := range shards {
-			if err := s.extractShard(ctx, sink, snap.tx, sh, opts.Limit); err != nil {
-				return fmt.Errorf("extract %q: %w", sh.table, err)
+			err := withSavepoint(ctx, snap.tx, isolate, func(q querier) error {
+				return s.extractShard(ctx, sink, q, sh, opts.Limit)
+			})
+			if err != nil {
+				if err := contain(ctx, sink, sh.table, fmt.Errorf("extract %q: %w", sh.table, err)); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -65,7 +80,8 @@ func (s *Source) Extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 			case <-ctx.Done():
 				return // a sibling already failed; stop launching work
 			}
-			if err := s.extractShardSnapshot(ctx, sink, snap, sh, opts.Limit); err != nil {
+			err := s.extractShardSnapshot(ctx, sink, snap, sh, opts.Limit)
+			if err = contain(ctx, sink, sh.table, err); err != nil {
 				errOnce.Do(func() {
 					firstErr = fmt.Errorf("extract %q: %w", sh.table, err)
 					cancel() // stop the other readers

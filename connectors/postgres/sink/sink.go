@@ -29,8 +29,11 @@ type Sink struct {
 	evolution           schema.Policy
 	transactionalWrites bool
 	transformedWrite    bool
-	writeMu             sync.Mutex
-	session             writeSession
+	// isolate is set when the run isolates resource failures and every write
+	// is batch-durable, so one table's failure leaves the others untouched.
+	isolate bool
+	writeMu sync.Mutex
+	session writeSession
 
 	pool              *pgxpool.Pool
 	run               filament.RunID
@@ -142,6 +145,7 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 			}
 		}
 	}
+	t.isolate = run.Options.IsolateResourceFailures && !t.transactionalWrites
 	if err := t.open(ctx, run); err != nil {
 		return err
 	}
