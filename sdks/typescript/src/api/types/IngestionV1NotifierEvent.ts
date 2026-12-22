@@ -12,5 +12,6 @@ export const IngestionV1NotifierEvent = {
     NotifierEventRunPartial: "NOTIFIER_EVENT_RUN_PARTIAL",
     NotifierEventRunCanceled: "NOTIFIER_EVENT_RUN_CANCELED",
     NotifierEventRunPaused: "NOTIFIER_EVENT_RUN_PAUSED",
+    NotifierEventSchemaReview: "NOTIFIER_EVENT_SCHEMA_REVIEW",
 } as const;
 export type IngestionV1NotifierEvent = (typeof IngestionV1NotifierEvent)[keyof typeof IngestionV1NotifierEvent];
