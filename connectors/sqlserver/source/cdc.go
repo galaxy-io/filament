@@ -809,7 +809,7 @@ ORDER BY ddl_lsn`, ct.t.qualified)
 	}
 	patterns := make(map[string]*regexp.Regexp, len(eligible))
 	for _, name := range eligible {
-		patterns[name] = nullableAddPattern(s.schema, ct.t.name, name)
+		patterns[name] = columnChangePattern(s.schema, ct.t.name, name)
 	}
 	var history []ddlHistoryEntry
 	for rows.Next() {
@@ -844,13 +844,24 @@ ORDER BY ddl_lsn`, ct.t.qualified)
 }
 
 func nullableAddPattern(schema, table, column string) *regexp.Regexp {
-	identifier := func(name string) string { return regexp.QuoteMeta(quoteIdent(name)) }
 	const typeName = `(?:\[(?:[^\]]|\]\])+\]|[A-Za-z_][A-Za-z0-9_$#@]*)`
 	const typeArgs = `(?:\s*\(\s*(?:max|[0-9]+)(?:\s*,\s*[0-9]+)?\s*\))?`
 	return regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+` +
-		identifier(schema) + `\s*\.\s*` + identifier(table) +
-		`\s+ADD\s+` + identifier(column) + `\s+` + typeName + typeArgs +
+		sqlIdentifierPattern(schema) + `\s*\.\s*` + sqlIdentifierPattern(table) +
+		`\s+ADD\s+(?-i:` + sqlIdentifierPattern(column) + `)\s+` + typeName + typeArgs +
 		`\s+NULL\s*;?\s*$`)
+}
+
+func columnChangePattern(schema, table, column string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+` +
+		sqlIdentifierPattern(schema) + `\s*\.\s*` + sqlIdentifierPattern(table) +
+		`\s+(?:ADD|DROP(?:\s+COLUMN)?)\s+(?-i:` + sqlIdentifierPattern(column) + `)(?:\s|;|$)`)
+}
+
+func sqlIdentifierPattern(name string) string {
+	quoted := regexp.QuoteMeta(quoteIdent(name))
+	unquoted := regexp.QuoteMeta(name)
+	return `(?:` + quoted + `|` + unquoted + `)`
 }
 
 func nullableAddLSNs(schema, table string, instanceStart lsn, missing []string, columns []column, history []ddlHistoryEntry) map[string]lsn {
@@ -866,14 +877,16 @@ func nullableAddLSNs(schema, table string, instanceStart lsn, missing []string, 
 	lsns := make(map[string]lsn, len(eligible))
 	counts := make(map[string]int, len(eligible))
 	patterns := make(map[string]*regexp.Regexp, len(eligible))
+	adds := make(map[string]*regexp.Regexp, len(eligible))
 	for name := range eligible {
-		patterns[name] = nullableAddPattern(schema, table, name)
+		patterns[name] = columnChangePattern(schema, table, name)
+		adds[name] = nullableAddPattern(schema, table, name)
 	}
 	for _, entry := range history {
 		for name, pattern := range patterns {
 			if pattern.MatchString(entry.command) {
 				counts[name]++
-				if counts[name] == 1 && entry.lsn.compare(instanceStart) > 0 {
+				if counts[name] == 1 && adds[name].MatchString(entry.command) && entry.lsn.compare(instanceStart) > 0 {
 					lsns[name] = entry.lsn
 				} else {
 					delete(lsns, name)

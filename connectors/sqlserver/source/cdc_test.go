@@ -216,6 +216,67 @@ func TestMissingColumnWithDefaultOrNotNullFailsClosed(t *testing.T) {
 	}
 }
 
+func TestAddedDefaultThenDroppedAndReaddedColumnFailsClosed(t *testing.T) {
+	tbl := cdcTestTable("id", "tier")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"tier"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"tier"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000018000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [tier] varchar(10) NULL DEFAULT ('x')"},
+			{lsn: mustLSN(t, "00000019000000000001"), command: "ALTER TABLE [dbo].[orders] DROP COLUMN [tier]"},
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [tier] varchar(10) NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit = %v, want the existing unknown-value error", err)
+	}
+}
+
+func TestNullableAddColumnNameMatchIsCaseSensitive(t *testing.T) {
+	tbl := cdcTestTable("id", "Added")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"Added"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"Added"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [added] varchar(10) NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit = %v, want the existing unknown-value error", err)
+	}
+}
+
+func TestUnbracketedNullableAddEmitsNullAndRotates(t *testing.T) {
+	tbl := cdcTestTable("id", "tier")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	next := instance(t, "dbo_orders_v2", "00000030000000000001", "id", "tier")
+	plan, err := planRead(tbl, []captureInstance{old, next}, old.start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.nullBeforeAdd = nullableAddLSNs("dbo", "orders", old.start, plan.uncaptured, tbl.cols, []ddlHistoryEntry{
+		{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE dbo.orders ADD tier varchar(10) NULL"},
+	})
+	w, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(w.vals, ","); got != "i32:7,null" {
+		t.Fatalf("emitted %q, want id and NULL", got)
+	}
+	nextPlan, err := planRead(tbl, []captureInstance{old, next}, plan.stop)
+	if err != nil || nextPlan.inst.name != next.name {
+		t.Fatalf("plan after rotation = %+v, %v", nextPlan, err)
+	}
+}
+
 func TestAmbiguousColumnAddFailsClosed(t *testing.T) {
 	tbl := cdcTestTable("id", "added")
 	tbl.cols[1].nullable = true

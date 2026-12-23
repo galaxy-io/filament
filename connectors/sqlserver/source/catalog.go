@@ -35,7 +35,8 @@ func (s *Source) tableMeta(ctx context.Context, name string) (*table, error) {
 	const q = `
 SELECT c.name,
 	CASE WHEN t.is_assembly_type = 1 THEN t.name ELSE bt.name END,
-	c.max_length, c.precision, c.scale, c.is_nullable, c.default_object_id <> 0,
+	c.max_length, c.precision, c.scale, c.is_nullable,
+	CASE WHEN c.default_object_id <> 0 THEN 1 ELSE 0 END,
 	COALESCE(ic.key_ordinal, 0), COALESCE(c.collation_name, N''), c.is_computed
 FROM sys.columns c
 LEFT JOIN sys.types t ON t.user_type_id = c.user_type_id
