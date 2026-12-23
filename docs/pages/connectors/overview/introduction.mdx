@@ -39,8 +39,8 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [FRED](/pages/connectors/sources/fred) | `fred` | Yes | Full |
 | [GitHub](/pages/connectors/sources/github) | `github` | No | Full, incremental |
 | [GitLab](/pages/connectors/sources/gitlab) | `gitlab` | Yes | Full, incremental |
-| [Google Search Console](/pages/connectors/sources/google-search-console) | `google_search_console` | Yes | Full |
 | [Gong](/pages/connectors/sources/gong) | `gong` | Yes | Full |
+| [Google Search Console](/pages/connectors/sources/google_search_console) | `google_search_console` | Yes | Full |
 | [Granola](/pages/connectors/sources/granola) | `granola` | Yes | Full, incremental |
 | [HeyReach](/pages/connectors/sources/heyreach) | `heyreach` | Yes | Full |
 | [HubSpot](/pages/connectors/sources/hubspot) | `hubspot` | Yes | Full, incremental |
@@ -348,6 +348,15 @@ export const CONNECTORS = [
     "preview": true,
     "note": "Full",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-gong-light.svg"
+  },
+  {
+    "name": "Google Search Console",
+    "id": "google_search_console",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/google_search_console",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-google-search-console-light.svg"
   },
   {
     "name": "Granola",

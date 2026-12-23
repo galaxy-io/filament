@@ -1,0 +1,103 @@
+---
+title: "Google Search Console source connector"
+sidebarTitle: "Google Search Console"
+description: "Read verified sites, sitemaps and search performance from Google Search Console with Filament."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-google-search-console-dark.svg"
+---
+
+Connector ID `google_search_console`
+
+The Google Search Console source reads verified sites, their sitemaps and daily
+search performance from the
+[Search Console API](https://developers.google.com/webmaster-tools).
+It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
+targets API version `v1`. This connector is in preview. Live checks have read
+sites but have not yet returned sitemap or search performance rows.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Google Search Console** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-search-console --source-connector google_search_console
+    ```
+
+    Add a flag for each connection setting below. A setting such as `client_id` becomes `--source-client-id`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `client_id` | Connection | | Required. Google OAuth client ID. |
+| `client_secret` | Connection | | Required. Secret. Secret of the same OAuth client. |
+| `refresh_token` | Connection | | Required. Secret. Refresh token authorized with the read-only Search Console scope. |
+| `base_url` | Connection | `https://searchconsole.googleapis.com` | API base URL. Leave it at the default. |
+| `start_date` | Pipeline | `2026-01-01` | First day of `search_analytics` to read, as `YYYY-MM-DD`. |
+| `end_date` | Pipeline | | Required. Last day of `search_analytics` to read, as `YYYY-MM-DD`. |
+
+In Google Cloud, enable the Search Console API and create an OAuth client.
+Authorize it with the `https://www.googleapis.com/auth/webmasters.readonly` scope
+as a user who can access your sites, and keep the refresh token. Google expires
+refresh tokens after seven days while an external app's publishing status is
+**Testing**, so publish the app before you schedule runs. See
+[Google OAuth](https://developers.google.com/identity/protocols/oauth2).
+
+Both dates are inclusive and use Pacific time. Connection testing lists your
+sites.
+
+## Resources
+
+All resources are selected by default.
+
+<div className="gx-table-fit">
+
+| Resource | Endpoint | Parent | Notes |
+|---|---|---|---|
+| `sites` | `GET /webmasters/v3/sites` | | Domain and URL-prefix properties. Unverified properties are skipped. |
+| `sitemaps` | `GET /webmasters/v3/sites/{site_url}/sitemaps` | `sites` | Submitted sitemaps with their status, warnings and errors. |
+| `search_analytics` | `POST /webmasters/v3/sites/{site_url}/searchAnalytics/query` | `sites` | Clicks, impressions, click-through rate and average position. |
+
+</div>
+
+`search_analytics` has one row per site, date, query, page, country and device,
+and those columns are its key. Sites are keyed by `site_url`, and sitemaps by
+`site_url` and `path`. Every resource includes a `raw` column for unmapped fields.
+
+### Coverage limits
+
+| | |
+| --- | --- |
+| **Top rows only** | Google returns [at most 50,000 rows per day](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data) for a site, sorted by clicks, and does not guarantee every row. Totals can be lower than in Search Console. |
+| **Search type** | `search_analytics` covers web search. Image, video, news and Discover results are not read. |
+| **Recent days** | Google returns only finalized data, which usually runs two to three days behind. |
+| **URL inspection** | Not read. It checks one URL at a time and has a strict daily quota. |
+
+## Modes
+
+All resources use full reads. Each run reads the whole window from `start_date`
+to `end_date`. The window does not move with the schedule, so update `end_date`
+to read newer days.
+
+Use **full upsert** to add a window to the rows you already have. **Full replace**
+keeps only the rows from the latest run.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | The refresh token is exchanged for short-lived access tokens at `https://oauth2.googleapis.com/token`. |
+| **Pagination** | `search_analytics` pages with `startRow` and `rowLimit`, 1,000 rows per page, and stops on a short page. Sites and sitemaps are single responses. |
+| **Rate limiting** | Requests are paced at five per second. HTTP 429 and 503 responses are retried. Google also limits [query load](https://developers.google.com/webmaster-tools/limits), and long date windows cost more. |
+| **Types** | `date` is a string in `YYYY-MM-DD` form. Clicks and impressions are floating-point numbers, as Google returns them. |
+
+</Accordion>
+</AccordionGroup>
