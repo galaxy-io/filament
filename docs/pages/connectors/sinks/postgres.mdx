@@ -79,7 +79,13 @@ With `schema_evolution` disabled, `EnsureSchema` runs per resource before extrac
 2. `ADD COLUMN IF NOT EXISTS` for new source fields. For replacement tables,
    this step runs at publication so a new required column can be added after
    the table is emptied. Evolution is add-only. Type changes, dropped columns
-   and nullability changes are not applied.
+   and nullability changes are not applied. When a live column type differs
+   from the source type, direct append writes and replacement staging use
+   text `COPY` so the server cast decides the outcome. Binary `COPY` is
+   only used when the live types match, because a binary payload carries no
+   type information. The live types are read once in `EnsureSchema`, before
+   extraction, so external DDL later in the run is not rechecked in this
+   mode.
 
 **Full replacement**
 
@@ -179,7 +185,14 @@ Rows are encoded into PostgreSQL's binary `COPY` format directly from the Arrow
 columns. Append batches copy into the destination table. Replacement batches
 copy into private temporary tables until publication. Upserts
 copy into a per-connection temporary table and merge into the destination with
-`ON CONFLICT`, inside one transaction.
+`ON CONFLICT`, inside one transaction. One exception: with
+`schema_evolution` disabled, when a live column type differs from the source
+type, append writes and replacement staging use text `COPY` instead, so the
+server cast decides the outcome rather than reinterpreting binary bytes as
+the live type. The live types are read once in `EnsureSchema`, before
+extraction, and external DDL later in the run is not rechecked in that mode.
+Upsert and merge staging keeps binary `COPY`, because those temporary tables
+carry the source types.
 
 A CDC merge batch is copied whole to a temporary table with each row's position
 and operation, then folded inside **one transaction per batch**. The last

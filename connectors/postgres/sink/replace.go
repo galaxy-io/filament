@@ -128,7 +128,7 @@ func replacementSavepoint(ctx context.Context, tx pgx.Tx, name string, write fun
 }
 
 func (t *Sink) stageReplacement(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
-	c, err := tbl.copierFor(b.Rows())
+	c, err := tbl.copierFor(b.Rows(), true)
 	if err != nil {
 		return filament.WriteReceipt{}, &filament.ResourceError{Resource: b.Resource, Err: err}
 	}
