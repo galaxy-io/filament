@@ -707,10 +707,10 @@ func TestCatalogAttioSpecAndEmbeddedManifest(t *testing.T) {
 	if spec.Name != "attio@v2" || spec.DisplayName != "Attio" {
 		t.Fatalf("spec identity = %q/%q, want attio/Attio", spec.Name, spec.DisplayName)
 	}
-	if len(spec.Config.Fields) != 1 {
-		t.Fatalf("config fields = %#v, want api_key", spec.Config.Fields)
+	if len(spec.Config.Fields) != 2 {
+		t.Fatalf("config fields = %#v, want ingestion and api_key", spec.Config.Fields)
 	}
-	field := spec.Config.Fields[0]
+	field := spec.Config.Fields[1]
 	if field.Name != "api_key" || field.Type != filament.FieldSecret || !field.Required {
 		t.Fatalf("api_key field = %#v, want required secret", field)
 	}
