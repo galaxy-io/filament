@@ -114,7 +114,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
 | `page_size` | `1000` | Rows to target in each read page. |
 | `scan_strategy` | `keyset` | How a full read scans the table. One of `auto`, `keyset`, `bitmap`, `ctid`. |
 | `shard_pages` | `16384` | Heap blocks in each parallel shard, about 128 MiB at 8 KiB blocks, and in each window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
-| `max_conns` | pgx default | Maximum source connections. Set it to at least the run's parallelism plus 1. |
+| `max_conns` | pgx default | Maximum pooled source connections. Set it to at least the run's parallelism plus 1. CDC also holds a replication connection, and a continuous stream can open one more while it repairs omitted TOAST values. |
 | `encoding` | `native` | `native` sends typed binary columns and assembles JSON on the client. `jsonb` uses `to_jsonb` on the server. |
 | `snapshot_mode` | `initial` | CDC only. `initial` reads a table in full before streaming it. `none` starts with changes only. |
 
@@ -334,8 +334,10 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - `REPLICA IDENTITY DEFAULT` and `FULL` include it. So does `USING INDEX` on a unique index with every primary-key column as a key column. PostgreSQL doesn't log an index's `INCLUDE` columns, so a primary-key column there doesn't count.
     - A run refuses a table whose identity index leaves out a primary-key column, before it changes the publication or reads the slot. A delete from that table couldn't remove its row, and a key change would leave the old row behind.
     - A run also refuses a table with `REPLICA IDENTITY NOTHING` or a dropped identity index. PostgreSQL rejects updates and deletes on such a table once it is published, so your application's writes would fail.
-    - A stream that is running when a table's or leaf partition's identity index changes to leave out a primary-key column stops at the table's next change.
+    - A stream that is running when a table's identity index changes to leave out a primary-key column stops at the table's next change.
+    - A leaf partition's changes arrive with the parent's identity, so a running stream reads the leaf's identity from the catalog when PostgreSQL resends the parent's layout after the leaf changes. A leaf whose identity index leaves out a primary-key column then stops the stream at the table's next change.
     - A table or leaf partition that is set to `REPLICA IDENTITY NOTHING`, or whose identity index is dropped, while a stream is running gives the stream no change to stop on. PostgreSQL rejects the table's updates and deletes, so only its inserts reach the destination.
+    - The catalog shows a leaf's identity as it is when the stream reads it, which can be later than the change. A leaf identity that left out a primary-key column and was changed again before the stream read it goes unseen. An update that changed only the key under it leaves the old row behind. If a leaf ever had such an identity while changes were streamed, recover as the next item describes, even when the stream never stopped.
     - To recover, set a supported identity and resync the table. The changes made in between can't be applied. A continuous resync into Iceberg empties the destination table first. For other destinations, empty the table yourself before the resync.
 
     **TOAST columns**
@@ -371,7 +373,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - A managed publication sets `publish_via_partition_root`, so changes arrive under the parent's name. An administrator's publication must set it too.
     - Each leaf partition's own replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the publication whole.
     - A run refuses a leaf whose identity index leaves out a primary-key column, or that has no replica identity, as it does a table. The parent itself may have `REPLICA IDENTITY NOTHING`.
-    - PostgreSQL reports the root's identity for a leaf's changes. A running stream reads every leaf's identity again each time PostgreSQL resends the table's layout, which it does after a leaf changes.
+    - PostgreSQL reports the root's identity for a leaf's changes. A running stream reads the leaves' identities from the catalog instead, as described under Replica identity, and can miss an identity a leaf changed again before the stream read it.
 
     **Partition maintenance that bypasses the change stream**
 

@@ -92,10 +92,6 @@ type cdcRelation struct {
 	// or key change would arrive without the old key. Like drift, it fails the
 	// first change a baseline does not replace.
 	identity error
-	// unchecked says checkLeaves has not yet read the catalog identities behind
-	// this layout. readUnchecked says a change past the floor was read from it
-	// meanwhile, which the check then fails if it refuses the identity.
-	unchecked, readUnchecked bool
 	// provisional marks a layout that no applied change was read from, so the
 	// one that follows may differ.
 	provisional bool
@@ -624,7 +620,7 @@ func (s *Source) publicationColumnLists(ctx context.Context, resources []string)
 // itself, or each leaf partition, whose own identity applies even when the
 // stream publishes through the partitioned root.
 func (s *Source) identityCovered(ctx context.Context, resource string, selected []string) (bool, error) {
-	identities, err := s.replicaIdentities(ctx, resource)
+	identities, err := s.replicaIdentities(ctx, s.pool, resource)
 	if err != nil {
 		return false, err
 	}
@@ -653,7 +649,7 @@ const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a uni
 // table may have REPLICA IDENTITY NOTHING, since its leaves log the rows.
 func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string) error {
 	for _, resource := range resources {
-		refusal, err := s.identityRefusal(ctx, resource, false)
+		refusal, err := s.identityRefusal(ctx, s.pool, resource, false)
 		if err != nil {
 			return err
 		}
@@ -666,18 +662,18 @@ func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string)
 
 // identityRefusal returns why the replica identities of resource, or of one of
 // its leaf partitions, cannot carry its key, or nil when they can. err reports
-// a failed catalog read. A running stream refuses only an identity index that
-// leaves out a key column. A relation left with no replica identity still logs
-// its inserts, and Postgres rejects its updates and deletes.
-func (s *Source) identityRefusal(ctx context.Context, resource string, streaming bool) (refusal, err error) {
-	pks, err := s.lookupPrimaryKey(ctx, s.schema, resource)
+// a failed catalog read, made through catalog. A running stream refuses only an
+// identity index that leaves out a key column. A relation left with no replica
+// identity still logs its inserts, and Postgres rejects its updates and deletes.
+func (s *Source) identityRefusal(ctx context.Context, catalog catalogQuerier, resource string, streaming bool) (refusal, err error) {
+	pks, err := primaryKeyIn(ctx, catalog, s.schema, resource)
 	if err != nil {
 		return nil, fmt.Errorf("postgres cdc: primary key of %s: %w", resource, err)
 	}
 	if len(pks) == 0 {
 		return nil, nil
 	}
-	identities, err := s.replicaIdentities(ctx, resource)
+	identities, err := s.replicaIdentities(ctx, catalog, resource)
 	if err != nil {
 		return nil, err
 	}
@@ -686,6 +682,8 @@ func (s *Source) identityRefusal(ctx context.Context, resource string, streaming
 		if !id.root {
 			table = "partition " + id.namespace + "." + id.relation + " of " + table
 		}
+		// A stream reads the identity a relation has now. The one a change
+		// was logged under can differ, which the docs cover.
 		if id.kind == "n" && !id.partitioned && !streaming {
 			return fmt.Errorf("postgres cdc: %s has REPLICA IDENTITY NOTHING, so Postgres would reject its updates and deletes once it is published; %s", table, identityFix), nil
 		}
@@ -708,9 +706,26 @@ func (s *Source) identityRefusal(ctx context.Context, resource string, streaming
 	return nil, nil
 }
 
-// streamIdentityRefusal is identityRefusal for a running stream.
+// streamIdentityRefusal is identityRefusal for a running stream that reads the
+// catalog through the pool.
 func (s *Source) streamIdentityRefusal(ctx context.Context, resource string) (refusal, err error) {
-	return s.identityRefusal(ctx, resource, true)
+	return s.identityRefusal(ctx, s.pool, resource, true)
+}
+
+// catalogQuerier runs a catalog query: the pool, or a connection of its own
+// while the pool may be held.
+type catalogQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// catalogConn opens a connection outside the pool, configured as the pool's
+// are, for a catalog read that must not wait on it.
+func (s *Source) catalogConn(ctx context.Context) (*pgx.Conn, error) {
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig)
+	if err != nil {
+		return nil, fmt.Errorf("postgres cdc: connect for a catalog read: %w", err)
+	}
+	return conn, nil
 }
 
 // replicaIdentity is the replica identity of one relation a table's changes
@@ -735,8 +750,8 @@ type replicaIdentity struct {
 
 // replicaIdentities returns the replica identity of the table and, when it is
 // partitioned, of each leaf partition.
-func (s *Source) replicaIdentities(ctx context.Context, resource string) ([]replicaIdentity, error) {
-	rows, err := s.pool.Query(ctx, `SELECT l.oid = c.oid, ln.nspname, l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
+func (s *Source) replicaIdentities(ctx context.Context, catalog catalogQuerier, resource string) ([]replicaIdentity, error) {
+	rows, err := catalog.Query(ctx, `SELECT l.oid = c.oid, ln.nspname, l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
 			SELECT a.attname
 			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 			JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum = k.attnum
@@ -1250,7 +1265,6 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 			rel.keys, rel.tracked = nil, rel.drift != nil
 		}
 		rel.identity = rel.identityOmitsKey()
-		rel.unchecked = true
 		r.unchecked = append(r.unchecked, rel)
 	}
 	r.relations[msg.RelationID] = rel
@@ -1275,7 +1289,6 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 	if rel.identity != nil {
 		return rel.identity
 	}
-	rel.readUnchecked = rel.readUnchecked || rel.unchecked
 	return r.append(rel, tuple, fallback, op, pos)
 }
 
@@ -1395,23 +1408,19 @@ func (rel *cdcRelation) identityOmitsKey() error {
 // without the delete of its old key. Like identityOmitsKey, a refused identity
 // fails the first change a baseline does not replace. Call it after each
 // message is processed and before the next, which a RELATION message precedes.
-// A caller that must put the check off calls it before anything it read
-// meanwhile is kept: a change past the floor read from an unchecked layout
-// fails the check instead.
+// The catalog says what a leaf's identity is now, not what it was when the
+// change was logged, so a leaf identity changed again before the check goes
+// unseen. The docs ask for a resync after a leaf ever had such an identity.
 func (r *pgCDCRun) checkLeaves(ctx context.Context, refusal func(context.Context, string) (error, error)) error {
 	pending := r.unchecked
 	r.unchecked = nil
 	for _, rel := range pending {
-		rel.unchecked = false
 		if rel.identity != nil {
 			continue
 		}
 		refused, err := refusal(ctx, rel.message.RelationName)
 		if err != nil {
 			return fmt.Errorf("postgres cdc: check replica identities of %s.%s: %w", rel.message.Namespace, rel.message.RelationName, err)
-		}
-		if refused != nil && rel.readUnchecked {
-			return refused
 		}
 		rel.identity = refused
 	}

@@ -19,6 +19,11 @@ type pkColumn struct{ name, typ string }
 // The index's INCLUDE columns, which indkey lists after the key, are not part of
 // it. An empty result means no primary key.
 func (s *Source) lookupPrimaryKey(ctx context.Context, schema, table string) ([]pkColumn, error) {
+	return primaryKeyIn(ctx, s.pool, schema, table)
+}
+
+// primaryKeyIn is lookupPrimaryKey through catalog.
+func primaryKeyIn(ctx context.Context, catalog catalogQuerier, schema, table string) ([]pkColumn, error) {
 	const q = `
 SELECT a.attname, format_type(a.atttypid, a.atttypmod)
 FROM   pg_index i
@@ -28,7 +33,7 @@ CROSS  JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 JOIN   pg_attribute a ON a.attrelid = cl.oid AND a.attnum = k.attnum
 WHERE  ns.nspname = $1 AND cl.relname = $2 AND i.indisprimary AND k.ord <= i.indnkeyatts
 ORDER  BY k.ord`
-	rows, err := s.pool.Query(ctx, q, schema, table)
+	rows, err := catalog.Query(ctx, q, schema, table)
 	if err != nil {
 		return nil, err
 	}

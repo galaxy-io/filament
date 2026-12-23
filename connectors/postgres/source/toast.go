@@ -25,6 +25,9 @@ type toastWindow struct {
 	touched map[toastKey]bool // true if missing in the snapshot and still owed a delete
 	missing int
 	writers map[uint32]struct{}
+	// catalog is the connection catalog reads take while the repair holds
+	// the snapshot, opened on first use.
+	catalog *pgx.Conn
 }
 
 type toastKey struct {
@@ -42,6 +45,9 @@ func (s *walSession) EndRead() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		s.repair.snap.close(cleanup)
+		if s.repair.catalog != nil {
+			_ = s.repair.catalog.Close(cleanup)
+		}
 		s.repair = nil
 	}
 }

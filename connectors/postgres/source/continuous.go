@@ -192,7 +192,7 @@ func (s *walSession) InTransaction() bool { return s.txn != "" }
 // position the server has decoded and sent everything before.
 func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, event walEvent) (streamkit.LogStep, error) {
 	if len(event.data) == 0 {
-		return streamkit.LogStep{Through: walPosition(event.progress)}, s.settle(ctx, event.progress)
+		return streamkit.LogStep{Through: walPosition(event.progress)}, s.finishRepair(event.progress)
 	}
 	s.decoder.sink = out
 	before := s.decoder.emitted
@@ -207,22 +207,35 @@ func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, 
 		}
 		step.Completed = walPosition(completed)
 	}
-	return step, s.settle(ctx, completed)
+	return step, s.finishRepair(completed)
 }
 
-// settle ends a finished TOAST repair, then checks the leaf identities of the
-// layouts decoded since the last check. The repair snapshot may hold the pool's
-// only connection, so while it is open the catalog read waits. The repair holds
-// the cut meanwhile, so the check still runs before anything read under the
-// repair is kept, and fails the read if a change it refuses was read.
-func (s *walSession) settle(ctx context.Context, through pglogrepl.LSN) error {
-	if err := s.finishRepair(through); err != nil {
-		return err
+// identityRefusal checks the leaf identities of resource for checkLeaves, before
+// the change that follows a RELATION message is decoded.
+func (s *walSession) identityRefusal(ctx context.Context, resource string) (refusal, err error) {
+	catalog, err := s.catalog(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if s.repair != nil {
-		return nil
+	return s.source.identityRefusal(ctx, catalog, resource, true)
+}
+
+// catalog returns what a catalog read during the log read goes through. A TOAST
+// repair snapshot may hold the pool's only connection until the decoder reaches
+// the end of the repair, and the decoder waits on the read. While a repair is
+// open the read takes a connection of its own, which ends with the repair.
+func (s *walSession) catalog(ctx context.Context) (catalogQuerier, error) {
+	if s.repair == nil {
+		return s.source.pool, nil
 	}
-	return s.decoder.checkLeaves(ctx, s.source.streamIdentityRefusal)
+	if s.repair.catalog == nil {
+		conn, err := s.source.catalogConn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.repair.catalog = conn
+	}
+	return s.repair.catalog, nil
 }
 
 // checkRelation rejects a layout that changes under the session rather than
@@ -359,6 +372,9 @@ func (s *walSession) decodeEvent(ctx context.Context, out filament.StreamRecordS
 			return 0, err
 		}
 		if _, err := s.decoder.processMessage(msg, event.start); err != nil {
+			return 0, err
+		}
+		if err := s.decoder.checkLeaves(ctx, s.identityRefusal); err != nil {
 			return 0, err
 		}
 	}

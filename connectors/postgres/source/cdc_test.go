@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pglogrepl"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -311,49 +314,49 @@ func TestLeafIdentityWithoutKeyStopsTheStream(t *testing.T) {
 	}
 }
 
-// A TOAST repair can hold the pool's only connection, so the session puts the
-// leaf check off until the repair ends, which holds the read's cut meanwhile. A
-// change past the floor read before the check is failed by the check, so the
-// held read is never kept. One a baseline replaces is not.
-func TestDeferredLeafCheckFailsTheChangeItLetThrough(t *testing.T) {
-	const (
-		table  = "t"
-		update = "U\x00\x00\x00\x01N\x00\x02t\x00\x00\x00\x012t\x00\x00\x00\x01a"
-	)
-	newRun := func() *pgCDCRun {
-		run := &pgCDCRun{
-			sink: &collectInlet{}, schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{},
-			tracked: map[string]*cdcTable{table: {pks: []string{"id"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
-				{Name: "id", Logical: rowmodel.LogicalInt64, Native: "int8"}, {Name: "code", Logical: rowmodel.LogicalString, Native: "text"},
-			}}}},
+// A TOAST repair snapshot can hold the pool's only connection until the
+// decoder reaches the repair's end, and the decoder waits on the leaf check. So
+// the check reads through the pool only when no repair is open, and otherwise
+// dials a connection of its own instead of waiting on the pool.
+func TestLeafCheckDuringRepairDoesNotWaitOnThePool(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var dials atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			_ = conn.Close()
 		}
-		run.rememberRelation(&pglogrepl.RelationMessage{RelationID: 1, Namespace: "public", RelationName: table, ReplicaIdentity: 'd', Columns: []*pglogrepl.RelationMessageColumn{
-			{Name: "id", DataType: 20, Flags: 1}, {Name: "code", DataType: 25},
-		}})
-		return run
+	}()
+	cfg, err := pgxpool.ParseConfig("postgres://filament@" + ln.Addr().String() + "/filament?sslmode=disable&connect_timeout=5")
+	if err != nil {
+		t.Fatal(err)
 	}
-	leaf := errors.New("replica identity index of partition public.t_1 leaves out primary-key column \"id\"")
-	refuse := func(context.Context, string) (error, error) { return leaf, nil }
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	session := &walSession{source: &Source{pool: pool, schema: "public"}}
 
-	run := newRun()
-	session := &walSession{decoder: run, repair: &toastWindow{}}
-	if err := session.settle(t.Context(), 0); err != nil || len(run.unchecked) != 1 {
-		t.Fatalf("settle under a repair = %v with %d pending, want the check put off", err, len(run.unchecked))
-	}
-	if _, err := run.process([]byte(update), 0x10); err != nil {
-		t.Fatalf("update before the check = %v", err)
-	}
-	if err := run.checkLeaves(t.Context(), refuse); !errors.Is(err, leaf) {
-		t.Fatalf("check after the update = %v, want the leaf identity refused", err)
+	catalog, err := session.catalog(t.Context())
+	if err != nil || catalog != catalogQuerier(pool) {
+		t.Fatalf("catalog without a repair = %T, %v, want the pool", catalog, err)
 	}
 
-	run = newRun()
-	run.anchors = map[string]pgSnapshot{}
-	run.unanchor(table)
-	if _, err := run.process([]byte(update), 0x10); err != nil {
-		t.Fatalf("update a baseline replaces = %v", err)
+	session.repair = &toastWindow{}
+	if _, err := session.catalog(t.Context()); err == nil || !strings.Contains(err.Error(), "connect for a catalog read") {
+		t.Fatalf("catalog during a repair = %v, want its own connection dialed", err)
 	}
-	if err := run.checkLeaves(t.Context(), refuse); err != nil {
-		t.Fatalf("check after an update a baseline replaces = %v", err)
+	if dials.Load() != 1 || pool.Stat().TotalConns() != 0 {
+		t.Fatalf("dialed %d connections with %d from the pool, want 1 of its own", dials.Load(), pool.Stat().TotalConns())
 	}
 }
