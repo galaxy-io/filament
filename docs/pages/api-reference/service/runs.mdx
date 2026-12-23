@@ -19,6 +19,8 @@ version. Its messages are defined in `protos/ingestion/v1/runs.proto`.
 
 ## RunPipeline
 
+When saved progress may be incompatible, the RPC returns `failed_precondition` with one `StreamContinuityReview` detail per affected route. Each detail includes the route, reason and a token. After explicit approval, retry the same request with all reviewed tokens in `new_generation_tokens`. This requires pipeline update permission and starts new generations for those routes. If the stream or proposed configuration changes, review the latest request again.
+
 One call may produce several runs. A graph that fans one source out to two sinks
 has two routes, so the response contains two `edge_runs`, each keyed by its
 `pipeline_edge_key`.
@@ -103,8 +105,18 @@ creates the next run in advance and promotes it to requested at fire time.
 
 ## GetRun
 
+Set `include_schema_history` to read source, expected output and inspected
+destination schemas. A prepared schema does not guarantee a successful write.
+The `pending_resources` list identifies tables held for approval. Those tables
+do not consume the resource failure limit.
+
 Returns `RunSnapshot` with run-level status, record and byte totals, errors,
 lifecycle timestamps, connection IDs, worker usage, and per-resource progress.
+
+`altered_values` counts the values the run changed to fit the destination's
+types. Each resource repeats the count and breaks it down in `conformed`, one
+entry per column and rule. See
+[type conformance](/pages/guides/concepts/conformance) for the rules.
 
 The protobuf also contains `at_seq`, but the current `GetRun` implementation does
 not populate it, so clients should treat it as zero/reserved rather than as a

@@ -7,6 +7,7 @@ import { ExecutionMode } from "@/gen/ingestion/v1/common_pb";
 
 import PipelinePageActiveRunActions from "@/pages/pipelines/components/header/PipelinePageActiveRunActions";
 import PipelinePageRunButton from "@/pages/pipelines/components/header/PipelinePageRunButton";
+import PipelinePageSchemaActions from "@/pages/pipelines/components/header/PipelinePageSchemaActions";
 import { getPipelineValidationErrors, isPipelineRunnable } from "@/pages/pipelines/utils";
 
 import { useFilamentFlowOpen, usePipelineParams } from "@/module/hooks";
@@ -57,15 +58,23 @@ const PipelinePageRunActions: FC = () => {
   }
 
   if (activeRun) {
-    return <PipelinePageActiveRunActions run={activeRun} />;
+    return (
+      <>
+        <PipelinePageSchemaActions pipeline={pipeline} />
+        <PipelinePageActiveRunActions run={activeRun} />
+      </>
+    );
   }
 
   return (
-    <PipelinePageRunButton
-      runErrors={runErrors}
-      isRunnable={isPipelineRunnable(currentVersion)}
-      onClick={() => openFlow(Flow.RUN_PIPELINE, { pipelineId: pipeline.id })}
-    />
+    <>
+      <PipelinePageSchemaActions pipeline={pipeline} />
+      <PipelinePageRunButton
+        runErrors={runErrors}
+        isRunnable={isPipelineRunnable(currentVersion)}
+        onClick={() => openFlow(Flow.RUN_PIPELINE, { pipelineId: pipeline.id })}
+      />
+    </>
   );
 };
 

@@ -21,6 +21,7 @@ import {
   PIPELINE_RUN_MODAL_RESOURCES_CARET_SIZE,
   PIPELINE_RUN_MODAL_TITLE_ICON_SIZE,
 } from "@/pages/pipelines/components/run/constants";
+import PipelineContinuityDialog from "@/pages/pipelines/components/run/PipelineContinuityDialog";
 import PipelineRunModalResourcesPane from "@/pages/pipelines/components/run/PipelineRunModalResourcesPane";
 import PipelineRunModalSectionChip from "@/pages/pipelines/components/run/PipelineRunModalSectionChip";
 import type {
@@ -76,7 +77,7 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
   onClose,
 }) => {
   const navigate = useFilamentNavigate();
-  const { startRun, isRunning } = usePipelineRun();
+  const { startRun, isRunning, needsNewStream, startNewStream, cancelNewStream } = usePipelineRun();
   const { workerConfiguration, currentVersion } = pipeline;
   const resources = getPipelineResources(currentVersion);
   const { sourceId, sinkIds } = mapVersionNodesToFlowEndpoints(currentVersion?.graph?.nodes ?? []);
@@ -255,6 +256,11 @@ const PipelineRunModalContent: FC<PipelineRunModalContentProps> = ({
           />
         </Widget>
       </Flex>
+      <PipelineContinuityDialog
+        isOpen={needsNewStream}
+        onConfirm={startNewStream}
+        onClose={cancelNewStream}
+      />
     </Modal>
   );
 };
