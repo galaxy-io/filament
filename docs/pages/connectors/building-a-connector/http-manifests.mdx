@@ -343,7 +343,8 @@ An `incremental` block turns a resource into an incremental read.
 - `end_param` names a second parameter for APIs that require a window end,
   such as Mixpanel's raw export. It receives the time the run started, in the
   same place as `start_param` and in `value_date_format`, without the value
-  prefix or suffix. It requires the `time` comparator.
+  prefix or suffix. It requires the `time` comparator and is not available to
+  `mode: export` resources.
 - `end_lag_seconds` moves that end back from the run start. The end is taken
   in UTC, so an API that rejects an end date after "today" in the account's
   time zone can get a date that is still tomorrow there. Mixpanel projects

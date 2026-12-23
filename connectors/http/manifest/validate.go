@@ -510,6 +510,9 @@ func (m *Manifest) validateSemantics() error {
 				if r.Incremental.Comparator != "time" {
 					_ = agg.Addf(path+".incremental.end_param", "requires comparator time")
 				}
+				if r.Mode == "export" {
+					_ = agg.Addf(path+".incremental.end_param", "is not supported by export resources")
+				}
 				if end == r.Incremental.StartParam {
 					_ = agg.Addf(path+".incremental.end_param", "must differ from start_param")
 				}

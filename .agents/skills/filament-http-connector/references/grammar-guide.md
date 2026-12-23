@@ -420,6 +420,7 @@ incremental:
   overlap_seconds: 60           # optional re-read window
   value_prefix: "ge"            # optional prefix on the injected value only
   value_date_format: epoch_millis # optional wire format for time watermarks
+  commit_on_complete: true      # optional, saves the watermark after the whole read
   end_param: until              # optional, sends the run's upper bound too
   end_lag_seconds: 86400        # optional, moves that upper bound back
 ```
@@ -438,7 +439,10 @@ fields take an unquoted epoch-milliseconds number that a raw RFC3339
 watermark cannot express. Filament rejects a layout that renders the same
 value for every watermark, and a bad initial watermark fails at setup
 instead of reaching the API.
-`end_param` (time comparator only) names a second parameter that receives the
+`commit_on_complete` applies to paginated resources without `emit_as`. A child
+saves its watermark only after every parent finishes. Set it when rows are not
+ordered by the cursor, or when one watermark spans several parents.
+`end_param` (time comparator only, not `mode: export`) names a second parameter that receives the
 extraction's upper bound, the time the run started. Use it for APIs that
 require an explicit window end, such as Mixpanel's raw export with
 `from_date` and `to_date`. It goes to the same target as `start_param`, uses

@@ -84,6 +84,7 @@ func TestEndParamValidation(t *testing.T) {
 		t.Fatalf("valid manifest rejected: %v", err)
 	}
 	for _, tc := range []struct{ name, old, new, want string }{
+		{"export mode", "    mode: stream\n    stream: {type: ndjson}\n", "    mode: export\n", "not supported by export resources"},
 		{"same as start", "end_param: to_date", "end_param: from_date", "must differ from start_param"},
 		{"lex comparator", "      comparator: time\n", "      comparator: lex\n", "requires comparator time"},
 		{"lag without end", "      end_param: to_date\n", "      end_lag_seconds: 86400\n", "requires end_param"},
