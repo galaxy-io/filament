@@ -14,6 +14,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/internal/continuity"
 )
 
 func (c *Compiler) compileContinuous(ctx context.Context, tenant filament.TenantID, p *ingestionv1.Pipeline, v *ingestionv1.PipelineVersion, token string, options filament.RunOptions, worker filament.WorkerConfiguration, resync []string) ([]CompiledRun, error) {
@@ -25,13 +26,7 @@ func (c *Compiler) compileContinuous(ctx context.Context, tenant filament.Tenant
 	if err != nil {
 		return nil, err
 	}
-	if graph.Edges, err = c.executionEdges(ctx, graph.Edges, nodes, connections, filament.ExecutionContinuous); err != nil {
-		return nil, err
-	}
-	if err := normalizeContinuousEdges(graph.Edges); err != nil {
-		return nil, err
-	}
-	groups, err := groupEdges(graph.Edges, nodes)
+	groups, err := c.continuousGroups(ctx, tenant, graph, nodes, connections)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +61,9 @@ func (c *Compiler) compileContinuous(ctx context.Context, tenant filament.Tenant
 			return nil, fmt.Errorf("%w: %v", ErrPrecondition, err)
 		}
 		group.key = ContinuousRouteKey(sourceSpec, group.key)
-		if len(group.transforms()) > 0 {
-			return nil, fmt.Errorf("%w: continuous execution does not apply transforms", ErrInvalid)
+		transformDef, err := transformDefinition(group)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		if err := validateContinuousResync(sourceSpec, sourceRef, routeResync(group, resync)); err != nil {
 			return nil, err
@@ -86,14 +82,38 @@ func (c *Compiler) compileContinuous(ctx context.Context, tenant filament.Tenant
 		policies := continuousWritePolicies(resources, writePlan.Policy)
 		applyContinuousDestinations(policies, graph.Edges, group)
 		ingestionTypes := continuousIngestionTypes(sourceSpec, sourceRef, resources, writePlan.Policy.Capability.Mode)
-		fingerprint, err := continuityFingerprint(sourceRef, sinkRef, writePlan, plan.ContinuityConfig)
+		fingerprint, legacy, err := continuousFingerprints(sourceRef, sinkRef, sourceSpec.Config, sinkSpec.Config, writePlan, plan.ContinuityConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("fingerprint continuous route %q: %w", group.key, err)
 		}
-		desired := &filament.ReplicationStream{ID: streamID, Tenant: tenant, PipelineID: p.Id, Route: group.key, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, ConsumerName: plan.ConsumerName, ConsumerConfig: plan.ConsumerConfig, ContinuityFingerprint: fingerprint, CreatedFromPipelineVersionID: v.Id}
-		out = append(out, CompiledRun{Edge: group.key, Submission: filament.RunSubmission{DesiredReplicationStream: desired, Request: filament.RunRequest{Tenant: tenant, PipelineID: p.Id, PipelineVersionID: v.Id, IdempotencyKey: fmt.Sprintf("%s:%s:%s", p.Id, token, group.key), Source: sourceRef, Sink: sinkRef, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, Resources: resources, Columns: routeSelection(group.columns()), Partitions: routeSelection(group.partitions()), SinkConfigs: routeSinkConfigs(group.sinkConfigs()), Resync: routeResync(group, resync), CheckpointRoute: group.key, Options: options, WorkerConfiguration: worker, WritePolicies: policies, IngestionTypes: ingestionTypes}}})
+		desired := &filament.ReplicationStream{ID: streamID, Tenant: tenant, PipelineID: p.Id, Route: group.key, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, ConsumerName: plan.ConsumerName, ConsumerConfig: plan.ConsumerConfig, ContinuityFingerprint: fingerprint, LegacyFingerprint: legacy, CreatedFromPipelineVersionID: v.Id}
+		out = append(out, CompiledRun{Edge: group.key, Submission: filament.RunSubmission{DesiredReplicationStream: desired, Request: filament.RunRequest{Tenant: tenant, PipelineID: p.Id, PipelineVersionID: v.Id, IdempotencyKey: fmt.Sprintf("%s:%s:%s", p.Id, token, group.key), Source: sourceRef, Sink: sinkRef, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, Resources: resources, PendingTables: group.pending, SchemaReviews: group.reviews, Columns: routeSelection(group.columns()), Partitions: routeSelection(group.partitions()), SinkConfigs: routeSinkConfigs(group.sinkConfigs()), Resync: routeResync(group, resync), CheckpointRoute: group.key, Options: options, WorkerConfiguration: worker, WritePolicies: policies, IngestionTypes: ingestionTypes, Transform: transformDef}}})
 	}
 	return out, nil
+}
+
+// Freeze selection before admission. A running lease never changes membership.
+func (c *Compiler) continuousGroups(ctx context.Context, tenant filament.TenantID, graph *ingestionv1.PipelineGraph, nodes map[string]*ingestionv1.PipelineNode, connections map[string]filament.Connection) ([]*routeGroup, error) {
+	edges, err := c.executionEdges(ctx, graph.Edges, nodes, connections, filament.ExecutionContinuous)
+	if err != nil {
+		return nil, err
+	}
+	pending := map[string][]string{}
+	graph.Edges, err = c.expandTables(ctx, tenant, pending, edges, nodes, connections)
+	if err != nil {
+		return nil, err
+	}
+	if err := normalizeContinuousEdges(graph.Edges); err != nil {
+		return nil, err
+	}
+	groups, err := groupEdges(graph.Edges, nodes)
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range groups {
+		group.pending = pending[group.key]
+	}
+	return groups, nil
 }
 
 // loadContinuousNodes indexes a graph's nodes and loads the live connection
@@ -184,18 +204,24 @@ func normalizeContinuousEdges(edges []*ingestionv1.PipelineEdge) error {
 	return nil
 }
 
-// continuityFingerprint is conservative about the endpoints and the write
-// shape: no guessing that an edited connection or config is compatible, so a
-// change there forks the generation after stop. It leaves out the selected
-// resources, their columns, partitions and destinations on purpose. Those are membership,
-// which a successor run revises on the same generation.
-func continuityFingerprint(sourceRef, sinkRef filament.Ref, writePlan filament.ContinuousWritePlan, continuity map[string]any) (string, error) {
+func continuousFingerprints(source, sink filament.Ref, sourceConfig, sinkConfig filament.ConfigSchema, write filament.ContinuousWritePlan, config map[string]any) (string, string, error) {
+	legacy, err := continuityFingerprint(source, sink, write, config)
+	if err != nil {
+		return "", "", err
+	}
+	current, err := continuity.Fingerprint(continuity.Endpoint(source, sourceConfig), continuity.Endpoint(sink, sinkConfig), config, write)
+	return current, legacy, err
+}
+
+// continuityFingerprint reproduces the original continuous hash solely to
+// recognize existing streams during upgrade.
+func continuityFingerprint(sourceRef, sinkRef filament.Ref, writePlan filament.ContinuousWritePlan, config map[string]any) (string, error) {
 	raw, err := json.Marshal(struct {
 		Source, Sink filament.Ref
 		Mode         string
 		Write        filament.ContinuousWritePlan
 		Continuity   map[string]any
-	}{sourceRef, sinkRef, "continuous", writePlan, continuity})
+	}{sourceRef, sinkRef, "continuous", writePlan, config})
 	if err != nil {
 		return "", fmt.Errorf("%w: fingerprint stream: %v", ErrInvalid, err)
 	}

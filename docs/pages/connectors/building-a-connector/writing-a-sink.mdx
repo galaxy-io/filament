@@ -12,7 +12,7 @@ it handled.
 
 Every sink implements this interface.
 
-```go
+```go Go
 type Sink interface {
     Spec() SinkSpec
     Open(ctx context.Context, run RunSpec) error
@@ -62,9 +62,9 @@ make `Abort` safe because it also runs after setup and commit errors.
 
 `arrowbatch.Batch` contains one resource and part, an Arrow record batch, an
 operation vector, sequence metadata, and an optional checkpoint delta. A simple
-append sink can look like this:
+append sink can look like this.
 
-```go
+```go Go
 func (s *Sink) Apply(
     ctx context.Context,
     batch *arrowbatch.Batch,
@@ -105,7 +105,7 @@ is also why `Batch` is passed by pointer.
 
 ## Integrity evidence
 
-Two checks describe different boundaries:
+Two checks describe different boundaries.
 
 - `WriteCRC` is required. Recompute `batch.IntegrityCRC()` at the sink's final
   in-memory boundary. The pipeline compares it with the checksum calculated
@@ -119,7 +119,7 @@ acknowledgement or validation as part of its write.
 
 ## Honor the write policy
 
-`ApplyOptions.Policy` tells the sink how to write this resource:
+`ApplyOptions.Policy` tells the sink how to write this resource.
 
 - `append` retains every accepted row.
 - `replace` produces a fresh resource snapshot.
@@ -131,7 +131,7 @@ Call `ValidateBatch` before writing. `Policy.Keys` contains resolved primary-key
 columns when the mode needs them, and `Policy.Version` explains how an upsert
 resolves competing values.
 
-CDC can bind either append or merge. Append is change history; merge is current
+CDC can bind either append or merge. Append is change history. Merge is current
 state.
 
 ## Batching and concurrency
@@ -139,7 +139,7 @@ state.
 The engine flushes a builder when it reaches the run's row or byte limit. If
 neither is configured, it uses the sink's preferred row count and then the
 engine default. The periodic flush request is observed at the next completed
-row; a source with an idle stream calls `Flush` itself.
+row. A source with an idle stream calls `Flush` itself.
 
 When snapshot parallelism is greater than one, `Apply` can run concurrently.
 Protect shared buffers and accounting, and size connection pools in `Open`.
@@ -149,12 +149,12 @@ Ordered CDC, incremental, and checkpointed runs are forced to one writer.
 
 `SinkSpec.Capabilities.WritePolicies` advertises the modes the sink really
 implements. Capabilities can also declare whether writes survive after each
-`Apply` or only after `Commit`; that durability boundary determines when a
+`Apply` or only after `Commit`. That durability boundary determines when a
 checkpoint may advance.
 
-Register the sink through a fresh-instance factory:
+Register the sink through a fresh-instance factory.
 
-```go
+```go Go
 func init() {
     registry.RegisterSink(
         "mysink",

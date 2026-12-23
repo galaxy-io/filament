@@ -54,6 +54,14 @@ type LogDecoder[E any] interface {
 	InTransaction() bool
 }
 
+// LogReadGuard optionally extends a log read across transaction boundaries.
+// A decoder using a snapshot ahead of the log holds the cut until the log
+// covers that snapshot. EndRead releases read-local state even on failure.
+type LogReadGuard interface {
+	HoldCut() bool
+	EndRead()
+}
+
 // LogStep is what one decoded event did.
 type LogStep struct {
 	// Completed is set when the event ended a transaction the session
@@ -402,14 +410,18 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 	}
 	defer tracker.Close()
 	ended := func() bool { return tracker.Requested() || s.awaited || (yields && (s.pace.reached || s.drained())) }
-	for s.opts.Decoder.InTransaction() || !ended() {
+	guard, _ := s.opts.Decoder.(LogReadGuard)
+	if guard != nil {
+		defer guard.EndRead()
+	}
+	for s.opts.Decoder.InTransaction() || (guard != nil && guard.HoldCut()) || !ended() {
 		select {
 		case <-ctx.Done():
 			return end, ctx.Err()
 		case <-tracker.Wake():
 		case <-s.hushed:
 		case <-s.done:
-			return end, s.pumpFailure()
+			return end, s.pumpFailure(ctx)
 		case event := <-s.events:
 			completed, err := s.decode(ctx, out, tracker, event)
 			if err != nil {
@@ -501,7 +513,7 @@ func (s *LogSession[E]) Acknowledge(ctx context.Context, c filament.Coverage) er
 	select {
 	case s.acks <- request:
 	case <-s.done:
-		return s.pumpFailure()
+		return s.pumpFailure(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -526,7 +538,7 @@ func (s *LogSession[E]) reply(ctx context.Context, request logAck) error {
 	case err := <-request.done:
 		return err
 	default:
-		return s.pumpFailure()
+		return s.pumpFailure(ctx)
 	}
 }
 
@@ -549,9 +561,14 @@ func (s *LogSession[E]) Close(ctx context.Context) error {
 	}
 }
 
-func (s *LogSession[E]) pumpFailure() error {
+func (s *LogSession[E]) pumpFailure(ctx context.Context) error {
 	if s.pumpErr != nil {
 		return s.pumpErr
+	}
+	// Shutdown may make both done channels ready. Preserve cancellation
+	// when the pump stopped cleanly, whichever channel the select picked.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return fmt.Errorf("%s: log session closed", s.opts.Name)
 }

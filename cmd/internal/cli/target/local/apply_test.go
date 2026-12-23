@@ -9,11 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/galaxy-io/modules/identity"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
 	"github.com/galaxy-io/filament/cmd/internal/cli/target/remote"
 	"github.com/galaxy-io/filament/datastore/sqlite"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/registry"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/worker"
@@ -58,7 +59,7 @@ func TestApplyUnversionedDocumentPreservesPinnedConnection(t *testing.T) {
 		api := server.New(worker.Local(sources, registry.NewSinks()), db, nil, nil)
 		_, handler := ingestionv1connect.NewIngestionServiceHandler(api)
 		httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			handler.ServeHTTP(w, r.WithContext(identity.WithTenant(r.Context(), filament.DefaultTenantID)))
+			handler.ServeHTTP(w, r.WithContext(identity.WithTenant(r.Context(), string(filament.DefaultTenantID))))
 		}))
 		t.Cleanup(httpServer.Close)
 		return NewTarget(store, remote.NewTarget(remote.Options{Endpoint: httpServer.URL}), nil)

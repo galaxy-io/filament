@@ -1,221 +1,233 @@
 ---
 title: "Replicate PostgreSQL to BigQuery with CDC"
 sidebarTitle: "PostgreSQL to BigQuery"
-description: "Replicate PostgreSQL to BigQuery with change data capture in Filament. Stream rows through the Storage Write API and MERGE inserts, updates, and deletes."
+description: "Copy your tables once, then merge every insert, update and delete with change data capture."
 ---
 
-Filament replicates PostgreSQL to BigQuery with change data capture. It reads
-the PostgreSQL logical replication stream, snapshots each table through the same
-consistent point, and streams Arrow batches into BigQuery staging tables with
-the Storage Write API. At commit, one `MERGE` per table applies inserts,
-updates, and deletes by primary key. Each run catches up to the current WAL
-position and stops, so you schedule runs as often as you need fresh data.
+The first run copies each table. Every run after that reads only what changed and applies it with one `MERGE` for each table.
+
+<Visibility for="humans">
+<div className="gx-flow" role="img" aria-label="Filament copies every table from PostgreSQL on the first run, then merges the changes into BigQuery on every run after">
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your database</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">PostgreSQL</div><div className="gx-node-sub">logical replication</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group gx-flow-2">
+    <div className="gx-flow-label">Filament</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">First run</div><div className="gx-node-sub">copies every table</div></div>
+      <div className="gx-flow-arrow" />
+      <div className="gx-node gx-node-accent"><div className="gx-node-title">Every run after</div><div className="gx-node-sub">merges changes</div></div>
+    </div>
+  </div>
+  <div className="gx-flow-arrow" />
+  <div className="gx-flow-group">
+    <div className="gx-flow-label">Your warehouse</div>
+    <div className="gx-flow-row">
+      <div className="gx-node"><div className="gx-node-title">BigQuery</div><div className="gx-node-sub">merged by key</div></div>
+    </div>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  Filament copies every table from PostgreSQL on the first run, then merges the changes into BigQuery on every run after.
+
+  1. Your database: PostgreSQL (logical replication)
+  2. Filament: First run (copies every table), Every run after (merges changes)
+  3. Your warehouse: BigQuery (merged by key)
+</Visibility>
+
+<Info>
+  **Before you start**
+
+  - A [deployed Filament](/pages/guides/deployment/overview) backed by the PostgreSQL datastore, with the CLI pointed at it. CDC doesn't run on the local CLI.
+  - PostgreSQL where you can set `wal_level`, and a primary key on every table you replicate.
+  - A Google Cloud project with the BigQuery API and the BigQuery Storage API (`bigquerystorage.googleapis.com`) enabled.
+  - The [PostgreSQL source](/pages/connectors/sources/postgres) is in beta and the [BigQuery sink](/pages/connectors/sinks/bigquery) is in alpha.
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Prepare PostgreSQL">
+    Turn on logical replication and restart PostgreSQL. On RDS, Cloud SQL or Azure, set the equivalent parameter on the instance instead.
+
+    ```sql PostgreSQL
+    ALTER SYSTEM SET wal_level = logical;
+    ```
+
+    Create a user for Filament and a publication for the tables. Create the publication as a table owner or superuser.
+
+    ```sql PostgreSQL
+    CREATE ROLE filament WITH LOGIN REPLICATION PASSWORD 'change-me';
+    GRANT USAGE ON SCHEMA public TO filament;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO filament;
+
+    CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
+    ```
+  </Step>
+
+  <Step title="Give Filament access to BigQuery">
+    Create a service account and grant it the two roles the sink needs.
+
+    ```sh Terminal
+    gcloud iam service-accounts create filament --project my-project
+
+    gcloud projects add-iam-policy-binding my-project \
+      --member "serviceAccount:filament@my-project.iam.gserviceaccount.com" \
+      --role roles/bigquery.jobUser
+
+    gcloud projects add-iam-policy-binding my-project \
+      --member "serviceAccount:filament@my-project.iam.gserviceaccount.com" \
+      --role roles/bigquery.dataEditor
+    ```
+
+    The sink signs in with [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials), so the connection has no credential fields. Make the credentials available to the process that runs Filament's workers.
+
+    | Where Filament runs | What to do |
+    | --- | --- |
+    | GKE | Bind the worker's Kubernetes service account to `filament@` with Workload Identity. |
+    | Another platform | Mount a service account key and set `GOOGLE_APPLICATION_CREDENTIALS` on the worker. |
+    | A laptop | Run `gcloud auth application-default login` before you start Filament. |
+  </Step>
+
+  <Step title="Connect both ends">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **PostgreSQL** and select **Connect**. Enter its connection details and set **Replication** to **Change Data Capture**. Turn off **Manage Publication** and set **Publication** to `filament`, the one you created. Then choose **New sink** and connect **BigQuery** the same way.
+
+        <img className="shot" src="/images/screenshots/postgres-form-publication.png" alt="The PostgreSQL connection form with Change Data Capture, Manage Publication off and the publication named filament" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create app-db \
+          --source-connector postgres \
+          --source-connection-method url \
+          --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
+          --source-replication cdc \
+          --source-manage-publication=false \
+          --source-publication filament
+
+        filament sink create bigquery \
+          --sink-connector bigquery \
+          --sink-project-id my-project \
+          --sink-location US
+        ```
+      </Tab>
+    </Tabs>
+
+    `--sink-location` applies when Filament creates the dataset. After that, the dataset's own location wins.
+  </Step>
+
+  <Step title="Run the first load">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. On **Select resources**, tick `customers` and `orders`. Open a table to choose its columns.
+
+        <img className="shot" src="/images/screenshots/postgres-to-bigquery-resources.png" alt="The Select resources step with customers and orders ticked and the columns of orders open" />
+
+        On **Configure delivery**, set the sink's **Write mode** to **Merge** and its **Dataset** to `shop`.
+
+        <img className="shot" src="/images/screenshots/postgres-to-bigquery-delivery.png" alt="The Configure delivery step with the BigQuery sink set to Merge" />
+
+        Name the pipeline and choose **Create pipeline**. Then choose **Run** and **Run now**.
+
+        <img className="shot" src="/images/screenshots/postgres-to-bigquery-canvas.png" alt="The new pipeline on its canvas, with PostgreSQL tables connected to the BigQuery sink" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create app-db-to-bigquery \
+          --source app-db \
+          --sink bigquery \
+          --resources customers,orders \
+          --sync-mode cdc \
+          --write-mode merge \
+          --sink-dataset shop
+
+        filament run app-db-to-bigquery
+        ```
+      </Tab>
+    </Tabs>
+
+    The first run copies every selected table. Each table is published with one query when the run commits, so a partial load never shows up in `shop`.
+  </Step>
+
+  <Step title="Replicate changes">
+    Change some rows in PostgreSQL.
+
+    ```sql PostgreSQL
+    UPDATE orders SET status = 'shipped', updated_at = now() WHERE id BETWEEN 2001 AND 3000;
+    DELETE FROM orders WHERE id BETWEEN 5001 AND 5200;
+    ```
+
+    Run the pipeline again. It reads only the changes.
+
+    ```sh Terminal
+    filament run app-db-to-bigquery
+    ```
+
+    Check that the deleted rows are gone in BigQuery.
+
+    ```sql BigQuery
+    SELECT COUNT(*) FROM `my-project.shop.orders` WHERE id BETWEEN 5001 AND 5200;  -- 0
+    ```
+  </Step>
+
+  <Step title="Schedule it">
+    Add a cron schedule in the [web app](/pages/guides/usage/web) or with the [Pipelines API](/pages/api-reference/service/pipelines). Each run issues one `MERGE` for each changed table, so a 5 to 15 minute schedule keeps query costs predictable.
+  </Step>
+</Steps>
+
+## Good to know
+
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Dataset permissions</div>
+    <p><code>dataEditor</code> on the project lets Filament create the dataset. If you create the dataset yourself, grant it on that dataset only.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Types</div>
+    <p>PostgreSQL types map to native BigQuery types. See the <a href="/pages/connectors/sinks/bigquery#type-mapping">type mapping</a>.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Primary keys</div>
+    <p>Filament uses the primary key columns in its <code>MERGE</code> conditions. It doesn't add key constraints in BigQuery.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Staging tables</div>
+    <p>Each table gets its own staging table. It is deleted when the run publishes, and expires after seven days if it isn't.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Without CDC</div>
+    <p>If you can't turn on logical replication, use an incremental pipeline with upsert writes. It needs a timestamp cursor and can't see deleted rows.</p>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Dataset permissions**: `dataEditor` on the project lets Filament create the dataset. If you create the dataset yourself, grant it on that dataset only.
+  - **Types**: PostgreSQL types map to native BigQuery types. See the [type mapping](/pages/connectors/sinks/bigquery#type-mapping).
+  - **Primary keys**: Filament uses the primary key columns in its `MERGE` conditions. It doesn't add key constraints in BigQuery.
+  - **Staging tables**: Each table gets its own staging table. It is deleted when the run publishes, and expires after seven days if it isn't.
+  - **Without CDC**: If you can't turn on logical replication, use an incremental pipeline with upsert writes. It needs a timestamp cursor and can't see deleted rows.
+</Visibility>
 
 <Note>
-  The [PostgreSQL source](/pages/connectors/sources/postgres) is **beta** and
-  the [BigQuery sink](/pages/connectors/sinks/bigquery) is **alpha**.
+  **Something not working?**
+
+  See [PostgreSQL CDC](/pages/how-to/troubleshooting#postgresql-cdc) and [BigQuery](/pages/how-to/troubleshooting#bigquery) in Troubleshooting.
 </Note>
 
-## Prerequisites
+## Next steps
 
-- PostgreSQL with `wal_level=logical` and a primary key on every replicated
-  table
-- A Google Cloud project with the BigQuery API and the BigQuery Storage API
-  (`bigquerystorage.googleapis.com`) enabled
-- A Filament deployment backed by the PostgreSQL datastore, with the CLI
-  pointed at it. The local SQLite CLI context cannot run CDC. See the note in
-  [Replicate PostgreSQL to Snowflake](/pages/how-to/postgres-to-snowflake#prerequisites).
-
-## 1. Prepare PostgreSQL
-
-Enable logical replication, create a replication user, and create the
-publication as a table owner. These steps are identical to
-[step 1 of the PostgreSQL to Snowflake guide](/pages/how-to/postgres-to-snowflake#1-prepare-postgresql):
-
-```sql
-ALTER SYSTEM SET wal_level = logical;  -- then restart PostgreSQL
-
-CREATE ROLE filament WITH LOGIN REPLICATION PASSWORD 'change-me';
-GRANT USAGE ON SCHEMA public TO filament;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO filament;
-
-CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
-```
-
-## 2. Give Filament access to BigQuery
-
-The BigQuery sink authenticates with
-[Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials),
-so the connection has no credential fields. Credentials belong to the process
-that runs Filament's workers.
-
-Create a service account and grant it the two roles the sink needs:
-
-```sh
-gcloud iam service-accounts create filament --project my-project
-
-gcloud projects add-iam-policy-binding my-project \
-  --member "serviceAccount:filament@my-project.iam.gserviceaccount.com" \
-  --role roles/bigquery.jobUser
-
-gcloud projects add-iam-policy-binding my-project \
-  --member "serviceAccount:filament@my-project.iam.gserviceaccount.com" \
-  --role roles/bigquery.dataEditor
-```
-
-`dataEditor` at the project level lets Filament create the destination dataset.
-If you create the dataset yourself, you can grant `dataEditor` on that dataset
-only.
-
-Then make the credentials available to the workers:
-
-- **GKE:** bind the worker's Kubernetes service account to `filament@` with
-  Workload Identity.
-- **Other platforms:** mount a service account key and set
-  `GOOGLE_APPLICATION_CREDENTIALS` on the worker.
-- **A laptop:** run `gcloud auth application-default login` before starting
-  Filament.
-
-## 3. Create the source and sink
-
-```sh
-filament source create app-db \
-  --source-connector postgres \
-  --source-connection-method url \
-  --source-dsn "postgres://filament:change-me@db.internal:5432/shop?sslmode=require" \
-  --source-replication cdc \
-  --source-manage-publication=false
-
-filament sink create bigquery \
-  --sink-connector bigquery \
-  --sink-project-id my-project \
-  --sink-location US
-```
-
-`--sink-location` applies when Filament creates the dataset. After that, the
-dataset's own location wins.
-
-## 4. Create the pipeline and run the snapshot
-
-```sh
-filament pipeline create app-db-to-bigquery \
-  --source app-db \
-  --sink bigquery \
-  --resources customers,orders \
-  --sync-mode cdc \
-  --write-mode merge \
-  --sink-dataset shop
-
-filament run app-db-to-bigquery
-```
-
-The first run snapshots every selected table. Rows stream into per-table
-staging tables, and each table is published with one query at commit, so
-partial loads never show up in `shop`.
-
-## 5. Catch up on changes
-
-Make changes in PostgreSQL:
-
-```sql
-UPDATE orders SET status = 'shipped', updated_at = now() WHERE id BETWEEN 2001 AND 3000;
-DELETE FROM orders WHERE id BETWEEN 5001 AND 5200;
-INSERT INTO orders SELECT 1000500 + g, 1 + g, 1 + g, 2, 19.99, 'placed', now(), now()
-FROM generate_series(1, 300) g;
-```
-
-```sh
-filament run app-db-to-bigquery
-```
-
-The run reads only the changes from the replication slot. In a test with these
-statements on a 1.1M-row database, that was 1,500 records instead of a
-million-row reload. The `MERGE` folds repeated changes to the same key into its
-final state.
-
-## 6. Verify
-
-```sql
-SELECT COUNT(*) FROM `my-project.shop.orders`;
-SELECT COUNT(*) FROM `my-project.shop.orders` WHERE id BETWEEN 5001 AND 5200;  -- 0
-SELECT status, COUNT(*) FROM `my-project.shop.orders` GROUP BY status ORDER BY status;
-```
-
-PostgreSQL types map to native BigQuery types. `numeric(12,2)` becomes
-`NUMERIC(12, 2)`, `timestamptz` becomes `TIMESTAMP`, and `jsonb` becomes `JSON`.
-The full table is on the [BigQuery sink](/pages/connectors/sinks/bigquery#type-mapping)
-page.
-
-## 7. Schedule it
-
-Add a cron schedule in the [web app](/pages/guides/usage/web) or with the
-[Pipelines API](/pages/api-reference/service/pipelines). Each run issues one
-`MERGE` per changed table, so a 5 to 15 minute schedule keeps query costs
-predictable.
-
-## Without CDC
-
-If you cannot enable logical replication, use an incremental pipeline from a
-standard source, one created without `--source-replication cdc`. It needs a `NOT NULL` timestamp cursor such as
-`updated_at` and does not capture hard deletes:
-
-```sh
-filament pipeline create orders-to-bigquery \
-  --source app-db-standard \
-  --sink bigquery \
-  --resources orders \
-  --sync-mode incremental \
-  --write-mode upsert \
-  --sink-dataset shop
-```
-
-## Troubleshooting
-
-### `credentials: could not find default credentials`
-
-The worker process has no Application Default Credentials. Set up Workload
-Identity, `GOOGLE_APPLICATION_CREDENTIALS`, or
-`gcloud auth application-default login` as in step 2, then restart the worker.
-
-### Permission denied on `bigquery.tables.updateData`
-
-The service account is missing `roles/bigquery.dataEditor` on the project or
-the destination dataset.
-
-### `create publication "filament": ERROR: permission denied`
-
-Create the publication as a table owner and set
-`--source-manage-publication=false`.
-
-### `CDC connections do not accept a read mode`
-
-Add `--sync-mode cdc` to `filament pipeline create`.
-
-More errors are in [Troubleshooting](/pages/how-to/troubleshooting).
-
-## FAQ
-
-### Does Filament use the BigQuery Storage Write API?
-
-Yes. Rows stream as Arrow over gRPC into staging tables, then a query publishes
-each table at commit.
-
-### Does it replicate deletes?
-
-Yes, with CDC and `merge`. Incremental pipelines cannot see hard deletes.
-
-### Does Filament add primary key constraints in BigQuery?
-
-No. Filament uses the primary key columns for `MERGE` conditions without adding
-BigQuery key constraints.
-
-### Where do staging tables go?
-
-Each table gets an isolated staging table with a seven-day expiration, normally
-deleted as soon as the run publishes.
-
-## Related
-
-- [BigQuery sink reference](/pages/connectors/sinks/bigquery)
-- [PostgreSQL source reference](/pages/connectors/sources/postgres)
-- [Replicate PostgreSQL to Snowflake with CDC](/pages/how-to/postgres-to-snowflake)
+<CardGroup cols={2}>
+  <Card title="BigQuery sink" href="/pages/connectors/sinks/bigquery">
+    Roles, write modes and type mapping.
+  </Card>
+  <Card title="PostgreSQL source" href="/pages/connectors/sources/postgres">
+    Every setting, and how CDC behaves.
+  </Card>
+</CardGroup>

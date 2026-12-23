@@ -707,10 +707,10 @@ func TestCatalogAttioSpecAndEmbeddedManifest(t *testing.T) {
 	if spec.Name != "attio@v2" || spec.DisplayName != "Attio" {
 		t.Fatalf("spec identity = %q/%q, want attio/Attio", spec.Name, spec.DisplayName)
 	}
-	if len(spec.Config.Fields) != 1 {
-		t.Fatalf("config fields = %#v, want api_key", spec.Config.Fields)
+	if len(spec.Config.Fields) != 2 {
+		t.Fatalf("config fields = %#v, want ingestion and api_key", spec.Config.Fields)
 	}
-	field := spec.Config.Fields[0]
+	field := spec.Config.Fields[1]
 	if field.Name != "api_key" || field.Type != filament.FieldSecret || !field.Required {
 		t.Fatalf("api_key field = %#v, want required secret", field)
 	}
@@ -1272,7 +1272,12 @@ func TestCaptureOnlyParentGatesChildFanOutOnSince(t *testing.T) {
 	ctx := context.Background()
 	var threadRequests int
 	var replyRequests []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/threads":
@@ -2055,7 +2060,12 @@ func TestResendDomainRecordsProjectNestedArrayFromDomainDetail(t *testing.T) {
 func TestResendWebhookAttemptsInheritWebhookIDThroughEventCapture(t *testing.T) {
 	ctx := context.Background()
 	var attemptPaths []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/webhooks":
@@ -2314,7 +2324,12 @@ func TestStripeSubscriptionItemFanOut(t *testing.T) {
 	ctx := context.Background()
 	var subscriptionStatus string
 	var itemScopes []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/subscriptions":
@@ -2385,7 +2400,12 @@ func TestStripeSubscriptionItemFanOut(t *testing.T) {
 func TestStripeInvoiceLineItemFanOut(t *testing.T) {
 	ctx := context.Background()
 	var linePaths []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/v1/invoices":
@@ -3532,5 +3552,178 @@ func TestRecordIDKeepsLargeIntegerKeysExact(t *testing.T) {
 	out := recordData([]byte(`{"id":9007199254740993}`), []byte(`{"name":"x"}`))
 	if want := `{"data":{"name":"x"},"id":9007199254740993}`; string(out) != want {
 		t.Errorf("recordData = %s, want %s", out, want)
+	}
+}
+
+func TestStructuredFilterAcrossOffsetPages(t *testing.T) {
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Start   int
+			Size    int
+			Object  string
+			Filters []map[string]map[string]string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		if body.Object != "items" || body.Size != 100 || len(body.Filters) != 1 || body.Filters[0]["gte"]["audit.changed"] != "2026-01-01T00:00:00Z" {
+			t.Errorf("wrong page filter: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch calls.Add(1) {
+		case 1:
+			if body.Start != 1 {
+				t.Errorf("first start = %d", body.Start)
+			}
+			fmt.Fprint(w, `{"items":[{"id":"a","audit.changed":"2026-01-03T00:00:00Z"}],"meta":{"next":17}}`)
+		case 2:
+			if body.Start != 17 {
+				t.Errorf("second start = %d", body.Start)
+			}
+			fmt.Fprint(w, `{"items":[{"id":"b","audit.changed":"2026-01-02T00:00:00Z"}],"meta":{"next":null}}`)
+		default:
+			t.Error("unexpected page")
+			w.WriteHeader(400)
+		}
+	}))
+	defer api.Close()
+	sink, err := readFilteredPages(t, api.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.records) != 2 || len(sink.records[0].Key) != 0 || !slices.Equal(sink.checkpoints["items"], []string{"2026-01-03T00:00:00Z"}) {
+		t.Fatalf("rows=%v checkpoints=%v", sink.records, sink.checkpoints)
+	}
+}
+
+func readFilteredPages(t *testing.T, url string, verifyBoundary bool) (collectSink, error) {
+	t.Helper()
+	ctx := t.Context()
+	doc := fmt.Sprintf(`version: 1
+name: items
+display_name: Items
+description: Filtered items.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection: {base_url: %s}
+defaults:
+  method: POST
+  response:
+    records: $.items
+    strict_records: true
+    pagination:
+      offset: {offset: body.start, limit: body.size, start: 1, page_size: 100, next: meta.next, verify_boundary: %t}
+resources:
+  - name: items
+    path: /query
+    primary_key: [id]
+    restart_on_resume: true
+    body: {encoding: json, template: {object: items}}
+    fields:
+      id: string
+      updated: {path: audit\.changed, type: timestamptz}
+    incremental:
+      cursor_field: updated
+      comparator: time
+      inject_into: body
+      start_param: filters
+      body_value: [{gte: {audit.changed: "{{ state.value }}"}}]
+      overlap_seconds: 60
+      commit_on_complete: true
+`, url, verifyBoundary)
+	src := NewManifest([]byte(doc))
+	if err := src.Configure(ctx, filament.NewConfig(nil)); err != nil {
+		t.Fatal(err)
+	}
+	defer src.Teardown(ctx)
+	previous := checkpoint.KeysetCheckpoint{Mode: checkpoint.ModeIncremental, Cols: []string{"updated"}, Types: []string{"timestamptz"}, Shards: []checkpoint.KeysetShard{{Key: []string{"2026-01-01T00:01:00Z"}}}}
+	plan, err := src.PlanIncremental(ctx, []string{"items"}, map[string]filament.Checkpoint{"items": previous.ToCheckpoint("items")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sink collectSink
+	err = src.ExtractFrom(ctx, &sink, filament.ExtractOpts{Resources: []string{"items"}}, plan)
+	return sink, err
+}
+
+func TestOffsetBoundaryWatermark(t *testing.T) {
+	const (
+		a = `{"id":"a","audit.changed":"2026-01-05T00:00:00Z"}`
+		b = `{"id":"b","audit.changed":"2026-01-03T00:00:00Z"}`
+		c = `{"id":"c","audit.changed":"2026-01-02T00:00:00Z"}`
+		d = `{"id":"d","audit.changed":"2026-01-04T00:00:00Z"}`
+	)
+	for _, tc := range []struct {
+		name, next, second, want string
+	}{
+		{"stable", "3", b + "," + c, "abcd"},
+		{"deleted earlier row", "3", c + "," + d, ""},
+		{"deleted boundary", "3", c, ""},
+		{"changed boundary", "3", strings.Replace(b, "01-03", "01-04", 1), ""},
+		{"empty", "3", "", ""},
+		{"no content", "3", "204", ""},
+		{"jump", "4", "", ""},
+		{"only boundary left", "3", b, "ab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Start   int
+					Filters []map[string]map[string]string
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				if len(body.Filters) != 1 || body.Filters[0]["gte"]["audit.changed"] != "2026-01-01T00:00:00Z" {
+					t.Errorf("filter changed: %v", body.Filters)
+				}
+				n := int(calls.Add(1))
+				if body.Start != n {
+					t.Errorf("page %d start = %d", n, body.Start)
+				}
+				rows, next := tc.second, "null"
+				switch n {
+				case 1:
+					rows, next = a+","+b, tc.next
+				case 2:
+					if rows == "204" {
+						w.WriteHeader(204)
+						return
+					}
+					if rows == b+","+c {
+						next = "4"
+					}
+				case 3:
+					rows = c + "," + d
+				default:
+					t.Error("unexpected page")
+					w.WriteHeader(400)
+					return
+				}
+				fmt.Fprintf(w, `{"items":[%s],"meta":{"next":%s}}`, rows, next)
+			}))
+			defer api.Close()
+			sink, err := readFilteredPages(t, api.URL, true)
+			var ids string
+			for _, row := range sink.records {
+				if len(row.Key) != 0 {
+					t.Fatalf("premature checkpoint %v", row.Key)
+				}
+				ids += row.ID
+			}
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "boundary") || len(sink.checkpoints["items"]) != 0 || ids != "ab" {
+					t.Fatalf("err=%v ids=%q checkpoints=%v", err, ids, sink.checkpoints)
+				}
+			} else if err != nil || ids != tc.want || !slices.Equal(sink.checkpoints["items"], []string{"2026-01-05T00:00:00Z"}) {
+				t.Fatalf("err=%v ids=%q checkpoints=%v", err, ids, sink.checkpoints)
+			}
+		})
 	}
 }

@@ -185,7 +185,7 @@ func (c *compiler) alchemyInput(path string, schema *arrow.Schema) (*arrow.Schem
 		seen[f.Name] = true
 		i, found := c.index(f.Name)
 		if !found {
-			c.errs.addf(path, "function input %q is not a column of the resource", f.Name)
+			c.errs.missingColumnf(path, "function input %q is not a column of the resource", f.Name)
 			ok = false
 			continue
 		}
@@ -266,6 +266,11 @@ func (c *compiler) alchemyOutput(path string, schema *arrow.Schema) (*arrow.Sche
 		}
 	}
 	if ok {
+		for name := range c.origins {
+			if !seen[name] {
+				delete(c.origins, name)
+			}
+		}
 		c.layout.Fields = layout
 	}
 	return arrow.NewSchema(fields, nil), idx, keys, ok

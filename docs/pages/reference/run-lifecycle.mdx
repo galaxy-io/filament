@@ -1,0 +1,140 @@
+---
+title: "Run lifecycle reference"
+sidebarTitle: "Run lifecycle"
+description: "The exact rules for run states, failures, signals and events in bounded runs."
+---
+
+For the overview, see [Runs and recovery](/pages/guides/concepts/runs-and-recovery). Continuous runs follow the rules in the [Continuous run reference](/pages/reference/continuous-runs).
+
+## States
+
+| State | Meaning | Next |
+| --- | --- | --- |
+| `scheduled` | Created for a future schedule | The scheduler requests it |
+| `requested` | Persisted and waiting for dispatch | A worker starts, or the run is paused or canceled |
+| `running` | A worker owns the execution | Complete, fail, become partial, pause or cancel |
+| `partial` | Extraction failed but all progress is safely resumable | Resume the same run |
+| `paused` | Work stopped intentionally | Resume or cancel |
+| `completed` | The sink committed, possibly with isolated resource failures | Terminal, except that CDC catch-up can run again |
+| `failed` | Work can't safely continue as the same attempt | Terminal |
+| `canceled` | Work was intentionally aborted | Terminal |
+
+An idempotency key derives a stable run ID for a tenant. Repeating the same request doesn't create another logical attempt once that run has progressed.
+
+## What one attempt does
+
+1. Resolves secrets and connectors.
+2. Plans resources and ingestion behavior.
+3. Ensures destination schemas.
+4. Seeds checkpoint state.
+5. Starts the Arrow pipeline.
+6. Calls `Commit` only after extraction and writes succeed. A failure that can't be resumed ends with `Abort`.
+
+- Cleanup gets its own short timeout, even when the run's context has already been canceled.
+- Schema preparation happens before extraction. Depending on the sink, `EnsureSchema` may create or change destination objects before the final commit.
+
+## When a failure becomes partial
+
+A failed standard run becomes `partial` only when all of these hold.
+
+- Every resource has checkpoint coverage.
+- No resource waits until `Commit` to make its checkpoint durable.
+- No resource uses append, where a replay could duplicate rows.
+- At least one resource is incremental or otherwise checkpointed.
+
+The rule covers the whole route. One resumable `users` resource doesn't make a neighboring full replace `orders` resource resumable. When the rule isn't met, the run fails and a new attempt starts those resources from their normal beginning.
+
+CDC saves its stream position only after a successful commit, so a failed CDC attempt is never `partial`. A later catch-up starts from the last committed position. A successful cycle with no changes can still advance that position.
+
+## Resource failure isolation
+
+By default, a bounded run isolates a failed resource and keeps going.
+
+- Filament stops reading that resource, drops its queued batches and aborts its sink writes.
+- The other resources keep flowing and commit as usual.
+- The run ends `completed` and lists the failed resources, each with its own error.
+- The web app shows this outcome as **Partial**. It isn't the `partial` state, so the run doesn't resume. The next run retries the failed resources.
+
+The run fails instead in these cases.
+
+- Every resource failed, so nothing is left to commit.
+- The sink can't abort the failed resource's writes cleanly, so the destination would be uncertain.
+- The error isn't tied to one resource, such as a lost connection or a failed commit.
+
+A failed resource keeps the progress that was already durable.
+
+| The resource's checkpoint is saved | On the next run |
+| --- | --- |
+| After each batch | It resumes from its last saved position |
+| Only at commit | It loses this attempt's progress and reads again from its previous checkpoint |
+
+- To retry, start a new run with `resources` set to the failed names, or wait for the next schedule.
+- A sink isolates a resource only when it can abort that resource's writes. A source reports a resource failure only when it can tell which resource failed. Any other error still stops the run.
+- Change stream routes and continuous runs always stop on the first failure. Their shared stream position can't skip one resource without losing its changes.
+
+### fail_on_error
+
+| Value | Behavior |
+| --- | --- |
+| `false` | Isolates resource failures. The default for new pipelines. |
+| `true` | Stops the run at the first resource failure. Pipelines created before this setting existed are set to `true`. |
+
+- Set it in the pipeline creation form, on the pipeline **Settings** page under **Resource failures**, or through `CreatePipeline` and `UpdatePipeline`.
+- A single run can override it with `options.fail_on_error` on `RunPipeline`.
+- Scheduled runs use the pipeline setting.
+
+## Signals
+
+`SignalRun` supports pause, resume and cancel.
+
+| Signal | On a run with no worker | On a running run |
+| --- | --- | --- |
+| Pause | Applied without a worker | Sends a worker command and waits for the worker to acknowledge |
+| Resume | Returns a paused or partial run to `requested` | Not applicable |
+| Cancel | Applied without a worker, for requested, paused and partial runs | Stops extraction and aborts the sink before the worker acknowledges |
+
+How a running route pauses depends on its checkpoints.
+
+| Checkpoint coverage | Pause does this |
+| --- | --- |
+| Every resource | Drains accepted rows, commits them and pauses with progress kept |
+| No resource | Aborts and restarts later |
+| Some resources | Is rejected, because neither outcome is safe for every resource |
+
+- On resume, only checkpointed progress is kept. Work that has to restart has its execution totals reset.
+- Signals are aware of state, and repeating the same intent is safe where it can be. An invalid transition, such as resuming a completed run that isn't CDC, is rejected.
+
+### Commands that need no worker
+
+- The signal is published as a command event, such as `run.pause_commanded`.
+- The control plane's tracker applies it in order with every other event, so the tracker stays the only writer of run state.
+- `SignalRun` returns once the tracker has applied it.
+- When another event moves the run first, such as a worker starting a requested run, the command changes nothing. The tracker publishes `run.command_skipped` and the call returns `failed_precondition`.
+- A worker that started just before a pause or cancel was applied is sent the same stop request a running run gets.
+
+## Resync
+
+A run request can name resources to resync. The run forgets their checkpoints before it reads, so each one starts from its normal beginning.
+
+| Resource | Starts with |
+| --- | --- |
+| Incremental | A full read |
+| CDC table | A new snapshot |
+
+Other resources keep their progress. Continuous pipelines handle resync through a handover on the live stream.
+
+## Failure containment
+
+- A source panic is converted to a run error.
+- When a sink error causes extraction to stop, the sink error remains the root cause.
+- Terminal facts are published on a short detached context, so a cancellation doesn't leave a run looking active.
+- Under Kubernetes dispatch, workers emit heartbeats and the reaper fails stale running jobs. Partial runs are exempt, because they are waiting for a resume request.
+- In-process dispatch doesn't use the heartbeat and reaper path.
+
+## Progress events
+
+The event stream includes run lifecycle and control facts, resource progress, batch writes and integrity evidence, cursor and checkpoint changes, and pressure or retry events.
+
+Examples are `run.pause_requested`, `run.paused`, `batch.integrity_verified`, `batch.encoded_integrity_verified` and `cursor.checkpoint_saved`.
+
+These events record what the worker did and let the tracker update totals and progress. The API persists a new requested run directly. Pause, resume and cancel reach stored state through the tracker.

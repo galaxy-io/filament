@@ -110,7 +110,9 @@ func TestStore_RunLifecycle(t *testing.T) {
 			IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionFullReplace},
 		},
 		Resources: []filament.ResourceState{
-			{Resource: "orders", Enabled: true, Status: filament.RunRunning, Records: 10},
+			{Resource: "orders", Enabled: true, Status: filament.RunRunning, Records: 10, Conformed: []filament.ConformedValues{
+				{Column: "amount", Rule: "decimal.nan", Action: "null", Values: 3},
+			}},
 		},
 		StartedAt: time.Now().Truncate(time.Microsecond),
 	}
@@ -128,6 +130,9 @@ func TestStore_RunLifecycle(t *testing.T) {
 	}
 	if len(got.Resources) != 1 || got.Resources[0].Resource != "orders" || got.Resources[0].Records != 10 {
 		t.Fatalf("unexpected resources: %+v", got.Resources)
+	}
+	if conformed := got.Resources[0].Conformed; len(conformed) != 1 || conformed[0] != run.Resources[0].Conformed[0] {
+		t.Fatalf("conformance counts did not round trip: %+v", conformed)
 	}
 
 	if _, err := store.LoadRun(ctx, tenantA, missingRun); err == nil {
@@ -707,19 +712,6 @@ func TestStore_ResolveTenantIdempotent(t *testing.T) {
 	if _, err := store.ResolveTenant(ctx, "", "Nameless"); err == nil {
 		t.Fatal("ResolveTenant accepted an empty external id")
 	}
-	if ext, err := store.TenantExternalID(ctx, first); err != nil || ext != "zitadel-org-1" {
-		t.Fatalf("TenantExternalID = %q, %v", ext, err)
-	}
-	local := filament.TenantID("11111111-1111-1111-1111-111111111111")
-	if err := store.EnsureTenant(ctx, local, "Local"); err != nil {
-		t.Fatalf("EnsureTenant: %v", err)
-	}
-	if ext, err := store.TenantExternalID(ctx, local); err != nil || ext != "" {
-		t.Fatalf("provider-less tenant external id = %q, %v", ext, err)
-	}
-	if _, err := store.TenantExternalID(ctx, "22222222-2222-2222-2222-222222222222"); !errors.Is(err, filament.ErrNotFound) {
-		t.Fatalf("missing tenant: %v", err)
-	}
 }
 
 // TestStore_ListRunsDefaultSortEffectiveTime pins the default ordering to
@@ -1091,6 +1083,7 @@ func TestStore_ReplicationStreamLifecycleAndCheckpoints(t *testing.T) {
 	// A continuity-breaking edit creates a new stream generation and slot.
 	fork := reusedDesired
 	fork.ContinuityFingerprint = "changed-sink"
+	confirmGeneration(t, store, &fork)
 	forked, err := store.ResolveReplicationStream(ctx, fork)
 	if err != nil {
 		t.Fatalf("ResolveReplicationStream fork: %v", err)
@@ -1153,6 +1146,7 @@ func TestStore_ReplicationStreamAdmissionRollsBackOnRouteOverlap(t *testing.T) {
 	second.ID = replicationTwo
 	second.ConsumerName = "filament_60000000000040008000000000000002"
 	second.ContinuityFingerprint = "second"
+	confirmGeneration(t, store, &second)
 	err = store.CreateRunWithReplicationStream(ctx, filament.RunState{
 		Run: runHighWater, Tenant: tenantA, Status: filament.RunRequested,
 		Request: filament.RunRequest{
@@ -1169,5 +1163,27 @@ func TestStore_ReplicationStreamAdmissionRollsBackOnRouteOverlap(t *testing.T) {
 	}
 	if _, err := store.LoadReplicationStream(ctx, second.ID); !errors.Is(err, filament.ErrNotFound) {
 		t.Fatalf("rejected successor exists: %v", err)
+	}
+}
+
+func TestSaveRunProgressRejectsDuplicateFold(t *testing.T) {
+	store := newTestStore(t)
+	ctx := t.Context()
+	run := filament.RunState{Run: runHighWater, Tenant: tenantA, Status: filament.RunRunning, Request: filament.RunRequest{Tenant: tenantA}, Resources: []filament.ResourceState{{Resource: "events", Status: filament.RunRunning}}}
+	run.Resources[0].AddConformed("amount", "decimal.scale", "round", 3, 0)
+	if err := store.SaveRunProgress(ctx, run, 7); err != nil {
+		t.Fatal(err)
+	}
+	run.Resources[0].AddConformed("amount", "decimal.scale", "round", 3, 0)
+	if err := store.SaveRunProgress(ctx, run, 7); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.LoadRun(ctx, tenantA, runHighWater)
+	if err != nil || len(state.Resources) != 1 || state.Resources[0].AlteredValues() != 3 {
+		t.Fatalf("state=%v err=%v", state.Resources, err)
+	}
+	seq, ok, err := store.DedupHighWater(ctx, tenantA, runHighWater)
+	if err != nil || !ok || seq != 7 {
+		t.Fatalf("sequence=%d ok=%t err=%v", seq, ok, err)
 	}
 }
