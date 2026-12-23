@@ -390,6 +390,7 @@ type FieldSpec struct {
 	Precision int      `yaml:"precision,omitempty"`
 	Scale     int      `yaml:"scale,omitempty"`
 	Rounding  string   `yaml:"rounding,omitempty"`
+	Unit      string   `yaml:"unit,omitempty"`
 
 	MaxString string `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
 	// Delivery names delivery metadata a webhook resource's field reads in
@@ -428,6 +429,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				Precision int      `yaml:"precision,omitempty"`
 				Scale     int      `yaml:"scale,omitempty"`
 				Rounding  string   `yaml:"rounding,omitempty"`
+				Unit      string   `yaml:"unit,omitempty"`
 
 				MaxString string            `yaml:"max_string,omitempty"`
 				Delivery  string            `yaml:"delivery,omitempty"`
@@ -442,6 +444,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				return fmt.Errorf("field %q: %w", name, err)
 			}
 			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding
+			field.Unit = spec.Unit
 			field.MaxString, field.Delivery = spec.MaxString, spec.Delivery
 			field.Path, field.Type, field.Shape, field.Mode, field.Nullable = spec.Path, spec.Type, spec.Shape, spec.Mode, spec.Nullable
 			// A delivery field reads no body path, so it gets no default one.
@@ -755,6 +758,7 @@ type IncrementalSpec struct {
 	// CursorPath is resolved from the projected field declaration after parsing.
 	// It is runtime-only; manifests continue to name the output cursor field.
 	CursorPath    string `yaml:"-"`
+	CursorUnit    string `yaml:"-"`
 	StartParam    string `yaml:"start_param"`
 	InjectInto    string `yaml:"inject_into"` // query | body | header
 	Initial       string `yaml:"initial,omitempty"`
