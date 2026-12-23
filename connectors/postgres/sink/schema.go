@@ -70,6 +70,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	ddl += "\n)"
 	mode := t.modeFor(resource)
+	directText := false
 	if t.evolution != "" {
 		if err := t.reconcileSchema(ctx, &checked, ddl); err != nil {
 			return err
@@ -78,15 +79,35 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		for i := range types {
 			types[i] = checked.Fields[i].Native
 		}
-	} else if err := t.ensureLegacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
-		return err
+	} else {
+		if err := t.ensureLegacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
+			return err
+		}
+		// Legacy mode never alters an existing column's type, so a
+		// pre-existing table can carry types that differ from the desired
+		// ones. Binary COPY payloads carry no type information and the
+		// server would reinterpret the bytes as the live type, so direct
+		// writes into such a table use the text format and let the server
+		// cast each value instead. The live types are read here, once,
+		// before extraction. External DDL later in the run is not
+		// rechecked in legacy mode.
+		live, err := t.liveColumnTypes(ctx, qualified)
+		if err != nil {
+			return err
+		}
+		names := make([]string, len(schema.Fields))
+		for i, f := range schema.Fields {
+			names[i] = f.Name
+		}
+		directText = liveTypesDiffer(names, types, live)
 	}
 
 	tbl := &table{
-		model:     checked,
-		qualified: qualified,
-		idents:    idents,
-		types:     types,
+		model:      checked,
+		qualified:  qualified,
+		idents:     idents,
+		types:      types,
+		directText: directText,
 	}
 	if mode == filament.WriteReplace && t.evolution == "" {
 		tbl.addColumns = cols
@@ -415,4 +436,57 @@ func (t *Sink) checkTransformColumns(ctx context.Context, resource, qualified st
 		return fmt.Errorf("check required columns on %s: %w", qualified, err)
 	}
 	return blocked(resource, fmt.Sprintf("transform output omits required destination column %q. Restore the column or migrate the destination schema before resuming", missing))
+}
+
+// liveColumnTypes returns the type of each live column of the destination
+// table, spelled the way format_type renders it.
+func (t *Sink) liveColumnTypes(ctx context.Context, qualified string) (map[string]string, error) {
+	query := t.pool.Query
+	if t.session.active != nil {
+		query = t.session.active.tx.Query
+	}
+	rows, err := query(ctx, `SELECT attname, pg_catalog.format_type(atttypid, atttypmod)
+ FROM pg_catalog.pg_attribute
+ WHERE attrelid = $1::text::regclass AND attnum > 0 AND NOT attisdropped`, qualified)
+	if err != nil {
+		return nil, fmt.Errorf("read live column types on %s: %w", qualified, err)
+	}
+	defer rows.Close()
+	live := map[string]string{}
+	for rows.Next() {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
+			return nil, fmt.Errorf("read live column types on %s: %w", qualified, err)
+		}
+		live[name] = typ
+	}
+	return live, rows.Err()
+}
+
+// liveTypesDiffer reports whether any desired column's live type differs from
+// the desired type. Spellings are normalized first, so aliases of the same
+// type still count as a match. A missing live column counts as a difference.
+func liveTypesDiffer(names, desired []string, live map[string]string) bool {
+	for i, name := range names {
+		typ, ok := live[name]
+		if !ok || canonicalType(typ) != canonicalType(desired[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalType folds the spellings format_type renders back to the spellings
+// a desired type may carry, including bounded character types.
+func canonicalType(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch {
+	case strings.HasPrefix(s, "character varying"):
+		s = "varchar" + strings.TrimPrefix(s, "character varying")
+	case strings.HasPrefix(s, "character"):
+		s = "bpchar" + strings.TrimPrefix(s, "character")
+	case strings.HasPrefix(s, "char("), s == "char":
+		s = "bpchar" + strings.TrimPrefix(s, "char")
+	}
+	return normalizeType(s)
 }

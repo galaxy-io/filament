@@ -40,9 +40,11 @@ type valueFn func(dst []byte, col arrow.Array, i int) []byte
 var copyCRCTable = crc32.MakeTable(crc32.Castagnoli)
 
 // newCopier prepares renderers for the Arrow columns idx of schema, landing in
-// destination columns of the given Postgres types.
-func newCopier(schema *arrow.Schema, idx []int, pgTypes []string) *copier {
-	c := &copier{binary: true, cols: make([]copyCol, len(idx))}
+// destination columns of the given Postgres types. allowBinary is false when
+// the destination columns do not actually carry those types, so the payload
+// must ride the text format and let the server cast each value.
+func newCopier(schema *arrow.Schema, idx []int, pgTypes []string, allowBinary bool) *copier {
+	c := &copier{binary: allowBinary, cols: make([]copyCol, len(idx))}
 	for n, i := range idx {
 		f := schema.Field(i)
 		c.cols[n] = copyCol{idx: i, bin: binaryFor(f, pgTypes[n]), text: textFor(f)}

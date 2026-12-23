@@ -165,11 +165,11 @@ func TestCopierPicksFormat(t *testing.T) {
 		{Name: "tags", Logical: rowmodel.LogicalArray, Native: "text[]"},
 	}}
 	schema := arrowbatch.Schema(rs)
-	c := newCopier(schema, []int{0, 1}, []string{"bigint", "text[]"})
+	c := newCopier(schema, []int{0, 1}, []string{"bigint", "text[]"}, true)
 	if c.binary {
 		t.Fatal("array column must force text COPY")
 	}
-	c = newCopier(schema, []int{0}, []string{"bigint"})
+	c = newCopier(schema, []int{0}, []string{"bigint"}, true)
 	if !c.binary {
 		t.Fatal("bigint column has a binary form")
 	}
@@ -190,14 +190,14 @@ func TestCopierPicksFormat(t *testing.T) {
 	}
 	defer col.chunks[0].Release()
 	rows := col.chunks[0].Rows()
-	text, textCRC := newCopier(schema, []int{0, 1}, []string{"bigint", "text[]"}).encode(rows, 0, 2, false, nil)
+	text, textCRC := newCopier(schema, []int{0, 1}, []string{"bigint", "text[]"}, true).encode(rows, 0, 2, false, nil)
 	if string(text) != "1\t{a,b}\n2\t\\N\n" {
 		t.Fatalf("text payload = %q", text)
 	}
 	if err := verifyCopyChecksum(text, textCRC); err != nil {
 		t.Fatalf("text checksum: %v", err)
 	}
-	bin, binCRC := newCopier(schema, []int{0}, []string{"bigint"}).encode(rows, 1, 2, false, nil)
+	bin, binCRC := newCopier(schema, []int{0}, []string{"bigint"}, true).encode(rows, 1, 2, false, nil)
 	want := append(append([]byte{}, copyHeader...), 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 2, 0xff, 0xff)
 	if string(bin) != string(want) {
 		t.Fatalf("binary payload = %x want %x", bin, want)
@@ -218,7 +218,7 @@ func TestCopierRejectsUnpreparedBatchSchema(t *testing.T) {
 		{idents: []string{`"value"`}, types: []string{"text"}},
 		{idents: []string{`"payload_field"`, `"value"`}, types: []string{"text", "text"}},
 	} {
-		if _, err := tbl.copierFor(rows); err == nil {
+		if _, err := tbl.copierFor(rows, true); err == nil {
 			t.Fatal("unprepared COPY layout accepted")
 		}
 	}

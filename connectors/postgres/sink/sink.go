@@ -58,10 +58,19 @@ type table struct {
 	types      []string // Postgres column types, schema order
 	keyIdx     []int    // primary-key positions in schema order
 	addColumns []string // legacy replacement DDL, applied only after transactional truncate
+	// directText marks a legacy-mode table whose live column types differ
+	// from the desired types. COPY into it, or into a replacement stage
+	// built from its live types, must use the text format, because a binary
+	// payload carries no type information and the server would reinterpret
+	// the bytes as the live type. Temp table folds are unaffected, their
+	// temp tables carry the desired types.
+	directText bool
 
-	mu         sync.Mutex
-	copySchema *arrow.Schema
-	copier     *copier
+	mu               sync.Mutex
+	copySchema       *arrow.Schema
+	copier           *copier
+	directCopySchema *arrow.Schema
+	directCopier     *copier
 
 	// Key-based paths land in a per-connection temp table (rows with their
 	// position for the upsert, and with their operation too for the merge) and

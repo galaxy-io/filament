@@ -18,7 +18,7 @@ func TestCopierReusesEquivalentSchemas(t *testing.T) {
 		builder := array.NewRecordBuilder(memory.DefaultAllocator, schema)
 		rows := builder.NewRecordBatch()
 		builder.Release()
-		c, err := tbl.copierFor(rows)
+		c, err := tbl.copierFor(rows, true)
 		rows.Release()
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func TestCopierDecimalText(t *testing.T) {
 			defer rows.Release()
 
 			// An array destination makes COPY use the decimal text renderer.
-			copier := newCopier(schema, []int{0, 1}, []string{"numeric", "text[]"})
+			copier := newCopier(schema, []int{0, 1}, []string{"numeric", "text[]"}, true)
 			if copier.binary {
 				t.Fatal("array column must force text COPY")
 			}
