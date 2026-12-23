@@ -235,6 +235,44 @@ func TestAddedDefaultThenDroppedAndReaddedColumnFailsClosed(t *testing.T) {
 	}
 }
 
+func TestNullableAddAfterMultiColumnAddAndDropFailsClosed(t *testing.T) {
+	tbl := cdcTestTable("id", "x")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"x"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"x"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000018000000000001"), command: "ALTER TABLE dbo.orders ADD a int, x int NULL"},
+			{lsn: mustLSN(t, "00000019000000000001"), command: "ALTER TABLE dbo.orders DROP COLUMN a, x"},
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE dbo.orders ADD x int NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit = %v, want the existing unknown-value error", err)
+	}
+}
+
+func TestDifferentlyCasedColumnChangesAreCounted(t *testing.T) {
+	tbl := cdcTestTable("id", "x")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"x"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"x"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000018000000000001"), command: "ALTER TABLE dbo.orders ADD X int NULL DEFAULT (7)"},
+			{lsn: mustLSN(t, "00000019000000000001"), command: "ALTER TABLE dbo.orders DROP COLUMN X"},
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE dbo.orders ADD x int NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit = %v, want the existing unknown-value error", err)
+	}
+}
+
 func TestNullableAddColumnNameMatchIsCaseSensitive(t *testing.T) {
 	tbl := cdcTestTable("id", "Added")
 	tbl.cols[1].nullable = true
@@ -244,6 +282,23 @@ func TestNullableAddColumnNameMatchIsCaseSensitive(t *testing.T) {
 		uncaptured: []string{"Added"},
 		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"Added"}, tbl.cols, []ddlHistoryEntry{
 			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [added] varchar(10) NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit = %v, want the existing unknown-value error", err)
+	}
+}
+
+func TestBracketedColumnNameDoesNotMatchUnbracketedName(t *testing.T) {
+	tbl := cdcTestTable("id", "[tier]")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"[tier]"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"[tier]"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [tier] int NULL"},
 		}),
 	}
 	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))

@@ -855,13 +855,17 @@ func nullableAddPattern(schema, table, column string) *regexp.Regexp {
 func columnChangePattern(schema, table, column string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+` +
 		sqlIdentifierPattern(schema) + `\s*\.\s*` + sqlIdentifierPattern(table) +
-		`\s+(?:ADD|DROP(?:\s+COLUMN)?)\s+(?-i:` + sqlIdentifierPattern(column) + `)(?:\s|;|$)`)
+		`\s+(?:ADD|DROP(?:\s+COLUMN)?)\s+(?:.*,\s*)?` + sqlIdentifierPattern(column) + `(?:\s|,|;|$)`)
 }
+
+var unquotedSQLIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$#@]*$`)
 
 func sqlIdentifierPattern(name string) string {
 	quoted := regexp.QuoteMeta(quoteIdent(name))
-	unquoted := regexp.QuoteMeta(name)
-	return `(?:` + quoted + `|` + unquoted + `)`
+	if unquotedSQLIdentifier.MatchString(name) {
+		return `(?:` + quoted + `|` + regexp.QuoteMeta(name) + `)`
+	}
+	return quoted
 }
 
 func nullableAddLSNs(schema, table string, instanceStart lsn, missing []string, columns []column, history []ddlHistoryEntry) map[string]lsn {
