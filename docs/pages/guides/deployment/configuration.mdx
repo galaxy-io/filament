@@ -112,7 +112,10 @@ Each secret is decrypted with the key its stored id names, so rotating with
 its id, and `secrets.datastore.encryptionKeyId` to the key that encrypts. Each
 step is one rolling deploy:
 
-1. Add the new key file and deploy, so every service can read it.
+1. Add the new key file, then restart every service and wait for the rollout
+   to finish, so each one can read it. Services read the folder only at
+   start, and changing a mounted Secret restarts nothing: with the Helm chart,
+   run `kubectl rollout restart` on the server and control-plane deployments.
 2. Point `ENCRYPTION_KEY_ID` at it and deploy. New secrets use the new key,
    and the server moves existing secrets onto it in the background, logging
    each pass every 10 minutes while more than one key is configured.
@@ -421,6 +424,7 @@ sets them from its `worker` values.
 | `K8S_KUBECONFIG` | in-cluster configuration | Kubeconfig path. Falls back to `KUBECONFIG` |
 | `K8S_WORKER_SERVICE_ACCOUNT` | namespace default | ServiceAccount assigned to worker pods |
 | `K8S_WORKER_ALCHEMY_TOKEN_AUDIENCE` | unset | Audience of a projected service account token each worker pod calls Alchemy with, read as `GALAXY_ALCHEMY_TOKEN_FILE`. Unset gives workers no token |
+| `K8S_WORKER_ENCRYPTION_KEYS_SECRET` | unset | Secret mounted in each worker pod as its `ENCRYPTION_KEYS_DIR`. Set it when the control plane uses `ENCRYPTION_KEYS_DIR`, so workers read secrets with the same keys |
 | `K8S_WORKER_APP_NAME` | `filament` | Value of the worker's `app.kubernetes.io/name` label |
 | `K8S_WORKER_INSTANCE` | unset | Value of the worker's `app.kubernetes.io/instance` label |
 | `K8S_WORKER_IMAGE_PULL_POLICY` | `IfNotPresent` | Worker image pull policy |

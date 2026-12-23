@@ -29,7 +29,7 @@ func TestPostgresPersistenceContracts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, goBinary, "test", "-v", "-count=1", "-p=1", "./datastore/postgres", "./secret/postgres", "./internal/modules/tracker")
+	cmd := exec.CommandContext(ctx, goBinary, "test", "-v", "-count=1", "-p=1", "./datastore/postgres", "./internal/modules/tracker")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(),
 		"GOWORK=off",

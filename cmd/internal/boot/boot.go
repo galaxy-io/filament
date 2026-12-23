@@ -48,8 +48,18 @@ type Deps struct {
 	Alchemy     alchemy.Config
 }
 
-// FromEnv builds logger, datastore, secrets, and otel providers, and keeps
-// datastore secrets on the current key during a key rotation. The returned
+// ServiceFromEnv is FromEnv for the server and control plane, which also keep
+// datastore secrets on the current key during a key rotation. Workers use
+// FromEnv, so one started with an older key never moves secrets back to it.
+func ServiceFromEnv(ctx context.Context) (Deps, func(), error) {
+	deps, closeDeps, err := FromEnv(ctx)
+	if err == nil {
+		secretprovider.KeepCurrent(ctx, deps.Secrets)
+	}
+	return deps, closeDeps, err
+}
+
+// FromEnv builds logger, datastore, secrets, and otel providers. The returned
 // close flushes otel and closes the secrets provider and store; call it on the
 // way out. The event bus is deliberately separate (Bus) so binaries can start
 // health listeners before the connect wait.
@@ -79,7 +89,6 @@ func FromEnv(ctx context.Context) (Deps, func(), error) {
 		flushTelemetry()
 		return Deps{}, nil, err
 	}
-	secretprovider.KeepCurrent(ctx, secrets)
 	closeSecrets := func() {
 		if c, ok := secrets.(io.Closer); ok {
 			_ = c.Close()

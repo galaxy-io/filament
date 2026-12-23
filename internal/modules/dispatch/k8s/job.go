@@ -139,6 +139,13 @@ func (m *Module) jobForSpec(spec filament.RunSpec) (*batchv1.Job, error) {
 	if aud := m.cfg.WorkerAlchemyTokenAudience; aud != "" {
 		mounts, volumes, env = withAlchemyToken(aud, mounts, volumes, env)
 	}
+	if name := m.cfg.WorkerEncryptionKeysSecret; name != "" {
+		volumes = append(volumes, corev1.Volume{Name: "encryption-keys", VolumeSource: corev1.VolumeSource{
+			Secret: &corev1.SecretVolumeSource{SecretName: name},
+		}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "encryption-keys", MountPath: encryptionKeysDir, ReadOnly: true})
+		env = append(env, corev1.EnvVar{Name: "ENCRYPTION_KEYS_DIR", Value: encryptionKeysDir})
+	}
 
 	// The worker never calls the Kubernetes API, so its pod gets no token for
 	// it. An Alchemy token carries Alchemy's audience, which the API refuses.
@@ -194,6 +201,9 @@ func (m *Module) jobForSpec(spec filament.RunSpec) (*batchv1.Job, error) {
 		},
 	}, nil
 }
+
+// encryptionKeysDir holds the worker's encryption keys, one file per key.
+const encryptionKeysDir = "/etc/filament/encryption-keys"
 
 // alchemyTokenDir holds the worker's Alchemy token, read as
 // GALAXY_ALCHEMY_TOKEN_FILE. The kubelet rotates the token in place.

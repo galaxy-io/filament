@@ -48,7 +48,7 @@ func main() {
 func run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	deps, closeDeps, err := boot.FromEnv(ctx)
+	deps, closeDeps, err := boot.ServiceFromEnv(ctx)
 	if err != nil {
 		return err
 	}

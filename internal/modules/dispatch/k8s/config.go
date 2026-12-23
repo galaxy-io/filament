@@ -32,6 +32,9 @@ type Config struct {
 	// WorkerAlchemyTokenAudience, when set, gives each worker a projected
 	// service account token with this audience to call Alchemy with.
 	WorkerAlchemyTokenAudience string
+	// WorkerEncryptionKeysSecret, when set, mounts this Secret in each worker
+	// as its ENCRYPTION_KEYS_DIR, the keys datastore secrets are encrypted with.
+	WorkerEncryptionKeysSecret string
 }
 
 // ConfigFromEnv builds a Config for in-cluster use, with optional overrides.
@@ -56,6 +59,7 @@ func ConfigFromEnv() Config {
 		WorkerInstance:      os.Getenv("K8S_WORKER_INSTANCE"),
 
 		WorkerAlchemyTokenAudience: os.Getenv("K8S_WORKER_ALCHEMY_TOKEN_AUDIENCE"),
+		WorkerEncryptionKeysSecret: os.Getenv("K8S_WORKER_ENCRYPTION_KEYS_SECRET"),
 	}
 	if v := os.Getenv("K8S_JOB_TTL_SECONDS_AFTER_FINISHED"); v != "" {
 		n := int32Env("K8S_JOB_TTL_SECONDS_AFTER_FINISHED", 0)

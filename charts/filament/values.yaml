@@ -305,8 +305,8 @@ secrets:
     # @default -- required
     encryptionKey: ""
     # -- Name of an existing Secret holding the encryption keys, one entry per
-    # key named by its id, mounted on the server and control plane as
-    # `ENCRYPTION_KEYS_DIR`. Use it instead of `encryptionKey` to rotate keys
+    # key named by its id, mounted on the server, control plane and worker Jobs
+    # as `ENCRYPTION_KEYS_DIR`. Use it instead of `encryptionKey` to rotate keys
     # without downtime: add the new key, then point `encryptionKeyId` at it,
     # and the server and control plane move every secret onto it in the
     # background. Remove the old key once they log a pass with nothing moved or
