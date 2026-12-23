@@ -8,37 +8,29 @@ light_logo_url: "https://cdn.getgalaxy.io/sources/source-icon-google-search-cons
 
 config:
   client_id:
+    order: 1
     type: string
     required: true
-    help: Google OAuth 2.0 Client ID
+    help: Client ID of your Google OAuth app.
   client_secret:
+    order: 2
     type: secret
     required: true
-    help: Google OAuth 2.0 Client Secret
+    help: Client secret of the same Google OAuth app.
   refresh_token:
+    order: 3
     type: secret
     required: true
-    help: Google OAuth 2.0 Refresh Token with webmasters.readonly scope
+    help: Refresh token authorized with the webmasters.readonly scope.
   start_date:
     type: string
     scope: pipeline
     default: "2026-01-01"
     format: date
-    help: "Inclusive start date (YYYY-MM-DD) for search analytics queries"
-  end_date:
-    type: string
-    scope: pipeline
-    required: true
-    format: date
-    help: "Required inclusive end date (YYYY-MM-DD) for search analytics queries"
-  base_url:
-    type: string
-    default: "https://searchconsole.googleapis.com"
-    pattern: "^(https://.*|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(/.*)?)$"
-    help: "Optional Google Search Console API base URL"
+    help: "First day of Search Analytics data (YYYY-MM-DD). Google keeps about 16 months."
 
 connection:
-  base_url: "{{ config.base_url }}"
+  base_url: "https://searchconsole.googleapis.com"
   auth:
     oauth2:
       token_url: "https://oauth2.googleapis.com/token"
@@ -55,6 +47,16 @@ connection:
     responses:
       - status: 429
         backoff_seconds: 30
+      # Google asks for a 15 minute wait after a load quota error. The backoff
+      # doubles on every attempt and passes that point before retries run out.
+      - status: 403
+        body_path: error.message
+        body_contains: quota
+        backoff_seconds: 30
+      - status: 403
+        body_path: error.errors.0.reason
+        body_contains: ratelimitexceeded
+        backoff_seconds: 30
       - status: 503
         backoff_seconds: 15
 
@@ -67,76 +69,29 @@ defaults:
       code_path: error.code
       message_path: error.message
 
-resources:
-  - name: sites
-    path: /webmasters/v3/sites
-    primary_key: [site_url]
-    response:
-      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#'
-      cardinality: many
-      pagination: none
-    fields:
-      site_url: {path: siteUrl, type: string}
-      permission_level: {path: permissionLevel, type: string}
-      raw: {path: $, type: json, mode: remainder}
-    capture:
-      site_url: siteUrl
+field_sets:
+  report:
+    site_url: {path: parent.site_url, type: string}
+    search_type: {path: parent.search_type, type: string}
+    date: {path: keys.0, type: string}
+    clicks: float64?
+    impressions: float64?
+    ctr: float64?
+    position: float64?
 
-  - name: sitemaps
-    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/sitemaps
-    for_each: sites
-    primary_key: [site_url, path]
-    response:
-      records: $.sitemap
-      cardinality: many
-      pagination: none
-    fields:
-      site_url: {path: parent.site_url, type: string}
-      path: string
-      type: string?
-      last_submitted: {path: lastSubmitted, type: timestamptz, nullable: true}
-      last_downloaded: {path: lastDownloaded, type: timestamptz, nullable: true}
-      is_pending: {path: isPending, type: bool, nullable: true}
-      is_sitemaps_index: {path: isSitemapsIndex, type: bool, nullable: true}
-      warnings: {path: warnings, type: int64, nullable: true}
-      errors: {path: errors, type: int64, nullable: true}
-      contents: {path: contents, type: json, nullable: true}
-      raw: {path: $, type: json, mode: remainder}
+includes:
+  - resources/properties.yaml
+  - resources/search_analytics.yaml
+  - resources/generative_ai.yaml
 
-  - name: search_analytics
-    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
-    method: POST
-    for_each: sites
-    body:
-      encoding: json
-      template:
-        startDate: '{{ config.start_date | default "2026-01-01" }}'
-        endDate: "{{ config.end_date }}"
-        dimensions:
-          - date
-          - query
-          - page
-          - country
-          - device
-        rowLimit: 1000
-    pagination:
-      offset:
-        offset: body.startRow
-        limit: body.rowLimit
-        page_size: 1000
-    primary_key: [site_url, date, query, page, country, device]
-    response:
-      records: $.rows
-      cardinality: many
-    fields:
-      site_url: {path: parent.site_url, type: string}
-      date: {path: keys.0, type: string}
-      query: {path: keys.1, type: string}
-      page: {path: keys.2, type: string}
-      country: {path: keys.3, type: string}
-      device: {path: keys.4, type: string}
-      clicks: {path: clicks, type: float64, nullable: true}
-      impressions: {path: impressions, type: float64, nullable: true}
-      ctr: {path: ctr, type: float64, nullable: true}
-      position: {path: position, type: float64, nullable: true}
-      raw: {path: $, type: json, mode: remainder}
+discovery:
+  mode: static
+  default_resources:
+    - sites
+    - sitemaps
+    - search_analytics_by_date
+    - search_analytics_by_country
+    - search_analytics_by_device
+    - search_analytics_by_page
+    - search_analytics_by_query
+    - search_analytics

@@ -420,6 +420,7 @@ incremental:
   overlap_seconds: 60           # optional re-read window
   value_prefix: "ge"            # optional prefix on the injected value only
   value_date_format: epoch_millis # optional wire format for time watermarks
+  commit_on_complete: true      # optional, saves the watermark after the whole read
 ```
 
 The cursor must be projected, non-nullable, and compatible with its comparator.
@@ -436,6 +437,9 @@ fields take an unquoted epoch-milliseconds number that a raw RFC3339
 watermark cannot express. Filament rejects a layout that renders the same
 value for every watermark, and a bad initial watermark fails at setup
 instead of reaching the API.
+`commit_on_complete` applies to paginated resources without `emit_as`. A child
+saves its watermark only after every parent finishes. Set it when rows are not
+ordered by the cursor, or when one watermark spans several parents.
 See Slack for `ts` + `oldest` + `numeric`, and Granola for an update timestamp.
 Read [research.md](research.md) before deciding that incremental reads are sound.
 
