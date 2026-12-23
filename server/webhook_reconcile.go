@@ -132,7 +132,7 @@ func (a *Server) reconcileWebhookEndpoint(ctx context.Context, store webhooks.Ve
 	if err != nil {
 		return false, fmt.Errorf("connector %q webhook ingress: %w", endpoint.Connector, err)
 	}
-	if _, err := webhooks.BuildVerifier(spec.Verifier, spec.VerifierParams); err != nil {
+	if _, err := webhooks.BuildIngressVerifier(spec.Verifier, spec.VerifierParams, ingress); err != nil {
 		return false, fmt.Errorf("connector %q webhook verifier: %w", endpoint.Connector, err)
 	}
 	if endpoint.Matches(spec.Verifier, spec.VerifierParams, ingress) {

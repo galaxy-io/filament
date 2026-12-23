@@ -10,7 +10,25 @@ Connector ID `mysql`
 The MySQL source reads from MySQL 8.0+ with resumable keyset snapshots,
 timestamp-watermark incremental reads, and binlog CDC.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **MySQL** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-mysql.png" alt="The MySQL source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-mysql --source-connector mysql
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -26,101 +44,23 @@ timestamp-watermark incremental reads, and binlog CDC.
 | `database` | Pipeline | DSN database | Database to read tables from. Error when neither this nor the DSN sets one. |
 | `page_size` | Pipeline | `1000` | Rows to target per read page. |
 | `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
+| `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
 | `max_conns` | Pipeline | | Maximum source connections. |
-| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. |
+| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. A continuous pipeline derives its own from the stream unless this is set. |
 | `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
-
-## Snapshot reads
-
-Tables with a primary key use ordered keyset reads. This works well with
-InnoDB because the primary key also determines physical row order. Filament
-saves the last key so an interrupted read can resume.
-
-Large tables can be divided into as many as 64 primary-key ranges. Integer
-keys use numeric boundaries; UUID, text, and datetime keys use sampled ranges
-with roughly equal row counts. Composite keys are also supported.
-
-Each range uses its own consistent, read-only snapshot. Parallel ranges may
-therefore observe the table at slightly different moments; the MySQL source
-does not provide one shared snapshot across the entire run. Binary values
-remain raw bytes when they are written into Arrow batches.
-
-A table without a primary key is read in a single streaming pass. That pass is
-not resumable, so a resume re-reads the whole table.
-
-## Incremental reads
-
-Incremental resources require a primary key and a non-null cursor column of a
-`DATETIME`, `TIMESTAMP` or integer type. Filament suggests a timestamp with a
-conventional name such as `updated_at` or `modified_at`, or a table's only
-eligible column, and uses it when no cursor is set. Any eligible column can be
-chosen per pipeline resource instead.
-A timestamp cursor must advance on every insert and update the pipeline needs
-to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
-rows whose value grows, so use one on an append-only table or when every
-update also raises the value. Values must also become visible in order.
-`AUTO_INCREMENT` hands out values when rows are inserted, not when they
-commit, so with concurrent writers `id = 11` can commit while `id = 10` is
-still open. A run that reads `11` first moves the watermark past `10`, which
-is then never read. Use an integer cursor only when writers commit in value
-order, and use CDC when concurrent writers cannot promise that.
-
-The first incremental run captures the current `(cursor, primary key...)`
-high watermark, then performs a resumable primary-key backfill. After that
-backfill completes, scheduled runs page by the compound watermark, which keeps
-rows sharing the same timestamp deterministic. Each run bounds itself at a
-high watermark inside a consistent-snapshot transaction.
-
-The default lookback is zero, so incremental append does not duplicate an
-overlap window. Configure a positive per-resource lookback to catch late commits;
-when a lookback is enabled, incremental upsert is the recommended write policy
-because recent rows are deliberately re-read. For large tables, an index
-beginning with the cursor and followed by the primary-key columns avoids an
-incremental filesort, for example:
-
-```sql
-CREATE INDEX users_incremental_idx ON users (updated_at, id);
-```
-
-A lookback needs a timestamp cursor.
-
-### Start value
-
-A resource can set a start value. The first run then reads only the rows
-whose cursor is greater than it and skips the backfill. The value is any text
-that converts to the cursor's type, such as `2026-01-01 00:00:00` or
-`1500000`. Changing the start value or the column restarts the resource from
-the new setting.
-
-A cursor must be a column. When `updated_at` is `NULL` until a row's first
-update, add a generated column that falls back to `created_at` and use it as
-the cursor. An index on it keeps reads fast. This works on MySQL.
-
-```sql
-ALTER TABLE users
-  ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
-  ADD INDEX users_changed_at_idx (changed_at, id);
-```
-
-MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
-`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
-`updated_at` on every insert and update instead.
-
-```sql
-UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
-ALTER TABLE users
-  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  ADD INDEX users_updated_at_idx (updated_at, id);
-```
 
 ## CDC
 
+
 CDC connects as a binlog replica (go-mysql `BinlogSyncer`) and decodes
 insert, update, and delete events into the same columns the snapshot
-reader produces. Runs have catch-up semantics. Each captures the server's
-current binlog position as a watermark, streams from the checkpoint up to it,
-and returns. Continuous CDC is a re-request loop, so it can run on a schedule.
-No-change runs still persist the watermark.
+reader produces. Bounded runs have catch-up semantics. Each captures the
+server's current binlog position as a watermark, streams from the checkpoint up
+to it, and returns, so they can run on a schedule.
+
+No-change runs still persist
+the watermark. [Continuous execution](#continuous-execution) keeps one binlog
+session open instead.
 
 | Binlog position | When it is used | Operational effect |
 |---|---|---|
@@ -134,13 +74,17 @@ by primary key.
 
 When a selected table has no CDC checkpoint, the run first reads it in full
 through a consistent snapshot, and the change stream then continues from the
-binlog position captured just before that snapshot opened. To make the two
-agree, the run takes read locks on those tables in a side session for the
+binlog position captured just before that snapshot opened.
+
+To make the two agree, the run takes read locks on those tables in a side session for the
 instant between capturing the position and opening the snapshot. Writers of
-those tables wait for a couple of round trips and nothing else is blocked. The
-baseline and the stream then share one exact point in both cursor modes, so a
+those tables wait for a couple of round trips and nothing else is blocked.
+
+The baseline and the stream then share one exact point in both cursor modes, so a
 pipeline can start on CDC alone without a separate full run. Run row limits
-do not apply to this bootstrap read. The tables must use InnoDB, since only a
+do not apply to this bootstrap read.
+
+The tables must use InnoDB, since only a
 transactional engine gives the snapshot one point in time. Binlog retention
 must cover the time the bootstrap read takes, or the stream cannot start from
 the captured position.
@@ -148,18 +92,20 @@ the captured position.
 `snapshot_mode=none` skips that read. A table without a checkpoint streams
 from the binlog position at the start of its first run, so the sink starts
 empty and fills in as rows change. Updates carry the full row, so a merge sink
-upserts rows it has never seen; deletes of unseen rows are no-ops. This mode
+upserts rows it has never seen. Deletes of unseen rows are no-ops. This mode
 needs neither `LOCK TABLES` nor InnoDB.
 
-Requirements:
+Requirements for bounded CDC.
 
 - `ROW` binlog format (the 8.0+ default)
+- `binlog_row_image` set to `FULL` and `binlog_row_value_options` left empty,
+  on the server and in every session that writes a CDC table
 - Binlog retention covering the resume window
 - `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges
 - `LOCK TABLES` and `SELECT` on the CDC tables, held for a moment when a table is first bootstrapped
 - A TCP connection (unix sockets are rejected for CDC)
 
-Behavior worth knowing:
+Behavior worth knowing.
 
 - A primary-key-changing update is emitted as a delete of the old row plus an
   insert of the new one.
@@ -169,30 +115,287 @@ Behavior worth knowing:
 - A column-count mismatch between a binlog event and the cached schema fails
   the run rather than mis-mapping values. Re-snapshot the table after
   incompatible DDL.
-- The binlog carries text in the column's own character set, so the stream
-  decodes it to the same UTF-8 the snapshot reads. This covers `latin1`
-  (read as Windows-1252, the way MySQL stores it), `latin2`, `latin5`,
-  `latin7`, `greek`, `hebrew`, `cp850`, `cp852`, `cp866`, `cp1250`,
-  `cp1251`, `cp1256`, `cp1257`, `koi8r`, `koi8u`, `macroman`, `tis620`,
-  `gbk`, `gb2312`, `euckr`, `utf16`, `utf16le`, `ucs2` and `utf32`, along
-  with `utf8mb4`, `utf8mb3` and `ascii`, which need no conversion. In a
-  column with any other character set, such as `cp932`, `sjis`, `ujis`,
-  `big5` or `gb18030`, a value of only ASCII characters streams as it is
-  and any other value fails the run with an error naming the column. A `swe7`
-  value also fails when it holds a bracket, brace or other mark that the
-  character set remaps to a national letter. Bytes that the character set
-  does not define fail the same way. A snapshot still reads those tables.
-  Convert the column to `utf8mb4` to stream it.
-- A character set change on a column takes effect when the cached schema is
-  read again. Changes logged before the `ALTER` may decode with the new
-  character set, so re-snapshot the table after one. A value in a `utf8mb4` or
-  `utf8mb3` column that is not valid UTF-8 fails the run, which is how a
-  column converted to `utf8mb4` shows up when an older `latin1` row is read.
+- Compressed transactions, from `binlog_transaction_compression=ON`, are read
+  like any other.
+- `binlog_row_value_options=PARTIAL_JSON` logs a JSON update as a list of
+  changes to the old document. The binlog reader decodes only the first of
+  them, so a run refuses a server with that setting and fails at the first
+  such update to a CDC table, rather than write a wrong document. Clear the
+  setting wherever it is set, then re-snapshot the table.
+- A session with `binlog_row_image` set to `MINIMAL` or `NOBLOB` logs changes
+  without some of their columns. A bounded run fails at the first such change to a CDC
+  table rather than write NULL over the columns left out. Set the option back
+  to `FULL` in that session, then re-snapshot the table.
+- `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
+  run fails at a truncate of a CDC table. Re-snapshot the table.
+- `ALTER TABLE` with `DROP`, `TRUNCATE`, `EXCHANGE`, `DISCARD` or `IMPORT
+  PARTITION` moves rows without logging them, so a run fails at one that
+  changes a CDC table, including the table an exchange swaps rows with.
+  Re-snapshot the table. Other partition statements keep the rows and are read
+  past.
+- An XA transaction logs its changes apart from its outcome, so a run fails at
+  a change to a CDC table inside one. XA transactions on other tables are read
+  past.
+
+### Continuous execution
+
+Continuous CDC keeps one binlog session open and commits finite write
+boundaries as changes arrive. It does not repeatedly launch bounded runs.
+
+To enable it, set the source connection's `replication` to `cdc`, choose
+**Continuous** execution for the pipeline, and select the tables explicitly.
+Use merge for current table state or append for change history when the sink
+accepts CDC operations.
+
+The control datastore must support continuous runs,
+which the PostgreSQL datastore does. Each selected table needs a primary key.
+
+The server needs `gtid_mode=ON`, `binlog_format=ROW` and
+`binlog_row_metadata=FULL`. The last makes the
+binlog name each change's columns, so a worker that resumes can tell a change
+logged before a column change from one after it. A server without GTIDs keeps
+using bounded runs.
+
+Use `binlog_row_image=FULL` for append, transformed resources, streams
+without an initial copy and destinations that require complete rows.
+Keep `binlog_row_value_options` empty on the server and in every writer
+session. Filament cannot apply `PARTIAL_JSON` diffs.
+
+**Partial row images**
+
+With `snapshot_mode=initial` and CDC merge, untransformed resources can use
+`binlog_row_image=NOBLOB` or `MINIMAL` with PostgreSQL, MySQL, SQL Server,
+BigQuery, Redshift, Snowflake and Iceberg destinations. Every selected
+resource must qualify when the server uses either setting.
+
+- `NOBLOB` can omit unchanged text and binary values. `MINIMAL` can omit
+  any unchanged field. Filament recovers omitted key columns from the
+  before-image and preserves previous values for omitted fields. An
+  explicit `NULL` still clears a field.
+- Keep primary keys stable or log key changes with `FULL`. A key change
+  with unresolved fields stops the stream before the old row is deleted.
+- During the initial copy or replay after a restart, Filament can read
+  omitted fields by primary key from an InnoDB snapshot. It waits for the
+  binlog to reach the end observed after that snapshot opened. If a row
+  is already gone, its delete must appear in the log. This can extend a
+  write beyond its usual targets. With `max_conns=1`, recovery can open a
+  separate snapshot connection so metadata checks can continue.
+- Keep the destination synchronized. A missing predecessor during normal
+  streaming requires a resync. Changing a server setting only affects
+  future binlog events.
+
+Keep every writer session on `ROW`. A statement-based write can affect several
+tables, so the reader stops even when the statement names another database.
+For an initial copy with a text primary key, use `charset=utf8mb4` for the
+connection and results so cursor values round-trip without conversion.
+
+The stream's position is a GTID set, so it names the same transactions on every
+server of a topology and survives a failover to a replica that has them. The
+binlog must still hold every transaction after the certified position, or the
+worker stops and the stream needs a resync.
+
+A stream restarted while
+semi-synchronous replication holds back a commit it already delivered waits up
+to the replication timeout for the server to complete it. A server that never
+does is not the one the stream read, and the stream needs a resync.
+
+MySQL keeps no state for a binlog reader, so binlog retention is the only limit on how long
+a stream can stop.
+
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it, with no table locks. Tables are read one at a time, in windows
+of primary-key ranges about 100 times `page_size` rows long.
+
+A window of a table with wide rows holds fewer. Each window holds up to `window_mib` MiB
+of row data in memory. A single larger row lands alone. Larger windows reduce
+the number of reads and increase worker memory use.
+
+Changes to `window_mib`
+apply to newly planned windows. A retry keeps the original limits. Each window is its own
+write boundary, and streamed changes are read between windows. A restart
+resumes the copy at its last certified window.
+
+Rebuilding a table, with
+`OPTIMIZE TABLE` or `ALTER TABLE ... FORCE` for example, does not restart its
+copy. The destination shows a table partly loaded until its last window lands.
+A table added to a running stream is read the same way and joins the stream
+once its copy completes.
+
+Each row reaches the destination once, from either the copy or the stream.
+While a window is planned, the stream delivers every change to a key up to the
+window's end and drops the changes to keys past it, which later windows read.
+
+A window then lands only the rows no change reached, as plain inserts without a
+merge on sinks that support it. A window waits for the server to show every
+transaction the stream delivered, so a commit held back by semi-synchronous
+replication delays the window until the commit completes.
+
+A row changed during
+its table's copy arrives only as that change, without the version the copy
+began with.
+
+A window lands only once the stream has read past every transaction its read
+could see. MySQL cannot say which transactions a read saw, but it writes a
+transaction to the binlog before the commit makes it visible.
+
+The stream notes where the binlog ends once the read has begun, and lands the window after
+reading that far. A window usually lands a boundary or two after it is read.
+
+A stream that falls behind a busy server slows
+the copy until it catches up. A restart reads the pending window again, so the
+copy keeps going when a worker restarts once per window, but a worker that
+fails at every boundary makes no progress on the copy.
+
+`filament.stream.baseline.window.time` shows when each table last landed a
+window, so an alert on it catches a copy that stalls. See
+[Metrics](/pages/guides/deployment/metrics).
+
+That holds for keys whose order Filament can compare itself. Those are keys
+whose columns are integers, `varbinary`, or `varchar` with the
+`utf8mb4_0900_bin` collation. Any other key, such as a `varchar` with a
+case-insensitive collation, copies in windows that merge every row, and the
+stream delivers every change from the copy's start.
+
+An append destination
+would then get a row from both, so a stream refuses to copy such a table to
+one. A destination whose sink cannot empty a table, such
+as one that ignores truncates, also gets merged windows.
+
+Set `snapshot_mode=none` to start with changes only. After a checkpoint is
+certified, restarts resume from that position without repeating the snapshot.
+
+Write boundaries end only after complete source transactions. A transaction
+larger than the configured row or byte target stays in one boundary. Pause
+drains the current boundary. Resume uses the saved position. Stop ends the
+execution. Continuous pipelines do not use cron schedules. Append writes can
+repeat after a failure between destination success and checkpoint persistence.
+
+<Warning>
+  A few events stop a continuous worker until someone acts.
+
+  - A truncate of a streamed table, a partition statement that drops, empties
+    or swaps its rows, a change to one inside an XA transaction, or an
+    unsupported partial row image stops the worker. Fix the cause and
+    start a fresh stream with an initial copy. A table resync keeps the
+    stream position and reads the same event again.
+  - A column change to a streamed table stops the worker, and so does a
+    change a resumed worker reads in the columns the table had before. Review
+    the schema and resync the table. A destination that keeps its rows through
+    the resync takes the deletes and moved keys logged before the change.
+  - A change logged without column names, after `binlog_row_metadata` was set
+    back from `FULL`, stops the worker. Restore `FULL` and start a fresh stream
+    with an initial copy.
+  - If a schema change prevents replay during an append copy, the worker
+    stops before it can duplicate earlier windows. Restart the copy into an
+    empty destination.
+  - Two binlog readers with the same `server_id` disconnect each other. Leave
+    `server_id` unset on continuous pipelines unless the topology reserves an
+    id for each.
+</Warning>
 
 See [Replication modes](/pages/guides/concepts/replication-modes) for how
 modes map to write policies.
 
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Snapshot reads">
+
+Tables with a primary key use ordered keyset reads. This works well with
+InnoDB because the primary key also determines physical row order. Filament
+saves the last key so an interrupted read can resume.
+
+Large tables can be divided into as many as 64 primary-key ranges. Integer
+keys use numeric boundaries. UUID, text, and datetime keys use sampled ranges
+with roughly equal row counts. Composite keys are also supported.
+
+Each range uses its own consistent, read-only snapshot. Parallel ranges may
+therefore observe the table at slightly different moments. The MySQL source
+does not provide one shared snapshot across the entire run. Binary values
+remain raw bytes when they are written into Arrow batches.
+
+A table without a primary key is read in a single streaming pass. That pass is
+not resumable, so a resume re-reads the whole table.
+
+</Accordion>
+<Accordion title="Incremental reads">
+
+Incremental resources require a primary key and a non-null cursor column of a
+`DATETIME`, `TIMESTAMP` or integer type. Filament suggests a timestamp with a
+conventional name such as `updated_at` or `modified_at`, or a table's only
+eligible column, and uses it when no cursor is set.
+
+Any eligible column can be
+chosen per pipeline resource instead.
+A timestamp cursor must advance on every insert and update the pipeline needs
+to observe. An integer cursor such as an `AUTO_INCREMENT` key picks up only
+rows whose value grows, so use one on an append-only table or when every
+update also raises the value.
+
+Values must also become visible in order.
+`AUTO_INCREMENT` hands out values when rows are inserted, not when they
+commit, so with concurrent writers `id = 11` can commit while `id = 10` is
+still open.
+
+A run that reads `11` first moves the watermark past `10`, which
+is then never read. Use an integer cursor only when writers commit in value
+order, and use CDC when concurrent writers cannot promise that.
+
+The first incremental run captures the current `(cursor, primary key...)`
+high watermark, then performs a resumable primary-key backfill. After that
+backfill completes, scheduled runs page by the compound watermark, which keeps
+rows sharing the same timestamp deterministic. Each run bounds itself at a
+high watermark inside a consistent-snapshot transaction.
+
+The default lookback is zero, so incremental append does not duplicate an
+overlap window. Configure a positive per-resource lookback to catch late commits.
+When a lookback is enabled, incremental upsert is the recommended write policy
+because recent rows are deliberately re-read.
+
+For large tables, an index
+beginning with the cursor and followed by the primary-key columns avoids an
+incremental filesort, for example.
+
+```sql SQL
+CREATE INDEX users_incremental_idx ON users (updated_at, id);
+```
+
+A lookback needs a timestamp cursor.
+
+**Start value**
+
+A resource can set a start value. The first run then reads only the rows
+whose cursor is greater than it and skips the backfill. The value is any text
+that converts to the cursor's type, such as `2026-01-01 00:00:00` or
+`1500000`. Changing the start value or the column restarts the resource from
+the new setting.
+
+A cursor must be a column. When `updated_at` is `NULL` until a row's first
+update, add a generated column that falls back to `created_at` and use it as
+the cursor. An index on it keeps reads fast. This works on MySQL.
+
+```sql SQL
+ALTER TABLE users
+  ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
+  ADD INDEX users_changed_at_idx (changed_at, id);
+```
+
+MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
+`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
+`updated_at` on every insert and update instead.
+
+```sql SQL
+UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
+ALTER TABLE users
+  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  ADD INDEX users_updated_at_idx (updated_at, id);
+```
+
+</Accordion>
+</AccordionGroup>
+
 ## Related guides
+
 
 - [Replicate MySQL to Snowflake with CDC](/pages/how-to/mysql-to-snowflake)
 - [MySQL binlog CDC explained](https://www.getgalaxy.io/articles/mysql-cdc-binlog-replication-explained)

@@ -1,0 +1,199 @@
+---
+title: "Replicate MySQL to ClickHouse"
+sidebarTitle: "MySQL to ClickHouse"
+description: "Copy your tables in full, then keep the large ones fresh with incremental upserts."
+---
+
+You build two pipelines. One rebuilds small tables from scratch. The other reads only the rows that changed in a large table.
+
+| | Snapshot pipeline | Incremental pipeline |
+| --- | --- | --- |
+| **Mode** | Full read, replace write | Incremental read, upsert write |
+| **ClickHouse engine** | `MergeTree` | `ReplacingMergeTree` |
+| **Use it for** | Small or slowly changing tables, rebuilt nightly | Large tables that change all day |
+
+<Info>
+  **Before you start**
+
+  - The `filament` CLI. See [Installation](/pages/guides/get-started/installation). This guide runs on the local CLI.
+  - MySQL 8.0 or later that Filament can reach, and ClickHouse, self-hosted or ClickHouse Cloud.
+  - For the incremental table, a primary key and a non-null `DATETIME` or `TIMESTAMP` column that your application updates on every insert and update, such as `updated_at`.
+  - The [MySQL source](/pages/connectors/sources/mysql) is in beta and the [ClickHouse sink](/pages/connectors/sinks/clickhouse) is in alpha.
+</Info>
+
+<Steps titleSize="h3">
+  <Step title="Create a read-only MySQL user">
+    ```sql MySQL
+    CREATE USER 'filament'@'%' IDENTIFIED BY 'change-me';
+    GRANT SELECT ON shop.* TO 'filament'@'%';
+    ```
+  </Step>
+
+  <Step title="Connect both ends">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New source**, find **MySQL** and select **Connect**. Enter its connection details. Then choose **New sink** and connect **ClickHouse** the same way.
+
+        <img className="shot" src="/images/screenshots/sink-catalog-clickhouse.png" alt="The New sink catalog filtered to ClickHouse" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament source create shop-mysql \
+          --source-connector mysql \
+          --source-connection-method url \
+          --source-dsn "filament:change-me@tcp(mysql.internal:3306)/shop?tls=true"
+
+        filament sink create clickhouse \
+          --sink-connector clickhouse \
+          --sink-host abc123.us-east-1.aws.clickhouse.cloud \
+          --sink-password "$CLICKHOUSE_PASSWORD"
+        ```
+      </Tab>
+    </Tabs>
+
+    The sink defaults to port `9440` with TLS, which is what ClickHouse Cloud expects. For a local server without TLS, add `--sink-port 9000 --sink-secure=false`.
+
+    Check what Filament can read.
+
+    ```sh Terminal
+    filament source discover shop-mysql
+    ```
+
+    ```text Output
+      Resource      Selectable     Primary key
+      customers     ✓              id
+      orders        ✓              id
+      products      ✓              id
+    ```
+  </Step>
+
+  <Step title="Copy the tables">
+    <Tabs>
+      <Tab title="Web app">
+        Choose **New pipeline** and pick both connections. On **Select resources**, tick `customers`, `products` and `orders`. Set each one's **Read mode** to **Full** and its **Write mode** to **Replace**.
+
+        <img className="shot" src="/images/screenshots/mysql-to-clickhouse-resources.png" alt="The Select resources step with three tables set to Full and Replace" />
+
+        On **Configure delivery**, set the ClickHouse **Database** to `shop`. Name the pipeline and choose **Create pipeline**. Then choose **Run** and **Run now**.
+
+        <img className="shot" src="/images/screenshots/mysql-to-clickhouse-canvas.png" alt="The new pipeline on its canvas, with MySQL tables connected to the ClickHouse sink" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create mysql-to-ch-snapshot \
+          --source shop-mysql \
+          --sink clickhouse \
+          --resources customers,products,orders \
+          --sync-mode full \
+          --write-mode replace \
+          --sink-database shop
+
+        filament run mysql-to-ch-snapshot
+        ```
+      </Tab>
+    </Tabs>
+
+    ```text Output
+    Run 106a899b-d1e3-5630-a671-c30390037bb6 completed: 1105000 records, 129873111 bytes.
+    ```
+
+    Each table is written to a staging table and swapped in when the run commits, so a query never sees a table that is half loaded.
+  </Step>
+
+  <Step title="Keep a large table fresh">
+    <Tabs>
+      <Tab title="Web app">
+        Create a second pipeline with only `orders`. Set its **Read mode** to **Incremental**, its **Cursor** to `updated_at` and its **Write mode** to **Upsert**, then run it.
+
+        <img className="shot" src="/images/screenshots/mysql-to-clickhouse-incremental-resources.png" alt="The Select resources step with orders set to Incremental, cursor updated_at and Upsert" />
+      </Tab>
+      <Tab title="CLI">
+        ```sh Terminal
+        filament pipeline create mysql-to-ch-orders \
+          --source shop-mysql \
+          --sink clickhouse \
+          --resources orders \
+          --sync-mode incremental \
+          --write-mode upsert \
+          --sink-database shop_live
+
+        filament run mysql-to-ch-orders
+        ```
+      </Tab>
+    </Tabs>
+
+    The first run copies the whole table. Filament picks `updated_at` as the cursor because it is a conventional name.
+
+    Change some rows in MySQL, then run the pipeline again. It reads only the changed rows.
+
+    ```sql MySQL
+    UPDATE orders SET status = 'refunded', updated_at = NOW(6) WHERE id BETWEEN 1 AND 1000;
+    ```
+  </Step>
+
+  <Step title="Check the result">
+    `ReplacingMergeTree` removes older versions of a row in the background, so a plain `count()` can briefly include duplicates. Query with `FINAL` for exact results.
+
+    ```sql ClickHouse
+    SELECT count() AS current_rows,
+           countIf(status = 'refunded' AND id <= 1000) AS refunded_updates
+    FROM shop_live.orders FINAL;
+    ```
+  </Step>
+
+  <Step title="Schedule it">
+    Add a cron schedule to each pipeline in the [web app](/pages/guides/usage/web) or with the [Pipelines API](/pages/api-reference/service/pipelines). A common setup runs the incremental pipeline every 5 to 15 minutes and the snapshot pipeline nightly.
+  </Step>
+</Steps>
+
+## Good to know
+
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">Deletes</div>
+    <p>Incremental reads can't see a deleted row, and the ClickHouse sink doesn't support CDC. Schedule a full replace, or mark rows deleted with a <code>deleted_at</code> column.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Late commits</div>
+    <p>The MySQL source re-reads nothing by default. Set a lookback on the resource if a transaction can commit after a later one.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Cursor index</div>
+    <p>On a large table, an index on <code>(updated_at, id)</code> keeps incremental reads fast.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Schema changes</div>
+    <p>New MySQL columns are added to the ClickHouse tables. Type changes and dropped columns aren't applied.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Permissions</div>
+    <p>The ClickHouse user needs access to the <code>default</code> database, because Filament creates databases from there.</p>
+  </div>
+</div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Deletes**: Incremental reads can't see a deleted row, and the ClickHouse sink doesn't support CDC. Schedule a full replace, or mark rows deleted with a `deleted_at` column.
+  - **Late commits**: The MySQL source re-reads nothing by default. Set a lookback on the resource if a transaction can commit after a later one.
+  - **Cursor index**: On a large table, an index on `(updated_at, id)` keeps incremental reads fast.
+  - **Schema changes**: New MySQL columns are added to the ClickHouse tables. Type changes and dropped columns aren't applied.
+  - **Permissions**: The ClickHouse user needs access to the `default` database, because Filament creates databases from there.
+</Visibility>
+
+<Note>
+  **Something not working?**
+
+  See [ClickHouse](/pages/how-to/troubleshooting#clickhouse) and [Pipeline setup](/pages/how-to/troubleshooting#pipeline-setup) in Troubleshooting.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="ClickHouse sink" href="/pages/connectors/sinks/clickhouse">
+    Engines, write modes and table management.
+  </Card>
+  <Card title="MySQL to Snowflake" href="/pages/how-to/mysql-to-snowflake">
+    Replicate deletes too, with change data capture.
+  </Card>
+</CardGroup>

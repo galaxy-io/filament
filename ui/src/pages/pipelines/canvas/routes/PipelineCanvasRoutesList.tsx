@@ -1,4 +1,4 @@
-import { type FC, useMemo } from "react";
+import { type FC, useCallback, useMemo } from "react";
 
 import { styled } from "@linaria/react";
 
@@ -19,6 +19,10 @@ import {
 } from "@/pages/pipelines/canvas/routes/types";
 import { getPipelineCanvasRoutesListItems } from "@/pages/pipelines/canvas/routes/utils";
 import { isPipelineCanvasRouteRunning } from "@/pages/pipelines/canvas/utils";
+import { usePipelineHasUnsavedChanges } from "@/pages/pipelines/hooks/usePipelineHasUnsavedChanges";
+
+import { useFilamentFlowOpen } from "@/module/hooks";
+import { Flow } from "@/module/types";
 
 const ListFrame = styled.div`
   flex: 1;
@@ -56,6 +60,8 @@ const PipelineCanvasRoutesList: FC<PipelineCanvasRoutesListProps> = ({
   const { selectedNodeId, selectedResourceId, selectResource, clearSelection } =
     usePipelineCanvasSelection();
   const runs = usePipelineCanvasActiveRuns();
+  const openFlow = useFilamentFlowOpen();
+  const hasUnsavedChanges = usePipelineHasUnsavedChanges();
 
   const items = useMemo(
     () => getPipelineCanvasRoutesListItems(routes, draftState.draft, draftState.resource),
@@ -75,6 +81,9 @@ const PipelineCanvasRoutesList: FC<PipelineCanvasRoutesListProps> = ({
   const handleBackgroundClick = () => {
     if (selectedNodeId !== undefined || selectedResourceId !== undefined) clearSelection();
   };
+  const handleReview = useCallback(() => {
+    if (!hasUnsavedChanges) openFlow(Flow.REVIEW_SCHEMA);
+  }, [hasUnsavedChanges, openFlow]);
   const onAddSink = draftState.canOpen ? draftState.open : undefined;
 
   if (items.length === 0) {
@@ -101,8 +110,10 @@ const PipelineCanvasRoutesList: FC<PipelineCanvasRoutesListProps> = ({
           route.sinkConnection?.id,
           route.resource,
         )}
-        onSelect={selectResource}
-        onAddSink={route.groupSize < draftState.sinkCount ? onAddSink : undefined}
+        onSelect={route.isDiscovered ? handleReview : selectResource}
+        onAddSink={
+          !route.isDiscovered && route.groupSize < draftState.sinkCount ? onAddSink : undefined
+        }
       />
     );
   };

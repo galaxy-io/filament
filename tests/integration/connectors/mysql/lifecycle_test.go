@@ -23,7 +23,7 @@ import (
 func TestMySQLConnectorLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 
 	t.Run("typed snapshot to sink", func(t *testing.T) {
 		if _, err := db.DB.ExecContext(ctx, `

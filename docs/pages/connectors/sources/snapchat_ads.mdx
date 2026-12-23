@@ -15,7 +15,25 @@ and targets API version `v1`. The connector is in preview. It has been checked
 against Snap's API docs and tested with mock responses, but has not yet been
 tested against a live account.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Snapchat Ads** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-snapchat_ads.png" alt="The Snapchat Ads source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-snapchat-ads --source-connector snapchat_ads
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -49,10 +67,15 @@ window.
 
 ## Resources
 
+<AccordionGroup>
+<Accordion title="Show all resources">
+
 The default selection includes the entity resources and lifetime stats for ad
 accounts and campaigns. All other resources are opt-in.
 
-### Accounts and campaigns
+**Accounts and campaigns**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -65,7 +88,11 @@ accounts and campaigns. All other resources are opt-in.
 | `media` | `GET /v1/adaccounts/{ad_account_id}/media` | `ad_accounts` |
 | `segments` | `GET /v1/adaccounts/{ad_account_id}/segments` | `ad_accounts` |
 
-### Stats
+</div>
+
+**Stats**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -84,7 +111,11 @@ accounts and campaigns. All other resources are opt-in.
 | `campaign_stats_daily_report` | `GET /v1/adaccounts/{ad_account_id}/stats` with `async=true` | `ad_accounts` |
 | `ad_stats_daily_report` | `GET /v1/adaccounts/{ad_account_id}/stats` with `async=true` | `ad_accounts` |
 
-### Organization and billing
+</div>
+
+**Organization and billing**
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -96,6 +127,8 @@ accounts and campaigns. All other resources are opt-in.
 | `pixels` | `GET /v1/organizations/{organization_id}/pixels` | `organizations` |
 | `mobile_apps` | `GET /v1/organizations/{organization_id}/mobile_apps` | `organizations` |
 | `invoices` | `GET /v1/adaccounts/{ad_account_id}/invoices` | `ad_accounts` |
+
+</div>
 
 Entity resources have one row per entity, keyed by `id`. `invoices` is keyed by
 `invoice_id` instead. Deleted campaigns, ad
@@ -137,7 +170,11 @@ columns.
 `funding_sources` includes card brand, the last four card digits, and expiry for
 card funding sources. `members` includes member email addresses.
 
+</Accordion>
+</AccordionGroup>
+
 ## Modes
+
 
 All resources support full reads. Use **full upsert** to refresh existing rows,
 or **full replace** to also remove rows Snap no longer returns.
@@ -156,34 +193,20 @@ The report resources have no key, so use full replace for them. Each run then
 overwrites the previous report window, and keeping report history needs storage
 outside this pipeline.
 
-## Behavior
+## Go deeper
 
-- **Auth.** Every request sends a bearer access token obtained from the refresh
-  token at `accounts.snapchat.com`.
-- **Pagination.** Lists request 500 entities per page and follow
-  `paging.next_link` until it is absent. Stats requests cover one entity each.
-- **Fan-out.** Stats make one request per selected entity. Ad squad and ad
-  stats can take a long time on large accounts, hourly stats most of all.
-  Stats reports make one job per ad account instead.
-- **Report jobs.** Each report job is created once, then polled every 15
-  seconds until Snap marks it completed, for up to an hour. The CSV is
-  downloaded from `data-transfer.snapads.com` without credentials. Any status
-  other than started, running, or completed fails the read. An interrupted run
-  resumes polling the jobs it already created. A run that stops while a job is
-  being created cannot tell whether Snap created it, so the next run fails until
-  the saved state is reset. Filament also lists the parent
-  entities a selected child needs, even when the parent isn't selected.
-- **Rate limiting.** Five requests per second, below Snap's documented limit of
-  10 per token. Throttled requests are retried.
-- **Errors.** A response that carries an `error_code` fails the read. Snap
-  rejects stats responses that are too large with error `E9001`. A shorter
-  window makes each response smaller.
-- **Item status.** Snap wraps each listed entity with its own
-  `sub_request_status`, which lands in the `sub_request_status` column. The
-  connector does not check it, because Snap's examples spell success as both
-  `SUCCESS` and `success`. A failed item that still carries its entity is
-  written as a row, so filter on that column if you need only successful items.
-  A failed item without its entity fails the read.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request sends a bearer access token obtained from the refresh token at `accounts.snapchat.com`. |
+| **Pagination** | Lists request 500 entities per page and follow `paging.next_link` until it is absent. Stats requests cover one entity each. |
+| **Fan-out** | Stats make one request per selected entity. Ad squad and ad stats can take a long time on large accounts, hourly stats most of all. Stats reports make one job per ad account instead. |
+| **Report jobs** | Each report job is created once, then polled every 15 seconds until Snap marks it completed, for up to an hour. The CSV is downloaded from `data-transfer.snapads.com` without credentials. Any status other than started, running, or completed fails the read. An interrupted run resumes polling the jobs it already created. A run that stops while a job is being created cannot tell whether Snap created it, so the next run fails until the saved state is reset. Filament also lists the parent entities a selected child needs, even when the parent isn't selected. |
+| **Rate limiting** | Five requests per second, below Snap's documented limit of 10 per token. Throttled requests are retried. |
+| **Errors** | A response that carries an `error_code` fails the read. Snap rejects stats responses that are too large with error `E9001`. A shorter window makes each response smaller. |
+| **Item status** | Snap wraps each listed entity with its own `sub_request_status`, which lands in the `sub_request_status` column. The connector does not check it, because Snap's examples spell success as both `SUCCESS` and `success`. A failed item that still carries its entity is written as a row, so filter on that column if you need only successful items. A failed item without its entity fails the read. |
 
 This version covers the Ads API entity hierarchy, delivery stats, and account
 administration. Breakdowns by geography or demographics, conversion breakouts
@@ -192,3 +215,6 @@ and product feeds, lead form submissions, previews, and targeting reference data
 are outside its scope. Creative and media stats are unavailable for some creative
 and media types that the lists return, so a fan-out over every creative would
 fail. The Conversions API, Public Profile API, and MMM API are separate products.
+
+</Accordion>
+</AccordionGroup>

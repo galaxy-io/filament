@@ -50,7 +50,9 @@ type Config struct {
 	MessageSchemaPolicy schemadrift.Policy
 	MessageSchemas      map[string]schemadrift.MessageLayout
 	// PrepareSchema runs once per admitted resource layout, on the writer,
-	// before its first Apply. Live message layouts change only between epochs.
+	// before its first Apply, with the layout the sink receives: after the
+	// transform, CDC history and lineage. Live message layouts change only
+	// between epochs.
 	PrepareSchema func(context.Context, string, rowmodel.Schema) error
 	Tenant        filament.TenantID
 	Run           filament.RunID
@@ -74,6 +76,9 @@ type Config struct {
 	// Failures decides whether a resource-scoped failure quarantines its
 	// resource or stops the run. The zero value stops the run.
 	Failures FailurePolicy
+	// Conformance fits every batch to the sink's types before it is written.
+	// Nil leaves batches as the source, or the transform, produced them.
+	Conformance *Conformance
 }
 
 // FunctionBatch sizes and parallelizes alchemy calls; zero fields take the defaults.
@@ -137,6 +142,8 @@ type Pipeline struct {
 	wg       sync.WaitGroup // writer pool; Wait blocks on these
 	twg      sync.WaitGroup // transformer pool; the writer channel closes after these
 	errVal   atomic.Pointer[error]
+
+	conformance *Conformance
 
 	policy           FailurePolicy
 	gateMu           sync.Mutex
@@ -213,6 +220,7 @@ func New(cfg Config) *Pipeline {
 		done:             make(chan struct{}),
 		tickStop:         make(chan struct{}),
 		tickDone:         make(chan struct{}),
+		conformance:      cfg.Conformance,
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
 	}
