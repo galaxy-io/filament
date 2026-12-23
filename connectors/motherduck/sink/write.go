@@ -75,7 +75,11 @@ func (s *Sink) write(ctx context.Context, batch *arrowbatch.Batch) (filament.Wri
 	}
 	rows := batch.Rows()
 	writeCRC := batch.IntegrityCRC()
-	if err := appendRows(appender, batch, tbl.columns); err != nil {
+	var ordBase int64
+	if tbl.mode == filament.WriteUpsert {
+		ordBase = s.ord.Add(int64(batch.NumRows())) - int64(batch.NumRows())
+	}
+	if err := appendRows(appender, batch, tbl, ordBase); err != nil {
 		s.discardAppender(conn, batch.Resource)
 		return filament.WriteReceipt{}, fmt.Errorf("%s sink: append %s seq %d: %w", s.Name(), batch.Resource, batch.Seq, err)
 	}
@@ -92,8 +96,10 @@ func (s *Sink) write(ctx context.Context, batch *arrowbatch.Batch) (filament.Wri
 // appendRows hands every row of the batch to the appender, column by column
 // through the converters chosen from the Arrow schema. With destination
 // columns, each value goes to its column's position and columns the source
-// lacks are written as NULL.
-func appendRows(appender *duckdb.Appender, batch *arrowbatch.Batch, destination []string) error {
+// lacks are written as NULL. Upsert stage rows carry a trailing insertion
+// ordinal starting at ordBase, so the commit merge can fold repeated keys.
+func appendRows(appender *duckdb.Appender, batch *arrowbatch.Batch, tbl *table, ordBase int64) error {
+	destination := tbl.columns
 	rows := batch.Rows()
 	cols := rows.Columns()
 	fields := rows.Schema().Fields()
@@ -118,8 +124,14 @@ func appendRows(appender *duckdb.Appender, batch *arrowbatch.Batch, destination 
 		}
 		width = len(destination)
 	}
+	if tbl.mode == filament.WriteUpsert {
+		width++
+	}
 	values := make([]driver.Value, width)
 	for i := range batch.NumRows() {
+		if tbl.mode == filament.WriteUpsert {
+			values[width-1] = ordBase + int64(i)
+		}
 		for c, col := range cols {
 			if col.IsNull(i) {
 				values[positions[c]] = nil

@@ -132,9 +132,11 @@ func TestCreateTableDDLForUpsert(t *testing.T) {
 		qualified("warehouse", "main", "events"),
 		qualified("warehouse", "main", "events__stage_run"),
 		[]string{"id", "name"}, []string{"id"},
+		filament.VersionPolicy{Strategy: filament.VersionInsertOrder},
 	)
 	for _, fragment := range []string{
 		`INSERT INTO "warehouse"."main"."events" ("id", "name") SELECT "id", "name" FROM "warehouse"."main"."events__stage_run"`,
+		`QUALIFY ROW_NUMBER() OVER (PARTITION BY "id" ORDER BY "_filament_ord" DESC) = 1`,
 		`ON CONFLICT ("id") DO UPDATE SET "name" = excluded."name"`,
 	} {
 		if !strings.Contains(merge, fragment) {

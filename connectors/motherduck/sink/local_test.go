@@ -518,3 +518,122 @@ func text(v any) string {
 		return fmt.Sprint(v)
 	}
 }
+
+func upsertFoldSchema() filament.RecordSchema {
+	return filament.RecordSchema{
+		Fields: []filament.SchemaField{
+			{Name: "id", Logical: filament.LogicalInt64},
+			{Name: "name", Logical: filament.LogicalString, Nullable: true},
+			{Name: "updated_at", Logical: filament.LogicalInt64, Nullable: true},
+		},
+		PrimaryKey: []string{"id"},
+	}
+}
+
+func upsertFoldBatch(t *testing.T, schema filament.RecordSchema, rows ...struct {
+	id        int64
+	name      string
+	updatedAt int64
+},
+) *arrowbatch.Batch {
+	t.Helper()
+	collector := &integrationCollector{}
+	builder := arrowbatch.NewBuilder(arrowbatch.Schema(schema), nil, arrowbatch.Options{MaxRows: len(rows) + 1}, collector)
+	for _, row := range rows {
+		builder.Int64(row.id)
+		builder.String(row.name)
+		builder.Int64(row.updatedAt)
+		if err := builder.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := builder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := builder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	collector.batches[0].Resource = "events"
+	return collector.batches[0]
+}
+
+func TestLocalUpsertRepeatedKeyLastWinsIntegration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "upsert-fold.duckdb")
+	schema := upsertFoldSchema()
+	policy := writePolicy(filament.WriteUpsert, []string{"id"})
+	policy.Version = filament.VersionPolicy{Strategy: filament.VersionInsertOrder}
+	sink := openLocalSink(t, ctx, path, "fold-run", policy, 1, schema)
+
+	applyBatch(t, ctx, sink, upsertFoldBatch(t, schema,
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{1, "first", 1},
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{2, "other", 1},
+	), policy)
+	applyBatch(t, ctx, sink, upsertFoldBatch(t, schema,
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{1, "second", 2},
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{2, "other-2", 2},
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{2, "other-3", 3},
+	), policy)
+	if err := sink.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := queryLocal(t, path, `SELECT id, name FROM "main"."events" ORDER BY id`)
+	if len(rows) != 2 || rows[0][1] != "second" || rows[1][1] != "other-3" {
+		t.Fatalf("rows = %v, want id=1 second and id=2 other-3 (last wins)", rows)
+	}
+}
+
+func TestLocalUpsertVersionCursorWinsOverInsertOrderIntegration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "upsert-cursor.duckdb")
+	schema := upsertFoldSchema()
+	policy := writePolicy(filament.WriteUpsert, []string{"id"})
+	policy.Version = filament.VersionPolicy{
+		Strategy: filament.VersionCursor,
+		Field:    "updated_at",
+		Logical:  filament.LogicalInt64,
+	}
+	sink := openLocalSink(t, ctx, path, "cursor-run", policy, 1, schema)
+
+	applyBatch(t, ctx, sink, upsertFoldBatch(t, schema,
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{1, "newer", 10},
+	), policy)
+	applyBatch(t, ctx, sink, upsertFoldBatch(t, schema,
+		struct {
+			id        int64
+			name      string
+			updatedAt int64
+		}{1, "older", 5},
+	), policy)
+	if err := sink.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := queryLocal(t, path, `SELECT id, name FROM "main"."events" ORDER BY id`)
+	if len(rows) != 1 || rows[0][1] != "newer" {
+		t.Fatalf("rows = %v, want id=1 newer (highest cursor wins)", rows)
+	}
+}
