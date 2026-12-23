@@ -103,10 +103,10 @@ func (s *Source) normalizeStart(ctx context.Context, cursor pkColumn, start stri
 	if isIntType(cursor.typ) {
 		if isUnsignedType(cursor.typ) {
 			if _, err := strconv.ParseUint(start, 10, 64); err != nil {
-				return "", fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)
+				return "", &tableError{fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)}
 			}
 		} else if _, err := strconv.ParseInt(start, 10, 64); err != nil {
-			return "", fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)
+			return "", &tableError{fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)}
 		}
 		return start, nil
 	}
@@ -116,7 +116,7 @@ func (s *Source) normalizeStart(ctx context.Context, cursor pkColumn, start stri
 		return "", fmt.Errorf("cursor start %q is not a %s: %w", start, cursor.typ, err)
 	}
 	if !out.Valid {
-		return "", fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)
+		return "", &tableError{fmt.Errorf("cursor start %q is not a %s", start, cursor.typ)}
 	}
 	return out.String, nil
 }

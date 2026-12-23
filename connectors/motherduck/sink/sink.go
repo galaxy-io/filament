@@ -39,6 +39,10 @@ func (p *pooledConnection) exec(ctx context.Context, query string) error {
 // safe for concurrent use.
 type Sink struct {
 	sinkstate.SingleWrite
+	// Apply and Commit share one record of failed and aborted resources.
+	isolate   bool
+	lifecycle sinkstate.Lifecycle
+
 	// resolve turns connection config into a database to open. The tests
 	// point it at a local file to exercise the engine without a token.
 	resolve func(filament.Config) (connection.Resolved, error)
@@ -148,14 +152,23 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.tablesMu.Lock()
 	s.tables = make(map[string]*table)
 	s.tablesMu.Unlock()
+	s.isolate = run.Options.IsolateResourceFailures
+	if s.isolate {
+		s.lifecycle.Open()
+	}
 	return nil
 }
 
-// Commit closes all appenders, promotes staged tables transactionally, and
-// releases the database.
+// Commit closes all appenders and promotes staged tables transactionally,
+// skipping resources aborted under isolation.
 func (s *Sink) Commit(ctx context.Context) error {
 	if s.db == nil {
 		return nil
+	}
+	if s.isolate {
+		if err := s.lifecycle.CheckApply(); err != nil {
+			return err
+		}
 	}
 	if err := s.closeAppenders(); err != nil {
 		return fmt.Errorf("%s sink: close appenders: %w", s.Name(), err)
@@ -166,7 +179,7 @@ func (s *Sink) Commit(ctx context.Context) error {
 	}
 	defer s.put(conn)
 	for _, tbl := range s.tableSnapshot() {
-		if tbl.stage == "" {
+		if tbl.stage == "" || s.skipCommit(tbl.name) {
 			continue
 		}
 		if err := s.commitTable(ctx, conn, tbl); err != nil {
