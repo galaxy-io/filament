@@ -37,8 +37,3 @@ export interface PipelineHistorySchemaSummary {
   isOpen: boolean;
   details: PipelineHistorySchemaDetail[];
 }
-
-export interface PipelineHistoryConnectionLabel {
-  tag: string | undefined;
-  label: string;
-}

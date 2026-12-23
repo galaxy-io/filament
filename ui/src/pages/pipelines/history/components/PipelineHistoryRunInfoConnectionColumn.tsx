@@ -11,8 +11,6 @@ import type { RunResourceState } from "@/gen/ingestion/v1/runs_pb";
 import ConnectorTile from "@/components/connections/ConnectorTile";
 import { ConnectorTileSize } from "@/components/connections/types";
 
-import PipelineHistoryRunInfoResourcePath from "@/pages/pipelines/history/components/PipelineHistoryRunInfoResourcePath";
-
 import { useFilamentSearchUpdate } from "@/module/hooks";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 
@@ -58,18 +56,11 @@ const PipelineHistoryRunInfoConnectionColumn: FC<PipelineHistoryRunInfoConnectio
             onClick={handleConnectorTileClick}
           />
         </FlexItem>
-        {resourceName ? (
-          <PipelineHistoryRunInfoResourcePath
-            connectionName={connectionName}
-            resourceName={resourceName}
-          />
-        ) : (
-          <FlexItem minWidth={0}>
-            <Text size={TextSize.BODY_SM} lineClamp={1} shouldTooltipOnOverflow>
-              {connectionName}
-            </Text>
-          </FlexItem>
-        )}
+        <FlexItem minWidth={0}>
+          <Text size={TextSize.BODY_SM} lineClamp={1} shouldTooltipOnOverflow>
+            {resourceName ? `${connectionName} / ${resourceName}` : connectionName}
+          </Text>
+        </FlexItem>
       </Flex>
     );
   };
