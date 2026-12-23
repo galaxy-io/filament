@@ -1,0 +1,132 @@
+---
+title: "Google Search Console source connector"
+sidebarTitle: "Google Search Console"
+description: "Read verified sites, sitemaps and daily search performance from Google Search Console with Filament."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-google-search-console-dark.svg"
+---
+
+Connector ID `google_search_console`
+
+The Google Search Console source reads verified sites, their sitemaps and daily
+performance in Search, Discover, Google News and generative AI features from the
+[Search Console API](https://developers.google.com/webmaster-tools).
+It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
+targets API version `v1`. This connector is in preview. Live checks have read
+sites but have not yet returned sitemap or search performance rows.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Google Search Console** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-search-console --source-connector google_search_console
+    ```
+
+    Add a flag for each connection setting below. A setting such as `client_id` becomes `--source-client-id`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `client_id` | Connection | | Required. Google OAuth client ID. |
+| `client_secret` | Connection | | Required. Secret. Secret of the same OAuth client. |
+| `refresh_token` | Connection | | Required. Secret. Refresh token authorized with the read-only Search Console scope. |
+| `start_date` | Pipeline | `2026-01-01` | First day of performance data to read, as `YYYY-MM-DD`. Google keeps about 16 months. |
+
+In Google Cloud, enable the Search Console API and create an OAuth client.
+Authorize it with the `https://www.googleapis.com/auth/webmasters.readonly` scope
+as a user who can access your sites, and keep the refresh token. Google expires
+refresh tokens after seven days while an external app's publishing status is
+**Testing**, so publish the app before you schedule runs. See
+[Google OAuth](https://developers.google.com/identity/protocols/oauth2).
+
+Dates use Pacific time. Connection testing lists your sites.
+
+## Resources
+
+<div className="gx-table-fit">
+
+| Resource | Key | Search types | Default |
+|---|---|---|---|
+| `sites` | `site_url` | | Yes |
+| `sitemaps` | `site_url`, `path` | | Yes |
+| `search_analytics_by_date` | `site_url`, `search_type`, `date` | Web, image, video, news, multimodal, Google News, Discover | Yes |
+| `search_analytics_by_country` | `site_url`, `search_type`, `date`, `country` | Web, image, video, news, multimodal, Google News, Discover | Yes |
+| `search_analytics_by_device` | `site_url`, `search_type`, `date`, `device` | Web, image, video, news, multimodal, Google News | Yes |
+| `search_analytics_by_page` | `site_url`, `search_type`, `date`, `page` | Web, image, video, news, multimodal, Google News, Discover | Yes |
+| `search_analytics_by_query` | `site_url`, `search_type`, `date`, `query` | Web, image, video, news | Yes |
+| `search_analytics` | `site_url`, `search_type`, `date`, `query`, `page`, `country`, `device` | Web, image, video, news | Yes |
+| `search_analytics_site_report` | `site_url`, `search_type`, `date`, `country`, `device` | Web, image, video, news, multimodal, Google News | No |
+| `search_analytics_page_report` | `site_url`, `search_type`, `date`, `page`, `country`, `device` | Web, image, video, news, multimodal, Google News | No |
+| `generative_ai_by_date` | `site_url`, `search_type`, `date` | Web, multimodal, Discover | No |
+| `generative_ai_by_country` | `site_url`, `search_type`, `date`, `country` | Web, multimodal, Discover | No |
+| `generative_ai_by_page` | `site_url`, `search_type`, `date`, `page` | Web, multimodal, Discover | No |
+
+</div>
+
+`sites` skips unverified properties. It includes social profiles verified as
+platform properties, with their `platform` and `platform_handle`. Those have no
+sitemaps, so `sitemaps` reads websites only.
+
+Every report has `clicks`, `impressions`, `ctr` and `position` for each row of its
+key. Google leaves `position` empty for Discover, Google News and generative AI.
+The `generative_ai_*` reports cover features such as AI Overviews and AI Mode,
+with data from May 18, 2026. Their clicks and impressions are already part of the
+`search_analytics*` reports, so do not add the two together.
+
+Every resource includes a `raw` column for unmapped fields.
+
+### Which report to use
+
+Take totals from `search_analytics_by_date`, `search_analytics_by_country`,
+`search_analytics_by_device` or `search_analytics_site_report`. Google
+[drops some rows](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data)
+once a report is grouped by page or query, so summing the other reports gives
+lower numbers than Search Console shows.
+
+### Coverage limits
+
+| | |
+| --- | --- |
+| **Top rows only** | Google exposes at most 50,000 rows per day for each site and search type, sorted by clicks. |
+| **Recent days** | Google returns only finalized data, which usually runs two to three days behind. |
+| **Search appearance** | Not read. Google needs a separate query for each rich result type. |
+| **Hourly and branded data** | Not read. |
+| **URL inspection** | Not read. It checks one URL at a time and has a strict daily quota. |
+
+## Modes
+
+`sites` and `sitemaps` use full reads. Every report supports full and incremental
+reads.
+
+The first incremental run reads from `start_date`. Later runs continue from the
+latest `date` and reread the seven days before it, so write with **incremental
+upsert**. Each run reads through the latest finalized day. A full read covers
+the whole window from `start_date` every time.
+
+Each report keeps one position for all sites, saved only after every site has
+been read. A failed report starts again from the previous position. A site
+you verify later starts from the shared position, and moving `start_date` earlier
+has no effect on a report that has already run. Run a full read to load the older
+days in either case.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | The refresh token is exchanged for short-lived access tokens at `https://oauth2.googleapis.com/token`. |
+| **Pagination** | Reports page with `startRow` and `rowLimit`, 25,000 rows per page, and stop on a short page. Sites and sitemaps are single responses. |
+| **Rate limiting** | Requests are paced at five per second. HTTP 429 and 503 responses and quota errors are retried with growing waits. Google also limits [query load](https://developers.google.com/webmaster-tools/limits). Long date windows and the page and query reports cost the most, so start with a later `start_date` if a large site hits the limit. |
+| **Types** | `date` is a string in `YYYY-MM-DD` form. Clicks and impressions are floating-point numbers, as Google returns them. |
+
+</Accordion>
+</AccordionGroup>

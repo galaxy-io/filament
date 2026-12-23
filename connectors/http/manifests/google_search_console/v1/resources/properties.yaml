@@ -1,0 +1,45 @@
+resources:
+  - name: sites
+    path: /webmasters/v3/sites
+    primary_key: [site_url]
+    response:
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#'
+      cardinality: many
+      pagination: none
+    fields:
+      site_url: {path: siteUrl, type: string}
+      permission_level: {path: permissionLevel, type: string}
+      platform: {path: platformProperty.platform, type: string, nullable: true}
+      platform_handle: {path: platformProperty.handle, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  # Platform properties (sc-creator-profile:) are social profiles without sitemaps.
+  - name: website_properties
+    path: /webmasters/v3/sites
+    capture_only: true
+    response:
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#|#(siteUrl!%"sc-creator-profile:*")#'
+      cardinality: many
+      pagination: none
+    capture: {site_url: siteUrl}
+
+  - name: sitemaps
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/sitemaps
+    for_each: website_properties
+    primary_key: [site_url, path]
+    response:
+      records: $.sitemap
+      cardinality: many
+      pagination: none
+    fields:
+      site_url: {path: parent.site_url, type: string}
+      path: string
+      type: string?
+      last_submitted: {path: lastSubmitted, type: timestamptz, nullable: true}
+      last_downloaded: {path: lastDownloaded, type: timestamptz, nullable: true}
+      is_pending: {path: isPending, type: bool, nullable: true}
+      is_sitemaps_index: {path: isSitemapsIndex, type: bool, nullable: true}
+      warnings: {path: warnings, type: int64, nullable: true}
+      errors: {path: errors, type: int64, nullable: true}
+      contents: {path: contents, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
