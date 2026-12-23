@@ -53,11 +53,11 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
 
 <Steps titleSize="h3">
   <Step title="Prepare MySQL">
-    Check the binlog settings. `log_bin` must be `ON` and `binlog_format` must be `ROW`. Both are MySQL 8 defaults.
+    Check that `log_bin=ON`, `gtid_mode=ON`, `binlog_format=ROW` and `binlog_row_metadata=FULL`.
 
     ```sql MySQL
     SHOW VARIABLES WHERE Variable_name IN
-      ('log_bin', 'binlog_format', 'gtid_mode', 'binlog_expire_logs_seconds');
+      ('log_bin', 'binlog_format', 'gtid_mode', 'binlog_row_metadata', 'binlog_expire_logs_seconds');
     ```
 
     Create a user for Filament.
@@ -65,7 +65,7 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
     ```sql MySQL
     CREATE USER 'filament'@'%' IDENTIFIED BY 'change-me';
     GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'filament'@'%';
-    GRANT SELECT, LOCK TABLES ON shop.* TO 'filament'@'%';
+    GRANT SELECT ON shop.* TO 'filament'@'%';
     ```
   </Step>
 
@@ -204,7 +204,7 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
   </div>
   <div>
     <div className="gx-point-label">Table locks</div>
-    <p><code>LOCK TABLES</code> is held for a moment the first time each table is read, so the copy and the binlog position line up. Writers wait briefly and nothing else is blocked.</p>
+    <p>The initial copy reads windows of rows while consuming binlog changes. It requires InnoDB tables.</p>
   </div>
   <div>
     <div className="gx-point-label">Schema changes</div>
@@ -212,7 +212,7 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
   </div>
   <div>
     <div className="gx-point-label">GTIDs</div>
-    <p>Not required. <code>gtid_mode=ON</code> is preferred, because GTID positions survive a replica promotion. With GTIDs off, Filament tracks the binlog file and position.</p>
+    <p>Enable <code>gtid_mode=ON</code>, <code>binlog_format=ROW</code> and <code>binlog_row_metadata=FULL</code>.</p>
   </div>
   <div>
     <div className="gx-point-label">Several replicas</div>
@@ -223,9 +223,9 @@ Filament connects to MySQL as a binlog replica. The first run copies each table.
 
 <Visibility for="agents">
   - **Use merge writes**: A crash during a transaction replays the whole transaction. Merge converges by primary key.
-  - **Table locks**: `LOCK TABLES` is held for a moment the first time each table is read, so the copy and the binlog position line up. Writers wait briefly and nothing else is blocked.
+  - The initial copy reads InnoDB tables in windows while consuming binlog changes.
   - **Schema changes**: An added nullable column is handled. A change that makes a binlog event no longer match the table's columns fails the run. Copy that table again.
-  - **GTIDs**: Not required. `gtid_mode=ON` is preferred, because GTID positions survive a replica promotion. With GTIDs off, Filament tracks the binlog file and position.
+  - Enable `gtid_mode=ON`, `binlog_format=ROW` and `binlog_row_metadata=FULL`.
   - **Several replicas**: If more than one replica reads the same MySQL server, give each pipeline a unique `--source-server-id`.
 </Visibility>
 

@@ -55,7 +55,7 @@ with connection settings for Azure and Microsoft Entra sign-in.
 | `schema` | Pipeline | `dbo` | Schema to read tables from. |
 | `shard_rows` | Pipeline | `1000000` | Rows per parallel shard. `0` reads each table on one connection. |
 | `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
-| `max_conns` | Pipeline | | Maximum source connections. Set it to at least the run's parallelism. With `cdc` it is also how many shards the initial snapshot reads at once, 4 when unset. |
+| `max_conns` | Pipeline | | Maximum source connections. Set it to at least the run's parallelism. |
 | `isolation` | Pipeline | `auto` | `auto` uses snapshot isolation when the database allows it and read committed otherwise. `snapshot` requires it. `read_committed` never uses it. |
 
 Connections use a 32 KiB TDS packet unless the URL sets `packet size`.
@@ -88,14 +88,9 @@ EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'orders', 
 ```
 
 Each table needs a primary key, and tables without one are not offered for
-selection. A bounded run is a catch-up. It replays every
-change committed after each table's checkpoint up to the newest captured
-change, then saves the position it reached.
-
-A table without a checkpoint is
-read in full first, unless `snapshot_mode` is `none`. A continuous pipeline
-keeps reading instead, as [continuous execution](#continuous-execution)
-describes.
+selection. Both modes read the same change stream and save a position after
+complete transactions. A bounded run drains to a fixed head and stops.
+Continuous execution keeps reading.
 
 Change tables hold NULL for computed columns, so CDC reads leave computed
 columns out of the table, in the snapshot as well as in changes. A table
@@ -109,29 +104,18 @@ in commit order, so changes reach the destination in the order they committed,
 across tables and within a transaction, also while a table moves to a new
 capture instance.
 
-A run's row limit stops on a transaction boundary, never
-inside one. A run that snapshots a table replays to the end regardless of the
-limit, so the snapshot is brought up to date.
-
 An update that changes a primary key
 arrives as a delete of the old row and an insert of the new one.
 
 ### Initial snapshot
 
-The snapshot uses the same sharded keyset reads as a full refresh, reading up
-to `max_conns` shards at once, or 4 when it is unset. Changes that commit while
-it runs are replayed afterwards, which the merge policy absorbs.
+Both modes copy tables in windows unless `snapshot_mode=none`. The reader
+waits for capture to account for changes during the copy. A bounded run
+chooses its final target after the copy finishes.
 
-Change tables trail the log by the capture process's polling interval, so
-after the snapshot the source waits for capture to reach the log position the
-snapshot ended at before it replays.
-
-That wait reads
-`sys.dm_db_log_stats`, which needs a server permission, and
-`sys.dm_cdc_log_scan_sessions`, which needs a database one. The
-[permissions](#permissions) section lists them by version. Without them, or on
-a readable secondary, which does not report its log end, the source replays
-what capture holds so far and the next run catches up the rest.
+This requires access to `sys.dm_db_log_stats` and
+`sys.dm_cdc_log_scan_sessions`. See [permissions](#permissions). A readable
+secondary that cannot report its log end cannot perform the initial copy.
 
 ### Retention
 
@@ -325,9 +309,7 @@ login.
 GRANT SELECT ON SCHEMA::cdc TO filament;
 ```
 
-The capture wait after an initial snapshot needs two more permissions. A
-bounded run works without them, and the next run catches up instead. A
-continuous stream that copies tables needs them.
+Both modes require these permissions for an initial copy.
 
 | SQL Server | Server permission, granted in `master` | Database permission |
 |---|---|---|
@@ -487,8 +469,7 @@ UPDATE dbo.users SET created_at = SYSUTCDATETIME() WHERE updated_at IS NULL AND 
 </Accordion>
 <Accordion title="Roadmap">
 
-Partition selection for snapshots and resumable snapshots for bounded CDC runs
-are planned.
+Partition selection for snapshots is planned.
 
 </Accordion>
 </AccordionGroup>
