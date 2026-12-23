@@ -1,0 +1,106 @@
+---
+title: "App Store Connect source connector"
+sidebarTitle: "App Store Connect"
+description: "Full and incremental reads of Apple App Store Connect apps, customer reviews, analytics report segments, and daily sales reports with Filament."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-apple-dark.svg"
+---
+
+Connector ID `appstoreconnect`
+
+The App Store Connect source reads app catalog metadata, customer reviews,
+analytics report segments, and daily sales reports using Apple's ES256 JWT
+authentication and in-memory gzipped TSV parser. The connector is in preview and
+its reviews, analytics, and sales report streams have been validated against
+wire fixtures rather than a live App Store Connect account.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **App Store Connect** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-appstoreconnect --source-connector appstoreconnect
+    ```
+
+    Add a flag for each connection setting below. A setting such as `issuer_id` becomes `--source-issuer-id`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `issuer_id` | Connection | | Required. App Store Connect API Issuer ID (UUID). |
+| `key_id` | Connection | | Required. 10-character App Store Connect Key ID. |
+| `private_key` | Connection | | Required. Secret. PKCS#8 ECDSA P-256 private key (`.p8` PEM contents). |
+| `vendor_number` | Connection | | Optional. Required only when extracting `sales_reports`. |
+| `app_ids` | Connection | | Optional. Comma-separated App Store Connect app IDs filter. Applies to `apps`, `customer_reviews`, and `analytics_reports` only. `sales_reports` ignores this filter and returns rows for all apps under `vendor_number`. |
+| `start_date` | Connection | | Optional. `YYYY-MM-DD` initial backfill start date for `sales_reports` (defaults to 30 days ago UTC through yesterday UTC). |
+| `requests_per_second` | Connection | `2` | Optional. Maximum API requests per second. |
+
+## Resources
+
+
+Enabled by default are **apps, customer_reviews, and analytics_reports**.
+
+Optional resources include **sales_reports** (requires `vendor_number`).
+
+### Analytics reports prerequisites
+
+`analytics_reports` lists and reads existing report requests on each selected
+app and does not create new report requests automatically.
+
+1. **Create an `ONGOING` report request first.** Apple only begins generating analytics report instances after an `ONGOING` `analyticsReportRequest` has been submitted for the app (via `POST /v1/analyticsReportRequests` in the [Analytics Reports API](https://developer.apple.com/help/app-store-connect-analytics/overview/analytics-reports-api)). Without an active ongoing report request, syncs succeed with zero `analytics_reports` rows.
+2. **Admin role required for initial setup.** Submitting the initial `ONGOING` report request requires an App Store Connect API key with the **Admin** role (subsequent reads can use **Admin**, **Finance**, or **Sales and Reports** keys depending on report category).
+3. **Initial 24 to 48 hour generation delay.** After enabling an `ONGOING` report request for the first time, Apple takes 24 to 48 hours to generate the initial daily report instances and segments.
+
+## Modes
+
+
+`apps` is a full-refresh catalog resource. `customer_reviews` checkpoints
+`created_at`, `analytics_reports` checkpoints `processing_date`, and
+`sales_reports` checkpoints `report_date`. Changing `app_ids` automatically
+resets the saved watermark for `customer_reviews` and `analytics_reports` so
+newly added apps are backfilled from the beginning, and changing
+`vendor_number` automatically resets the saved watermark for `sales_reports` so
+historical reports for the newly selected vendor are backfilled.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Incremental and deduplication">
+
+When multiple `analytics_reports` instances overlap on the same event date (for
+example during Apple's multi-day data completeness window or data corrections),
+the connector processes instances from newest `processing_date` to oldest and
+emits only the latest instance's dataset for each event date.
+
+For deterministic upserts across re-reads, `analytics_reports` builds its
+primary key `id` from `<app_id>:<report_name>:<event_date>:<dimension_hash>`
+(falling back to `<processing_date>` when a report has no date dimension column,
+where `<dimension_hash>` is the hex-encoded 128-bit SHA-256 prefix of the
+report-specific Apple dimension columns, excluding measure columns so restated
+metrics replace the existing row on upsert).
+
+`sales_reports` builds `id` from the Summary Sales Report dimension columns
+(`Provider`, `Provider Country`, `SKU`, `Version`, `Product Type Identifier`,
+`Begin Date`, `End Date`, `Customer Currency`, `Country Code`,
+`Currency of Proceeds`, `Apple Identifier`, `Customer Price`, `Promo Code`,
+`Parent Identifier`, `Subscription`, `Period`, `Category`, `CMB`, `Device`,
+`Supported Platforms`, `Proceeds Reason`, `Preserved Pricing`, `Client`, and
+`Order Type`).
+
+</Accordion>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Short-lived ES256 JWT signed with the configured `issuer_id`, `key_id`, and P-256 `private_key`. |
+| **Reports** | Analytics report segments and daily sales reports are streamed and parsed in memory from Apple's gzipped TSV payloads. |
+| **Rate limiting** | Paced at `requests_per_second` (default 2 rps) with retry backoff on HTTP 429 and transient 5xx responses. |
+
+</Accordion>
+</AccordionGroup>
