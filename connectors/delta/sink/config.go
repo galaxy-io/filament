@@ -3,6 +3,7 @@ package delta
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -101,6 +102,9 @@ func parsePrefix(cfg filament.Config) (string, error) {
 	return prefix, nil
 }
 
+// blobEscape is the escape sequence the local blob driver decodes in names.
+var blobEscape = regexp.MustCompile(`__0x[0-9a-fA-F]+__`)
+
 // checkSegment rejects a path segment that would not name a folder of its
 // own.
 func checkSegment(segment string) error {
@@ -113,6 +117,10 @@ func checkSegment(segment string) error {
 	// commits link the raw path. Refusing them keeps both on one file.
 	case strings.HasSuffix(segment, ".."):
 		return fmt.Errorf("%q ends with \"..\"", segment)
+	// fileblob also decodes a literal escape such as __0x61__ when it lists a
+	// folder, so a listing would not find the folder a commit made.
+	case blobEscape.MatchString(segment):
+		return fmt.Errorf("%q has an escape sequence like __0x61__", segment)
 	case strings.ContainsFunc(segment, func(r rune) bool { return r < 0x20 }):
 		return fmt.Errorf("%q has a control character", segment)
 	}

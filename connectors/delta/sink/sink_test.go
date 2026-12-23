@@ -284,7 +284,7 @@ func TestEnsureSchemaRejectsNamesDeltaCannotHold(t *testing.T) {
 			t.Errorf("%+v: want an error", schema.Fields)
 		}
 	}
-	for _, resource := range []string{"", ".", "..", "a/b"} {
+	for _, resource := range []string{"", ".", "..", "a/b", "__0x61__", "a__0x2e__b"} {
 		if err := s.EnsureSchema(ctx, resource, ordersSchema); err == nil {
 			t.Errorf("resource %q: want an error", resource)
 		}

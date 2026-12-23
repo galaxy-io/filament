@@ -106,7 +106,7 @@ has to do that work.
 
 | | |
 | --- | --- |
-| **Log versions** | Grow with every commit. At the default `commit_interval` a continuous run adds up to 1,440 versions a day to each table that keeps receiving rows. Without checkpoints a reader replays every JSON commit, so reads slow down as the log grows. |
+| **Log versions** | Grow with every commit. At the default `commit_interval` a continuous run adds about 1,440 versions a day to each table that keeps receiving rows, and more when an epoch reaches 1,000,000 records or 256 MiB before the interval ends. Without checkpoints a reader replays every JSON commit, so reads slow down as the log grows. |
 | **Checkpoints** | Can be written by another engine. The sink does not read them yet, so it needs every commit from version 0 to stay in the log. Engines delete commits older than `delta.logRetentionDuration`, 30 days by default, once a checkpoint covers them. Set `delta.enableExpiredLogCleanup` to `false` on tables the sink writes. |
 | **Small files** | Build up because each commit adds at least one file to every table it writes. A longer `commit_interval` writes fewer, larger files. |
 | **Unreferenced files** | Are normal while a run is in progress, because data files are written before their commit. A killed worker and a commit whose outcome is unclear also leave files that no version references, and a replace leaves the files it removed. A vacuum must only delete files older than the longest run. Its seven-day default retention is the usual choice. |
@@ -238,8 +238,9 @@ first drop rows whose `_filament_run_id` belongs to the failed run. A full
 sync alone does not make sure of that, because it reads the source as it is
 now, and a source that changed since the failed run leaves rows you can't
 restore after dropping them. Don't do this for a continuous run. It resumes
-after its last committed epoch, so the rows it already committed are not
-written again.
+after its last saved source checkpoint, so epochs it already finished are not
+written again. If the Delta commit of an epoch landed but the checkpoint was
+not saved, that one epoch can be written again.
 
 </Accordion>
 </AccordionGroup>
