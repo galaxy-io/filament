@@ -4674,7 +4674,10 @@
           "NOTIFIER_EVENT_RUN_PARTIAL",
           "NOTIFIER_EVENT_RUN_CANCELED",
           "NOTIFIER_EVENT_RUN_PAUSED",
-          "NOTIFIER_EVENT_SCHEMA_REVIEW"
+          "NOTIFIER_EVENT_SCHEMA_REVIEW",
+          "NOTIFIER_EVENT_BATCH_WRITTEN",
+          "NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED",
+          "NOTIFIER_EVENT_SCHEMA_DETECTED"
         ],
         "description": "NotifierEvent identifies an event kind a notifier can deliver. Unspecified is\n an input sentinel and cannot be persisted."
       },
