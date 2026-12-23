@@ -21,12 +21,14 @@ type columnDefinition struct {
 }
 
 type tableDefinition struct {
+	mask          internalColumn
 	qualified     string
 	columns       []columnDefinition
 	keys          []string
 	operation     internalColumn
 	ordinal       internalColumn
 	temporary     string
+	resolved      string
 	createSQL     string
 	createTempSQL string
 	mergeSQL      string
@@ -189,6 +191,7 @@ func defineTable(database, schema, table string, model rowmodel.Schema) (tableDe
 	if len(keys) > 0 {
 		tableHash := sha256.Sum256([]byte(name))
 		definition.temporary = qualified(database, schema, fmt.Sprintf("_filament_load_%x", tableHash[:8]))
+		definition.resolved = qualified(database, schema, fmt.Sprintf("_filament_resolved_%x", tableHash[:8]))
 		definition.createTempSQL = createTempTableSQL(definition)
 		definition.mergeSQL = mergeTableSQL(definition)
 	}
@@ -216,6 +219,9 @@ func createTempTableSQL(table tableDefinition) string {
 		table.operation.identifier+" NUMBER(38,0) NOT NULL",
 		table.ordinal.identifier+" NUMBER(38,0) NOT NULL",
 	)
+	if table.mask.name != "" {
+		definitions = append(definitions, table.mask.identifier+" VARCHAR NOT NULL")
+	}
 	return "CREATE OR REPLACE TEMPORARY TABLE " + table.temporary + " (" + strings.Join(definitions, ", ") + ")"
 }
 

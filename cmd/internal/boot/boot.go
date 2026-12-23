@@ -86,7 +86,7 @@ func FromEnv(ctx context.Context) (Deps, func(), error) {
 		closeSecrets()
 		closeStore()
 	}
-	alc, err := alchemy.FromEnv(store)
+	alc, err := alchemy.FromEnv()
 	if err != nil {
 		shutdown()
 		return Deps{}, nil, err

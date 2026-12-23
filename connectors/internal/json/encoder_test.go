@@ -5,8 +5,12 @@ import (
 	"hash/crc32"
 	"math"
 	"testing"
+	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
@@ -40,6 +44,28 @@ func TestEncodeNegativeDecimalScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	const want = "{\"amount\":123400}\n{\"amount\":-500}\n{\"amount\":0}\n"
+	if string(encoded) != want {
+		t.Errorf("got %q want %q", encoded, want)
+	}
+}
+
+// A UTC timestamp before year 1 carries its zone on the time, not after the era.
+func TestEncodeTimestampTZBeforeYearOne(t *testing.T) {
+	schema := arrowbatch.Schema(rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "at", Logical: rowmodel.LogicalTimestampTZ},
+	}})
+	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer b.Release()
+	at := time.Date(-43, 3, 15, 12, 0, 0, 0, time.UTC).UnixMicro()
+	b.Field(0).(*array.TimestampBuilder).AppendValues([]arrow.Timestamp{arrow.Timestamp(at), 0}, nil)
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+
+	encoded, _, err := NewEncoder(schema).EncodeBatch(nil, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "{\"at\":\"0044-03-15T12:00:00Z BC\"}\n{\"at\":\"1970-01-01T00:00:00Z\"}\n"
 	if string(encoded) != want {
 		t.Errorf("got %q want %q", encoded, want)
 	}

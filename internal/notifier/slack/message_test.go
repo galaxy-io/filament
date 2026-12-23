@@ -3,6 +3,7 @@ package slack
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,64 @@ func TestRenderCompleted(t *testing.T) {
 	expected, _ := json.Marshal(want)
 	if string(got) != string(expected) {
 		t.Fatalf("render() =\n%s\nwant\n%s", got, expected)
+	}
+}
+
+func TestRenderStreamEvents(t *testing.T) {
+	long := strings.Repeat("x", maxError+20)
+	for _, tc := range []struct {
+		event    ingestionv1.NotifierEvent
+		resource string
+		body     string
+		color    string
+		fallback string
+		summary  string
+	}{
+		{
+			ingestionv1.NotifierEvent_NOTIFIER_EVENT_BATCH_WRITTEN, "public.orders",
+			`{"run_id":"run-1","at":"2026-09-29T14:02:00Z","records":1204,"bytes":3100000}`,
+			green, "Filament run wrote a batch · orders", "Batch written · public.orders · 1,204 records · 3.1 MB",
+		},
+		{
+			ingestionv1.NotifierEvent_NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED, "",
+			`{"run_id":"run-1","at":"2026-09-29T14:02:00Z","error":"read <slot>: connection reset"}`,
+			red, "Filament run attempt failed · orders", "Stream attempt failed\nread &lt;slot&gt;: connection reset",
+		},
+		{
+			ingestionv1.NotifierEvent_NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED, "",
+			`{"run_id":"run-1","at":"2026-09-29T14:02:00Z","error":"` + long + `"}`,
+			red, "Filament run attempt failed · orders", "Stream attempt failed\n" + strings.Repeat("x", maxError) + "…",
+		},
+		{
+			ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_DETECTED, "public.orders",
+			`{"run_id":"run-1","at":"2026-09-29T14:02:00Z","changes":[{"kind":"add_field","field":"note"},{"kind":"type","field":"amount"},{"kind":"key"}]}`,
+			grey, "Filament run detected a schema change · orders", "Schema change detected · public.orders\nadd field note, type amount, key",
+		},
+		{
+			ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_DETECTED, "public.orders",
+			`{"run_id":"run-1","at":"2026-09-29T14:02:00Z","changes":[{"kind":"add_field","field":"a"},{"kind":"add_field","field":"b"},{"kind":"add_field","field":"c"},{"kind":"add_field","field":"d"},{"kind":"add_field","field":"e"},{"kind":"add_field","field":"f"},{"kind":"add_field","field":"g"}]}`,
+			grey, "Filament run detected a schema change · orders", "Schema change detected · public.orders\nadd field a, add field b, add field c, add field d, add field e, 2 more",
+		},
+	} {
+		m, err := render(notifier.Notification{PipelineName: "orders", Resource: tc.resource, TriggerEvent: tc.event, Event: json.RawMessage(tc.body)})
+		if err != nil {
+			t.Fatalf("render(%s) = %v", tc.event, err)
+		}
+		got := m.Attachments[0]
+		if got.Color != tc.color || got.Fallback != tc.fallback || got.Blocks[0].Text.Text != "*orders*\n"+tc.summary {
+			t.Errorf("render(%s) = %s, %q, %q", tc.event, got.Color, got.Fallback, got.Blocks[0].Text.Text)
+		}
+	}
+}
+
+func TestFormatChangesBoundsFieldNames(t *testing.T) {
+	changes := make([]change, maxChanges+1)
+	for i := range changes {
+		changes[i] = change{Kind: "add_field", Field: strings.Repeat("x", 3000)}
+	}
+	want := strings.Repeat("add field "+strings.Repeat("x", maxField)+"…, ", maxChanges) + "1 more"
+	if got := formatChanges(changes); got != want {
+		t.Fatalf("formatChanges() is %d characters, want %d", len(got), len(want))
 	}
 }
 

@@ -29,6 +29,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [Asana](/pages/connectors/sources/asana) | `asana` | Yes | Full, Incremental |
 | [Airtable](/pages/connectors/sources/airtable) | `airtable` | Yes | Full |
 | [Attio](/pages/connectors/sources/attio) | `attio` | Yes | Full |
+| [Azuga](/pages/connectors/sources/azuga) | `azuga` | Yes | Full |
 | [Calendly](/pages/connectors/sources/calendly) | `calendly` | Yes | Full |
 | [Claude](/pages/connectors/sources/claude) | `claude` | Yes | Full, incremental (usage and cost reports) |
 | [Clay](/pages/connectors/sources/clay) | `clay` | Yes | Full, incremental (audit logs) |
@@ -61,6 +62,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [Resend](/pages/connectors/sources/resend) | `resend` | Yes | Full |
 | [Sage Intacct](/pages/connectors/sources/sage_intacct) | `sage_intacct` | Yes | Full, incremental (selected resources) |
 | [ServiceTitan](/pages/connectors/sources/servicetitan) | `servicetitan` | No | Full, Incremental |
+| [Shopify](/pages/connectors/sources/shopify) | `shopify` | No | Full, incremental |
 | [Slack](/pages/connectors/sources/slack) | `slack` | No | Full, incremental |
 | [Sentry](/pages/connectors/sources/sentry) | `sentry` | Yes | Full |
 | [Snapchat Ads](/pages/connectors/sources/snapchat_ads) | `snapchat_ads` | Yes | Full |
@@ -246,6 +248,15 @@ export const CONNECTORS = [
     "preview": true,
     "note": "Full",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-attio-light.svg"
+  },
+  {
+    "name": "Azuga",
+    "id": "azuga",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/azuga",
+    "preview": true,
+    "note": "Full",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-azuga-light.svg"
   },
   {
     "name": "Calendly",
@@ -534,6 +545,15 @@ export const CONNECTORS = [
     "preview": false,
     "note": "Full, Incremental",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-servicetitan-light.svg"
+  },
+  {
+    "name": "Shopify",
+    "id": "shopify",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/shopify",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-shopify-light.svg"
   },
   {
     "name": "Slack",

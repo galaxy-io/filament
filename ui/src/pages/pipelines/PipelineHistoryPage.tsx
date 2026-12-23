@@ -13,14 +13,22 @@ import PipelineRunRecords from "@/components/runs/PipelineRunRecords";
 import PipelineRunStatus from "@/components/runs/PipelineRunStatus";
 import PipelineRunVolume from "@/components/runs/PipelineRunVolume";
 
+import PipelineHistorySchemaChangesColumn from "@/pages/pipelines/history/components/PipelineHistorySchemaChangesColumn";
 import {
+  PIPELINE_HISTORY_RUN_TABLE_COLUMN_MIN_WIDTH_SCHEMA,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_DURATION,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_RECORDS,
+  PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STARTED,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STATUS,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VERSION,
   PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_VOLUME,
 } from "@/pages/pipelines/history/constants";
+import { usePipelineHistorySchemaChanges } from "@/pages/pipelines/history/hooks/usePipelineHistorySchemaChanges";
 import PipelineHistoryRunInfo from "@/pages/pipelines/history/PipelineHistoryRunInfo";
+import type {
+  PipelineHistorySchemaChange,
+  PipelineHistorySchemaChangesByRun,
+} from "@/pages/pipelines/history/types";
 import { getPipelineHistoryRunTimestamp } from "@/pages/pipelines/history/utils";
 
 import {
@@ -35,8 +43,11 @@ import { useSuspenseListRunsInfiniteQuery } from "@/api/queries/runs";
 
 import { formatTimestamp, formatVersion } from "@/utils/format";
 
+const NO_CHANGES: PipelineHistorySchemaChange[] = [];
+
 const createRunTableColumns = (
   versionById: ReadonlyMap<string, bigint>,
+  changesByRun: PipelineHistorySchemaChangesByRun,
 ): TableColumn<RunInfo>[] => [
   {
     id: "status",
@@ -46,6 +57,7 @@ const createRunTableColumns = (
       <PipelineRunStatus
         status={row.status}
         failedResources={row.failedResources}
+        pendingResources={row.pendingResources}
         error={row.error}
         executionStatus={row.executionStatus}
       />
@@ -54,6 +66,7 @@ const createRunTableColumns = (
   {
     id: "startedAt",
     header: "Started",
+    width: PIPELINE_HISTORY_RUN_TABLE_COLUMN_WIDTH_STARTED,
     cell: ({ row }) => {
       const { timestamp, isStarted } = getPipelineHistoryRunTimestamp(row);
       return (
@@ -66,6 +79,14 @@ const createRunTableColumns = (
         </Text>
       );
     },
+  },
+  {
+    id: "schemaChanges",
+    header: "Schema changes",
+    minWidth: PIPELINE_HISTORY_RUN_TABLE_COLUMN_MIN_WIDTH_SCHEMA,
+    cell: ({ row }) => (
+      <PipelineHistorySchemaChangesColumn changes={changesByRun.get(row.id) ?? NO_CHANGES} />
+    ),
   },
   {
     id: "version",
@@ -107,12 +128,6 @@ const PipelineHistoryPage: FC = () => {
   const { data: pipelineData } = useSuspenseGetPipelineQuery({
     input: createGetPipelineInput(id),
   });
-  const columns = useMemo(() => {
-    const versions = pipelineData.pipeline?.versions ?? [];
-    const versionById = new Map(versions.map((version) => [version.id, version.version] as const));
-    return createRunTableColumns(versionById);
-  }, [pipelineData.pipeline]);
-
   const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = useSuspenseListRunsInfiniteQuery(
     {
       input: { pipelineId: id },
@@ -120,6 +135,17 @@ const PipelineHistoryPage: FC = () => {
   );
 
   const runs = useMemo(() => data.pages.flatMap((page) => page.runs), [data.pages]);
+
+  const changesByRun = usePipelineHistorySchemaChanges({
+    pipeline: pipelineData.pipeline,
+    runs,
+    hasOlderRuns: hasNextPage,
+  });
+  const columns = useMemo(() => {
+    const versions = pipelineData.pipeline?.versions ?? [];
+    const versionById = new Map(versions.map((version) => [version.id, version.version] as const));
+    return createRunTableColumns(versionById, changesByRun);
+  }, [pipelineData.pipeline, changesByRun]);
 
   const handleExpandedChange = (expandedRowIds: string[]) => {
     void updateSearch(
@@ -144,7 +170,12 @@ const PipelineHistoryPage: FC = () => {
         expandedIds={runIds}
         onExpandedIdsChange={handleExpandedChange}
         renderExpandedRow={(row) =>
-          row.status === RunStatus.SCHEDULED ? null : <PipelineHistoryRunInfo runId={row.id} />
+          row.status === RunStatus.SCHEDULED ? null : (
+            <PipelineHistoryRunInfo
+              runId={row.id}
+              changes={changesByRun.get(row.id) ?? NO_CHANGES}
+            />
+          )
         }
         isLoading={isFetchingNextPage}
         onEndReached={() => {

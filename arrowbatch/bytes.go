@@ -54,5 +54,5 @@ func (b *Batch) Bytes() int64 {
 	if b.rows == nil {
 		return 0
 	}
-	return Bytes(b.rows)
+	return Bytes(b.rows) + b.unchanged.bytes
 }
