@@ -14,7 +14,7 @@ import (
 func tableSchema(model rowmodel.Schema, stage bool) bigquery.Schema {
 	schema := make(bigquery.Schema, 0, len(model.Fields)+2)
 	for _, field := range model.Fields {
-		typ := strings.Split(columnType(field), "(")[0]
+		typ, _, sized := strings.Cut(columnType(field), "(")
 		switch typ {
 		case "INT64":
 			typ = "INTEGER"
@@ -29,7 +29,7 @@ func tableSchema(model rowmodel.Schema, stage bool) bigquery.Schema {
 		// Staging must accept key-only delete records even if destination fields
 		// are required. Final publication enforces destination constraints.
 		column := &bigquery.FieldSchema{Name: field.Name, Type: bigquery.FieldType(typ), Required: !stage && !field.Nullable}
-		if typ == "NUMERIC" || typ == "BIGNUMERIC" {
+		if sized && (typ == "NUMERIC" || typ == "BIGNUMERIC") {
 			column.Precision = int64(field.Precision)
 			column.Scale = int64(field.Scale)
 		}
@@ -100,6 +100,9 @@ func (s *Sink) ensureDestination(ctx context.Context, state *tableState) error {
 func (s *Sink) createStage(ctx context.Context, state *tableState) error {
 	schema := tableSchema(state.model, true)
 	schema = append(schema, &bigquery.FieldSchema{Name: state.definition.operation.name, Type: bigquery.IntegerFieldType}, &bigquery.FieldSchema{Name: state.definition.ordinal.name, Type: bigquery.IntegerFieldType})
+	if mask := state.definition.mask.name; mask != "" {
+		schema = append(schema, &bigquery.FieldSchema{Name: mask, Type: bigquery.StringFieldType})
+	}
 	err := s.client.DatasetInProject(s.project, s.dataset).Table(state.stage).Create(ctx, &bigquery.TableMetadata{Schema: schema, ExpirationTime: time.Now().Add(stageLifetime)})
 	if err != nil {
 		return err

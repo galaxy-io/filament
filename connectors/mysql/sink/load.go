@@ -16,13 +16,16 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // loader renders rows of one Arrow schema as a LOAD DATA payload for a subset of
 // the destination table's columns.
 type loader struct {
-	cols []loadCol
+	partial *arrowbatch.Batch
+	cols    []loadCol
 }
 
 type loadCol struct {
@@ -81,6 +84,9 @@ func (l *loader) appendRow(dst []byte, cols []arrow.Array, i int, ops func(int) 
 		dst = strconv.AppendInt(dst, int64(i), 10)
 		dst = append(dst, '\t')
 		dst = strconv.AppendInt(dst, int64(ops(i)), 10)
+	}
+	if l.partial != nil {
+		dst = sqlfold.AppendMask(append(dst, '\t'), l.partial, i)
 	}
 	return append(dst, '\n')
 }
