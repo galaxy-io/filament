@@ -117,11 +117,11 @@ func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq ui
 
 	// Epoch commits own continuous progress. A tracker snapshot can predate
 	// the latest commit even when the tracker serializes its own saves.
-	continuous := r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous
+	epochProgress := r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous || r.Request.Options.DrainToHead
 	for _, rs := range r.Resources {
 		rs.Run = r.Run
 		rs.Tenant = r.Tenant
-		if err := saveResource(ctx, q, rs, continuous); err != nil {
+		if err := saveResource(ctx, q, rs, epochProgress); err != nil {
 			return err
 		}
 	}
@@ -236,6 +236,17 @@ func (s *Store) createRun(ctx context.Context, r filament.RunState, desired *fil
 				return fmt.Errorf("datastore/postgres: inspect stream run: %w", err)
 			}
 			if live {
+				current, err := q.GetReplicationStream(ctx, stream.ID)
+				if err != nil {
+					return err
+				}
+				var prior filament.RunSpec
+				if err := json.Unmarshal(current.RunSpec, &prior); err != nil {
+					return err
+				}
+				if prior.Options.DrainToHead {
+					return filament.ErrRunOverlap
+				}
 				// The live run drains first. Its successor waits in the scheduled
 				// state, outside the one-active-run fence, until promotion.
 				r.Status = filament.RunScheduled
@@ -276,11 +287,11 @@ func (s *Store) createRun(ctx context.Context, r filament.RunState, desired *fil
 		return fmt.Errorf("create run %q: %w", r.Run, filament.ErrVersionConflict)
 	}
 
-	if desired != nil && r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous {
+	if desired != nil && (r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous || r.Request.Options.DrainToHead) {
 		if r.Status == filament.RunScheduled {
 			err = queueStreamSuccessor(ctx, q, r)
 		} else {
-			err = initializeContinuousActivation(ctx, q, r)
+			err = initializeStreamActivation(ctx, q, r, desired.LegacyCDC)
 		}
 		if err != nil {
 			return err

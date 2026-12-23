@@ -207,6 +207,9 @@ type ReplicationStream struct {
 	ConsumerName          string
 	ConsumerConfig        map[string]any
 	ContinuityFingerprint string
+	// LegacyCDC identifies the generation and checkpoint reviewed at admission.
+	// Deprecated(legacy-cdc): Remove after checkpoint migration.
+	LegacyCDC *LegacyCDC `json:"-"`
 	// Admission-only evidence. Neither value is persisted in a run request.
 	LegacyFingerprint            string `json:"-"`
 	NewGenerationToken           string `json:"-"`

@@ -16,8 +16,8 @@ import (
 
 var _ filament.ContinuousRunStore = (*Store)(nil)
 
-// initializeContinuousActivation runs inside the same transaction as run admission.
-func initializeContinuousActivation(ctx context.Context, q *sqlcgen.Queries, r filament.RunState) error {
+// initializeStreamActivation runs inside the same transaction as run admission.
+func initializeStreamActivation(ctx context.Context, q *sqlcgen.Queries, r filament.RunState, legacy *filament.LegacyCDC) error {
 	ref := r.Request.ReplicationStream
 	if ref == nil || len(r.Request.Resources) == 0 {
 		return errors.New("stream: identity and selected resources required")
@@ -34,13 +34,31 @@ func initializeContinuousActivation(ctx context.Context, q *sqlcgen.Queries, r f
 		return err
 	}
 	spec := r.ExecutionSpec()
+	if err := migrateLegacyCDC(ctx, q, stream, r.Request, legacy, &spec); err != nil {
+		return err
+	}
 	data, err := json.Marshal(spec)
 	if err != nil {
 		return err
 	}
 	if stream.CurrentRunID.Valid {
 		if stream.DesiredState != string(filament.StreamStopped) {
-			return filament.ErrRunOverlap
+			// Bounded lifecycle belongs to the tracker. Only a terminal
+			// run with no remaining owner may yield its activation.
+			var prior filament.RunSpec
+			if err := json.Unmarshal(stream.RunSpec, &prior); err != nil {
+				return err
+			}
+			settled, err := q.StreamSettled(ctx, sqlcgen.StreamSettledParams{StreamID: stream.ID, TenantID: stream.TenantID})
+			if err != nil {
+				return err
+			}
+			if !prior.Options.DrainToHead || !settled {
+				return filament.ErrRunOverlap
+			}
+			if _, err := q.StopStreamForSuccessor(ctx, sqlcgen.StopStreamForSuccessorParams{StreamID: stream.ID, TenantID: stream.TenantID}); err != nil {
+				return err
+			}
 		}
 		// A stopped generation resumes under the new spec. Tables it has not
 		// streamed yet, and those whose shape changed, start with a baseline.

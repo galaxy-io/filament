@@ -156,6 +156,9 @@ func ValidateContinuous(source ConnectorSpec, sink SinkSpec) error {
 
 // StreamOpenOpts supplies selected resources, durable resume state, and admitted ownership.
 type StreamOpenOpts struct {
+	// LegacyCDCPosition seeds the log when no certified position exists.
+	// Deprecated(legacy-cdc): Remove after checkpoint migration.
+	LegacyCDCPosition string `json:",omitempty"`
 	// Tenant owns the stream. Sources that partition shared infrastructure by
 	// tenant, such as the webhook inbox, scope their reads with it.
 	Tenant TenantID
