@@ -27,6 +27,7 @@ service WorkerService {
   rpc Discover(DiscoverRequest) returns (DiscoverResponse);
   // Inspect configures a source and reports keys and columns per resource.
   rpc Inspect(InspectRequest) returns (InspectResponse);
+  rpc PreviewSchema(PreviewSchemaRequest) returns (PreviewSchemaResponse);
   // PlanReplicationStream asks a source to plan its external consumer.
   rpc PlanReplicationStream(PlanReplicationStreamRequest) returns (PlanReplicationStreamResponse);
   // CleanupReplicationStream releases a retired consumer on the source. A

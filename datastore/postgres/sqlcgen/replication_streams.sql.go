@@ -106,17 +106,19 @@ const getActiveReplicationStream = `-- name: GetActiveReplicationStream :one
 SELECT id, tenant_id, pipeline_id, route_key, generation, source_connection_id, sink_connection_id, consumer_name, consumer_config, continuity_fingerprint, status, created_from_pipeline_version_id, error, retired_at, created_by_user_id, updated_by_user_id, deleted_by_user_id, created_at, updated_at, membership_revision, current_run_id, desired_state, desired_revision, run_spec, last_epoch
 FROM replication_streams
 WHERE pipeline_id = $1
-  AND route_key = $2
+  AND tenant_id = $2
+  AND route_key = $3
   AND status = 0
 `
 
 type GetActiveReplicationStreamParams struct {
 	PipelineID string
+	TenantID   string
 	RouteKey   string
 }
 
 func (q *Queries) GetActiveReplicationStream(ctx context.Context, arg GetActiveReplicationStreamParams) (*ReplicationStream, error) {
-	row := q.db.QueryRow(ctx, getActiveReplicationStream, arg.PipelineID, arg.RouteKey)
+	row := q.db.QueryRow(ctx, getActiveReplicationStream, arg.PipelineID, arg.TenantID, arg.RouteKey)
 	var i ReplicationStream
 	err := row.Scan(
 		&i.ID,
@@ -660,6 +662,22 @@ type RetireReplicationStreamResourcesParams struct {
 
 func (q *Queries) RetireReplicationStreamResources(ctx context.Context, arg RetireReplicationStreamResourcesParams) error {
 	_, err := q.db.Exec(ctx, retireReplicationStreamResources, arg.ReplicationStreamID, arg.ResourceNames)
+	return err
+}
+
+const upgradeStreamFingerprint = `-- name: UpgradeStreamFingerprint :exec
+UPDATE replication_streams SET continuity_fingerprint = $1
+WHERE tenant_id = $2 AND id = $3 AND status = 0
+`
+
+type UpgradeStreamFingerprintParams struct {
+	Fingerprint string
+	TenantID    string
+	StreamID    string
+}
+
+func (q *Queries) UpgradeStreamFingerprint(ctx context.Context, arg UpgradeStreamFingerprintParams) error {
+	_, err := q.db.Exec(ctx, upgradeStreamFingerprint, arg.Fingerprint, arg.TenantID, arg.StreamID)
 	return err
 }
 

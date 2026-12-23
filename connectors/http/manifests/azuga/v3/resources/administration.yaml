@@ -1,0 +1,148 @@
+resources:
+  # https://developer.azuga.com/reference/read-configs
+  - name: configurations
+    path: /azuga-ws-oauth/v3/configs.json
+    query: {limit: "999999"}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [id]
+    fields:
+      id: {path: id, type: string}
+      name: {path: name, type: string, nullable: true}
+      description: {path: description, type: string, nullable: true}
+      tracking_schedule: {path: trackingSchedule, type: json, nullable: true}
+      device_configurations: {path: deviceConfigurations, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-the-preferences
+  - name: preferences
+    path: /azuga-ws-oauth/v3/preferences.json
+    query: {isWebV2: "true"}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: []
+    fields:
+      preference_id: {path: preferenceId, type: string, nullable: true}
+      name: {path: name, type: string, nullable: true}
+      description: {path: description, type: string, nullable: true}
+      category_id: {path: categoryId, type: string, nullable: true}
+      value: {path: value, type: json, nullable: true}
+      level: {path: level, type: string, nullable: true}
+      object_id: {path: objectId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/get-all-alerts
+  - name: alerts
+    method: POST
+    path: /azuga-ws-oauth/v3/alerts.json
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [alert_id]
+    fields:
+      alert_id: {path: alertId, type: string}
+      alert_name: {path: alertName, type: string, nullable: true}
+      alert_type: {path: alertType, type: json, nullable: true}
+      mode: {path: mode, type: string, nullable: true}
+      parameters: {path: parameters, type: json, nullable: true}
+      groups: {path: groups, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/alert-types
+  - name: alert_types
+    path: /azuga-ws-oauth/v3/alerts/types.json
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [alert_type_id]
+    fields:
+      alert_type_id: {path: alertTypeId, type: string}
+      name: {path: name, type: string, nullable: true}
+      description: {path: description, type: string, nullable: true}
+      event_type_id: {path: eventTypeId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-2
+  - name: webhooks
+    path: /azuga-ws-oauth/v3/webhooks.json
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [web_hook_id]
+    fields:
+      web_hook_id: {path: webHookId, type: string}
+      name: {path: name, type: string, nullable: true}
+      paused: {path: paused, type: bool, nullable: true}
+      authorization_type: {path: authorizationType, type: string, nullable: true}
+      retry_rate: {path: retryRate, type: string, nullable: true}
+      web_hook_event_types: {path: webHookEventTypes, type: json, nullable: true}
+      created_at: {path: createdAt, type: string, nullable: true}
+      last_modified_at: {path: lastModifiedAt, type: string, nullable: true}
+  # https://developer.azuga.com/reference/events-types
+  - name: webhook_event_types
+    path: /azuga-ws-oauth/v3/eventtypes.json
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: []
+    fields:
+      event_type: {path: eventType, type: string}
+      name: {path: name, type: string, nullable: true}
+      description: {path: description, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-service-types
+  - name: service_types
+    path: /azuga-ws-oauth/v3/maintanance/servicetypes.json
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [service_type_id]
+    fields:
+      service_type_id: {path: serviceTypeId, type: string}
+      service_type_name: {path: serviceTypeName, type: string, nullable: true}
+      supported_trackee_type: {path: supportedTrackeeType, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-reminders-by-count
+  - name: maintenance_reminders
+    path: /azuga-ws-oauth/v3/maintanance/remainder/v2.json
+    query: {filter: days}
+    response:
+      strict_records: true
+      records: $.data.maintenanceVOs
+    primary_key: []
+    fields:
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      service_type: {path: serviceType, type: string, nullable: true}
+      alert_id: {path: alertId, type: string, nullable: true}
+      service_date: {path: serviceDate, type: string, nullable: true}
+      next_service_date: {path: nextServiceDate, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-reminders-by-count
+  - name: reminder_counts
+    path: /azuga-ws-oauth/v3/maintanance/remainder/v2.json
+    query: {filter: days}
+    response:
+      strict_records: true
+      records: $.data.groupByFilterDTOs
+    primary_key: []
+    fields:
+      key_name: {path: keyName, type: string, nullable: true}
+      display_name: {path: displayName, type: string, nullable: true}
+      count: {path: count, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-reseller-customers
+  - name: reseller_customers
+    path: /azuga-ws-oauth/v3/reseller/customers.json
+    response:
+      strict_records: true
+      records: $.dataList
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [customer_id]
+    fields:
+      customer_id: {path: customerId, type: string}
+      company_name: {path: companyName, type: string, nullable: true}
+      contact_person: {path: contactPerson, type: string, nullable: true}
+      email_id: {path: emailId, type: string, nullable: true}
+      reseller_name: {path: resellerName, type: string, nullable: true}
+      active_devices: {path: activeDevices, type: int64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}

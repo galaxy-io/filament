@@ -149,7 +149,7 @@ const ObservabilityPipelinesRow: FC<ObservabilityPipelinesRowProps> = ({
       </ObservabilityPipelinesColumnCell>
       <ObservabilityPipelinesColumnCell column={ObservabilityPipelinesColumn.RECORDS}>
         <Text size={TextSize.BODY_SM} family={FontFamily.MONO} align="right">
-          {lastRun ? formatNumber(lastRun.records) : EMPTY_VALUE}
+          {formatNumber(lastRun?.records)}
         </Text>
       </ObservabilityPipelinesColumnCell>
     </ObservabilityPipelinesRowFrame>

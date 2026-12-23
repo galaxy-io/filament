@@ -1,14 +1,12 @@
 import type { FC } from "react";
 
-import { IconVariant } from "@galaxy-io/dls/icons/Icon";
+import IconTile from "@galaxy-io/dls/icons/IconTile";
 import Flex, { AlignItems, FlexDirection } from "@galaxy-io/dls/layout/Flex";
 import FlexItem from "@galaxy-io/dls/layout/FlexItem";
 import Text, { TextSize, TextVariant } from "@galaxy-io/dls/text/Text";
 import Widget, { WidgetVariant } from "@galaxy-io/dls/widget/Widget";
 
 import type { ExecutionMode } from "@/gen/ingestion/v1/common_pb";
-
-import IconTile from "@/components/IconTile";
 
 import {
   EXECUTION_MODE_TO_DESCRIPTION_MAP,
@@ -35,7 +33,7 @@ const CreatePipelineModalConnectionsExecutionModeOption: FC<
       isFlush
     >
       <Flex alignItems={AlignItems.CENTER} gap={12} padding={[12, 16]} fillWidth>
-        <IconTile icon={EXECUTION_MODE_TO_ICON_MAP[mode]} variant={IconVariant.SECONDARY} />
+        <IconTile icon={EXECUTION_MODE_TO_ICON_MAP[mode]} />
         <Flex alignItems={AlignItems.START} direction={FlexDirection.COLUMN} gap={2} minWidth={0}>
           <Text>{EXECUTION_MODE_TO_LABEL_MAP[mode]}</Text>
           <Text size={TextSize.BODY_SM} variant={TextVariant.SECONDARY}>

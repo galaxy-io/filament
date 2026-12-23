@@ -108,6 +108,7 @@ gen: proto sqlc
 [group('code')]
 proto:
     buf generate
+    buf generate --template buf.gen.auth.yaml
 
 # Generate sqlc queries
 [group('code')]
@@ -191,6 +192,7 @@ proto-check:
     #!/usr/bin/env bash
     set -euo pipefail
     buf generate
+    buf generate --template buf.gen.auth.yaml
     git diff --exit-code -- api
     untracked="$(git ls-files --others --exclude-standard -- api)"
     if [ -n "$untracked" ]; then echo "untracked generated files:"; echo "$untracked"; exit 1; fi

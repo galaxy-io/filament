@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	authv1 "github.com/galaxy-io/modules/identity/auth/v1"
+	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	authv1 "github.com/galaxy-io/filament/api/auth/v1"
-	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
 	cliauth "github.com/galaxy-io/filament/cmd/internal/cli/auth"
 	"github.com/galaxy-io/filament/cmd/internal/cli/contexts"
 )
@@ -98,9 +98,10 @@ func (a *cliApp) authLogin(ctx context.Context, server, clientID, clientSecret s
 	case err != nil:
 		return err
 	}
-	verify := connect.NewRequest(&authv1.ListServiceAccountsRequest{})
+	// GetSession needs only a signed-in caller, so any service account passes.
+	verify := connect.NewRequest(&authv1.GetSessionRequest{})
 	verify.Header().Set("Authorization", "Bearer "+token)
-	if _, err := client.ListServiceAccounts(ctx, verify); err != nil {
+	if _, err := client.GetSession(ctx, verify); err != nil {
 		return fmt.Errorf("%s rejected the minted token: %w", server, err)
 	}
 

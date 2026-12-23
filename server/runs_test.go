@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/galaxy-io/filament/rowmodel"
+
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/modules/identity"
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
@@ -14,7 +17,6 @@ import (
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/inproc"
 	"github.com/galaxy-io/filament/events"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
 	"github.com/galaxy-io/filament/module"
 )
@@ -65,10 +67,28 @@ func TestSignalRunPauseResumeAndCancelStateMachine(t *testing.T) {
 	state := filament.RunState{
 		Run: "run-1", Tenant: "tenant-1", Status: filament.RunRequested,
 		StartedAt: time.Now().Add(-time.Minute), EndedAt: &ended, Records: 9, Bytes: 90,
-		Resources: []filament.ResourceState{{Resource: "users", Status: filament.RunCompleted, Records: 9, Bytes: 90, Error: "old"}},
+		Resources: []filament.ResourceState{{
+			Resource: "users", Status: filament.RunCompleted, Records: 9, Bytes: 90, Error: "old",
+			Conformed: []filament.ConformedValues{
+				{Column: "amount", Rule: "decimal.nan", Action: "null", Values: 2},
+				{Column: "amount", Rule: "decimal.scale", Action: "round", Values: 5},
+			},
+		}},
 	}
 	if err := store.SaveRun(ctx, state); err != nil {
 		t.Fatal(err)
+	}
+	got, err := api.GetRun(ctx, connect.NewRequest(&ingestionv1.GetRunRequest{RunId: "run-1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := got.Msg.GetSnapshot()
+	if snapshot.GetRun().GetAlteredValues() != 7 || len(snapshot.GetResources()) != 1 {
+		t.Fatalf("run altered values = %d over %d resources, want 7 over 1", snapshot.GetRun().GetAlteredValues(), len(snapshot.GetResources()))
+	}
+	users := snapshot.GetResources()[0]
+	if users.GetAlteredValues() != 7 || len(users.GetConformed()) != 2 || users.GetConformed()[1].GetRule() != "decimal.scale" || users.GetConformed()[1].GetValues() != 5 {
+		t.Fatalf("resource conformance report = %+v", users)
 	}
 
 	signal := func(value ingestionv1.RunSignal) error {
@@ -93,6 +113,9 @@ func TestSignalRunPauseResumeAndCancelStateMachine(t *testing.T) {
 	}
 	if len(resumed.Resources) != 1 || resumed.Resources[0].Status != filament.RunRequested || resumed.Resources[0].Records != 0 || resumed.Resources[0].Error != "" {
 		t.Fatalf("resumed resources were not reset: %#v", resumed.Resources)
+	}
+	if len(resumed.Resources[0].Conformed) != 0 {
+		t.Fatalf("resumed resource kept the last attempt's conformance counts: %#v", resumed.Resources[0].Conformed)
 	}
 	if err := signal(ingestionv1.RunSignal_RUN_SIGNAL_CANCEL); err != nil {
 		t.Fatalf("cancel requested run: %v", err)
@@ -326,5 +349,12 @@ func TestSignalRunMapsCancelToStopForContinuousRuns(t *testing.T) {
 	}
 	if got := resp.Msg.GetExecutionStatus().GetDesiredState(); got != ingestionv1.ExecutionDesiredState_EXECUTION_DESIRED_STATE_STOPPED {
 		t.Fatalf("execution desired state = %v, want STOPPED", got)
+	}
+}
+
+func TestHistoryColumnResolution(t *testing.T) {
+	cols := historyColumns(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "ts", Logical: rowmodel.LogicalTimestamp, Resolution: 1000}}})
+	if cols[0].ResolutionMicros != 1000 {
+		t.Fatal(cols)
 	}
 }

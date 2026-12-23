@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -360,12 +361,16 @@ type ConnectorSpec struct {
 	Version        string
 	APIVersion     string
 	IsPreview      bool
+	IsCustom       bool
 	Modes          []ReadMode
 	SourcePolicies []SourcePolicy
 	Config         ConfigSchema
 	Resources      ResourceCapabilities
 	// Webhook is set when the source receives provider webhooks.
 	Webhook *WebhookSpec
+	// Types bounds the values this source may emit. An empty profile makes
+	// no guarantees about the source's values.
+	Types conform.Profile
 }
 
 // ConfigSchema declares the fields a connector's Config accepts.
@@ -390,6 +395,9 @@ type ConfigField struct {
 	// sibling that receives its public half. The server generates the key when
 	// none is supplied.
 	PublicKeyField string
+	// PreservesContinuity excludes an operational setting from stream
+	// identity. Never set this on a field that can redirect data.
+	PreservesContinuity bool
 	// Fields describes the members of an object field. It is empty for scalar
 	// fields and for intentionally free-form objects.
 	Fields []ConfigField

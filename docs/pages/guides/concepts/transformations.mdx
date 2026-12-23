@@ -6,6 +6,7 @@ description: "Rename, drop and compute columns as rows move from a source to a s
 
 A transformation is a short list of column steps on one resource in a pipeline. Filament applies it to every batch after the source produces it and before the sink writes it.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="A batch moves from your source through the transformation and on to your sink">
   <div className="gx-flow-group">
     <div className="gx-flow-label">One resource in a pipeline</div>
@@ -18,6 +19,13 @@ A transformation is a short list of column steps on one resource in a pipeline. 
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  A batch moves from your source through the transformation and on to your sink.
+
+  1. One resource in a pipeline: Your source (produces a batch), Transformation (steps run in order), Your sink (writes the result)
+</Visibility>
 
 ## The four steps
 
@@ -32,16 +40,40 @@ Steps run in order. Each one sees the columns as the step before left them.
 
 ## Checked before rows move
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">When you save</div>
-    <p>Filament checks the steps against the source's current schema. An unknown column or a type mismatch fails the save, not a run.</p>
+    <p>Filament checks the steps against the source's current schema. For continuous message streams, payload columns may only become available in the first batch.</p>
   </div>
   <div>
     <div className="gx-point-label">When a run starts</div>
     <p>Filament checks again. A table whose source changed since the save fails before any of its rows move.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **When you save**: Filament checks the steps against the source's current schema. For continuous message streams, payload columns may only become available in the first batch.
+  - **When a run starts**: Filament checks again. A table whose source changed since the save fails before any of its rows move.
+</Visibility>
+
+## Continuous runs
+
+Filament applies the transformation to each batch in every epoch. In CDC
+streams, columns outside the primary key can be null. In message streams,
+Filament checks inferred columns when the first batch arrives and checks
+again when the stream accepts a new layout.
+
+In a strictly ordered stream, switching resources flushes the pending Alchemy
+batch. Later batches wait for earlier calls to finish so writes stay in order.
+If a transformation fails, the next attempt resumes from the last certified
+position.
+
+A new transformation applies to future writes. Existing rows keep their
+previous values. To recopy a CDC table, include it in `resync_resources`.
+If the new output conflicts with required destination columns, migrate the
+destination schema before restarting the stream.
 
 ## What a transformation can't do
 

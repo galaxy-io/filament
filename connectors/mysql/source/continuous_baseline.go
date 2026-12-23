@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -79,8 +80,14 @@ import (
 // windowPages is how many pages of rows a window reads.
 const windowPages = 100
 
-// windowBytes bounds the rows held at once. A single larger row lands alone.
-const windowBytes = 64 << 20
+// defaultWindowMiB is how many MiB of rows a held window plans to read unless
+// window_mib says otherwise. A single larger row lands alone.
+const defaultWindowMiB = 64
+
+// windowBytes is how many bytes of rows a held window plans to read.
+func (s *Source) windowBytes() int64 {
+	return int64(cmp.Or(s.windowMiB, defaultWindowMiB)) << 20
+}
 
 // heldRowBytes is what a held column costs beyond its value.
 const heldRowBytes = 24
@@ -110,8 +117,9 @@ type baselineProgress struct {
 	Cut   []string `json:"cut,omitempty"`
 	Hi    []string `json:"hi,omitempty"`
 	Since string   `json:"since,omitempty"`
-	// RowLimit stays fixed through cuts and replays even if page_size changes.
-	RowLimit int `json:"row_limit,omitempty"`
+	// Keep both limits fixed through cuts and replays across configuration changes.
+	RowLimit  int   `json:"row_limit,omitempty"`
+	ByteLimit int64 `json:"byte_limit,omitempty"`
 }
 
 // baselineCursor is the decoded streamkit.BaselineCursor of one table.
@@ -150,7 +158,7 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 			return c, errors.New("mysql: baseline cursor key out of range")
 		}
 	}
-	if c.Merge != (c.Since == "") || c.RowLimit < 0 {
+	if c.Merge != (c.Since == "") || c.RowLimit < 0 || c.ByteLimit < 0 {
 		return c, errors.New("mysql: baseline cursor out of range")
 	}
 	return c, nil
@@ -327,7 +335,7 @@ func (s *binlogSession) replay(t *baselineTable, typ replication.EventType, e *r
 		t.cursor = nil
 		return nil
 	}
-	_, err := appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any) error {
+	_, err := appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any, _ int) error {
 		_, err := t.owns(op, row, s.txn)
 		return err
 	})
@@ -527,7 +535,7 @@ func (s *Source) heldRows(t *baselineTable) int {
 	if t.rowBytes <= 0 {
 		return rows
 	}
-	return int(max(min(int64(rows), windowBytes/t.rowBytes), int64(max(s.pageSize, 1))))
+	return int(max(min(int64(rows), s.windowBytes()/t.rowBytes), int64(max(s.pageSize, 1))))
 }
 
 // estimateRowBytes reads the server's estimate of t's row size, which a held
@@ -593,11 +601,13 @@ func (s *binlogSession) Awaiting(table string) (filament.Position, bool) {
 // the binlog delivered, without the rows the binlog is known to have changed.
 func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error {
 	c := t.cursor
+	// Existing cursors were planned with the original fixed 64 MiB cap.
+	byteLimit := cmp.Or(c.ByteLimit, int64(defaultWindowMiB<<20))
 	limit := c.RowLimit
 	if limit == 0 {
 		// Older cursors lack a row limit. Let the byte cap decide the cut.
 		// Every held row costs at least one column header.
-		limit = windowBytes / heldRowBytes
+		limit = int(byteLimit / heldRowBytes)
 	}
 	h := &heldWindow{}
 	err := s.inSnapshot(ctx, func(q querier) error {
@@ -607,7 +617,7 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-		return h.read(rows, t, limit)
+		return h.read(rows, t, limit, byteLimit)
 	})
 	if err != nil {
 		return fmt.Errorf("mysql continuous: baseline %s: %w", t.name, err)
@@ -624,7 +634,7 @@ func (s *binlogSession) holdWindow(ctx context.Context, t *baselineTable) error 
 	return nil
 }
 
-func (h *heldWindow) read(rows *sql.Rows, t *baselineTable, limit int) error {
+func (h *heldWindow) read(rows *sql.Rows, t *baselineTable, limit int, byteLimit int64) error {
 	raw := make([]sql.RawBytes, len(t.dec.types))
 	dest := make([]any, len(raw))
 	for i := range raw {
@@ -649,7 +659,7 @@ func (h *heldWindow) read(rows *sql.Rows, t *baselineTable, limit int) error {
 		for _, v := range raw {
 			size += int64(len(v)) + heldRowBytes
 		}
-		if len(h.rows) >= limit || (len(h.rows) > 0 && h.bytes+size > windowBytes) {
+		if len(h.rows) >= limit || (len(h.rows) > 0 && h.bytes+size > byteLimit) {
 			h.more = true
 			h.overflowKey = string(key)
 			break
@@ -722,6 +732,13 @@ func (s *binlogSession) ReadWindow(ctx context.Context, w *streamkit.BaselineWin
 	}
 	t.cursor = &c
 	if c.Done {
+		if table := s.tables[t.name]; table.partial {
+			// A merge window can see a delete ahead of the binlog reader.
+			table.repairThrough, err = s.source.masterPosition(ctx)
+			if err != nil {
+				return streamkit.BaselineCursor{}, err
+			}
+		}
 		delete(s.baseline.tables, t.name)
 	}
 	return c.generic()
@@ -796,6 +813,7 @@ func (s *binlogSession) planNext(ctx context.Context, w *streamkit.BaselineWindo
 	}
 	c.Since = string(w.At.Value)
 	c.RowLimit = s.source.windowRows()
+	c.ByteLimit = s.source.windowBytes()
 	return c, t.plan(c)
 }
 

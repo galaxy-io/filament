@@ -9,10 +9,10 @@ import (
 	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/galaxy-io/modules/identity"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/transform"
 )
@@ -200,7 +200,7 @@ func (s *Source) acting(ctx context.Context) (filament.TenantID, error) {
 	if !ok {
 		return "", errors.New("alchemy: no tenant to call the function as")
 	}
-	return tenant, nil
+	return filament.TenantID(tenant), nil
 }
 
 // contract resolves the function's latest ready version and its contract.

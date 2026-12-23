@@ -13,6 +13,12 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+// RunProgressStore saves a batch fold and its bus high-water mark in the
+// same transaction. A duplicate sequence leaves the stored run untouched.
+type RunProgressStore interface {
+	SaveRunProgress(ctx context.Context, run RunState, seq uint64) error
+}
+
 // DataStore persists run, resource, checkpoint, and dedup state — the
 // control plane's system of record.
 type DataStore interface {
@@ -226,16 +232,19 @@ const (
 // of one pipeline route. ConsumerName is connector-specific: a PostgreSQL slot,
 // Kafka consumer group, or NATS durable consumer.
 type ReplicationStream struct {
-	ID                           string
-	Tenant                       TenantID
-	PipelineID                   string
-	Route                        string
-	Generation                   int64
-	SourceConnectionID           string
-	SinkConnectionID             string
-	ConsumerName                 string
-	ConsumerConfig               map[string]any
-	ContinuityFingerprint        string
+	ID                    string
+	Tenant                TenantID
+	PipelineID            string
+	Route                 string
+	Generation            int64
+	SourceConnectionID    string
+	SinkConnectionID      string
+	ConsumerName          string
+	ConsumerConfig        map[string]any
+	ContinuityFingerprint string
+	// Admission-only evidence. Neither value is persisted in a run request.
+	LegacyFingerprint            string `json:"-"`
+	NewGenerationToken           string `json:"-"`
 	Status                       ReplicationStreamStatus
 	CreatedFromPipelineVersionID string
 	Error                        string
@@ -356,11 +365,6 @@ var ErrRunOverlap = errors.New("run overlaps an active replication route")
 // schedule is eligible to be reclaimed.
 const ScheduleLeaseTTL = 5 * time.Minute
 
-// TenantDirectory maps a tenant id back to its identity provider's id; "" means no provider minted it.
-type TenantDirectory interface {
-	TenantExternalID(ctx context.Context, id TenantID) (string, error)
-}
-
 // ScheduleStore persists schedules and hands out due ones under a claim, so
 // concurrent schedulers never double-fire.
 type ScheduleStore interface {
@@ -378,6 +382,63 @@ type ScheduleStore interface {
 type PipelineScheduleStore interface {
 	ScheduleStore
 	CreatePipelineWithSchedule(ctx context.Context, p *ingestionv1.Pipeline, schedule *ScheduleState) (*ingestionv1.Pipeline, error)
+}
+
+// UsageDataStore is an optional DataStore capability (see PipelineScheduleStore)
+// behind the anonymous usage report. It reads only, apart from the install row.
+type UsageDataStore interface {
+	// LoadUsageInstall returns the install's random ID and when it was made,
+	// creating the row on first use.
+	LoadUsageInstall(ctx context.Context) (UsageInstall, error)
+	// CountUsage reads what the install holds now and what ended or was
+	// created in [start, end).
+	CountUsage(ctx context.Context, start, end time.Time) (UsageCounts, error)
+}
+
+// UsageInstall is the install row.
+type UsageInstall struct {
+	ID        string
+	CreatedAt time.Time
+}
+
+// UsageCounts is what the usage report is built from.
+type UsageCounts struct {
+	Tenants            int64
+	Members            int64
+	Connections        []UsageConnection
+	Pipelines          []UsagePipeline
+	Notifiers          map[string]int64
+	WebhookEndpoints   int64
+	PipelinesCreated   int64
+	ConnectionsCreated int64
+	Runs               []UsageRuns
+	Records            int64
+	Bytes              int64
+}
+
+// UsageConnection is one connection. Deleted ones are kept so runs that
+// ended still name their connectors.
+type UsageConnection struct {
+	ID        string
+	Kind      string
+	Connector string
+	Deleted   bool
+}
+
+// UsagePipeline is one live pipeline and its current graph.
+type UsagePipeline struct {
+	Continuous bool
+	Scheduled  bool
+	Graph      *ingestionv1.PipelineGraph
+}
+
+// UsageRuns counts runs of one pipeline version that ended in one status.
+// Graph is empty for runs without a pipeline version.
+type UsageRuns struct {
+	Status    RunStatus
+	Scheduled bool
+	Graph     *ingestionv1.PipelineGraph
+	Count     int64
 }
 
 // MetricsStore is an optional DataStore capability (see PipelineScheduleStore)

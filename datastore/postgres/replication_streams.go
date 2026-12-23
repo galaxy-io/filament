@@ -14,6 +14,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/datastore/postgres/sqlcgen"
+	"github.com/galaxy-io/filament/internal/continuity"
 	"github.com/galaxy-io/filament/streamkit"
 )
 
@@ -22,10 +23,31 @@ import (
 // fall quiet, which a route that fails on every run may never do.
 const abandonedStreamAge = 10 * time.Minute
 
-// ResolveReplicationStream reuses the active route generation when its
-// continuity fingerprint matches and it is not abandoned. Otherwise it retires
-// that generation and creates the caller-supplied stream as the next generation
-// atomically.
+// ReviewReplicationStream previews a route without retiring its generation.
+// Admission repeats the comparison under the pipeline lock.
+func (s *Store) ReviewReplicationStream(ctx context.Context, desired filament.ReplicationStream) (*continuity.Review, error) {
+	current, err := activeStream(ctx, s.q, desired)
+	if err != nil || current.ID == "" {
+		return nil, err
+	}
+	return continuity.Evaluate(current, desired), nil
+}
+
+func activeStream(ctx context.Context, q *sqlcgen.Queries, desired filament.ReplicationStream) (filament.ReplicationStream, error) {
+	row, err := q.GetActiveReplicationStream(ctx, sqlcgen.GetActiveReplicationStreamParams{TenantID: string(desired.Tenant), PipelineID: desired.PipelineID, RouteKey: desired.Route})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return filament.ReplicationStream{}, nil
+	}
+	if err != nil {
+		return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: load active replication stream: %w", err)
+	}
+	return replicationStreamFromRow(row)
+}
+
+// ResolveReplicationStream reuses a compatible stream that is not abandoned.
+// It replaces an abandoned one, and the reviewed generation after explicit
+// confirmation, by retiring it and creating the caller-supplied stream as the
+// next generation atomically.
 func (s *Store) ResolveReplicationStream(ctx context.Context, desired filament.ReplicationStream) (filament.ReplicationStream, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -68,11 +90,15 @@ func resolveReplicationStream(ctx context.Context, q *sqlcgen.Queries, desired f
 		return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: lock replication stream route: %w", err)
 	}
 
-	current, err := q.GetActiveReplicationStream(ctx, sqlcgen.GetActiveReplicationStreamParams{
-		PipelineID: desired.PipelineID, RouteKey: desired.Route,
-	})
-	if err == nil {
-		if current.ContinuityFingerprint == desired.ContinuityFingerprint {
+	current, err := activeStream(ctx, q, desired)
+	if err != nil {
+		return filament.ReplicationStream{}, err
+	}
+	if current.ID != "" {
+		review := continuity.Evaluate(current, desired)
+		if review == nil {
+			// An abandoned stream is held by no run, so it is replaced without
+			// a review.
 			abandoned, err := q.ReplicationStreamAbandoned(ctx, sqlcgen.ReplicationStreamAbandonedParams{
 				ReplicationStreamID: current.ID, AgeUs: abandonedStreamAge.Microseconds(),
 			})
@@ -80,13 +106,26 @@ func resolveReplicationStream(ctx context.Context, q *sqlcgen.Queries, desired f
 				return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: inspect replication stream progress: %w", err)
 			}
 			if !abandoned {
-				return replicationStreamFromRow(current)
+				if current.ContinuityFingerprint != desired.ContinuityFingerprint {
+					if err := q.UpgradeStreamFingerprint(ctx, sqlcgen.UpgradeStreamFingerprintParams{TenantID: string(desired.Tenant), StreamID: current.ID, Fingerprint: desired.ContinuityFingerprint}); err != nil {
+						return filament.ReplicationStream{}, err
+					}
+					current.ContinuityFingerprint = desired.ContinuityFingerprint
+				}
+				return current, nil
+			}
+		} else {
+			if desired.NewGenerationToken != review.Token {
+				return filament.ReplicationStream{}, review
+			}
+			live, err := q.StreamHasLiveRun(ctx, sqlcgen.StreamHasLiveRunParams{StreamID: current.ID, TenantID: string(desired.Tenant)})
+			if err != nil {
+				return filament.ReplicationStream{}, err
+			}
+			if live {
+				return filament.ReplicationStream{}, fmt.Errorf("%w: stop the current stream before starting a new generation", filament.ErrRunOverlap)
 			}
 		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: load active replication stream: %w", err)
-	}
-	if err == nil {
 		if err := q.RetireReplicationStream(ctx, current.ID); err != nil {
 			return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: retire replication stream: %w", err)
 		}
