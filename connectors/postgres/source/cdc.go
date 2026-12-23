@@ -180,6 +180,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 	if err := s.ensurePublication(ctx, opts.Resources); err != nil {
 		return err
 	}
+	s.warnTOASTRisks(ctx, opts.Resources)
 	run := &pgCDCRun{
 		sink: sink, schema: s.schema, resources: opts.Resources, tracked: tracked,
 		relations: map[uint32]*cdcRelation{}, limit: opts.Limit,
@@ -1014,30 +1015,22 @@ func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN)
 			return 0, nil
 		}
 		op := rowmodel.OpUpdate
-		// K carries identity columns only. Nulls outside the key are
-		// placeholders and must never stand in for unchanged values.
-		var fallback *pglogrepl.TupleData
-		if msg.OldTupleType == pglogrepl.UpdateMessageTupleTypeOld {
-			fallback = msg.OldTuple
-		}
 		if msg.OldTuple != nil {
 			// A key change is a delete of the old row and an insert of the new one.
-			oldKey, err := rel.keyOf(msg.OldTuple)
+			oldKey, err := rel.keyOf(msg.OldTuple, nil, walStart)
 			if err != nil {
 				return 0, err
 			}
-			newKey, err := rel.keyOf(msg.NewTuple)
+			newKey, err := rel.keyOf(msg.NewTuple, msg.OldTuple, walStart)
 			if err != nil {
 				return 0, err
 			}
 			if !slices.Equal(oldKey, newKey) {
-				// The insert cannot inherit from the new key. Fail before
-				// emitting the delete, unless this change is baseline-covered.
+				// The new row is checked before the old one is deleted, so an
+				// update the run stops on takes neither row out of the destination.
 				if rel.drift == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
-					for _, i := range rel.cols {
-						if i >= 0 && msg.NewTuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) {
-							return 0, rel.missingToast(i, walStart)
-						}
+					if err := rel.readable(msg.NewTuple, msg.OldTuple, walStart); err != nil {
+						return 0, err
 					}
 				}
 				if err := r.push(rel, msg.OldTuple, nil, rowmodel.OpDelete, walStart); err != nil {
@@ -1046,7 +1039,7 @@ func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN)
 				op = rowmodel.OpInsert
 			}
 		}
-		if err := r.push(rel, msg.NewTuple, fallback, op, walStart); err != nil {
+		if err := r.push(rel, msg.NewTuple, msg.OldTuple, op, walStart); err != nil {
 			return 0, err
 		}
 	case *pglogrepl.DeleteMessage:
@@ -1216,14 +1209,49 @@ func (rel *cdcRelation) complete(tuple *pglogrepl.TupleData) error {
 	return nil
 }
 
-// keyOf returns the tuple's primary-key values as text.
-func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
+// value returns the tuple's column i. PostgreSQL does not log a TOAST value an
+// update leaves as it was, so that one comes from old, the row before the
+// update, when old logs it.
+func (rel *cdcRelation) value(tuple, old *pglogrepl.TupleData, i int, at pglogrepl.LSN) (*pglogrepl.TupleDataColumn, error) {
+	col := tuple.Columns[i]
+	if col.DataType != pglogrepl.TupleDataTypeToast {
+		return col, nil
+	}
+	if materialized(old, i) && len(old.Columns) == len(tuple.Columns) {
+		return old.Columns[i], nil
+	}
+	return nil, rel.missingToast(i, at)
+}
+
+// readable reports whether every column the stream reads has a value in tuple,
+// with old supplying the unchanged TOAST values.
+func (rel *cdcRelation) readable(tuple, old *pglogrepl.TupleData, at pglogrepl.LSN) error {
+	if err := rel.complete(tuple); err != nil {
+		return err
+	}
+	for _, i := range rel.cols {
+		if i < 0 {
+			continue
+		}
+		if _, err := rel.value(tuple, old, i, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keyOf returns the tuple's primary-key values as text. An unchanged TOAST
+// value comes from old.
+func (rel *cdcRelation) keyOf(tuple, old *pglogrepl.TupleData, at pglogrepl.LSN) ([]string, error) {
 	if err := rel.complete(tuple); err != nil {
 		return nil, err
 	}
 	key := make([]string, len(rel.keys))
 	for n, i := range rel.keys {
-		col := tuple.Columns[i]
+		col, err := rel.value(tuple, old, i, at)
+		if err != nil {
+			return nil, err
+		}
 		if col.DataType != pglogrepl.TupleDataTypeText {
 			return nil, fmt.Errorf("postgres cdc: primary-key column %q is not present in tuple", rel.message.Columns[i].Name)
 		}
@@ -1232,12 +1260,15 @@ func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
 	return key, nil
 }
 
+// materialized reports whether old, the row before an update, logs column i.
+// Only a text value there is the column's: a null stands for a column that a
+// key-only old tuple leaves out, since a null is never stored in TOAST.
 func materialized(old *pglogrepl.TupleData, i int) bool {
-	return old != nil && i < len(old.Columns) && old.Columns[i].DataType != pglogrepl.TupleDataTypeToast
+	return old != nil && i < len(old.Columns) && old.Columns[i].DataType == pglogrepl.TupleDataTypeText
 }
 
 func (rel *cdcRelation) missingToast(i int, lsn pglogrepl.LSN) error {
-	return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value at %s; resync the table for retained changes or set REPLICA IDENTITY FULL for future updates", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, lsn)
+	return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value in the update at %s; set REPLICA IDENTITY FULL on the table, or on each partition of a partitioned table, and then resync it, or remove the column or the table from the pipeline", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, lsn)
 }
 
 // appendTuple appends the tuple's values in schema order. An unchanged TOAST
@@ -1253,16 +1284,14 @@ func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pgl
 			continue
 		}
 		col := tuple.Columns[i]
-		if col.DataType == pglogrepl.TupleDataTypeToast {
-			if !materialized(fallback, i) {
-				if !partial || meta.Op != rowmodel.OpUpdate || slices.Contains(rel.keys, i) {
-					return rel.missingToast(i, lsn)
-				}
-				meta.Unchanged = append(meta.Unchanged, f)
-				w.Null()
-				continue
-			}
-			col = fallback.Columns[i]
+		if col.DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) && partial && meta.Op == rowmodel.OpUpdate && !slices.Contains(rel.keys, i) {
+			meta.Unchanged = append(meta.Unchanged, f)
+			w.Null()
+			continue
+		}
+		col, err := rel.value(tuple, fallback, i, lsn)
+		if err != nil {
+			return err
 		}
 		switch col.DataType {
 		case pglogrepl.TupleDataTypeNull:

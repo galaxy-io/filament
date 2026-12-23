@@ -2,11 +2,13 @@ package postgres
 
 import (
 	"encoding/binary"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pglogrepl"
 
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -91,6 +93,115 @@ func TestMissingKeyColumnStopsTheStream(t *testing.T) {
 		if _, err := run.process([]byte(change), 0x10); err != nil {
 			t.Errorf("%s before the baseline = %v", name, err)
 		}
+	}
+}
+
+// rowInlet keeps each row a decoder writes, as its operation and values.
+type rowInlet struct{ rows []string }
+
+func (in *rowInlet) Builder(_ string, _ int, schema rowmodel.Schema) (arrowbatch.RowWriter, error) {
+	return arrowbatch.NewBuilder(arrowbatch.Schema(schema), nil, arrowbatch.Options{MaxRows: 1}, in), nil
+}
+
+func (in *rowInlet) Chunk(b *arrowbatch.Batch) error {
+	defer b.Release()
+	op := rowmodel.OpInsert // a batch of inserts carries no operations
+	if b.Operations().Len() > 0 {
+		op = b.Operations().At(0)
+	}
+	row := []string{map[rowmodel.Operation]string{rowmodel.OpInsert: "insert", rowmodel.OpUpdate: "update", rowmodel.OpDelete: "delete"}[op]}
+	for _, column := range b.Rows().Columns() {
+		row = append(row, column.ValueStr(0))
+	}
+	in.rows = append(in.rows, strings.Join(row, " "))
+	return nil
+}
+
+func (*rowInlet) Drained(rowmodel.Meta, int) error { return nil }
+
+// pgoutputTuple encodes a tuple of the given kind. "-" is a null and "~" an
+// unchanged TOAST value.
+func pgoutputTuple(kind string, values ...string) string {
+	b := []byte(kind)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(values))) //nolint:gosec // a few columns
+	for _, v := range values {
+		switch v {
+		case "-":
+			b = append(b, 'n')
+		case "~":
+			b = append(b, 'u')
+		default:
+			b = append(b, 't')
+			b = binary.BigEndian.AppendUint32(b, uint32(len(v))) //nolint:gosec // a few bytes
+			b = append(b, v...)
+		}
+	}
+	return string(b)
+}
+
+// An update's unchanged TOAST value comes from the old row when that holds it.
+// Otherwise the run stops and writes nothing in its place.
+func TestUnchangedTOASTValueComesFromTheOldRow(t *testing.T) {
+	const missing = "missing"
+	row := func(values ...string) string { return pgoutputTuple("N", values...) }
+	for _, tc := range []struct {
+		name string
+		// fields the resource reads, "id body note" when empty.
+		fields    []string
+		untracked bool
+		// unanchored puts the change below the floor of a table read again.
+		unanchored, retains bool
+		change              string
+		want                []string
+	}{
+		{name: "no old row", change: row("1", "~", "b"), want: []string{missing}},
+		{name: "old row", change: pgoutputTuple("O", "1", "big", "a") + row("1", "~", "b"), want: []string{"update 1 big b"}},
+		{name: "moved with the old row", change: pgoutputTuple("O", "1", "big", "a") + row("2", "~", "a"), want: []string{"delete 1 (null) (null)", "insert 2 big a"}},
+		{name: "moved with the old key", change: pgoutputTuple("K", "1", "-", "-") + row("2", "~", "a"), want: []string{missing}},
+		{name: "old key and the same key", change: pgoutputTuple("K", "1", "-", "-") + row("1", "~", "b"), want: []string{missing}},
+		{name: "identity index holds the value", change: pgoutputTuple("K", "1", "big", "-") + row("1", "~", "b"), want: []string{"update 1 big b"}},
+		{name: "null is a value when it is logged", change: pgoutputTuple("O", "1", "big", "a") + row("1", "-", "b"), want: []string{"update 1 (null) b"}},
+		{name: "unchanged key", change: pgoutputTuple("K", "1", "-", "-") + row("~", "x", "b"), want: []string{"update 1 x b"}},
+		{name: "column not selected", fields: []string{"id", "note"}, change: row("1", "~", "b"), want: []string{"update 1 b"}},
+		{name: "table not selected", untracked: true, change: row("1", "~", "b")},
+		{name: "moved before the table is read again", unanchored: true, change: pgoutputTuple("K", "1", "-", "-") + row("2", "~", "a")},
+		{name: "moved before a kept table is read again", unanchored: true, retains: true, change: pgoutputTuple("K", "1", "-", "-") + row("2", "~", "a"), want: []string{"delete 1 (null) (null)"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const table = "t"
+			if tc.fields == nil {
+				tc.fields = []string{"id", "body", "note"}
+			}
+			schema := rowmodel.Schema{Resource: table, PrimaryKey: []string{"id"}}
+			for _, name := range tc.fields {
+				schema.Fields = append(schema.Fields, rowmodel.Field{Name: name, Logical: rowmodel.LogicalString, Native: "text", Nullable: true})
+			}
+			in := &rowInlet{}
+			run := pgCDCRun{sink: in, schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{}, tracked: map[string]*cdcTable{}}
+			if !tc.untracked {
+				run.tracked[table] = &cdcTable{pks: schema.PrimaryKey, schema: schema}
+			}
+			if tc.unanchored {
+				run.floors[table] = cdcPosition{commit: unanchoredFloor}
+				run.retains = map[string]bool{table: tc.retains}
+			}
+			run.rememberRelation(&pglogrepl.RelationMessage{RelationID: 1, Namespace: "public", RelationName: table, Columns: []*pglogrepl.RelationMessageColumn{
+				{Name: "id", DataType: 25, Flags: 1}, {Name: "body", DataType: 25}, {Name: "note", DataType: 25},
+			}})
+			_, err := run.process([]byte("U\x00\x00\x00\x01"+tc.change), 0x10)
+			got := in.rows
+			if err != nil {
+				for _, want := range []string{`"body"`, "public.t", "0/10", "REPLICA IDENTITY FULL"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error = %v, want it to name %s", err, want)
+					}
+				}
+				got = append(got, missing)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("rows = %q, want %q (error %v)", got, tc.want, err)
+			}
+		})
 	}
 }
 
