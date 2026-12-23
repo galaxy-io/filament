@@ -299,6 +299,8 @@ github.com/galaxy-io/latchkey v0.5.0 h1:rvUlm22b5a5dfuSk/waDfZov7w9NoVRLCENgYi/L
 github.com/galaxy-io/latchkey v0.5.0/go.mod h1:He4WeMqmZp/TB5P7MkIvP+G7b7xkW4/TShhtxQQygFg=
 github.com/galaxy-io/modules/identity v0.4.0 h1:rTe5k+jrYD/qJajxhkbZ4PzfbFR3/f7+77jAwoXRZBo=
 github.com/galaxy-io/modules/identity v0.4.0/go.mod h1:VWI7D69fBcCQjlB32LCOnR9mITQW3vBXNF0KcP3KRPQ=
+github.com/galaxy-io/modules/latchkey v0.2.1 h1:S/8SCCX/qyocFpcy1QZJI79PwXITiqYjx/W0upuGM5M=
+github.com/galaxy-io/modules/latchkey v0.2.1/go.mod h1:xcroCWc/+BSx9IBT8kETK4cBobkCCywxJiRLNMncz2I=
 github.com/galaxy-io/modules/usage v0.1.0 h1:lEVPmiJOwLJj/zrJPGPMpZDBFiX59xZcRul0SnvsvDU=
 github.com/galaxy-io/modules/usage v0.1.0/go.mod h1:vYz88eNkFE6kX9NLYQih22Lmtzb8/vRxlIjtxA8G8eM=
 github.com/gdamore/encoding v1.0.1 h1:YzKZckdBL6jVt2Gc+5p82qhrGiqMdG/eNs6Wy0u3Uhw=

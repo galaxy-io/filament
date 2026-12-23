@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,10 @@ func runStatusToProto(status filament.RunStatus) ingestionv1.RunStatus {
 		return ingestionv1.RunStatus_RUN_STATUS_PAUSED
 	case filament.RunPartial:
 		return ingestionv1.RunStatus_RUN_STATUS_PARTIAL
+	case filament.ResourceSchemaRejected:
+		return ingestionv1.RunStatus_RUN_STATUS_SCHEMA_REJECTED
+	case filament.ResourceAwaitingReview:
+		return ingestionv1.RunStatus_RUN_STATUS_AWAITING_REVIEW
 	case filament.RunScheduled:
 		return ingestionv1.RunStatus_RUN_STATUS_SCHEDULED
 	default:
@@ -55,6 +60,10 @@ func runStatusesFromProto(statuses []ingestionv1.RunStatus) []filament.RunStatus
 			out = append(out, filament.RunPaused)
 		case ingestionv1.RunStatus_RUN_STATUS_PARTIAL:
 			out = append(out, filament.RunPartial)
+		case ingestionv1.RunStatus_RUN_STATUS_SCHEMA_REJECTED:
+			out = append(out, filament.ResourceSchemaRejected)
+		case ingestionv1.RunStatus_RUN_STATUS_AWAITING_REVIEW:
+			out = append(out, filament.ResourceAwaitingReview)
 		case ingestionv1.RunStatus_RUN_STATUS_SCHEDULED:
 			out = append(out, filament.RunScheduled)
 		}
@@ -102,7 +111,10 @@ func runInfoToProto(state filament.RunState) *ingestionv1.RunInfo {
 		SourceConnectionId: state.Request.SourceConnectionID,
 		SinkConnectionId:   state.Request.SinkConnectionID,
 		Resources:          state.Request.Resources,
-		FailedResources:    failedResources(state.Resources),
+		FailedResources:    resourcesWithStatus(state.Resources, filament.RunFailed),
+		RejectedResources:  resourcesWithStatus(state.Resources, filament.ResourceSchemaRejected),
+		PendingResources:   resourcesWithStatus(state.Resources, filament.ResourceAwaitingReview),
+		AlteredValues:      alteredValues(state.Resources),
 		CpuSeconds:         state.CPUSeconds,
 		MemoryPeakBytes:    state.MemoryPeakBytes,
 		CreatedAt:          epochMillis(state.CreatedAt),
@@ -112,14 +124,33 @@ func runInfoToProto(state filament.RunState) *ingestionv1.RunInfo {
 	}
 }
 
-// failedResources names the resources that ended failed. A completed run with
-// any is one that isolated those failures.
-func failedResources(resources []filament.ResourceState) []string {
+func resourcesWithStatus(resources []filament.ResourceState, status filament.RunStatus) []string {
 	var out []string
 	for _, r := range resources {
-		if r.Status == filament.RunFailed {
+		if r.Status == status {
 			out = append(out, r.Resource)
 		}
+	}
+	return out
+}
+
+// alteredValues totals the values a run changed to fit its sink's types.
+func alteredValues(resources []filament.ResourceState) int64 {
+	var total int64
+	for _, r := range resources {
+		total += r.AlteredValues()
+	}
+	return total
+}
+
+// conformedToProto renders a resource's alteration counts.
+func conformedToProto(counts []filament.ConformedValues) []*ingestionv1.ConformedValues {
+	if len(counts) == 0 {
+		return nil
+	}
+	out := make([]*ingestionv1.ConformedValues, len(counts))
+	for i, c := range counts {
+		out[i] = &ingestionv1.ConformedValues{Column: c.Column, Rule: c.Rule, Action: c.Action, Values: c.Values, RepeatedValues: c.Repeated}
 	}
 	return out
 }
@@ -274,6 +305,10 @@ func runStatusEventType(status filament.RunStatus) string {
 		return events.ResourceStarted.Name()
 	case filament.RunCompleted:
 		return events.ResourceCompleted.Name()
+	case filament.ResourceSchemaRejected:
+		return events.ResourceSchemaRejected.Name()
+	case filament.ResourceAwaitingReview:
+		return events.ResourceAwaitingReview.Name()
 	case filament.RunFailed:
 		return events.ResourceFailed.Name()
 	case filament.RunCanceled:
@@ -329,15 +364,15 @@ func validateConfigScope(schema filament.ConfigSchema, cfg filament.Config, scop
 		if scope == filament.ScopePipeline && field.Default != nil && !cfg.Has(field.Name) {
 			continue
 		}
-		if err := validateConfigField(field, cfg, field.Name); err != nil {
+		if err := validateConfigField(field, schema.Fields, cfg, field.Name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateConfigField(field filament.ConfigField, cfg filament.Config, path string) error {
-	if !fieldIsVisible(field, cfg) {
+func validateConfigField(field filament.ConfigField, siblings []filament.ConfigField, cfg filament.Config, path string) error {
+	if !fieldIsVisible(field, siblings, cfg) {
 		return nil
 	}
 	if field.Required && !cfg.Has(field.Name) {
@@ -354,7 +389,7 @@ func validateConfigField(field filament.ConfigField, cfg filament.Config, path s
 	}
 	nested := cfg.Sub(field.Name)
 	for _, child := range field.Fields {
-		if err := validateConfigField(child, nested, path+"."+child.Name); err != nil {
+		if err := validateConfigField(child, field.Fields, nested, path+"."+child.Name); err != nil {
 			return err
 		}
 	}
@@ -380,20 +415,27 @@ func configListLen(value any) int {
 	}
 }
 
-func fieldIsVisible(field filament.ConfigField, cfg filament.Config) bool {
+// fieldIsVisible reports whether a conditional field is active for cfg. A
+// controlling field that is absent or blank counts as its schema default,
+// because that is the value the connector will use.
+func fieldIsVisible(field filament.ConfigField, siblings []filament.ConfigField, cfg filament.Config) bool {
 	if field.VisibleWhen == nil {
 		return true
 	}
-	actual := cfg.String(field.VisibleWhen.Field)
-	if b, ok := cfg.Raw()[field.VisibleWhen.Field].(bool); ok {
+	controller := field.VisibleWhen.Field
+	actual := cfg.String(controller)
+	if b, ok := cfg.Raw()[controller].(bool); ok {
 		actual = strconv.FormatBool(b)
 	}
-	for _, value := range field.VisibleWhen.Values {
-		if actual == value {
-			return true
+	if raw, ok := cfg.Raw()[controller]; !ok || raw == nil || raw == "" {
+		for _, sibling := range siblings {
+			if sibling.Name == controller && sibling.Default != nil {
+				actual = fmt.Sprint(sibling.Default)
+				break
+			}
 		}
 	}
-	return false
+	return slices.Contains(field.VisibleWhen.Values, actual)
 }
 
 // runOptionsFromProto keeps the optional failure policy separate until the

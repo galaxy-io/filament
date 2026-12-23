@@ -25,6 +25,8 @@ run. Set a tenant for the whole deployment as a resource attribute, for example
 | `filament.source.type`, `filament.sink.type` | The connector names |
 | `filament.resource.name` | The resource's name |
 | `filament.webhook.outcome` | How a webhook delivery was answered |
+| `filament.conformance.rule` | The conformance rule that altered a value, such as `decimal.nan` |
+| `filament.conformance.action` | What the rule did to the value. One of `null`, `round`, `truncate`, `strip` or `replace` |
 | `error.type` | Why something failed, from a fixed set per metric. See [Error types](#error-types) |
 
 An attribute that does not apply to a measurement is left off. `error.type` is
@@ -72,6 +74,7 @@ run's worker is long-lived and counts its own records.
 |---|---|---|---|
 | `filament.source.records`<br/><span className="gx-cell-note">Records read from sources</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
 | `filament.sink.records`<br/><span className="gx-cell-note">Records written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
+| `filament.conformance.values`<br/><span className="gx-cell-note">Values altered to fit the sink by rule</span> | Counter | `{value}` | `filament.pipeline.id`, `filament.resource.name`, `filament.conformance.rule`, `filament.conformance.action` |
 | `filament.records.rejected`<br/><span className="gx-cell-note">Records read from sources but not written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
 | `filament.records.quarantined`<br/><span className="gx-cell-note">Durable rows first reported in the destination quarantine table at completion, a committed pause, or a resumable partial outcome</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
 | `filament.sink.io`<br/><span className="gx-cell-note">Bytes written to sinks</span> | Counter | `By` | `filament.pipeline.id`, `filament.resource.name` |
@@ -144,6 +147,7 @@ others describes.
 | `source_read` | Planning resources, resolving the extractor, or extraction, including a source that panicked or reported a failed resource |
 | `schema_mismatch` | A schema change the schema policy blocked, or the sink could not create or evolve a destination for the schema |
 | `transform` | Parsing or compiling the transform, or applying it to a batch, including an alchemy function |
+| `conformance` | A value the destination cannot store while conformance is disabled, or one in a primary key or not null column that would have to change |
 | `sink_write` | Opening, beginning, writing to, or committing the sink, a write the sink's write policy refused, an incomplete receipt, a failed integrity check, or aborting a failed resource |
 | `timeout` | A deadline passed or a network operation timed out |
 | `canceled` | The run's context was canceled outside a cancel request, such as a worker shutting down |
@@ -154,8 +158,8 @@ others describes.
 A rejected record takes the value of the failure that stopped it. That is its own
 write or transform, its resource's quarantine, or the run's failure. Records
 are rejected only once the pipeline holds them, so rejections use
-`source_read`, `schema_mismatch`, `transform`, `sink_write`, `internal`,
-`timeout`, `canceled`, and `_OTHER`.
+`source_read`, `schema_mismatch`, `transform`, `conformance`, `sink_write`,
+`internal`, `timeout`, `canceled`, and `_OTHER`.
 
 ### Dispatch failures
 

@@ -12,6 +12,14 @@ import (
 // configuration, and hook rules survive the cutover unchanged.
 
 type (
+	// SchemaReviewEvent signals a newly opened decision, without data values.
+	SchemaReviewEvent struct{ Outcome, PipelineID string }
+	// SchemaVerifiedEvent confirms a successful sink commit after preparation.
+	SchemaVerifiedEvent struct{}
+	// SchemaCheckedEvent carries one table inspection independent of a run.
+	SchemaCheckedEvent filament.SchemaCheck
+	// SchemaRevisionEvent records the result of schema preparation.
+	SchemaRevisionEvent filament.SchemaRevision
 	// SchemaDetectedEvent reports observed drift before migration or certification.
 	SchemaDetectedEvent schema.Detection
 	// SchemaBlockedEvent reports drift that requires intervention. It carries no rows.
@@ -38,11 +46,14 @@ type (
 	RunStartedEvent struct{}
 	// RunCompletedEvent carries the run's final counters.
 	RunCompletedEvent struct {
-		Records int64 `json:"records"`
-		Bytes   int64 `json:"bytes"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
+		Records   int64           `json:"records"`
+		Bytes     int64           `json:"bytes"`
 		// FailedResources lists resources that failed while the run isolated
-		// resource failures. The sink committed every other resource.
-		FailedResources []string `json:"failedResources,omitempty"`
+		// resource failures. Review holds are reported separately.
+		FailedResources   []string `json:"failedResources,omitempty"`
+		PendingResources  []string `json:"pendingResources,omitempty"`
+		RejectedResources []string `json:"rejectedResources,omitempty"`
 		// Quarantined includes earlier committed attempts of this run. An
 		// empty array clears prior totals. An absent summary preserves them.
 		Quarantined []RowQuarantineSummary `json:"quarantined,omitzero"`
@@ -53,9 +64,10 @@ type (
 	RowQuarantineSummary = filament.RowQuarantineSummary
 	// ResourceTotal is one resource's counters as the engine tallied them.
 	ResourceTotal struct {
-		Resource string `json:"resource"`
-		Records  int64  `json:"records"`
-		Bytes    int64  `json:"bytes"`
+		Conformed []filament.ConformedValues `json:"conformed,omitempty"`
+		Resource  string                     `json:"resource"`
+		Records   int64                      `json:"records"`
+		Bytes     int64                      `json:"bytes"`
 	}
 	// RunFailedEvent carries the error that ended the run. Records, Bytes and
 	// Resources are the engine's counters when the engine reports the
@@ -91,7 +103,8 @@ type (
 	// RunPausedEvent marks a run suspended for a later continuation. Committed
 	// reports whether the sink reached a boundary that can promote checkpoints.
 	RunPausedEvent struct {
-		Committed bool `json:"committed"`
+		Resources []ResourceTotal `json:"resources,omitempty"`
+		Committed bool            `json:"committed"`
 		// Quarantined includes earlier committed attempts of this run.
 		Quarantined []RowQuarantineSummary `json:"quarantined,omitzero"`
 		// QuarantineDelta is present only when this pause commits more rows.
@@ -152,6 +165,11 @@ type (
 		Records int64 `json:"records"`
 		Bytes   int64 `json:"bytes"`
 	}
+	// ResourceAwaitingReviewEvent marks a table skipped before extraction.
+	ResourceAwaitingReviewEvent struct{}
+	// ResourceSchemaRejectedEvent marks a table held by a saved rejection.
+	ResourceSchemaRejectedEvent struct{}
+
 	// ResourceFailedEvent carries the error that ended a resource.
 	ResourceFailedEvent struct {
 		Error string `json:"error"`
@@ -177,6 +195,23 @@ type (
 		Records  int64         `json:"records"`
 		Bytes    int64         `json:"bytes"`
 		Duration time.Duration `json:"duration"`
+	}
+	// BatchConformedEvent counts the values of one batch that were altered to
+	// fit the destination's types. A batch that needed no alteration publishes
+	// none. It carries no row values.
+	BatchConformedEvent struct {
+		// Totals is the cumulative resource snapshot for replay-safe folding.
+		Totals      []filament.ConformedValues `json:"totals,omitempty"`
+		Alterations []ConformedColumn          `json:"alterations"`
+	}
+	// ConformedColumn counts the values one conformance rule altered in one
+	// column.
+	ConformedColumn struct {
+		Repeated int64  `json:"repeated,omitempty"`
+		Column   string `json:"column"`
+		Rule     string `json:"rule"`
+		Action   string `json:"action"`
+		Values   int64  `json:"values"`
 	}
 	// FunctionInvokedEvent records one batch through an alchemy function.
 	FunctionInvokedEvent struct {
@@ -293,17 +328,24 @@ var (
 	RunCommandSkipped  = define[RunCommandSkippedEvent]("run.command_skipped")
 	Heartbeat          = define[HeartbeatEvent]("run.heartbeat")
 
-	ResourceStarted     = define[ResourceStartedEvent]("resource.started")
-	PageFetched         = define[PageFetchedEvent]("resource.page_fetched")
-	FanOutStarted       = define[FanOutStartedEvent]("resource.fan_out_started")
-	ResourceCompleted   = define[ResourceCompletedEvent]("resource.completed")
-	SchemaDetected      = define[SchemaDetectedEvent]("schema.detected")
-	SchemaBlocked       = define[SchemaBlockedEvent]("schema.blocked")
-	ResourceFailed      = define[ResourceFailedEvent]("resource.failed")
-	ResourceQuarantined = define[ResourceQuarantinedEvent]("resource.quarantined")
+	ResourceStarted        = define[ResourceStartedEvent]("resource.started")
+	PageFetched            = define[PageFetchedEvent]("resource.page_fetched")
+	FanOutStarted          = define[FanOutStartedEvent]("resource.fan_out_started")
+	ResourceCompleted      = define[ResourceCompletedEvent]("resource.completed")
+	SchemaChecked          = define[SchemaCheckedEvent]("schema.checked")
+	SchemaVerified         = define[SchemaVerifiedEvent]("schema.verified")
+	SchemaReview           = define[SchemaReviewEvent]("schema.review")
+	SchemaRevision         = define[SchemaRevisionEvent]("schema.revision")
+	ResourceSchemaRejected = define[ResourceSchemaRejectedEvent]("resource.schema_rejected")
+	ResourceAwaitingReview = define[ResourceAwaitingReviewEvent]("resource.awaiting_review")
+	SchemaDetected         = define[SchemaDetectedEvent]("schema.detected")
+	SchemaBlocked          = define[SchemaBlockedEvent]("schema.blocked")
+	ResourceFailed         = define[ResourceFailedEvent]("resource.failed")
+	ResourceQuarantined    = define[ResourceQuarantinedEvent]("resource.quarantined")
 
 	BatchBuffered            = define[BatchBufferedEvent]("batch.buffered")
 	BatchTransformed         = define[BatchTransformedEvent]("batch.transformed")
+	BatchConformed           = define[BatchConformedEvent]("batch.conformed")
 	FunctionInvoked          = define[FunctionInvokedEvent]("batch.function_invoked")
 	FunctionFailed           = define[FunctionFailedEvent]("batch.function_failed")
 	BatchWritten             = define[BatchWrittenEvent]("batch.written")

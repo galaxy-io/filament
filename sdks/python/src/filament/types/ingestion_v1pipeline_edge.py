@@ -97,6 +97,64 @@ class IngestionV1PipelineEdge(UniversalBaseModel):
      sink's defaults.
     """
 
+    include_pattern: typing_extensions.Annotated[
+        typing.Optional[str],
+        FieldMetadata(alias="includePattern"),
+        pydantic.Field(
+            alias="includePattern", description="An opt-in glob on a named route. The named table stays selected."
+        ),
+    ] = None
+    """
+    An opt-in glob on a named route. The named table stays selected.
+    """
+
+    review_matches: typing_extensions.Annotated[
+        typing.Optional[bool],
+        FieldMetadata(alias="reviewMatches"),
+        pydantic.Field(alias="reviewMatches", description="Report matching unselected tables without admitting them."),
+    ] = None
+    """
+    Report matching unselected tables without admitting them.
+    """
+
+    ignored_tables: typing_extensions.Annotated[
+        typing.Optional[typing.List[str]], FieldMetadata(alias="ignoredTables"), pydantic.Field(alias="ignoredTables")
+    ] = None
+    review_schema: typing_extensions.Annotated[
+        typing.Optional[bool],
+        FieldMetadata(alias="reviewSchema"),
+        pydantic.Field(
+            alias="reviewSchema",
+            description="Review controls apply only to this named table, never to wildcard matches.",
+        ),
+    ] = None
+    """
+    Review controls apply only to this named table, never to wildcard matches.
+    """
+
+    approved_changes: typing_extensions.Annotated[
+        typing.Optional[typing.Dict[str, str]],
+        FieldMetadata(alias="approvedChanges"),
+        pydantic.Field(alias="approvedChanges"),
+    ] = None
+    keep_limits: typing_extensions.Annotated[
+        typing.Optional[typing.List[str]], FieldMetadata(alias="keepLimits"), pydantic.Field(alias="keepLimits")
+    ] = None
+    retain_columns: typing_extensions.Annotated[
+        typing.Optional[typing.List[str]], FieldMetadata(alias="retainColumns"), pydantic.Field(alias="retainColumns")
+    ] = None
+    column_types: typing_extensions.Annotated[
+        typing.Optional[typing.Dict[str, str]], FieldMetadata(alias="columnTypes"), pydantic.Field(alias="columnTypes")
+    ] = None
+    hourly_schema_check: typing_extensions.Annotated[
+        typing.Optional[bool], FieldMetadata(alias="hourlySchemaCheck"), pydantic.Field(alias="hourlySchemaCheck")
+    ] = None
+    rejected_changes: typing_extensions.Annotated[
+        typing.Optional[typing.Dict[str, str]],
+        FieldMetadata(alias="rejectedChanges"),
+        pydantic.Field(alias="rejectedChanges"),
+    ] = None
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

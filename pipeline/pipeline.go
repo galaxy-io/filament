@@ -76,9 +76,13 @@ type Config struct {
 	// Failures decides whether a resource-scoped failure quarantines its
 	// resource or stops the run. The zero value stops the run.
 	Failures FailurePolicy
+	// Conformance fits every batch to the sink's types before it is written.
+	// Nil leaves batches as the source, or the transform, produced them.
+	Conformance *Conformance
 	// RowQuarantineLimit enables sink-side quarantine when positive.
 	RowQuarantineLimit int
 	// SourceCheckpoints is the source's extraction plan for this attempt.
+	// SetSourceCheckpoints replaces it once the plan is known.
 	SourceCheckpoints map[string]filament.Checkpoint
 }
 
@@ -143,6 +147,8 @@ type Pipeline struct {
 	wg       sync.WaitGroup // writer pool; Wait blocks on these
 	twg      sync.WaitGroup // transformer pool; the writer channel closes after these
 	errVal   atomic.Pointer[error]
+
+	conformance *Conformance
 
 	policy           FailurePolicy
 	gateMu           sync.Mutex
@@ -220,6 +226,7 @@ func New(cfg Config) *Pipeline {
 		done:             make(chan struct{}),
 		tickStop:         make(chan struct{}),
 		tickDone:         make(chan struct{}),
+		conformance:      cfg.Conformance,
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
 		rowQuarantine: rowQuarantine{
@@ -238,6 +245,12 @@ func (p *Pipeline) Records() arrowbatch.Inlet {
 		return isolatingInlet{&inlet{p: p}}
 	}
 	return &inlet{p: p}
+}
+
+// SetSourceCheckpoints sets the source's extraction plan for this attempt,
+// which row quarantine reads to place a row in its shard. Call before Start.
+func (p *Pipeline) SetSourceCheckpoints(checkpoints map[string]filament.Checkpoint) {
+	p.rowQuarantine.checkpoints = checkpoints
 }
 
 // Start launches the flush timer and the transformer and writer pools. The ctx

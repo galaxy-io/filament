@@ -11,5 +11,7 @@ export const IngestionV1RunStatus = {
     RunStatusPaused: "RUN_STATUS_PAUSED",
     RunStatusPartial: "RUN_STATUS_PARTIAL",
     RunStatusScheduled: "RUN_STATUS_SCHEDULED",
+    RunStatusAwaitingReview: "RUN_STATUS_AWAITING_REVIEW",
+    RunStatusSchemaRejected: "RUN_STATUS_SCHEMA_REJECTED",
 } as const;
 export type IngestionV1RunStatus = (typeof IngestionV1RunStatus)[keyof typeof IngestionV1RunStatus];

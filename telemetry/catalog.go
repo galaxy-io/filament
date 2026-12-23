@@ -14,6 +14,8 @@ const (
 	attrResourceName   = "filament.resource.name"
 	attrWebhookOutcome = "filament.webhook.outcome"
 	attrErrorType      = "error.type"
+	attrConformRule    = "filament.conformance.rule"
+	attrConformAction  = "filament.conformance.action"
 )
 
 var (
@@ -56,6 +58,7 @@ var (
 	recordsWritten        = counter("filament.sink.records", "{record}", "Records written to sinks.", attrPipelineID, attrResourceName)
 	recordsQuarantined    = counter("filament.records.quarantined", "{record}", "Durable rows reported in the destination quarantine table at a run boundary.", attrPipelineID, attrResourceName, attrErrorType)
 	recordsRejected       = counter("filament.records.rejected", "{record}", "Records read from sources but not written to sinks.", attrPipelineID, attrResourceName, attrErrorType)
+	valuesConformed       = counter("filament.conformance.values", "{value}", "Values altered to fit the sink's types.", attrPipelineID, attrResourceName, attrConformRule, attrConformAction)
 	bytesWritten          = counter("filament.sink.io", "By", "Bytes written to sinks.", attrPipelineID, attrResourceName)
 	checkpointFlushFailed = counter("filament.checkpoint.failures", "{failure}", "Cursor writes that failed and were only logged.")
 
@@ -91,6 +94,7 @@ type Set struct {
 	lastSuccess, lastFailure Gauge
 
 	recordsRead, recordsWritten, recordsRejected, recordsQuarantined, bytesWritten, checkpointFlushFailed Counter
+	valuesConformed                                                                                       Counter
 
 	baselineWindows    Counter
 	baselineWindowTime Gauge
@@ -123,6 +127,7 @@ func New(b Backend) *Set {
 		recordsWritten:        b.Counter(recordsWritten),
 		recordsRejected:       b.Counter(recordsRejected),
 		recordsQuarantined:    b.Counter(recordsQuarantined),
+		valuesConformed:       b.Counter(valuesConformed),
 		bytesWritten:          b.Counter(bytesWritten),
 		checkpointFlushFailed: b.Counter(checkpointFlushFailed),
 
@@ -304,6 +309,15 @@ func (s *Set) RecordsQuarantined(ctx context.Context, pipeline, resource, reason
 func (s *Set) RecordsRejected(ctx context.Context, pipeline, resource, errorType string, records int64) {
 	if s != nil && records > 0 {
 		s.recordsRejected.Add(ctx, float64(records), pipeline, resource, errorType)
+	}
+}
+
+// ValuesConformed adds the values of one resource that a conformance rule
+// altered to fit the sink's types. The column stays off the metric, where it
+// would be unbounded.
+func (s *Set) ValuesConformed(ctx context.Context, pipeline, resource, rule, action string, values int64) {
+	if s != nil && values > 0 {
+		s.valuesConformed.Add(ctx, float64(values), pipeline, resource, rule, action)
 	}
 }
 

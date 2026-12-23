@@ -2,6 +2,7 @@ package sink
 
 import (
 	"github.com/galaxy-io/filament"
+	jsonencoder "github.com/galaxy-io/filament/connectors/internal/json"
 	"github.com/galaxy-io/filament/connectors/nats/internal/connection"
 )
 
@@ -16,7 +17,7 @@ func (*Sink) Spec() filament.SinkSpec {
 	// existing continuous runs, alongside bounded ingestion policies.
 	policies = append([]filament.WritePolicyCapability{{Mode: filament.WriteAppend, AcceptsOps: []filament.Operation{filament.OpInsert, filament.OpUpdate, filament.OpDelete}, Atomicity: filament.AtomicityRecord, Durability: filament.DurabilityAfterApply}}, policies...)
 	return filament.SinkSpec{
-		Name: "nats", DisplayName: connection.DisplayName, Version: "1",
+		Name: "nats", DisplayName: connection.DisplayName, Version: "1", Types: jsonencoder.TypeProfile(),
 		DarkLogoURL: connection.DarkLogoURL, LightLogoURL: connection.LightLogoURL,
 		Description: "Persistence layer for NATS that stores messages for later delivery and replay, allowing publishers and subscribers to communicate at different times.",
 		Config: filament.ConfigSchema{Fields: append(connection.Fields(), []filament.ConfigField{

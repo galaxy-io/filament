@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,6 +41,19 @@ type Module struct {
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
 	now   func() time.Time // the clock, replaced in tests
+}
+
+func (m *Module) schemaFact(ctx context.Context, f events.Fact, seq uint64) (bool, error) {
+	switch d := f.Data.(type) {
+	case events.SchemaVerifiedEvent:
+		return true, m.confirmSchema(ctx, f, seq)
+	case events.SchemaCheckedEvent:
+		return true, m.recordCheck(ctx, f, d, seq)
+	case events.SchemaRevisionEvent:
+		return true, m.recordSchema(ctx, f, d, seq)
+	default:
+		return false, nil
+	}
 }
 
 // bmAccount counts written rows per bitmap shard against the shard's expected total. A
@@ -104,6 +118,73 @@ func (m *Module) Mount(ctx context.Context, d module.Deps) error {
 	return nil
 }
 
+func (m *Module) confirmSchema(ctx context.Context, f events.Fact, seq uint64) error {
+	store, ok := m.ds.(filament.SchemaProposalStore)
+	if !ok {
+		return nil
+	}
+	return store.ConfirmSchema(ctx, f.Tenant, f.Run, seq, f.Resource)
+}
+
+func (m *Module) recordCheck(ctx context.Context, f events.Fact, check events.SchemaCheckedEvent, seq uint64) error {
+	store, ok := m.ds.(filament.SchemaCheckStore)
+	if !ok {
+		return nil
+	}
+	opened, err := store.ObserveSchemaCheck(ctx, f.Tenant, seq, filament.SchemaCheck(check))
+	if err != nil || !opened || m.bus == nil {
+		return err
+	}
+	return events.Emit(ctx, m.bus, events.SchemaReview, f.Envelope, events.SchemaReviewEvent{Outcome: check.Review.Revision.Outcome, PipelineID: check.PipelineID})
+}
+
+func (m *Module) applyCompleted(ctx context.Context, env events.Envelope, seq uint64, d events.RunCompletedEvent) error {
+	// A run that isolated resource failures committed only its healthy
+	// resources. A failed resource's cursor is promoted only when its
+	// writes were durable on Apply; commit-gated progress was aborted.
+	skip := m.uncommittedFailures(env.Run, d.FailedResources)
+	for _, name := range slices.Concat(d.PendingResources, d.RejectedResources) {
+		if skip == nil {
+			skip = map[string]bool{}
+		}
+		skip[name] = true
+	}
+	return m.terminalExcept(ctx, env, seq, "completed", "", true, skip, d.Resources, func(r *filament.RunState) {
+		r.Status = filament.RunCompleted
+		// The terminal fact carries the engine's authoritative totals.
+		r.Records = d.Records
+		r.Bytes = d.Bytes
+		// resource.failed is best effort, so mark the failed resources
+		// here too or a lost one leaves the run looking complete.
+		for _, name := range d.RejectedResources {
+			resourceRef(r, name).Status = filament.ResourceSchemaRejected
+		}
+		for _, name := range d.PendingResources {
+			resourceRef(r, name).Status = filament.ResourceAwaitingReview
+		}
+		for _, name := range d.FailedResources {
+			resourceRef(r, name).Status = filament.RunFailed
+		}
+		applyRowQuarantine(r, d.Quarantined)
+	})
+}
+
+func (m *Module) recordSchema(ctx context.Context, f events.Fact, revision events.SchemaRevisionEvent, seq uint64) error {
+	if store, ok := m.ds.(filament.SchemaHistoryStore); ok {
+		if err := store.RecordSchema(ctx, f.Tenant, f.Run, seq, filament.SchemaRevision(revision)); err != nil {
+			return err
+		}
+	}
+	if store, ok := m.ds.(filament.SchemaReviewStore); ok {
+		opened, err := store.ObserveSchema(ctx, f.Tenant, f.Run, seq, filament.SchemaRevision(revision))
+		if err != nil || !opened || m.bus == nil {
+			return err
+		}
+		return events.Emit(ctx, m.bus, events.SchemaReview, f.Envelope, events.SchemaReviewEvent{Outcome: revision.Outcome})
+	}
+	return nil
+}
+
 // onFact folds a fact into persisted state. Returning nil acks the message;
 // returning an error naks it for redelivery.
 //
@@ -136,6 +217,10 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if m.observeRecords(ctx, f) {
 		return nil
 	}
+	// Schema observations never move progress or the dedup high-water mark.
+	if handled, err := m.schemaFact(ctx, f, msg.Seq()); handled {
+		return err
+	}
 	// Facts apply would ignore (notification reports, per-batch observability)
 	// change neither run state nor the dedup mark, so they cost no store call.
 	if !folds(f.Data) {
@@ -155,6 +240,16 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 		return nil
 	}
 	// Batch totals fold in memory and reach the store in bulk (batches.go).
+	if d, ok := f.Data.(events.BatchConformedEvent); ok && len(d.Totals) != 0 {
+		hw, err := m.highWater(ctx, f.Tenant, f.Run)
+		if err != nil {
+			return err
+		}
+		if msg.Seq() <= hw {
+			return nil
+		}
+		return m.foldChanges(ctx, f.Envelope, msg.Seq(), d.Totals)
+	}
 	if d, ok := f.Data.(events.BatchWrittenEvent); ok {
 		hw, err := m.highWater(ctx, f.Tenant, f.Run)
 		if err != nil {
@@ -292,20 +387,20 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		return m.applyStarted(ctx, env, seq)
 
 	case events.RunCompletedEvent:
-		return m.completeRun(ctx, env, seq, d)
+		return m.applyCompleted(ctx, env, seq, d)
 
 	case events.RunFailedEvent:
 		if reaperFailure(d) {
 			seq = 0 // not recorded as the run's outcome
 		}
-		return m.terminalExcept(ctx, env, seq, "failed", d.ErrorType, false, nil, func(r *filament.RunState) {
+		return m.terminalExcept(ctx, env, seq, "failed", d.ErrorType, false, nil, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunFailed
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPartialEvent:
-		return m.terminal(ctx, env, seq, "partial", false, func(r *filament.RunState) {
+		return m.terminal(ctx, env, seq, "partial", false, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunPartial
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
@@ -313,7 +408,7 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		})
 
 	case events.RunCanceledEvent:
-		return m.terminal(ctx, env, seq, "canceled", false, func(r *filament.RunState) {
+		return m.terminal(ctx, env, seq, "canceled", false, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunCanceled
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
@@ -342,6 +437,10 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 		m.flushResource(ctx, env.Tenant, env.Run, env.Resource)
 		return nil
 
+	case events.ResourceSchemaRejectedEvent:
+		return m.mutate(ctx, env, func(r *filament.RunState) { resourceRef(r, env.Resource).Status = filament.ResourceSchemaRejected })
+	case events.ResourceAwaitingReviewEvent:
+		return m.mutate(ctx, env, func(r *filament.RunState) { resourceRef(r, env.Resource).Status = filament.ResourceAwaitingReview })
 	case events.ResourceFailedEvent:
 		if err := m.mutate(ctx, env, func(r *filament.RunState) {
 			rs := resourceRef(r, env.Resource)
@@ -364,6 +463,9 @@ func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) er
 
 	case events.BatchWrittenEvent:
 		return m.applyBatchWritten(ctx, env, d)
+
+	case events.BatchConformedEvent:
+		return m.applyConformed(ctx, env, d)
 
 	case events.HeartbeatEvent:
 		// Usage counters are cumulative (CPU) or high-water (memory), so max
@@ -419,6 +521,31 @@ func (m *Module) applyBatchWritten(ctx context.Context, env events.Envelope, d e
 	return nil
 }
 
+// applyConformed adds a batch's alteration counts to its resource, so the run
+// reports what was changed to fit the sink. A bounded run's values are also
+// counted here; a continuous run's worker counts its own.
+func (m *Module) applyConformed(ctx context.Context, env events.Envelope, d events.BatchConformedEvent) error {
+	var pipeline string
+	var continuous bool
+	if err := m.mutate(ctx, env, func(r *filament.RunState) {
+		rs := resourceRef(r, env.Resource)
+		for _, a := range d.Alterations {
+			rs.AddConformed(a.Column, a.Rule, a.Action, a.Values, a.Repeated)
+		}
+		pipeline = r.Request.PipelineID
+		continuous = r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous
+	}); err != nil {
+		return err
+	}
+	if continuous {
+		return nil
+	}
+	for _, a := range d.Alterations {
+		m.mx.ValuesConformed(ctx, pipeline, env.Resource, a.Rule, a.Action, a.Values)
+	}
+	return nil
+}
+
 // terminal folds a run's terminal fact: first make its cursors durable, then
 // apply the status mutation, stamp the finish time, and record run metrics.
 func (m *Module) terminal(
@@ -427,32 +554,14 @@ func (m *Module) terminal(
 	seq uint64,
 	status string,
 	promoteCommitGated bool,
+	totals []events.ResourceTotal,
 	fn func(*filament.RunState),
 ) error {
-	return m.terminalExcept(ctx, env, seq, status, "", promoteCommitGated, nil, fn)
-}
-
-func (m *Module) completeRun(ctx context.Context, env events.Envelope, seq uint64, d events.RunCompletedEvent) error {
-	// A run that isolated resource failures committed only its healthy
-	// resources. A failed resource's cursor is promoted only when its
-	// writes were durable on Apply; commit-gated progress was aborted.
-	skip := m.uncommittedFailures(env.Run, d.FailedResources)
-	return m.terminalExcept(ctx, env, seq, "completed", "", true, skip, func(r *filament.RunState) {
-		r.Status = filament.RunCompleted
-		// The terminal fact carries the engine's authoritative totals.
-		r.Records = d.Records
-		r.Bytes = d.Bytes
-		// resource.failed is best effort, so mark the failed resources
-		// here too or a lost one leaves the run looking complete.
-		for _, name := range d.FailedResources {
-			resourceRef(r, name).Status = filament.RunFailed
-		}
-		applyRowQuarantine(r, d.Quarantined)
-	})
+	return m.terminalExcept(ctx, env, seq, status, "", promoteCommitGated, nil, totals, fn)
 }
 
 func (m *Module) pauseRun(ctx context.Context, env events.Envelope, seq uint64, d events.RunPausedEvent) error {
-	return m.terminal(ctx, env, seq, "paused", d.Committed, func(r *filament.RunState) {
+	return m.terminal(ctx, env, seq, "paused", d.Committed, d.Resources, func(r *filament.RunState) {
 		r.Status = filament.RunPaused
 		var summaries []events.RowQuarantineSummary
 		if d.Committed {
@@ -472,6 +581,7 @@ func (m *Module) terminalExcept(
 	status, errorType string,
 	promoteCommitGated bool,
 	skip map[string]bool,
+	totals []events.ResourceTotal,
 	fn func(*filament.RunState),
 ) error {
 	for resource := range skip {
@@ -481,17 +591,30 @@ func (m *Module) terminalExcept(
 		return err
 	}
 	var labels runLabels
+	var recovered []events.ResourceTotal
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
 		// The error of a failure this outcome replaces no longer applies.
 		if r.Status == filament.RunFailed {
 			r.Error = ""
 		}
 		fn(r)
+		for _, total := range totals {
+			if len(total.Conformed) == 0 {
+				continue
+			}
+			total.Conformed = mergeChanges(resourceRef(r, total.Resource), total.Conformed)
+			recovered = append(recovered, total)
+		}
 		finishedAt(r, env.At)
 		r.OutcomeSeq = max(r.OutcomeSeq, seq)
 		labels = labelsFor(r)
 	}); err != nil {
 		return err
+	}
+	for _, total := range recovered {
+		for _, a := range total.Conformed {
+			m.mx.ValuesConformed(ctx, labels.pipeline, total.Resource, a.Rule, a.Action, a.Values)
+		}
 	}
 	m.observeRun(ctx, env, status, errorType, labels)
 	m.evictRun(env.Run)
@@ -887,6 +1010,10 @@ func (m *Module) loadCheckpoint(ctx context.Context, tenant filament.TenantID, r
 // fact doesn't touch (notably the original Request). The tracker's single pump
 // goroutine serializes these, so no row is lost to a concurrent fold.
 func (m *Module) mutate(ctx context.Context, env events.Envelope, fn func(*filament.RunState)) error {
+	return m.mutateProgress(ctx, env, 0, fn)
+}
+
+func (m *Module) mutateProgress(ctx context.Context, env events.Envelope, seq uint64, fn func(*filament.RunState)) error {
 	r, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
 	if errors.Is(err, filament.ErrNotFound) {
 		r = filament.RunState{Run: env.Run, Tenant: env.Tenant}
@@ -894,6 +1021,9 @@ func (m *Module) mutate(ctx context.Context, env events.Envelope, fn func(*filam
 		return err
 	}
 	fn(&r)
+	if store, ok := m.ds.(filament.RunProgressStore); ok && seq != 0 {
+		return store.SaveRunProgress(ctx, r, seq)
+	}
 	return m.ds.SaveRun(ctx, r)
 }
 

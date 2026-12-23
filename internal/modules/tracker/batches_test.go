@@ -33,6 +33,14 @@ func (s *countingStore) SaveRun(ctx context.Context, r filament.RunState) error 
 	return s.Store.SaveRun(ctx, r)
 }
 
+func (s *countingStore) SaveRunProgress(ctx context.Context, r filament.RunState, seq uint64) error {
+	if s.failSave {
+		return errors.New("injected save failure")
+	}
+	s.saves++
+	return s.Store.SaveRunProgress(ctx, r, seq)
+}
+
 func (s *countingStore) DedupHighWater(ctx context.Context, tenant string, run filament.RunID) (uint64, bool, error) {
 	s.dedups++
 	return s.Store.DedupHighWater(ctx, tenant, run)
@@ -229,7 +237,9 @@ func TestTrackerRejectsAnEarlierExecutionHeartbeatAfterResume(t *testing.T) {
 }
 
 func TestTrackerFoldsCursorWhenDedupWriteFails(t *testing.T) {
+	// Exercise the fallback contract for stores without atomic progress.
 	m, ds, _ := clocked(t)
+	m.ds = struct{ filament.DataStore }{ds}
 	ctx := context.Background()
 	res := events.Envelope{Tenant: "t1", Run: "r1", Resource: "users"}
 	batch := fakeMsg{fact: events.NewFact(events.BatchWritten, res, events.BatchWrittenEvent{

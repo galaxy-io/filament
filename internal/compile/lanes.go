@@ -60,14 +60,22 @@ func (c *Compiler) executionEdges(ctx context.Context, edges []*ingestionv1.Pipe
 
 // boundedGroups groups the edges that run bounded into routes and checks
 // resync against them.
-func (c *Compiler) boundedGroups(ctx context.Context, edges []*ingestionv1.PipelineEdge, nodes map[string]*ingestionv1.PipelineNode, connections map[string]filament.Connection, resync []string) ([]*routeGroup, error) {
+func (c *Compiler) boundedGroups(ctx context.Context, tenant filament.TenantID, edges []*ingestionv1.PipelineEdge, nodes map[string]*ingestionv1.PipelineNode, connections map[string]filament.Connection, resync []string) ([]*routeGroup, error) {
 	edges, err := c.executionEdges(ctx, edges, nodes, connections, filament.ExecutionBounded)
+	if err != nil {
+		return nil, err
+	}
+	pending := map[string][]string{}
+	edges, err = c.expandTables(ctx, tenant, pending, edges, nodes, connections)
 	if err != nil {
 		return nil, err
 	}
 	groups, err := groupEdges(edges, nodes)
 	if err != nil {
 		return nil, err
+	}
+	for _, g := range groups {
+		g.pending = pending[g.key]
 	}
 	if err := validateResync(groups, resync); err != nil {
 		return nil, err

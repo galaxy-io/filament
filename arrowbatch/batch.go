@@ -16,10 +16,11 @@ import (
 // Batch must be passed by pointer. On successful handoff, ownership transfers to
 // the receiver; callers retain ownership when a handoff returns an error.
 type Batch struct {
-	refs    atomic.Int64
-	rows    arrow.RecordBatch
-	ops     Operations
-	rowKeys [][]string
+	refs      atomic.Int64
+	rows      arrow.RecordBatch
+	ops       Operations
+	rowKeys   [][]string
+	unchanged Unchanged
 
 	Resource string
 	Part     int
@@ -31,6 +32,15 @@ type Batch struct {
 	// Control is a borrowed, immutable stream marker, independent of Drained.
 	Control *rowmodel.Control
 	Last    rowmodel.Meta
+	// Flagged counts source substitutions. It is immutable after handoff.
+	Flagged []Flag
+}
+
+// Flag counts nulls appended for one column and rule in a batch.
+type Flag struct {
+	Column string
+	Rule   string
+	Values int64
 }
 
 // NewBatch takes ownership of rows and ops. Ops must not be mutated afterward.
@@ -45,10 +55,22 @@ func NewBatch(rows arrow.RecordBatch, ops Operations) *Batch {
 // still needs its own Release. The replacement rows must stay aligned with
 // the original rows and their metadata.
 func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
+	if b.HasPartialUpdates() {
+		// Conformance can change physical types without moving field masks.
+		if b.rows.NumRows() != rows.NumRows() || b.rows.NumCols() != rows.NumCols() {
+			panic("arrowbatch: partial update requires the original row and column layout")
+		}
+		for i := range int(rows.NumCols()) {
+			if b.rows.ColumnName(i) != rows.ColumnName(i) {
+				panic("arrowbatch: partial update requires the original column order")
+			}
+		}
+	}
 	out := &Batch{
 		rows:            rows,
 		ops:             b.ops,
 		rowKeys:         b.rowKeys,
+		unchanged:       b.unchanged,
 		Resource:        b.Resource,
 		Part:            b.Part,
 		Seq:             b.Seq,
@@ -56,6 +78,7 @@ func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 		CheckpointStart: b.CheckpointStart,
 		Drained:         b.Drained,
 		Last:            b.Last,
+		Flagged:         b.Flagged,
 	}
 	out.refs.Store(1)
 	return out
@@ -141,6 +164,8 @@ func (b *Batch) Release() {
 		}
 		b.ops = Operations{}
 		b.rowKeys = nil
+		b.unchanged = Unchanged{}
 		b.Control = nil
+		b.Flagged = nil
 	}
 }
