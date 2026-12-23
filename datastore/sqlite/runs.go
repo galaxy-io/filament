@@ -16,6 +16,12 @@ import (
 // SaveRun upserts the run row and reattaches any carried Resources into
 // run_resource_states, mirroring the store contract shared with postgres.
 func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
+	return s.SaveRunProgress(ctx, r, 0)
+}
+
+// SaveRunProgress commits the tracker sequence with all affected rows.
+// Sequence zero is a regular SaveRun without a deduplication update.
+func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq uint64) error {
 	req, err := json.Marshal(r.Request)
 	if err != nil {
 		return fmt.Errorf("datastore/sqlite: marshal request: %w", err)
@@ -52,6 +58,12 @@ func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
 	}
 	if rows == 0 {
 		return fmt.Errorf("save run %q: %w", r.Run, filament.ErrNotFound)
+	}
+	if seq != 0 {
+		seen, err := advanceProgress(ctx, q, string(r.Tenant), r.Run, seq)
+		if err != nil || seen {
+			return err
+		}
 	}
 	if err := upsertResources(ctx, q, r); err != nil {
 		return err
@@ -283,6 +295,13 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("datastore/sqlite: list runs: %w", err)
 	}
+	// A window count has no row to travel on when the offset is past the end.
+	if len(out) == 0 && f.Offset > 0 {
+		query, args := runsQuery(f, true)
+		if err := s.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("datastore/sqlite: count runs: %w", err)
+		}
+	}
 	for i := range out {
 		out[i].Resources, err = s.ListResources(ctx, out[i].Tenant, out[i].Run)
 		if err != nil {
@@ -293,8 +312,15 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 }
 
 func listRunsQuery(f filament.RunFilter) (string, []any) {
-	q := `SELECT r.id, r.tenant_id, coalesce(r.schedule_id, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, count(*) OVER ()
-	      FROM runs r LEFT JOIN pipelines p ON p.tenant_id = r.tenant_id AND p.id = r.pipeline_id WHERE 1=1`
+	return runsQuery(f, false)
+}
+
+func runsQuery(f filament.RunFilter, countOnly bool) (string, []any) {
+	columns := `r.id, r.tenant_id, coalesce(r.schedule_id, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, count(*) OVER ()`
+	if countOnly {
+		columns = "count(*)"
+	}
+	q := "SELECT " + columns + ` FROM runs r LEFT JOIN pipelines p ON p.tenant_id = r.tenant_id AND p.id = r.pipeline_id WHERE 1=1`
 	args := []any{}
 	arg := func(v any) string {
 		args = append(args, v)
@@ -334,6 +360,9 @@ func listRunsQuery(f filament.RunFilter) (string, []any) {
 		q += " AND (r.id = " + exact + " OR r.pipeline_id = " + exact +
 			" OR instr(lower(p.name), lower(" + sub + ")) > 0" +
 			" OR instr(lower(p.description), lower(" + sub + ")) > 0)"
+	}
+	if countOnly {
+		return q, args
 	}
 	direction := "ASC"
 	if f.SortDescending {
@@ -384,7 +413,12 @@ func (s *Store) UpsertResource(ctx context.Context, rs filament.ResourceState) e
 
 func upsertResource(ctx context.Context, q *sqlcgen.Queries, rs filament.ResourceState) error {
 	now := nowMillis()
+	conformance, err := filament.EncodeConformed(rs.Conformed)
+	if err != nil {
+		return fmt.Errorf("datastore/sqlite: upsert resource: %w", err)
+	}
 	rows, err := q.UpsertResource(ctx, sqlcgen.UpsertResourceParams{
+		Conformance:  conformance,
 		RunID:        string(rs.Run),
 		ResourceName: rs.Resource,
 		TenantID:     string(rs.Tenant),
@@ -414,15 +448,20 @@ func (s *Store) ListResources(ctx context.Context, tenant filament.TenantID, id 
 	}
 	out := make([]filament.ResourceState, len(rows))
 	for i, row := range rows {
+		conformed, err := filament.DecodeConformed(row.Conformance)
+		if err != nil {
+			return nil, fmt.Errorf("datastore/sqlite: list resources: %w", err)
+		}
 		out[i] = filament.ResourceState{
-			Run:      filament.RunID(row.RunID),
-			Resource: row.ResourceName,
-			Tenant:   filament.TenantID(row.TenantID),
-			Enabled:  true,
-			Status:   filament.RunStatus(row.Status),
-			Records:  row.Records,
-			Bytes:    row.Bytes,
-			Error:    row.Error,
+			Conformed: conformed,
+			Run:       filament.RunID(row.RunID),
+			Resource:  row.ResourceName,
+			Tenant:    filament.TenantID(row.TenantID),
+			Enabled:   true,
+			Status:    filament.RunStatus(row.Status),
+			Records:   row.Records,
+			Bytes:     row.Bytes,
+			Error:     row.Error,
 		}
 	}
 	return out, nil
@@ -567,8 +606,12 @@ func (s *Store) DeleteResourceCheckpoint(ctx context.Context, tenant filament.Te
 // tracker processing each run's facts through one sequential pump, so seq
 // only ever increases per run.
 func (s *Store) DedupSeen(ctx context.Context, tenant string, run filament.RunID, seq uint64) (bool, error) {
+	return advanceProgress(ctx, s.q, tenant, run, seq)
+}
+
+func advanceProgress(ctx context.Context, q *sqlcgen.Queries, tenant string, run filament.RunID, seq uint64) (bool, error) {
 	now := nowMillis()
-	_, err := s.q.AdvanceDedupSeen(ctx, sqlcgen.AdvanceDedupSeenParams{
+	_, err := q.AdvanceDedupSeen(ctx, sqlcgen.AdvanceDedupSeenParams{
 		TenantID:  tenant,
 		RunID:     string(run),
 		Seq:       int64(seq), //nolint:gosec // per-run batch counter, never near int64 max

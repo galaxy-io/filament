@@ -552,6 +552,7 @@
               "tuple": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
               "precision": { "type": "integer", "minimum": 1, "maximum": 38 },
               "scale": { "type": "integer", "minimum": 0, "maximum": 38 },
+              "unit": { "type": "string", "enum": ["seconds", "milliseconds", "microseconds"] },
               "rounding": { "type": "string", "enum": ["half_even"] },
               "max_string": { "type": "string", "minLength": 1 },
               "delivery": { "type": "string", "enum": ["id", "provider_id", "received_at"] },
@@ -636,6 +637,7 @@
                 "request": { "type": "string", "minLength": 3 },
                 "more": { "type": "string" },
                 "null_terminates": { "type": "boolean" },
+                "stop_on_empty": { "type": "boolean" },
                 "strict": { "type": "boolean" }
               }
             },

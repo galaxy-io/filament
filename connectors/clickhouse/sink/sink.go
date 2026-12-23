@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
@@ -33,12 +34,13 @@ type Sink struct {
 	isolate   bool
 	lifecycle sinkstate.Lifecycle
 
-	conn     connection
-	database string
-	run      filament.RunID
-	written  atomic.Int64
-	policies map[string]filament.WritePolicy
-	tables   map[string]*table
+	conn       connection
+	serverZone *time.Location
+	database   string
+	run        filament.RunID
+	written    atomic.Int64
+	policies   map[string]filament.WritePolicy
+	tables     map[string]*table
 }
 
 // modeFor returns the write mode governing one resource: its bound policy, or
@@ -123,6 +125,12 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 		return fmt.Errorf("clickhouse sink: create database %q: %w", s.database, err)
 	}
 
+	version, err := conn.ServerVersion()
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("clickhouse sink: server timezone: %w", err)
+	}
+	s.serverZone = version.Timezone
 	s.conn = conn
 	s.run = run.SinkWriteIdentity()
 	s.written.Store(0)

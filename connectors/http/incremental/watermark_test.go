@@ -297,3 +297,27 @@ func TestStructuredWatermarkBody(t *testing.T) {
 		}
 	}
 }
+
+func TestEpochCursor(t *testing.T) {
+	spec := prefixSpec()
+	spec.CursorUnit = "milliseconds"
+	spec.Initial = "1000"
+	spec.ValueDateFormat = "epoch_millis"
+	tr, err := New(spec, "events", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.Scope()["_lastUpdated"]; got != "ge1000" {
+		t.Fatal(got)
+	}
+	if _, err := tr.ObserveChecked(map[string]any{"lastUpdated": float64(946684800000)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.Current(); got != "2000-01-01T00:00:00Z" {
+		t.Fatal(got)
+	}
+	resumed, err := New(spec, "events", tr.Current())
+	if err != nil || resumed.Current() != tr.Current() {
+		t.Fatal("resume", err)
+	}
+}

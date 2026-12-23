@@ -87,6 +87,9 @@ type recordBuf struct {
 	// ops holds each spilled or retained batch's operations, in batch order; nil
 	// entries are all-insert batches.
 	ops [][]rowmodel.Operation
+	// Sparse, owned masks survive release of spilled Arrow records.
+	masks  map[int]arrowbatch.Unchanged
+	replay mutationReplay
 
 	// files, when set, holds an append or replace buffer's rows as data files
 	// written during the run; mem, file, and ops stay empty.
@@ -246,6 +249,12 @@ func (rb *recordBuf) append(b *arrowbatch.Batch, nbytes int64) error {
 		if err := rb.bindKeys(); err != nil {
 			return err
 		}
+	}
+	if b.HasPartialUpdates() {
+		if rb.masks == nil {
+			rb.masks = make(map[int]arrowbatch.Unchanged)
+		}
+		rb.masks[len(rb.ops)] = b.Unchanged()
 	}
 	rb.ops = append(rb.ops, ops)
 

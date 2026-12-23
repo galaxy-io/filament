@@ -29,6 +29,7 @@ const DefaultDrainTimeout = 30 * time.Second
 // ContinuousConfig configures an admitted serial attempt. RunOne handles only
 // bounded runs. Write intent is resolved by the shared stream planner. Schemas default to the configured source.
 type ContinuousConfig struct {
+	conformance    *pipeline.Conformance
 	messagePolicy  schema.Policy
 	messageSchemas map[string]schema.MessageLayout
 	transform      *transform.Definition
@@ -169,7 +170,7 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	if err := prepareContinuousSchemas(readCtx, &cfg, state); err != nil {
 		return stop.interrupted(runCtx, err)
 	}
-	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg)})
+	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg), PartialUpdates: partialUpdateResources(cfg)})
 	if err != nil {
 		return stop.interrupted(runCtx, err)
 	}
@@ -307,6 +308,7 @@ func publishCertified(cfg ContinuousConfig, dst filament.Sink, receipts []filame
 	cfg.pipelineEvents.certified()
 	publishCommitBytes(cfg.events, dst)
 	for _, receipt := range receipts {
+		cfg.events.confirmPrepared(receipt.Resource)
 		emit(cfg.events, events.CheckpointSaved, receipt.Resource, events.CheckpointSavedEvent{})
 	}
 }
@@ -457,7 +459,7 @@ func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) erro
 				return err
 			}
 			destination, model := destinationSchema(resource, shaped, cfg.Spec.WritePolicies)
-			if err := schemaSink.EnsureSchema(runCtx, destination, model); err != nil {
+			if err := prepareDestination(runCtx, cfg.events, schemaSink, cfg.conformance, resource, destination, cfg.Schemas[resource], model); err != nil {
 				return err
 			}
 		}
@@ -487,7 +489,11 @@ func continuousSinkSchema(cfg *ContinuousConfig, resource string, source rowmode
 			source = plan.Schema()
 		}
 	}
-	return auditSchema(source, audit.CDC, audit.CDCAppend)
+	shaped, err := auditSchema(source, audit.CDC, audit.CDCAppend)
+	if err != nil {
+		return rowmodel.Schema{}, err
+	}
+	return landedSchema(cfg.conformance, resource, shaped)
 }
 
 // prepareContinuousTransform parses the stream's transform and resolves the
@@ -526,6 +532,32 @@ func retainedResources(cfg ContinuousConfig) map[string]bool {
 		retained[resource] = true
 	}
 	return retained
+}
+
+// partialUpdateResources negotiates locally with the executing sink. A
+// transform must never evaluate a null placeholder as a column value.
+func partialUpdateResources(cfg ContinuousConfig) map[string]bool {
+	caps := cfg.Sink.Spec().Capabilities
+	var allowed map[string]bool
+	for _, name := range cfg.Spec.Resources {
+		policy, ok := cfg.Spec.WritePolicies[name]
+		if !ok {
+			policy = cfg.Spec.WritePolicies[""]
+		}
+		if !caps.SupportsPartialUpdates(policy.Capability.Mode) {
+			continue
+		}
+		if cfg.transform != nil {
+			if _, ok := cfg.transform.Resources[name]; ok {
+				continue
+			}
+		}
+		if allowed == nil {
+			allowed = make(map[string]bool)
+		}
+		allowed[name] = true
+	}
+	return allowed
 }
 
 // appendedResources names the resources written to an append destination.
@@ -579,8 +611,13 @@ func prepareContinuousConnectors(ctx context.Context, cfg *ContinuousConfig) (fi
 	}
 	cfg.Schemas = schemas
 	_, cfg.truncates = cfg.Sink.(filament.BaselineSink)
+	opened := cfg.Sink
 	cfg.Sink = newBoundarySink(cfg.Sink, cfg.NewSink)
 	if err := cfg.Sink.Open(ctx, sinkSpec); err != nil {
+		return filament.IngestionPlan{}, err
+	}
+	cfg.conformance = conformanceFor(cfg.Spec, cfg.Source, opened)
+	if err := loadDestinations(ctx, cfg.conformance, opened, cfg.Spec, nil); err != nil {
 		return filament.IngestionPlan{}, err
 	}
 	return plan, nil
@@ -615,7 +652,7 @@ func continuousAudit(spec filament.RunSpec) pipeline.AuditConfig {
 func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*pipeline.Pipeline, error) {
 	spec := cfg.Spec
 	audit := continuousAudit(spec)
-	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit, Transform: cfg.transform, Contracts: cfg.contracts, Functions: cfg.Functions, FunctionBatch: cfg.FunctionBatch}
+	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit, Conformance: cfg.conformance, Transform: cfg.transform, Contracts: cfg.contracts, Functions: cfg.Functions, FunctionBatch: cfg.FunctionBatch}
 	if schemaSink, ok := cfg.Sink.(filament.Schematized); ok {
 		// The pipeline hands over the layout the sink receives, so compare
 		// against the planned schema transformed and shaped the same way.
@@ -630,7 +667,7 @@ func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*
 				}
 			}
 			destination, actual := destinationSchema(resource, schema, spec.WritePolicies)
-			return schemaSink.EnsureSchema(ctx, destination, actual)
+			return prepareDestination(ctx, cfg.events, schemaSink, cfg.conformance, resource, destination, cfg.Schemas[resource], actual)
 		}
 	}
 	if cfg.events != nil {
@@ -644,6 +681,7 @@ func emitContinuousStarted(cfg ContinuousConfig) {
 	spec := cfg.Spec
 	if cfg.events != nil {
 		emit(cfg.events, events.RunStarted, "", events.RunStartedEvent{})
+		emitPendingTables(cfg.events, spec)
 		for _, resource := range spec.Resources {
 			emit(cfg.events, events.ResourceStarted, resource, events.ResourceStartedEvent{})
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/column"
 	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	chproto "github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
@@ -65,8 +66,9 @@ type fakeBatch struct {
 	rows  int
 }
 
-func (b *fakeBatch) Append(...any) error { b.rows++; return nil }
-func (b *fakeBatch) Close() error        { return nil }
+func (b *fakeBatch) Columns() []column.Interface { return nil }
+func (b *fakeBatch) Append(...any) error         { b.rows++; return nil }
+func (b *fakeBatch) Close() error                { return nil }
 
 func (b *fakeBatch) Send() error {
 	b.conn.mu.Lock()

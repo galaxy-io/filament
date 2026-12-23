@@ -43,7 +43,10 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	if err := policy.ValidateBatch(b.Resource, b); err != nil {
 		return filament.WriteReceipt{}, tableFault{fmt.Errorf("iceberg sink: %w", err)}
 	}
-	nbytes := arrowbatch.Bytes(b.Rows())
+	if b.HasPartialUpdates() && (policy.Capability.Mode != filament.WriteMerge || opts.KnownNewKeys || len(policy.Keys) == 0) {
+		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: partial updates require keyed merge")
+	}
+	nbytes := b.Bytes()
 
 	rb := st.buffer(b.Resource)
 	rb.mu.Lock()
@@ -57,10 +60,15 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	}
 	ident := it.tbl.Identifier()
 	files := func() *streamedFiles { return newStreamedFiles(cat, ident, groupBytes) }
-	if err := rb.add(ctx, b, nbytes, landing, files); err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
+	skip, err := rb.replay.observe(it.tbl, b.Last.Position)
+	if err != nil {
+		return filament.WriteReceipt{}, err
 	}
-
+	if !skip {
+		if err := rb.add(ctx, b, nbytes, landing, files); err != nil {
+			return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: buffer %s: %w", b.Resource, err)
+		}
+	}
 	return filament.WriteReceipt{
 		URI:      it.tbl.Location(),
 		Bytes:    nbytes,
@@ -80,6 +88,12 @@ func (s *Sink) writeBuffer(ctx context.Context, it *iceTable, rb *recordBuf, mod
 	tbl, err := cat.LoadTable(ctx, it.tbl.Identifier())
 	if err != nil {
 		return fmt.Errorf("reload table: %w", err)
+	}
+	if err := rb.replay.validate(tbl); err != nil {
+		return err
+	}
+	if rb.replay.next.Baseline != "" && rb.count == 0 {
+		return nil
 	}
 	it.tbl = tbl
 	it.schema = tbl.Schema()
@@ -156,6 +170,12 @@ func (s *Sink) writeMutationBuffer(ctx context.Context, it *iceTable, rb *record
 	if m.touched == 0 {
 		return nil
 	}
+	if len(rb.masks) > 0 {
+		defer m.inherited.close()
+		if err := m.resolve(ctx, it); err != nil {
+			return fmt.Errorf("resolve partial updates: %w", err)
+		}
+	}
 	if deleteSchema != nil {
 		return commitRowDelta(ctx, it, m, deleteIDs, deleteSchema, arrowSchema)
 	}
@@ -163,6 +183,9 @@ func (s *Sink) writeMutationBuffer(ctx context.Context, it *iceTable, rb *record
 	// Overwrite always rewrites files, where Delete follows write.delete.mode and
 	// could leave position deletes a later rewrite would drop.
 	txn := it.tbl.NewTransaction()
+	if err := m.pin(txn); err != nil {
+		return err
+	}
 	rdr := array.ReaderFromIter(arrowSchema, owned(m.live(ctx, arrowSchema)))
 	defer rdr.Release()
 	if err := txn.Overwrite(ctx, rdr, nil, table.WithOverwriteFilter(m.filter)); err != nil {
@@ -260,6 +283,9 @@ func equalityDeleteSchema(it *iceTable, keys []string) ([]int, *arrow.Schema, er
 // open files rather than the epoch's size.
 func commitRowDelta(ctx context.Context, it *iceTable, m *mutation, deleteIDs []int, deleteSchema, arrowSchema *arrow.Schema) error {
 	txn := it.tbl.NewTransaction()
+	if err := m.pin(txn); err != nil {
+		return err
+	}
 	rd := txn.NewRowDelta(nil)
 	// WriteEqualityDeletes retains what it keeps and releases nothing it is
 	// handed, so it takes the batches borrowed. Each group of keys is written

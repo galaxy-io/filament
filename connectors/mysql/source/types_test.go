@@ -13,12 +13,15 @@ import (
 
 // stubRowWriter implements arrowbatch.RowWriter for unit testing parseDate and parseDatetime.
 type stubRowWriter struct {
+	timeVal    int64
+	rule       string
 	nullCalled bool
 	dateVal    int32
 	tsVal      int64
 }
 
 func (s *stubRowWriter) Null()                      { s.nullCalled = true }
+func (s *stubRowWriter) NullBecause(rule string)    { s.rule = rule; s.nullCalled = true }
 func (s *stubRowWriter) Bool(bool)                  {}
 func (s *stubRowWriter) Int16(int16)                {}
 func (s *stubRowWriter) Int32(int32)                {}
@@ -30,7 +33,7 @@ func (s *stubRowWriter) String(string)              {}
 func (s *stubRowWriter) StringBytes([]byte)         {}
 func (s *stubRowWriter) Bytes([]byte)               {}
 func (s *stubRowWriter) Date(v int32)               { s.dateVal = v }
-func (s *stubRowWriter) Time(int64)                 {}
+func (s *stubRowWriter) Time(v int64)               { s.timeVal = v }
 func (s *stubRowWriter) Timestamp(v int64)          { s.tsVal = v }
 func (s *stubRowWriter) EndRow(rowmodel.Meta) error { return nil }
 func (s *stubRowWriter) Flush() error               { return nil }
@@ -118,8 +121,8 @@ func TestParseDate(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if tt.wantNull && !w.nullCalled {
-				t.Fatalf("expected Null() to be called")
+			if tt.wantNull && (!w.nullCalled || w.rule != "temporal.zero") {
+				t.Fatalf("expected a flagged zero date")
 			}
 			if !tt.wantNull {
 				if w.nullCalled {
@@ -201,8 +204,8 @@ func TestParseDatetime(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if tt.wantNull && !w.nullCalled {
-				t.Fatalf("expected Null() to be called")
+			if tt.wantNull && (!w.nullCalled || w.rule != "temporal.zero") {
+				t.Fatalf("expected a flagged zero date")
 			}
 			if !tt.wantNull {
 				if w.nullCalled {

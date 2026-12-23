@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/galaxy-io/filament"
 	snowflakeconnection "github.com/galaxy-io/filament/connectors/snowflake/internal/connection"
@@ -69,6 +70,20 @@ func (*Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 	return nil
 }
 
+func utcParams(params map[string]*string) map[string]*string {
+	if params == nil {
+		params = make(map[string]*string)
+	}
+	// The driver uppercases session keys only when building the login request.
+	for key := range params {
+		if strings.EqualFold(key, "TIMEZONE") {
+			delete(params, key)
+		}
+	}
+	params["TIMEZONE"] = new("UTC")
+	return params
+}
+
 // Open establishes the run's Snowflake session and ensures its destination
 // schema exists. Resource tables are created later by EnsureSchema.
 func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
@@ -79,6 +94,7 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	if err != nil {
 		return fmt.Errorf("snowflake sink: connection config: %w", err)
 	}
+	resolved.DriverConfig.Params = utcParams(resolved.DriverConfig.Params)
 	database := resolved.DriverConfig.Database
 	schema := resolved.DriverConfig.Schema
 	ddl, err := createSchemaDDL(database, schema)

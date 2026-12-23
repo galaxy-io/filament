@@ -17,11 +17,12 @@ type Policy string
 const (
 	Strict      Policy = "strict"
 	NullableAdd Policy = "nullable_add"
+	SafeWiden   Policy = "safe_widen"
 )
 
 // Validate rejects unknown policies, including an unset policy.
 func (p Policy) Validate() error {
-	if p != Strict && p != NullableAdd {
+	if p != Strict && p != NullableAdd && p != SafeWiden {
 		return fmt.Errorf("unknown schema policy %q", p)
 	}
 	return nil
@@ -51,7 +52,7 @@ func (p Policy) Check(resource string, d Diff) error {
 	}
 	var reasons []string
 	for _, c := range d.Changes {
-		if p == NullableAdd && c.Kind == AddField && c.After != nil && c.After.Nullable && c.After.Logical != rowmodel.LogicalUnknown {
+		if (p == NullableAdd || p == SafeWiden) && c.Kind == AddField && c.After != nil && c.After.Nullable && c.After.Logical != rowmodel.LogicalUnknown {
 			continue
 		}
 		reasons = append(reasons, fmt.Sprintf("%s %q is not allowed by %s", c.Kind, c.Field, p))

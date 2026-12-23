@@ -58,6 +58,7 @@ type countWriter struct {
 	resource string
 }
 
+func (*countWriter) NullBecause(string)        {}
 func (*countWriter) Null()                     {}
 func (*countWriter) Bool(bool)                 {}
 func (*countWriter) Int16(int16)               {}

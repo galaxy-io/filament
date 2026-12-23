@@ -2,6 +2,7 @@ name: "CI: Test"
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -12,17 +13,61 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Go caches are saved only from main, by one job per family: build, unit and E2E (docker).
+# Writers restore the exact key on main. Everything else falls back to the newest cache in the family.
 jobs:
+  # Decides whether Integration and E2E run. Pushes to main skip it and run both.
+  changes:
+    if: github.event_name != 'push' && github.event.pull_request.user.login != 'gx-null[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      heavy: ${{ steps.filter.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          # A file sets heavy only when it is outside every path below.
+          predicate-quantifier: every
+          filters: |
+            heavy:
+              - "!docs/**"
+              - "!charts/**"
+              - "!sdks/**"
+              - "!fern/**"
+              - "!.agents/**"
+              # Linked only by cmd, covered by build and unit.
+              - "!connectors/http/**"
+              - "!ui/**/!(*.go)"
+              - "!**/*.md"
+              - "!.release-please-manifest.json"
+
   build:
     if: github.event.pull_request.user.login != 'gx-null[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         with:
           go-version-file: go.mod
-          cache-dependency-path: cmd/go.sum
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-build-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && 'go-build-' || '' }}
 
       - name: Build
         env:
@@ -38,25 +83,56 @@ jobs:
           GOOS: linux
         run: go build -C cmd/worker -o /dev/null .
 
+      - name: Save Go cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
   unit:
     if: github.event.pull_request.user.login != 'gx-null[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         with:
           go-version-file: go.mod
-          cache-dependency-path: "**/go.sum"
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-light-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && 'go-light-' || '' }}
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
       - name: Test
         run: just test
 
+      - name: Save Go cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
   integration:
     name: Integration (${{ matrix.engine }})
-    if: github.event.pull_request.user.login != 'gx-null[bot]'
+    needs: changes
+    # Runs unless the filter says no, so a skipped or failed filter still runs it.
+    if: ${{ !cancelled() && github.event.pull_request.user.login != 'gx-null[bot]' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -69,9 +145,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         with:
           go-version-file: go.mod
-          cache-dependency-path: "**/go.sum"
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-heavy-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: go-heavy-
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
@@ -90,7 +176,9 @@ jobs:
 
   e2e:
     name: E2E (${{ matrix.engine }})
-    if: github.event.pull_request.user.login != 'gx-null[bot]'
+    needs: changes
+    # Runs unless the filter says no, so a skipped or failed filter still runs it.
+    if: ${{ !cancelled() && github.event.pull_request.user.login != 'gx-null[bot]' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -108,9 +196,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         with:
           go-version-file: go.mod
-          cache-dependency-path: "**/go.sum"
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-heavy-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: ${{ (github.ref != 'refs/heads/main' || matrix.engine != 'docker') && 'go-heavy-' || '' }}
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
@@ -132,8 +230,17 @@ jobs:
       - name: End-to-end test
         run: just test-e2e "${{ matrix.tags }}"
 
+      - name: Save Go cache
+        if: github.ref == 'refs/heads/main' && matrix.engine == 'docker' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
   test-ok:
-    needs: [build, unit, integration, e2e]
+    needs: [changes, build, unit, integration, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -142,3 +249,14 @@ jobs:
           if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
             exit 1
           fi
+
+      # A push to main is the first Integration and E2E run for changes the filter skipped.
+      - name: Alert on a red main
+        if: failure() && github.event_name == 'push'
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          webhook: ${{ secrets.SLACK_CI_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          errors: true
+          payload: |
+            text: ":red_circle: CI: Test failed on main. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Open the run>"

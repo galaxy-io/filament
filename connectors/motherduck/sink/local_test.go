@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +17,24 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/connectors/motherduck/internal/connection"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+func TestLocalIdentifierMatching(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "names.duckdb")
+	queryLocal(t, path, `CREATE TABLE "ÄOrders" (upper_id BIGINT PRIMARY KEY)`)
+	queryLocal(t, path, `CREATE TABLE "äOrders" (lower_id BIGINT PRIMARY KEY)`)
+	s := openLocalSink(t, ctx, path, "names", writePolicy(filament.WriteAppend, nil), 1, integrationSchema())
+	for name, want := range map[string]string{"Äorders": "upper_id", "äORDERS": "lower_id"} {
+		live, err := s.DestinationColumns(ctx, name)
+		if err != nil || len(live.Fields) != 1 || live.Fields[0].Name != want || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != want {
+			t.Fatalf("%s: %+v %v", name, live, err)
+		}
+	}
+}
 
 func TestLocalAppendIntegration(t *testing.T) {
 	ctx := context.Background()
@@ -27,6 +43,10 @@ func TestLocalAppendIntegration(t *testing.T) {
 	policy := writePolicy(filament.WriteAppend, nil)
 	sink := openLocalSink(t, ctx, path, "append-run", policy, 1, schema)
 
+	live, err := sink.DestinationColumns(ctx, "EvEnTs")
+	if err != nil || len(live.Fields) != len(schema.Fields) {
+		t.Fatalf("live columns: %+v, %v", live, err)
+	}
 	batch := integrationBatch(t, schema, "events", 1, 2505)
 	defer batch.Release()
 	receipt, err := sink.Apply(ctx, batch, filament.ApplyOptions{Policy: policy})
@@ -215,6 +235,28 @@ func TestLocalAbortDropsStageIntegration(t *testing.T) {
 	query := fmt.Sprintf(`SELECT count(*) FROM information_schema.tables WHERE table_schema = 'main' AND table_name = '%s'`, stage)
 	if rows := queryLocal(t, path, query); rows[0][0] != int64(0) {
 		t.Fatalf("stage %q still exists", stage)
+	}
+}
+
+// Staged rows do not survive reopening the run, so the spec must not advertise
+// replace or upsert batches as durable before Commit.
+func TestLocalReopenDiscardsStagedRowsIntegration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "reopen.duckdb")
+	schema := integrationSchema()
+	policy := writePolicy(filament.WriteUpsert, []string{"id"})
+	first := openLocalSink(t, ctx, path, "reopen-run", policy, 1, schema)
+	applyBatch(t, ctx, first, integrationBatch(t, schema, "events", 1, 6), policy)
+
+	// The first attempt gets neither Commit nor Abort, as when its worker is lost.
+	second := openLocalSink(t, ctx, path, "reopen-run", policy, 1, schema)
+	applyBatch(t, ctx, second, integrationBatch(t, schema, "events", 7, 4), policy)
+	if err := second.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := queryLocal(t, path, `SELECT min(id), max(id), count(*) FROM "main"."events"`)
+	if rows[0][0] != int64(7) || rows[0][1] != int64(10) || rows[0][2] != int64(4) {
+		t.Fatalf("committed rows = %#v, want only the second attempt's ids 7 to 10", rows[0])
 	}
 }
 
@@ -498,5 +540,46 @@ func text(v any) string {
 		return value.String()
 	default:
 		return fmt.Sprint(v)
+	}
+}
+
+func TestLocalRequiredInfinityDates(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "dates.duckdb")
+	queryLocal(t, path, "CREATE TABLE events (d DATE NOT NULL)")
+	schema := rowmodel.Schema{Resource: "events", Fields: []rowmodel.Field{{Name: "d", Logical: rowmodel.LogicalDate}}}
+	plan, err := conform.Compile(schema, conform.Profile{}, typeProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Identity() {
+		t.Fatal("DATE should preserve every Postgres date")
+	}
+	policy := writePolicy(filament.WriteAppend, nil)
+	sink := openLocalSink(t, ctx, path, "dates", policy, 1, schema)
+	collector := &integrationCollector{}
+	b := arrowbatch.NewBuilder(arrowbatch.Schema(schema), nil, arrowbatch.Options{MaxRows: 4}, collector)
+	defer b.Close()
+	for _, d := range []int32{math.MinInt32, 0, math.MaxInt32} {
+		b.Date(d)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	batch := collector.batches[0]
+	defer batch.Release()
+	batch.Resource = "events"
+	if _, err := sink.Apply(ctx, batch, filament.ApplyOptions{Policy: policy}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := queryLocal(t, path, "SELECT CAST(d AS VARCHAR) FROM events ORDER BY d")
+	if fmt.Sprint(rows) != "[[-infinity] [1970-01-01] [infinity]]" {
+		t.Fatal(rows)
 	}
 }

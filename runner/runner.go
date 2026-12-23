@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
@@ -50,7 +52,14 @@ type Deps struct {
 
 // SpecFromState builds the RunSpec to execute from a persisted run state.
 func SpecFromState(s filament.RunState) filament.RunSpec {
-	return s.ExecutionSpec()
+	spec := s.ExecutionSpec()
+	// Only a resume after a committed pause leaves records on a requested run.
+	// The resume stamps RequestedAt, so a redelivered dispatch gets the same ID.
+	if s.Status == filament.RunRequested && s.Records > 0 {
+		name := string(s.Run) + "|" + s.RequestedAt.UTC().Format(time.RFC3339Nano)
+		spec.ResumeWriteID = filament.RunID(uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String())
+	}
+	return spec
 }
 
 // ShouldRun reports whether a persisted run is this attempt's to execute. Only a
@@ -164,6 +173,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		em.failed(fmt.Errorf("resolve sink %q: %w", spec.Sink.Connector, err), nil, false)
 		return nil
 	}
+	emitPendingTables(em, spec)
 	// Resource preparation is part of the run's visible work. Announce resources
 	// before schema discovery and destination DDL so observers do not show an
 	// active run with every resource still waiting during a slow sink startup.
@@ -265,45 +275,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	// A schema-aware sink needs typed DDL before any write. When the source can
 	// supply per-resource schemas, ensure each one up front so a Schematized sink
 	// (e.g. iceberg, postgres) creates/evolves its tables before extraction.
-	if err := ensureSchemas(extractCtx, snk, spec, schemas, transformDef, contracts); err != nil {
-		abortSink(ctx, deps, snk)
-		if emitControlledIfStopped(extractCtx, err, control, em) {
-			return nil
-		}
-		var re *resourceError
-		if errors.As(err, &re) {
-			em.failedAt(telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("ensure schema: %w", err)), re.resource, plannedResources, unopened)
-			return nil
-		}
-		failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("ensure schema: %w", err)))
-		return nil
-	}
-
-	// Wait until the sink is ready before resetting an existing cursor.
-	if err := resetResyncCheckpoints(extractCtx, deps.DataStore, spec); err != nil {
-		abortSink(ctx, deps, snk)
-		if emitControlledIfStopped(extractCtx, err, control, em) {
-			return nil
-		}
-		failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err))
-		return nil
-	}
-
-	extractor, err := resolveExtractor(extractCtx, deps.DataStore, src, spec, plan, deps.Log)
-	if err != nil {
-		abortSink(ctx, deps, snk)
-		if emitControlledIfStopped(extractCtx, err, control, em) {
-			return nil
-		}
-		failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSourceRead, err))
-		return nil
-	}
-	extractor = unopened.wrap(extractor)
-	// Everything already in the checkpoint store is durable, so release stream
-	// retention up to it now; this repeats any acknowledgement the previous
-	// run could not complete.
-	acknowledgeDurableChanges(ctx, deps, spec, src, nil)
-
+	conformance := conformanceFor(spec, src, snk)
 	p := pipeline.New(pipeline.Config{
 		Tenant:        spec.Tenant,
 		Run:           spec.Run,
@@ -322,8 +294,70 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			CDC:          plan.RequiresCDC,
 			CDCAppend:    filament.IsCDCAppend(spec.IngestionTypes),
 		},
-		Failures: failurePolicy(spec, plan, src, snk),
+		Failures:    failurePolicy(spec, plan, src, snk),
+		Conformance: conformance,
 	})
+
+	// Keep the original selection for terminal facts and isolate failed
+	// destinations from DDL, cursor resets and extraction.
+	for _, name := range pipeline.QuarantinedResources(unopened) {
+		if err := p.FailPreparation(name, unopened[name].Err); err != nil {
+			abortSink(ctx, deps, snk)
+			failPreparation(err)
+			return nil
+		}
+	}
+	readSpec := spec
+	if err := ensureSchemas(extractCtx, em, snk, &readSpec, schemas, transformDef, contracts, conformance, p); err != nil {
+		abortSink(ctx, deps, snk)
+		if emitControlledIfStopped(extractCtx, err, control, em) {
+			return nil
+		}
+		err = telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("ensure schema: %w", err))
+		if q := p.Quarantined(); len(q) > len(unopened) {
+			if failed, pending := splitQuarantine(q); len(failed) == 0 && allQuarantined(plannedResources, q) {
+				for _, res := range pending {
+					em.reviewHold(res, q[res].Err)
+				}
+				em.completedExcept(nil, q)
+				return nil
+			}
+			failedWithCauses(em, err, plannedResources, q, false)
+			return nil
+		}
+		var re *resourceError
+		if errors.As(err, &re) {
+			em.failedAt(err, re.resource, plannedResources, unopened)
+			return nil
+		}
+		failPreparation(err)
+		return nil
+	}
+
+	// Wait until the sink is ready before resetting an existing cursor.
+	if err := resetResyncCheckpoints(extractCtx, deps.DataStore, readSpec); err != nil {
+		abortSink(ctx, deps, snk)
+		if emitControlledIfStopped(extractCtx, err, control, em) {
+			return nil
+		}
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), plannedResources, p.Quarantined(), false)
+		return nil
+	}
+
+	extractor, err := resolveExtractor(extractCtx, deps.DataStore, src, readSpec, plan, deps.Log)
+	if err != nil {
+		abortSink(ctx, deps, snk)
+		if emitControlledIfStopped(extractCtx, err, control, em) {
+			return nil
+		}
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSourceRead, err), plannedResources, p.Quarantined(), false)
+		return nil
+	}
+	// Everything already in the checkpoint store is durable, so release stream
+	// retention up to it now; this repeats any acknowledgement the previous
+	// run could not complete.
+	acknowledgeDurableChanges(ctx, deps, spec, src, nil)
+
 	p.Start(ctx)
 
 	// Extract on its own goroutine so the writer can apply backpressure through
@@ -333,7 +367,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	go func() {
 		err := safeCall(func() error {
 			return extractor(extractCtx, p.Records(), filament.ExtractOpts{
-				Resources:   plannedResources,
+				Resources:   readSpec.Resources,
 				Selectors:   spec.Selectors,
 				Parallelism: spec.Options.SnapshotParallelism,
 				Observe:     sourceObserver(em),
@@ -420,6 +454,12 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
 		return nil
 	}
+	if err := prepareResourceCommit(ctx, deps, spec, snk, em, p, resources, quarantined); err != nil {
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), resources, p.Quarantined(), false)
+		abortSink(ctx, deps, snk)
+		return nil
+	}
+	resources = healthyResources(resources, quarantined)
 	if err := snk.Commit(ctx); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit sink %q: %w", spec.Sink.Connector, err)), resources, false)
 		abortSink(ctx, deps, snk)
@@ -427,7 +467,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	}
 	publishCommitBytes(em, snk)
 	if len(quarantined) > 0 {
-		em.completedExcept(resources, pipeline.QuarantinedResources(quarantined))
+		em.completedExcept(resources, quarantined)
 	} else {
 		em.completed(resources)
 	}
