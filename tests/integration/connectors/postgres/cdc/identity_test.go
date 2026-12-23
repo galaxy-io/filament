@@ -377,3 +377,70 @@ func TestPostgresContinuousStopsOnIdentityIndexWithoutKey(t *testing.T) {
 		})
 	}
 }
+
+// A leaf partition that loses its replica identity while a stream runs, set to
+// NOTHING or with its identity index dropped, logs its inserts still. Postgres
+// rejects its updates and deletes, so the stream has nothing to refuse and
+// keeps applying the inserts.
+func TestPostgresContinuousKeepsInsertsWhenLeafLosesIdentity(t *testing.T) {
+	pg := testcontainers.SharedPostgresCDC(t)
+	for _, tc := range []struct {
+		name, table, setup, change string
+	}{
+		{"nothing", "continuous_leaf_nothing", "", `ALTER TABLE continuous_leaf_nothing_eu REPLICA IDENTITY NOTHING;`},
+		{
+			"dropped index", "continuous_leaf_dropped",
+			`CREATE UNIQUE INDEX continuous_leaf_dropped_eu_key ON continuous_leaf_dropped_eu (region, id, code);
+				ALTER TABLE continuous_leaf_dropped_eu REPLICA IDENTITY USING INDEX continuous_leaf_dropped_eu_key;`,
+			`DROP INDEX continuous_leaf_dropped_eu_key;`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			create, _ := identityTable(tc.table, true)
+			if _, err := pg.Pool().Exec(ctx, create+tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			src := pgsource.New()
+			if err := src.Configure(ctx, filament.NewConfig(map[string]any{
+				"dsn": pg.DSN(), "replication": "cdc", "snapshot_mode": "none",
+			})); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = src.Teardown(context.Background()) }()
+			session, err := src.OpenStream(ctx, filament.StreamOpenOpts{
+				Resources:      []string{tc.table},
+				Attempt:        filament.AttemptRef{RunID: "run", ExecutionID: "execution", StreamID: tc.table, Generation: 1, Token: 1},
+				CheckAuthority: func(context.Context) error { return nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close(context.Background()) }()
+			out := &continuousCollector{}
+			defer out.Release()
+			// The first change sends the relation, so the identity change
+			// makes Postgres send it again.
+			if _, err := pg.Pool().Exec(ctx, `UPDATE `+tc.table+` SET code = 'c' WHERE id = 2`); err != nil {
+				t.Fatal(err)
+			}
+			coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 1, MaxWait: 5 * time.Second})
+			if err != nil {
+				t.Fatalf("Read before the identity change = %v", err)
+			}
+			if err := session.Acknowledge(ctx, coverage); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pg.Pool().Exec(ctx, tc.change+`INSERT INTO `+tc.table+` VALUES ('eu', 3, 'd')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 2, MaxWait: 5 * time.Second}); err != nil {
+				t.Fatalf("Read after the identity change = %v", err)
+			}
+			if got := testutil.DataRecords(out.Records); len(got) != 2 {
+				t.Fatalf("read %d changes, want the update and the insert: %#v", len(got), got)
+			}
+		})
+	}
+}

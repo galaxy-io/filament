@@ -310,3 +310,50 @@ func TestLeafIdentityWithoutKeyStopsTheStream(t *testing.T) {
 		t.Fatalf("failed catalog read = %v, want it to fail the run", err)
 	}
 }
+
+// A TOAST repair can hold the pool's only connection, so the session puts the
+// leaf check off until the repair ends, which holds the read's cut meanwhile. A
+// change past the floor read before the check is failed by the check, so the
+// held read is never kept. One a baseline replaces is not.
+func TestDeferredLeafCheckFailsTheChangeItLetThrough(t *testing.T) {
+	const (
+		table  = "t"
+		update = "U\x00\x00\x00\x01N\x00\x02t\x00\x00\x00\x012t\x00\x00\x00\x01a"
+	)
+	newRun := func() *pgCDCRun {
+		run := &pgCDCRun{
+			sink: &collectInlet{}, schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{},
+			tracked: map[string]*cdcTable{table: {pks: []string{"id"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
+				{Name: "id", Logical: rowmodel.LogicalInt64, Native: "int8"}, {Name: "code", Logical: rowmodel.LogicalString, Native: "text"},
+			}}}},
+		}
+		run.rememberRelation(&pglogrepl.RelationMessage{RelationID: 1, Namespace: "public", RelationName: table, ReplicaIdentity: 'd', Columns: []*pglogrepl.RelationMessageColumn{
+			{Name: "id", DataType: 20, Flags: 1}, {Name: "code", DataType: 25},
+		}})
+		return run
+	}
+	leaf := errors.New("replica identity index of partition public.t_1 leaves out primary-key column \"id\"")
+	refuse := func(context.Context, string) (error, error) { return leaf, nil }
+
+	run := newRun()
+	session := &walSession{decoder: run, repair: &toastWindow{}}
+	if err := session.settle(t.Context(), 0); err != nil || len(run.unchecked) != 1 {
+		t.Fatalf("settle under a repair = %v with %d pending, want the check put off", err, len(run.unchecked))
+	}
+	if _, err := run.process([]byte(update), 0x10); err != nil {
+		t.Fatalf("update before the check = %v", err)
+	}
+	if err := run.checkLeaves(t.Context(), refuse); !errors.Is(err, leaf) {
+		t.Fatalf("check after the update = %v, want the leaf identity refused", err)
+	}
+
+	run = newRun()
+	run.anchors = map[string]pgSnapshot{}
+	run.unanchor(table)
+	if _, err := run.process([]byte(update), 0x10); err != nil {
+		t.Fatalf("update a baseline replaces = %v", err)
+	}
+	if err := run.checkLeaves(t.Context(), refuse); err != nil {
+		t.Fatalf("check after an update a baseline replaces = %v", err)
+	}
+}

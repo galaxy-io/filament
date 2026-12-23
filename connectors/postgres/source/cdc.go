@@ -92,6 +92,10 @@ type cdcRelation struct {
 	// or key change would arrive without the old key. Like drift, it fails the
 	// first change a baseline does not replace.
 	identity error
+	// unchecked says checkLeaves has not yet read the catalog identities behind
+	// this layout. readUnchecked says a change past the floor was read from it
+	// meanwhile, which the check then fails if it refuses the identity.
+	unchecked, readUnchecked bool
 	// provisional marks a layout that no applied change was read from, so the
 	// one that follows may differ.
 	provisional bool
@@ -360,7 +364,7 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 				if err != nil {
 					return err
 				}
-				if err := run.checkLeaves(ctx, s.identityRefusal); err != nil {
+				if err := run.checkLeaves(ctx, s.streamIdentityRefusal); err != nil {
 					return err
 				}
 				if committed != 0 {
@@ -649,7 +653,7 @@ const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a uni
 // table may have REPLICA IDENTITY NOTHING, since its leaves log the rows.
 func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string) error {
 	for _, resource := range resources {
-		refusal, err := s.identityRefusal(ctx, resource)
+		refusal, err := s.identityRefusal(ctx, resource, false)
 		if err != nil {
 			return err
 		}
@@ -662,8 +666,10 @@ func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string)
 
 // identityRefusal returns why the replica identities of resource, or of one of
 // its leaf partitions, cannot carry its key, or nil when they can. err reports
-// a failed catalog read.
-func (s *Source) identityRefusal(ctx context.Context, resource string) (refusal, err error) {
+// a failed catalog read. A running stream refuses only an identity index that
+// leaves out a key column. A relation left with no replica identity still logs
+// its inserts, and Postgres rejects its updates and deletes.
+func (s *Source) identityRefusal(ctx context.Context, resource string, streaming bool) (refusal, err error) {
 	pks, err := s.lookupPrimaryKey(ctx, s.schema, resource)
 	if err != nil {
 		return nil, fmt.Errorf("postgres cdc: primary key of %s: %w", resource, err)
@@ -680,10 +686,13 @@ func (s *Source) identityRefusal(ctx context.Context, resource string) (refusal,
 		if !id.root {
 			table = "partition " + id.namespace + "." + id.relation + " of " + table
 		}
-		if id.kind == "n" && !id.partitioned {
+		if id.kind == "n" && !id.partitioned && !streaming {
 			return fmt.Errorf("postgres cdc: %s has REPLICA IDENTITY NOTHING, so Postgres would reject its updates and deletes once it is published; %s", table, identityFix), nil
 		}
 		if id.kind != "i" {
+			continue
+		}
+		if id.index == "" && streaming {
 			continue
 		}
 		if id.index == "" {
@@ -697,6 +706,11 @@ func (s *Source) identityRefusal(ctx context.Context, resource string) (refusal,
 		}
 	}
 	return nil, nil
+}
+
+// streamIdentityRefusal is identityRefusal for a running stream.
+func (s *Source) streamIdentityRefusal(ctx context.Context, resource string) (refusal, err error) {
+	return s.identityRefusal(ctx, resource, true)
 }
 
 // replicaIdentity is the replica identity of one relation a table's changes
@@ -1236,6 +1250,7 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 			rel.keys, rel.tracked = nil, rel.drift != nil
 		}
 		rel.identity = rel.identityOmitsKey()
+		rel.unchecked = true
 		r.unchecked = append(r.unchecked, rel)
 	}
 	r.relations[msg.RelationID] = rel
@@ -1260,6 +1275,7 @@ func (r *pgCDCRun) push(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData, 
 	if rel.identity != nil {
 		return rel.identity
 	}
+	rel.readUnchecked = rel.readUnchecked || rel.unchecked
 	return r.append(rel, tuple, fallback, op, pos)
 }
 
@@ -1379,16 +1395,23 @@ func (rel *cdcRelation) identityOmitsKey() error {
 // without the delete of its old key. Like identityOmitsKey, a refused identity
 // fails the first change a baseline does not replace. Call it after each
 // message is processed and before the next, which a RELATION message precedes.
+// A caller that must put the check off calls it before anything it read
+// meanwhile is kept: a change past the floor read from an unchecked layout
+// fails the check instead.
 func (r *pgCDCRun) checkLeaves(ctx context.Context, refusal func(context.Context, string) (error, error)) error {
 	pending := r.unchecked
 	r.unchecked = nil
 	for _, rel := range pending {
+		rel.unchecked = false
 		if rel.identity != nil {
 			continue
 		}
 		refused, err := refusal(ctx, rel.message.RelationName)
 		if err != nil {
 			return fmt.Errorf("postgres cdc: check replica identities of %s.%s: %w", rel.message.Namespace, rel.message.RelationName, err)
+		}
+		if refused != nil && rel.readUnchecked {
+			return refused
 		}
 		rel.identity = refused
 	}

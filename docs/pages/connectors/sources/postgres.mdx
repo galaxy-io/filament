@@ -334,8 +334,8 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - `REPLICA IDENTITY DEFAULT` and `FULL` include it. So does `USING INDEX` on a unique index with every primary-key column as a key column. PostgreSQL doesn't log an index's `INCLUDE` columns, so a primary-key column there doesn't count.
     - A run refuses a table whose identity index leaves out a primary-key column, before it changes the publication or reads the slot. A delete from that table couldn't remove its row, and a key change would leave the old row behind.
     - A run also refuses a table with `REPLICA IDENTITY NOTHING` or a dropped identity index. PostgreSQL rejects updates and deletes on such a table once it is published, so your application's writes would fail.
-    - A stream that is running when a table's identity index changes to leave out a primary-key column stops at the table's next change. A leaf partition's identity change can go unnoticed for longer, as described under Partitioned tables.
-    - A table that is set to `REPLICA IDENTITY NOTHING`, or whose identity index is dropped, while a stream is running gives the stream no change to stop on. PostgreSQL rejects the table's updates and deletes, so only its inserts reach the destination.
+    - A stream that is running when a table's or leaf partition's identity index changes to leave out a primary-key column stops at the table's next change.
+    - A table or leaf partition that is set to `REPLICA IDENTITY NOTHING`, or whose identity index is dropped, while a stream is running gives the stream no change to stop on. PostgreSQL rejects the table's updates and deletes, so only its inserts reach the destination.
     - To recover, set a supported identity and resync the table. The changes made in between can't be applied. A continuous resync into Iceberg empties the destination table first. For other destinations, empty the table yourself before the resync.
 
     **TOAST columns**
@@ -371,8 +371,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - A managed publication sets `publish_via_partition_root`, so changes arrive under the parent's name. An administrator's publication must set it too.
     - Each leaf partition's own replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the publication whole.
     - A run refuses a leaf whose identity index leaves out a primary-key column, or that has no replica identity, as it does a table. The parent itself may have `REPLICA IDENTITY NOTHING`.
-    - PostgreSQL can report the root's identity for a leaf's changes, so a running stream may not see a leaf's identity change. It stops at the first update or delete whose old row lacks the key. Until then inserts still apply. An update that changes the key but not the index's key columns logs no old row, so it applies as an update of the new key and leaves the old row behind.
-    - Stop the stream before you change a leaf's identity index. The next start checks every leaf.
+    - PostgreSQL reports the root's identity for a leaf's changes. A running stream reads every leaf's identity again each time PostgreSQL resends the table's layout, which it does after a leaf changes.
 
     **Partition maintenance that bypasses the change stream**
 
