@@ -1,7 +1,8 @@
 resources:
-  # Reports end at the day before the run and re-read seven days, which covers
-  # properties and search types that Google finalizes at different speeds. One
-  # watermark spans every property, so it is saved only after all are read.
+  # Google requires endDate, so a far date leaves the window open and each run
+  # reads through the latest finalized day. Runs re-read seven days, because
+  # properties and search types finalize at different speeds. One watermark
+  # spans every property, so it is saved only after all are read.
 
   # Each target resource pairs every verified property with the search types a report accepts.
   - name: all_type_targets
@@ -43,6 +44,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date]
     response:
@@ -54,8 +56,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_by_date.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -75,6 +75,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, country]
     response:
@@ -86,8 +87,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_by_country.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -108,6 +107,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, device]
     response:
@@ -119,8 +119,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_by_device.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -141,6 +139,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, page]
     response:
@@ -152,8 +151,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_by_page.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -174,6 +171,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, query]
     response:
@@ -185,8 +183,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_by_query.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -207,6 +203,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, query, page, country, device]
     response:
@@ -218,8 +215,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -243,6 +238,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, country, device]
     response:
@@ -254,8 +250,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_site_report.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
@@ -277,6 +271,7 @@ resources:
       encoding: json
       template:
         startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
         type: "{{ parent.search_type }}"
         dimensions: [date, page, country, device]
     response:
@@ -288,8 +283,6 @@ resources:
       cursor_field: date
       checkpoint_key: search_analytics_page_report.date
       start_param: startDate
-      end_param: endDate
-      end_lag_seconds: 86400
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"

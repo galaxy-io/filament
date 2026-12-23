@@ -107,11 +107,11 @@ reads.
 
 The first incremental run reads from `start_date`. Later runs continue from the
 latest `date` and reread the seven days before it, so write with **incremental
-upsert**. Each run ends at the day before it started, in UTC. A full read covers
+upsert**. Each run reads through the latest finalized day. A full read covers
 the whole window from `start_date` every time.
 
 Each report keeps one position for all sites, saved only after every site has
-been read. A failed run starts again from the previous position. A site
+been read. A failed report starts again from the previous position. A site
 you verify later starts from the shared position, and moving `start_date` earlier
 has no effect on a report that has already run. Run a full read to load the older
 days in either case.

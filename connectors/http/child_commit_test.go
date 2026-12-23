@@ -37,7 +37,7 @@ resources:
     primary_key: [account, day]
     body:
       encoding: json
-      template: {start: "2026-01-01"}
+      template: {start: "2026-01-01", end: "2099-12-31"}
     records: $
     pagination: none
     fields:
@@ -46,7 +46,6 @@ resources:
     incremental:
       cursor_field: day
       start_param: start
-      end_param: end
       inject_into: body
       comparator: time
       value_date_format: "2006-01-02"
