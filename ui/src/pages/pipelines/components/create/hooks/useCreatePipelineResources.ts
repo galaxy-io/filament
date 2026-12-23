@@ -41,6 +41,8 @@ import { useValidatePipelineQuery } from "@/api/queries/capabilities";
 import { useDiscoverResourcesQuery, useGetResourceColumnsQuery } from "@/api/queries/connectors";
 import { PROBE_QUERY_OPTIONS } from "@/api/queries/constants";
 
+import { getErrorMessage } from "@/utils/errors";
+
 export const useCreatePipelineResources = (state: CreatePipelineModalState, isOpen: boolean) => {
   const source = state.sourceConnection;
   const connectionId = source?.id ?? "";
@@ -242,7 +244,7 @@ export const useCreatePipelineResources = (state: CreatePipelineModalState, isOp
       );
     }
     const graphErrors = [
-      ...(validationError ? [validationError.message] : []),
+      ...(validationError ? [getErrorMessage(validationError, "Failed to validate pipeline")] : []),
       ...(validation?.errors ?? []).map((error) => error.message),
     ];
     return Object.fromEntries(

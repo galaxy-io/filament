@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"reflect"
 
@@ -14,8 +15,10 @@ import (
 // savedConnectionConfig builds the config a request against a saved
 // connection runs with: the saved config with the request's values laid over
 // it. The saved secrets are filled in only while every connection field still
-// matches the saved connection; once the request changes one, the caller must
-// supply the secrets again.
+// matches the saved connection. Once the request changes one, the caller must
+// supply the secrets again. A request that changes a connection field or
+// supplies a secret reaches settings use on the connection does not cover, so
+// it also needs update on the connection or create on connections.
 func (a *Server) savedConnectionConfig(ctx context.Context, conn filament.Connection, kind ingestionv1.ConnectorKind, requested map[string]any) (map[string]any, error) {
 	schema, err := a.schemaFor(ctx, kind, conn.Connector)
 	if err != nil {
@@ -24,12 +27,32 @@ func (a *Server) savedConnectionConfig(ctx context.Context, conn filament.Connec
 		return nil, connectorError(err)
 	}
 	base := cloneConfigMap(conn.Config)
-	if changedConnectionField(schema, conn.Config, requested) == "" {
+	changed := changedConnectionField(schema, conn.Config, requested)
+	if field := cmp.Or(changed, suppliedSecretField(schema, requested)); field != "" {
+		if err := a.requireConnectionChange(ctx, conn.ID, field); err != nil {
+			return nil, err
+		}
+	}
+	if changed == "" {
 		if err := a.resolveConnectionSecrets(ctx, conn, base); err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 	}
 	return overlayConfig(base, requested), nil
+}
+
+// suppliedSecretField returns the first secret field the request gives a
+// value, or "". A secret can hold an endpoint, such as a DSN, so supplying one
+// counts as a change. A malformed secret counts too.
+func suppliedSecretField(schema filament.ConfigSchema, requested map[string]any) string {
+	secrets, err := extractSecretFields(schema.Fields, cloneConfigMap(requested), "", true)
+	if err != nil {
+		return "a secret"
+	}
+	if len(secrets) == 0 {
+		return ""
+	}
+	return secrets[0].path
 }
 
 // changedConnectionField returns the first connection field a request

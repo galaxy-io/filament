@@ -413,7 +413,7 @@ Each run takes these steps.
 | **Retries** | Alchemy reruns a failed attempt as many times as the function's **Retries** setting says, twice by default. An output that breaks the contract is never retried. When Alchemy is unreachable or asks for a retry, Filament tries the call up to 4 times under one idempotency key, so a resend replays the first result instead of running the function again. |
 | **Reruns** | The idempotency key belongs to one call, not to the run. The source keeps no checkpoint, so a new or retried run calls the function again from the start, and a function with side effects repeats them on every run. |
 | **Events** | The source publishes no `batch.function_invoked` or `batch.function_failed` facts. Those come from transform steps. A failed call fails the run with the function's error. |
-| **Tenant** | Filament finds and calls the function as the pipeline's tenant. [Alchemy configuration](/pages/guides/deployment/configuration#alchemy) covers the headers it sends behind an authenticating proxy. |
+| **Tenant** | Alchemy answers in the one tenant it serves. [Alchemy configuration](/pages/guides/deployment/configuration#alchemy) covers the token Filament sends when Alchemy is behind an authenticating gateway. |
 
 **Connection test**
 

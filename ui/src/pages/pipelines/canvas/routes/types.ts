@@ -16,6 +16,9 @@ export interface PipelineCanvasRoute {
   transformStepCount: number;
   issues: string[];
   isInvalid: boolean;
+  isDiscovered: boolean;
+  schemaStatus: string | undefined;
+  groupSchemaStatus: string | undefined;
   verdict: EdgeValidation | undefined;
 }
 
