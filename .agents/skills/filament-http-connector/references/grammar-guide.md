@@ -260,8 +260,12 @@ Types: `string bool int16 int32 int64 float32 float64 decimal date time timestam
 
 Use strings for opaque IDs, including long numeric identifiers. Use typed
 numeric columns for quantities and `timestamptz` for timestamps with offsets.
-`timestamptz` parses ISO 8601 strings only. Epoch seconds or milliseconds,
-quoted or not, belong in an `int64` column.
+`timestamp` and `timestamptz` accept ISO 8601 strings and Unix epoch numbers.
+Declare the API's unit with `{type: timestamptz, unit: milliseconds}` for
+numeric cursors and dates near 1970. Units are `seconds`,
+`milliseconds` and `microseconds`. Without a unit, numbers with absolute
+value below 10¹⁰ use seconds, below 10¹³ use milliseconds and larger values
+use microseconds. Cursor checkpoints use RFC3339.
 In expanded fields, nullable is `nullable: true`, not a `?` in `type`.
 Fixed decimal fields may set `rounding: half_even` with `precision` and `scale`
 to round excess fractional digits. Without it, values that exceed the declared
@@ -371,6 +375,7 @@ pagination:
     request: query.cursor                      # query.<name> | body.<path> | header.<name>
     more: has_more                             # optional has-more path
     null_terminates: true                      # optional
+    stop_on_empty: true                        # optional: stop on an empty records array
 pagination:
   offset: { offset: body.offset, limit: body.limit, page_size: 500 }  # both must share query.* or body.*
 pagination:
@@ -385,6 +390,10 @@ Cursor response paths use bare dot paths such as `records.cursor`, not the
 Explicit null requires `null_terminates: true`. A configured `more` flag takes
 precedence and a missing, null, or false flag stops pagination, so do not invent
 a has-more field. Cursor pagination does not stop merely because a page is short.
+Set `stop_on_empty: true` only when the API keeps returning a cursor on its
+final, empty page, for example Intercom's `/companies/scroll`. The walk then
+ends on a page whose records array is empty, before the cursor or `more` flag
+is read. Missing or null records do not end it.
 
 Body injection changes the cursor field while preserving rendered filters and
 selectors. Offset targets must both be in query or both in body. Verify page

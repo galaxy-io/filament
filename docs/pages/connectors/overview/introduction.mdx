@@ -39,6 +39,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [FRED](/pages/connectors/sources/fred) | `fred` | Yes | Full |
 | [GitHub](/pages/connectors/sources/github) | `github` | No | Full, incremental |
 | [GitLab](/pages/connectors/sources/gitlab) | `gitlab` | Yes | Full, incremental |
+| [Google Search Console](/pages/connectors/sources/google-search-console) | `google_search_console` | Yes | Full |
 | [Gong](/pages/connectors/sources/gong) | `gong` | Yes | Full |
 | [Granola](/pages/connectors/sources/granola) | `granola` | Yes | Full, incremental |
 | [HeyReach](/pages/connectors/sources/heyreach) | `heyreach` | Yes | Full |
@@ -61,6 +62,7 @@ A connector is a source or a sink. Sources read from a system, and sinks write t
 | [Reddit Ads](/pages/connectors/sources/reddit_ads) | `reddit_ads` | Yes | Full, incremental (reports) |
 | [Resend](/pages/connectors/sources/resend) | `resend` | Yes | Full |
 | [Sage Intacct](/pages/connectors/sources/sage_intacct) | `sage_intacct` | Yes | Full, incremental (selected resources) |
+| [SendGrid](/pages/connectors/sources/sendgrid) | `sendgrid` | Yes | Full, incremental |
 | [ServiceTitan](/pages/connectors/sources/servicetitan) | `servicetitan` | No | Full, Incremental |
 | [Shopify](/pages/connectors/sources/shopify) | `shopify` | No | Full, incremental |
 | [Slack](/pages/connectors/sources/slack) | `slack` | No | Full, incremental |
@@ -535,6 +537,15 @@ export const CONNECTORS = [
     "preview": true,
     "note": "Full, incremental (selected resources)",
     "icon": "https://cdn.getgalaxy.io/sources/source-icon-sage-light.svg"
+  },
+  {
+    "name": "SendGrid",
+    "id": "sendgrid",
+    "kind": "Source",
+    "href": "/pages/connectors/sources/sendgrid",
+    "preview": true,
+    "note": "Full, incremental",
+    "icon": "https://cdn.getgalaxy.io/sources/source-icon-sendgrid-light.svg"
   },
   {
     "name": "ServiceTitan",
