@@ -17,6 +17,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-databricks-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-databricks-light.svg",
 		Version:      "1",
+		Types:        typeProfile,
 		Config:       filament.ConfigSchema{Fields: connection.Fields()},
 		SchemaField:  "schema",
 		Capabilities: filament.SinkCapabilities{

@@ -13,6 +13,8 @@ IngestionV1RunStatus = typing.Union[
         "RUN_STATUS_PAUSED",
         "RUN_STATUS_PARTIAL",
         "RUN_STATUS_SCHEDULED",
+        "RUN_STATUS_AWAITING_REVIEW",
+        "RUN_STATUS_SCHEMA_REJECTED",
     ],
     typing.Any,
 ]

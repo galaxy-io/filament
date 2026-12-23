@@ -14,6 +14,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-clickhouse-light.svg",
 		Description:  "Column-oriented SQL database for online analytical processing, designed to aggregate and analyze large datasets for real-time applications.",
 		Version:      "2",
+		Types:        typeProfile,
 		Config: filament.ConfigSchema{Fields: append(clickhouseconnection.Fields(), filament.ConfigField{
 			Name: "database", Type: filament.FieldString, Default: clickhouseconnection.DefaultDatabase, Scope: filament.ScopePipeline,
 			Help: "Destination database. Empty defaults to the normalized source connection name.",

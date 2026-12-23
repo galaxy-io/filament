@@ -100,24 +100,29 @@ type cdcRelation struct {
 // cdcTable is one tracked resource: its primary key, catalog schema, and the row
 // writer changes are appended into (opened on first use).
 type cdcTable struct {
-	pks    []string
-	schema rowmodel.Schema
-	writer arrowbatch.RowWriter
+	// The copy can finish before WAL catches up. Before copyThrough (or
+	// throughout an unfinished copy), an update may have no predecessor.
+	anchorID    string
+	copyThrough pglogrepl.LSN
+	pks         []string
+	schema      rowmodel.Schema
+	writer      arrowbatch.RowWriter
 }
 
 type pgCDCRun struct {
-	sink      arrowbatch.Inlet
-	schema    string
-	resources []string
-	tracked   map[string]*cdcTable
-	relations map[uint32]*cdcRelation
-	seq       uint64
-	emitted   int
-	limit     int
-	limited   bool
-	inTxn     bool
-	lastLSN   pglogrepl.LSN
-	floors    map[string]cdcPosition
+	partialUpdates map[string]bool
+	sink           arrowbatch.Inlet
+	schema         string
+	resources      []string
+	tracked        map[string]*cdcTable
+	relations      map[uint32]*cdcRelation
+	seq            uint64
+	emitted        int
+	limit          int
+	limited        bool
+	inTxn          bool
+	lastLSN        pglogrepl.LSN
+	floors         map[string]cdcPosition
 	// retains names the tables whose destination keeps its rows when a
 	// baseline starts over. Before such a table's anchor its deletes still
 	// apply, and nothing else does.
@@ -1075,6 +1080,10 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 	if err != nil {
 		return 0, fmt.Errorf("postgres cdc: decode pgoutput at %s: %w", walStart, err)
 	}
+	return r.processMessage(msg, walStart)
+}
+
+func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
 	switch msg := msg.(type) {
 	case *pglogrepl.BeginMessage:
 		r.inTxn = true
@@ -1108,6 +1117,12 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 			}
 			return 0, nil
 		}
+		// K carries identity columns only. Nulls outside the key are
+		// placeholders and must never stand in for unchanged values.
+		var fallback *pglogrepl.TupleData
+		if msg.OldTupleType == pglogrepl.UpdateMessageTupleTypeOld {
+			fallback = msg.OldTuple
+		}
 		if msg.OldTuple != nil {
 			// A key change is a delete of the old row and an insert of the new one.
 			oldKey, err := rel.keyOf(msg.OldTuple)
@@ -1119,13 +1134,22 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 				return 0, err
 			}
 			if !slices.Equal(oldKey, newKey) {
+				// The insert cannot inherit from the new key. Fail before
+				// emitting the delete, unless this change is baseline-covered.
+				if rel.drift == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
+					for _, i := range rel.cols {
+						if i >= 0 && msg.NewTuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) {
+							return 0, rel.missingToast(i, walStart)
+						}
+					}
+				}
 				if err := r.push(rel, msg.OldTuple, nil, rowmodel.OpDelete, walStart); err != nil {
 					return 0, err
 				}
 				op = rowmodel.OpInsert
 			}
 		}
-		if err := r.push(rel, msg.NewTuple, msg.OldTuple, op, walStart); err != nil {
+		if err := r.push(rel, msg.NewTuple, fallback, op, walStart); err != nil {
 			return 0, err
 		}
 	case *pglogrepl.DeleteMessage:
@@ -1227,11 +1251,18 @@ func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData
 	if err != nil {
 		return err
 	}
-	if err := rel.appendTuple(w, tuple, fallback, op); err != nil {
+	meta := rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq + 1}
+	table := rel.message.RelationName
+	anchor := r.tracked[table].anchorID
+	partial := r.partialUpdates[table] && anchor != "" && r.inTxn && r.commitLSN != 0
+	if partial {
+		meta.Position = rowmodel.MutationPosition{Baseline: anchor, Commit: uint64(r.commitLSN)}
+	}
+	if err := rel.appendTuple(w, tuple, fallback, &meta, partial, pos.change); err != nil {
 		return err
 	}
 	r.seq++
-	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq}); err != nil {
+	if err := w.EndRow(meta); err != nil {
 		return err
 	}
 	r.emitted++
@@ -1347,25 +1378,38 @@ func (rel *cdcRelation) keyOf(tuple *pglogrepl.TupleData) ([]string, error) {
 	return key, nil
 }
 
+func materialized(old *pglogrepl.TupleData, i int) bool {
+	return old != nil && i < len(old.Columns) && old.Columns[i].DataType != pglogrepl.TupleDataTypeToast
+}
+
+func (rel *cdcRelation) missingToast(i int, lsn pglogrepl.LSN) error {
+	return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value at %s; resync the table for retained changes or set REPLICA IDENTITY FULL for future updates", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, lsn)
+}
+
 // appendTuple appends the tuple's values in schema order. An unchanged TOAST
 // column takes its value from fallback (the old tuple); a delete appends only the
 // key columns, which it must carry, and nulls the rest.
-func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation) error {
+func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, meta *rowmodel.Meta, partial bool, lsn pglogrepl.LSN) error {
 	if err := rel.complete(tuple); err != nil {
 		return err
 	}
 	for f, i := range rel.cols {
-		if i < 0 || (op == rowmodel.OpDelete && !slices.Contains(rel.keys, i)) {
+		if i < 0 || (meta.Op == rowmodel.OpDelete && !slices.Contains(rel.keys, i)) {
 			w.Null()
 			continue
 		}
 		col := tuple.Columns[i]
-		if op == rowmodel.OpDelete && col.DataType == pglogrepl.TupleDataTypeNull {
+		if meta.Op == rowmodel.OpDelete && col.DataType == pglogrepl.TupleDataTypeNull {
 			return rel.keyNotLogged(i)
 		}
 		if col.DataType == pglogrepl.TupleDataTypeToast {
-			if fallback == nil || len(fallback.Columns) != len(tuple.Columns) || fallback.Columns[i].DataType == pglogrepl.TupleDataTypeToast {
-				return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value; set REPLICA IDENTITY FULL", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName)
+			if !materialized(fallback, i) {
+				if !partial || meta.Op != rowmodel.OpUpdate || slices.Contains(rel.keys, i) {
+					return rel.missingToast(i, lsn)
+				}
+				meta.Unchanged = append(meta.Unchanged, f)
+				w.Null()
+				continue
 			}
 			col = fallback.Columns[i]
 		}

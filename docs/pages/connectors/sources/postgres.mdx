@@ -340,7 +340,12 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     **TOAST columns**
 
-    - An update that carries an unchanged TOAST column with no old value is an error. Set `REPLICA IDENTITY FULL` on that table.
+    - PostgreSQL can omit an unchanged value stored out of line, even when the column is required. An omitted value means the previous value still applies.
+    - Continuous CDC merge with `snapshot_mode=initial` supports unchanged fields on PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake, Redshift and Iceberg. The primary key must stay the same and the resource must have no transformations. Both Iceberg update modes support unchanged string and binary fields, including JSON and bytea.
+    - SQL destinations stage which fields each update omitted. For each key they keep the last assignment to each field, including an explicit `NULL`. They read remaining values from the destination in the merge transaction. Allow read access to the destination and space for temporary tables. Iceberg can also use local temporary disk space.
+    - During the initial copy, Filament can read omitted fields by primary key from a short PostgreSQL snapshot. For SQL destinations it can also do this when replaying WAL that existed at session startup. Filament waits for the log to account for those versions or confirm a later delete before checkpointing. This can extend a write beyond its configured targets.
+    - Keep the destination in sync. If a required previous row is missing or ambiguous, the write stops. Changes-only streams, bounded CDC, append writes, key changes, transformed tables and other destinations still need complete values. Set `REPLICA IDENTITY FULL` on affected tables before those updates occur.
+    - Changing replica identity does not repair retained WAL. For a blocked continuous stream with an initial copy, resync the affected table to read it from a fresh baseline. Iceberg empties that table first.
   </Accordion>
 
   <Accordion title="Partitioned tables">

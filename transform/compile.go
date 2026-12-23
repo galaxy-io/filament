@@ -44,7 +44,10 @@ func Compile(def *Definition, in rowmodel.Schema, opts ...Option) (*Plan, error)
 // produce, whether or not the whole definition did. A builder shows those
 // while the author is mid-edit.
 func Analyze(def *Definition, in rowmodel.Schema, opts ...Option) (*Plan, Analysis, error) {
-	c := compiler{layout: in.Clone(), typeIndex: map[string]int{}}
+	c := compiler{layout: in.Clone(), typeIndex: map[string]int{}, origins: make(map[string]string, len(in.Fields))}
+	for _, f := range in.Fields {
+		c.origins[f.Name] = f.Name
+	}
 	for _, opt := range opts {
 		opt(&c)
 	}
@@ -57,13 +60,19 @@ func Analyze(def *Definition, in rowmodel.Schema, opts ...Option) (*Plan, Analys
 	if err := c.errs.asError(); err != nil {
 		return nil, analysis, err
 	}
-	return newPlan(in, c.layout, c.ops), analysis, nil
+	plan := newPlan(in, c.layout, c.ops)
+	plan.outputs = make(map[string]string, len(c.origins))
+	for name, origin := range c.origins {
+		plan.outputs[origin] = name
+	}
+	return plan, analysis, nil
 }
 
 // compiler walks the steps while carrying the schema as each step leaves it.
 // Ops record column indices against that working layout, and Apply mutates
 // its frame in the same order, so the indices line up at run time.
 type compiler struct {
+	origins   map[string]string // current name to source name
 	layout    rowmodel.Schema
 	ops       []op
 	errs      Errors
@@ -138,6 +147,11 @@ func (c *compiler) rename(path string, m map[string]string) {
 		renamed[to] = i
 	}
 	for to, i := range renamed {
+		from := c.layout.Fields[i].Name
+		if origin, ok := c.origins[from]; ok {
+			delete(c.origins, from)
+			c.origins[to] = origin
+		}
 		c.layout.Fields[i].Name = to
 	}
 }
@@ -155,6 +169,7 @@ func (c *compiler) drop(path string, names []string) {
 			c.errs.addf(fmt.Sprintf("%s[%d]", path, j), "cannot drop primary key column %q", name)
 			continue
 		}
+		delete(c.origins, name)
 		c.layout.Fields = slices.Delete(c.layout.Fields, i, i+1)
 		c.ops = append(c.ops, dropOp{idx: i})
 	}

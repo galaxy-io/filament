@@ -12,4 +12,5 @@ export interface IngestionV1GetRunRequest {
     /** Define the timeout, in ms */
     "Connect-Timeout-Ms"?: Filament.ConnectTimeoutHeader;
     runId?: string;
+    includeSchemaHistory?: boolean;
 }

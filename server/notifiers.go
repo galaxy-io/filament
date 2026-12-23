@@ -23,10 +23,14 @@ func (a *Server) CreatePipelineNotifier(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	id := uuid.NewString()
+	if err := ownNotifierRefs(refs, string(tenant), id); err != nil {
+		return nil, err
+	}
 	if err := a.validateNotifierConfig(ctx, string(tenant), n.GetNotificationType(), cfg, refs); err != nil {
 		return nil, err
 	}
-	n.Id, n.TenantId, n.PipelineId = uuid.NewString(), string(tenant), req.Msg.GetPipelineId()
+	n.Id, n.TenantId, n.PipelineId = id, string(tenant), req.Msg.GetPipelineId()
 	written, err := a.storeNotifierSecretFields(ctx, string(tenant), n, cfg, refs, false)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
@@ -68,6 +72,9 @@ func (a *Server) UpdatePipelineNotifier(ctx context.Context, req *connect.Reques
 	if stored.GetNotificationType() != n.GetNotificationType() {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("notification type cannot change"))
 	}
+	if err := ownNotifierRefs(refs, string(tenant), stored.GetId()); err != nil {
+		return nil, err
+	}
 	if err := a.validateNotifierConfig(ctx, string(tenant), n.GetNotificationType(), cfg, refs); err != nil {
 		return nil, err
 	}
@@ -89,7 +96,7 @@ func (a *Server) UpdatePipelineNotifier(ctx context.Context, req *connect.Reques
 		a.deleteSecretRefs(ctx, written)
 		return nil, notifierStoreError(err)
 	}
-	a.deleteReplacedSecretRefs(ctx, stored.GetSecretRefs(), saved.GetSecretRefs())
+	a.deleteReplacedSecretRefs(ctx, ownedNotifierRefs(stored.GetSecretRefs(), string(tenant), stored.GetId()), saved.GetSecretRefs())
 	return connect.NewResponse(&ingestionv1.UpdatePipelineNotifierResponse{Notifier: saved}), nil
 }
 
@@ -119,7 +126,7 @@ func (a *Server) DeletePipelineNotifier(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, notifierStoreError(err)
 	}
-	a.deleteSecretRefs(ctx, mapValues(n.GetSecretRefs()))
+	a.deleteSecretRefs(ctx, mapValues(ownedNotifierRefs(n.GetSecretRefs(), string(tenant), n.GetId())))
 	return connect.NewResponse(&ingestionv1.DeletePipelineNotifierResponse{}), nil
 }
 

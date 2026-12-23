@@ -45,7 +45,7 @@ same destination tables.
 | `ssl_mode` | Connection | `prefer` | TLS verification: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` |
 | `schema` | Pipeline | `public` | Destination schema |
 | `mode` | Pipeline | `typed` | Destination table mode. `typed` is the only value. |
-| `schema_evolution` | Pipeline | `disabled` | Use `strict` to block schema differences or `nullable_add` to permit nullable column additions. |
+| `schema_evolution` | Pipeline | `disabled` | `strict` blocks drift. `nullable_add` allows nullable additions. `safe_widen` also allows lossless widening. |
 
 A `schema` left empty is defaulted by the server to the normalized source
 connection name. `Open` sizes a pgx pool to at least the run's snapshot
@@ -76,12 +76,33 @@ With `schema_evolution` disabled, `EnsureSchema` runs per resource before extrac
 
 1. `CREATE TABLE IF NOT EXISTS` with columns from the source schema, a primary
    key from the source's key fields, and `NOT NULL` from field nullability.
-2. `TRUNCATE`, only for replace. Append preserves existing rows. Upsert and
-   merge preserve resumable state.
-3. `ADD COLUMN IF NOT EXISTS` for each column, so new source fields appear on
-   existing tables. Evolution is add-only. Type changes, dropped columns, and
-   nullability changes are not applied. An incompatible type change fails later
-   when a write cannot cast the value.
+2. `ADD COLUMN IF NOT EXISTS` for new source fields. For replacement tables,
+   this step runs at publication so a new required column can be added after
+   the table is emptied. Evolution is add-only. Type changes, dropped columns
+   and nullability changes are not applied.
+
+**Full replacement**
+
+Filament copies replacement batches into private PostgreSQL temporary tables.
+The role needs the database `TEMPORARY` privilege. Allow space for the staged
+rows and an extra copy into the destination. Encoding can run in parallel,
+but the staging writes share one connection.
+
+Each staging `COPY` commits independently. No transaction stays open between
+batches. The temporary tables belong to one PostgreSQL session, so use a
+direct connection or a pooler in session mode. Transaction pooling cannot
+guarantee access to the same temporary tables. If the staging session is
+lost before publication, the job must retry and the previous rows remain
+available.
+
+At commit, Filament takes exclusive locks in table name order, rechecks any
+configured schema policy, truncates each successful target and inserts its
+staged rows. A successful empty source clears its target. These operations
+share a transaction. With resource isolation enabled, a data or constraint
+error during staging or insertion rolls back that destination and keeps its
+previous rows. The remaining tables can still commit. A session error, failed
+savepoint rollback, deferred constraint failure at commit or exceeded failure
+limit rolls back all replacements.
 
 **Source keys with INCLUDE columns**
 
@@ -117,6 +138,11 @@ schema policy enabled, the run stops with `schema_blocked` instead.
 
 **Schema drift rules**
 
+Choose `safe_widen` to allow nullable additions and widen non-key signed
+integers, bounded varchar columns and bounded decimals. Decimal changes must
+preserve all whole and fractional digits. Widening can wait on locks or rewrite
+a large table. Approved changes can remain if a subsequent data load fails.
+
 Enable `strict` or `nullable_add` to compare the complete requested schema with
 the actual destination table before writing. Both policies create missing tables.
 For existing tables, `strict` blocks differences and `nullable_add` permits only
@@ -124,8 +150,8 @@ new nullable columns. Type, nullability, primary key, and removed field changes
 block with `schema_blocked`. Renames are treated as a removal and an addition.
 Column order may differ because writes name columns explicitly.
 
-The sink checks the entire diff before making changes. Permitted additions,
-verification, and any replace-mode truncation share one PostgreSQL transaction.
+The sink checks the entire diff before making changes. Permitted additions and
+verification share one PostgreSQL transaction. Replacement waits for commit.
 A rejected diff leaves that table and its rows unchanged. Reconciliation is per
 table, so earlier tables in a multi-resource run may already have been prepared.
 A retry inspects the actual table again and skips additions already committed.
@@ -182,7 +208,8 @@ runs report the schema error through their normal failure path.
 <Accordion title="Write mechanics and atomicity">
 
 Rows are encoded into PostgreSQL's binary `COPY` format directly from the Arrow
-columns. Replace and append batches copy into the destination table. Upserts
+columns. Append batches copy into the destination table. Replacement batches
+copy into private temporary tables until publication. Upserts
 copy into a per-connection temporary table and merge into the destination with
 `ON CONFLICT`, inside one transaction.
 
@@ -221,9 +248,9 @@ schema changes. Earlier committed boundaries remain visible. A confirmed
 rollback can establish clean shutdown. An uncertain commit response or failed
 rollback can block automatic restart.
 
-For bounded writes, `Abort` clears only non-resumable replace tables. Append,
-upsert, and merge tables retain durable rows. Cleanup attempts every eligible
-table and reports all failures.
+For bounded writes, `Abort` rolls back any pending publication and closes
+the session to discard staged replacements. Append,
+upsert and merge tables retain durable rows.
 
 Delivery remains at least once. A crash after destination commit but before
 certificate persistence can cause replay. Append can duplicate rows in that
