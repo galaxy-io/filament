@@ -988,3 +988,118 @@ func TestLogSessionGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestDrainAfterCertifiedBaseline(t *testing.T) {
+	ctx := t.Context()
+	transport := &fakeTransport{events: make(chan fakeEvent, 8)}
+	turn := &pendingTurn{pending: true}
+	calls := 0
+	s := newPolledLogSession(t, transport, turn, nil, logPos(5), true, func(o *LogSessionOptions[fakeEvent]) {
+		o.Activated = nil
+		o.CurrentHead = func(context.Context) (filament.Position, error) {
+			calls++
+			return logPos(9), nil
+		}
+	})
+	check := func(want bool) {
+		t.Helper()
+		if done, err := s.DrainComplete(ctx); err != nil || done != want {
+			t.Fatalf("done=%v err=%v, want %v", done, err, want)
+		}
+	}
+	out := &controlLog{}
+	check(false)
+	c, err := s.Read(ctx, out, quick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.pending = false
+	if _, err := s.DrainComplete(ctx); !errors.Is(err, stream.ErrAcknowledgementPending) || calls != 0 {
+		t.Fatalf("before baseline acknowledgement: calls=%d err=%v", calls, err)
+	}
+	if err := s.Acknowledge(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	for _, e := range []fakeEvent{{'S', 7}, {'B', 8}, {'R', 9}, {'C', 10}, {'S', 11}} {
+		transport.events <- e
+	}
+	for _, want := range []string{"7", "10"} {
+		c, err = s.Read(ctx, out, filament.Boundary{MaxBytes: 4000, MaxRecords: 100, MaxWait: time.Second})
+		if err != nil || string(c.Positions[logDomain].Value) != want {
+			t.Fatalf("want commit %s, got %+v err=%v", want, c, err)
+		}
+		if err := s.Acknowledge(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		check(want == "10")
+	}
+	if calls != 1 {
+		t.Fatalf("sampled head %d times", calls)
+	}
+}
+
+func TestDrainKeepaliveProvesTargetWithoutProgress(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent, 2)}
+	s := newPolledLogSession(t, transport, nil, nil, logPos(9), true, func(o *LogSessionOptions[fakeEvent]) { o.Activated = nil })
+	ctx := t.Context()
+	if done, err := s.DrainComplete(ctx); done || err != nil {
+		t.Fatalf("initial done=%v err=%v", done, err)
+	}
+	transport.events <- fakeEvent{'K', 9}
+	transport.events <- fakeEvent{'S', 10}
+	c, err := s.Read(ctx, &controlLog{}, quick)
+	if err != nil || len(c.Positions) != 0 {
+		t.Fatalf("keepalive coverage=%v err=%v", c, err)
+	}
+	if done, err := s.DrainComplete(ctx); !done || err != nil {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+}
+
+func TestDrainAtOpeningHead(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		s := newPolledLogSession(t, &fakeTransport{}, nil, nil, logPos(5), true, func(o *LogSessionOptions[fakeEvent]) { o.Activated = nil; o.Fresh = fresh })
+		ctx := t.Context()
+		if done, err := s.DrainComplete(ctx); done == fresh || err != nil {
+			t.Fatalf("fresh=%v done=%v err=%v", fresh, done, err)
+		}
+		if !fresh {
+			continue
+		}
+		c, err := s.Read(ctx, &controlLog{}, quick)
+		if err != nil || string(c.Positions[logDomain].Value) != "5" {
+			t.Fatalf("start=%v err=%v", c, err)
+		}
+		if err := s.Acknowledge(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := s.DrainComplete(ctx); !done || err != nil {
+			t.Fatalf("done=%v err=%v", done, err)
+		}
+	}
+}
+
+func TestDrainIdleBaselineCertifiesStartOnce(t *testing.T) {
+	ctx := t.Context()
+	turn := &pendingTurn{pending: true}
+	s := newPolledLogSession(t, &fakeTransport{}, turn, nil, logPos(5), true, func(o *LogSessionOptions[fakeEvent]) {
+		o.Activated = nil
+		o.Fresh = true
+		o.CurrentHead = func(context.Context) (filament.Position, error) { return logPos(5), nil }
+	})
+	if done, err := s.DrainComplete(ctx); done || err != nil {
+		t.Fatalf("before window done=%v err=%v", done, err)
+	}
+	c, err := s.Read(ctx, &controlLog{}, quick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.pending = false
+	if err := s.Acknowledge(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.DrainComplete(ctx); !done || err != nil {
+		t.Fatalf("after window done=%v err=%v", done, err)
+	}
+}

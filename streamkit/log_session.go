@@ -156,6 +156,9 @@ type LogSession[E any] struct {
 	// awaited records that a read reached it.
 	await   filament.Position
 	awaited bool
+	// drainTarget takes over await after the last baseline is certified.
+	drainTarget filament.Position
+	windowRead  bool
 }
 
 // logPace shares reads between turns and the log while turns are pending.
@@ -199,7 +202,7 @@ type logAck struct {
 }
 
 var (
-	_ filament.StreamSession            = (*LogSession[struct{}])(nil)
+	_ filament.DrainableSession         = (*LogSession[struct{}])(nil)
 	_ filament.StreamMembershipObserver = (*LogSession[struct{}])(nil)
 )
 
@@ -244,6 +247,52 @@ func (s *LogSession[E]) Position() filament.Position { return s.position }
 // and the turn has nothing pending.
 func (s *LogSession[E]) CaughtUp() bool {
 	return !s.turnPending() && s.logCaughtUp()
+}
+
+// DrainComplete uses the opening head for a log-only run. Windows may
+// observe later writes, so after a baseline we sample a new head once.
+// Neither a quiet poll nor reaching the opening head during a window
+// proves that the final window's concurrent changes have been replayed.
+func (s *LogSession[E]) DrainComplete(ctx context.Context) (bool, error) {
+	if err := s.lifecycle.CheckRead(ctx); err != nil {
+		return false, err
+	}
+	if s.opts.Turn != nil {
+		p, ok := s.opts.Turn.(interface{ Pending() bool })
+		if !ok {
+			return false, fmt.Errorf("%s: draining requires a turn that reports pending work", s.opts.Name)
+		}
+		if p.Pending() {
+			return false, nil
+		}
+	}
+	if s.drainTarget.Codec == "" {
+		target := s.opts.Head
+		if s.windowRead {
+			// The acknowledged window already certified the start position.
+			s.opts.Fresh = false
+			if s.opts.CurrentHead == nil {
+				return false, fmt.Errorf("%s: draining after a baseline requires CurrentHead", s.opts.Name)
+			}
+			var err error
+			target, err = s.opts.CurrentHead(ctx)
+			if err != nil {
+				return false, fmt.Errorf("%s: final log position: %w", s.opts.Name, err)
+			}
+		}
+		if target.Codec == "" {
+			return false, fmt.Errorf("%s: missing drain target", s.opts.Name)
+		}
+		order, err := s.opts.Codec.Compare(s.position, target)
+		if err != nil {
+			return false, err
+		}
+		if order == filament.PositionIncomparable {
+			return false, filament.ErrPositionIncomparable
+		}
+		s.drainTarget, s.awaited = target, order == filament.PositionEqual || order == filament.PositionAfter
+	}
+	return s.awaited && !s.opts.Fresh && len(s.activated) == 0, nil
 }
 
 func (s *LogSession[E]) turnPending() bool {
@@ -310,6 +359,7 @@ func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink,
 		return coverage, err
 	}
 	if handled {
+		s.windowRead = true
 		if s.pace.turned.IsZero() {
 			s.pace.turned = began
 		}
@@ -379,6 +429,10 @@ func (s *LogSession[E]) takeOver(ctx context.Context) error {
 // the log got there: a session that resumed reports a position its decoder
 // reads up to again.
 func (s *LogSession[E]) awaitTurn() {
+	if s.drainTarget.Codec != "" {
+		s.await = s.drainTarget
+		return
+	}
 	s.await, s.awaited = filament.Position{}, false
 	a, ok := s.opts.Turn.(interface {
 		Awaiting() (filament.Position, bool)
@@ -470,10 +524,11 @@ func (s *LogSession[E]) readThrough(step LogStep) error {
 }
 
 // cut ends a log read at end. A read that completed nothing reports nothing,
-// except that a fresh stream reports where it starts.
+// except to certify the start or finish pending activations on a drain.
 func (s *LogSession[E]) cut(ctx context.Context, out filament.StreamRecordSink, end filament.Position) (filament.Coverage, error) {
 	empty := end.Codec == ""
-	if empty && !s.opts.Fresh {
+	activate := s.drainTarget.Codec != "" && len(s.activated) != 0
+	if empty && !s.opts.Fresh && !activate {
 		return filament.Coverage{}, nil
 	}
 	if empty {

@@ -12,7 +12,7 @@ import (
 // discovering primary keys where the policy requires them. Continuous execution
 // negotiates native stream guarantees and epoch policies through the same entry point.
 func ResolveIngestionPlan(ctx context.Context, src Source, snk Sink, spec RunSpec) (IngestionPlan, error) {
-	if spec.Options.Execution.Normalize() == ExecutionContinuous {
+	if spec.Options.Execution.Normalize() == ExecutionContinuous || spec.Options.DrainToHead {
 		return resolveContinuousIngestionPlan(ctx, src, snk, spec)
 	}
 	replication := ReplicationFor(src.Spec(), NewConfig(spec.Source.Config))

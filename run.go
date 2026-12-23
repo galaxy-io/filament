@@ -261,6 +261,9 @@ func (s RunSpec) ResourceCheckpointKey(resource string) (ResourceCheckpointKey, 
 // RunOptions tunes throughput knobs for a run; zero values defer to engine
 // defaults.
 type RunOptions struct {
+	// DrainToHead is stamped by admission on bounded CDC routes with
+	// certified epochs. Older requests retain their checkpoint protocol.
+	DrainToHead         bool          `json:",omitempty"`
 	Execution           ExecutionMode `json:",omitempty"`
 	EpochBoundary       *Boundary     `json:",omitempty"`
 	FetchSize           int

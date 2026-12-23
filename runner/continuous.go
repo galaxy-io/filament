@@ -52,7 +52,11 @@ type ContinuousConfig struct {
 	LeaseTTL, DrainTimeout time.Duration
 	// truncates says the sink empties a table when a baseline starts over.
 	truncates bool
-	// MaxEpochs bounds integration runs; zero runs until stopped or canceled.
+	// DrainToHead finishes this attempt after its baseline and log catch-up.
+	// The default follows the stream until stopped.
+	DrainToHead bool
+	onDrained   func(context.Context)
+	// MaxEpochs bounds integration runs independently of source progress.
 	MaxEpochs int
 	// Functions backs alchemy steps in Spec.Transform; nil fails a stream
 	// that calls one.
@@ -101,13 +105,24 @@ func (s *continuousStop) interrupted(runCtx context.Context, err error) error {
 // Cancelling ctx is a request to shut down: startup or the read in progress
 // stops and its epoch is discarded, a commit in progress finishes, and the
 // attempt ends clean.
-func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
+func RunContinuous(ctx context.Context, cfg ContinuousConfig) error {
 	if err := validateContinuous(cfg); err != nil {
 		return err
 	}
-	spec := cfg.Spec
+	return runStreamAttempt(ctx, cfg)
+}
+
+// runStreamAttempt owns one validated lease. Bounded dispatch supplies
+// its existing emitter and retains responsibility for the terminal fact.
+func runStreamAttempt(ctx context.Context, cfg ContinuousConfig) error {
 	finishEvents := startContinuousEvents(ctx, &cfg)
-	defer func() { finishEvents(result) }()
+	err := runStreamSession(ctx, cfg)
+	finishEvents(err)
+	return err
+}
+
+func runStreamSession(ctx context.Context, cfg ContinuousConfig) (result error) {
+	spec := cfg.Spec
 	lease := filament.LeaseToken{Tenant: spec.Tenant, Attempt: *spec.StreamAttempt}
 	cleanupInstalled := false
 	defer func() {
@@ -132,8 +147,7 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	}
 	var session filament.StreamSession
 	var p *pipeline.Pipeline
-	var activeEpoch *filament.EpochRef
-	opened := false
+	var activeEpoch bool
 	defer func() {
 		c, done := context.WithTimeout(context.WithoutCancel(ctx), cfg.DrainTimeout)
 		defer done()
@@ -142,15 +156,14 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 		// Only the sink says whether the destination is quiet. A source that
 		// fails to close cannot leave a write in flight.
 		var closeErr, sourceErr error
-		if activeEpoch != nil {
+		if activeEpoch {
 			closeErr = cfg.Sink.Abort(c)
 		}
 		if session != nil {
 			sourceErr = session.Close(c)
 		}
-		if opened {
-			closeErr = errors.Join(closeErr, cfg.Sink.Close(c))
-		}
+		// Close also cleans up a partially successful Open.
+		closeErr = errors.Join(closeErr, cfg.Sink.Close(c))
 		if sourceErr = errors.Join(sourceErr, cfg.Source.Teardown(c)); sourceErr != nil && cfg.Log != nil {
 			cfg.Log.Warn("continuous source close failed",
 				filament.Field{Key: "event.name", Value: "stream.source.close_failed"},
@@ -161,7 +174,6 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	}()
 	cleanupInstalled = true
 	emitContinuousStarted(cfg)
-	opened = true // Close must also clean up a partially successful Open.
 	plan, err := prepareContinuousConnectors(readCtx, &cfg)
 	if err != nil {
 		return stop.interrupted(runCtx, err)
@@ -179,7 +191,14 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 		return err
 	}
 	p.Start(runCtx)
-	return runEpochs(runCtx, readCtx, cfg, p, session, cfg.Sink, state, lease, &stop, &activeEpoch)
+	result = runEpochs(runCtx, readCtx, cfg, p, session, cfg.Sink, state, lease, &stop, &activeEpoch)
+	if result == nil && cfg.DrainToHead && stop.stopping.Load() {
+		return context.Canceled
+	}
+	if result == nil && cfg.onDrained != nil && ctx.Err() == nil {
+		cfg.onDrained(runCtx)
+	}
+	return result
 }
 
 // closeContinuousPipeline joins the pipeline, which is nil when startup ended
@@ -268,7 +287,8 @@ func validateContinuous(cfg ContinuousConfig) error {
 		return filament.ErrContinuousDisabled
 	}
 	spec := cfg.Spec
-	if spec.Options.Execution.Normalize() != filament.ExecutionContinuous {
+	bounded := spec.Options.DrainToHead && cfg.DrainToHead && filament.IsCDC(spec.IngestionTypes)
+	if spec.Options.Execution.Normalize() != filament.ExecutionContinuous && !bounded {
 		return errors.New("continuous runner requires continuous execution")
 	}
 	if err := spec.ValidateStreamAttempt(); err != nil {
@@ -278,6 +298,8 @@ func validateContinuous(cfg ContinuousConfig) error {
 		return err
 	}
 	switch {
+	case cfg.DrainToHead && cfg.MaxEpochs != 0:
+		return errors.New("stream runner: cannot combine a log drain with an epoch limit")
 	case len(spec.Resources) == 0,
 		cfg.Store == nil,
 		cfg.Codecs == nil,
@@ -326,9 +348,12 @@ func reloadMembership(ctx context.Context, cfg ContinuousConfig, lease filament.
 	return state, nil
 }
 
-func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipeline.Pipeline, session filament.StreamSession, dst filament.Sink, state filament.StreamState, lease filament.LeaseToken, stop *continuousStop, activeEpoch **filament.EpochRef) error {
+func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipeline.Pipeline, session filament.StreamSession, dst filament.Sink, state filament.StreamState, lease filament.LeaseToken, stop *continuousStop, activeEpoch *bool) error {
 	spec := cfg.Spec
-	var err error
+	drain, ok := session.(filament.DrainableSession)
+	if cfg.DrainToHead && !ok {
+		return errors.New("stream runner: source session cannot drain to a log position")
+	}
 	records := p.Records().(filament.StreamRecordSink)
 	epoch := int64(1)
 	if state.LastEpoch != nil {
@@ -340,33 +365,40 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 	// A replay only happens as an attempt starts, so whether it repeats is
 	// decided once, from the state the session opened with.
 	repeats := replayRepeats(cfg.Source.Spec(), state, spec.Resources)
-	for count := 0; cfg.MaxEpochs == 0 || count < cfg.MaxEpochs; count++ {
+	for count := 0; cfg.MaxEpochs == 0 || count < cfg.MaxEpochs; {
 		if stop.stopping.Load() {
 			return nil
 		}
 		if err := context.Cause(runCtx); err != nil {
 			return err
 		}
-		ref := filament.EpochRef{Attempt: lease.Attempt, Epoch: epoch, MembershipRevision: state.MembershipRevision}
-		if err := p.BindEpoch(ref); err != nil {
-			return err
-		}
-		if err := beginEpoch(runCtx, spec, dst, evidence, repeats); err != nil {
-			return err
-		}
-		*activeEpoch = &ref
-		var coverage filament.Coverage
-		for len(coverage.Positions) == 0 {
-			coverage, err = session.Read(readCtx, records, cfg.Boundary)
-			if err != nil {
+		if cfg.DrainToHead {
+			done, err := drain.DrainComplete(readCtx)
+			if err != nil || done {
 				return stop.interrupted(runCtx, err)
 			}
-			if len(coverage.Claims) > 0 {
-				return filament.ErrIncompleteCoverage
+		}
+		ref := filament.EpochRef{Attempt: lease.Attempt, Epoch: epoch, MembershipRevision: state.MembershipRevision}
+		if !*activeEpoch {
+			if err := p.BindEpoch(ref); err != nil {
+				return err
 			}
-			if stop.stopping.Load() && len(coverage.Positions) == 0 {
-				return nil
+			if err := beginEpoch(runCtx, spec, dst, evidence, repeats); err != nil {
+				return err
 			}
+			*activeEpoch = true
+		}
+		coverage, err := session.Read(readCtx, records, cfg.Boundary)
+		if err != nil {
+			return stop.interrupted(runCtx, err)
+		}
+		if len(coverage.Claims) > 0 {
+			return filament.ErrIncompleteCoverage
+		}
+		if len(coverage.Positions) == 0 {
+			// A keepalive can prove the target without a commit. Reuse
+			// this epoch on the next read or abort it on exit.
+			continue
 		}
 		proof, err := p.SealEpoch()
 		if err != nil {
@@ -382,21 +414,12 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := commit.ValidateCompletion(cfg.Codecs); err != nil {
 			return err
 		}
-		err = dst.Commit(runCtx)
-		if err != nil {
+		if err := dst.Commit(runCtx); err != nil {
 			return err
 		}
-		*activeEpoch = nil
-		if _, err = cfg.Store.CommitEpoch(runCtx, commit); err != nil {
-			historical, lookupErr := cfg.Store.GetEpoch(runCtx, filament.EpochLookup{Tenant: spec.Tenant, Key: ref.Key()})
-			if lookupErr != nil {
-				return errors.Join(err, lookupErr)
-			}
-			expected, e1 := commit.Certificate.CanonicalBytes(cfg.Codecs)
-			actual, e2 := historical.Certificate.CanonicalBytes(cfg.Codecs)
-			if e1 != nil || e2 != nil || !bytes.Equal(expected, actual) {
-				return errors.Join(filament.ErrEpochConflict, e1, e2)
-			}
+		*activeEpoch = false
+		if err := certifyEpoch(runCtx, cfg, commit); err != nil {
+			return err
 		}
 		// Publish only certified progress, never tentative Apply results. A lost
 		// commit response verified above has the same durable outcome.
@@ -418,6 +441,26 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 			}
 		}
 		epoch++
+		count++
+	}
+	return nil
+}
+
+// certifyEpoch resolves a lost commit response only when the stored
+// certificate matches the exact epoch the destination committed.
+func certifyEpoch(ctx context.Context, cfg ContinuousConfig, commit filament.EpochCommit) error {
+	_, err := cfg.Store.CommitEpoch(ctx, commit)
+	if err == nil {
+		return nil
+	}
+	historical, lookupErr := cfg.Store.GetEpoch(ctx, filament.EpochLookup{Tenant: cfg.Spec.Tenant, Key: commit.Certificate.Ref.Key()})
+	if lookupErr != nil {
+		return errors.Join(err, lookupErr)
+	}
+	expected, e1 := commit.Certificate.CanonicalBytes(cfg.Codecs)
+	actual, e2 := historical.Certificate.CanonicalBytes(cfg.Codecs)
+	if e1 != nil || e2 != nil || !bytes.Equal(expected, actual) {
+		return errors.Join(filament.ErrEpochConflict, e1, e2)
 	}
 	return nil
 }
@@ -680,7 +723,9 @@ func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*
 func emitContinuousStarted(cfg ContinuousConfig) {
 	spec := cfg.Spec
 	if cfg.events != nil {
-		emit(cfg.events, events.RunStarted, "", events.RunStartedEvent{})
+		if !spec.Options.DrainToHead {
+			emit(cfg.events, events.RunStarted, "", events.RunStartedEvent{})
+		}
 		emitPendingTables(cfg.events, spec)
 		for _, resource := range spec.Resources {
 			emit(cfg.events, events.ResourceStarted, resource, events.ResourceStartedEvent{})
@@ -689,7 +734,7 @@ func emitContinuousStarted(cfg ContinuousConfig) {
 }
 
 func startContinuousEvents(ctx context.Context, cfg *ContinuousConfig) func(error) {
-	if cfg.Bus == nil {
+	if cfg.events != nil || cfg.Bus == nil {
 		return func(error) {}
 	}
 	cfg.events = newEmitter(ctx, cfg.Bus, cfg.Log, cfg.Spec.Tenant, cfg.Spec.Run)
