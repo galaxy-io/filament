@@ -1,14 +1,14 @@
 ---
 title: "Google Search Console source connector"
 sidebarTitle: "Google Search Console"
-description: "Read verified sites, sitemaps and search performance from Google Search Console with Filament."
+description: "Read verified sites, sitemaps and daily search performance from Google Search Console with Filament."
 icon: "https://cdn.getgalaxy.io/sources/source-icon-google-search-console-dark.svg"
 ---
 
 Connector ID `google_search_console`
 
 The Google Search Console source reads verified sites, their sitemaps and daily
-search performance from the
+performance in Search, Discover, Google News and generative AI features from the
 [Search Console API](https://developers.google.com/webmaster-tools).
 It is built with an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests) and
@@ -37,9 +37,7 @@ sites but have not yet returned sitemap or search performance rows.
 | `client_id` | Connection | | Required. Google OAuth client ID. |
 | `client_secret` | Connection | | Required. Secret. Secret of the same OAuth client. |
 | `refresh_token` | Connection | | Required. Secret. Refresh token authorized with the read-only Search Console scope. |
-| `base_url` | Connection | `https://searchconsole.googleapis.com` | API base URL. Leave it at the default. |
-| `start_date` | Pipeline | `2026-01-01` | First day of `search_analytics` to read, as `YYYY-MM-DD`. |
-| `end_date` | Pipeline | | Required. Last day of `search_analytics` to read, as `YYYY-MM-DD`. |
+| `start_date` | Pipeline | `2026-01-01` | First day of performance data to read, as `YYYY-MM-DD`. Google keeps about 16 months. |
 
 In Google Cloud, enable the Search Console API and create an OAuth client.
 Authorize it with the `https://www.googleapis.com/auth/webmasters.readonly` scope
@@ -48,44 +46,74 @@ refresh tokens after seven days while an external app's publishing status is
 **Testing**, so publish the app before you schedule runs. See
 [Google OAuth](https://developers.google.com/identity/protocols/oauth2).
 
-Both dates are inclusive and use Pacific time. Connection testing lists your
-sites.
+Dates use Pacific time. Connection testing lists your sites.
 
 ## Resources
 
-All resources are selected by default.
-
 <div className="gx-table-fit">
 
-| Resource | Endpoint | Parent | Notes |
+| Resource | Key | Search types | Default |
 |---|---|---|---|
-| `sites` | `GET /webmasters/v3/sites` | | Domain and URL-prefix properties. Unverified properties are skipped. |
-| `sitemaps` | `GET /webmasters/v3/sites/{site_url}/sitemaps` | `sites` | Submitted sitemaps with their status, warnings and errors. |
-| `search_analytics` | `POST /webmasters/v3/sites/{site_url}/searchAnalytics/query` | `sites` | Clicks, impressions, click-through rate and average position. |
+| `sites` | `site_url` | | Yes |
+| `sitemaps` | `site_url`, `path` | | Yes |
+| `search_analytics_by_date` | `site_url`, `search_type`, `date` | Web, image, video, news, multimodal, Google News, Discover | Yes |
+| `search_analytics_by_country` | `site_url`, `search_type`, `date`, `country` | Web, image, video, news, multimodal, Google News, Discover | Yes |
+| `search_analytics_by_device` | `site_url`, `search_type`, `date`, `device` | Web, image, video, news, multimodal, Google News | Yes |
+| `search_analytics_by_page` | `site_url`, `search_type`, `date`, `page` | Web, image, video, news, multimodal, Google News, Discover | Yes |
+| `search_analytics_by_query` | `site_url`, `search_type`, `date`, `query` | Web, image, video, news | Yes |
+| `search_analytics` | `site_url`, `search_type`, `date`, `query`, `page`, `country`, `device` | Web, image, video, news | Yes |
+| `search_analytics_site_report` | `site_url`, `search_type`, `date`, `country`, `device` | Web, image, video, news, multimodal, Google News | No |
+| `search_analytics_page_report` | `site_url`, `search_type`, `date`, `page`, `country`, `device` | Web, image, video, news, multimodal, Google News | No |
+| `generative_ai_by_date` | `site_url`, `search_type`, `date` | Web, multimodal, Discover | No |
+| `generative_ai_by_country` | `site_url`, `search_type`, `date`, `country` | Web, multimodal, Discover | No |
+| `generative_ai_by_page` | `site_url`, `search_type`, `date`, `page` | Web, multimodal, Discover | No |
 
 </div>
 
-`search_analytics` has one row per site, date, query, page, country and device,
-and those columns are its key. Sites are keyed by `site_url`, and sitemaps by
-`site_url` and `path`. Every resource includes a `raw` column for unmapped fields.
+`sites` skips unverified properties. It includes social profiles verified as
+platform properties, with their `platform` and `platform_handle`. Those have no
+sitemaps, so `sitemaps` reads websites only.
+
+Every report has `clicks`, `impressions`, `ctr` and `position` for each row of its
+key. Google leaves `position` empty for Discover, Google News and generative AI.
+The `generative_ai_*` reports cover features such as AI Overviews and AI Mode,
+with data from May 18, 2026. Their clicks and impressions are already part of the
+`search_analytics*` reports, so do not add the two together.
+
+Every resource includes a `raw` column for unmapped fields.
+
+### Which report to use
+
+Take totals from `search_analytics_by_date`, `search_analytics_by_country`,
+`search_analytics_by_device` or `search_analytics_site_report`. Google
+[drops some rows](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data)
+once a report is grouped by page or query, so summing the other reports gives
+lower numbers than Search Console shows.
 
 ### Coverage limits
 
 | | |
 | --- | --- |
-| **Top rows only** | Google returns [at most 50,000 rows per day](https://developers.google.com/webmaster-tools/v1/how-tos/all-your-data) for a site, sorted by clicks, and does not guarantee every row. Totals can be lower than in Search Console. |
-| **Search type** | `search_analytics` covers web search. Image, video, news and Discover results are not read. |
+| **Top rows only** | Google exposes at most 50,000 rows per day for each site and search type, sorted by clicks. |
 | **Recent days** | Google returns only finalized data, which usually runs two to three days behind. |
+| **Search appearance** | Not read. Google needs a separate query for each rich result type. |
+| **Hourly and branded data** | Not read. |
 | **URL inspection** | Not read. It checks one URL at a time and has a strict daily quota. |
 
 ## Modes
 
-All resources use full reads. Each run reads the whole window from `start_date`
-to `end_date`. The window does not move with the schedule, so update `end_date`
-to read newer days.
+`sites` and `sitemaps` use full reads. Every report supports full and incremental
+reads.
 
-Use **full upsert** to add a window to the rows you already have. **Full replace**
-keeps only the rows from the latest run.
+The first incremental run reads from `start_date`. Later runs continue from the
+latest `date` and reread the seven days before it, so write with **incremental
+upsert**. Each run ends at the day before it started, in UTC. A full read covers
+the whole window from `start_date` every time.
+
+Each report keeps one position for all sites, saved only after every site has
+been read. A failed run starts again from the previous position and skips nothing.
+A site you verify later starts from the shared position, so run a full read to
+load its history.
 
 ## Go deeper
 
@@ -95,8 +123,8 @@ keeps only the rows from the latest run.
 | | |
 | --- | --- |
 | **Auth** | The refresh token is exchanged for short-lived access tokens at `https://oauth2.googleapis.com/token`. |
-| **Pagination** | `search_analytics` pages with `startRow` and `rowLimit`, 1,000 rows per page, and stops on a short page. Sites and sitemaps are single responses. |
-| **Rate limiting** | Requests are paced at five per second. HTTP 429 and 503 responses are retried. Google also limits [query load](https://developers.google.com/webmaster-tools/limits), and long date windows cost more. |
+| **Pagination** | Reports page with `startRow` and `rowLimit`, 25,000 rows per page, and stop on a short page. Sites and sitemaps are single responses. |
+| **Rate limiting** | Requests are paced at five per second. HTTP 429 and 503 responses and quota errors are retried with growing waits. Google also limits [query load](https://developers.google.com/webmaster-tools/limits). Long date windows and the page and query reports cost the most, so start with a later `start_date` if a large site hits the limit. |
 | **Types** | `date` is a string in `YYYY-MM-DD` form. Clicks and impressions are floating-point numbers, as Google returns them. |
 
 </Accordion>
