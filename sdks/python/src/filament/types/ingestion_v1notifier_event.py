@@ -12,6 +12,9 @@ IngestionV1NotifierEvent = typing.Union[
         "NOTIFIER_EVENT_RUN_CANCELED",
         "NOTIFIER_EVENT_RUN_PAUSED",
         "NOTIFIER_EVENT_SCHEMA_REVIEW",
+        "NOTIFIER_EVENT_BATCH_WRITTEN",
+        "NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED",
+        "NOTIFIER_EVENT_SCHEMA_DETECTED",
     ],
     typing.Any,
 ]
