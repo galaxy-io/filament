@@ -78,37 +78,46 @@ func (NotificationType) EnumDescriptor() ([]byte, []int) {
 type NotifierEvent int32
 
 const (
-	NotifierEvent_NOTIFIER_EVENT_UNSPECIFIED   NotifierEvent = 0
-	NotifierEvent_NOTIFIER_EVENT_RUN_STARTED   NotifierEvent = 1
-	NotifierEvent_NOTIFIER_EVENT_RUN_COMPLETED NotifierEvent = 2
-	NotifierEvent_NOTIFIER_EVENT_RUN_FAILED    NotifierEvent = 3
-	NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL   NotifierEvent = 4
-	NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED  NotifierEvent = 5
-	NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED    NotifierEvent = 6
-	NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW NotifierEvent = 7
+	NotifierEvent_NOTIFIER_EVENT_UNSPECIFIED          NotifierEvent = 0
+	NotifierEvent_NOTIFIER_EVENT_RUN_STARTED          NotifierEvent = 1
+	NotifierEvent_NOTIFIER_EVENT_RUN_COMPLETED        NotifierEvent = 2
+	NotifierEvent_NOTIFIER_EVENT_RUN_FAILED           NotifierEvent = 3
+	NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL          NotifierEvent = 4
+	NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED         NotifierEvent = 5
+	NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED           NotifierEvent = 6
+	NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW        NotifierEvent = 7
+	NotifierEvent_NOTIFIER_EVENT_BATCH_WRITTEN        NotifierEvent = 8
+	NotifierEvent_NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED NotifierEvent = 9
+	NotifierEvent_NOTIFIER_EVENT_SCHEMA_DETECTED      NotifierEvent = 10
 )
 
 // Enum value maps for NotifierEvent.
 var (
 	NotifierEvent_name = map[int32]string{
-		0: "NOTIFIER_EVENT_UNSPECIFIED",
-		1: "NOTIFIER_EVENT_RUN_STARTED",
-		2: "NOTIFIER_EVENT_RUN_COMPLETED",
-		3: "NOTIFIER_EVENT_RUN_FAILED",
-		4: "NOTIFIER_EVENT_RUN_PARTIAL",
-		5: "NOTIFIER_EVENT_RUN_CANCELED",
-		6: "NOTIFIER_EVENT_RUN_PAUSED",
-		7: "NOTIFIER_EVENT_SCHEMA_REVIEW",
+		0:  "NOTIFIER_EVENT_UNSPECIFIED",
+		1:  "NOTIFIER_EVENT_RUN_STARTED",
+		2:  "NOTIFIER_EVENT_RUN_COMPLETED",
+		3:  "NOTIFIER_EVENT_RUN_FAILED",
+		4:  "NOTIFIER_EVENT_RUN_PARTIAL",
+		5:  "NOTIFIER_EVENT_RUN_CANCELED",
+		6:  "NOTIFIER_EVENT_RUN_PAUSED",
+		7:  "NOTIFIER_EVENT_SCHEMA_REVIEW",
+		8:  "NOTIFIER_EVENT_BATCH_WRITTEN",
+		9:  "NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED",
+		10: "NOTIFIER_EVENT_SCHEMA_DETECTED",
 	}
 	NotifierEvent_value = map[string]int32{
-		"NOTIFIER_EVENT_UNSPECIFIED":   0,
-		"NOTIFIER_EVENT_RUN_STARTED":   1,
-		"NOTIFIER_EVENT_RUN_COMPLETED": 2,
-		"NOTIFIER_EVENT_RUN_FAILED":    3,
-		"NOTIFIER_EVENT_RUN_PARTIAL":   4,
-		"NOTIFIER_EVENT_RUN_CANCELED":  5,
-		"NOTIFIER_EVENT_RUN_PAUSED":    6,
-		"NOTIFIER_EVENT_SCHEMA_REVIEW": 7,
+		"NOTIFIER_EVENT_UNSPECIFIED":          0,
+		"NOTIFIER_EVENT_RUN_STARTED":          1,
+		"NOTIFIER_EVENT_RUN_COMPLETED":        2,
+		"NOTIFIER_EVENT_RUN_FAILED":           3,
+		"NOTIFIER_EVENT_RUN_PARTIAL":          4,
+		"NOTIFIER_EVENT_RUN_CANCELED":         5,
+		"NOTIFIER_EVENT_RUN_PAUSED":           6,
+		"NOTIFIER_EVENT_SCHEMA_REVIEW":        7,
+		"NOTIFIER_EVENT_BATCH_WRITTEN":        8,
+		"NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED": 9,
+		"NOTIFIER_EVENT_SCHEMA_DETECTED":      10,
 	}
 )
 
@@ -850,7 +859,7 @@ const file_ingestion_v1_notifiers_proto_rawDesc = "" +
 	"\x10NotificationType\x12!\n" +
 	"\x1dNOTIFICATION_TYPE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19NOTIFICATION_TYPE_WEBHOOK\x10\x01\x12\x1b\n" +
-	"\x17NOTIFICATION_TYPE_SLACK\x10\x02*\x92\x02\n" +
+	"\x17NOTIFICATION_TYPE_SLACK\x10\x02*\x81\x03\n" +
 	"\rNotifierEvent\x12\x1e\n" +
 	"\x1aNOTIFIER_EVENT_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aNOTIFIER_EVENT_RUN_STARTED\x10\x01\x12 \n" +
@@ -859,7 +868,11 @@ const file_ingestion_v1_notifiers_proto_rawDesc = "" +
 	"\x1aNOTIFIER_EVENT_RUN_PARTIAL\x10\x04\x12\x1f\n" +
 	"\x1bNOTIFIER_EVENT_RUN_CANCELED\x10\x05\x12\x1d\n" +
 	"\x19NOTIFIER_EVENT_RUN_PAUSED\x10\x06\x12 \n" +
-	"\x1cNOTIFIER_EVENT_SCHEMA_REVIEW\x10\aB\xaf\x01\n" +
+	"\x1cNOTIFIER_EVENT_SCHEMA_REVIEW\x10\a\x12 \n" +
+	"\x1cNOTIFIER_EVENT_BATCH_WRITTEN\x10\b\x12'\n" +
+	"#NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED\x10\t\x12\"\n" +
+	"\x1eNOTIFIER_EVENT_SCHEMA_DETECTED\x10\n" +
+	"B\xaf\x01\n" +
 	"\x10com.ingestion.v1B\x0eNotifiersProtoP\x01Z:github.com/galaxy-io/filament/api/ingestion/v1;ingestionv1\xa2\x02\x03IXX\xaa\x02\fIngestion.V1\xca\x02\fIngestion\\V1\xe2\x02\x18Ingestion\\V1\\GPBMetadata\xea\x02\rIngestion::V1b\x06proto3"
 
 var (

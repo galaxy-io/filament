@@ -2,6 +2,7 @@ package filament
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -198,6 +199,9 @@ type DestinationProfiler interface {
 // SinkCapabilities advertises the optional contracts and write modes a sink
 // supports, so the engine can match it to an ingestion type.
 type SinkCapabilities struct {
+	// PartialUpdateModes lists modes that preserve omitted update fields.
+	// Only WriteMerge can currently receive partial updates.
+	PartialUpdateModes []WriteMode
 	// ReusableSession permits repeated Begin/Commit boundaries on one open sink.
 	// Otherwise the runner opens a fresh instance for each finite write.
 	ReusableSession bool
@@ -220,4 +224,9 @@ type SinkCapabilities struct {
 	// PreferredEpochBoundary is used for continuous runs when the run does not
 	// set Options.EpochBoundary. Nil uses the engine default for the session kind.
 	PreferredEpochBoundary *Boundary
+}
+
+// SupportsPartialUpdates checks both the engine contract and the sink's advertised modes.
+func (c SinkCapabilities) SupportsPartialUpdates(mode WriteMode) bool {
+	return mode.allowsPartialUpdates() && slices.Contains(c.PartialUpdateModes, mode)
 }

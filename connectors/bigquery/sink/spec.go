@@ -23,6 +23,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		})},
 		SchemaField: "dataset",
 		Capabilities: filament.SinkCapabilities{
+			PartialUpdateModes:     []filament.WriteMode{filament.WriteMerge},
 			Schematized:            true,
 			EncodedIntegrity:       true,
 			PreferredBatchRows:     20_000,

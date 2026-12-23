@@ -192,6 +192,8 @@ type StreamOpenOpts struct {
 	// Appends names the resources whose destination appends every change, as a
 	// history. A baseline row must not repeat a change the session delivers.
 	Appends map[string]bool
+	// PartialUpdates permits updates to inherit non-key fields by resource.
+	PartialUpdates map[string]bool
 }
 
 // StreamSession owns its connection and protocol liveness under backpressure.

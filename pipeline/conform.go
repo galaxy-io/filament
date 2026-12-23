@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/conform"
@@ -149,14 +151,15 @@ func (p *Pipeline) conformBatch(b *arrowbatch.Batch, mode filament.WriteMode) (*
 	out := b
 	err := plan.Admit(altered)
 	if err == nil && !plan.Identity() {
-		var ops arrowbatch.Operations
+		var rows arrow.RecordBatch
+		var fitted []conform.ColumnAlteration
 		if mode == filament.WriteMerge {
-			ops = b.Operations()
+			rows, fitted, err = plan.ApplyMergeBatch(p.alloc, b)
+		} else {
+			rows, fitted, err = plan.Apply(p.alloc, b.Rows())
 		}
-		rows, fitted, applyErr := plan.ApplyMerge(p.alloc, b.Rows(), ops)
-		if err = applyErr; err == nil {
+		if err == nil {
 			out = b.WithRows(rows)
-
 			altered = append(altered, fitted...)
 		}
 	}

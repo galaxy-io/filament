@@ -16,9 +16,10 @@ import (
 // Batch must be passed by pointer. On successful handoff, ownership transfers to
 // the receiver; callers retain ownership when a handoff returns an error.
 type Batch struct {
-	refs atomic.Int64
-	rows arrow.RecordBatch
-	ops  Operations
+	refs      atomic.Int64
+	rows      arrow.RecordBatch
+	ops       Operations
+	unchanged Unchanged
 
 	Resource string
 	Part     int
@@ -50,16 +51,28 @@ func NewBatch(rows arrow.RecordBatch, ops Operations) *Batch {
 // b's operations and metadata. It takes ownership of rows; b is untouched and
 // still needs its own Release. Row count must match so operations stay aligned.
 func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
+	if b.HasPartialUpdates() {
+		// Conformance can change physical types without moving field masks.
+		if b.rows.NumRows() != rows.NumRows() || b.rows.NumCols() != rows.NumCols() {
+			panic("arrowbatch: partial update requires the original row and column layout")
+		}
+		for i := range int(rows.NumCols()) {
+			if b.rows.ColumnName(i) != rows.ColumnName(i) {
+				panic("arrowbatch: partial update requires the original column order")
+			}
+		}
+	}
 	out := &Batch{
-		rows:     rows,
-		ops:      b.ops,
-		Resource: b.Resource,
-		Part:     b.Part,
-		Seq:      b.Seq,
-		Cursor:   b.Cursor,
-		Drained:  b.Drained,
-		Last:     b.Last,
-		Flagged:  b.Flagged,
+		rows:      rows,
+		ops:       b.ops,
+		unchanged: b.unchanged,
+		Resource:  b.Resource,
+		Part:      b.Part,
+		Seq:       b.Seq,
+		Cursor:    b.Cursor,
+		Drained:   b.Drained,
+		Last:      b.Last,
+		Flagged:   b.Flagged,
 	}
 	out.refs.Store(1)
 	return out
@@ -125,6 +138,7 @@ func (b *Batch) Release() {
 			b.rows = nil
 		}
 		b.ops = Operations{}
+		b.unchanged = Unchanged{}
 		b.Control = nil
 		b.Flagged = nil
 	}

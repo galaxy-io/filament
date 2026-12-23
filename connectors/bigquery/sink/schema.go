@@ -25,6 +25,7 @@ const (
 var datasetPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 type tableDefinition struct {
+	mask      internalColumn
 	name      string
 	qualified string
 	columns   []columnDefinition
@@ -74,6 +75,9 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	if _, exists := s.tables[resource]; exists {
 		return fmt.Errorf("bigquery sink: schema already ensured for %q", resource)
+	}
+	if s.modeFor(resource) == filament.WriteMerge {
+		table.mask = uniqueInternalColumn(schema.Fields, "_filament_internal_inherit")
 	}
 	s.tables[resource] = &tableState{definition: table, model: schema.Clone(), stage: stagingTableID(table.qualified, filament.RunID(s.attempt), "write")}
 	return nil
@@ -148,7 +152,7 @@ func defineTable(project, dataset, table string, model rowmodel.Schema) (tableDe
 func uniqueInternalColumn(fields []rowmodel.Field, base string) internalColumn {
 	used := make(map[string]bool, len(fields))
 	for _, field := range fields {
-		used[field.Name] = true
+		used[strings.ToLower(field.Name)] = true
 	}
 	name := base
 	for used[name] {
@@ -215,7 +219,10 @@ func mergeTableSQL(table tableDefinition, source string) string {
 }
 
 func sourceValue(column columnDefinition, alias string) string {
-	value := alias + "." + column.identifier
+	return sourceExpression(column, alias+"."+column.identifier)
+}
+
+func sourceExpression(column columnDefinition, value string) string {
 	switch column.logical {
 	case rowmodel.LogicalTime:
 		return "CAST(" + value + " AS TIME)"

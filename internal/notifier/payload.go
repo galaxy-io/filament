@@ -57,6 +57,44 @@ type (
 		At        time.Time `json:"at"`
 		Committed bool      `json:"committed"`
 	}
+
+	// BatchWritten reports one batch a continuous run committed for a resource.
+	BatchWritten struct {
+		Type     string    `json:"type"`
+		RunID    string    `json:"run_id"`
+		Resource string    `json:"resource"`
+		At       time.Time `json:"at"`
+		Records  int64     `json:"records"`
+		Bytes    int64     `json:"bytes"`
+	}
+
+	// StreamAttemptEnded reports a continuous run's worker ending with an
+	// error. The run itself may be retried or paused.
+	StreamAttemptEnded struct {
+		Type  string    `json:"type"`
+		RunID string    `json:"run_id"`
+		At    time.Time `json:"at"`
+		Error string    `json:"error"`
+	}
+
+	// SchemaDetected reports a schema difference seen on one side of a
+	// resource. Side is "source" or "sink".
+	SchemaDetected struct {
+		Type     string         `json:"type"`
+		RunID    string         `json:"run_id"`
+		Resource string         `json:"resource"`
+		At       time.Time      `json:"at"`
+		Side     string         `json:"side"`
+		Policy   string         `json:"policy"`
+		Changes  []SchemaChange `json:"changes"`
+	}
+
+	// SchemaChange is one difference: its kind, such as add_field, and the
+	// field it applies to when there is one.
+	SchemaChange struct {
+		Kind  string `json:"kind"`
+		Field string `json:"field,omitempty"`
+	}
 )
 
 // Project renders an exported fact as its webhook event. Every exported kind
@@ -82,6 +120,16 @@ func Project(f events.Fact) (json.RawMessage, error) {
 		body = RunCanceled{Type: f.Name, RunID: string(f.Run), At: f.At}
 	case events.RunPausedEvent:
 		body = RunPaused{Type: f.Name, RunID: string(f.Run), At: f.At, Committed: d.Committed}
+	case events.BatchWrittenEvent:
+		body = BatchWritten{Type: f.Name, RunID: string(f.Run), Resource: f.Resource, At: f.At, Records: d.Records, Bytes: d.Bytes}
+	case events.StreamAttemptEndedEvent:
+		body = StreamAttemptEnded{Type: f.Name, RunID: string(f.Run), At: f.At, Error: d.Error}
+	case events.SchemaDetectedEvent:
+		changes := make([]SchemaChange, 0, len(d.Changes))
+		for _, c := range d.Changes {
+			changes = append(changes, SchemaChange{Kind: string(c.Kind), Field: c.Field})
+		}
+		body = SchemaDetected{Type: f.Name, RunID: string(f.Run), Resource: f.Resource, At: f.At, Side: d.Side, Policy: string(d.Policy), Changes: changes}
 	default:
 		return nil, fmt.Errorf("notifier: %s has no webhook payload", f.Name)
 	}

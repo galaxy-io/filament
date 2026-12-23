@@ -10,6 +10,7 @@ import (
 	"cloud.google.com/go/bigquery/storage/apiv1/storagepb"
 
 	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 )
 
 func (s *Sink) prepareUpload(ctx context.Context, state *tableState) error {
@@ -87,6 +88,9 @@ func (s *Sink) publish(ctx context.Context, state *tableState) error {
 		statement = insertTableSQL(table, table.qualified, stage)
 	case filament.WriteUpsert, filament.WriteMerge, filament.WriteDelete:
 		statement = mergeTableSQL(table, stage)
+		if len(state.inherited) > 0 {
+			statement = partialMergeSQL(table, stage, state.inherited)
+		}
 	default:
 		return fmt.Errorf("unsupported publication mode %q", mode)
 	}
@@ -103,4 +107,16 @@ func (s *Sink) publish(ctx context.Context, state *tableState) error {
 		state.published = true
 	}
 	return err
+}
+
+// Publish one consistent view across all queued batches. The stream ordinals
+// span the entire stage, including full batches before the first partial.
+func partialMergeSQL(table tableDefinition, stage string, fields sqlfold.Fields) string {
+	plan := sqlfold.Plan{Stage: stage, Target: table.qualified, Keys: table.keys, Ord: table.ordinal.identifier, Op: table.operation.identifier, Mask: table.mask.identifier, Fields: fields, BigQuery: true}
+	for _, col := range table.columns {
+		plan.Columns = append(plan.Columns, col.identifier)
+	}
+	plan.Value = func(i int, value string) string { return sourceExpression(table.columns[i], value) }
+	const resolved = "_SESSION.filament_resolved"
+	return "BEGIN TRANSACTION; CREATE TEMP TABLE " + resolved + " AS " + plan.Query() + "; SELECT IF((" + plan.Check(resolved) + ") = 0, TRUE, ERROR('" + sqlfold.ErrBase.Error() + "')); " + mergeTableSQL(table, resolved) + "; COMMIT TRANSACTION;"
 }

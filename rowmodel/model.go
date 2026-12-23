@@ -92,12 +92,24 @@ type Field struct {
 	Length int `json:",omitempty"`
 }
 
+// MutationPosition orders whole transactions within one table baseline.
+// All batches of a transaction carry the same position. A zero value means
+// the source makes no replay guarantee.
+type MutationPosition struct {
+	Baseline string
+	Commit   uint64
+}
+
 // Meta accompanies a row without becoming an Arrow column.
 type Meta struct {
-	Op     Operation
-	Key    []string
-	Coarse bool
-	LSN    string
-	Seq    uint64
-	Stream *StreamMeta
+	// Unchanged lists zero-based fields inherited from the previous row on
+	// update. Supply a null placeholder for each. EndRow borrows the slice.
+	Unchanged []int
+	Position  MutationPosition
+	Op        Operation
+	Key       []string
+	Coarse    bool
+	LSN       string
+	Seq       uint64
+	Stream    *StreamMeta
 }
