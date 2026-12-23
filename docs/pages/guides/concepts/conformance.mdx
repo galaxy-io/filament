@@ -148,8 +148,8 @@ never fire for those columns.
 | S3 or GCS in Parquet | Any | Kept | Any | Any |
 
 PostgreSQL, Iceberg and the last two rows also keep the `infinity` and
-`-infinity` dates and timestamps a Postgres source can emit. Every other sink
-stores them as null and counts them under `temporal.range`.
+`-infinity` dates and timestamps a Postgres source can emit. MotherDuck keeps both date infinities.
+Unsupported infinities land as null and count toward `temporal.range`.
 
 Text, JSON, UUID and bytes have their own bounds.
 
