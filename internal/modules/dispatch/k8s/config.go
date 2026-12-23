@@ -29,6 +29,9 @@ type Config struct {
 	// WorkerInstance is the Job's app.kubernetes.io/instance label, the
 	// release that owns the control plane; empty leaves it off.
 	WorkerInstance string
+	// WorkerAlchemyTokenAudience, when set, gives each worker a projected
+	// service account token with this audience to call Alchemy with.
+	WorkerAlchemyTokenAudience string
 }
 
 // ConfigFromEnv builds a Config for in-cluster use, with optional overrides.
@@ -51,6 +54,8 @@ func ConfigFromEnv() Config {
 		WorkerConfigMapName: os.Getenv("K8S_WORKER_CONFIGMAP_NAME"),
 		WorkerAppName:       os.Getenv("K8S_WORKER_APP_NAME"),
 		WorkerInstance:      os.Getenv("K8S_WORKER_INSTANCE"),
+
+		WorkerAlchemyTokenAudience: os.Getenv("K8S_WORKER_ALCHEMY_TOKEN_AUDIENCE"),
 	}
 	if v := os.Getenv("K8S_JOB_TTL_SECONDS_AFTER_FINISHED"); v != "" {
 		n := int32Env("K8S_JOB_TTL_SECONDS_AFTER_FINISHED", 0)

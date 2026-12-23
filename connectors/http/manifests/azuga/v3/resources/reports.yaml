@@ -1,0 +1,281 @@
+# https://developer.azuga.com/docs/postman-collection
+# The four non-classic reports use the collection's empty filter arrays and page indexes.
+# Both classic schemas define index as the position of the first element.
+# The examples can return totalPages = 0 with last = false.
+resources:
+  # https://developer.azuga.com/reference/scores-report
+  - name: driver_scores
+    method: POST
+    path: /reports/v3/reports/score
+    required_config: [start_date, end_date]
+    query: {appId: FLEET}
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}T00:00:00.000Z"
+        endDate: "{{ config.end_date }}T23:59:59.999Z"
+        browserTimezone: Etc/Greenwich
+        reportFilter: default
+        desc: true
+        filter: {matchFilter: {driverIds: []}}
+    response:
+      strict_records: true
+      records: $.data.result
+      pagination: {page: {number: body.index, size: body.size, start: 0, page_size: 100, last: data.pages.last}}
+    primary_key: []
+    fields:
+      user_id: {path: userId, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      score: {path: score, type: float64, nullable: true}
+      distance_travelled: {path: distanceTravelled, type: float64, nullable: true}
+      drive_time: {path: driveTime, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/alerts-report
+  - name: alert_events
+    method: POST
+    path: /reports/v3/reports/allalertreport
+    required_config: [start_date, end_date]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}T00:00:00.000Z"
+        endDate: "{{ config.end_date }}T23:59:59.999Z"
+        browserTimezone: Etc/Greenwich
+        alertTypeId: -1
+        desc: true
+        sortField: dateTime
+        filter: {orFilter: {vehicleId: [], beaconMacAddress: []}}
+    response:
+      strict_records: true
+      records: $.data.result
+      pagination: {page: {number: body.index, size: body.size, start: 0, page_size: 100, last: data.pages.last}}
+    primary_key: [id]
+    fields:
+      id: {path: id, type: string}
+      alert_id: {path: alertId, type: string, nullable: true}
+      alert_name: {path: alertName, type: string, nullable: true}
+      alert_type_id: {path: alertTypeId, type: string, nullable: true}
+      user_id: {path: userId, type: string, nullable: true}
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      date_time: {path: dateTime, type: string, nullable: true}
+      address: {path: address, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/trips-report
+  - name: trips
+    method: POST
+    path: /reports/v3/reports/trip
+    required_config: [start_date, end_date]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}T00:00:00.000Z"
+        endDate: "{{ config.end_date }}T23:59:59.999Z"
+        browserTimezone: Etc/Greenwich
+        reportFilter: trips_Default
+        desc: true
+        sortField: tsTimeVehicleTimezone
+        reportGroupByFilter: listing
+        filter: {orFilter: {vehicleId: []}, matchFilter: {}}
+    response:
+      strict_records: true
+      records: $.data.result
+      pagination: {page: {number: body.index, size: body.size, start: 0, page_size: 100, last: data.pages.last}}
+    primary_key: [id]
+    fields:
+      id: {path: id, type: string}
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      ts_time: {path: tsTime, type: string, nullable: true}
+      te_time: {path: teTime, type: string, nullable: true}
+      ts_address: {path: tsAddress, type: string, nullable: true}
+      te_address: {path: teAddress, type: string, nullable: true}
+      trip_distance: {path: tripDistance, type: float64, nullable: true}
+      average_speed: {path: averageSpeed, type: float64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/breadcrumbs-report
+  - name: breadcrumbs
+    method: POST
+    path: /reports/v3/reports/breadcrumb
+    required_config: [start_date, end_date]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}T00:00:00.000Z"
+        endDate: "{{ config.end_date }}T23:59:59.999Z"
+        browserTimezone: Etc/Greenwich
+        desc: false
+        sortField: locationTimeInDTZ
+        filter: {orFilter: {vehicleId: []}}
+    response:
+      strict_records: true
+      records: $.data.result
+      pagination: {page: {number: body.index, size: body.size, start: 0, page_size: 100, last: data.pages.last}}
+    primary_key: [location_store_id]
+    fields:
+      location_store_id: {path: locationStoreId, type: string}
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      location_time: {path: locationTime, type: string, nullable: true}
+      address: {path: address, type: string, nullable: true}
+      latitude: {path: latitude, type: float64, nullable: true}
+      longitude: {path: longitude, type: float64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/diagnostics-report
+  - name: diagnostics
+    method: POST
+    path: /reports/v3/reports/classic/diagnostics
+    required_config: [start_date, end_date]
+    for_each: vehicles
+    capture: {code: code}
+    query: {appId: FLEET}
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}T00:00:00.000Z"
+        endDate: "{{ config.end_date }}T23:59:59.999Z"
+        browserTimezone: Etc/Greenwich
+        reportFilter: activity
+        filter: {matchFilter: {vehicleIds: ["{{ parent.vehicle }}"]}}
+    response:
+      strict_records: true
+      records: $.data.result
+      pagination: {offset: {offset: body.index, limit: body.size, page_size: 100, last: data.pages.last}}
+    primary_key: []
+    fields:
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      driver_id: {path: driverId, type: string, nullable: true}
+      code: {path: code, type: string, nullable: true}
+      description: {path: description, type: string, nullable: true}
+      date_time: {path: dateTime, type: string, nullable: true}
+      severity_level: {path: severityLevel, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-geofences
+  # The classic report requires both ID arrays. Enumerate only geofences (1).
+  - name: report_geofences
+    capture_only: true
+    for_each: vehicles
+    method: POST
+    path: /azuga-ws-oauth/v3/geomarks.json
+    query: {geoMarkType: "1"}
+    body: {encoding: json, template: {}}
+    capture: {fence: fenceId}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    fields:
+      fence_id: {path: fenceId, type: string}
+  # https://developer.azuga.com/reference/v3-geofence-report
+  - name: geofence_events
+    method: POST
+    path: /reports/v3/reports/classic/geofence
+    required_config: [start_date, end_date]
+    for_each: report_geofences
+    query: {appId: FLEET}
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}T00:00:00.000Z"
+        endDate: "{{ config.end_date }}T23:59:59.999Z"
+        browserTimezone: Etc/Greenwich
+        reportFilter: entryexit
+        filter: {matchFilter: {vehicleIds: ["{{ parent.vehicle }}"], geoFenceIds: ["{{ parent.fence }}"]}}
+    response:
+      strict_records: true
+      records: $.data.result
+      pagination: {offset: {offset: body.index, limit: body.size, page_size: 100, last: data.pages.last}}
+    primary_key: []
+    fields:
+      vehicle_id: {path: parent.vehicle, type: string, nullable: true}
+      fence_id: {path: parent.fence, type: string}
+      fence_name: {path: fenceName, type: string, nullable: true}
+      in_time: {path: inTime, type: string, nullable: true}
+      out_time: {path: outTime, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      address: {path: address, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-dtc-descriptions
+  - name: dtc_descriptions
+    path: /azuga-ws-oauth/v3/dtc/{code}
+    required_config: [start_date, end_date]
+    for_each: diagnostics
+    params: {code: parent.code}
+    response:
+      strict_records: true
+      records: $.data
+      cardinality: one
+    primary_key: []
+    fields:
+      code: {path: parent.code, type: string, nullable: true}
+      desc: {path: desc, type: string, nullable: true}
+      repair_imp: {path: repairImp, type: string, nullable: true}
+      causes: {path: causes, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-maintenance-history
+  - name: maintenance_history
+    method: POST
+    path: /azuga-ws-oauth/v3/maintanance/reports/scheduledreport.json
+    required_config: [start_date, end_date]
+    query: {startTime: "{{ config.start_date }} 12:00:00 AM", endTime: "{{ config.end_date }} 11:59:59 PM", isCount: "false"}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: []
+    fields:
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      service_type: {path: serviceType, type: string, nullable: true}
+      ruleset_id: {path: rulesetId, type: string, nullable: true}
+      alert_id: {path: alertId, type: string, nullable: true}
+      group_name: {path: groupName, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/vehicle-summary
+  - name: vehicle_activity
+    method: POST
+    path: /azuga-ws-oauth/v3/trackee/summary
+    required_config: [start_date, end_date]
+    query: {fromDate: "{{ config.start_date }} 12:00:00 AM", toDate: "{{ config.end_date }} 11:59:59 PM", latestData: "false"}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [vehicle_id]
+    fields:
+      vehicle_id: {path: vehicleId, type: string}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      miles_driven_value: {path: milesDrivenValue, type: string, nullable: true}
+      idling_value: {path: idlingValue, type: string, nullable: true}
+      hard_braking_value: {path: hardBrakingValue, type: string, nullable: true}
+      speeding_value: {path: speedingValue, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/eventvideos
+  - name: event_videos
+    method: POST
+    path: /azuga-ws-oauth/v3/eventVideos.json
+    required_config: [start_date, end_date]
+    body:
+      encoding: json
+      template:
+        startTime: "{{ config.start_date }} 12:00:00 AM"
+        endTime: "{{ config.end_date }} 11:59:59 PM"
+        selectAll: true
+        vehiclesIds: ""
+        userIds: ""
+        onlyRisky: false
+        onlyTagged: false
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {page: {number: body.page, size: body.limit, page_size: 50}}
+    primary_key: []
+    fields:
+      event_video_id: {path: eventVideoId, type: string, nullable: true}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      event_time: {path: eventTime, type: string, nullable: true}
+      event_type: {path: eventType, type: string, nullable: true}
+      requested_video_id: {path: requestedVideo.requestedVideoId, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}

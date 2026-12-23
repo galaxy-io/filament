@@ -1142,6 +1142,7 @@ func (rw *resourceWriter) fill(rec record) error {
 type discardRow struct{}
 
 func (discardRow) Null()                      {}
+func (discardRow) NullBecause(string)         {}
 func (discardRow) Bool(bool)                  {}
 func (discardRow) Int16(int16)                {}
 func (discardRow) Int32(int32)                {}

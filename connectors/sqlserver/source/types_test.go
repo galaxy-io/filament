@@ -16,14 +16,15 @@ import (
 // recordingWriter renders each appended value as text.
 type recordingWriter struct{ vals []string }
 
-func (w *recordingWriter) add(v string)      { w.vals = append(w.vals, v) }
-func (w *recordingWriter) Null()             { w.add("null") }
-func (w *recordingWriter) Bool(v bool)       { w.add(fmt.Sprint("bool:", v)) }
-func (w *recordingWriter) Int16(v int16)     { w.add(fmt.Sprint("i16:", v)) }
-func (w *recordingWriter) Int32(v int32)     { w.add(fmt.Sprint("i32:", v)) }
-func (w *recordingWriter) Int64(v int64)     { w.add(fmt.Sprint("i64:", v)) }
-func (w *recordingWriter) Float32(v float32) { w.add(fmt.Sprint("f32:", v)) }
-func (w *recordingWriter) Float64(v float64) { w.add(fmt.Sprint("f64:", v)) }
+func (w *recordingWriter) add(v string)       { w.vals = append(w.vals, v) }
+func (w *recordingWriter) Null()              { w.add("null") }
+func (w *recordingWriter) NullBecause(string) { w.Null() }
+func (w *recordingWriter) Bool(v bool)        { w.add(fmt.Sprint("bool:", v)) }
+func (w *recordingWriter) Int16(v int16)      { w.add(fmt.Sprint("i16:", v)) }
+func (w *recordingWriter) Int32(v int32)      { w.add(fmt.Sprint("i32:", v)) }
+func (w *recordingWriter) Int64(v int64)      { w.add(fmt.Sprint("i64:", v)) }
+func (w *recordingWriter) Float32(v float32)  { w.add(fmt.Sprint("f32:", v)) }
+func (w *recordingWriter) Float64(v float64)  { w.add(fmt.Sprint("f64:", v)) }
 func (w *recordingWriter) Decimal(v decimal128.Num) {
 	w.add("dec:" + v.BigInt().String())
 }
