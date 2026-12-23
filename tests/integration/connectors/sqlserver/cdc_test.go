@@ -14,7 +14,6 @@ import (
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/checkpoint"
 	source "github.com/galaxy-io/filament/connectors/sqlserver/source"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
 	"github.com/galaxy-io/filament/tests/testcontainers"
@@ -68,22 +67,14 @@ func TestSQLServerCDC(t *testing.T) {
 			time.Sleep(250 * time.Millisecond)
 		}
 	}
-	extract := func(t *testing.T, src *source.Source, opts filament.ChangeExtractOpts) *testutil.CollectSink {
+	extract := func(t *testing.T, src *source.Source, opts testutil.DrainOptions) *testutil.CollectSink {
 		t.Helper()
 		out := &testutil.CollectSink{}
 		t.Cleanup(out.Release)
-		if err := src.ExtractChanges(ctx, out, opts); err != nil {
+		if err := testutil.Drain(ctx, src, out, opts); err != nil {
 			t.Fatal(err)
 		}
 		return out
-	}
-	checkpoints := func(t *testing.T, out *testutil.CollectSink, resources ...string) map[string]filament.Checkpoint {
-		t.Helper()
-		cps := map[string]filament.Checkpoint{}
-		for _, r := range resources {
-			cps[r] = testutil.StreamCheckpoint(t, out.Records, r)
-		}
-		return cps
 	}
 	type change struct {
 		resource, id string
@@ -136,7 +127,7 @@ func TestSQLServerCDC(t *testing.T) {
 			"CREATE TABLE dbo.parted_out (id bigint PRIMARY KEY, v int NOT NULL)",
 			"INSERT INTO dbo.parted VALUES (1, 1), (200, 2)",
 		)
-		extract(t, configure(t, nil), filament.ChangeExtractOpts{Resources: []string{"parted"}})
+		extract(t, configure(t, nil), testutil.DrainOptions{Resources: []string{"parted"}})
 		var switching bool
 		if err := ms.DB.QueryRowContext(ctx, "SELECT partition_switch FROM cdc.change_tables WHERE source_object_id = OBJECT_ID('dbo.parted')").Scan(&switching); err != nil || switching {
 			t.Fatalf("partition_switch = %v, %v", switching, err)
@@ -151,11 +142,11 @@ func TestSQLServerCDC(t *testing.T) {
 
 	t.Run("snapshot, then changes in commit order across tables", func(t *testing.T) {
 		src := configure(t, nil) // manage_capture enables both tables
-		first := extract(t, src, filament.ChangeExtractOpts{Resources: resources})
+		first := extract(t, src, testutil.DrainOptions{Resources: resources})
 		if got := changes(t, first); len(got) != 3 {
 			t.Fatalf("snapshot rows = %v", got)
 		}
-		cps := checkpoints(t, first, resources...)
+		cps := first.Positions
 
 		exec(t,
 			`BEGIN TRAN
@@ -167,7 +158,7 @@ func TestSQLServerCDC(t *testing.T) {
 			"DELETE FROM dbo.ledger WHERE entry = 'open'",
 		)
 		captured(t)
-		second := extract(t, src, filament.ChangeExtractOpts{Resources: resources, Checkpoints: cps})
+		second := extract(t, src, testutil.DrainOptions{Resources: resources, Positions: cps})
 		want := []change{
 			{"accounts", "1", filament.OpUpdate},
 			{"ledger", "1\x1fw1", filament.OpInsert},
@@ -180,7 +171,7 @@ func TestSQLServerCDC(t *testing.T) {
 			t.Fatalf("changes = %v\nwant      %v", got, want)
 		}
 
-		idle := extract(t, src, filament.ChangeExtractOpts{Resources: resources, Checkpoints: checkpoints(t, second, resources...)})
+		idle := extract(t, src, testutil.DrainOptions{Resources: resources, Positions: second.Positions})
 		if got := changes(t, idle); len(got) != 0 {
 			t.Fatalf("resumed cycle re-read %v", got)
 		}
@@ -188,15 +179,15 @@ func TestSQLServerCDC(t *testing.T) {
 
 	t.Run("purged changes fail instead of skipping", func(t *testing.T) {
 		src := configure(t, nil)
-		base := extract(t, src, filament.ChangeExtractOpts{Resources: []string{"accounts"}})
-		stale := checkpoints(t, base, "accounts")
+		base := extract(t, src, testutil.DrainOptions{Resources: []string{"accounts"}})
+		stale := base.Positions
 		exec(t, "UPDATE dbo.accounts SET name = N'bobby' WHERE id = 2")
 		captured(t)
 		exec(t, `DECLARE @lwm binary(10) = sys.fn_cdc_get_max_lsn();
 			EXEC sys.sp_cdc_cleanup_change_table @capture_instance = N'dbo_accounts', @low_water_mark = @lwm, @threshold = 100000`)
 		out := &testutil.CollectSink{}
 		defer out.Release()
-		err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{"accounts"}, Checkpoints: stale})
+		err := testutil.Drain(ctx, src, out, testutil.DrainOptions{Resources: []string{"accounts"}, Positions: stale})
 		if err == nil || !strings.Contains(err.Error(), "no longer in capture instance") {
 			t.Fatalf("stale checkpoint: %v", err)
 		}
@@ -205,7 +196,7 @@ func TestSQLServerCDC(t *testing.T) {
 	t.Run("a second capture instance takes over without a gap", func(t *testing.T) {
 		exec(t, "CREATE TABLE dbo.items (id int PRIMARY KEY, a int)")
 		src := configure(t, nil)
-		base := extract(t, src, filament.ChangeExtractOpts{Resources: []string{"items"}})
+		base := extract(t, src, testutil.DrainOptions{Resources: []string{"items"}})
 		// The insert lands before b exists, so only the old instance holds
 		// it, without a value for b, and the run fails rather than guess.
 		exec(t,
@@ -216,16 +207,16 @@ func TestSQLServerCDC(t *testing.T) {
 		captured(t)
 		failed := &testutil.CollectSink{}
 		defer failed.Release()
-		err := src.ExtractChanges(ctx, failed, filament.ChangeExtractOpts{Resources: []string{"items"}, Checkpoints: checkpoints(t, base, "items")})
+		err := testutil.Drain(ctx, src, failed, testutil.DrainOptions{Resources: []string{"items"}, Positions: base.Positions})
 		if err == nil || !strings.Contains(err.Error(), `does not capture "b"`) {
 			t.Fatalf("change without b: %v", err)
 		}
 		// A new snapshot starts the table past that change; later changes
 		// come from the new instance.
-		base = extract(t, src, filament.ChangeExtractOpts{Resources: []string{"items"}})
+		base = extract(t, src, testutil.DrainOptions{Resources: []string{"items"}})
 		exec(t, "INSERT INTO dbo.items VALUES (2, 2, 2)")
 		captured(t)
-		out := extract(t, src, filament.ChangeExtractOpts{Resources: []string{"items"}, Checkpoints: checkpoints(t, base, "items")})
+		out := extract(t, src, testutil.DrainOptions{Resources: []string{"items"}, Positions: base.Positions})
 		rows := renderRows(t, out.BatchesFor("items"))
 		var got []string
 		for _, r := range rows {
@@ -234,7 +225,7 @@ func TestSQLServerCDC(t *testing.T) {
 		if !slices.Equal(got, []string{"2:2"}) {
 			t.Fatalf("rows across instances = %v", got)
 		}
-		mark, _, _ := checkpoint.ParseStream(testutil.StreamCheckpoint(t, out.Records, "items"))
+		mark := out.LogPosition(t, source.PositionCodec)
 		var v2Start string
 		if err := ms.DB.QueryRowContext(ctx, "SELECT CONVERT(varchar(20), start_lsn, 2) FROM cdc.change_tables WHERE capture_instance = N'dbo_items_v2'").Scan(&v2Start); err != nil {
 			t.Fatal(err)
@@ -259,7 +250,7 @@ func TestSQLServerCDC(t *testing.T) {
 		exec(t, "INSERT INTO dbo.uncaptured (v) VALUES (1)")
 		src := configure(t, nil)
 		started := time.Now()
-		out := extract(t, src, filament.ChangeExtractOpts{Resources: []string{"quiet"}})
+		out := extract(t, src, testutil.DrainOptions{Resources: []string{"quiet"}})
 		if elapsed := time.Since(started); elapsed > time.Minute {
 			t.Fatalf("snapshot waited %s for an idle capture", elapsed)
 		}
@@ -274,10 +265,10 @@ func TestSQLServerCDC(t *testing.T) {
 			"INSERT INTO dbo.stock (id, qty) VALUES (1, 5)",
 		)
 		src := configure(t, nil)
-		base := extract(t, src, filament.ChangeExtractOpts{Resources: []string{"stock"}})
+		base := extract(t, src, testutil.DrainOptions{Resources: []string{"stock"}})
 		exec(t, "UPDATE dbo.stock SET qty = 6 WHERE id = 1")
 		captured(t)
-		out := extract(t, src, filament.ChangeExtractOpts{Resources: []string{"stock"}, Checkpoints: checkpoints(t, base, "stock")})
+		out := extract(t, src, testutil.DrainOptions{Resources: []string{"stock"}, Positions: base.Positions})
 		for _, rows := range [][]map[string]string{renderRows(t, base.BatchesFor("stock")), renderRows(t, out.BatchesFor("stock"))} {
 			if len(rows) != 1 {
 				t.Fatalf("rows = %v, want one", rows)
@@ -294,7 +285,7 @@ func TestSQLServerCDC(t *testing.T) {
 		exec(t, "CREATE TABLE dbo.slots (tenant int NOT NULL, raw int NOT NULL, slot AS raw * 10 PERSISTED NOT NULL, PRIMARY KEY (tenant, slot))")
 		rejected := &testutil.CollectSink{}
 		defer rejected.Release()
-		if err := src.ExtractChanges(ctx, rejected, filament.ChangeExtractOpts{Resources: []string{"slots"}}); err == nil || !strings.Contains(err.Error(), `primary key column "slot" is computed`) {
+		if err := testutil.Drain(ctx, src, rejected, testutil.DrainOptions{Resources: []string{"slots"}}); err == nil || !strings.Contains(err.Error(), `primary key column "slot" is computed`) {
 			t.Fatalf("computed key column: %v", err)
 		}
 	})
@@ -306,13 +297,13 @@ func TestSQLServerCDC(t *testing.T) {
 		)
 		pair := []string{"rot_a", "rot_b"}
 		src := configure(t, nil)
-		base := extract(t, src, filament.ChangeExtractOpts{Resources: pair})
+		base := extract(t, src, testutil.DrainOptions{Resources: pair})
 		exec(t, "EXEC sys.sp_cdc_enable_table @source_schema = N'dbo', @source_name = N'rot_a', @role_name = NULL, @capture_instance = N'dbo_rot_a_v2'")
 		// rot_a's change is after the new instance starts, so the old one
 		// cannot supply it; rot_b's commits later still.
 		exec(t, "INSERT INTO dbo.rot_a VALUES (1)", "INSERT INTO dbo.rot_b VALUES (1)")
 		captured(t)
-		out := extract(t, src, filament.ChangeExtractOpts{Resources: pair, Checkpoints: checkpoints(t, base, pair...)})
+		out := extract(t, src, testutil.DrainOptions{Resources: pair, Positions: base.Positions})
 		want := []change{{"rot_a", "1", filament.OpInsert}, {"rot_b", "1", filament.OpInsert}}
 		if got := changes(t, out); !slices.Equal(got, want) {
 			t.Fatalf("changes = %v, want %v", got, want)
@@ -330,7 +321,7 @@ func TestSQLServerCDC(t *testing.T) {
 			) + N')'; EXEC (@sql)`, name))
 		}
 		src := configure(t, nil)
-		base := extract(t, src, filament.ChangeExtractOpts{Resources: wide})
+		base := extract(t, src, testutil.DrainOptions{Resources: wide})
 		order := []string{"w4", "w1", "w5", "w2", "w4", "w3"}
 		var want []change
 		for i, name := range order {
@@ -338,7 +329,7 @@ func TestSQLServerCDC(t *testing.T) {
 			want = append(want, change{name, fmt.Sprint(i), filament.OpInsert})
 		}
 		captured(t)
-		out := extract(t, src, filament.ChangeExtractOpts{Resources: wide, Checkpoints: checkpoints(t, base, wide...)})
+		out := extract(t, src, testutil.DrainOptions{Resources: wide, Positions: base.Positions})
 		if got := changes(t, out); !slices.Equal(got, want) {
 			t.Fatalf("changes = %v, want %v", got, want)
 		}

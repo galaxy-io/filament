@@ -46,7 +46,7 @@ timestamp-watermark incremental reads, and binlog CDC.
 | `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
 | `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
 | `max_conns` | Pipeline | | Maximum source connections. |
-| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. A continuous pipeline derives its own from the stream unless this is set. |
+| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must be unique in the replica topology. Each pipeline derives its own from the stream unless this is set. |
 | `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
 
 ## CDC
@@ -54,67 +54,25 @@ timestamp-watermark incremental reads, and binlog CDC.
 
 CDC connects as a binlog replica (go-mysql `BinlogSyncer`) and decodes
 insert, update, and delete events into the same columns the snapshot
-reader produces. Bounded runs have catch-up semantics. Each captures the
-server's current binlog position as a watermark, streams from the checkpoint up
-to it, and returns, so they can run on a schedule.
+reader produces. Both execution modes use the same GTID stream and windowed
+initial copy. A bounded run catches up to the binlog head and stops. If the
+run copies tables, it takes that target after completing the copy. Continuous
+execution keeps reading.
 
-No-change runs still persist
-the watermark. [Continuous execution](#continuous-execution) keeps one binlog
-session open instead.
+Both modes require `gtid_mode=ON`, `binlog_format=ROW` and
+`binlog_row_metadata=FULL`. The initial copy requires InnoDB tables. Use a TCP connection and grant `REPLICATION SLAVE`,
+`REPLICATION CLIENT` and `SELECT` on the selected tables as appropriate.
+Keep enough binlog history to cover the time between runs.
 
-| Binlog position | When it is used | Operational effect |
-|---|---|---|
-| GTID set | `gtid_mode=ON` | Preferred because it survives replica promotion |
-| File and position | GTID is disabled | Tied to the current binlog file sequence |
-
-An existing file-position checkpoint keeps that format if GTID is enabled
-later. GTID checkpoints advance after a committed transaction. A crash during
-a transaction replays the whole transaction, so use merge writes that converge
-by primary key.
-
-When a selected table has no CDC checkpoint, the run first reads it in full
-through a consistent snapshot, and the change stream then continues from the
-binlog position captured just before that snapshot opened.
-
-To make the two agree, the run takes read locks on those tables in a side session for the
-instant between capturing the position and opening the snapshot. Writers of
-those tables wait for a couple of round trips and nothing else is blocked.
-
-The baseline and the stream then share one exact point in both cursor modes, so a
-pipeline can start on CDC alone without a separate full run. Run row limits
-do not apply to this bootstrap read.
-
-The tables must use InnoDB, since only a
-transactional engine gives the snapshot one point in time. Binlog retention
-must cover the time the bootstrap read takes, or the stream cannot start from
-the captured position.
-
-`snapshot_mode=none` skips that read. A table without a checkpoint streams
-from the binlog position at the start of its first run, so the sink starts
-empty and fills in as rows change. Updates carry the full row, so a merge sink
-upserts rows it has never seen. Deletes of unseen rows are no-ops. This mode
-needs neither `LOCK TABLES` nor InnoDB.
-
-Requirements for bounded CDC.
-
-- `ROW` binlog format (the 8.0+ default)
-- `binlog_row_image` set to `FULL` and `binlog_row_value_options` left empty,
-  on the server and in every session that writes a CDC table
-- Binlog retention covering the resume window
-- `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges
-- `LOCK TABLES` and `SELECT` on the CDC tables, held for a moment when a table is first bootstrapped
-- A TCP connection (unix sockets are rejected for CDC)
+An existing file-and-position checkpoint cannot be converted to a GTID set.
+Enable GTIDs and [resync the whole route](/pages/reference/replication-modes#upgrading-cdc-checkpoints).
+A failed transaction can replay from its beginning, so use merge writes
+when the destination must converge by primary key.
 
 Behavior worth knowing.
 
 - A primary-key-changing update is emitted as a delete of the old row plus an
   insert of the new one.
-- Column names are not in the binlog. Each table's column list is read from
-  `information_schema` (this works with `binlog_row_metadata=MINIMAL`) and
-  the cache is invalidated on any DDL event.
-- A column-count mismatch between a binlog event and the cached schema fails
-  the run rather than mis-mapping values. Re-snapshot the table after
-  incompatible DDL.
 - Compressed transactions, from `binlog_transaction_compression=ON`, are read
   like any other.
 - `binlog_row_value_options=PARTIAL_JSON` logs a JSON update as a list of
@@ -122,10 +80,7 @@ Behavior worth knowing.
   them, so a run refuses a server with that setting and fails at the first
   such update to a CDC table, rather than write a wrong document. Clear the
   setting wherever it is set, then re-snapshot the table.
-- A session with `binlog_row_image` set to `MINIMAL` or `NOBLOB` logs changes
-  without some of their columns. A bounded run fails at the first such change to a CDC
-  table rather than write NULL over the columns left out. Set the option back
-  to `FULL` in that session, then re-snapshot the table.
+- See [row image requirements](#continuous-execution) before using partial row images in either mode.
 - `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
   run fails at a truncate of a CDC table. Re-snapshot the table.
 - `ALTER TABLE` with `DROP`, `TRUNCATE`, `EXCHANGE`, `DISCARD` or `IMPORT
@@ -153,8 +108,7 @@ which the PostgreSQL datastore does. Each selected table needs a primary key.
 The server needs `gtid_mode=ON`, `binlog_format=ROW` and
 `binlog_row_metadata=FULL`. The last makes the
 binlog name each change's columns, so a worker that resumes can tell a change
-logged before a column change from one after it. A server without GTIDs keeps
-using bounded runs.
+logged before a column change from one after it.
 
 Use `binlog_row_image=FULL` for append, transformed resources, streams
 without an initial copy and destinations that require complete rows.

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/oauth"
@@ -45,9 +44,6 @@ type emitter struct {
 	runRecords int64
 	runBytes   int64
 	res        map[string]*tally
-	// latestStream is the newest stream checkpoint seen per resource, merged
-	// from batch.written; it is what the run asks the source to acknowledge.
-	latestStream map[string]filament.Checkpoint
 }
 
 type tally struct {
@@ -59,7 +55,7 @@ type tally struct {
 func newEmitter(ctx context.Context, bus eventbus.Bus, log filament.Logger, tenant filament.TenantID, run filament.RunID) *emitter {
 	return &emitter{
 		ctx: ctx, bus: bus, log: log, tenant: tenant, run: run,
-		res: map[string]*tally{}, latestStream: map[string]filament.Checkpoint{},
+		res: map[string]*tally{},
 	}
 }
 
@@ -154,11 +150,6 @@ func (e *emitter) publish(f events.Fact) error {
 		}
 		t.records += d.Records
 		t.bytes += d.Bytes
-		if d.Checkpoint != nil {
-			if _, _, ok := checkpoint.ParseStream(d.Checkpoint); ok {
-				e.latestStream[f.Resource] = checkpoint.MergeStream(e.latestStream[f.Resource], d.Checkpoint)
-			}
-		}
 		e.mu.Unlock()
 	}
 	if err := events.Publish(e.ctx, e.bus, f); err != nil {
@@ -227,17 +218,6 @@ func (e *emitter) logPublishedFact(f events.Fact, fields []filament.Field) {
 	default:
 		e.log.Debug("run fact published", fields...)
 	}
-}
-
-// streamCheckpoints returns a copy of the newest stream checkpoint per resource.
-func (e *emitter) streamCheckpoints() map[string]filament.Checkpoint {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := make(map[string]filament.Checkpoint, len(e.latestStream))
-	for resource, cp := range e.latestStream {
-		out[resource] = cp
-	}
-	return out
 }
 
 // factProgress flattens a typed payload's progress counters and error for logging.
@@ -398,7 +378,6 @@ func (e *emitter) dropResource(resource string) {
 			t.records, t.bytes = 0, 0
 		}
 	}
-	delete(e.latestStream, resource)
 }
 
 func (e *emitter) reviewHold(resource string, err error) {

@@ -94,7 +94,7 @@ func Evaluate(current, desired filament.ReplicationStream) *Review {
 	sameSink := current.SinkConnectionID == desired.SinkConnectionID
 	old, next := current.ContinuityFingerprint, desired.ContinuityFingerprint
 	legacy := old != "" && !strings.HasPrefix(old, prefix) && strings.HasPrefix(next, prefix) && old == desired.LegacyFingerprint
-	if sameSource && sameSink && (old == next || legacy) {
+	if sameSource && sameSink && (old == next || legacy || desired.LegacyCDC.Matches(current)) {
 		return nil
 	}
 	var reasons []string

@@ -129,14 +129,14 @@ func readBounded(t *testing.T, ctx context.Context, db *testcontainers.MySQL, ta
 	defer func() { _ = src.Teardown(context.Background()) }()
 	first := &testutil.CollectSink{}
 	defer first.Release()
-	if err := src.ExtractChanges(ctx, first, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+	if err := testutil.Drain(ctx, src, first, testutil.DrainOptions{Resources: []string{table}}); err != nil {
 		t.Fatal(err)
 	}
-	cp := testutil.StreamCheckpoint(t, first.Records, table)
+	cp := first.Positions
 	change()
 	out := &testutil.CollectSink{}
 	defer out.Release()
-	err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{table}, Checkpoints: map[string]filament.Checkpoint{table: cp}})
+	err := testutil.Drain(ctx, src, out, testutil.DrainOptions{Resources: []string{table}, Positions: cp})
 	return testutil.DataRecords(out.Records), err
 }
 

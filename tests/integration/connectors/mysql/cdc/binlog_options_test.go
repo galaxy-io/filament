@@ -87,20 +87,20 @@ func TestMySQLBinlogSessionOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = src.Teardown(ctx) }()
-		extract := func(cp filament.Checkpoint) (*testutil.CollectSink, error) {
+		extract := func(cp filament.DomainPositions) (*testutil.CollectSink, error) {
 			out := &testutil.CollectSink{}
 			t.Cleanup(out.Release)
-			opts := filament.ChangeExtractOpts{Resources: []string{table}}
+			opts := testutil.DrainOptions{Resources: []string{table}}
 			if cp != nil {
-				opts.Checkpoints = map[string]filament.Checkpoint{table: cp}
+				opts.Positions = cp
 			}
-			return out, src.ExtractChanges(ctx, out, opts)
+			return out, testutil.Drain(ctx, src, out, opts)
 		}
 		initial, err := extract(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		first := testutil.StreamCheckpoint(t, initial.Records, table)
+		first := initial.Positions
 		run(t, writer(t, "binlog_transaction_compression = ON"), statements(table, compressed...)...)
 		out, err := extract(first)
 		if err != nil {
@@ -109,7 +109,7 @@ func TestMySQLBinlogSessionOptions(t *testing.T) {
 		if got := changes(out.Records); !slices.Equal(got, want) {
 			t.Fatalf("compressed changes = %v, want %v", got, want)
 		}
-		next := testutil.StreamCheckpoint(t, out.Records, table)
+		next := out.Positions
 		run(t, writer(t, "binlog_row_value_options = 'PARTIAL_JSON'"), statements(table, partial)...)
 		if _, err := extract(next); err == nil || !strings.Contains(err.Error(), "binlog_row_value_options") {
 			t.Fatalf("partial JSON update: err = %v, want a refusal", err)
@@ -170,7 +170,7 @@ func TestMySQLBinlogSessionOptions(t *testing.T) {
 		defer func() { _ = src.Teardown(context.Background()) }()
 		out := &testutil.CollectSink{}
 		defer out.Release()
-		if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{"options_bounded"}}); err == nil || !strings.Contains(err.Error(), "PARTIAL_JSON") {
+		if err := testutil.Drain(ctx, src, out, testutil.DrainOptions{Resources: []string{"options_bounded"}}); err == nil || !strings.Contains(err.Error(), "PARTIAL_JSON") {
 			t.Fatalf("bounded run: err = %v, want a refusal", err)
 		}
 		_, err := src.OpenStream(ctx, filament.StreamOpenOpts{
@@ -218,14 +218,14 @@ func TestMySQLPartialRowImages(t *testing.T) {
 			defer func() { _ = src.Teardown(context.Background()) }()
 			out := &testutil.CollectSink{}
 			defer out.Release()
-			if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+			if err := testutil.Drain(ctx, src, out, testutil.DrainOptions{Resources: []string{table}}); err != nil {
 				t.Fatal(err)
 			}
-			cp := testutil.StreamCheckpoint(t, out.Records, table)
+			cp := out.Positions
 			exec(t, image, change)
 			next := &testutil.CollectSink{}
 			defer next.Release()
-			err := src.ExtractChanges(ctx, next, filament.ChangeExtractOpts{Resources: []string{table}, Checkpoints: map[string]filament.Checkpoint{table: cp}})
+			err := testutil.Drain(ctx, src, next, testutil.DrainOptions{Resources: []string{table}, Positions: cp})
 			if err == nil || !strings.Contains(err.Error(), "binlog_row_image") {
 				t.Fatalf("%s change: err = %v, want a refusal", image, err)
 			}

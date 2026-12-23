@@ -156,6 +156,9 @@ func ValidateContinuous(source ConnectorSpec, sink SinkSpec) error {
 
 // StreamOpenOpts supplies selected resources, durable resume state, and admitted ownership.
 type StreamOpenOpts struct {
+	// LegacyCDCPosition seeds the log when no certified position exists.
+	// Deprecated(legacy-cdc): Remove after checkpoint migration.
+	LegacyCDCPosition string `json:",omitempty"`
 	// Tenant owns the stream. Sources that partition shared infrastructure by
 	// tenant, such as the webhook inbox, scope their reads with it.
 	Tenant TenantID
@@ -208,6 +211,15 @@ type StreamSession interface {
 	Close(context.Context) error
 }
 
+// DrainableSession can finish at a fixed log position. Call DrainComplete
+// before the first Read, after each acknowledged epoch and after idle reads.
+// It fixes the target once all baseline windows are durable. A true result
+// ends the attempt without another Read.
+type DrainableSession interface {
+	StreamSession
+	DrainComplete(context.Context) (bool, error)
+}
+
 // StreamMembershipObserver is an optional StreamSession capability for
 // sessions that activate members one baseline at a time. Certifying an
 // activation moves the stream's membership revision. The runner reports the
@@ -254,7 +266,7 @@ func (s RunSpec) ValidateStreamAttempt() error {
 	if err := s.Options.Execution.Validate(); err != nil {
 		return err
 	}
-	if s.Options.Execution.Normalize() != ExecutionContinuous {
+	if s.Options.Execution.Normalize() != ExecutionContinuous && !s.Options.DrainToHead {
 		return nil
 	}
 	if s.StreamAttempt == nil {

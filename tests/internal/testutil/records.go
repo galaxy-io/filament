@@ -13,7 +13,6 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/checkpoint"
 )
 
 // Record is one data row or completion marker captured by CollectSink.
@@ -31,10 +30,11 @@ type Record struct {
 // CollectSink retains extracted records and Arrow batches for assertions or
 // replay into a real sink.
 type CollectSink struct {
-	mu      sync.Mutex
-	Records []Record
-	batches []*arrowbatch.Batch
-	wrap    func(filament.RowWriter) filament.RowWriter
+	mu        sync.Mutex
+	Records   []Record
+	Positions filament.DomainPositions
+	batches   []*arrowbatch.Batch
+	wrap      func(filament.RowWriter) filament.RowWriter
 }
 
 func (s *CollectSink) Builder(resource string, part int, schema filament.RecordSchema) (filament.RowWriter, error) {
@@ -128,18 +128,6 @@ func DataRecords(records []Record) []Record {
 		}
 	}
 	return out
-}
-
-// StreamCheckpoint returns the last stream completion marker for a resource.
-func StreamCheckpoint(t testing.TB, records []Record, resource string) filament.Checkpoint {
-	t.Helper()
-	for i := len(records) - 1; i >= 0; i-- {
-		if records[i].Resource == resource && records[i].Drained && records[i].LSN != "" {
-			return checkpoint.NewStreamDelta(resource, records[i].LSN, records[i].Seq)
-		}
-	}
-	t.Fatalf("no stream marker for %q in %#v", resource, records)
-	return nil
 }
 
 // ApplyAll replays retained batches into a sink under one policy.

@@ -23,7 +23,7 @@ func TestPostgresCDCManagedPublicationFollowsSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = src.Teardown(ctx) }()
-	if err := src.ExtractChanges(ctx, &testutil.CollectSink{}, filament.ChangeExtractOpts{Resources: []string{"cdc_owned"}}); err != nil {
+	if err := testutil.Drain(ctx, src, &testutil.CollectSink{}, testutil.DrainOptions{StreamID: "test_owned", Resources: []string{"cdc_owned"}}); err != nil {
 		t.Fatal(err)
 	}
 	count := func() (slots, publications int) {

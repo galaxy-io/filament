@@ -25,6 +25,26 @@ Each read and write pair resolves to one ingestion type. You need these names wh
 
 Filament checks the source policy, the sink's capabilities, primary keys and the cursor setting when it resolves the plan. A connector that advertises a mode still has to pass those checks.
 
+## Upgrading CDC checkpoints
+
+Bounded and continuous CDC use the same stream checkpoints. Bounded runs
+stop after catching up. Both require the PostgreSQL control datastore and
+a destination that supports the selected streaming write mode.
+
+Before upgrading, let each legacy CDC route finish one successful run with
+all its selected tables. Each table on **that route** must have the same
+completed log position from that run. Separate routes can have different
+positions. Filament can import a PostgreSQL LSN, a MySQL GTID set or a SQL
+Server commit LSN while the source still retains the changes.
+
+If a route has missing, uneven or partial checkpoints, finish a catch-up on
+the previous version before upgrading, or request a resync of every table on
+the route. A MySQL file offset requires enabling GTIDs and a full resync.
+Review any change of stream generation before confirming it. Use
+`snapshot_mode=initial` to copy existing rows. With `none`, a fresh stream
+starts with new changes only. A fresh copy into an append destination can
+repeat existing rows.
+
 ## Defaults
 
 | Read mode | Default write mode | Notes |

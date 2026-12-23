@@ -230,25 +230,19 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     **The first read**
 
-    - In bounded execution, when a selected table has no CDC checkpoint, the slot is created with an exported snapshot and the table is read in full through that snapshot. The baseline and the change stream share one consistent point.
-    - Run row limits don't apply to this first read.
+    - Both modes copy tables in windows while reading WAL. Each certified window saves progress so a retry can resume the copy.
     - `snapshot_mode=none` skips it. A table without a checkpoint streams from the slot's consistent point, or the current WAL position when the slot already exists. The sink starts empty and fills in as rows change.
     - With `REPLICA IDENTITY FULL`, updates carry the full row, so a merge sink upserts rows it has never seen. Deletes of unseen rows do nothing.
 
     **Bounded runs**
 
-    - Bounded runs are catch-up cycles. Each replays from the oldest resource LSN to `pg_current_wal_lsn()` at cycle start, then returns. Schedule them when periodic catch-up is enough.
-    - A run with no changes still saves the final LSN for each resource.
-    - A change's source position is its own LSN and its transaction's commit LSN, written `change@commit`.
-    - Changes arrive in commit order. A run reads a transaction in full even when it began before the previous run ended, and a paused run resumes inside the transaction it stopped in.
+    - A bounded run drains to the WAL head at session start, or the head after the initial copy when it has tables to copy. Schedule these runs for periodic catch-up.
+    - Acknowledgements follow destination durability and checkpoint certification. Changes arrive in commit order. An interrupted transaction can replay from its beginning.
     - An update that changes a primary key is emitted as a delete of the old row plus an insert of the new one.
-    - Standby status is reported every 10 seconds, and only the previously durable cursor is acknowledged.
 
     **Checkpoints from earlier releases**
 
-    - Checkpoints stored as a plain LSN by earlier releases still resume.
-    - Releases before the `change@commit` format read only the change part of that cursor. Rolling a worker back while a paused run's cursor is stored fails that pipeline with the checkpoint-older-than-slot error.
-    - Runs that completed end on a plain LSN and aren't affected.
+    - A completed route can resume from a common plain LSN. A per-row `change@commit` cursor requires [a successful catch-up before upgrading or a full resync](/pages/reference/replication-modes#upgrading-cdc-checkpoints).
   </Accordion>
 
   <Accordion title="Continuous CDC">
@@ -333,7 +327,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - Continuous CDC merge with `snapshot_mode=initial` supports unchanged fields on PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake, Redshift and Iceberg. The primary key must stay the same and the resource must have no transformations. Both Iceberg update modes support unchanged string and binary fields, including JSON and bytea.
     - SQL destinations stage which fields each update omitted. For each key they keep the last assignment to each field, including an explicit `NULL`. They read remaining values from the destination in the merge transaction. Allow read access to the destination and space for temporary tables. Iceberg can also use local temporary disk space.
     - During the initial copy, Filament can read omitted fields by primary key from a short PostgreSQL snapshot. For SQL destinations it can also do this when replaying WAL that existed at session startup. Filament waits for the log to account for those versions or confirm a later delete before checkpointing. This can extend a write beyond its configured targets.
-    - Keep the destination in sync. If a required previous row is missing or ambiguous, the write stops. Changes-only streams, bounded CDC, append writes, key changes, transformed tables and other destinations still need complete values. Set `REPLICA IDENTITY FULL` on affected tables before those updates occur.
+    - Keep the destination in sync. If a required previous row is missing or ambiguous, the write stops. Changes-only streams, append writes, key changes, transformed tables and other destinations still need complete values. Set `REPLICA IDENTITY FULL` on affected tables before those updates occur.
     - Changing replica identity does not repair retained WAL. For a blocked continuous stream with an initial copy, resync the affected table to read it from a fresh baseline. Iceberg empties that table first.
   </Accordion>
 

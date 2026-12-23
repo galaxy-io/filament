@@ -185,8 +185,8 @@ func healthAddress() string {
 // which is nil under worker dispatch. Both one-shot and long-lived workers emit
 // periodic run.heartbeat facts, so the reaper mounts in every dispatch mode:
 // with a WorkloadProbe when the dispatcher exposes one (holding live-but-silent
-// pods and sweeping finished Requested pods), and in staleness-only mode for
-// Running runs when no workload probe exists (worker dispatch).
+// pods and sweeping finished Requested pods). Worker dispatch checks the
+// bounded CDC session lock before releasing an expired attempt.
 func controlModules(sched *scheduler.Module, dispatcher module.Module) ([]module.Module, *reaper.Module) {
 	mods := []module.Module{tracker.New(), sched, notifier.New()}
 	if dispatcher != nil {
@@ -197,6 +197,11 @@ func controlModules(sched *scheduler.Module, dispatcher module.Module) ([]module
 		Workload(context.Context, filament.RunID) (filament.Workload, error)
 	}); ok {
 		opts = append(opts, reaper.WithWorkloadProbe(prober.Workload))
+	}
+	if prober, ok := dispatcher.(interface {
+		DrainWorkload(context.Context, filament.RunID) (filament.Workload, error)
+	}); ok {
+		opts = append(opts, reaper.WithDrainProbe(prober.DrainWorkload))
 	}
 	reap := reaper.NewFromEnv(opts...)
 	return append(mods, reap), reap

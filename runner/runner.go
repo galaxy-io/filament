@@ -110,6 +110,9 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		return nil
 	}
 	defer control.close()
+	if spec.Options.DrainToHead {
+		return runBoundedCDC(extractCtx, deps, spec, control, em)
+	}
 	runStartedAt := startedAtFor(spec)
 	if err := admit(em, runStartedAt); err != nil {
 		return err
@@ -137,10 +140,6 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	}
 	if user, ok := src.(transform.FunctionUser); ok {
 		user.UseFunctions(deps.Functions)
-	}
-	if err := bindReplicationStream(extractCtx, deps.DataStore, src, &spec); err != nil {
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSourceConfig, err), nil, false)
-		return nil
 	}
 	if err := src.Configure(extractCtx, filament.NewConfig(spec.Source.Config)); err != nil {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
@@ -192,26 +191,14 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	}
 	spec.WritePolicies = plan.WritePolicies
 	spec.IngestionTypes = plan.IngestionTypes
-	if plan.RequiresCDC && spec.ReplicationStream != nil && spec.ReplicationStream.ID != "" {
-		replicationStreamStore, ok := deps.DataStore.(filament.ReplicationStreamStore)
-		if !ok {
-			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, fmt.Errorf("datastore does not support replication stream %q", spec.ReplicationStream.ID)), nil, false)
-			return nil
-		}
-		if _, err := replicationStreamStore.ReconcileReplicationStreamResources(
-			extractCtx, spec.ReplicationStream.ID, spec.Tenant, spec.Resources, "snapshot",
-		); err != nil {
-			if emitControlledIfStopped(extractCtx, err, control, em) {
-				return nil
-			}
-			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, fmt.Errorf("reconcile replication stream resources: %w", err)), nil, false)
-			return nil
-		}
+	if plan.RequiresCDC {
+		em.failed(errors.New("CDC requires shared stream admission, submit a new run"), nil, false)
+		return nil
 	}
-	// Ordered reads (incremental cursors, CDC streams, checkpointed resume)
+	// Ordered reads (incremental cursors and checkpointed resume)
 	// cannot shard: parallel writers apply batches out of order, so a keyset
 	// cursor could persist behind rows already written.
-	if incremental, checkpointed := partitionCheckpointing(spec); plan.RequiresCDC || len(incremental) > 0 || len(checkpointed) > 0 {
+	if incremental, checkpointed := partitionCheckpointing(spec); len(incremental) > 0 || len(checkpointed) > 0 {
 		spec.Options.SnapshotParallelism = 1
 	}
 	if len(unopened) > 0 {
@@ -291,8 +278,6 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		FunctionBatch: deps.FunctionBatch,
 		Audit: &pipeline.AuditConfig{
 			RunStartedAt: runStartedAt,
-			CDC:          plan.RequiresCDC,
-			CDCAppend:    filament.IsCDCAppend(spec.IngestionTypes),
 		},
 		Failures:    failurePolicy(spec, plan, src, snk),
 		Conformance: conformance,
@@ -344,7 +329,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		return nil
 	}
 
-	extractor, err := resolveExtractor(extractCtx, deps.DataStore, src, readSpec, plan, deps.Log)
+	extractor, err := resolveExtractor(extractCtx, deps.DataStore, src, readSpec, deps.Log)
 	if err != nil {
 		abortSink(ctx, deps, snk)
 		if emitControlledIfStopped(extractCtx, err, control, em) {
@@ -353,11 +338,6 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSourceRead, err), plannedResources, p.Quarantined(), false)
 		return nil
 	}
-	// Everything already in the checkpoint store is durable, so release stream
-	// retention up to it now; this repeats any acknowledgement the previous
-	// run could not complete.
-	acknowledgeDurableChanges(ctx, deps, spec, src, nil)
-
 	p.Start(ctx)
 
 	// Extract on its own goroutine so the writer can apply backpressure through
@@ -396,7 +376,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	if (!controlled && runErr == nil) || pauseCommit {
 		err := p.DrainResourceWrites(control.drainCtx, resolveResources(spec.Resources, resources))
 		if control.requested() == controlCancel && (err == nil || errors.Is(err, context.Canceled)) {
-			finishControlled(ctx, deps, spec, plan, snk, em, resources, control.seal())
+			finishControlled(ctx, deps, spec, snk, em, resources, control.seal())
 			return nil
 		}
 		if err != nil {
@@ -421,7 +401,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			}
 			resources = healthyResources(resources, quarantined)
 		}
-		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
+		finishControlled(ctx, deps, spec, snk, em, resources, signal)
 		return nil
 	}
 
@@ -451,7 +431,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		resources = healthyResources(resources, quarantined)
 	}
 	if signal := control.seal(); signal != controlNone {
-		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
+		finishControlled(ctx, deps, spec, snk, em, resources, signal)
 		return nil
 	}
 	if err := prepareResourceCommit(ctx, deps, spec, snk, em, p, resources, quarantined); err != nil {
@@ -471,8 +451,6 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	} else {
 		em.completed(resources)
 	}
-	acknowledgeDurableChanges(ctx, deps, spec, src, em.streamCheckpoints())
-	cleanupRetiredReplicationStreams(ctx, deps, spec, src)
 	return nil
 }
 
@@ -576,7 +554,6 @@ func finishControlled(
 	ctx context.Context,
 	deps Deps,
 	spec filament.RunSpec,
-	plan filament.IngestionPlan,
 	sink filament.Sink,
 	em *emitter,
 	resources []string,
@@ -592,7 +569,7 @@ func finishControlled(
 	checkpointResources := len(incremental) + len(checkpointed)
 	checkpointCoverage := filament.CheckpointCoverageFor(spec.Resources, spec.IngestionTypes)
 	action := "abort_and_restart"
-	committed := plan.RequiresCDC || checkpointCoverage == filament.CheckpointCoverageAll
+	committed := checkpointCoverage == filament.CheckpointCoverageAll
 	if committed {
 		if err := sink.Commit(ctx); err != nil {
 			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit paused sink %q: %w", spec.Sink.Connector, err)), resources, false)

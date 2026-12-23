@@ -204,10 +204,51 @@ func (q *Queries) EndStreamAttempt(ctx context.Context, arg EndStreamAttemptPara
 	return result.RowsAffected(), nil
 }
 
+const expiredDrainRuns = `-- name: ExpiredDrainRuns :many
+SELECT r.id, r.tenant_id
+FROM replication_streams s
+JOIN runs r ON r.id = s.current_run_id AND r.tenant_id = s.tenant_id
+JOIN LATERAL (
+ SELECT a.ended_at, a.termination, a.expires_at
+ FROM stream_attempts a
+ WHERE a.stream_id = s.id AND a.tenant_id = s.tenant_id
+ ORDER BY a.token DESC LIMIT 1
+) latest ON true
+WHERE r.ended_at IS NOT NULL AND r.request #>> '{Options,DrainToHead}' = 'true'
+ AND latest.expires_at <= now() AND (latest.ended_at IS NULL OR latest.termination = 'unproven')
+`
+
+type ExpiredDrainRunsRow struct {
+	ID       string
+	TenantID string
+}
+
+// Terminal facts can arrive even when attempt cleanup failed. Inspect only
+// current activations with an expired owner that still blocks takeover.
+func (q *Queries) ExpiredDrainRuns(ctx context.Context) ([]*ExpiredDrainRunsRow, error) {
+	rows, err := q.db.Query(ctx, expiredDrainRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ExpiredDrainRunsRow
+	for rows.Next() {
+		var i ExpiredDrainRunsRow
+		if err := rows.Scan(&i.ID, &i.TenantID); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishStoppedContinuousRun = `-- name: FinishStoppedContinuousRun :exec
 UPDATE runs r SET status=2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=$1 AND s.tenant_id=$2
-AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination NOT IN ('clean','reaped')))
+AND r.request #>> '{Options,Execution}' = 'continuous' AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination NOT IN ('clean','reaped')))
 `
 
 type FinishStoppedContinuousRunParams struct {
@@ -429,9 +470,34 @@ func (q *Queries) LatestStreamPositions(ctx context.Context, arg LatestStreamPos
 	return positions, err
 }
 
+const legacyCDC = `-- name: LegacyCDC :one
+SELECT coalesce((
+ SELECT current_run_id IS NULL FROM replication_streams s
+ WHERE s.tenant_id = $1 AND s.pipeline_id = $2 AND s.route_key = $3 AND status = 0
+), EXISTS (
+ SELECT 1 FROM pipeline_resource_checkpoints c
+ WHERE c.tenant_id = $1 AND c.pipeline_id = $2 AND c.route_key = $3
+))::boolean
+`
+
+type LegacyCDCParams struct {
+	TenantID   string
+	PipelineID string
+	RouteKey   string
+}
+
+// Deprecated(legacy-cdc): Remove after checkpoint migration.
+// An existing slot or route cursor cannot be treated as a fresh epoch stream.
+func (q *Queries) LegacyCDC(ctx context.Context, arg LegacyCDCParams) (bool, error) {
+	row := q.db.QueryRow(ctx, legacyCDC, arg.TenantID, arg.PipelineID, arg.RouteKey)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listReconcilableStreamIDs = `-- name: ListReconcilableStreamIDs :many
 SELECT id FROM replication_streams
-WHERE tenant_id = $1 AND status = 0 AND current_run_id IS NOT NULL AND id::text > $2::text
+WHERE tenant_id = $1 AND status = 0 AND current_run_id IS NOT NULL AND run_spec #>> '{Options,Execution}' = 'continuous' AND id::text > $2::text
 ORDER BY id::text LIMIT $3
 `
 
@@ -484,6 +550,26 @@ func (q *Queries) LoadRunRequest(ctx context.Context, arg LoadRunRequestParams) 
 	var request []byte
 	err := row.Scan(&request)
 	return request, err
+}
+
+const lockDrainRequest = `-- name: LockDrainRequest :one
+SELECT resume_command_seq FROM runs
+WHERE tenant_id = $1 AND id = $2 AND status = $3
+ AND request #>> '{Options,DrainToHead}' = 'true'
+FOR UPDATE
+`
+
+type LockDrainRequestParams struct {
+	TenantID        string
+	RunID           string
+	RequestedStatus int16
+}
+
+func (q *Queries) LockDrainRequest(ctx context.Context, arg LockDrainRequestParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockDrainRequest, arg.TenantID, arg.RunID, arg.RequestedStatus)
+	var resume_command_seq int64
+	err := row.Scan(&resume_command_seq)
+	return resume_command_seq, err
 }
 
 const lockReplicationStreamGeneration = `-- name: LockReplicationStreamGeneration :one
@@ -558,7 +644,7 @@ func (q *Queries) Now(ctx context.Context) (pgtype.Timestamptz, error) {
 const pendingContinuousRuns = `-- name: PendingContinuousRuns :many
 SELECT r.id,r.tenant_id FROM runs r JOIN replication_streams s ON s.current_run_id=r.id
 JOIN pipelines p ON p.id=s.pipeline_id AND p.tenant_id=s.tenant_id
-WHERE p.deleted_at IS NULL AND s.status=0 AND r.ended_at IS NULL AND r.id::text>$1::text
+WHERE p.deleted_at IS NULL AND s.status=0 AND r.request #>> '{Options,Execution}' = 'continuous' AND r.ended_at IS NULL AND r.id::text>$1::text
 ORDER BY r.id::text LIMIT $2
 `
 
@@ -842,7 +928,7 @@ UPDATE runs r SET status=CASE
  WHEN s.desired_state='paused' THEN 5
  ELSE 0 END,updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=$1 AND s.tenant_id=$2
-AND r.ended_at IS NULL AND s.desired_state<>'stopped'
+AND r.request #>> '{Options,Execution}' = 'continuous' AND r.ended_at IS NULL AND s.desired_state<>'stopped'
 `
 
 type SyncContinuousRunPhaseParams struct {

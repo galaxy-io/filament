@@ -1,14 +1,5 @@
 package postgres
 
-// PostgreSQL change-data-capture uses a persistent logical replication slot and
-// the built-in pgoutput plugin. A resource without a stream checkpoint is first
-// read in full from a snapshot pinned by the slot; WAL is retained from the
-// snapshot's consistent point while that scan runs. Each extraction then becomes
-// a bounded catch-up cycle: it captures pg_current_wal_lsn(), replays committed
-// changes from the oldest resource checkpoint through that watermark, emits a
-// stream marker for every resource, and returns. The next engine cycle resumes
-// from those markers without taking another snapshot.
-
 import (
 	"context"
 	"errors"
@@ -22,19 +13,14 @@ import (
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgproto3"
 
-	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 const standbyStatusInterval = 10 * time.Second
 
-// slotReleaseWait bounds how long a cycle waits for a peer to let go of the
-// slot: the previous cycle's walsender still exiting after Close, or its
-// pg_replication_slot_advance still decoding toward the acknowledged cursor.
+// Wait for the previous session's walsender to release the slot after Close.
 const (
 	slotReleaseWait = 10 * time.Second
 	slotReleasePoll = 100 * time.Millisecond
@@ -43,13 +29,6 @@ const (
 // errSlotHeld marks a slot operation refused because another backend holds
 // the slot right now; untilSlotReleased retries such operations.
 var errSlotHeld = errors.New("slot is held by another backend")
-
-// slotHeldByPeer reports whether a server error is PostgreSQL refusing to
-// acquire an active slot (SQLSTATE 55006, object_in_use).
-func slotHeldByPeer(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "55006"
-}
 
 // untilSlotReleased runs op until it stops reporting errSlotHeld or
 // slotReleaseWait elapses, returning op's last error.
@@ -109,15 +88,11 @@ type pgCDCRun struct {
 	partialUpdates map[string]bool
 	sink           arrowbatch.Inlet
 	schema         string
-	resources      []string
 	tracked        map[string]*cdcTable
 	relations      map[uint32]*cdcRelation
 	seq            uint64
 	emitted        int
-	limit          int
-	limited        bool
 	inTxn          bool
-	lastLSN        pglogrepl.LSN
 	floors         map[string]cdcPosition
 	// retains names the tables whose destination keeps its rows when a
 	// baseline starts over. Before such a table's anchor its deletes still
@@ -149,222 +124,7 @@ func (r *pgCDCRun) writer(resource string) (arrowbatch.RowWriter, error) {
 }
 
 type replicationSlotState struct {
-	start      pglogrepl.LSN
-	snapshotID string
-}
-
-// ExtractChanges replays pgoutput row changes for the selected tables. The
-// publication is created/expanded by default; set manage_publication=false when
-// database administration owns it instead. A slot is never dropped automatically:
-// its stable identity is what makes a later catch-up lossless.
-//
-//nolint:gocyclo,funlen // Complex replication protocol handling; refactor deferred.
-func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts filament.ChangeExtractOpts) error {
-	if s.pool == nil || s.dsn == "" {
-		return fmt.Errorf("postgres source: extract changes before configure")
-	}
-	if len(opts.Resources) == 0 {
-		return nil
-	}
-	tracked := make(map[string]*cdcTable, len(opts.Resources))
-	for _, resource := range opts.Resources {
-		schema, err := s.Schema(ctx, resource)
-		if err != nil {
-			return fmt.Errorf("postgres cdc: schema %q: %w", resource, err)
-		}
-		if len(schema.PrimaryKey) == 0 {
-			return fmt.Errorf("postgres cdc: resource %q has no primary key", resource)
-		}
-		tracked[resource] = &cdcTable{pks: schema.PrimaryKey, schema: schema}
-	}
-	if err := s.ensurePublication(ctx, opts.Resources); err != nil {
-		return err
-	}
-	run := &pgCDCRun{
-		sink: sink, schema: s.schema, resources: opts.Resources, tracked: tracked,
-		relations: map[uint32]*cdcRelation{}, limit: opts.Limit,
-	}
-
-	repl, err := s.replicationConn(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = repl.Close(context.WithoutCancel(ctx)) }()
-
-	slot, err := s.ensureReplicationSlot(ctx, repl, "EXPORT_SNAPSHOT")
-	if err != nil {
-		return err
-	}
-	start, seq, haveCheckpoint, err := startPostgresLSN(opts.Checkpoints)
-	if err != nil {
-		return err
-	}
-	if !haveCheckpoint {
-		start = slot.start
-	} else if start < slot.start {
-		return fmt.Errorf("postgres cdc: checkpoint %s is older than slot %q confirmed position %s; WAL was consumed by another client", start, s.slotName, slot.start)
-	}
-	run.floors, err = postgresResourceFloors(opts.Checkpoints)
-	if err != nil {
-		return err
-	}
-
-	// A missing per-resource checkpoint means this resource has never completed
-	// its bootstrap. Plan the scan before opening the pool-backed transaction so
-	// max_conns=1 remains usable. The slot is already retaining every concurrent
-	// change. A newly-created slot supplies the exact exported snapshot at its
-	// consistent point; an existing slot (for example after an interrupted first
-	// attempt) supplies the older replay position while a fresh snapshot is read.
-	//
-	// Under SnapshotNone no baseline is read: the resource's floor is the
-	// slot's consistent point (new slot) or the current WAL position (existing
-	// slot), and its stream starts there.
-	bootstrapResources := resourcesWithoutCheckpoints(opts.Resources, opts.Checkpoints)
-	var bootstrapShards []shard
-	var bootstrapSnapshot *snapshot
-	bootstrapFloor := slot.start
-	switch {
-	case len(bootstrapResources) == 0:
-	case s.snapshotMode == filament.SnapshotNone:
-		if slot.snapshotID == "" {
-			bootstrapFloor, err = s.currentLSN(ctx)
-			if err != nil {
-				return err
-			}
-		}
-		for _, resource := range bootstrapResources {
-			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
-		}
-	default:
-		bootstrapShards, err = s.planShards(ctx, bootstrapResources, 1)
-		if err != nil {
-			return fmt.Errorf("postgres cdc: plan initial snapshot: %w", err)
-		}
-		if slot.snapshotID != "" {
-			bootstrapSnapshot, err = s.importSnapshot(ctx, slot.snapshotID)
-		} else {
-			// Capture a conservative floor before opening the fresh snapshot.
-			// Replaying a transaction that races this boundary is safe; choosing a
-			// later floor could skip a transaction the snapshot cannot see.
-			bootstrapFloor, err = s.currentLSN(ctx)
-			if err != nil {
-				return err
-			}
-			bootstrapSnapshot, err = s.openSnapshot(ctx)
-		}
-		if err != nil {
-			return fmt.Errorf("postgres cdc: open initial snapshot: %w", err)
-		}
-		defer func() {
-			if bootstrapSnapshot != nil {
-				bootstrapSnapshot.close(context.WithoutCancel(ctx))
-			}
-		}()
-		for _, resource := range bootstrapResources {
-			run.floors[resource] = cdcPosition{commit: bootstrapFloor}
-		}
-	}
-
-	// Complete the baseline before capturing its catch-up target. pg_current_wal_lsn
-	// is not constrained by transaction snapshot visibility, so querying it through
-	// the held snapshot transaction sees commits made while the scan ran without
-	// requiring a second pool connection. Those commits are retained by the slot
-	// and replayed in this same cycle.
-	var watermark pglogrepl.LSN
-	if bootstrapSnapshot != nil {
-		if err := s.extractInitialSnapshot(ctx, run, bootstrapSnapshot.tx, bootstrapShards); err != nil {
-			return err
-		}
-		watermark, err = currentLSNFrom(ctx, bootstrapSnapshot.tx)
-		bootstrapSnapshot.close(context.WithoutCancel(ctx))
-		bootstrapSnapshot = nil
-	} else {
-		watermark, err = s.currentLSN(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	if start > watermark {
-		return fmt.Errorf("postgres cdc: checkpoint %s is ahead of server watermark %s (timeline changed?)", start, watermark)
-	}
-
-	if err := pglogrepl.StartReplication(ctx, repl, s.slotName, start, pglogrepl.StartReplicationOptions{
-		PluginArgs: []string{"proto_version '1'", "publication_names '" + s.publication + "'"},
-	}); err != nil {
-		return fmt.Errorf("postgres cdc: start slot %q at %s: %w", s.slotName, start, err)
-	}
-	// Standby replies confirm the slot's own position, a no-op that keeps the
-	// walsender satisfied. The slot advances in exactly one place,
-	// AcknowledgeChanges, once the runner has proven the cursors durable.
-	if err := pglogrepl.SendStandbyStatusUpdate(ctx, repl, pglogrepl.StandbyStatusUpdate{WALWritePosition: slot.start}); err != nil {
-		return fmt.Errorf("postgres cdc: acknowledge start %s: %w", start, err)
-	}
-
-	run.seq = seq
-	if start >= watermark {
-		return run.pushStreamMarks(start)
-	}
-
-	nextStatus := time.Now().Add(standbyStatusInterval)
-	for {
-		receiveCtx, cancel := context.WithDeadline(ctx, nextStatus)
-		raw, recvErr := repl.ReceiveMessage(receiveCtx)
-		cancel()
-		if recvErr != nil {
-			if pgconn.Timeout(recvErr) {
-				if err := pglogrepl.SendStandbyStatusUpdate(ctx, repl, pglogrepl.StandbyStatusUpdate{WALWritePosition: slot.start}); err != nil {
-					return fmt.Errorf("postgres cdc: standby status: %w", err)
-				}
-				nextStatus = time.Now().Add(standbyStatusInterval)
-				continue
-			}
-			return fmt.Errorf("postgres cdc: receive WAL at %s: %w", run.lastLSN, recvErr)
-		}
-		switch msg := raw.(type) {
-		case *pgproto3.ErrorResponse:
-			return fmt.Errorf("postgres cdc: WAL stream: %w", pgconn.ErrorResponseToPgError(msg))
-		case *pgproto3.CopyData:
-			if len(msg.Data) == 0 {
-				continue
-			}
-			switch msg.Data[0] {
-			case pglogrepl.PrimaryKeepaliveMessageByteID:
-				keepalive, err := pglogrepl.ParsePrimaryKeepaliveMessage(msg.Data[1:])
-				if err != nil {
-					return fmt.Errorf("postgres cdc: keepalive: %w", err)
-				}
-				if keepalive.ReplyRequested {
-					if err := pglogrepl.SendStandbyStatusUpdate(ctx, repl, pglogrepl.StandbyStatusUpdate{WALWritePosition: slot.start}); err != nil {
-						return fmt.Errorf("postgres cdc: keepalive reply: %w", err)
-					}
-					nextStatus = time.Now().Add(standbyStatusInterval)
-				}
-				if !run.inTxn && keepalive.ServerWALEnd >= watermark {
-					mark := maxLSN(watermark, run.lastLSN)
-					return run.pushStreamMarks(mark)
-				}
-			case pglogrepl.XLogDataByteID:
-				xld, err := pglogrepl.ParseXLogData(msg.Data[1:])
-				if err != nil {
-					return fmt.Errorf("postgres cdc: xlog data: %w", err)
-				}
-				run.lastLSN = xld.WALStart
-				committed, err := run.process(xld.WALData, xld.WALStart)
-				if err != nil {
-					return err
-				}
-				if committed != 0 {
-					run.lastLSN = committed
-				}
-				if run.limited && committed != 0 {
-					return run.pushStreamMarks(committed)
-				}
-				if committed >= watermark {
-					return run.pushStreamMarks(committed)
-				}
-			}
-		}
-	}
+	start pglogrepl.LSN
 }
 
 func (s *Source) ensurePublication(ctx context.Context, resources []string) error {
@@ -748,8 +508,7 @@ func (s *Source) replicationConn(ctx context.Context) (*pgconn.PgConn, error) {
 }
 
 // ensureReplicationSlot returns the pipeline's slot, created if it is missing.
-// snapshot says what a new slot does with its snapshot.
-func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn, snapshot string) (replicationSlotState, error) {
+func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn) (replicationSlotState, error) {
 	var plugin, database string
 	var confirmed, restart *string
 	err := untilSlotReleased(ctx, func() error {
@@ -771,7 +530,7 @@ func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn,
 		return replicationSlotState{}, fmt.Errorf("postgres cdc: inspect slot %q: %w", s.slotName, err)
 	}
 	if err == pgx.ErrNoRows {
-		created, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput", pglogrepl.CreateReplicationSlotOptions{SnapshotAction: snapshot})
+		created, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput", pglogrepl.CreateReplicationSlotOptions{SnapshotAction: "NOEXPORT_SNAPSHOT"})
 		if err != nil {
 			return replicationSlotState{}, fmt.Errorf("postgres cdc: create slot %q: %w", s.slotName, err)
 		}
@@ -779,7 +538,7 @@ func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn,
 		if err != nil {
 			return replicationSlotState{}, fmt.Errorf("postgres cdc: slot consistent point %q: %w", created.ConsistentPoint, err)
 		}
-		return replicationSlotState{start: lsn, snapshotID: created.SnapshotName}, nil
+		return replicationSlotState{start: lsn}, nil
 	}
 	if plugin != "pgoutput" {
 		return replicationSlotState{}, fmt.Errorf("postgres cdc: slot %q uses plugin %q, want pgoutput", s.slotName, plugin)
@@ -805,81 +564,6 @@ func (s *Source) ensureReplicationSlot(ctx context.Context, conn *pgconn.PgConn,
 	return replicationSlotState{start: lsn}, nil
 }
 
-// AcknowledgeChanges advances the logical slot to the oldest checkpoint the
-// runner has verified durable after sink commit. ExtractChanges cannot do this
-// itself: at extraction return time the sink and tracker may still fail. The
-// standby replies sent while streaming only confirm a flush position; advancing
-// decodes the retained WAL so restart_lsn moves and the server can recycle it.
-func (s *Source) AcknowledgeChanges(ctx context.Context, checkpoints map[string]filament.Checkpoint) error {
-	target, _, found, err := startPostgresLSN(checkpoints)
-	if err != nil || !found {
-		return err
-	}
-	// GREATEST keeps the call monotonic: a target behind confirmed_flush_lsn
-	// is a no-op rather than an error.
-	err = untilSlotReleased(ctx, func() error {
-		var endLSN string
-		err := s.pool.QueryRow(ctx, `SELECT (pg_replication_slot_advance(slot_name, GREATEST(confirmed_flush_lsn, $2::pg_lsn))).end_lsn::text
-			FROM pg_replication_slots WHERE slot_name=$1`, s.slotName, target.String()).Scan(&endLSN)
-		if slotHeldByPeer(err) {
-			return fmt.Errorf("%w: %w", errSlotHeld, err)
-		}
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("postgres cdc: advance slot %q to %s: %w", s.slotName, target, err)
-	}
-	return nil
-}
-
-// importSnapshot opens a read-only transaction over the snapshot exported by
-// CREATE_REPLICATION_SLOT. The replication connection remains open until this
-// transaction is closed, as PostgreSQL requires for exported snapshots.
-func (s *Source) importSnapshot(ctx context.Context, id string) (*snapshot, error) {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire snapshot conn: %w", err)
-	}
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		conn.Release()
-		return nil, fmt.Errorf("begin snapshot tx: %w", err)
-	}
-	if _, err := tx.Exec(ctx, "SET TRANSACTION SNAPSHOT "+quoteLiteral(id)); err != nil {
-		_ = tx.Rollback(ctx)
-		conn.Release()
-		return nil, fmt.Errorf("import slot snapshot: %w", err)
-	}
-	return &snapshot{conn: conn, tx: tx, id: id}, nil
-}
-
-// extractInitialSnapshot emits every row for resources that do not yet have a
-// durable stream checkpoint. Snapshot rows are inserts, which the CDC merge
-// policy applies idempotently on retry. Limit deliberately does not apply: a
-// partial snapshot followed by an advanced LSN would permanently skip rows.
-func (s *Source) extractInitialSnapshot(ctx context.Context, run *pgCDCRun, tx pgx.Tx, shards []shard) error {
-	for _, sh := range shards {
-		w, err := run.writer(sh.table)
-		if err == nil {
-			_, err = s.readBlocks(ctx, w, tx, sh, "", nil, rowmodel.Meta{}, 0)
-		}
-		if err != nil {
-			return fmt.Errorf("postgres cdc: initial snapshot %q: %w", sh.table, err)
-		}
-	}
-	return nil
-}
-
-func resourcesWithoutCheckpoints(resources []string, cps map[string]filament.Checkpoint) []string {
-	missing := make([]string, 0, len(resources))
-	for _, resource := range resources {
-		if cps == nil || cps[resource] == nil {
-			missing = append(missing, resource)
-		}
-	}
-	return missing
-}
-
 func (s *Source) currentLSN(ctx context.Context) (pglogrepl.LSN, error) {
 	return currentLSNFrom(ctx, s.pool)
 }
@@ -900,52 +584,6 @@ func currentLSNFrom(ctx context.Context, q rowQuerier) (pglogrepl.LSN, error) {
 	return lsn, nil
 }
 
-func startPostgresLSN(cps map[string]filament.Checkpoint) (pglogrepl.LSN, uint64, bool, error) {
-	var start pglogrepl.LSN
-	var maxSeq uint64
-	found := false
-	for resource, cp := range cps {
-		if cp == nil {
-			continue
-		}
-		raw, seq, ok := checkpoint.ParseStream(cp)
-		if !ok {
-			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
-		}
-		pos, err := parseCDCPosition(raw)
-		if err != nil {
-			return 0, 0, false, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
-		}
-		if !found || pos.commit < start {
-			start = pos.commit
-			found = true
-		}
-		if seq > maxSeq {
-			maxSeq = seq
-		}
-	}
-	return start, maxSeq, found, nil
-}
-
-func postgresResourceFloors(cps map[string]filament.Checkpoint) (map[string]cdcPosition, error) {
-	floors := make(map[string]cdcPosition, len(cps))
-	for resource, cp := range cps {
-		if cp == nil {
-			continue
-		}
-		raw, _, ok := checkpoint.ParseStream(cp)
-		if !ok {
-			return nil, fmt.Errorf("postgres cdc: checkpoint for %q is not a stream cursor", resource)
-		}
-		pos, err := parseCDCPosition(raw)
-		if err != nil {
-			return nil, fmt.Errorf("postgres cdc: checkpoint for %q has invalid LSN %q: %w", resource, raw, err)
-		}
-		floors[resource] = pos
-	}
-	return floors, nil
-}
-
 // cdcPosition places a change in the order pgoutput sends it: by the commit
 // LSN of its transaction, then by its own LSN. A transaction arrives whole
 // once it commits, so a change's own LSN can sit below a position an earlier
@@ -961,31 +599,6 @@ func (p cdcPosition) String() string { return p.change.String() + "@" + p.commit
 
 func (p cdcPosition) before(q cdcPosition) bool {
 	return p.commit < q.commit || p.commit == q.commit && p.change < q.change
-}
-
-func parseCDCPosition(raw string) (cdcPosition, error) {
-	change, commit, ok := strings.Cut(raw, "@")
-	if !ok {
-		lsn, err := pglogrepl.ParseLSN(raw)
-		return cdcPosition{commit: lsn}, err
-	}
-	var p cdcPosition
-	var err error
-	if p.commit, err = pglogrepl.ParseLSN(commit); err != nil {
-		return cdcPosition{}, err
-	}
-	if p.change, err = pglogrepl.ParseLSN(change); err != nil {
-		return cdcPosition{}, err
-	}
-	return p, nil
-}
-
-func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
-	msg, err := pglogrepl.Parse(data)
-	if err != nil {
-		return 0, fmt.Errorf("postgres cdc: decode pgoutput at %s: %w", walStart, err)
-	}
-	return r.processMessage(msg, walStart)
 }
 
 func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
@@ -1076,11 +689,8 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 	rel.tracked = tracked && msg.Namespace == r.schema
 	if rel.tracked {
 		rel.schema = t.schema
-		// A bounded run reads a column its WAL lacks as null.
-		if r.anchors != nil {
-			rel.keyDrift, rel.drift = layoutDrift(msg, t)
-			rel.provisional = rel.drift != nil || r.unanchored(msg.RelationName)
-		}
+		rel.keyDrift, rel.drift = layoutDrift(msg, t)
+		rel.provisional = rel.drift != nil || r.unanchored(msg.RelationName)
 		rel.cols = make([]int, len(t.schema.Fields))
 		rel.parsers = make([]func(arrowbatch.RowWriter, []byte) error, len(t.schema.Fields))
 		for i, f := range t.schema.Fields {
@@ -1157,9 +767,6 @@ func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData
 		return err
 	}
 	r.emitted++
-	if r.limit > 0 && r.emitted >= r.limit {
-		r.limited = true
-	}
 	return nil
 }
 
@@ -1189,23 +796,6 @@ func (r *pgCDCRun) pastFloor(resource string, pos cdcPosition) bool {
 	}
 	anchor, ok := r.anchors[resource]
 	return ok && !anchor.sees(r.xid)
-}
-
-// pushStreamMarks drains every resource's writer at the cycle's final position,
-// so the next cycle resumes from here even for resources that saw no change.
-func (r *pgCDCRun) pushStreamMarks(lsn pglogrepl.LSN) error {
-	// The final position must outrank every row even when checkpoint folds arrive out of order.
-	r.seq++
-	for _, resource := range r.resources {
-		w, err := r.writer(resource)
-		if err != nil {
-			return err
-		}
-		if err := w.Drain(rowmodel.Meta{LSN: lsn.String(), Seq: r.seq}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // complete rejects a tuple that does not carry one value per relation column.
@@ -1285,11 +875,4 @@ func tupleColumnCount(tuple *pglogrepl.TupleData) int {
 		return 0
 	}
 	return len(tuple.Columns)
-}
-
-func maxLSN(a, b pglogrepl.LSN) pglogrepl.LSN {
-	if a > b {
-		return a
-	}
-	return b
 }

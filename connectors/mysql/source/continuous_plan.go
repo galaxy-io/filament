@@ -13,11 +13,10 @@ import (
 
 var _ filament.ReplicationStreamPlanner = (*Source)(nil)
 
-// PlanReplicationStream gives a continuous stream its own replication client
+// PlanReplicationStream gives a CDC stream its own replication client
 // identity. MySQL holds no state for a replica: the binlog is kept for its
 // retention period whoever reads it. What a stream owns is its server_id, which
-// no two connected replicas may share. A bounded run plans nothing, and keeps
-// the configured server_id.
+// no two connected replicas may share.
 func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlanningRequest) (filament.ReplicationStreamPlan, error) {
 	if err := request.Execution.Validate(); err != nil {
 		return filament.ReplicationStreamPlan{}, err

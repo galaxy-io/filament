@@ -35,6 +35,14 @@ func ExecuteContinuousAttempt(ctx context.Context, deps Deps, spec filament.RunS
 	if err := store.ClaimStreamAttempt(ctx, lease); err != nil {
 		return fmt.Errorf("%w: %w", ErrAttemptNotClaimed, err)
 	}
+	return executeClaimedAttempt(ctx, deps, spec, nil)
+}
+
+// executeClaimedAttempt releases the lease even when connector resolution
+// fails before the epoch runner installs its own cleanup.
+func executeClaimedAttempt(ctx context.Context, deps Deps, spec filament.RunSpec, em *emitter) (err error) {
+	store := deps.StreamStore
+	lease := filament.LeaseToken{Tenant: spec.Tenant, Attempt: *spec.StreamAttempt}
 	entered := false
 	defer func() {
 		if !entered {
@@ -57,6 +65,11 @@ func ExecuteContinuousAttempt(ctx context.Context, deps Deps, spec filament.RunS
 	if err := oauthsecrets.Bind(source, filament.NewConfig(spec.Source.Config), deps.Secrets, spec.Tenant, spec.Source.SecretRefs); err != nil {
 		return err
 	}
+	if spec.Options.DrainToHead {
+		if err := bindReplicationStream(ctx, deps.DataStore, source, &spec); err != nil {
+			return err
+		}
+	}
 	sink, err := deps.Sinks.Resolve(spec.Sink.Connector)
 	if err != nil {
 		return err
@@ -70,11 +83,16 @@ func ExecuteContinuousAttempt(ctx context.Context, deps Deps, spec filament.RunS
 		return err
 	}
 	cfg := ContinuousConfig{Bus: deps.Bus, Log: deps.Log, Metrics: deps.Metrics, Enabled: true, Spec: spec, Store: store, Source: source, Sink: sink, NewSink: func() (filament.Sink, error) { return deps.Sinks.Resolve(spec.Sink.Connector) }, Codecs: codecs, Boundary: boundary, LeaseTTL: DefaultLeaseTTL, DrainTimeout: DefaultDrainTimeout, Functions: deps.Functions, FunctionBatch: deps.FunctionBatch}
+	cfg.DrainToHead = spec.Options.DrainToHead
+	cfg.events = em
+	if cfg.DrainToHead {
+		cfg.onDrained = func(ctx context.Context) { cleanupRetiredReplicationStreams(ctx, deps, spec, source) }
+	}
 	if err := validateContinuous(cfg); err != nil {
 		return err
 	}
 	entered = true
-	return RunContinuous(ctx, cfg)
+	return runStreamAttempt(ctx, cfg)
 }
 
 // LoadContinuousAttempt binds a worker to the immutable execution dispatched to

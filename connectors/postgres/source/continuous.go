@@ -70,7 +70,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		return nil, err
 	}
 	domain := filament.DomainKey{Domain: "postgres:" + s.slotName, Incarnation: fmt.Sprintf("%s/%d/%s", system.SystemID, system.Timeline, system.DBName)}
-	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, streamkit.ResumePositions(opts, domain, PositionCodec))
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	}
 	// The changes a baseline table's anchor sees are in its windows, and it has
 	// no use for any before its anchor, so the decoder drops both.
-	decoder := &pgCDCRun{partialUpdates: opts.PartialUpdates, schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains, appends: opts.Appends}
+	decoder := &pgCDCRun{partialUpdates: opts.PartialUpdates, schema: s.schema, tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains, appends: opts.Appends}
 	work, planned, err := s.planBaselines(ctx, opts, cursors, len(positions) == 0, decoder)
 	if err != nil {
 		return nil, err
@@ -103,7 +103,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	wal := &walSession{replayThrough: head, domain: domain, start: start, position: start, source: s, baseline: work, decoder: decoder}
 	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: wal, MembershipRevision: opts.MembershipRevision})
 	sessionOpts := streamkit.LogSessionOptions[walEvent]{
-		Fresh: len(positions) == 0,
+		Fresh: opts.LegacyCDCPosition != "" || len(positions) == 0,
 		Name:  "postgres continuous", Domain: domain, Codec: LSNCodec{},
 		Start: walPosition(start), Confirmed: walPosition(slot.start),
 		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,
@@ -111,7 +111,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		Activated: activated, HeartbeatInterval: standbyStatusInterval,
 		// PostgreSQL sends nothing while it decodes a large transaction, so
 		// silence proves nothing. Its keepalives say how far it has read.
-		Head: walPosition(head), Polled: true,
+		Head: walPosition(head), Polled: true, CertifyDrainTarget: true,
 		CurrentHead: func(ctx context.Context) (filament.Position, error) {
 			now, err := currentLSNFrom(ctx, s.pool)
 			return walPosition(now), err
@@ -275,7 +275,7 @@ func (s *Source) resumeStream(ctx context.Context, conn *pgconn.PgConn, domain f
 		}
 	}
 	// Each baseline takes a snapshot of its own.
-	slot, err := s.ensureReplicationSlot(ctx, conn, "NOEXPORT_SNAPSHOT")
+	slot, err := s.ensureReplicationSlot(ctx, conn)
 	if err != nil {
 		return 0, replicationSlotState{}, err
 	}

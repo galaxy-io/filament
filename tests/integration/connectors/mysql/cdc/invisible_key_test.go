@@ -59,7 +59,7 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 	t.Run("bounded", func(t *testing.T) {
 		initial := &testutil.CollectSink{}
 		defer initial.Release()
-		if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"invisible_bounded"}}); err != nil {
+		if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{Resources: []string{"invisible_bounded"}}); err != nil {
 			t.Fatal(err)
 		}
 		if got := changes(initial.Records); !slices.Equal(got, []string{"insert:1", "insert:2", "insert:3"}) {
@@ -68,9 +68,9 @@ func TestMySQLInvisiblePrimaryKey(t *testing.T) {
 		exec(t, "UPDATE invisible_bounded SET v = 9 WHERE name = 'b'", "DELETE FROM invisible_bounded WHERE name = 'c'")
 		out := &testutil.CollectSink{}
 		defer out.Release()
-		if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{
-			Resources:   []string{"invisible_bounded"},
-			Checkpoints: map[string]filament.Checkpoint{"invisible_bounded": testutil.StreamCheckpoint(t, initial.Records, "invisible_bounded")},
+		if err := testutil.Drain(ctx, src, out, testutil.DrainOptions{
+			Resources: []string{"invisible_bounded"},
+			Positions: initial.Positions,
 		}); err != nil {
 			t.Fatal(err)
 		}

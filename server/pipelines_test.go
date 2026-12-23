@@ -574,12 +574,8 @@ func TestCompileRunsASubsetOfResources(t *testing.T) {
 	if _, err := compileSubset([]string{"orders"}, nil); !errors.Is(err, compile.ErrInvalid) {
 		t.Fatalf("part of a change-stream route: got %v, want invalid", err)
 	}
-	cdcRuns, err := compileSubset([]string{"customers", "orders"}, nil)
-	if err != nil {
-		t.Fatalf("every resource of a change-stream route: %v", err)
-	}
-	if len(cdcRuns) != 1 || cdcRuns[0].Submission.Request.Options.IsolateResourceFailures {
-		t.Fatalf("change stream route must fail on error: %+v", cdcRuns)
+	if _, err := compileSubset([]string{"customers", "orders"}, nil); !errors.Is(err, compile.ErrPrecondition) || !strings.Contains(err.Error(), "durable stream admission") {
+		t.Fatalf("CDC without durable admission: %v", err)
 	}
 	if _, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
 		PipelineId: pipelineID, Name: "subset", FailOnError: proto.Bool(false),

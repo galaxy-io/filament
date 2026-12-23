@@ -48,7 +48,7 @@ WHERE token = sqlc.arg(token) AND tenant_id = sqlc.arg(tenant_id) AND claimed_at
 AND expires_at <= clock_timestamp() AND (ended_at IS NULL OR termination = 'unproven');
 -- name: ListReconcilableStreamIDs :many
 SELECT id FROM replication_streams
-WHERE tenant_id = sqlc.arg(tenant_id) AND status = 0 AND current_run_id IS NOT NULL AND id::text > sqlc.arg(after_id)::text
+WHERE tenant_id = sqlc.arg(tenant_id) AND status = 0 AND current_run_id IS NOT NULL AND run_spec #>> '{Options,Execution}' = 'continuous' AND id::text > sqlc.arg(after_id)::text
 ORDER BY id::text LIMIT sqlc.arg(page_limit);
 -- name: ReplaceLatestStreamPositions :exec
 UPDATE stream_epochs e SET positions = sqlc.arg(positions) FROM replication_streams s
@@ -79,7 +79,7 @@ AND a.ended_at IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS (SELECT 1 
 -- name: PendingContinuousRuns :many
 SELECT r.id,r.tenant_id FROM runs r JOIN replication_streams s ON s.current_run_id=r.id
 JOIN pipelines p ON p.id=s.pipeline_id AND p.tenant_id=s.tenant_id
-WHERE p.deleted_at IS NULL AND s.status=0 AND r.ended_at IS NULL AND r.id::text>sqlc.arg(after_id)::text
+WHERE p.deleted_at IS NULL AND s.status=0 AND r.request #>> '{Options,Execution}' = 'continuous' AND r.ended_at IS NULL AND r.id::text>sqlc.arg(after_id)::text
 ORDER BY r.id::text LIMIT sqlc.arg(page_limit);
 
 -- name: ActivateStreamResource :exec
@@ -95,7 +95,7 @@ WHERE id=sqlc.arg(stream_id) AND tenant_id=sqlc.arg(tenant_id) AND desired_state
 -- name: FinishStoppedContinuousRun :exec
 UPDATE runs r SET status=2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=sqlc.arg(stream_id) AND s.tenant_id=sqlc.arg(tenant_id)
-AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination NOT IN ('clean','reaped')));
+AND r.request #>> '{Options,Execution}' = 'continuous' AND r.ended_at IS NULL AND s.desired_state='stopped' AND NOT EXISTS (SELECT 1 FROM stream_attempts a WHERE a.stream_id=s.id AND (a.ended_at IS NULL OR a.termination NOT IN ('clean','reaped')));
 
 -- name: MarkContinuousRunStarted :exec
 UPDATE runs SET status=1,started_at=coalesce(started_at,clock_timestamp()),updated_at=clock_timestamp()
@@ -107,7 +107,7 @@ UPDATE runs r SET status=CASE
  WHEN s.desired_state='paused' THEN 5
  ELSE 0 END,updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=sqlc.arg(stream_id) AND s.tenant_id=sqlc.arg(tenant_id)
-AND r.ended_at IS NULL AND s.desired_state<>'stopped';
+AND r.request #>> '{Options,Execution}' = 'continuous' AND r.ended_at IS NULL AND s.desired_state<>'stopped';
 
 -- name: StreamHasLiveRun :one
 SELECT EXISTS (SELECT 1 FROM replication_streams s JOIN runs r ON r.id = s.current_run_id AND r.tenant_id = s.tenant_id
@@ -151,3 +151,35 @@ WHERE replication_stream_id = sqlc.arg(stream_id) AND tenant_id = sqlc.arg(tenan
 UPDATE replication_stream_resources SET status = 0, activated_at = NULL, error = NULL, updated_at = now()
 WHERE replication_stream_id = sqlc.arg(stream_id) AND tenant_id = sqlc.arg(tenant_id)
  AND resource_name = ANY(sqlc.arg(resource_names)::text[]) AND status = 2;
+
+-- Deprecated(legacy-cdc): Remove after checkpoint migration.
+-- name: LegacyCDC :one
+-- An existing slot or route cursor cannot be treated as a fresh epoch stream.
+SELECT coalesce((
+ SELECT current_run_id IS NULL FROM replication_streams s
+ WHERE s.tenant_id = @tenant_id AND s.pipeline_id = @pipeline_id AND s.route_key = @route_key AND status = 0
+), EXISTS (
+ SELECT 1 FROM pipeline_resource_checkpoints c
+ WHERE c.tenant_id = @tenant_id AND c.pipeline_id = @pipeline_id AND c.route_key = @route_key
+))::boolean;
+
+-- name: LockDrainRequest :one
+SELECT resume_command_seq FROM runs
+WHERE tenant_id = @tenant_id AND id = @run_id AND status = @requested_status
+ AND request #>> '{Options,DrainToHead}' = 'true'
+FOR UPDATE;
+
+-- name: ExpiredDrainRuns :many
+-- Terminal facts can arrive even when attempt cleanup failed. Inspect only
+-- current activations with an expired owner that still blocks takeover.
+SELECT r.id, r.tenant_id
+FROM replication_streams s
+JOIN runs r ON r.id = s.current_run_id AND r.tenant_id = s.tenant_id
+JOIN LATERAL (
+ SELECT a.ended_at, a.termination, a.expires_at
+ FROM stream_attempts a
+ WHERE a.stream_id = s.id AND a.tenant_id = s.tenant_id
+ ORDER BY a.token DESC LIMIT 1
+) latest ON true
+WHERE r.ended_at IS NOT NULL AND r.request #>> '{Options,DrainToHead}' = 'true'
+ AND latest.expires_at <= now() AND (latest.ended_at IS NULL OR latest.termination = 'unproven');

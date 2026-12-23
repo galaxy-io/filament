@@ -1151,3 +1151,66 @@ func TestPartialUpdatesRequireSupportedModeAndNoTransform(t *testing.T) {
 		t.Fatalf("unsupported sink admitted %v", got)
 	}
 }
+
+type drainingTestSource struct {
+	*continuousTestSource
+	target int
+	reads  int
+}
+
+func (s *drainingTestSource) OpenStream(context.Context, filament.StreamOpenOpts) (filament.StreamSession, error) {
+	return s, nil
+}
+
+func (s *drainingTestSource) DrainComplete(context.Context) (bool, error) {
+	if s.produced != s.ack {
+		return false, errors.New("checked completion before acknowledgement")
+	}
+	return s.reads >= s.target, nil
+}
+
+func (s *drainingTestSource) Read(ctx context.Context, out filament.StreamRecordSink, b filament.Boundary) (filament.Coverage, error) {
+	s.reads++
+	if s.reads > s.target {
+		return filament.Coverage{}, errors.New("read past drain target")
+	}
+	if s.reads%2 == 1 {
+		return filament.Coverage{}, nil
+	}
+	return s.continuousTestSource.Read(ctx, out, b)
+}
+
+func TestDrainEpochs(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		target, begins, commits int
+	}{
+		{"already caught up", 0, 0, 0},
+		{"keepalive only", 1, 1, 0},
+		{"transaction at target", 4, 2, 2},
+		{"keepalive after transaction", 3, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, store, src, sink := continuousFixture(t)
+			source := &drainingTestSource{continuousTestSource: src, target: tc.target}
+			cfg.Source = source
+			cfg.DrainToHead = true
+			cfg.MaxEpochs = 0
+			if err := RunContinuous(t.Context(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if source.reads != tc.target || int(sink.ref.Epoch) != tc.begins || sink.commits != tc.commits || len(store.revisions) != tc.commits || src.ack != tc.commits {
+				t.Fatalf("reads=%d begins=%d commits=%d certificates=%d acks=%d", source.reads, sink.ref.Epoch, sink.commits, len(store.revisions), src.ack)
+			}
+		})
+	}
+}
+
+func TestDrainRequiresSessionSupport(t *testing.T) {
+	cfg, _, _, sink := continuousFixture(t)
+	cfg.DrainToHead = true
+	cfg.MaxEpochs = 0
+	if err := RunContinuous(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "cannot drain") || sink.ref.Epoch != 0 {
+		t.Fatalf("err=%v begins=%d", err, sink.ref.Epoch)
+	}
+}

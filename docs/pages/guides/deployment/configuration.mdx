@@ -388,6 +388,14 @@ event bus and emits liveness heartbeats (omitting shared-process cgroup usage
 and pipeline-scoped worker metrics). In both modes, the control plane runs the
 reaper to fail running runs that stop reporting heartbeats.
 
+For bounded CDC, the reaper retries stale requests that have no worker. Before
+releasing a failed attempt, it waits for lease expiry and checks that the
+worker has stopped. Kubernetes dispatch checks the Job and its pods. Each
+long-lived `-execute` worker uses one additional PostgreSQL session for advisory
+locks. Use a direct connection or session pooling. Losing that session stops
+the executor. If a sink cannot confirm cleanup, restart the affected worker
+after checking the destination. The reaper can then release the route.
+
 Pipeline webhooks run automatically in the control plane and standalone app,
 using the existing datastore and secrets provider. Standalone uses environment
 secret references for destinations. See [Notifications](/pages/api-reference/service/pipelines#notifications).

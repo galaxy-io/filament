@@ -19,6 +19,9 @@ import (
 // RunSpec is the fully resolved execution plan for one run — what a Runtime
 // receives after the engine has bound refs, ingestion type, and options.
 type RunSpec struct {
+	// LegacyCDCPosition preserves the starting position until the first epoch commits.
+	// Deprecated(legacy-cdc): Remove after checkpoint migration.
+	LegacyCDCPosition string `json:",omitempty"`
 	// StreamAttempt is authoritative for continuous execution. Existing dispatch
 	// fields, when populated, must agree with the admitted attempt.
 	StreamAttempt *AttemptRef `json:",omitempty"`
@@ -261,6 +264,9 @@ func (s RunSpec) ResourceCheckpointKey(resource string) (ResourceCheckpointKey, 
 // RunOptions tunes throughput knobs for a run; zero values defer to engine
 // defaults.
 type RunOptions struct {
+	// DrainToHead is stamped by admission on bounded CDC routes with
+	// certified epochs. Older requests retain their checkpoint protocol.
+	DrainToHead         bool          `json:",omitempty"`
 	Execution           ExecutionMode `json:",omitempty"`
 	EpochBoundary       *Boundary     `json:",omitempty"`
 	FetchSize           int

@@ -52,18 +52,14 @@ func incrementalPlanner(src filament.Source, spec filament.RunSpec, incremental 
 	return planner, nil
 }
 
-// resolveExtractor picks how this run reads its source: a change stream for
-// CDC, a resumable read seeded from persisted cursors when any resource's
+// resolveExtractor picks a resumable read seeded from persisted cursors when any resource's
 // type checkpoints, or a plain full extract. Read behavior is per resource —
 // incremental resources plan from cross-run cursors, checkpointing full
 // resources resume from run-scoped checkpoints, and checkpoint-free resources
 // carry no plan entry, which sources read whole. Seeding those cursors is the
 // one place a run writes durable state itself; every other transition is
 // folded from facts by the tracker.
-func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.Source, spec filament.RunSpec, plan filament.IngestionPlan, log filament.Logger) (extractorFunc, error) {
-	if plan.RequiresCDC {
-		return resolveChangeExtractor(ctx, ds, src, spec, log)
-	}
+func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.Source, spec filament.RunSpec, log filament.Logger) (extractorFunc, error) {
 	incremental, checkpointed := partitionCheckpointing(spec)
 	if len(incremental) == 0 && len(checkpointed) == 0 {
 		return func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
@@ -172,14 +168,6 @@ func logCheckpointLoaded(log filament.Logger, spec filament.RunSpec, resource, s
 	)
 }
 
-func logLoadedCheckpoints(log filament.Logger, spec filament.RunSpec, checkpoints map[string]filament.Checkpoint) {
-	for _, resource := range spec.Resources {
-		if cp := checkpoints[resource]; cp != nil {
-			logCheckpointLoaded(log, spec, resource, checkpointScope(spec, resource), cp)
-		}
-	}
-}
-
 func noteLoadedCheckpoint(
 	log filament.Logger,
 	spec filament.RunSpec,
@@ -207,13 +195,6 @@ func logExtractionStart(log filament.Logger, spec filament.RunSpec, strategy str
 	)
 }
 
-func checkpointScope(spec filament.RunSpec, resource string) string {
-	if _, ok := spec.ResourceCheckpointKey(resource); ok {
-		return "pipeline"
-	}
-	return "run"
-}
-
 // partitionCheckpointing splits the run's resources by their type's read-side
 // checkpoint behavior: incremental resources cursor across runs, checkpointed
 // resources resume within a run, and everything else (checkpoint-free full
@@ -229,32 +210,6 @@ func partitionCheckpointing(spec filament.RunSpec) (incremental, checkpointed []
 		}
 	}
 	return incremental, checkpointed
-}
-
-func loadChangeCheckpoints(ctx context.Context, ds filament.DataStore, spec filament.RunSpec) (map[string]filament.Checkpoint, error) {
-	out := make(map[string]filament.Checkpoint, len(spec.Resources))
-	for _, resource := range spec.Resources {
-		var cp filament.Checkpoint
-		var err error
-		if key, ok := spec.ResourceCheckpointKey(resource); ok {
-			var state filament.ResourceCheckpointState
-			state, err = ds.LoadResourceCheckpoint(ctx, spec.Tenant, key)
-			cp = state.Checkpoint
-		} else {
-			cp, err = ds.LoadCheckpoint(ctx, spec.Tenant, spec.Run, resource)
-		}
-		if err == nil {
-			out[resource] = cp
-			continue
-		}
-		if !errors.Is(err, filament.ErrNotFound) {
-			return nil, fmt.Errorf("load checkpoint %q: %w", resource, err)
-		}
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
 }
 
 // isResumableRun reports whether every resource has progress that is durable
@@ -332,25 +287,4 @@ func restoreIncrementalAttempts(ctx context.Context, ds filament.DataStore, src 
 		planned[resource] = cp
 	}
 	return nil
-}
-
-func resolveChangeExtractor(ctx context.Context, ds filament.DataStore, src filament.Source, spec filament.RunSpec, log filament.Logger) (extractorFunc, error) {
-	changes, ok := src.(filament.ChangeSource)
-	if !ok {
-		return nil, fmt.Errorf("source %q does not support CDC extraction", spec.Source.Connector)
-	}
-	checkpoints, err := loadChangeCheckpoints(ctx, ds, spec)
-	if err != nil {
-		return nil, err
-	}
-	logLoadedCheckpoints(log, spec, checkpoints)
-	return func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
-		logExtractionStart(log, spec, "cdc", len(checkpoints), len(checkpoints))
-		return changes.ExtractChanges(ctx, sink, filament.ChangeExtractOpts{
-			Resources:   opts.Resources,
-			Checkpoints: checkpoints,
-			Limit:       opts.Limit,
-			Observe:     opts.Observe,
-		})
-	}, nil
 }

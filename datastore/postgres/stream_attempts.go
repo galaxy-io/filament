@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -151,6 +152,9 @@ func (s *Store) YieldAttempt(ctx context.Context, lease filament.LeaseToken) err
 // its lease expires. Unproven may also be recorded after expiry and does not
 // grant takeover. Only ReapAttempt records reaped.
 func (s *Store) EndAttempt(ctx context.Context, req filament.EndAttemptRequest) error {
+	if s.worker != nil && req.Termination == filament.AttemptClean && strings.Contains(req.Lease.Attempt.ExecutionID, "/worker/") {
+		defer s.worker.release(req.Lease.Attempt.Token)
+	}
 	switch req.Termination {
 	case filament.AttemptClean, filament.AttemptUnproven:
 	default:

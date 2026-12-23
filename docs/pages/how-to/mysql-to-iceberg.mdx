@@ -52,11 +52,11 @@ Filament connects to MySQL as a binlog replica. It writes Parquet files to your 
 
 <Steps titleSize="h3">
   <Step title="Prepare MySQL">
-    Check the binlog settings. `log_bin` must be `ON` and `binlog_format` must be `ROW`. Both are MySQL 8 defaults.
+    Check that `log_bin=ON`, `gtid_mode=ON`, `binlog_format=ROW` and `binlog_row_metadata=FULL`.
 
     ```sql MySQL
     SHOW VARIABLES WHERE Variable_name IN
-      ('log_bin', 'binlog_format', 'gtid_mode', 'binlog_expire_logs_seconds');
+      ('log_bin', 'binlog_format', 'gtid_mode', 'binlog_row_metadata', 'binlog_expire_logs_seconds');
     ```
 
     Create a user for Filament.
@@ -64,7 +64,7 @@ Filament connects to MySQL as a binlog replica. It writes Parquet files to your 
     ```sql MySQL
     CREATE USER 'filament'@'%' IDENTIFIED BY 'change-me';
     GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'filament'@'%';
-    GRANT SELECT, LOCK TABLES ON shop.* TO 'filament'@'%';
+    GRANT SELECT ON shop.* TO 'filament'@'%';
     ```
   </Step>
 
@@ -222,7 +222,7 @@ Filament connects to MySQL as a binlog replica. It writes Parquet files to your 
   </div>
   <div>
     <div className="gx-point-label">Table locks</div>
-    <p><code>LOCK TABLES</code> is held for a moment the first time each table is read. Writers wait briefly and nothing else is blocked.</p>
+    <p>The initial copy reads windows of rows while consuming binlog changes. It requires InnoDB tables.</p>
   </div>
   <div>
     <div className="gx-point-label">Maintenance</div>
@@ -235,7 +235,7 @@ Filament connects to MySQL as a binlog replica. It writes Parquet files to your 
   - **One table at a time**: Each table commits on its own. If a run moves several tables, one can commit before a later one fails.
   - **The first copy**: The first copy of a table empties it before the rows merge in, so a reader can briefly find the table empty.
   - **Schema changes**: New columns are added to the table. Type changes, nullability changes and dropped columns are never applied.
-  - **Table locks**: `LOCK TABLES` is held for a moment the first time each table is read. Writers wait briefly and nothing else is blocked.
+  - The initial copy reads InnoDB tables in windows while consuming binlog changes.
   - **Maintenance**: Filament doesn't compact files or expire snapshots. Your catalog or a query engine does that. See [Table maintenance](/pages/connectors/sinks/iceberg#table-maintenance).
 </Visibility>
 

@@ -401,6 +401,13 @@ func (s *Source) planBaselines(ctx context.Context, opts filament.StreamOpenOpts
 	if len(planned) == 0 {
 		return nil, nil, nil
 	}
+	names := make([]string, len(planned))
+	for i, table := range planned {
+		names[i] = table.Name
+	}
+	if err := s.requireInnoDB(ctx, names); err != nil {
+		return nil, nil, err
+	}
 	work := &baselineWork{tables: map[string]*baselineTable{}}
 	for i, p := range planned {
 		dec := tracked[p.Name].dec

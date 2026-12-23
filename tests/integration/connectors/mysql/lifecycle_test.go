@@ -314,14 +314,11 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		defer func() { _ = src.Teardown(ctx) }()
 		initial := &testutil.CollectSink{}
 		defer initial.Release()
-		if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"cdc_rows"}}); err != nil {
+		if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{Resources: []string{"cdc_rows"}}); err != nil {
 			t.Fatal(err)
 		}
-		first := testutil.StreamCheckpoint(t, initial.Records, "cdc_rows")
-		lsn, _, ok := checkpoint.ParseStream(first)
-		if !ok || !strings.HasPrefix(lsn, "gtid:") {
-			t.Fatalf("initial cursor = %q, want GTID checkpoint", lsn)
-		}
+		first := initial.Positions
+		lsn := initial.LogPosition(t, mysqlsource.PositionCodec)
 		for _, statement := range []string{
 			"INSERT INTO cdc_rows VALUES (2, 'Ada')",
 			"UPDATE cdc_rows SET name='Grace' WHERE id=2",
@@ -334,8 +331,8 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 		changes := &testutil.CollectSink{}
 		defer changes.Release()
-		if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
-			Resources: []string{"cdc_rows"}, Checkpoints: map[string]filament.Checkpoint{"cdc_rows": first},
+		if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{
+			Resources: []string{"cdc_rows"}, Positions: first,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -343,17 +340,13 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		var got []string
 		for _, row := range data {
 			got = append(got, fmt.Sprintf("%s:%s", filament.OperationName(row.Op), row.ID))
-			if !strings.HasPrefix(row.LSN, "gtid:") {
-				t.Fatalf("row cursor %q is not GTID", row.LSN)
-			}
 		}
 		want := []string{"insert:2", "update:2", "delete:2", "insert:3", "delete:3"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("CDC records = %v, want %v", got, want)
 		}
-		next := testutil.StreamCheckpoint(t, changes.Records, "cdc_rows")
-		nextLSN, _, ok := checkpoint.ParseStream(next)
-		if !ok || nextLSN == lsn {
+		nextLSN := changes.LogPosition(t, mysqlsource.PositionCodec)
+		if nextLSN == lsn {
 			t.Fatalf("CDC checkpoint did not advance: before=%q after=%q", lsn, nextLSN)
 		}
 	})
@@ -384,7 +377,7 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		// First run: the pre-existing rows arrive as the baseline.
 		first := &testutil.CollectSink{}
 		defer first.Release()
-		if err := src.ExtractChanges(ctx, first, filament.ChangeExtractOpts{Resources: []string{"cdc_seeded"}}); err != nil {
+		if err := testutil.Drain(ctx, src, first, testutil.DrainOptions{Resources: []string{"cdc_seeded"}}); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := ops(first.Records, "cdc_seeded"), []string{"insert:1", "insert:2", "insert:3"}; !slices.Equal(got, want) {
@@ -395,7 +388,7 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 				t.Fatalf("bootstrap row %s carries a keyset cursor %v", row.ID, row.Key)
 			}
 		}
-		seededCP := testutil.StreamCheckpoint(t, first.Records, "cdc_seeded")
+		seededCP := first.Positions
 
 		// Second run: only changes after the baseline, no replay.
 		if _, err := db.DB.ExecContext(ctx, `
@@ -406,15 +399,15 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 		second := &testutil.CollectSink{}
 		defer second.Release()
-		if err := src.ExtractChanges(ctx, second, filament.ChangeExtractOpts{
-			Resources: []string{"cdc_seeded"}, Checkpoints: map[string]filament.Checkpoint{"cdc_seeded": seededCP},
+		if err := testutil.Drain(ctx, src, second, testutil.DrainOptions{
+			Resources: []string{"cdc_seeded"}, Positions: seededCP,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := ops(second.Records, "cdc_seeded"), []string{"insert:4", "update:1"}; !slices.Equal(got, want) {
 			t.Fatalf("post-bootstrap records = %v, want %v", got, want)
 		}
-		seededCP = testutil.StreamCheckpoint(t, second.Records, "cdc_seeded")
+		seededCP = second.Positions
 
 		// Third run: a table added later is bootstrapped while the stream resumes
 		// from the older checkpoint. The late table's inserts sit between that
@@ -428,8 +421,8 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 		third := &testutil.CollectSink{}
 		defer third.Release()
-		if err := src.ExtractChanges(ctx, third, filament.ChangeExtractOpts{
-			Resources: []string{"cdc_seeded", "cdc_late"}, Checkpoints: map[string]filament.Checkpoint{"cdc_seeded": seededCP},
+		if err := testutil.Drain(ctx, src, third, testutil.DrainOptions{
+			Resources: []string{"cdc_seeded", "cdc_late"}, Pending: []string{"cdc_late"}, Positions: seededCP,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -439,15 +432,6 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		if got, want := ops(third.Records, "cdc_seeded"), []string{"insert:5"}; !slices.Equal(got, want) {
 			t.Fatalf("resumed records = %v, want %v", got, want)
 		}
-		lateCP := testutil.StreamCheckpoint(t, third.Records, "cdc_late")
-		if lateCursor, _, ok := checkpoint.ParseStream(lateCP); !ok || !strings.HasPrefix(lateCursor, "gtid:") {
-			t.Fatalf("late table cursor = %q, want GTID checkpoint", lateCursor)
-		}
-		seededCP = testutil.StreamCheckpoint(t, third.Records, "cdc_seeded")
-
-		// Fourth run: truncated by a row limit before the stream reaches a third
-		// table's snapshot floor. That table's mark must stay at its floor, or
-		// the next run would replay changes its snapshot already included.
 		if _, err := db.DB.ExecContext(ctx, `
 			INSERT INTO cdc_seeded VALUES (6, 'six');
 			INSERT INTO cdc_seeded VALUES (7, 'seven');
@@ -459,36 +443,28 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		all := []string{"cdc_seeded", "cdc_late", "cdc_third"}
 		fourth := &testutil.CollectSink{}
 		defer fourth.Release()
-		if err := src.ExtractChanges(ctx, fourth, filament.ChangeExtractOpts{
-			Resources: all, Limit: 1,
-			Checkpoints: map[string]filament.Checkpoint{"cdc_seeded": seededCP, "cdc_late": lateCP},
+		if err := testutil.Drain(ctx, src, fourth, testutil.DrainOptions{
+			Resources: all, MaxRecords: 1, Pending: []string{"cdc_third"},
+			Positions: third.Positions,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if got, want := ops(fourth.Records, "cdc_third"), []string{"insert:20", "insert:21"}; !slices.Equal(got, want) {
 			t.Fatalf("third bootstrap records = %v, want %v", got, want)
 		}
-		if got, want := ops(fourth.Records, "cdc_seeded"), []string{"insert:6"}; !slices.Equal(got, want) {
-			t.Fatalf("truncated records = %v, want %v", got, want)
+		if got, want := ops(fourth.Records, "cdc_seeded"), []string{"insert:6", "insert:7"}; !slices.Equal(got, want) {
+			t.Fatalf("drained records = %v, want %v", got, want)
 		}
-		checkpoints := make(map[string]filament.Checkpoint, len(all))
-		for _, resource := range all {
-			checkpoints[resource] = testutil.StreamCheckpoint(t, fourth.Records, resource)
-		}
-
-		// Fifth run: the truncated transaction replays (GTID cursors advance per
-		// committed transaction) and the remaining insert arrives; the third
-		// table sees neither a second bootstrap nor its pre-floor inserts.
 		fifth := &testutil.CollectSink{}
 		defer fifth.Release()
-		if err := src.ExtractChanges(ctx, fifth, filament.ChangeExtractOpts{Resources: all, Checkpoints: checkpoints}); err != nil {
+		if err := testutil.Drain(ctx, src, fifth, testutil.DrainOptions{Resources: all, Positions: fourth.Positions}); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := ops(fifth.Records, "cdc_seeded"), []string{"insert:6", "insert:7"}; !slices.Equal(got, want) {
-			t.Fatalf("post-truncation records = %v, want %v", got, want)
+		if got, want := ops(fifth.Records, "cdc_seeded"), []string{}; !slices.Equal(got, want) {
+			t.Fatalf("idle records = %v, want %v", got, want)
 		}
 		if got := ops(fifth.Records, "cdc_third"); len(got) != 0 {
-			t.Fatalf("third table replayed %v after truncation, want nothing", got)
+			t.Fatalf("third table replayed %v after drain, want nothing", got)
 		}
 		if got := ops(fifth.Records, "cdc_late"); len(got) != 0 {
 			t.Fatalf("late table emitted %v, want nothing", got)
@@ -506,7 +482,7 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		defer func() { _ = src.Teardown(ctx) }()
 		out := &testutil.CollectSink{}
 		defer out.Release()
-		err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{"cdc_myisam"}})
+		err := testutil.Drain(ctx, src, out, testutil.DrainOptions{Resources: []string{"cdc_myisam"}})
 		if err == nil || !strings.Contains(err.Error(), "MyISAM") || !strings.Contains(err.Error(), "InnoDB") {
 			t.Fatalf("bootstrap of a MyISAM table returned %v, want an InnoDB requirement error", err)
 		}
@@ -528,13 +504,13 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		// First run: no baseline, only a stream mark at the current position.
 		first := &testutil.CollectSink{}
 		defer first.Release()
-		if err := src.ExtractChanges(ctx, first, filament.ChangeExtractOpts{Resources: []string{"cdc_nosnap"}}); err != nil {
+		if err := testutil.Drain(ctx, src, first, testutil.DrainOptions{Resources: []string{"cdc_nosnap"}}); err != nil {
 			t.Fatal(err)
 		}
 		if got := testutil.DataRecords(first.Records); len(got) != 0 {
 			t.Fatalf("snapshot_mode none emitted %d baseline rows, want 0", len(got))
 		}
-		cp := testutil.StreamCheckpoint(t, first.Records, "cdc_nosnap")
+		cp := first.Positions
 
 		// Second run: only changes after that position, still no baseline.
 		if _, err := db.DB.ExecContext(ctx, `
@@ -545,8 +521,8 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		}
 		second := &testutil.CollectSink{}
 		defer second.Release()
-		if err := src.ExtractChanges(ctx, second, filament.ChangeExtractOpts{
-			Resources: []string{"cdc_nosnap"}, Checkpoints: map[string]filament.Checkpoint{"cdc_nosnap": cp},
+		if err := testutil.Drain(ctx, src, second, testutil.DrainOptions{
+			Resources: []string{"cdc_nosnap"}, Positions: cp,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -579,7 +555,7 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		defer sink.Release()
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- src.ExtractChanges(ctx, sink, filament.ChangeExtractOpts{Resources: []string{"cdc_handoff"}})
+			errCh <- testutil.Drain(ctx, src, sink, testutil.DrainOptions{Resources: []string{"cdc_handoff"}})
 		}()
 		select {
 		case <-sink.reached:
@@ -652,7 +628,7 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 
 				snapshot := &testutil.CollectSink{}
 				defer snapshot.Release()
-				if err := src.ExtractChanges(ctx, snapshot, filament.ChangeExtractOpts{Resources: []string{tc.table}}); err != nil {
+				if err := testutil.Drain(ctx, src, snapshot, testutil.DrainOptions{Resources: []string{tc.table}}); err != nil {
 					t.Fatal(err)
 				}
 				name, note := values(snapshot, "2")
@@ -668,8 +644,8 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 				}
 				changes := &testutil.CollectSink{}
 				defer changes.Release()
-				if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
-					Resources: []string{tc.table}, Checkpoints: map[string]filament.Checkpoint{tc.table: testutil.StreamCheckpoint(t, snapshot.Records, tc.table)},
+				if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{
+					Resources: []string{tc.table}, Positions: snapshot.Positions,
 				}); err != nil {
 					t.Fatalf("CDC failed on %s text: %v", tc.charset, err)
 				}
@@ -734,14 +710,14 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 				defer func() { _ = src.Teardown(ctx) }()
 				snapshot := &testutil.CollectSink{}
 				defer snapshot.Release()
-				if err := src.ExtractChanges(ctx, snapshot, filament.ChangeExtractOpts{Resources: []string{table}}); err != nil {
+				if err := testutil.Drain(ctx, src, snapshot, testutil.DrainOptions{Resources: []string{table}}); err != nil {
 					t.Fatal(err)
 				}
 				insert(2)
 				changes := &testutil.CollectSink{}
 				defer changes.Release()
-				if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
-					Resources: []string{table}, Checkpoints: map[string]filament.Checkpoint{table: testutil.StreamCheckpoint(t, snapshot.Records, table)},
+				if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{
+					Resources: []string{table}, Positions: snapshot.Positions,
 				}); err != nil {
 					t.Fatalf("CDC failed on a %s value: %v", p.charset, err)
 				}
@@ -784,33 +760,33 @@ func TestMySQLConnectorLifecycle(t *testing.T) {
 		// The snapshot reads any character set.
 		snapshot := &testutil.CollectSink{}
 		defer snapshot.Release()
-		if err := src.ExtractChanges(ctx, snapshot, filament.ChangeExtractOpts{Resources: []string{"cdc_cp932"}}); err != nil {
+		if err := testutil.Drain(ctx, src, snapshot, testutil.DrainOptions{Resources: []string{"cdc_cp932"}}); err != nil {
 			t.Fatal(err)
 		}
-		cp := testutil.StreamCheckpoint(t, snapshot.Records, "cdc_cp932")
+		cp := snapshot.Positions
 
 		if _, err := db.DB.ExecContext(ctx, `INSERT INTO cdc_cp932 VALUES (2, 'abc')`); err != nil {
 			t.Fatal(err)
 		}
 		ascii := &testutil.CollectSink{}
 		defer ascii.Release()
-		if err := src.ExtractChanges(ctx, ascii, filament.ChangeExtractOpts{
-			Resources: []string{"cdc_cp932"}, Checkpoints: map[string]filament.Checkpoint{"cdc_cp932": cp},
+		if err := testutil.Drain(ctx, src, ascii, testutil.DrainOptions{
+			Resources: []string{"cdc_cp932"}, Positions: cp,
 		}); err != nil {
 			t.Fatalf("CDC failed on an ASCII value: %v", err)
 		}
 		if got := testutil.DataRecords(ascii.Records); len(got) != 1 || got[0].ID != "2" {
 			t.Fatalf("ASCII records = %v, want the row with id 2", got)
 		}
-		cp = testutil.StreamCheckpoint(t, ascii.Records, "cdc_cp932")
+		cp = ascii.Positions
 
 		if _, err := db.DB.ExecContext(ctx, `INSERT INTO cdc_cp932 VALUES (3, CAST(UNHEX('93fa967b') AS CHAR CHARACTER SET cp932))`); err != nil {
 			t.Fatal(err)
 		}
 		failed := &testutil.CollectSink{}
 		defer failed.Release()
-		err := src.ExtractChanges(ctx, failed, filament.ChangeExtractOpts{
-			Resources: []string{"cdc_cp932"}, Checkpoints: map[string]filament.Checkpoint{"cdc_cp932": cp},
+		err := testutil.Drain(ctx, src, failed, testutil.DrainOptions{
+			Resources: []string{"cdc_cp932"}, Positions: cp,
 		})
 		if err == nil {
 			t.Fatal("CDC streamed a cp932 value it cannot decode")

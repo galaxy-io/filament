@@ -1,11 +1,5 @@
 package sqlserver
 
-// Change data capture. A run is a bounded catch-up cycle, as for the
-// PostgreSQL and MySQL sources: it takes a watermark, replays every committed
-// change after each table's checkpoint up to it, drains a stream mark for
-// every table at the position it reached, and returns. The next run resumes
-// from those marks.
-//
 // # One ordered read across tables
 //
 // Every table's changes are read by one query: a UNION ALL with one branch
@@ -18,25 +12,6 @@ package sqlserver
 // table's columns and leaves the others' typed NULLs. A selection wider than
 // one SELECT allows is split into groups read one after another.
 //
-// # Positions
-//
-// __$start_lsn is the commit LSN of a change's transaction. A change row is
-// stamped with the LSN just before it, so a checkpoint flushed mid-transaction
-// re-reads the whole transaction on resume. A stream mark carries the
-// position the table is complete through.
-//
-// # Initial snapshot
-//
-// A table without a checkpoint is read in full first, by the keyset reader a
-// full refresh uses, shards in parallel. Its floor, the position its changes
-// are read after, is taken before the snapshot starts, so a change that races
-// the snapshot is replayed rather than missed; replay is idempotent under the
-// merge policy. Change tables trail the log by the capture
-// process's latency, so after the snapshot the reader waits for capture to
-// pass the log position the snapshot ended at before taking the watermark.
-// Without that wait, replay could stop short of rows the snapshot already
-// holds and briefly write older versions over them.
-
 import (
 	"bytes"
 	"cmp"
@@ -52,30 +27,21 @@ import (
 
 	mssql "github.com/microsoft/go-mssqldb"
 
-	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/rowmodel"
 )
-
-var _ filament.ChangeSource = (*Source)(nil)
 
 const (
 	// maxSelectColumns stays under SQL Server's 4096 columns per SELECT.
 	maxSelectColumns = 4000
+	captureWait      = 2 * time.Minute
+	capturePoll      = 500 * time.Millisecond
 	// maxBranches keeps a group's two range parameters per branch under the
 	// 2100-parameter limit.
 	maxBranches = 1000
 	// changeHeader is the leading columns of a change read: start LSN,
 	// command id, sequence value, operation and the branch's table ordinal.
 	changeHeader = 5
-
-	// defaultSnapshotParallelism is how many shards an initial snapshot reads
-	// at once when max_conns is not set.
-	defaultSnapshotParallelism = 4
-
-	captureWait = 2 * time.Minute
-	capturePoll = 500 * time.Millisecond
 )
 
 // CDC change-table operations.
@@ -90,8 +56,6 @@ const (
 type cdcTable struct {
 	t         *table
 	instances []captureInstance
-	floor     lsn // changes at or before floor are already delivered
-	through   lsn // this cycle has read every change at or before through
 	plan      readPlan
 	writer    arrowbatch.RowWriter
 	// ddlSeen is the last statement against the table a stream handled.
@@ -104,8 +68,6 @@ type cdcRun struct {
 	byName  map[string]*cdcTable
 	seq     uint64
 	emitted int
-	limit   int
-	limited bool
 	// owner, when set, decides what each change becomes before it is
 	// written. A continuous stream's baselines own some changes themselves.
 	owner changeOwner
@@ -140,61 +102,6 @@ func (r *cdcRun) writer(t *cdcTable) (arrowbatch.RowWriter, error) {
 	return t.writer, nil
 }
 
-// ExtractChanges replays committed changes to the selected tables from their
-// checkpoints to the current capture position, snapshotting first any table
-// that has no checkpoint yet.
-func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts filament.ChangeExtractOpts) error {
-	if s.db == nil {
-		return fmt.Errorf("sqlserver source: extract changes before configure")
-	}
-	if len(opts.Resources) == 0 {
-		return nil
-	}
-	if err := s.requireCDC(ctx); err != nil {
-		return err
-	}
-	run, err := s.trackTables(ctx, opts.Resources)
-	if err != nil {
-		return err
-	}
-	run.sink, run.limit = sink, opts.Limit
-	bootstrap, err := run.resume(opts.Checkpoints)
-	if err != nil {
-		return err
-	}
-	watermark, err := s.maxCapturedLSN(ctx)
-	if err != nil {
-		return err
-	}
-	if len(bootstrap) > 0 {
-		// A floor below the newest instance's start would ask for changes it
-		// never captured; changes before it began are in the snapshot.
-		for _, ct := range bootstrap {
-			ct.floor = maxLSN(watermark, ct.instances[len(ct.instances)-1].start)
-		}
-		if s.snapshotMode != filament.SnapshotNone {
-			if err := s.snapshotTables(ctx, run, bootstrap); err != nil {
-				return err
-			}
-			if watermark, err = s.awaitCapture(ctx); err != nil {
-				return err
-			}
-			// The snapshot holds rows as of its end, and changes since the
-			// floor may be older. Replay must reach the watermark to bring
-			// them back up to date, so a cycle that snapshots replays in
-			// full; the snapshot itself is not limited either.
-			run.limit = 0
-		}
-	}
-	if err := s.checkTimeline(ctx, run.tables); err != nil {
-		return err
-	}
-	if err := s.replay(ctx, run, watermark); err != nil {
-		return err
-	}
-	return run.pushStreamMarks()
-}
-
 // trackTables reads each selected table's catalog and capture instances.
 func (s *Source) trackTables(ctx context.Context, resources []string) (*cdcRun, error) {
 	run := &cdcRun{byName: map[string]*cdcTable{}}
@@ -215,76 +122,6 @@ func (s *Source) trackTables(ctx context.Context, resources []string) (*cdcRun, 
 		run.byName[name] = ct
 	}
 	return run, nil
-}
-
-// resume sets each checkpointed table's floor and the run's sequence, and
-// returns the tables that have no checkpoint yet.
-func (r *cdcRun) resume(cps map[string]filament.Checkpoint) ([]*cdcTable, error) {
-	var bootstrap []*cdcTable
-	for _, ct := range r.tables {
-		raw, seq, ok := checkpoint.ParseStream(cps[ct.t.name])
-		if !ok {
-			if cps[ct.t.name] != nil {
-				return nil, fmt.Errorf("sqlserver cdc: checkpoint for %q is not a stream cursor", ct.t.name)
-			}
-			bootstrap = append(bootstrap, ct)
-			continue
-		}
-		floor, err := parseLSN(raw)
-		if err != nil {
-			return nil, fmt.Errorf("sqlserver cdc: checkpoint for %q: %w", ct.t.name, err)
-		}
-		ct.floor = floor
-		r.seq = max(r.seq, seq)
-	}
-	return bootstrap, nil
-}
-
-// replay reads every table's changes after its floor through watermark,
-// recording in each table how far it got. All tables advance together, one
-// interval at a time, up to the next point where a table moves from an older
-// capture instance to its newer one. A table's changes after that point are
-// in the newer instance, so reading other tables past it first would emit
-// their later changes ahead of its earlier ones.
-func (s *Source) replay(ctx context.Context, run *cdcRun, watermark lsn) error {
-	var err error
-	for _, ct := range run.tables {
-		if ct.plan, err = planRead(ct.t, ct.instances, ct.floor); err != nil {
-			return err
-		}
-	}
-	for {
-		next := watermark
-		for _, ct := range run.tables {
-			if ct.plan.rotating && ct.plan.stop.compare(next) < 0 {
-				next = ct.plan.stop
-			}
-		}
-		floors := make([]lsn, len(run.tables))
-		for i, ct := range run.tables {
-			floors[i] = ct.floor
-		}
-		reached, err := s.readChanges(ctx, run, run.tables, next)
-		if err != nil {
-			return err
-		}
-		if err := s.checkRetained(ctx, run.tables, floors); err != nil {
-			return err
-		}
-		for _, ct := range run.tables {
-			ct.floor = maxLSN(ct.floor, ct.through)
-		}
-		if run.limited || reached.compare(watermark) >= 0 {
-			return nil
-		}
-		for _, ct := range run.tables {
-			if ct.plan.rotating && ct.plan.stop.compare(reached) <= 0 {
-				if ct.plan, err = planRead(ct.t, ct.instances, ct.plan.stop); err != nil {
-					return err
-				}
-			}
-		}
-	}
 }
 
 // checkRetained fails when cleanup raised the low watermark of an instance a
@@ -324,74 +161,6 @@ func (s *Source) checkRetained(ctx context.Context, tables []*cdcTable, floors [
 		}
 	}
 	return nil
-}
-
-// readChanges replays every table's changes in (floor, min(end, stop)], sets
-// each read table's through, and returns where later reads stop: end, or the
-// last whole transaction when the row limit cut the read short.
-func (s *Source) readChanges(ctx context.Context, run *cdcRun, tables []*cdcTable, end lsn) (lsn, error) {
-	var pending []*cdcTable
-	for _, ct := range tables {
-		if ct.floor.compare(ct.upper(end)) < 0 {
-			pending = append(pending, ct)
-		}
-	}
-	if len(pending) == 0 {
-		return end, nil
-	}
-	stream := &changeStream{run: run, stopAtLimit: !run.limited}
-	var readers []*changeReader
-	var queries []string
-	var args [][]any
-	for _, group := range changeGroups(pending) {
-		query, a := changeQuery(group, func(ct *cdcTable) lsn { return ct.floor }, end)
-		readers = append(readers, newChangeReader(stream, group))
-		queries, args = append(queries, query), append(args, a)
-	}
-	var err error
-	if len(readers) == 1 {
-		err = s.streamChanges(ctx, readers[0], queries[0], args[0])
-	} else {
-		err = s.readMerged(ctx, readers, queries, args)
-	}
-	switch {
-	case errors.Is(err, errLimit):
-		end = stream.done
-	case err != nil:
-		return lsn{}, fmt.Errorf("sqlserver cdc: read changes: %w", err)
-	case stream.stopAtLimit && run.limited:
-		end = stream.cur // the limit fell in the last transaction, read whole
-	}
-	for _, ct := range pending {
-		ct.through = ct.upper(end)
-	}
-	return end, nil
-}
-
-// streamChanges runs one change query, handing its rows to h as they arrive.
-func (s *Source) streamChanges(ctx context.Context, h mssql.RawRowHandler, query string, args []any) error {
-	rows, err := s.db.QueryContext(ctx, query, append(args, mssql.RawRows{Handler: h})...)
-	if err == nil {
-		for rows.Next() { //nolint:revive // rows are delivered to the handler
-		}
-		err = errors.Join(rows.Err(), rows.Close())
-	}
-	return err
-}
-
-// readMerged reads a selection too wide for one query: one query per group,
-// all at once on their own connections, merged in the order one query would
-// return them. Reading the groups one after another would emit a later
-// group's earlier commits after an earlier group's later ones.
-func (s *Source) readMerged(ctx context.Context, readers []*changeReader, queries []string, args [][]any) error {
-	if s.maxConns > 0 && s.maxConns < len(readers) {
-		return fmt.Errorf("the selection needs %d queries read at once to keep commit order, but max_conns is %d", len(readers), s.maxConns)
-	}
-	produce := func(ctx context.Context, i int, out chan<- *bufferedChange) error {
-		return s.streamChanges(ctx, &changeTap{ctx: ctx, reader: readers[i], out: out}, queries[i], args[i])
-	}
-	apply := func(i int, c *bufferedChange) error { return readers[i].stream.apply(readers[i], c) }
-	return mergeChanges(ctx, len(readers), produce, apply)
 }
 
 // mergeChanges runs n producers at once and applies their rows in change
@@ -563,37 +332,12 @@ func nullExpr(ct *cdcTable, name string) string {
 	return expr
 }
 
-// pushStreamMarks drains every table's writer at the position it is complete
-// through, so the next cycle resumes there even for a table that saw no
-// change. A mark never falls below the table's floor: a cut-short cycle can
-// stop before a newly snapshotted table's floor, and marking it lower would
-// replay changes its snapshot holds.
-func (r *cdcRun) pushStreamMarks() error {
-	r.seq++ // the final position outranks every row even when folds arrive out of order
-	for _, ct := range r.tables {
-		w, err := r.writer(ct)
-		if err != nil {
-			return err
-		}
-		mark := maxLSN(ct.floor, ct.through)
-		if err := w.Drain(rowmodel.Meta{LSN: mark.String(), Seq: r.seq}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // changeStream is the state a cycle's change read carries from row to row,
-// across every query of a merged read: the transaction being read, where the
-// row limit stops it, and an update's pre-image.
+// across every query of a merged read: the transaction being read and an update's pre-image.
 type changeStream struct {
 	run *cdcRun
-	// stopAtLimit ends the read at the first transaction boundary after the
-	// run's row limit is reached.
-	stopAtLimit bool
 
-	cur  lsn // commit LSN of the transaction being read
-	done lsn // last transaction read in full
+	cur lsn // commit LSN of the transaction being read
 
 	// before is the pre-image of an update (operation 3), kept until its
 	// post-image arrives to tell whether the update changed the key.
@@ -698,15 +442,7 @@ func (st *changeStream) apply(r *changeReader, row changeValues) error {
 	if err != nil {
 		return err
 	}
-	if commit != st.cur {
-		if !st.cur.isZero() {
-			st.done = st.cur
-		}
-		if st.stopAtLimit && st.run.limited {
-			return errLimit // stop on a transaction boundary
-		}
-		st.cur = commit
-	}
+	st.cur = commit
 	op, err := intAt(row, 3)
 	if err != nil {
 		return err
@@ -820,9 +556,6 @@ func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmod
 		return err
 	}
 	run.emitted++
-	if run.limit > 0 && run.emitted >= run.limit {
-		run.limited = true
-	}
 	return nil
 }
 
@@ -990,51 +723,6 @@ func (s *Source) logEnd(ctx context.Context) (lsn, string, bool, error) {
 	return end, now, true, nil
 }
 
-// awaitCapture returns a watermark that covers every transaction committed
-// before it was called: the max captured LSN once it passes the log end, or
-// the log end itself once a capture scan that started after the log end was
-// read has found nothing to capture (an idle database's max LSN does not
-// move, since only transactions that touch captured tables reach the change
-// tables, and no progress row is written for an empty scan). When the log
-// end is unknown, the current max captured LSN is returned; a change capture
-// has not reached yet is then replayed by the next cycle.
-func (s *Source) awaitCapture(ctx context.Context) (lsn, error) {
-	target, since, ok, err := s.logEnd(ctx)
-	if err != nil || !ok {
-		if err == nil {
-			return s.maxCapturedLSN(ctx)
-		}
-		return lsn{}, err
-	}
-	baseline, err := s.captureProgress(ctx, since)
-	if isPermissionError(err) {
-		return s.maxCapturedLSN(ctx)
-	}
-	if err != nil {
-		return lsn{}, err
-	}
-	deadline := time.Now().Add(captureWait)
-	for {
-		now, err := s.captureProgress(ctx, since)
-		if err != nil {
-			return lsn{}, err
-		}
-		switch {
-		case now.captured.compare(target) >= 0:
-			return now.captured, nil
-		case now.idleSince(&baseline):
-			return maxLSN(now.captured, target), nil
-		case time.Now().After(deadline):
-			return lsn{}, fmt.Errorf("sqlserver cdc: capture has not reached log position %s after %s (captured through %s); check that the capture job is running", target, captureWait, now.captured)
-		}
-		select {
-		case <-ctx.Done():
-			return lsn{}, ctx.Err()
-		case <-time.After(capturePoll):
-		}
-	}
-}
-
 // captureProgress is the capture process's position and its latest scan.
 type captureProgress struct {
 	captured lsn
@@ -1092,22 +780,6 @@ OUTER APPLY (
 	return captureProgress{captured: captured, session: session.Int64, empty: empty.Int64, fresh: fresh.Bool}, nil
 }
 
-// checkTimeline rejects a checkpoint ahead of the end of the log, which
-// means the database was restored or replaced under the stream. Skipped
-// when the log end is unknown.
-func (s *Source) checkTimeline(ctx context.Context, tables []*cdcTable) error {
-	end, _, ok, err := s.logEnd(ctx)
-	if err != nil || !ok {
-		return err
-	}
-	for _, ct := range tables {
-		if ct.floor.compare(end) > 0 {
-			return fmt.Errorf("sqlserver cdc: checkpoint %s for %q is ahead of the database log end %s; was the database restored?", ct.floor, ct.t.name, end)
-		}
-	}
-	return nil
-}
-
 func isPermissionError(err error) bool {
 	var e mssql.Error
 	if !errors.As(err, &e) {
@@ -1120,75 +792,12 @@ func isPermissionError(err error) bool {
 	return false
 }
 
-// snapshotTables reads tables in full with the keyset reader a full refresh
-// uses: every table's shards, up to snapshotParallelism at a time, each on its
-// own connection, in its own read transaction and into its own part.
-//
-// Snapshot rows must reach the sink before the change rows that follow them,
-// or an old snapshot row could overwrite a newer change. A CDC run writes
-// through a single pipeline writer, which applies batches in the order they
-// are queued, so it is enough to flush every shard's builder before replay
-// starts. Snapshot rows are inserts with no position: the stream mark after
-// them is what checkpoints the table. Limit does not apply, since a partial
-// snapshot followed by a mark would skip rows for good.
-func (s *Source) snapshotTables(ctx context.Context, run *cdcRun, tables []*cdcTable) error {
-	inlet := &snapshotInlet{run: run}
-	var jobs []job
-	for _, ct := range tables {
-		tjobs, err := s.tableJobs(ctx, inlet, ct.t.name, nil, 0)
-		if err != nil {
-			return err
+func (s *Source) streamChanges(ctx context.Context, h mssql.RawRowHandler, query string, args []any) error {
+	rows, err := s.db.QueryContext(ctx, query, append(args, mssql.RawRows{Handler: h})...)
+	if err == nil {
+		for rows.Next() { //nolint:revive // rows are delivered to the handler
 		}
-		jobs = append(jobs, tjobs...)
+		err = errors.Join(rows.Err(), rows.Close())
 	}
-	if err := s.runJobs(ctx, s.snapshotParallelism(), jobs); err != nil {
-		return fmt.Errorf("sqlserver cdc: initial snapshot: %w", err)
-	}
-	return inlet.flush()
+	return err
 }
-
-// snapshotParallelism is how many shards a CDC snapshot reads at once:
-// max_conns when set, else defaultSnapshotParallelism.
-func (s *Source) snapshotParallelism() int {
-	if s.maxConns > 0 {
-		return s.maxConns
-	}
-	return defaultSnapshotParallelism
-}
-
-// snapshotInlet opens a writer per shard on parts after the change writer's
-// part 0, and keeps them so the snapshot can flush them before replay.
-type snapshotInlet struct {
-	run     *cdcRun
-	mu      sync.Mutex
-	writers []arrowbatch.RowWriter
-}
-
-func (i *snapshotInlet) Builder(resource string, part int, schema rowmodel.Schema) (arrowbatch.RowWriter, error) {
-	if _, ok := i.run.byName[resource]; !ok {
-		return nil, fmt.Errorf("snapshot of untracked table %q", resource)
-	}
-	w, err := i.run.sink.Builder(resource, part+1, schema)
-	if err != nil {
-		return nil, err
-	}
-	i.mu.Lock()
-	i.writers = append(i.writers, w)
-	i.mu.Unlock()
-	return snapshotWriter{w}, nil
-}
-
-func (i *snapshotInlet) flush() error {
-	for _, w := range i.writers {
-		if err := w.Flush(); err != nil {
-			return fmt.Errorf("sqlserver cdc: flush initial snapshot: %w", err)
-		}
-	}
-	return nil
-}
-
-// snapshotWriter drops the key a shard read stamps on each row: a snapshot
-// row inside a change stream carries no position of its own.
-type snapshotWriter struct{ arrowbatch.RowWriter }
-
-func (w snapshotWriter) EndRow(rowmodel.Meta) error { return w.RowWriter.EndRow(rowmodel.Meta{}) }

@@ -118,6 +118,10 @@ const AttemptReasonUpgrade = "yielded for upgrade"
 // backoff.
 const AttemptReasonShutdown = "worker shut down"
 
+// AttemptReasonStartFailed means run.started was never published and
+// the worker performed no extraction. The same trigger can retry.
+const AttemptReasonStartFailed = "start publication failed"
+
 // AttemptReasonWorkerLost is the reason of a reaped attempt whose worker never
 // reported how it ended.
 const AttemptReasonWorkerLost = "worker lost"
@@ -201,4 +205,11 @@ func (s RunState) StreamStateRequest() (StreamStateRequest, error) {
 		return StreamStateRequest{}, errors.New("continuous run has no stream identity")
 	}
 	return StreamStateRequest{Tenant: s.Tenant, Stream: *s.Request.ReplicationStream}, nil
+}
+
+// BoundedCDCStore admits a single worker for a bounded run. The worker
+// claims its own attempt because bounded dispatch carries only a run ID.
+type BoundedCDCStore interface {
+	ContinuousRunStore
+	ClaimBoundedAttempt(context.Context, StreamStateRequest, RunID, time.Duration) (Attempt, error)
 }
