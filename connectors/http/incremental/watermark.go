@@ -114,7 +114,7 @@ func New(spec manifest.IncrementalSpec, resource, initialWatermark string, opts 
 	// colon-less spelling) does not fail the overlap and wire-format paths
 	// that parse strict RFC3339. A bad start fails at setup.
 	if spec.Comparator == "time" && start != "" {
-		normalized, err := timestamps.Normalize(start)
+		normalized, err := timestamps.NormalizeCursor(start, spec.CursorUnit)
 		if err != nil {
 			return nil, fmt.Errorf("incremental: initial watermark %q is not a timestamp: %w", start, err)
 		}
@@ -182,7 +182,7 @@ func (t *Tracker) ObserveChecked(record map[string]any) (bool, error) {
 	// offset fails the comparator and the first incremental run dies on
 	// its first record.
 	if t.spec.Comparator == "time" {
-		normalized, err := timestamps.Normalize(v)
+		normalized, err := timestamps.NormalizeCursor(v, t.spec.CursorUnit)
 		if err != nil {
 			return false, fmt.Errorf("cursor field %q value %q is not a timestamp: %w", t.spec.CursorField, v, err)
 		}
@@ -210,7 +210,7 @@ func (t *Tracker) Below(v string) (bool, error) {
 		return false, nil
 	}
 	if t.spec.Comparator == "time" {
-		normalized, err := timestamps.Normalize(v)
+		normalized, err := timestamps.NormalizeCursor(v, t.spec.CursorUnit)
 		if err != nil {
 			return false, fmt.Errorf("cursor value %q is not a timestamp: %w", v, err)
 		}
