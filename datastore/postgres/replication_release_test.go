@@ -368,3 +368,61 @@ func TestStore_AdmissionRacingReleaseBindsAnActiveStream(t *testing.T) {
 		}
 	}
 }
+
+// A checkpoint save locks the stream, not the pipeline. Retirement that checks
+// while a save is in flight waits for it and keeps the stream it saved to.
+func TestStore_ReleaseWaitsForInFlightCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	f := newReleaseFixture(t, filament.RunFailed)
+	if _, err := f.store.ReconcileReplicationStreamResources(ctx, f.stream.ID, tenantA, []string{"events"}, "snapshot"); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := f.store.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT id FROM replication_streams WHERE id = $1 FOR UPDATE", f.stream.ID); err != nil {
+		t.Fatal(err)
+	}
+	var member string
+	if err := tx.QueryRow(ctx, "UPDATE replication_stream_resources SET status = 2 WHERE replication_stream_id = $1 AND resource_name = 'events' RETURNING id::text", f.stream.ID).Scan(&member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO pipeline_resource_checkpoints
+		(tenant_id, pipeline_id, pipeline_version_id, route_key, resource_name, replication_stream_resource_id, cursor, last_run_id)
+		VALUES ($1, $2, $3, $4, 'events', $5, '{}', $6)`, tenantA, pipelineOne, f.version, f.stream.Route, member, f.run.Run); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		retired int
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		retired, err := f.store.RetireReleasableReplicationStreams(ctx, filament.ReplicationStreamReleaseFilter{})
+		done <- result{retired, err}
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := false; !waiting; {
+		if err := f.store.Pool().QueryRow(ctx,
+			"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("retirement never waited for the stream lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	got := <-done
+	if got.err != nil || got.retired != 0 {
+		t.Fatalf("retired %d, err %v, want the saved position to keep its stream", got.retired, got.err)
+	}
+}

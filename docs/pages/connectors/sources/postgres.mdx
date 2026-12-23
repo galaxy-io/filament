@@ -325,10 +325,10 @@ Set these on a pipeline, so two pipelines can read the same connection different
     | A configuration change replaces the route's slot | Dropped |
     | The pipeline or its source connection is deleted | Dropped once no run is executing |
 
-    - Starting over loses nothing a kept slot would have delivered. Without a saved position, a run reads the tables again, or with `snapshot_mode=none` starts from the current WAL position.
+    - Starting over after a run that ended loses nothing a kept slot would have delivered. Without a saved position, a run reads the tables again, or with `snapshot_mode=none` starts from the current WAL position. A run marked failed while it was still executing is the exception below.
     - A route that keeps failing gets a new slot on the first run after ten minutes without a saved position, so a short schedule can't keep an old slot alive.
     - The control plane drops slots about a minute after their last run ends. It retries with a growing delay while the source can't be reached.
-    - Under `DISPATCH_MODE=worker` a run that stops reporting is marked failed while it may still be executing. If Filament has already given up the run's slot when it finishes, the run fails without saving a position.
+    - Under `DISPATCH_MODE=worker` a run that stops reporting is marked failed while it may still be executing. If Filament has already given up the run's slot when it finishes, the run fails without saving a position. With `snapshot_mode=none` the next run starts from the current WAL position, so changes only the old slot held are missed.
     - A continuous pipeline keeps its slot after you stop or delete it. [Drop it yourself](/pages/how-to/troubleshooting#postgresql-cdc).
     - Filament drops a slot using the source connection as it is now. If you point a connection at another database, clean up the old one yourself.
     - A "slot is active" error means another client still holds the route's slot.

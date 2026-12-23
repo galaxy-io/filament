@@ -98,7 +98,14 @@ func resolveReplicationStream(ctx context.Context, q *sqlcgen.Queries, desired f
 		review := continuity.Evaluate(current, desired)
 		if review == nil {
 			// An abandoned stream is held by no run, so it is replaced without
-			// a review.
+			// a review. A checkpoint save locks the stream and not the
+			// pipeline, so lock the stream too: a position saved before the
+			// check keeps the stream, and one saved after finds it retired.
+			if _, err := q.LockReplicationStream(ctx, sqlcgen.LockReplicationStreamParams{
+				ReplicationStreamID: current.ID, TenantID: string(desired.Tenant),
+			}); err != nil {
+				return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: lock replication stream: %w", err)
+			}
 			abandoned, err := q.ReplicationStreamAbandoned(ctx, sqlcgen.ReplicationStreamAbandonedParams{
 				ReplicationStreamID: current.ID, AgeUs: abandonedStreamAge.Microseconds(),
 			})
@@ -227,6 +234,15 @@ func (s *Store) retireReleasable(ctx context.Context, candidate *sqlcgen.ListRel
 	if _, err := q.LockPipelineForReplicationStreamRelease(ctx, sqlcgen.LockPipelineForReplicationStreamReleaseParams{
 		PipelineID: candidate.PipelineID, TenantID: candidate.TenantID,
 	}); err != nil {
+		return false, err
+	}
+	// A checkpoint save locks the stream, not the pipeline. Locking the stream
+	// before the check below keeps a stream whose position was just saved.
+	if _, err := q.LockReplicationStream(ctx, sqlcgen.LockReplicationStreamParams{
+		ReplicationStreamID: candidate.ID, TenantID: candidate.TenantID,
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // retired since it was listed
+	} else if err != nil {
 		return false, err
 	}
 	still, err := q.ListReleasableReplicationStreams(ctx, params)
