@@ -58,6 +58,10 @@ type Sink struct {
 	// that failed after another table committed. Replaying either can
 	// duplicate rows, so the session cannot close clean.
 	uncertain error
+	// isolate is set when the run isolates resource failures. Every table is
+	// buffered locally and committed in its own catalog transaction, so one
+	// table's failed Apply never touches another's.
+	isolate bool
 
 	tableLocationRoot string
 	// updateModes maps a resource to the update mode its new table gets. The
@@ -94,6 +98,10 @@ type stage struct {
 	buf       map[string]*recordBuf
 	committed map[string]bool
 	budget    *stageBudget
+	// aborted holds resources discarded by AbortResource. They never reach
+	// the catalog, including replace tables that would otherwise be
+	// overwritten with an empty snapshot.
+	aborted map[string]bool
 }
 
 // New returns an unconfigured iceberg sink.
@@ -143,6 +151,7 @@ func (s *Sink) open(ctx context.Context, run filament.RunSpec) error {
 		s.namespace = defaultNamespace
 	}
 	s.run = run.Run
+	s.isolate = run.Options.IsolateResourceFailures
 
 	s.stageBufLimitBytes = defaultStageBufLimitBytes
 	if mb := cfg.Int("stage_buffer_limit_mb"); mb > 0 {
@@ -232,7 +241,11 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 	defer st.mu.Unlock()
 
 	var streamed, rewrites []commitJob
-	for _, resource := range s.stageResources(st) {
+	resources, err := s.publishable(st)
+	if err != nil {
+		return err
+	}
+	for _, resource := range resources {
 		if st.committed[resource] {
 			continue
 		}

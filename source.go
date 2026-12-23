@@ -186,12 +186,12 @@ func ResolveCursorVersionPolicy(ctx context.Context, src Source, resource string
 	}
 	if selected == nil {
 		if config.Field != "" {
-			return VersionPolicy{}, fmt.Errorf("incremental %q cursor column %q does not exist", resource, config.Field)
+			return VersionPolicy{}, &ResourceError{Resource: resource, Err: fmt.Errorf("cursor column %q does not exist", config.Field)}
 		}
-		return VersionPolicy{}, fmt.Errorf("incremental %q has no recommended cursor column; configure the pipeline resource cursor", resource)
+		return VersionPolicy{}, &ResourceError{Resource: resource, Err: fmt.Errorf("no recommended cursor column; configure the pipeline resource cursor")}
 	}
 	if !selected.Eligible {
-		return VersionPolicy{}, fmt.Errorf("incremental %q cursor column %q is not eligible for durable versioning", resource, selected.Name)
+		return VersionPolicy{}, &ResourceError{Resource: resource, Err: fmt.Errorf("cursor column %q is not eligible for durable versioning", selected.Name)}
 	}
 	if selected.Logical != rowmodel.LogicalTimestamp && selected.Logical != rowmodel.LogicalTimestampTZ {
 		// A numeric or rowversion cursor orders the read but is no portable

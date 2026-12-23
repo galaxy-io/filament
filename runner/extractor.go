@@ -37,6 +37,21 @@ func resetResyncCheckpoints(ctx context.Context, ds filament.DataStore, spec fil
 	return nil
 }
 
+func incrementalPlanner(src filament.Source, spec filament.RunSpec, incremental []string) (filament.IncrementalPlanner, error) {
+	planner, ok := src.(filament.IncrementalPlanner)
+	if !ok {
+		return nil, fmt.Errorf("source %q does not support incremental planning", spec.Source.Connector)
+	}
+	if starts, ok := src.(filament.CursorStartSource); !ok || !starts.CursorStart() {
+		for _, resource := range incremental {
+			if spec.CursorConfigs[resource].Start != "" {
+				return nil, fmt.Errorf("source %q does not support a cursor start value (resource %q)", spec.Source.Connector, resource)
+			}
+		}
+	}
+	return planner, nil
+}
+
 // resolveExtractor picks a resumable read seeded from persisted cursors when any resource's
 // type checkpoints, or a plain full extract. Read behavior is per resource —
 // incremental resources plan from cross-run cursors, checkpointing full
@@ -56,19 +71,14 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 	if !ok {
 		return nil, fmt.Errorf("source %q does not support resumable extraction", spec.Source.Connector)
 	}
+	failed := planningFailures{}
+	independent := planningSource(src, spec)
 	resumePlan := map[string]filament.Checkpoint{}
 	loaded := 0
 	if len(incremental) > 0 {
-		planner, ok := src.(filament.IncrementalPlanner)
-		if !ok {
-			return nil, fmt.Errorf("source %q does not support incremental planning", spec.Source.Connector)
-		}
-		if starts, ok := src.(filament.CursorStartSource); !ok || !starts.CursorStart() {
-			for _, resource := range incremental {
-				if spec.CursorConfigs[resource].Start != "" {
-					return nil, fmt.Errorf("source %q does not support a cursor start value (resource %q)", spec.Source.Connector, resource)
-				}
-			}
+		planner, err := incrementalPlanner(src, spec, incremental)
+		if err != nil {
+			return nil, err
 		}
 		prev := make(map[string]filament.Checkpoint, len(incremental))
 		for _, resource := range incremental {
@@ -84,7 +94,9 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 				return nil, fmt.Errorf("load checkpoint %q: %w", resource, err)
 			}
 		}
-		planned, err := planner.PlanIncremental(ctx, incremental, prev, spec.CursorConfigs)
+		planned, err := failed.checkpoints(ctx, independent, incremental, func(names []string) (map[string]filament.Checkpoint, error) {
+			return planner.PlanIncremental(ctx, names, prev, spec.CursorConfigs)
+		})
 		if err != nil {
 			return nil, fmt.Errorf("plan incremental: %w", err)
 		}
@@ -118,7 +130,9 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 				return nil, fmt.Errorf("load checkpoint %q: %w", resource, err)
 			}
 		}
-		planned, err := planner.PlanResume(ctx, checkpointed, prev)
+		planned, err := failed.checkpoints(ctx, independent, checkpointed, func(names []string) (map[string]filament.Checkpoint, error) {
+			return planner.PlanResume(ctx, names, prev)
+		})
 		if err != nil {
 			return nil, fmt.Errorf("plan resume: %w", err)
 		}
@@ -132,10 +146,10 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 			resumePlan[resource] = cp
 		}
 	}
-	return func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
+	return failed.wrap(func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
 		logExtractionStart(log, spec, "resumable", len(resumePlan), loaded)
 		return resumable.ExtractFrom(ctx, sink, opts, resumePlan)
-	}, nil
+	}), nil
 }
 
 // Checkpoint logs intentionally describe cursor shape and scope without logging

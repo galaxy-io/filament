@@ -17,7 +17,7 @@ func (s *Sink) Write(ctx context.Context, batch *arrowbatch.Batch) (filament.Wri
 	if batch.Resource == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("s3 sink: resource is required")
 	}
-	session, bucket, layout, err := s.beginApply()
+	session, bucket, layout, err := s.beginApply(batch.Resource)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
@@ -39,13 +39,13 @@ func (s *Sink) Write(ctx context.Context, batch *arrowbatch.Batch) (filament.Wri
 	defer resourceEncoder.mu.Unlock()
 	key, err := layout.Object(batch.Resource, resourceEncoder.file)
 	if err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("s3 sink: %w", err)
+		return filament.WriteReceipt{}, fmt.Errorf("s3 sink: %w", object.ResourceScoped(err))
 	}
 	scratch := session.takeEncodedBuffer()
 	encoded, encodedCRC, err := resourceEncoder.encoder.EncodeBatch(scratch, rows)
 	if err != nil {
 		session.releaseEncodedBuffer(scratch)
-		return filament.WriteReceipt{}, fmt.Errorf("s3 sink: encode %s: %w", batch.Resource, err)
+		return filament.WriteReceipt{}, fmt.Errorf("s3 sink: encode %s: %w", batch.Resource, object.ResourceScoped(err))
 	}
 	defer session.releaseEncodedBuffer(encoded)
 	if err := session.Append(ctx, batch.Resource, key, encoded, batch.NumRows(), encodedCRC); err != nil {
@@ -130,22 +130,33 @@ func (s *Sink) CommitBytes() map[string]int64 {
 	return maps.Clone(s.commitBytes)
 }
 
-func (s *Sink) beginApply() (*multipartSession, string, object.Layout, error) {
+func (s *Sink) beginApply(resource string) (*multipartSession, string, object.Layout, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state != stateOpen || s.session == nil {
+	if s.state != stateOpen || s.session == nil || s.drained {
 		return nil, "", object.Layout{}, fmt.Errorf("s3 sink: write requires an open run")
+	}
+	if s.isolation.Aborted(resource) {
+		return nil, "", object.Layout{}, fmt.Errorf("s3 sink: write %s: %w", resource, object.ErrResourceAborted)
 	}
 	s.applyWG.Add(1)
 	return s.session, s.bucket, s.layout, nil
 }
 
 // Apply validates the batch against the run's write policy, then streams it.
-func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+// Under isolation a failure confined to the batch's resource is returned as a
+// *filament.ResourceError and leaves the session usable for the others.
+func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
+	if isolation := s.currentIsolation(); isolation != nil {
+		defer func() { result = isolation.Settle(batch.Resource, result, resourceScoped) }()
+		if err := isolation.CheckApply(batch.Resource); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+	}
 	switch opts.Policy.Capability.Mode {
 	case filament.WriteAppend, filament.WriteReplace:
 		if err := opts.Policy.ValidateBatch(batch.Resource, batch); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("s3 sink: %w", err)
+			return filament.WriteReceipt{}, fmt.Errorf("s3 sink: %w", object.ResourceScoped(err))
 		}
 		return s.Write(ctx, batch)
 	default:
@@ -157,7 +168,7 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 // before multipart completion. Parquet writes its file footer here; gzip
 // writes its trailer; NDJSON emits nothing. An object opened by a roll that
 // received no rows is skipped, so a roll never leaves an empty trailing file.
-func (s *Sink) finalizeEncoders(ctx context.Context, session *multipartSession) error {
+func (s *Sink) finalizeEncoders(ctx context.Context, session *multipartSession, failed map[string]error) error {
 	s.mu.Lock()
 	resources := make([]string, 0, len(s.enc))
 	encoders := make(map[string]*resourceEncoder, len(s.enc))
@@ -170,7 +181,14 @@ func (s *Sink) finalizeEncoders(ctx context.Context, session *multipartSession) 
 	sort.Strings(resources)
 
 	for _, resource := range resources {
+		if failed[resource] != nil {
+			continue
+		}
 		if err := s.finalizeEncoder(ctx, session, layout, resource, encoders[resource]); err != nil {
+			if failed != nil && resourceScoped(err) {
+				failed[resource] = err
+				continue
+			}
 			return fmt.Errorf("s3 sink: finalize %s: %w", resource, err)
 		}
 	}
