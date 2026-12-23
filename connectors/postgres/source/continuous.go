@@ -346,6 +346,9 @@ func (s *walSession) decodeEvent(ctx context.Context, out filament.StreamRecordS
 		if _, err := s.decoder.processMessage(msg, event.start); err != nil {
 			return 0, err
 		}
+		if err := s.decoder.checkLeaves(ctx, s.source.identityRefusal); err != nil {
+			return 0, err
+		}
 	}
 	return end, nil
 }

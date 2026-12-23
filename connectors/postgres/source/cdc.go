@@ -137,6 +137,9 @@ type pgCDCRun struct {
 	// commitLSN is the open transaction's commit record position, from its
 	// BEGIN. Floors compare it before a row's own position.
 	commitLSN pglogrepl.LSN
+	// unchecked are the tracked relations whose RELATION message arrived
+	// since checkLeaves last ran.
+	unchecked []*cdcRelation
 }
 
 // writer returns the resource's row writer, opening it on first use.
@@ -355,6 +358,9 @@ func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts
 				run.lastLSN = xld.WALStart
 				committed, err := run.process(xld.WALData, xld.WALStart)
 				if err != nil {
+					return err
+				}
+				if err := run.checkLeaves(ctx, s.identityRefusal); err != nil {
 					return err
 				}
 				if committed != 0 {
@@ -643,40 +649,54 @@ const identityFix = "set REPLICA IDENTITY DEFAULT, FULL, or USING INDEX on a uni
 // table may have REPLICA IDENTITY NOTHING, since its leaves log the rows.
 func (s *Source) checkReplicaIdentities(ctx context.Context, resources []string) error {
 	for _, resource := range resources {
-		pks, err := s.lookupPrimaryKey(ctx, s.schema, resource)
-		if err != nil {
-			return fmt.Errorf("postgres cdc: primary key of %s: %w", resource, err)
-		}
-		if len(pks) == 0 {
-			continue
-		}
-		identities, err := s.replicaIdentities(ctx, resource)
+		refusal, err := s.identityRefusal(ctx, resource)
 		if err != nil {
 			return err
 		}
-		for _, id := range identities {
-			table := s.schema + "." + resource
-			if !id.root {
-				table = "partition " + id.namespace + "." + id.relation + " of " + table
-			}
-			if id.kind == "n" && !id.partitioned {
-				return fmt.Errorf("postgres cdc: %s has REPLICA IDENTITY NOTHING, so Postgres would reject its updates and deletes once it is published; %s", table, identityFix)
-			}
-			if id.kind != "i" {
-				continue
-			}
-			if id.index == "" {
-				return fmt.Errorf("postgres cdc: replica identity index of %s was dropped, which leaves it no replica identity; %s", table, identityFix)
-			}
-			for _, pk := range pks {
-				if slices.Contains(id.columns, pk.name) {
-					continue
-				}
-				return fmt.Errorf("postgres cdc: replica identity index %q of %s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", id.index, table, pk.name, identityFix)
-			}
+		if refusal != nil {
+			return refusal
 		}
 	}
 	return nil
+}
+
+// identityRefusal returns why the replica identities of resource, or of one of
+// its leaf partitions, cannot carry its key, or nil when they can. err reports
+// a failed catalog read.
+func (s *Source) identityRefusal(ctx context.Context, resource string) (refusal, err error) {
+	pks, err := s.lookupPrimaryKey(ctx, s.schema, resource)
+	if err != nil {
+		return nil, fmt.Errorf("postgres cdc: primary key of %s: %w", resource, err)
+	}
+	if len(pks) == 0 {
+		return nil, nil
+	}
+	identities, err := s.replicaIdentities(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range identities {
+		table := s.schema + "." + resource
+		if !id.root {
+			table = "partition " + id.namespace + "." + id.relation + " of " + table
+		}
+		if id.kind == "n" && !id.partitioned {
+			return fmt.Errorf("postgres cdc: %s has REPLICA IDENTITY NOTHING, so Postgres would reject its updates and deletes once it is published; %s", table, identityFix), nil
+		}
+		if id.kind != "i" {
+			continue
+		}
+		if id.index == "" {
+			return fmt.Errorf("postgres cdc: replica identity index of %s was dropped, which leaves it no replica identity; %s", table, identityFix), nil
+		}
+		for _, pk := range pks {
+			if slices.Contains(id.columns, pk.name) {
+				continue
+			}
+			return fmt.Errorf("postgres cdc: replica identity index %q of %s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", id.index, table, pk.name, identityFix), nil
+		}
+	}
+	return nil, nil
 }
 
 // replicaIdentity is the replica identity of one relation a table's changes
@@ -1104,52 +1124,7 @@ func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN)
 			return 0, err
 		}
 	case *pglogrepl.UpdateMessage:
-		rel, ok := r.relation(msg.RelationID)
-		if !ok {
-			return 0, nil
-		}
-		op := rowmodel.OpUpdate
-		if i := rel.missingKey(msg.OldTuple); i >= 0 {
-			// Without the old key the update may have moved its row. Only a
-			// baseline that replaces the row reads past it.
-			if r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
-				return 0, rel.keyNotLogged(i)
-			}
-			return 0, nil
-		}
-		// K carries identity columns only. Nulls outside the key are
-		// placeholders and must never stand in for unchanged values.
-		var fallback *pglogrepl.TupleData
-		if msg.OldTupleType == pglogrepl.UpdateMessageTupleTypeOld {
-			fallback = msg.OldTuple
-		}
-		if msg.OldTuple != nil {
-			// A key change is a delete of the old row and an insert of the new one.
-			oldKey, err := rel.keyOf(msg.OldTuple)
-			if err != nil {
-				return 0, err
-			}
-			newKey, err := rel.keyOf(msg.NewTuple)
-			if err != nil {
-				return 0, err
-			}
-			if !slices.Equal(oldKey, newKey) {
-				// The insert cannot inherit from the new key. Fail before
-				// emitting the delete, unless this change is baseline-covered.
-				if rel.drift == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
-					for _, i := range rel.cols {
-						if i >= 0 && msg.NewTuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) {
-							return 0, rel.missingToast(i, walStart)
-						}
-					}
-				}
-				if err := r.push(rel, msg.OldTuple, nil, rowmodel.OpDelete, walStart); err != nil {
-					return 0, err
-				}
-				op = rowmodel.OpInsert
-			}
-		}
-		if err := r.push(rel, msg.NewTuple, fallback, op, walStart); err != nil {
+		if err := r.update(msg, walStart); err != nil {
 			return 0, err
 		}
 	case *pglogrepl.DeleteMessage:
@@ -1171,6 +1146,60 @@ func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN)
 		}
 	}
 	return 0, nil
+}
+
+// update applies an update. A key change is the delete of the old row and the
+// insert of the new one.
+func (r *pgCDCRun) update(msg *pglogrepl.UpdateMessage, walStart pglogrepl.LSN) error {
+	rel, ok := r.relation(msg.RelationID)
+	if !ok {
+		return nil
+	}
+	op := rowmodel.OpUpdate
+	if i := rel.missingKey(msg.OldTuple); i >= 0 {
+		// Without the old key the update may have moved its row. Only a
+		// baseline that replaces the row reads past it.
+		if r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
+			return rel.keyNotLogged(i)
+		}
+		return nil
+	}
+	// K carries identity columns only. Nulls outside the key are
+	// placeholders and must never stand in for unchanged values.
+	var fallback *pglogrepl.TupleData
+	if msg.OldTupleType == pglogrepl.UpdateMessageTupleTypeOld {
+		fallback = msg.OldTuple
+	}
+	if msg.OldTuple != nil {
+		// A key change is a delete of the old row and an insert of the new one.
+		oldKey, err := rel.keyOf(msg.OldTuple)
+		if err != nil {
+			return err
+		}
+		newKey, err := rel.keyOf(msg.NewTuple)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(oldKey, newKey) {
+			// The insert cannot inherit from the new key. Fail before
+			// emitting the delete, unless this change is baseline-covered.
+			if rel.drift == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
+				for _, i := range rel.cols {
+					if i >= 0 && msg.NewTuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) {
+						return rel.missingToast(i, walStart)
+					}
+				}
+			}
+			if err := r.push(rel, msg.OldTuple, nil, rowmodel.OpDelete, walStart); err != nil {
+				return err
+			}
+			op = rowmodel.OpInsert
+		}
+	}
+	if err := r.push(rel, msg.NewTuple, fallback, op, walStart); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
@@ -1207,6 +1236,7 @@ func (r *pgCDCRun) rememberRelation(msg *pglogrepl.RelationMessage) {
 			rel.keys, rel.tracked = nil, rel.drift != nil
 		}
 		rel.identity = rel.identityOmitsKey()
+		r.unchecked = append(r.unchecked, rel)
 	}
 	r.relations[msg.RelationID] = rel
 }
@@ -1337,6 +1367,30 @@ func (rel *cdcRelation) identityOmitsKey() error {
 		if rel.message.Columns[i].Flags&1 == 0 {
 			return fmt.Errorf("postgres cdc: replica identity of %s.%s leaves out primary-key column %q, so a delete would reach the stream without its key; %s", rel.message.Namespace, rel.message.RelationName, rel.message.Columns[i].Name, identityFix)
 		}
+	}
+	return nil
+}
+
+// checkLeaves reads the catalog identities of each table a RELATION message
+// named since the last call. Through a partitioned root the message carries
+// the root's identity, but pgoutput sends it again after a leaf's identity
+// changes. A leaf whose identity index leaves out the key logs no old row for
+// an update that changes only the key, so the update would reach the stream
+// without the delete of its old key. Like identityOmitsKey, a refused identity
+// fails the first change a baseline does not replace. Call it after each
+// message is processed and before the next, which a RELATION message precedes.
+func (r *pgCDCRun) checkLeaves(ctx context.Context, refusal func(context.Context, string) (error, error)) error {
+	pending := r.unchecked
+	r.unchecked = nil
+	for _, rel := range pending {
+		if rel.identity != nil {
+			continue
+		}
+		refused, err := refusal(ctx, rel.message.RelationName)
+		if err != nil {
+			return fmt.Errorf("postgres cdc: check replica identities of %s.%s: %w", rel.message.Namespace, rel.message.RelationName, err)
+		}
+		rel.identity = refused
 	}
 	return nil
 }

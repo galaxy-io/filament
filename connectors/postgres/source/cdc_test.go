@@ -1,7 +1,10 @@
 package postgres
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,5 +247,66 @@ func TestCDCUnchangedToast(t *testing.T) {
 				t.Fatal("wrong field")
 			}
 		})
+	}
+}
+
+// A RELATION message sent through a partitioned root carries the root's
+// identity. The catalog check after it records a leaf whose identity leaves out
+// the key, so an update that changed only the key, which logs no old row, stops
+// the stream instead of keeping the old row. A change a baseline replaces still
+// passes, and a failed catalog read fails the run.
+func TestLeafIdentityWithoutKeyStopsTheStream(t *testing.T) {
+	const (
+		table  = "t"
+		update = "U\x00\x00\x00\x01N\x00\x02t\x00\x00\x00\x012t\x00\x00\x00\x01a"
+	)
+	newRun := func() *pgCDCRun {
+		run := &pgCDCRun{
+			sink: &collectInlet{}, schema: "public", relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{},
+			tracked: map[string]*cdcTable{table: {pks: []string{"id"}, schema: rowmodel.Schema{Fields: []rowmodel.Field{
+				{Name: "id", Logical: rowmodel.LogicalInt64, Native: "int8"}, {Name: "code", Logical: rowmodel.LogicalString, Native: "text"},
+			}}}},
+		}
+		// The root's own identity is the primary key.
+		run.rememberRelation(&pglogrepl.RelationMessage{RelationID: 1, Namespace: "public", RelationName: table, ReplicaIdentity: 'd', Columns: []*pglogrepl.RelationMessageColumn{
+			{Name: "id", DataType: 20, Flags: 1}, {Name: "code", DataType: 25},
+		}})
+		return run
+	}
+	leaf := errors.New("replica identity index of partition public.t_1 leaves out primary-key column \"id\"")
+	var asked []string
+	refuse := func(_ context.Context, name string) (error, error) {
+		asked = append(asked, name)
+		return leaf, nil
+	}
+
+	run := newRun()
+	if err := run.checkLeaves(t.Context(), refuse); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{table}) {
+		t.Fatalf("checked %v, want %s once", asked, table)
+	}
+	if err := run.checkLeaves(t.Context(), refuse); err != nil || len(asked) != 1 {
+		t.Fatalf("second check = %v after %d reads, want nothing left to check", err, len(asked))
+	}
+	if _, err := run.process([]byte(update), 0x10); !errors.Is(err, leaf) {
+		t.Fatalf("update past the floor = %v, want the leaf identity refused", err)
+	}
+
+	run = newRun()
+	run.anchors = map[string]pgSnapshot{}
+	run.unanchor(table)
+	if err := run.checkLeaves(t.Context(), refuse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.process([]byte(update), 0x10); err != nil {
+		t.Fatalf("update a baseline replaces = %v", err)
+	}
+
+	run = newRun()
+	down := errors.New("connection refused")
+	if err := run.checkLeaves(t.Context(), func(context.Context, string) (error, error) { return nil, down }); !errors.Is(err, down) {
+		t.Fatalf("failed catalog read = %v, want it to fail the run", err)
 	}
 }

@@ -313,13 +313,19 @@ func TestPostgresContinuousStopsOnIdentityIndexWithoutKey(t *testing.T) {
 		name, table string
 		partitioned bool
 		change      string
+		// warm streams one change before the identity changes, so the
+		// relation was already sent.
+		warm string
 	}{
-		{"delete", "continuous_identity_delete", false, `DELETE FROM continuous_identity_delete WHERE id = 1`},
-		{"identity change", "continuous_identity_update", false, `UPDATE continuous_identity_update SET code = 'z' WHERE id = 1`},
-		{"key change", "continuous_identity_rekey", false, `UPDATE continuous_identity_rekey SET id = 3 WHERE id = 1`},
+		{"delete", "continuous_identity_delete", false, `DELETE FROM continuous_identity_delete WHERE id = 1`, ""},
+		{"identity change", "continuous_identity_update", false, `UPDATE continuous_identity_update SET code = 'z' WHERE id = 1`, ""},
+		{"key change", "continuous_identity_rekey", false, `UPDATE continuous_identity_rekey SET id = 3 WHERE id = 1`, ""},
 		// The partitioned table's own identity is still its key, so only the
 		// old row tells.
-		{"partition delete", "continuous_identity_parts", true, `DELETE FROM continuous_identity_parts WHERE id = 1`},
+		{"partition delete", "continuous_identity_parts", true, `DELETE FROM continuous_identity_parts WHERE id = 1`, ""},
+		// An update that changes only the key leaves the identity columns as
+		// they were, so it logs no old row, and only the catalog tells.
+		{"partition key change", "continuous_identity_parts_rekey", true, `UPDATE continuous_identity_parts_rekey SET id = 3 WHERE id = 1`, `UPDATE continuous_identity_parts_rekey SET code = 'c' WHERE id = 2`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -346,6 +352,21 @@ func TestPostgresContinuousStopsOnIdentityIndexWithoutKey(t *testing.T) {
 			defer func() { _ = session.Close(context.Background()) }()
 			out := &continuousCollector{}
 			defer out.Release()
+			if tc.warm != "" {
+				if _, err := pg.Pool().Exec(ctx, tc.warm); err != nil {
+					t.Fatal(err)
+				}
+				coverage, err := session.Read(ctx, out, filament.Boundary{MaxRecords: 1, MaxWait: 5 * time.Second})
+				if err != nil {
+					t.Fatalf("Read before the identity change = %v", err)
+				}
+				if got := testutil.DataRecords(out.Records); len(got) != 1 {
+					t.Fatalf("read %d changes before the identity change, want 1", len(got))
+				}
+				if err := session.Acknowledge(ctx, coverage); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := pg.Pool().Exec(ctx, identity+tc.change); err != nil {
 				t.Fatal(err)
 			}
