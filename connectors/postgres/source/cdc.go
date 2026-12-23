@@ -749,22 +749,33 @@ type replicaIdentity struct {
 }
 
 // replicaIdentities returns the replica identity of the table and, when it is
-// partitioned, of each leaf partition.
+// partitioned, of each leaf partition. It walks pg_inherits from a partitioned
+// table, whose children are all partitions, rather than call pg_partition_tree,
+// so that a plain table is checked on servers before PostgreSQL 12 too.
 func (s *Source) replicaIdentities(ctx context.Context, catalog catalogQuerier, resource string) ([]replicaIdentity, error) {
-	rows, err := catalog.Query(ctx, `SELECT l.oid = c.oid, ln.nspname, l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
+	rows, err := catalog.Query(ctx, `WITH RECURSIVE tree(oid, root) AS (
+			SELECT c.oid, true
+			FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = $1 AND c.relname = $2
+			UNION ALL
+			SELECT h.inhrelid, false
+			FROM tree t
+			JOIN pg_class p ON p.oid = t.oid AND p.relkind = 'p'
+			JOIN pg_inherits h ON h.inhparent = t.oid
+		)
+		SELECT t.root, ln.nspname, l.relname, l.relkind = 'p', l.relreplident::text, COALESCE(ri.relname, ''), ARRAY(
 			SELECT a.attname
 			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 			JOIN pg_attribute a ON a.attrelid = l.oid AND a.attnum = k.attnum
-			WHERE k.ord <= i.indnkeyatts
+			WHERE k.ord <= `+keyColumnCount+`
 			ORDER BY k.ord)::text[]
-		FROM pg_class c
-		JOIN pg_namespace n ON n.oid = c.relnamespace
-		JOIN pg_class l ON l.oid = c.oid
-			OR (c.relkind = 'p' AND l.oid IN (SELECT relid FROM pg_partition_tree(c.oid) WHERE isleaf))
+		FROM tree t
+		JOIN pg_class l ON l.oid = t.oid
 		JOIN pg_namespace ln ON ln.oid = l.relnamespace
 		LEFT JOIN pg_index i ON i.indrelid = l.oid AND i.indisreplident
 		LEFT JOIN pg_class ri ON ri.oid = i.indexrelid
-		WHERE n.nspname = $1 AND c.relname = $2`, s.schema, resource)
+		WHERE t.root OR l.relkind <> 'p'`, s.schema, resource)
 	if err != nil {
 		return nil, fmt.Errorf("postgres cdc: replica identity of %s: %w", resource, err)
 	}

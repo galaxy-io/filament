@@ -22,6 +22,11 @@ func (s *Source) lookupPrimaryKey(ctx context.Context, schema, table string) ([]
 	return primaryKeyIn(ctx, s.pool, schema, table)
 }
 
+// keyColumnCount is how many leading entries of the indkey of pg_index i are
+// key columns. indclass holds an operator class for each key column and none
+// for an INCLUDE column. Unlike indnkeyatts, it exists before PostgreSQL 11.
+const keyColumnCount = `cardinality(i.indclass::oid[])`
+
 // primaryKeyIn is lookupPrimaryKey through catalog.
 func primaryKeyIn(ctx context.Context, catalog catalogQuerier, schema, table string) ([]pkColumn, error) {
 	const q = `
@@ -31,7 +36,7 @@ JOIN   pg_class cl ON cl.oid = i.indrelid
 JOIN   pg_namespace ns ON ns.oid = cl.relnamespace
 CROSS  JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
 JOIN   pg_attribute a ON a.attrelid = cl.oid AND a.attnum = k.attnum
-WHERE  ns.nspname = $1 AND cl.relname = $2 AND i.indisprimary AND k.ord <= i.indnkeyatts
+WHERE  ns.nspname = $1 AND cl.relname = $2 AND i.indisprimary AND k.ord <= ` + keyColumnCount + `
 ORDER  BY k.ord`
 	rows, err := catalog.Query(ctx, q, schema, table)
 	if err != nil {
