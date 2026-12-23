@@ -2,6 +2,7 @@ name: "CI: Lint"
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -93,7 +94,7 @@ jobs:
 
   ui:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
+    if: github.event_name != 'push' && needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +106,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.event_name == 'pull_request' && 'pnpm' || '' }}
           cache-dependency-path: ui/pnpm-lock.yaml
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
@@ -115,7 +116,7 @@ jobs:
 
   chart:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.chart == 'true'
+    if: github.event_name != 'push' && needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -169,6 +170,7 @@ jobs:
           git diff --exit-code charts/filament/README.md
 
       - name: Check appVersion images
+        if: github.event_name == 'pull_request'
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           app_version=$(yq -r '.appVersion' charts/filament/Chart.yaml)
@@ -178,7 +180,7 @@ jobs:
 
   migrations:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.migrations == 'true'
+    if: github.event_name != 'push' && needs.changes.outputs.migrations == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,8 +210,10 @@ jobs:
           done
 
       - name: Append-only
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
         run: |
-          changed=$(git diff --name-only --diff-filter=MDR "origin/${GITHUB_BASE_REF}...HEAD" -- 'datastore/*/migrations/')
+          changed=$(git diff --name-only --diff-filter=MDR "${BASE}...HEAD" -- 'datastore/*/migrations/')
           if [[ -n "$changed" ]]; then
             echo "shipped migrations are append-only; changed:"
             echo "$changed"
@@ -218,7 +222,7 @@ jobs:
 
   manifests:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.manifests == 'true'
+    if: github.event_name != 'push' && needs.changes.outputs.manifests == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -524,7 +524,7 @@ func pruneInactiveFields(fields []filament.ConfigField, cfg map[string]any, refs
 	// per catalog provider); it is inactive only when no declaration is visible.
 	visible := make(map[string]bool, len(fields))
 	for _, field := range fields {
-		if fieldIsVisible(field, config) {
+		if fieldIsVisible(field, fields, config) {
 			visible[field.Name] = true
 		}
 	}
@@ -535,7 +535,7 @@ func pruneInactiveFields(fields []filament.ConfigField, cfg map[string]any, refs
 			delete(refs, path)
 			continue
 		}
-		if !fieldIsVisible(field, config) {
+		if !fieldIsVisible(field, fields, config) {
 			continue
 		}
 		nested, ok := cfg[field.Name].(map[string]any)
