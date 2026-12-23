@@ -20,6 +20,29 @@ var exported = []struct {
 	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL, events.RunPartial.Name()},
 	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED, events.RunCanceled.Name()},
 	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED, events.RunPaused.Name()},
+	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW, events.SchemaReview.Name()},
+	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_BATCH_WRITTEN, events.BatchWritten.Name()},
+	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED, events.StreamAttemptEnded.Name()},
+	{ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_DETECTED, events.SchemaDetected.Name()},
+}
+
+// ContinuousOnly reports an event kind delivered for continuous runs alone.
+// A bounded run writes batches before its sink commits, so a batch written
+// there is not yet a commit.
+func ContinuousOnly(e ingestionv1.NotifierEvent) bool {
+	return e == ingestionv1.NotifierEvent_NOTIFIER_EVENT_BATCH_WRITTEN
+}
+
+// Silent reports an exported fact that carries nothing to notify about: a
+// write of no rows, or a stream attempt that ended without an error.
+func Silent(f events.Fact) bool {
+	switch d := f.Data.(type) {
+	case events.BatchWrittenEvent:
+		return d.Records == 0
+	case events.StreamAttemptEndedEvent:
+		return d.Error == ""
+	}
+	return false
 }
 
 // Exported returns the catalog definition of every deliverable event kind.

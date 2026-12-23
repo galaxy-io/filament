@@ -106,6 +106,9 @@ func PlanContinuousRun(source Source, sink Sink, spec RunSpec) (map[string]Write
 	if err := ValidateContinuous(source.Spec(), sink.Spec()); err != nil {
 		return nil, "", err
 	}
+	if err := validateReplay(source.Spec(), sink, NewConfig(spec.Sink.Config)); err != nil {
+		return nil, "", err
+	}
 	policies := make(map[string]WritePolicy, len(spec.Resources))
 	ordering := OrderingNone
 	for _, resource := range spec.Resources {
@@ -138,6 +141,23 @@ func PlanContinuousRun(source Source, sink Sink, spec RunSpec) (map[string]Write
 		}
 	}
 	return policies, ordering, nil
+}
+
+// validateReplay fails a sink config that needs a repeatable replay when the
+// source does not declare one.
+func validateReplay(source ConnectorSpec, sink Sink, cfg Config) error {
+	bound, ok := sink.(ReplayBound)
+	if !ok {
+		return nil
+	}
+	needs, err := bound.RequiresRepeatableReplay(cfg)
+	if err != nil {
+		return fmt.Errorf("continuous planning: sink %q: %w", sink.Spec().Name, err)
+	}
+	if needs && (source.Stream == nil || source.Stream.Replay != ReplayRepeatable) {
+		return fmt.Errorf("continuous planning: sink %q needs a source whose replay repeats the same records, and source %q does not promise that", sink.Spec().Name, source.Name)
+	}
+	return nil
 }
 
 func sameStreamCapability(a, b WritePolicyCapability) bool {

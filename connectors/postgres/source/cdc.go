@@ -96,24 +96,29 @@ type cdcRelation struct {
 // cdcTable is one tracked resource: its primary key, catalog schema, and the row
 // writer changes are appended into (opened on first use).
 type cdcTable struct {
-	pks    []string
-	schema rowmodel.Schema
-	writer arrowbatch.RowWriter
+	// The copy can finish before WAL catches up. Before copyThrough (or
+	// throughout an unfinished copy), an update may have no predecessor.
+	anchorID    string
+	copyThrough pglogrepl.LSN
+	pks         []string
+	schema      rowmodel.Schema
+	writer      arrowbatch.RowWriter
 }
 
 type pgCDCRun struct {
-	sink      arrowbatch.Inlet
-	schema    string
-	resources []string
-	tracked   map[string]*cdcTable
-	relations map[uint32]*cdcRelation
-	seq       uint64
-	emitted   int
-	limit     int
-	limited   bool
-	inTxn     bool
-	lastLSN   pglogrepl.LSN
-	floors    map[string]cdcPosition
+	partialUpdates map[string]bool
+	sink           arrowbatch.Inlet
+	schema         string
+	resources      []string
+	tracked        map[string]*cdcTable
+	relations      map[uint32]*cdcRelation
+	seq            uint64
+	emitted        int
+	limit          int
+	limited        bool
+	inTxn          bool
+	lastLSN        pglogrepl.LSN
+	floors         map[string]cdcPosition
 	// retains names the tables whose destination keeps its rows when a
 	// baseline starts over. Before such a table's anchor its deletes still
 	// apply, and nothing else does.
@@ -981,6 +986,10 @@ func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, 
 	if err != nil {
 		return 0, fmt.Errorf("postgres cdc: decode pgoutput at %s: %w", walStart, err)
 	}
+	return r.processMessage(msg, walStart)
+}
+
+func (r *pgCDCRun) processMessage(msg pglogrepl.Message, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
 	switch msg := msg.(type) {
 	case *pglogrepl.BeginMessage:
 		r.inTxn = true
@@ -1126,11 +1135,18 @@ func (r *pgCDCRun) append(rel *cdcRelation, tuple, fallback *pglogrepl.TupleData
 	if err != nil {
 		return err
 	}
-	if err := rel.appendTuple(w, tuple, fallback, op, pos.change); err != nil {
+	meta := rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq + 1}
+	table := rel.message.RelationName
+	anchor := r.tracked[table].anchorID
+	partial := r.partialUpdates[table] && anchor != "" && r.inTxn && r.commitLSN != 0
+	if partial {
+		meta.Position = rowmodel.MutationPosition{Baseline: anchor, Commit: uint64(r.commitLSN)}
+	}
+	if err := rel.appendTuple(w, tuple, fallback, &meta, partial, pos.change); err != nil {
 		return err
 	}
 	r.seq++
-	if err := w.EndRow(rowmodel.Meta{Op: op, LSN: pos.String(), Seq: r.seq}); err != nil {
+	if err := w.EndRow(meta); err != nil {
 		return err
 	}
 	r.emitted++
@@ -1195,17 +1211,16 @@ func (rel *cdcRelation) complete(tuple *pglogrepl.TupleData) error {
 
 // value returns the tuple's column i. PostgreSQL does not log a TOAST value an
 // update leaves as it was, so that one comes from old, the row before the
-// update. Only a text value there is the column's: a null stands for a column
-// that a key-only old tuple leaves out, since a null is never stored in TOAST.
+// update, when old logs it.
 func (rel *cdcRelation) value(tuple, old *pglogrepl.TupleData, i int, at pglogrepl.LSN) (*pglogrepl.TupleDataColumn, error) {
 	col := tuple.Columns[i]
 	if col.DataType != pglogrepl.TupleDataTypeToast {
 		return col, nil
 	}
-	if old != nil && len(old.Columns) == len(tuple.Columns) && old.Columns[i].DataType == pglogrepl.TupleDataTypeText {
+	if materialized(old, i) && len(old.Columns) == len(tuple.Columns) {
 		return old.Columns[i], nil
 	}
-	return nil, fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value in the update at %s; set REPLICA IDENTITY FULL on the table, or on each partition of a partitioned table, and then resync it, or remove the column or the table from the pipeline", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, at)
+	return nil, rel.missingToast(i, at)
 }
 
 // readable reports whether every column the stream reads has a value in tuple,
@@ -1245,19 +1260,36 @@ func (rel *cdcRelation) keyOf(tuple, old *pglogrepl.TupleData, at pglogrepl.LSN)
 	return key, nil
 }
 
+// materialized reports whether old, the row before an update, logs column i.
+// Only a text value there is the column's: a null stands for a column that a
+// key-only old tuple leaves out, since a null is never stored in TOAST.
+func materialized(old *pglogrepl.TupleData, i int) bool {
+	return old != nil && i < len(old.Columns) && old.Columns[i].DataType == pglogrepl.TupleDataTypeText
+}
+
+func (rel *cdcRelation) missingToast(i int, lsn pglogrepl.LSN) error {
+	return fmt.Errorf("postgres cdc: unchanged TOAST column %q on %s.%s has no old value in the update at %s; set REPLICA IDENTITY FULL on the table, or on each partition of a partitioned table, and then resync it, or remove the column or the table from the pipeline", rel.message.Columns[i].Name, rel.message.Namespace, rel.message.RelationName, lsn)
+}
+
 // appendTuple appends the tuple's values in schema order. An unchanged TOAST
 // column takes its value from fallback (the old tuple); a delete appends only the
 // key columns and nulls the rest.
-func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, op rowmodel.Operation, at pglogrepl.LSN) error {
+func (rel *cdcRelation) appendTuple(w arrowbatch.RowWriter, tuple, fallback *pglogrepl.TupleData, meta *rowmodel.Meta, partial bool, lsn pglogrepl.LSN) error {
 	if err := rel.complete(tuple); err != nil {
 		return err
 	}
 	for f, i := range rel.cols {
-		if i < 0 || (op == rowmodel.OpDelete && !slices.Contains(rel.keys, i)) {
+		if i < 0 || (meta.Op == rowmodel.OpDelete && !slices.Contains(rel.keys, i)) {
 			w.Null()
 			continue
 		}
-		col, err := rel.value(tuple, fallback, i, at)
+		col := tuple.Columns[i]
+		if col.DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) && partial && meta.Op == rowmodel.OpUpdate && !slices.Contains(rel.keys, i) {
+			meta.Unchanged = append(meta.Unchanged, f)
+			w.Null()
+			continue
+		}
+		col, err := rel.value(tuple, fallback, i, lsn)
 		if err != nil {
 			return err
 		}

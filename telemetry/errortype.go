@@ -17,6 +17,7 @@ const (
 	ErrorTypeSourceRead     = "source_read"
 	ErrorTypeSchemaMismatch = "schema_mismatch"
 	ErrorTypeTransform      = "transform"
+	ErrorTypeConformance    = "conformance"
 	ErrorTypeSinkWrite      = "sink_write"
 	ErrorTypeWorkerLost     = "worker_lost"
 	ErrorTypeInternal       = "internal"

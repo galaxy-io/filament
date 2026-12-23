@@ -357,6 +357,9 @@ func (s *Store) SetStreamResourceError(ctx context.Context, lease filament.Lease
 	for _, row := range rows {
 		if row.ResourceName == resource {
 			state.Records, state.Bytes = row.Records, row.Bytes
+			if state.Conformed, err = filament.DecodeConformed(row.Conformance); err != nil {
+				return err
+			}
 		}
 	}
 	if err := upsertResource(ctx, q, state); err != nil {
