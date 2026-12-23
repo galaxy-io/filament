@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/host"
@@ -31,7 +33,7 @@ type Module interface {
 type Deps struct {
 	Bus       eventbus.Bus
 	DataStore filament.DataStore
-	Secrets   filament.Secrets
+	Secrets   secret.Secrets
 	Runtime   filament.Runtime
 	Dispatch  filament.Dispatcher
 

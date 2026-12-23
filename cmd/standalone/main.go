@@ -121,6 +121,7 @@ func run(ctx context.Context) error {
 		_ = store.Close()
 		return err
 	}
+	secret.KeepCurrent(ctx, secrets)
 
 	nc, err := natsgo.Connect("", natsgo.InProcessServer(ns))
 	if err != nil {

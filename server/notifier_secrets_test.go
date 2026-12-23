@@ -7,11 +7,14 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/galaxy-io/modules/secret"
+
+	secretdatastore "github.com/galaxy-io/modules/secret/datastore"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/internal/notifier/webhook"
-	secretsqlite "github.com/galaxy-io/filament/secret/sqlite"
 )
 
 // "A notifier accepts only its own managed refs." Otherwise a caller who
@@ -21,7 +24,7 @@ func TestNotifierRefusesAnotherResourcesSecret(t *testing.T) {
 	ctx := context.Background()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +33,7 @@ func TestNotifierRefusesAnotherResourcesSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	connectionRef := filament.ConnectionSecretPrefix + string(filament.DefaultTenantID) + "/c1/password/r1"
-	if err := secrets.Write(ctx, connectionRef, filament.Secret{Tenant: filament.DefaultTenantID, Value: []byte("hunter2")}); err != nil {
+	if err := secrets.Write(ctx, connectionRef, secret.Secret{Tenant: string(filament.DefaultTenantID), Value: []byte("hunter2")}); err != nil {
 		t.Fatal(err)
 	}
 	input := func(refs map[string]string, headers map[string]any) *ingestionv1.NotifierInput {
@@ -96,7 +99,7 @@ func TestDeletingANotifierKeepsAnotherResourcesSecret(t *testing.T) {
 	ctx := context.Background()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +108,7 @@ func TestDeletingANotifierKeepsAnotherResourcesSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	connectionRef := filament.ConnectionSecretPrefix + string(filament.DefaultTenantID) + "/c1/password/r1"
-	if err := secrets.Write(ctx, connectionRef, filament.Secret{Tenant: filament.DefaultTenantID, Value: []byte("hunter2")}); err != nil {
+	if err := secrets.Write(ctx, connectionRef, secret.Secret{Tenant: string(filament.DefaultTenantID), Value: []byte("hunter2")}); err != nil {
 		t.Fatal(err)
 	}
 	config, err := structpb.NewStruct(map[string]any{"url": "https://example.com/hook"})

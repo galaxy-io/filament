@@ -10,19 +10,24 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/galaxy-io/modules/secret"
+	"github.com/galaxy-io/modules/secret/datastore"
+	"github.com/galaxy-io/modules/secret/env"
+
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/secret/env"
-	"github.com/galaxy-io/filament/secret/sqlite"
+	"github.com/galaxy-io/filament/datastore/sqlite"
 )
 
 // Local stores secrets in the sqlite datastore and reads references it does
 // not hold from the environment, so a single-process deployment accepts
-// plaintext values and env references alike. The key is ENCRYPTION_KEY when
-// set, otherwise the key at keyPath, minted on first use. Losing that file
-// loses the stored secrets, not the rest of the store.
-func Local(db *sql.DB, keyPath string) (filament.Secrets, error) {
-	if os.Getenv("ENCRYPTION_KEY") != "" {
-		stored, err := sqlite.NewFromEnv(db)
+// plaintext values and env references alike. The key is ENCRYPTION_KEY, or
+// the keys in ENCRYPTION_KEYS_DIR, when set, otherwise the key at keyPath,
+// minted on first use. Losing that file loses the stored secrets, not the
+// rest of the store.
+func Local(db *sql.DB, keyPath string) (secret.Secrets, error) {
+	store := sqlite.NewSecretStore(db)
+	if os.Getenv("ENCRYPTION_KEY") != "" || os.Getenv("ENCRYPTION_KEYS_DIR") != "" {
+		stored, err := datastore.NewFromEnv(store, filament.SecretScope, datastore.WithName("sqlite"))
 		if err != nil {
 			return nil, err
 		}
@@ -32,7 +37,7 @@ func Local(db *sql.DB, keyPath string) (filament.Secrets, error) {
 	if err != nil {
 		return nil, err
 	}
-	stored, err := sqlite.New(db, "local", key)
+	stored, err := datastore.New(store, filament.SecretScope, "local", key, datastore.WithName("sqlite"))
 	if err != nil {
 		return nil, err
 	}
@@ -61,27 +66,27 @@ func localKey(path string) ([]byte, error) {
 }
 
 type localSecrets struct {
-	stored *sqlite.Provider
-	env    filament.Secrets
+	stored *datastore.Provider
+	env    secret.Secrets
 }
 
 func (s localSecrets) Name() string { return "local" }
 
 // RotateSecret delegates refresh-token writes to the sqlite layer.
-func (s localSecrets) RotateSecret(ctx context.Context, ref string, secret filament.Secret) error {
-	return s.stored.RotateSecret(ctx, ref, secret)
+func (s localSecrets) RotateSecret(ctx context.Context, ref string, value secret.Secret) error {
+	return s.stored.RotateSecret(ctx, ref, value)
 }
 
-func (s localSecrets) Read(ctx context.Context, ref string) (filament.Secret, error) {
-	secret, err := s.stored.Read(ctx, ref)
-	if errors.Is(err, filament.ErrNotFound) {
+func (s localSecrets) Read(ctx context.Context, ref string) (secret.Secret, error) {
+	value, err := s.stored.Read(ctx, ref)
+	if errors.Is(err, secret.ErrNotFound) {
 		return s.env.Read(ctx, ref)
 	}
-	return secret, err
+	return value, err
 }
 
-func (s localSecrets) Write(ctx context.Context, ref string, secret filament.Secret) error {
-	return s.stored.Write(ctx, ref, secret)
+func (s localSecrets) Write(ctx context.Context, ref string, value secret.Secret) error {
+	return s.stored.Write(ctx, ref, value)
 }
 
 func (s localSecrets) Delete(ctx context.Context, ref string) error {

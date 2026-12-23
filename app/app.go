@@ -31,6 +31,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	alchemysource "github.com/galaxy-io/filament/connectors/alchemy"
 	"github.com/galaxy-io/filament/datastore/sqlite"
@@ -64,7 +66,7 @@ type Config struct {
 	Bus     eventbus.Bus
 	Store   filament.DataStore
 	Metrics filament.MetricsStore
-	Secrets filament.Secrets
+	Secrets secret.Secrets
 	Sources filament.SourceRegistry
 	Sinks   filament.SinkRegistry
 	UI      http.Handler
@@ -101,7 +103,7 @@ func WithSources(s filament.SourceRegistry) Option { return func(c *Config) { c.
 func WithSinks(s filament.SinkRegistry) Option { return func(c *Config) { c.Sinks = s } }
 
 // WithSecrets sets the secrets provider used to resolve secret refs (default: none).
-func WithSecrets(s filament.Secrets) Option { return func(c *Config) { c.Secrets = s } }
+func WithSecrets(s secret.Secrets) Option { return func(c *Config) { c.Secrets = s } }
 
 // WithAlchemy enables the alchemy source and transform steps; a nil client leaves them disabled.
 func WithAlchemy(client *alchemy.Client, batch pipeline.FunctionBatch) Option {

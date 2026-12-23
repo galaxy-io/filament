@@ -10,6 +10,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/internal/notifier/slack"
@@ -110,16 +112,16 @@ func (a *Server) resolveNotifierSecret(ctx context.Context, tenant string, field
 	if a.secrets == nil {
 		return fmt.Errorf("secret ref for field %q supplied but no secret provider is configured", field.Name)
 	}
-	secret, err := a.secrets.Read(ctx, ref)
-	if err != nil || secret.Tenant != "" && secret.Tenant != filament.TenantID(tenant) {
+	value, err := a.secrets.Read(ctx, ref)
+	if err != nil || value.Tenant != "" && value.Tenant != tenant {
 		return fmt.Errorf("could not resolve secret for field %q", field.Name)
 	}
 	if field.Type != filament.FieldObject {
-		cfg[field.Name] = string(secret.Value)
+		cfg[field.Name] = string(value.Value)
 		return nil
 	}
 	var object map[string]any
-	if err := json.Unmarshal(secret.Value, &object); err != nil {
+	if err := json.Unmarshal(value.Value, &object); err != nil {
 		return fmt.Errorf("secret for field %q must be a JSON object", field.Name)
 	}
 	cfg[field.Name] = object
@@ -144,12 +146,12 @@ func (a *Server) storeNotifierSecretFields(ctx context.Context, tenant string, n
 			return nil, fmt.Errorf("secret field %q supplied but no secret provider is configured", field.path)
 		}
 		ref := notifierSecretRef(tenant, id, field.path)
-		secret := filament.Secret{
-			Tenant: filament.TenantID(tenant),
+		entry := secret.Secret{
+			Tenant: tenant,
 			Value:  []byte(field.value),
 			Meta:   map[string]string{"tenant": tenant, "notifier": id, "field": field.path},
 		}
-		if err := a.secrets.Write(ctx, ref, secret); err != nil {
+		if err := a.secrets.Write(ctx, ref, entry); err != nil {
 			a.deleteSecretRefs(ctx, written)
 			return nil, fmt.Errorf("store secret field %q: %w", field.path, err)
 		}

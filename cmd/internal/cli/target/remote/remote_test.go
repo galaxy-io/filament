@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"testing"
 
+	secretdatastore "github.com/galaxy-io/modules/secret/datastore"
+	secretenv "github.com/galaxy-io/modules/secret/env"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/app"
 	"github.com/galaxy-io/filament/cmd/internal/cli/model"
@@ -13,8 +16,6 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/cli/target/targettest"
 	_ "github.com/galaxy-io/filament/cmd/internal/connectors" // registers the connector catalog
 	"github.com/galaxy-io/filament/datastore/sqlite"
-	secretenv "github.com/galaxy-io/filament/secret/env"
-	secretsqlite "github.com/galaxy-io/filament/secret/sqlite"
 )
 
 // serve boots the real stack on a loopback listener and returns a target
@@ -153,10 +154,10 @@ func TestRunSavedPipelineToCompletion(t *testing.T) {
 
 // serveWithSecrets is serve with a writable secret store, for paths that
 // mint refs.
-func serveWithSecrets(t *testing.T) (*remote.Target, *secretsqlite.Provider) {
+func serveWithSecrets(t *testing.T) (*remote.Target, *secretdatastore.Provider) {
 	t.Helper()
 	store := sqlite.NewMemory()
-	secrets, err := secretsqlite.New(store.DB(), "test", []byte("0123456789abcdef0123456789abcdef"))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", []byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}

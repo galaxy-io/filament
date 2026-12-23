@@ -15,11 +15,14 @@ import (
 	"github.com/galaxy-io/latchkey/latchkeytest"
 	access "github.com/galaxy-io/modules/latchkey"
 
+	"github.com/galaxy-io/modules/secret"
+
+	secretdatastore "github.com/galaxy-io/modules/secret/datastore"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/registry"
-	secretsqlite "github.com/galaxy-io/filament/secret/sqlite"
 	"github.com/galaxy-io/filament/worker"
 )
 
@@ -85,7 +88,7 @@ func (s *recordingSource) CursorColumns(context.Context, string) ([]filament.Cur
 type savedConnectionFixture struct {
 	api          *Server
 	store        *sqlite.Store
-	secrets      *secretsqlite.Provider
+	secrets      *secretdatastore.Provider
 	connectionID string
 	passwordRef  string // the saved connection's password ref
 	seen         *[]receivedConfig
@@ -110,7 +113,7 @@ func newSavedConnectionFixture(t *testing.T, opts ...Option) savedConnectionFixt
 	t.Helper()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +361,7 @@ func TestUpdateConnectionSecretRefs(t *testing.T) {
 	// seed stores value at ref for tenant and returns the ref.
 	seed := func(tenant filament.TenantID, ref, value string) func(t *testing.T, f savedConnectionFixture) string {
 		return func(t *testing.T, f savedConnectionFixture) string {
-			if err := f.secrets.Write(testCtx(), ref, filament.Secret{Tenant: tenant, Value: []byte(value)}); err != nil {
+			if err := f.secrets.Write(testCtx(), ref, secret.Secret{Tenant: string(tenant), Value: []byte(value)}); err != nil {
 				t.Fatal(err)
 			}
 			return ref

@@ -12,6 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/internal/compile"
@@ -349,12 +351,12 @@ func (a *Server) storeSecretFields(ctx context.Context, schema filament.ConfigSc
 		// Concurrent saves and retries of the same connection version must not
 		// reuse a failed attempt's secret or delete another attempt's value.
 		ref := filament.ConnectionSecretRef(tenant, id, field.path, version) + "/" + uuid.NewString()
-		secret := filament.Secret{
-			Tenant: filament.TenantID(tenant),
+		entry := secret.Secret{
+			Tenant: tenant,
 			Value:  []byte(field.value),
 			Meta:   map[string]string{"tenant": tenant, "connection": id, "field": field.path},
 		}
-		if err := a.secrets.Write(ctx, ref, secret); err != nil {
+		if err := a.secrets.Write(ctx, ref, entry); err != nil {
 			a.deleteSecretRefs(ctx, append(written, ref))
 			return nil, fmt.Errorf("store secret field %q: %w", field.path, err)
 		}
@@ -444,11 +446,11 @@ func (a *Server) resolveConnectionSecrets(ctx context.Context, conn filament.Con
 		if err := filament.ValidateConnectionSecretRef(ref, filament.TenantID(conn.Tenant)); err != nil {
 			return fmt.Errorf("resolve secret for field %q: %w", field, err)
 		}
-		secret, err := a.secrets.Read(ctx, ref)
+		value, err := a.secrets.Read(ctx, ref)
 		if err != nil {
-			return fmt.Errorf("resolve secret %q for field %q: %w", ref, field, err)
+			return fmt.Errorf("resolve secret %q for field %q: %w", ref, field, filament.SecretError(err))
 		}
-		setConfigPath(cfg, field, string(secret.Value))
+		setConfigPath(cfg, field, string(value.Value))
 	}
 	return nil
 }

@@ -15,7 +15,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament/cmd/internal/health"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/telemetry"
@@ -61,7 +62,7 @@ func (w *webhookReceiver) listen(ctx context.Context, api *server.Server, health
 // webhooksFromEnv provisions the durable inbox only when explicitly
 // enabled. Deliveries are authenticated by their signature, not by Connect
 // user authentication.
-func webhooksFromEnv(ctx context.Context, store any, secrets filament.Secrets, metrics *telemetry.Set) (*webhookReceiver, func(), error) {
+func webhooksFromEnv(ctx context.Context, store any, secrets secret.Secrets, metrics *telemetry.Set) (*webhookReceiver, func(), error) {
 	enabled, err := parseWebhookEnabled(os.Getenv("WEBHOOKS_ENABLED"))
 	if err != nil || !enabled {
 		return nil, nil, err

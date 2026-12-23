@@ -12,6 +12,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/webhooks"
@@ -261,8 +263,8 @@ func (a *Server) writeWebhookKey(ctx context.Context, tenant filament.TenantID, 
 		return "", "", connect.NewError(connect.CodeInvalidArgument, errors.New("signing secret length must be between 16 and 4096 bytes"))
 	}
 	ref = filament.ConnectionSecretRef(string(tenant), sourceID, "webhook_secret", expected+1) + "/" + uuid.NewString()
-	if err := a.secrets.Write(ctx, ref, filament.Secret{
-		Tenant: tenant, Value: []byte(key),
+	if err := a.secrets.Write(ctx, ref, secret.Secret{
+		Tenant: string(tenant), Value: []byte(key),
 		Meta: map[string]string{"tenant": string(tenant), "connection": sourceID, "field": "webhook_secret"},
 	}); err != nil {
 		return "", "", connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("store webhook signing secret: %w", err))

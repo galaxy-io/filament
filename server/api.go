@@ -10,6 +10,8 @@ import (
 	"github.com/galaxy-io/modules/identity"
 	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
 	"github.com/galaxy-io/filament/api/metrics/v1/metricsv1connect"
@@ -30,7 +32,7 @@ type Server struct {
 	store     filament.DataStore
 	orch      runSubmitter
 	bus       eventbus.Bus
-	secrets   filament.Secrets
+	secrets   secret.Secrets
 	webhooks  webhooks.EndpointStore
 	receiver  WebhookReceiver
 	schedules filament.PipelineScheduleStore
@@ -51,7 +53,7 @@ type Server struct {
 type Option func(*Server)
 
 // WithSecrets sets the secrets provider used to resolve secret refs.
-func WithSecrets(secrets filament.Secrets) Option { return func(s *Server) { s.secrets = secrets } }
+func WithSecrets(secrets secret.Secrets) Option { return func(s *Server) { s.secrets = secrets } }
 
 // WebhookReceiver is what the API needs from this process's webhook receiver.
 type WebhookReceiver struct {

@@ -74,6 +74,9 @@ data:
   {{- with .Values.secrets.datastore.encryptionKeyId }}
   ENCRYPTION_KEY_ID: {{ . | quote }}
   {{- end }}
+  {{- if include "filament.encryptionKeys.enabled" . }}
+  ENCRYPTION_KEYS_DIR: /etc/filament/encryption-keys
+  {{- end }}
   {{- else }}
   SECRET_PROVIDER: {{ .Values.secrets.type | quote }}
   {{- with .Values.secrets.prefix }}

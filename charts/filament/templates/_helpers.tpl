@@ -154,3 +154,19 @@ app.kubernetes.io/component: server
   mountPath: /var/run/secrets/alchemy
   readOnly: true
 {{- end -}}
+
+{{- define "filament.encryptionKeys.enabled" -}}
+{{- if and (eq .Values.secrets.type "datastore") .Values.secrets.datastore.keysSecret -}}true{{- end -}}
+{{- end -}}
+
+{{- define "filament.encryptionKeys.volume" -}}
+- name: encryption-keys
+  secret:
+    secretName: {{ .Values.secrets.datastore.keysSecret }}
+{{- end -}}
+
+{{- define "filament.encryptionKeys.mount" -}}
+- name: encryption-keys
+  mountPath: /etc/filament/encryption-keys
+  readOnly: true
+{{- end -}}

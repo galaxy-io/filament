@@ -13,6 +13,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/galaxy-io/modules/identity"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	pgsink "github.com/galaxy-io/filament/connectors/postgres/sink"
@@ -186,27 +188,27 @@ func mustCreateConnection(t *testing.T, ctx context.Context, api *server.Server,
 
 type memorySecrets struct {
 	mu     sync.RWMutex
-	values map[string]filament.Secret
+	values map[string]secret.Secret
 }
 
 func newMemorySecrets() *memorySecrets {
-	return &memorySecrets{values: make(map[string]filament.Secret)}
+	return &memorySecrets{values: make(map[string]secret.Secret)}
 }
 
-func (s *memorySecrets) Read(_ context.Context, ref string) (filament.Secret, error) {
+func (s *memorySecrets) Read(_ context.Context, ref string) (secret.Secret, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	secret, ok := s.values[ref]
+	value, ok := s.values[ref]
 	if !ok {
-		return filament.Secret{}, fmt.Errorf("secret %q: %w", ref, filament.ErrNotFound)
+		return secret.Secret{}, fmt.Errorf("secret %q: %w", ref, secret.ErrNotFound)
 	}
-	return secret, nil
+	return value, nil
 }
 
-func (s *memorySecrets) Write(_ context.Context, ref string, secret filament.Secret) error {
+func (s *memorySecrets) Write(_ context.Context, ref string, value secret.Secret) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.values[ref] = secret
+	s.values[ref] = value
 	return nil
 }
 

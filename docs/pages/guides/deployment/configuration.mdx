@@ -90,8 +90,9 @@ different hosts.
 | Variable | Default | Description |
 |---|---|---|
 | `SECRET_PROVIDER` | unset | Unset uses the configured datastore. External values are `aws-secrets-manager` and `gcp-secret-manager` |
-| `ENCRYPTION_KEY` | | Base64-encoded AES key. Required when `SECRET_PROVIDER` is unset. It must decode to 16, 24, or 32 bytes |
-| `ENCRYPTION_KEY_ID` | `default` | Identifier stored with secrets written by the datastore-backed provider |
+| `ENCRYPTION_KEY` | | Base64-encoded AES key. Required when `SECRET_PROVIDER` is unset, unless `ENCRYPTION_KEYS_DIR` is set. It must decode to 16, 24, or 32 bytes |
+| `ENCRYPTION_KEYS_DIR` | | Folder of base64 AES keys, one per file, each named by its key id, such as a mounted Kubernetes Secret. Use instead of `ENCRYPTION_KEY` to rotate keys |
+| `ENCRYPTION_KEY_ID` | `default` | Id of the key new secrets are encrypted with, stored with each secret. With `ENCRYPTION_KEYS_DIR`, the file of that name |
 | `SECRETS_PREFIX` | empty | Root name for external secrets, default `filament`. AWS names secrets `<prefix>/<tenant>/...` and GCP `<prefix>-<hash>`. GCP allows only letters, digits, `_`, and `-` |
 | `AWS_REGION` | AWS SDK chain | AWS region. Startup fails if the SDK cannot resolve one |
 | `GCP_PROJECT_ID` | | GCP project containing Secret Manager secrets. Required for `gcp-secret-manager` |
@@ -102,9 +103,23 @@ SQLite. Every service must receive the same encryption key.
 
 <Warning>
 Keep `ENCRYPTION_KEY` safe and stable. Changing it makes existing secrets
-unreadable. `ENCRYPTION_KEY_ID` records an identifier, but it does not provide
-a multi-key rotation mechanism.
+unreadable. To rotate the key, move to `ENCRYPTION_KEYS_DIR`.
 </Warning>
+
+Each secret is decrypted with the key its stored id names, so rotating with
+`ENCRYPTION_KEYS_DIR` needs no downtime. With the Helm chart, set
+`secrets.datastore.keysSecret` to a Secret holding one entry per key, named by
+its id, and `secrets.datastore.encryptionKeyId` to the key that encrypts. Each
+step is one rolling deploy:
+
+1. Add the new key file and deploy, so every service can read it.
+2. Point `ENCRYPTION_KEY_ID` at it and deploy. New secrets use the new key,
+   and the server moves existing secrets onto it in the background, logging
+   each pass every 10 minutes while more than one key is configured.
+3. Once a pass that started after the rollout logs `moved=0 changed=0`,
+   remove the old key file and deploy. Moving to `ENCRYPTION_KEYS_DIR` from
+   `ENCRYPTION_KEY` works the same way: put the current key in the folder
+   under its current id, `default` unless `ENCRYPTION_KEY_ID` was set.
 
 The AWS provider loads credentials through the standard AWS SDK chain. It
 stores each Filament secret as a JSON envelope in AWS Secrets Manager.

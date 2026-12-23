@@ -10,13 +10,15 @@ import (
 	"os"
 	"time"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/cmd/internal/eventbus"
 	"github.com/galaxy-io/filament/cmd/internal/integrations/alchemy"
 	"github.com/galaxy-io/filament/cmd/internal/logger"
 	"github.com/galaxy-io/filament/cmd/internal/otel"
 	"github.com/galaxy-io/filament/cmd/internal/persistence"
-	"github.com/galaxy-io/filament/cmd/internal/secret"
+	secretprovider "github.com/galaxy-io/filament/cmd/internal/secret"
 	"github.com/galaxy-io/filament/datastore/postgres"
 	bus "github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/host"
@@ -40,13 +42,14 @@ type Deps struct {
 	Store  filament.DataStore
 	// StreamStore is the same underlying store exposed through its stream interface.
 	StreamStore filament.ContinuousRunStore
-	Secrets     filament.Secrets
+	Secrets     secret.Secrets
 	Metrics     *telemetry.Set
 	Tracer      filament.Tracer
 	Alchemy     alchemy.Config
 }
 
-// FromEnv builds logger, datastore, secrets, and otel providers. The returned
+// FromEnv builds logger, datastore, secrets, and otel providers, and keeps
+// datastore secrets on the current key during a key rotation. The returned
 // close flushes otel and closes the secrets provider and store; call it on the
 // way out. The event bus is deliberately separate (Bus) so binaries can start
 // health listeners before the connect wait.
@@ -70,12 +73,13 @@ func FromEnv(ctx context.Context) (Deps, func(), error) {
 			_ = c.Close()
 		}
 	}
-	secrets, err := secret.FromEnv(ctx, store)
+	secrets, err := secretprovider.FromEnv(ctx, store)
 	if err != nil {
 		closeStore()
 		flushTelemetry()
 		return Deps{}, nil, err
 	}
+	secretprovider.KeepCurrent(ctx, secrets)
 	closeSecrets := func() {
 		if c, ok := secrets.(io.Closer); ok {
 			_ = c.Close()

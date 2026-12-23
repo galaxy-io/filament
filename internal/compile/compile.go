@@ -18,6 +18,8 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/internal/continuity"
@@ -37,7 +39,7 @@ var ErrInvalid = errors.New("invalid pipeline")
 type Compiler struct {
 	Store   filament.DataStore
 	Worker  filament.Worker
-	Secrets filament.Secrets
+	Secrets secret.Secrets
 }
 
 // CompiledRun is one route's ready-to-submit admission, keyed by its canvas edge.
