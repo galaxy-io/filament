@@ -47,6 +47,7 @@ type streamInlet struct {
 	epochWritten          bool
 	completed             filament.DomainPositions
 	epochRows, epochBytes int64
+	epochConformed        map[string][]filament.ConformedValues
 	epochResources        map[string]streamproof.ResourceTotals
 }
 

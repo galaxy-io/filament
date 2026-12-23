@@ -102,18 +102,24 @@ const PipelinesTableColumnRecentRuns: FC<PipelinesTableColumnRecentRunsProps> = 
                 run.endedAt ? (
                   <PipelinesTableColumnRecentRunsTooltip run={run} />
                 ) : (
-                  getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus)
+                  getPipelineRunStatusLabel(
+                    run.status,
+                    run.failedResources,
+                    run.executionStatus,
+                    run.pendingResources,
+                  )
                 )
               }
             >
               <PipelinesTableRecentRunsButton
                 type="button"
-                aria-label={`View ${getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus).toLowerCase()} run`}
+                aria-label={`View ${getPipelineRunStatusLabel(run.status, run.failedResources, run.executionStatus, run.pendingResources).toLowerCase()} run`}
                 onClick={(event) => handleRunClick(event, run.id)}
               >
                 <PipelineRunStatusBeacon
                   status={run.status}
                   failedResources={run.failedResources}
+                  pendingResources={run.pendingResources}
                   executionStatus={run.executionStatus}
                   size={BeaconSize.MEDIUM}
                 />
