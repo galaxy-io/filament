@@ -64,6 +64,7 @@ const PipelineTransformFieldsStepDrop: FC<PipelineTransformFieldsStepDropProps> 
               placeholder="Choose a column..."
               isColumnOnly
               isError={errors.has(getTransformDropPath(index))}
+              isClearable={false}
             />
           </PipelineTransformFieldsRow>
         ),

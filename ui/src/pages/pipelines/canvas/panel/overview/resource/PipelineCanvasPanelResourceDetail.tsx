@@ -33,6 +33,7 @@ import PipelineCanvasPanelResourceColumnsSection from "@/pages/pipelines/canvas/
 import PipelineCanvasPanelResourceCursorField from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourceCursorField";
 import PipelineCanvasPanelResourceEndpoint from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourceEndpoint";
 import PipelineCanvasPanelResourcePartitionsSection from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourcePartitionsSection";
+import PipelineCanvasPanelResourceSchemaBanner from "@/pages/pipelines/canvas/panel/overview/resource/PipelineCanvasPanelResourceSchemaBanner";
 import PipelineCanvasPanelResourceTransformSection from "@/pages/pipelines/canvas/panel/overview/resource/transform/PipelineCanvasPanelResourceTransformSection";
 import PipelineCanvasPanelResourceTransformSectionError from "@/pages/pipelines/canvas/panel/overview/resource/transform/PipelineCanvasPanelResourceTransformSectionError";
 import PipelineCanvasPanelResourceTransformSectionPending from "@/pages/pipelines/canvas/panel/overview/resource/transform/PipelineCanvasPanelResourceTransformSectionPending";
@@ -49,6 +50,7 @@ import {
   getEdgeResourceStatus,
 } from "@/pages/pipelines/canvas/utils";
 import { usePipelineResourceSinkFields } from "@/pages/pipelines/components/resource/hooks/usePipelineResourceSinkFields";
+import PipelineResourceCursorStartField from "@/pages/pipelines/components/resource/PipelineResourceCursorStartField";
 import PipelineResourceSinkField from "@/pages/pipelines/components/resource/PipelineResourceSinkField";
 import { PipelineResourceStatusField } from "@/pages/pipelines/components/resource/types";
 import {
@@ -83,7 +85,6 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
   const {
     isContinuous,
     hasReadLevers,
-    isTransformable,
     isLoading,
     isLoadingColumns,
     sourceConnectionId,
@@ -97,6 +98,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     cursorOptions,
     defaultCursor,
     isManagedIncremental,
+    hasCursorStart,
     isColumnSelectable,
     partitions,
     sinkConnection,
@@ -110,11 +112,13 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
     writeMode,
     cursors,
     cursor,
+    cursorStart,
     readModeSelectOptions,
     writeModeSelectOptions,
     handleReadModeChange,
     handleWriteModeChange,
     handleCursorChange,
+    handleCursorStartChange,
   } = usePipelineCanvasEdgeConfig(edge, {
     readModeOptions,
     writeModeOptions,
@@ -224,6 +228,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
               }
         }
       />
+      <PipelineCanvasPanelResourceSchemaBanner edge={edge} />
       <FlexItem grow={1} minHeight={0}>
         <ScrollArea>
           <Flex direction={FlexDirection.COLUMN} gap={8} padding={12}>
@@ -300,13 +305,22 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                   (isManagedIncremental ? (
                     <Text size={TextSize.BODY_SM}>Incremental state is managed by the source.</Text>
                   ) : (
-                    <PipelineCanvasPanelResourceCursorField
-                      value={cursor ?? ""}
-                      options={cursorOptions}
-                      isDisabled={isReadOnly || isLoading}
-                      error={getFieldError(PipelineResourceStatusField.CURSOR)}
-                      onChange={handleCursorChange}
-                    />
+                    <>
+                      <PipelineCanvasPanelResourceCursorField
+                        value={cursor ?? ""}
+                        options={cursorOptions}
+                        isDisabled={isReadOnly || isLoading}
+                        error={getFieldError(PipelineResourceStatusField.CURSOR)}
+                        onChange={handleCursorChange}
+                      />
+                      {hasCursorStart && (
+                        <PipelineResourceCursorStartField
+                          value={cursorStart}
+                          isDisabled={isReadOnly || isLoading}
+                          onChange={handleCursorStartChange}
+                        />
+                      )}
+                    </>
                   ))}
                 <SelectInput
                   label="Write mode"
@@ -339,7 +353,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                 ))}
                 {isContinuous && (
                   <TextInput
-                    label="Destination"
+                    label="Sink resource"
                     value={destinationResource}
                     onChange={handleDestinationChange}
                     placeholder={getDefaultDestinationResource(resource)}
@@ -352,6 +366,7 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
             </PipelineCanvasPanelSection>
             {isColumnSelectable && (
               <PipelineCanvasPanelResourceColumnsSection
+                edge={edge}
                 columns={columns ?? NO_COLUMNS}
                 selected={selectedColumnNames}
                 locked={lockedColumnNames}
@@ -369,29 +384,28 @@ const PipelineCanvasPanelResourceDetail: FC<PipelineCanvasPanelResourceDetailPro
                 onChange={handlePartitionsChange}
               />
             )}
-            {isTransformable &&
-              (isLoadingColumns ? (
-                <PipelineCanvasPanelResourceTransformSectionPending />
-              ) : (
-                <CatchBoundary
-                  getResetKey={() => edge.id}
-                  errorComponent={PipelineCanvasPanelResourceTransformSectionError}
-                >
-                  <Suspense fallback={<PipelineCanvasPanelResourceTransformSectionPending />}>
-                    <PipelineTransformFieldsProvider
-                      definition={edge.data?.transform}
-                      onChange={handleTransformChange}
-                      resource={resource}
-                      columns={selectedColumns}
-                      columnSelection={selectedColumnNames}
-                      sourceConnectionId={sourceConnectionId}
-                      isReadOnly={isReadOnly}
-                    >
-                      <PipelineCanvasPanelResourceTransformSection />
-                    </PipelineTransformFieldsProvider>
-                  </Suspense>
-                </CatchBoundary>
-              ))}
+            {isLoadingColumns ? (
+              <PipelineCanvasPanelResourceTransformSectionPending />
+            ) : (
+              <CatchBoundary
+                getResetKey={() => edge.id}
+                errorComponent={PipelineCanvasPanelResourceTransformSectionError}
+              >
+                <Suspense fallback={<PipelineCanvasPanelResourceTransformSectionPending />}>
+                  <PipelineTransformFieldsProvider
+                    definition={edge.data?.transform}
+                    onChange={handleTransformChange}
+                    resource={resource}
+                    columns={selectedColumns}
+                    columnSelection={selectedColumnNames}
+                    sourceConnectionId={sourceConnectionId}
+                    isReadOnly={isReadOnly}
+                  >
+                    <PipelineCanvasPanelResourceTransformSection />
+                  </PipelineTransformFieldsProvider>
+                </Suspense>
+              </CatchBoundary>
+            )}
           </Flex>
         </ScrollArea>
       </FlexItem>

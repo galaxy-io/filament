@@ -1,0 +1,112 @@
+resources:
+  - name: campaigns
+    path: /ad_accounts/{ad_account_id}/campaigns
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      name: string?
+      objective: string?
+      type: string?
+      is_max: bool?
+      configured_status: string?
+      effective_status: string?
+      delivery_status: json?
+      funding_instrument_id: string?
+      is_campaign_budget_optimization: bool?
+      goal_type: string?
+      goal_value: int64?
+      spend_cap: int64?
+      bid_strategy: string?
+      bid_type: string?
+      bid_value: int64?
+      optimization_goal: string?
+      view_through_conversion_type: string?
+      conversion_pixel_id: string?
+      app_id: string?
+      use_catalog: bool?
+      special_ad_categories: json?
+      start_time: string?
+      end_time: string?
+      schedule: json?
+      invoice_label: string?
+      skadnetwork_metadata: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+  - name: ad_groups
+    path: /ad_accounts/{ad_account_id}/ad_groups
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      campaign_id: string?
+      name: string?
+      type: string?
+      configured_status: string?
+      effective_status: string?
+      delivery_status: json?
+      campaign_objective_type: string?
+      is_campaign_budget_optimization: bool?
+      goal_type: string?
+      goal_value: int64?
+      bid_strategy: string?
+      bid_type: string?
+      bid_value: int64?
+      optimization_goal: string?
+      optimization_strategy_type: string?
+      view_through_conversion_type: string?
+      conversion_pixel_id: string?
+      app_id: string?
+      saved_audience_id: string?
+      product_set_id: string?
+      shopping_type: string?
+      shopping_targeting: json?
+      targeting: json?
+      start_time: string?
+      end_time: string?
+      schedule: json?
+      skadnetwork_metadata: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}
+  # Reddit lists one ad for each Max campaign.
+  - name: ads
+    path: /ad_accounts/{ad_account_id}/ads
+    params: {ad_account_id: parent.ad_account_id}
+    for_each: ad_accounts
+    query: {page.size: "500"}
+    primary_key: [id]
+    fields:
+      id: string
+      ad_account_id: string?
+      campaign_id: string?
+      ad_group_id: string?
+      name: string?
+      type: string?
+      configured_status: string?
+      effective_status: string?
+      delivery_status: json?
+      rejection_reason: string?
+      campaign_objective_type: string?
+      post_id: string?
+      post_url: string?
+      profile_id: string?
+      click_url: string?
+      click_url_query_parameters: json?
+      event_trackers: json?
+      products: json?
+      shopping_creative: json?
+      materialization_status: string?
+      preview_url: string?
+      preview_expiry: timestamptz?
+      skadnetwork_metadata: json?
+      created_at: timestamptz?
+      modified_at: timestamptz?
+      raw: {path: $, type: json, mode: remainder}

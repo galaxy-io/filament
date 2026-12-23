@@ -183,6 +183,10 @@ func runStatusFromProto(v ingestionv1.RunStatus) (filament.RunStatus, error) {
 		return filament.RunPaused, nil
 	case ingestionv1.RunStatus_RUN_STATUS_PARTIAL:
 		return filament.RunPartial, nil
+	case ingestionv1.RunStatus_RUN_STATUS_SCHEMA_REJECTED:
+		return filament.ResourceSchemaRejected, nil
+	case ingestionv1.RunStatus_RUN_STATUS_AWAITING_REVIEW:
+		return filament.ResourceAwaitingReview, nil
 	case ingestionv1.RunStatus_RUN_STATUS_SCHEDULED:
 		return filament.RunScheduled, nil
 	default:

@@ -66,6 +66,8 @@ type Source struct {
 	db        *sql.DB
 	schema    string
 	shardRows int64
+	// windowMiB sizes a continuous baseline's held windows, 0 for the default.
+	windowMiB int
 	isolation sql.IsolationLevel
 
 	maxConns int
@@ -100,6 +102,7 @@ var (
 	_ filament.SchemaProvider       = (*Source)(nil)
 	_ filament.CursorColumnProvider = (*Source)(nil)
 	_ filament.IncrementalPlanner   = (*Source)(nil)
+	_ filament.CursorStartSource    = (*Source)(nil)
 	_ filament.Resumable            = (*Source)(nil)
 	_ filament.ResumePlanner        = (*Source)(nil)
 )
@@ -117,6 +120,9 @@ func (s *Source) Validate(cfg filament.Config) error {
 	}
 	if cfg.Has("shard_rows") && cfg.Int("shard_rows") < 0 {
 		return fmt.Errorf("sqlserver source: shard_rows must not be negative")
+	}
+	if cfg.Has("window_mib") && cfg.Int("window_mib") <= 0 {
+		return fmt.Errorf("sqlserver source: window_mib must be positive")
 	}
 	switch cfg.String("replication") {
 	case "", replicationStandard, replicationCDC:
@@ -162,6 +168,9 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	}
 	if cfg.Has("shard_rows") {
 		s.shardRows = int64(cfg.Int("shard_rows")) // 0 disables sharding
+	}
+	if cfg.Has("window_mib") {
+		s.windowMiB = cfg.Int("window_mib")
 	}
 	if v := cfg.String("snapshot_mode"); v != "" {
 		s.snapshotMode = filament.SnapshotMode(v)

@@ -59,29 +59,33 @@ func (t *Target) GetPipeline(ctx context.Context, name string) (model.Pipeline, 
 	return pipelineFromProto(item, connections), nil
 }
 
-// CreatePipeline creates the pipeline and its first graph version. The API
-// has no single call for both, so a failed version deletes the shell again.
+// CreatePipeline creates the pipeline with its first graph version in one
+// call, so a caller who may create but not update pipelines can. A server
+// older than this CLI ignores the graph, so the version is then created in a
+// second call, and a failed one deletes the shell again.
 func (t *Target) CreatePipeline(ctx context.Context, name string, pipeline model.Pipeline) (model.Pipeline, error) {
 	graph, connections, err := t.graphToProto(ctx, pipeline)
 	if err != nil {
 		return model.Pipeline{}, err
 	}
-	created, err := t.client.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: name}))
+	created, err := t.client.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: name, Graph: graph}))
 	if err != nil {
 		return model.Pipeline{}, t.rpcError(err)
 	}
 	shell := created.Msg.GetPipeline()
-	version, err := t.client.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
-		PipelineId: shell.GetId(), Graph: graph,
-	}))
-	if err != nil {
-		_, deleteErr := t.client.DeletePipeline(ctx, connect.NewRequest(&ingestionv1.DeletePipelineRequest{Id: shell.GetId()}))
-		if deleteErr != nil {
-			deleteErr = fmt.Errorf("delete pipeline %q by hand: %w", name, t.rpcError(deleteErr))
+	if shell.GetCurrentVersion() == nil {
+		version, err := t.client.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
+			PipelineId: shell.GetId(), Graph: graph,
+		}))
+		if err != nil {
+			_, deleteErr := t.client.DeletePipeline(ctx, connect.NewRequest(&ingestionv1.DeletePipelineRequest{Id: shell.GetId()}))
+			if deleteErr != nil {
+				deleteErr = fmt.Errorf("delete pipeline %q by hand: %w", name, t.rpcError(deleteErr))
+			}
+			return model.Pipeline{}, errors.Join(t.rpcError(err), deleteErr)
 		}
-		return model.Pipeline{}, errors.Join(t.rpcError(err), deleteErr)
+		shell.CurrentVersion = version.Msg.GetVersion()
 	}
-	shell.CurrentVersion = version.Msg.GetVersion()
 	return pipelineFromProto(shell, connections), nil
 }
 
@@ -243,6 +247,7 @@ func graphFromProto(graph *ingestionv1.PipelineGraph, connections connectionInde
 		for _, cursor := range edge.GetCursors() {
 			mapped.Cursors = append(mapped.Cursors, model.ResourceCursor{
 				Resource: cursor.GetResource(), Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds(),
+				Start: cursor.GetStart(),
 			})
 		}
 		for _, selection := range edge.GetColumns() {
@@ -298,6 +303,7 @@ func (t *Target) graphToProto(ctx context.Context, pipeline model.Pipeline) (*in
 		for _, cursor := range edge.Cursors {
 			mapped.Cursors = append(mapped.Cursors, &ingestionv1.ResourceCursorConfig{
 				Resource: cursor.Resource, Field: cursor.Field, LookbackSeconds: cursor.LookbackSeconds,
+				Start: cursor.Start,
 			})
 		}
 		for _, selection := range edge.Columns {

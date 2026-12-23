@@ -44,14 +44,14 @@ func (c *Connector) streamResource(
 
 	resp, err := c.streamClient.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("stream request: %w", err)
+		return 0, fmt.Errorf("stream request: %w", c.redactTransportError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 		return 0, &statusError{status: resp.StatusCode, msg: fmt.Sprintf("stream %s/%s %s HTTP %d: %s",
-			c.manifest.Name, res.Name, req.URL.Redacted(),
+			c.manifest.Name, res.Name, c.redactURL(req.URL),
 			resp.StatusCode, errs.FormatTruncated(string(body)))}
 	}
 
@@ -70,6 +70,13 @@ func (c *Connector) streamResource(
 	}
 
 	emit := func(record map[string]any) error {
+		// A JSON null decodes to a nil map without an error, unlike every
+		// other non-object value, so a reader can hand one over. It is not
+		// a record: the paginated path skips non-object elements too
+		// (response.strict_records is its opt-in for rejecting them).
+		if record == nil {
+			return nil
+		}
 		if filter != nil {
 			id, _, _ := paths.AsString(record, filterIDPath)
 			if _, allow := filter[id]; !allow {

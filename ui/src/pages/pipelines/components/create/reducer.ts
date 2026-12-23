@@ -16,12 +16,14 @@ import {
   type SetNodeConfigAction,
   type SetResourceColumnsAction,
   type SetResourceCursorAction,
+  type SetResourceCursorStartAction,
   type SetResourcePartitionsAction,
   type SetResourceReadModeAction,
   type SetResourceSelectionAction,
   type SetResourceSinkConfigAction,
   type SetResourceWriteModeAction,
   type SetScheduleAction,
+  type SetSchemaModeAction,
   type SetSinkWriteModeAction,
   type SetSubmittingAction,
   type SetWorkerConfigurationAction,
@@ -47,6 +49,7 @@ function applyExecutionMode(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
+    resourceCursorStarts: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
@@ -72,6 +75,7 @@ function selectSource(
     resourceSelection: {},
     resourceReadModes: {},
     resourceCursors: {},
+    resourceCursorStarts: {},
     resourceColumns: {},
     resourcePartitions: {},
     resourceWriteModes: {},
@@ -192,11 +196,32 @@ function setResourceCursor(
   action: SetResourceCursorAction,
 ): CreatePipelineModalState {
   const { sinkId, resource, cursorField } = action.payload;
+  const isSameField = state.resourceCursors[sinkId]?.[resource] === cursorField;
   return {
     ...state,
     resourceCursors: {
       ...state.resourceCursors,
       [sinkId]: { ...state.resourceCursors[sinkId], [resource]: cursorField },
+    },
+    resourceCursorStarts: isSameField
+      ? state.resourceCursorStarts
+      : {
+          ...state.resourceCursorStarts,
+          [sinkId]: { ...state.resourceCursorStarts[sinkId], [resource]: "" },
+        },
+  };
+}
+
+function setResourceCursorStart(
+  state: CreatePipelineModalState,
+  action: SetResourceCursorStartAction,
+): CreatePipelineModalState {
+  const { sinkId, resource, start } = action.payload;
+  return {
+    ...state,
+    resourceCursorStarts: {
+      ...state.resourceCursorStarts,
+      [sinkId]: { ...state.resourceCursorStarts[sinkId], [resource]: start },
     },
   };
 }
@@ -304,6 +329,13 @@ function setFailOnError(
   return { ...state, failOnError: action.payload };
 }
 
+function setSchemaMode(
+  state: CreatePipelineModalState,
+  action: SetSchemaModeAction,
+): CreatePipelineModalState {
+  return { ...state, schemaMode: action.payload };
+}
+
 function goToStep(
   state: CreatePipelineModalState,
   action: GoToStepAction,
@@ -349,6 +381,8 @@ const createPipelineModalReducer = (
       return setResourceReadMode(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_CURSOR:
       return setResourceCursor(state, action);
+    case CreatePipelineModalActionType.SET_RESOURCE_CURSOR_START:
+      return setResourceCursorStart(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_COLUMNS:
       return setResourceColumns(state, action);
     case CreatePipelineModalActionType.SET_RESOURCE_PARTITIONS:
@@ -377,6 +411,8 @@ const createPipelineModalReducer = (
       return setWorkerConfiguration(state, action);
     case CreatePipelineModalActionType.SET_FAIL_ON_ERROR:
       return setFailOnError(state, action);
+    case CreatePipelineModalActionType.SET_SCHEMA_MODE:
+      return setSchemaMode(state, action);
     case CreatePipelineModalActionType.GO_TO_STEP:
       return goToStep(state, action);
     case CreatePipelineModalActionType.GO_BACK:

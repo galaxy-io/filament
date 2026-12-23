@@ -128,3 +128,6 @@ includes:
   - resources/memberships.yaml
   - resources/sales.yaml
   - resources/serviceagreements.yaml
+  - resources/forms.yaml
+  - resources/jbce.yaml
+  - resources/taskmanagement.yaml

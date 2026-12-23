@@ -1,0 +1,945 @@
+field_sets:
+  report_metrics:
+    spend:
+      path: metrics.spend
+      type: string
+      nullable: true
+    cpc:
+      path: metrics.cpc
+      type: string
+      nullable: true
+    cpm:
+      path: metrics.cpm
+      type: string
+      nullable: true
+    impressions:
+      path: metrics.impressions
+      type: string
+      nullable: true
+    gross_impressions:
+      path: metrics.gross_impressions
+      type: string
+      nullable: true
+    clicks:
+      path: metrics.clicks
+      type: string
+      nullable: true
+    ctr:
+      path: metrics.ctr
+      type: string
+      nullable: true
+    reach:
+      path: metrics.reach
+      type: string
+      nullable: true
+    cost_per_1000_reached:
+      path: metrics.cost_per_1000_reached
+      type: string
+      nullable: true
+    frequency:
+      path: metrics.frequency
+      type: string
+      nullable: true
+    conversion:
+      path: metrics.conversion
+      type: string
+      nullable: true
+    cost_per_conversion:
+      path: metrics.cost_per_conversion
+      type: string
+      nullable: true
+    conversion_rate:
+      path: metrics.conversion_rate
+      type: string
+      nullable: true
+    conversion_rate_v2:
+      path: metrics.conversion_rate_v2
+      type: string
+      nullable: true
+    real_time_conversion:
+      path: metrics.real_time_conversion
+      type: string
+      nullable: true
+    real_time_cost_per_conversion:
+      path: metrics.real_time_cost_per_conversion
+      type: string
+      nullable: true
+    real_time_conversion_rate:
+      path: metrics.real_time_conversion_rate
+      type: string
+      nullable: true
+    real_time_conversion_rate_v2:
+      path: metrics.real_time_conversion_rate_v2
+      type: string
+      nullable: true
+    result:
+      path: metrics.result
+      type: string
+      nullable: true
+    cost_per_result:
+      path: metrics.cost_per_result
+      type: string
+      nullable: true
+    result_rate:
+      path: metrics.result_rate
+      type: string
+      nullable: true
+    real_time_result:
+      path: metrics.real_time_result
+      type: string
+      nullable: true
+    real_time_cost_per_result:
+      path: metrics.real_time_cost_per_result
+      type: string
+      nullable: true
+    real_time_result_rate:
+      path: metrics.real_time_result_rate
+      type: string
+      nullable: true
+    secondary_goal_result:
+      path: metrics.secondary_goal_result
+      type: string
+      nullable: true
+    cost_per_secondary_goal_result:
+      path: metrics.cost_per_secondary_goal_result
+      type: string
+      nullable: true
+    secondary_goal_result_rate:
+      path: metrics.secondary_goal_result_rate
+      type: string
+      nullable: true
+    engagements:
+      path: metrics.engagements
+      type: string
+      nullable: true
+    engagement_rate:
+      path: metrics.engagement_rate
+      type: string
+      nullable: true
+    video_play_actions:
+      path: metrics.video_play_actions
+      type: string
+      nullable: true
+    video_watched_2s:
+      path: metrics.video_watched_2s
+      type: string
+      nullable: true
+    video_watched_6s:
+      path: metrics.video_watched_6s
+      type: string
+      nullable: true
+    video_views_p25:
+      path: metrics.video_views_p25
+      type: string
+      nullable: true
+    video_views_p50:
+      path: metrics.video_views_p50
+      type: string
+      nullable: true
+    video_views_p75:
+      path: metrics.video_views_p75
+      type: string
+      nullable: true
+    video_views_p100:
+      path: metrics.video_views_p100
+      type: string
+      nullable: true
+    average_video_play:
+      path: metrics.average_video_play
+      type: string
+      nullable: true
+    average_video_play_per_user:
+      path: metrics.average_video_play_per_user
+      type: string
+      nullable: true
+    engaged_view:
+      path: metrics.engaged_view
+      type: string
+      nullable: true
+    engaged_view_15s:
+      path: metrics.engaged_view_15s
+      type: string
+      nullable: true
+    paid_engaged_view:
+      path: metrics.paid_engaged_view
+      type: string
+      nullable: true
+    paid_engagement_engaged_view:
+      path: metrics.paid_engagement_engaged_view
+      type: string
+      nullable: true
+    paid_engaged_view_15s:
+      path: metrics.paid_engaged_view_15s
+      type: string
+      nullable: true
+    paid_engagement_engaged_view_15s:
+      path: metrics.paid_engagement_engaged_view_15s
+      type: string
+      nullable: true
+    follows:
+      path: metrics.follows
+      type: string
+      nullable: true
+    likes:
+      path: metrics.likes
+      type: string
+      nullable: true
+    comments:
+      path: metrics.comments
+      type: string
+      nullable: true
+    shares:
+      path: metrics.shares
+      type: string
+      nullable: true
+    profile_visits:
+      path: metrics.profile_visits
+      type: string
+      nullable: true
+    profile_visits_rate:
+      path: metrics.profile_visits_rate
+      type: string
+      nullable: true
+    clicks_on_music_disc:
+      path: metrics.clicks_on_music_disc
+      type: string
+      nullable: true
+    app_install:
+      path: metrics.app_install
+      type: string
+      nullable: true
+    cost_per_app_install:
+      path: metrics.cost_per_app_install
+      type: string
+      nullable: true
+    real_time_app_install:
+      path: metrics.real_time_app_install
+      type: string
+      nullable: true
+    real_time_app_install_cost:
+      path: metrics.real_time_app_install_cost
+      type: string
+      nullable: true
+    purchase:
+      path: metrics.purchase
+      type: string
+      nullable: true
+    cost_per_purchase:
+      path: metrics.cost_per_purchase
+      type: string
+      nullable: true
+    purchase_rate:
+      path: metrics.purchase_rate
+      type: string
+      nullable: true
+    total_purchase:
+      path: metrics.total_purchase
+      type: string
+      nullable: true
+    total_purchase_value:
+      path: metrics.total_purchase_value
+      type: string
+      nullable: true
+    registration:
+      path: metrics.registration
+      type: string
+      nullable: true
+    cost_per_registration:
+      path: metrics.cost_per_registration
+      type: string
+      nullable: true
+    registration_rate:
+      path: metrics.registration_rate
+      type: string
+      nullable: true
+    sales_lead:
+      path: metrics.sales_lead
+      type: string
+      nullable: true
+    cost_per_sales_lead:
+      path: metrics.cost_per_sales_lead
+      type: string
+      nullable: true
+    sales_lead_rate:
+      path: metrics.sales_lead_rate
+      type: string
+      nullable: true
+    cost_per_total_sales_lead:
+      path: metrics.cost_per_total_sales_lead
+      type: string
+      nullable: true
+    total_sales_lead_value:
+      path: metrics.total_sales_lead_value
+      type: string
+      nullable: true
+    total_app_event_add_to_cart:
+      path: metrics.total_app_event_add_to_cart
+      type: string
+      nullable: true
+    cost_per_total_app_event_add_to_cart:
+      path: metrics.cost_per_total_app_event_add_to_cart
+      type: string
+      nullable: true
+    total_view_content:
+      path: metrics.total_view_content
+      type: string
+      nullable: true
+    complete_payment:
+      path: metrics.complete_payment
+      type: string
+      nullable: true
+    cost_per_complete_payment:
+      path: metrics.cost_per_complete_payment
+      type: string
+      nullable: true
+    value_per_complete_payment:
+      path: metrics.value_per_complete_payment
+      type: string
+      nullable: true
+    total_complete_payment_rate:
+      path: metrics.total_complete_payment_rate
+      type: string
+      nullable: true
+    complete_payment_roas:
+      path: metrics.complete_payment_roas
+      type: string
+      nullable: true
+    initiate_checkout:
+      path: metrics.initiate_checkout
+      type: string
+      nullable: true
+    web_event_add_to_cart:
+      path: metrics.web_event_add_to_cart
+      type: string
+      nullable: true
+    user_registration:
+      path: metrics.user_registration
+      type: string
+      nullable: true
+    form:
+      path: metrics.form
+      type: string
+      nullable: true
+    total_landing_page_view:
+      path: metrics.total_landing_page_view
+      type: string
+      nullable: true
+    total_pageview:
+      path: metrics.total_pageview
+      type: string
+      nullable: true
+    page_content_view_events:
+      path: metrics.page_content_view_events
+      type: string
+      nullable: true
+    on_web_order:
+      path: metrics.on_web_order
+      type: string
+      nullable: true
+    cost_per_on_web_order:
+      path: metrics.cost_per_on_web_order
+      type: string
+      nullable: true
+    on_web_order_rate:
+      path: metrics.on_web_order_rate
+      type: string
+      nullable: true
+    value_per_on_web_order:
+      path: metrics.value_per_on_web_order
+      type: string
+      nullable: true
+    total_on_web_order_value:
+      path: metrics.total_on_web_order_value
+      type: string
+      nullable: true
+    onsite_shopping:
+      path: metrics.onsite_shopping
+      type: string
+      nullable: true
+    total_onsite_shopping_value:
+      path: metrics.total_onsite_shopping_value
+      type: string
+      nullable: true
+    onsite_on_web_detail:
+      path: metrics.onsite_on_web_detail
+      type: string
+      nullable: true
+    onsite_on_web_cart:
+      path: metrics.onsite_on_web_cart
+      type: string
+      nullable: true
+    vta_conversion:
+      path: metrics.vta_conversion
+      type: string
+      nullable: true
+    cta_conversion:
+      path: metrics.cta_conversion
+      type: string
+      nullable: true
+    engaged_view_through_conversions:
+      path: metrics.engaged_view_through_conversions
+      type: string
+      nullable: true
+    vta_purchase:
+      path: metrics.vta_purchase
+      type: string
+      nullable: true
+    cta_purchase:
+      path: metrics.cta_purchase
+      type: string
+      nullable: true
+  audience_metrics:
+    spend:
+      path: metrics.spend
+      type: string
+      nullable: true
+    cpc:
+      path: metrics.cpc
+      type: string
+      nullable: true
+    cpm:
+      path: metrics.cpm
+      type: string
+      nullable: true
+    impressions:
+      path: metrics.impressions
+      type: string
+      nullable: true
+    clicks:
+      path: metrics.clicks
+      type: string
+      nullable: true
+    ctr:
+      path: metrics.ctr
+      type: string
+      nullable: true
+    conversion:
+      path: metrics.conversion
+      type: string
+      nullable: true
+    cost_per_conversion:
+      path: metrics.cost_per_conversion
+      type: string
+      nullable: true
+    conversion_rate:
+      path: metrics.conversion_rate
+      type: string
+      nullable: true
+    real_time_conversion:
+      path: metrics.real_time_conversion
+      type: string
+      nullable: true
+    real_time_cost_per_conversion:
+      path: metrics.real_time_cost_per_conversion
+      type: string
+      nullable: true
+    real_time_conversion_rate:
+      path: metrics.real_time_conversion_rate
+      type: string
+      nullable: true
+    result:
+      path: metrics.result
+      type: string
+      nullable: true
+    cost_per_result:
+      path: metrics.cost_per_result
+      type: string
+      nullable: true
+    result_rate:
+      path: metrics.result_rate
+      type: string
+      nullable: true
+    real_time_result:
+      path: metrics.real_time_result
+      type: string
+      nullable: true
+    real_time_cost_per_result:
+      path: metrics.real_time_cost_per_result
+      type: string
+      nullable: true
+    real_time_result_rate:
+      path: metrics.real_time_result_rate
+      type: string
+      nullable: true
+    video_play_actions:
+      path: metrics.video_play_actions
+      type: string
+      nullable: true
+    video_watched_2s:
+      path: metrics.video_watched_2s
+      type: string
+      nullable: true
+    video_watched_6s:
+      path: metrics.video_watched_6s
+      type: string
+      nullable: true
+    video_views_p25:
+      path: metrics.video_views_p25
+      type: string
+      nullable: true
+    video_views_p50:
+      path: metrics.video_views_p50
+      type: string
+      nullable: true
+    video_views_p75:
+      path: metrics.video_views_p75
+      type: string
+      nullable: true
+    video_views_p100:
+      path: metrics.video_views_p100
+      type: string
+      nullable: true
+    average_video_play:
+      path: metrics.average_video_play
+      type: string
+      nullable: true
+    likes:
+      path: metrics.likes
+      type: string
+      nullable: true
+    comments:
+      path: metrics.comments
+      type: string
+      nullable: true
+    shares:
+      path: metrics.shares
+      type: string
+      nullable: true
+    follows:
+      path: metrics.follows
+      type: string
+      nullable: true
+    profile_visits:
+      path: metrics.profile_visits
+      type: string
+      nullable: true
+    clicks_on_music_disc:
+      path: metrics.clicks_on_music_disc
+      type: string
+      nullable: true
+  audience_reach_metrics:
+    reach:
+      path: metrics.reach
+      type: string
+      nullable: true
+    cost_per_1000_reached:
+      path: metrics.cost_per_1000_reached
+      type: string
+      nullable: true
+    frequency:
+      path: metrics.frequency
+      type: string
+      nullable: true
+  country_metrics:
+    spend:
+      path: metrics.spend
+      type: string
+      nullable: true
+    cpc:
+      path: metrics.cpc
+      type: string
+      nullable: true
+    cpm:
+      path: metrics.cpm
+      type: string
+      nullable: true
+    impressions:
+      path: metrics.impressions
+      type: string
+      nullable: true
+    gross_impressions:
+      path: metrics.gross_impressions
+      type: string
+      nullable: true
+    clicks:
+      path: metrics.clicks
+      type: string
+      nullable: true
+    ctr:
+      path: metrics.ctr
+      type: string
+      nullable: true
+    reach:
+      path: metrics.reach
+      type: string
+      nullable: true
+    frequency:
+      path: metrics.frequency
+      type: string
+      nullable: true
+    conversion:
+      path: metrics.conversion
+      type: string
+      nullable: true
+    cost_per_conversion:
+      path: metrics.cost_per_conversion
+      type: string
+      nullable: true
+    conversion_rate:
+      path: metrics.conversion_rate
+      type: string
+      nullable: true
+    real_time_conversion:
+      path: metrics.real_time_conversion
+      type: string
+      nullable: true
+    real_time_cost_per_conversion:
+      path: metrics.real_time_cost_per_conversion
+      type: string
+      nullable: true
+    real_time_conversion_rate:
+      path: metrics.real_time_conversion_rate
+      type: string
+      nullable: true
+    result:
+      path: metrics.result
+      type: string
+      nullable: true
+    cost_per_result:
+      path: metrics.cost_per_result
+      type: string
+      nullable: true
+    result_rate:
+      path: metrics.result_rate
+      type: string
+      nullable: true
+    real_time_result:
+      path: metrics.real_time_result
+      type: string
+      nullable: true
+    real_time_cost_per_result:
+      path: metrics.real_time_cost_per_result
+      type: string
+      nullable: true
+    real_time_result_rate:
+      path: metrics.real_time_result_rate
+      type: string
+      nullable: true
+    video_play_actions:
+      path: metrics.video_play_actions
+      type: string
+      nullable: true
+    video_watched_2s:
+      path: metrics.video_watched_2s
+      type: string
+      nullable: true
+    video_watched_6s:
+      path: metrics.video_watched_6s
+      type: string
+      nullable: true
+    video_views_p25:
+      path: metrics.video_views_p25
+      type: string
+      nullable: true
+    video_views_p50:
+      path: metrics.video_views_p50
+      type: string
+      nullable: true
+    video_views_p75:
+      path: metrics.video_views_p75
+      type: string
+      nullable: true
+    video_views_p100:
+      path: metrics.video_views_p100
+      type: string
+      nullable: true
+    average_video_play:
+      path: metrics.average_video_play
+      type: string
+      nullable: true
+    engaged_view:
+      path: metrics.engaged_view
+      type: string
+      nullable: true
+    engaged_view_15s:
+      path: metrics.engaged_view_15s
+      type: string
+      nullable: true
+    follows:
+      path: metrics.follows
+      type: string
+      nullable: true
+    likes:
+      path: metrics.likes
+      type: string
+      nullable: true
+    comments:
+      path: metrics.comments
+      type: string
+      nullable: true
+    shares:
+      path: metrics.shares
+      type: string
+      nullable: true
+    profile_visits:
+      path: metrics.profile_visits
+      type: string
+      nullable: true
+    profile_visits_rate:
+      path: metrics.profile_visits_rate
+      type: string
+      nullable: true
+    clicks_on_music_disc:
+      path: metrics.clicks_on_music_disc
+      type: string
+      nullable: true
+    app_install:
+      path: metrics.app_install
+      type: string
+      nullable: true
+    cost_per_app_install:
+      path: metrics.cost_per_app_install
+      type: string
+      nullable: true
+    real_time_app_install:
+      path: metrics.real_time_app_install
+      type: string
+      nullable: true
+    real_time_app_install_cost:
+      path: metrics.real_time_app_install_cost
+      type: string
+      nullable: true
+    purchase:
+      path: metrics.purchase
+      type: string
+      nullable: true
+    cost_per_purchase:
+      path: metrics.cost_per_purchase
+      type: string
+      nullable: true
+    purchase_rate:
+      path: metrics.purchase_rate
+      type: string
+      nullable: true
+    registration:
+      path: metrics.registration
+      type: string
+      nullable: true
+    cost_per_registration:
+      path: metrics.cost_per_registration
+      type: string
+      nullable: true
+    registration_rate:
+      path: metrics.registration_rate
+      type: string
+      nullable: true
+    complete_payment:
+      path: metrics.complete_payment
+      type: string
+      nullable: true
+    cost_per_complete_payment:
+      path: metrics.cost_per_complete_payment
+      type: string
+      nullable: true
+    form:
+      path: metrics.form
+      type: string
+      nullable: true
+    total_landing_page_view:
+      path: metrics.total_landing_page_view
+      type: string
+      nullable: true
+  export_metrics:
+    spend: string?
+    cpc: string?
+    cpm: string?
+    impressions: string?
+    gross_impressions: string?
+    clicks: string?
+    ctr: string?
+    reach: string?
+    cost_per_1000_reached: string?
+    frequency: string?
+    conversion: string?
+    cost_per_conversion: string?
+    conversion_rate: string?
+    conversion_rate_v2: string?
+    real_time_conversion: string?
+    real_time_cost_per_conversion: string?
+    real_time_conversion_rate: string?
+    real_time_conversion_rate_v2: string?
+    result: string?
+    cost_per_result: string?
+    result_rate: string?
+    real_time_result: string?
+    real_time_cost_per_result: string?
+    real_time_result_rate: string?
+    secondary_goal_result: string?
+    cost_per_secondary_goal_result: string?
+    secondary_goal_result_rate: string?
+    engagements: string?
+    engagement_rate: string?
+    video_play_actions: string?
+    video_watched_2s: string?
+    video_watched_6s: string?
+    video_views_p25: string?
+    video_views_p50: string?
+    video_views_p75: string?
+    video_views_p100: string?
+    average_video_play: string?
+    average_video_play_per_user: string?
+    engaged_view: string?
+    engaged_view_15s: string?
+    paid_engaged_view: string?
+    paid_engagement_engaged_view: string?
+    paid_engaged_view_15s: string?
+    paid_engagement_engaged_view_15s: string?
+    follows: string?
+    likes: string?
+    comments: string?
+    shares: string?
+    profile_visits: string?
+    profile_visits_rate: string?
+    clicks_on_music_disc: string?
+    app_install: string?
+    cost_per_app_install: string?
+    real_time_app_install: string?
+    real_time_app_install_cost: string?
+    purchase: string?
+    cost_per_purchase: string?
+    purchase_rate: string?
+    total_purchase: string?
+    total_purchase_value: string?
+    registration: string?
+    cost_per_registration: string?
+    registration_rate: string?
+    sales_lead: string?
+    cost_per_sales_lead: string?
+    sales_lead_rate: string?
+    cost_per_total_sales_lead: string?
+    total_sales_lead_value: string?
+    total_app_event_add_to_cart: string?
+    cost_per_total_app_event_add_to_cart: string?
+    total_view_content: string?
+    complete_payment: string?
+    cost_per_complete_payment: string?
+    value_per_complete_payment: string?
+    total_complete_payment_rate: string?
+    complete_payment_roas: string?
+    initiate_checkout: string?
+    web_event_add_to_cart: string?
+    user_registration: string?
+    form: string?
+    total_landing_page_view: string?
+    total_pageview: string?
+    page_content_view_events: string?
+    on_web_order: string?
+    cost_per_on_web_order: string?
+    on_web_order_rate: string?
+    value_per_on_web_order: string?
+    total_on_web_order_value: string?
+    onsite_shopping: string?
+    total_onsite_shopping_value: string?
+    onsite_on_web_detail: string?
+    onsite_on_web_cart: string?
+    vta_conversion: string?
+    cta_conversion: string?
+    engaged_view_through_conversions: string?
+    vta_purchase: string?
+    cta_purchase: string?
+  export_hourly_metrics:
+    spend: string?
+    cpc: string?
+    cpm: string?
+    impressions: string?
+    gross_impressions: string?
+    clicks: string?
+    ctr: string?
+    conversion: string?
+    cost_per_conversion: string?
+    conversion_rate: string?
+    conversion_rate_v2: string?
+    real_time_conversion: string?
+    real_time_cost_per_conversion: string?
+    real_time_conversion_rate: string?
+    real_time_conversion_rate_v2: string?
+    secondary_goal_result: string?
+    cost_per_secondary_goal_result: string?
+    secondary_goal_result_rate: string?
+    engagements: string?
+    engagement_rate: string?
+    video_play_actions: string?
+    video_watched_2s: string?
+    video_watched_6s: string?
+    video_views_p25: string?
+    video_views_p50: string?
+    video_views_p75: string?
+    video_views_p100: string?
+    average_video_play: string?
+    engaged_view: string?
+    engaged_view_15s: string?
+    follows: string?
+    likes: string?
+    comments: string?
+    shares: string?
+    profile_visits: string?
+    profile_visits_rate: string?
+    clicks_on_music_disc: string?
+    app_install: string?
+    cost_per_app_install: string?
+    real_time_app_install: string?
+    real_time_app_install_cost: string?
+    purchase: string?
+    cost_per_purchase: string?
+    purchase_rate: string?
+    total_purchase: string?
+    total_purchase_value: string?
+    registration: string?
+    cost_per_registration: string?
+    registration_rate: string?
+    sales_lead: string?
+    cost_per_sales_lead: string?
+    sales_lead_rate: string?
+    cost_per_total_sales_lead: string?
+    total_sales_lead_value: string?
+    total_app_event_add_to_cart: string?
+    cost_per_total_app_event_add_to_cart: string?
+    total_view_content: string?
+    complete_payment: string?
+    cost_per_complete_payment: string?
+    value_per_complete_payment: string?
+    total_complete_payment_rate: string?
+    complete_payment_roas: string?
+    initiate_checkout: string?
+    web_event_add_to_cart: string?
+    user_registration: string?
+    form: string?
+    total_landing_page_view: string?
+    total_pageview: string?
+    page_content_view_events: string?
+    on_web_order: string?
+    cost_per_on_web_order: string?
+    on_web_order_rate: string?
+    value_per_on_web_order: string?
+    total_on_web_order_value: string?
+    vta_conversion: string?
+    cta_conversion: string?
+    vta_purchase: string?
+    cta_purchase: string?
+  export_audience_metrics:
+    spend: string?
+    cpc: string?
+    cpm: string?
+    impressions: string?
+    clicks: string?
+    ctr: string?
+    conversion: string?
+    cost_per_conversion: string?
+    conversion_rate: string?
+    real_time_conversion: string?
+    real_time_cost_per_conversion: string?
+    real_time_conversion_rate: string?
+    video_play_actions: string?
+    video_watched_2s: string?
+    video_watched_6s: string?
+    video_views_p25: string?
+    video_views_p50: string?
+    video_views_p75: string?
+    video_views_p100: string?
+    average_video_play: string?
+    likes: string?
+    comments: string?
+    shares: string?
+    follows: string?
+    profile_visits: string?
+    clicks_on_music_disc: string?

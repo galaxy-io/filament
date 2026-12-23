@@ -1,0 +1,87 @@
+field_sets:
+  entity:
+    id: string
+    created_at: timestamptz?
+    updated_at: timestamptz?
+    sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+  entity_metrics:
+    impressions: {path: stats.impressions, type: int64, nullable: true}
+    swipes: {path: stats.swipes, type: int64, nullable: true}
+    spend: {path: stats.spend, type: int64, nullable: true}
+    screen_time_millis: {path: stats.screen_time_millis, type: int64, nullable: true}
+    avg_screen_time_millis: {path: stats.avg_screen_time_millis, type: float64, nullable: true}
+    quartile_1: {path: stats.quartile_1, type: int64, nullable: true}
+    quartile_2: {path: stats.quartile_2, type: int64, nullable: true}
+    quartile_3: {path: stats.quartile_3, type: int64, nullable: true}
+    view_completion: {path: stats.view_completion, type: int64, nullable: true}
+    video_views: {path: stats.video_views, type: int64, nullable: true}
+    video_views_15s: {path: stats.video_views_15s, type: int64, nullable: true}
+    uniques: {path: stats.uniques, type: int64, nullable: true}
+    frequency: {path: stats.frequency, type: float64, nullable: true}
+    swipe_up_percent: {path: stats.swipe_up_percent, type: float64, nullable: true}
+    android_installs: {path: stats.android_installs, type: int64, nullable: true}
+    ios_installs: {path: stats.ios_installs, type: int64, nullable: true}
+    total_installs: {path: stats.total_installs, type: int64, nullable: true}
+    story_opens: {path: stats.story_opens, type: int64, nullable: true}
+    story_completes: {path: stats.story_completes, type: int64, nullable: true}
+    conversion_purchases: {path: stats.conversion_purchases, type: int64, nullable: true}
+    conversion_purchases_value: {path: stats.conversion_purchases_value, type: float64, nullable: true}
+    conversion_add_cart: {path: stats.conversion_add_cart, type: int64, nullable: true}
+    conversion_start_checkout: {path: stats.conversion_start_checkout, type: int64, nullable: true}
+    conversion_view_content: {path: stats.conversion_view_content, type: int64, nullable: true}
+    conversion_page_views: {path: stats.conversion_page_views, type: int64, nullable: true}
+    conversion_sign_ups: {path: stats.conversion_sign_ups, type: int64, nullable: true}
+    conversion_app_opens: {path: stats.conversion_app_opens, type: int64, nullable: true}
+    video_views_time_based: {path: stats.video_views_time_based, type: int64, nullable: true}
+    attachment_impressions: {path: stats.attachment_impressions, type: int64, nullable: true}
+    attachment_quartile_1: {path: stats.attachment_quartile_1, type: int64, nullable: true}
+    attachment_quartile_2: {path: stats.attachment_quartile_2, type: int64, nullable: true}
+    attachment_quartile_3: {path: stats.attachment_quartile_3, type: int64, nullable: true}
+    attachment_view_completion: {path: stats.attachment_view_completion, type: int64, nullable: true}
+    attachment_total_view_time_millis: {path: stats.attachment_total_view_time_millis, type: int64, nullable: true}
+    attachment_avg_view_time_millis: {path: stats.attachment_avg_view_time_millis, type: float64, nullable: true}
+    paid_impressions: {path: stats.paid_impressions, type: int64, nullable: true}
+    earned_impressions: {path: stats.earned_impressions, type: int64, nullable: true}
+    total_impressions: {path: stats.total_impressions, type: int64, nullable: true}
+    play_time_millis: {path: stats.play_time_millis, type: int64, nullable: true}
+    shares: {path: stats.shares, type: int64, nullable: true}
+    saves: {path: stats.saves, type: int64, nullable: true}
+    native_leads: {path: stats.native_leads, type: int64, nullable: true}
+    coupon_used_local: {path: stats.coupon_used_local, type: int64, nullable: true}
+    coupon_used_usd: {path: stats.coupon_used_usd, type: int64, nullable: true}
+    conversion_save: {path: stats.conversion_save, type: int64, nullable: true}
+    conversion_add_billing: {path: stats.conversion_add_billing, type: int64, nullable: true}
+    conversion_searches: {path: stats.conversion_searches, type: int64, nullable: true}
+    conversion_level_completes: {path: stats.conversion_level_completes, type: int64, nullable: true}
+    conversion_subscribe: {path: stats.conversion_subscribe, type: int64, nullable: true}
+    conversion_ad_click: {path: stats.conversion_ad_click, type: int64, nullable: true}
+    conversion_ad_view: {path: stats.conversion_ad_view, type: int64, nullable: true}
+    conversion_complete_tutorial: {path: stats.conversion_complete_tutorial, type: int64, nullable: true}
+    conversion_invite: {path: stats.conversion_invite, type: int64, nullable: true}
+    conversion_login: {path: stats.conversion_login, type: int64, nullable: true}
+    conversion_share: {path: stats.conversion_share, type: int64, nullable: true}
+    conversion_reserve: {path: stats.conversion_reserve, type: int64, nullable: true}
+    conversion_achievement_unlocked: {path: stats.conversion_achievement_unlocked, type: int64, nullable: true}
+    conversion_add_to_wishlist: {path: stats.conversion_add_to_wishlist, type: int64, nullable: true}
+    conversion_spend_credits: {path: stats.conversion_spend_credits, type: int64, nullable: true}
+    conversion_rate: {path: stats.conversion_rate, type: int64, nullable: true}
+    conversion_start_trial: {path: stats.conversion_start_trial, type: int64, nullable: true}
+    conversion_list_view: {path: stats.conversion_list_view, type: int64, nullable: true}
+    custom_event_1: {path: stats.custom_event_1, type: int64, nullable: true}
+    custom_event_2: {path: stats.custom_event_2, type: int64, nullable: true}
+    custom_event_3: {path: stats.custom_event_3, type: int64, nullable: true}
+    custom_event_4: {path: stats.custom_event_4, type: int64, nullable: true}
+    custom_event_5: {path: stats.custom_event_5, type: int64, nullable: true}
+    attachment_uniques: {path: stats.attachment_uniques, type: int64, nullable: true}
+    attachment_frequency: {path: stats.attachment_frequency, type: float64, nullable: true}
+    total_reach: {path: stats.total_reach, type: float64, nullable: true}
+    earned_reach: {path: stats.earned_reach, type: float64, nullable: true}
+  lifetime_window:
+    start_time: timestamptz?
+    end_time: timestamptz?
+    finalized_data_end_time: timestamptz?
+    conversion_data_processed_end_time: timestamptz?
+    sub_request_status: {path: sub_request.sub_request_status, type: string, nullable: true}
+  stats_bucket:
+    start_time: timestamptz
+    end_time: timestamptz?

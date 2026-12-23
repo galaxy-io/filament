@@ -3,6 +3,7 @@ package iceberg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/galaxy-io/filament"
@@ -25,7 +26,7 @@ func (s *Sink) Begin(ctx context.Context) error {
 	if err := s.lifecycle.CheckBegin(); err != nil {
 		return err
 	}
-	st := &stage{buf: map[string]*recordBuf{}, committed: map[string]bool{}}
+	st := &stage{buf: map[string]*recordBuf{}, committed: map[string]bool{}, budget: newStageBudget(s.stageBufLimitBytes)}
 	if err := s.lifecycle.MarkBegun(); err != nil {
 		return err
 	}
@@ -51,6 +52,41 @@ func (s *Sink) applyWrite(ctx context.Context, b *arrowbatch.Batch, opts filamen
 		return filament.WriteReceipt{}, err
 	}
 	return r, nil
+}
+
+var _ filament.BaselineSink = (*Sink)(nil)
+
+// Truncate empties resource's table in the current epoch, before the rows that
+// follow.
+func (s *Sink) Truncate(ctx context.Context, resource string) error {
+	if err := s.lifecycle.CheckApply(); err != nil {
+		return err
+	}
+	if err := s.stageTruncate(ctx, resource); err != nil {
+		s.lifecycle.Fail(err)
+		return err
+	}
+	return nil
+}
+
+func (s *Sink) stageTruncate(ctx context.Context, resource string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	ensured, st := s.tables[resource] != nil, s.active
+	s.mu.Unlock()
+	if !ensured {
+		return fmt.Errorf("iceberg sink: no schema ensured for resource %q", resource)
+	}
+	rb := st.buffer(resource)
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if rb.count > 0 {
+		return fmt.Errorf("iceberg sink: truncate %s after its rows in the same epoch", resource)
+	}
+	rb.truncate = true
+	return nil
 }
 
 // Commit confirms every table commit. Atomicity remains per resource.

@@ -1,0 +1,40 @@
+resources:
+  - name: pixels
+    path: /organizations/{organization_id}/pixels
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.pixels
+      unwrap: {variants: [pixel], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: string?
+      name: string?
+      status: string?
+      effective_status: string?
+      raw: {path: $, type: json, mode: remainder}
+  - name: mobile_apps
+    path: /organizations/{organization_id}/mobile_apps
+    params:
+      organization_id: parent.organization_id
+    for_each: organizations
+    query:
+      limit: "500"
+    response:
+      records: $.mobile_apps
+      unwrap: {variants: [mobile_app], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      organization_id: {path: parent.organization_id, type: string}
+      name: string?
+      container_kind: string?
+      container_id: string?
+      ios_app_id: string?
+      android_app_url: string?
+      visible_to: json?
+      raw: {path: $, type: json, mode: remainder}

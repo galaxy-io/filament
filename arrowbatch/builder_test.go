@@ -2,6 +2,8 @@ package arrowbatch
 
 import (
 	"errors"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -37,6 +39,59 @@ func testSchema() rowmodel.Schema {
 		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
 		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
 	}}
+}
+
+func TestNullBecauseCountsByChunkColumnAndRule(t *testing.T) {
+	c := &collect{}
+	schema := rowmodel.Schema{Fields: []rowmodel.Field{
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+		{Name: "tax", Logical: rowmodel.LogicalDecimal, Precision: 12, Scale: 2, Nullable: true},
+	}}
+	b := NewBuilder(Schema(schema), nil, Options{MaxRows: 2}, c)
+	t.Cleanup(func() {
+		_ = b.Close()
+		for _, chunk := range c.chunks {
+			chunk.Release()
+		}
+	})
+	for _, rule := range []string{"decimal.nan", "decimal.infinity"} {
+		b.NullBecause("decimal.nan")
+		b.NullBecause(rule)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Null()
+	b.Null()
+	if err := b.EndRow(rowmodel.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.chunks) != 2 {
+		t.Fatalf("got %d chunks, want 2", len(c.chunks))
+	}
+	first, second := c.chunks[0], c.chunks[1]
+	want := []Flag{
+		{Column: "amount", Rule: "decimal.nan", Values: 2},
+		{Column: "tax", Rule: "decimal.nan", Values: 1},
+		{Column: "tax", Rule: "decimal.infinity", Values: 1},
+	}
+	if !slices.Equal(first.Flagged, want) || len(second.Flagged) != 0 {
+		t.Fatalf("flags = %+v then %+v", first.Flagged, second.Flagged)
+	}
+	for _, col := range first.Rows().Columns() {
+		if col.NullN() != 2 {
+			t.Fatalf("got %d nulls, want 2", col.NullN())
+		}
+	}
+	first.Rows().Retain()
+	replaced := first.WithRows(first.Rows())
+	defer replaced.Release()
+	if !slices.Equal(replaced.Flagged, want) {
+		t.Fatalf("WithRows lost flags: %+v", replaced.Flagged)
+	}
 }
 
 func TestBuilderFlushesOnMaxRows(t *testing.T) {
@@ -137,10 +192,10 @@ func TestBuilderCopiesBorrowedKey(t *testing.T) {
 
 func TestBuilderMaxBytes(t *testing.T) {
 	c := &collect{}
-	b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 100, MaxBytes: 40}, c)
+	b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 100, MaxBytes: 80}, c)
 	for i := range 4 {
 		b.Int64(int64(i))
-		b.String("0123456789") // 14 bytes counted + 8 for id + 0 nulls = 22/row
+		b.String("0123456789") // 14 bytes counted + 8 for id + 16 and 8 for the nulls = 46/row
 		b.Null()
 		b.Null()
 		if err := b.EndRow(rowmodel.Meta{}); err != nil {
@@ -149,6 +204,117 @@ func TestBuilderMaxBytes(t *testing.T) {
 	}
 	if len(c.chunks) != 2 || c.chunks[0].Rows().NumRows() != 2 {
 		t.Fatalf("chunks = %d", len(c.chunks))
+	}
+}
+
+// wideSchema alternates nullable int64 and string columns.
+func wideSchema(cols int) rowmodel.Schema {
+	fields := make([]rowmodel.Field, cols)
+	for i := range fields {
+		fields[i] = rowmodel.Field{Name: "c" + strconv.Itoa(i), Logical: rowmodel.LogicalInt64, Nullable: true}
+		if i%2 == 1 {
+			fields[i].Logical = rowmodel.LogicalString
+		}
+	}
+	return rowmodel.Schema{Resource: "wide", Fields: fields}
+}
+
+// A chunk of a few rows must not hold storage sized for MaxRows, whether it is
+// the first chunk or follows a full one.
+func TestBuilderSmallChunkHoldsLittleMemory(t *testing.T) {
+	const cols = 50
+	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
+	c := &collect{}
+	b := NewBuilder(Schema(wideSchema(cols)), alloc, Options{MaxRows: 100_000}, c)
+	if got := alloc.CurrentAlloc(); got > 2*reserveBytes {
+		t.Fatalf("new builder reserved %d bytes, want at most %d", got, 2*reserveBytes)
+	}
+	write := func(rows int) {
+		t.Helper()
+		for range rows {
+			for i := range cols {
+				if i%2 == 1 {
+					b.String("x")
+				} else {
+					b.Int64(1)
+				}
+			}
+			if err := b.EndRow(rowmodel.Meta{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(10)
+	write(100_000)
+	write(10)
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.chunks[1].Release()
+	if got := alloc.CurrentAlloc(); got > 2*reserveBytes {
+		t.Fatalf("two 10-row chunks hold %d bytes, want at most %d", got, 2*reserveBytes)
+	}
+	c.chunks[0].Release()
+	c.chunks[2].Release()
+	alloc.AssertSize(t, 0)
+}
+
+// A stream flushes at every source transaction, and a sink may hold those
+// chunks until it commits. They must not each hold a full reservation.
+func TestBuilderSmallChunksStaySmall(t *testing.T) {
+	const cols, chunks = 16, 1000
+	alloc := memory.NewCheckedAllocator(memory.DefaultAllocator)
+	c := &collect{}
+	b := NewBuilder(Schema(wideSchema(cols)), alloc, Options{MaxRows: 100_000}, c)
+	for range chunks {
+		for i := range cols {
+			if i%2 == 1 {
+				b.String("x")
+				continue
+			}
+			b.Int64(1)
+		}
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, most := alloc.CurrentAlloc(), 2*reserveBytes+chunks*cols*2048; got > most {
+		t.Fatalf("%d one-row chunks hold %d bytes, want at most %d", chunks, got, most)
+	}
+	for _, ch := range c.chunks {
+		ch.Release()
+	}
+	alloc.AssertSize(t, 0)
+}
+
+// Nulls take storage, so a wide and mostly empty row still reaches MaxBytes.
+func TestBuilderNullsCountTowardMaxBytes(t *testing.T) {
+	const cols = 2000
+	c := &collect{}
+	b := NewBuilder(Schema(wideSchema(cols)), nil, Options{MaxRows: 100_000, MaxBytes: 1 << 20}, c)
+	for range 1000 {
+		for range cols {
+			b.Null()
+		}
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each row counts 12,000 bytes, so a chunk closes every 88 rows.
+	if len(c.chunks) != 11 || c.chunks[0].Rows().NumRows() != 88 {
+		t.Fatalf("chunks = %d, first has %d rows", len(c.chunks), c.chunks[0].Rows().NumRows())
+	}
+	for _, ch := range c.chunks {
+		ch.Release()
 	}
 }
 
@@ -269,5 +435,67 @@ func TestFlushRequestDuringBackpressureDoesNotSplitNextBatch(t *testing.T) {
 	}
 	if len(receiver.chunks) != 3 || receiver.chunks[2].NumRows() != 1 {
 		t.Fatal("new flush request was lost")
+	}
+}
+
+func TestUpdateFieldMasks(t *testing.T) {
+	c := &collect{}
+	b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 11}, c)
+	defer b.Close()
+	for i := range 22 {
+		b.Int64(int64(i))
+		b.Null()
+		b.Null()
+		b.Null()
+		var indexes []int
+		if i == 1 || i == 9 {
+			indexes = []int{1, 3}
+		}
+		if err := b.EndRow(rowmodel.Meta{Op: rowmodel.OpUpdate, Unchanged: indexes}); err != nil {
+			t.Fatal(err)
+		}
+		clear(indexes)
+	}
+	first, second := c.chunks[0], c.chunks[1]
+	defer first.Release()
+	defer second.Release()
+	if !first.HasPartialUpdates() || second.HasPartialUpdates() {
+		t.Fatal("masks leaked across chunks")
+	}
+	for i := range 11 {
+		for j := range 4 {
+			if first.IsUnchanged(i, j) != ((i == 1 || i == 9) && (j == 1 || j == 3)) {
+				t.Fatalf("unexpected mask at (%d,%d)", i, j)
+			}
+		}
+	}
+	if first.IntegrityCRC() == CRC(first.Rows(), first.Operations()) || second.IntegrityCRC() != CRC(second.Rows(), second.Operations()) {
+		t.Fatal("incorrect mask integrity")
+	}
+	first.Rows().Retain()
+	copy := first.WithRows(first.Rows())
+	defer copy.Release()
+	if !copy.IsUnchanged(9, 3) || copy.IntegrityCRC() != first.IntegrityCRC() {
+		t.Fatal("WithRows lost masks")
+	}
+}
+
+func TestRejectInvalidUnchanged(t *testing.T) {
+	for _, meta := range []rowmodel.Meta{
+		{Op: rowmodel.OpInsert, Unchanged: []int{1}},
+		{Op: rowmodel.OpDelete, Unchanged: []int{1}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{0}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{1, 1}},
+		{Op: rowmodel.OpUpdate, Unchanged: []int{4}},
+	} {
+		b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 1}, &collect{})
+		b.Int64(1)
+		b.Null()
+		b.Null()
+		b.Null()
+		if err := b.EndRow(meta); err == nil {
+			t.Errorf("accepted %+v", meta)
+		}
+		b.Close()
 	}
 }

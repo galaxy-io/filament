@@ -33,6 +33,14 @@ func (s *countingStore) SaveRun(ctx context.Context, r filament.RunState) error 
 	return s.Store.SaveRun(ctx, r)
 }
 
+func (s *countingStore) SaveRunProgress(ctx context.Context, r filament.RunState, seq uint64) error {
+	if s.failSave {
+		return errors.New("injected save failure")
+	}
+	s.saves++
+	return s.Store.SaveRunProgress(ctx, r, seq)
+}
+
 func (s *countingStore) DedupHighWater(ctx context.Context, tenant string, run filament.RunID) (uint64, bool, error) {
 	s.dedups++
 	return s.Store.DedupHighWater(ctx, tenant, run)
@@ -170,7 +178,9 @@ func TestTrackerKeepsPendingTotalsWhenFlushFails(t *testing.T) {
 }
 
 func TestTrackerFoldsCursorWhenDedupWriteFails(t *testing.T) {
+	// Exercise the fallback contract for stores without atomic progress.
 	m, ds, _ := clocked(t)
+	m.ds = struct{ filament.DataStore }{ds}
 	ctx := context.Background()
 	res := events.Envelope{Tenant: "t1", Run: "r1", Resource: "users"}
 	batch := fakeMsg{fact: events.NewFact(events.BatchWritten, res, events.BatchWrittenEvent{
@@ -212,12 +222,18 @@ func TestTrackerTerminalFactRestoresTotalsLostOnRestart(t *testing.T) {
 	if err := restarted.Mount(context.Background(), module.Deps{DataStore: ds}); err != nil {
 		t.Fatal(err)
 	}
-	deliver(t, restarted, 4, events.RunFailed, env, events.RunFailedEvent{Error: "boom", Records: 30, Bytes: 300})
+	deliver(t, restarted, 4, events.RunFailed, env, events.RunFailedEvent{
+		Error: "boom", Records: 30, Bytes: 300,
+		Resources: []events.ResourceTotal{{Resource: "users", Records: 30, Bytes: 300}},
+	})
 	state, err := ds.Store.LoadRun(context.Background(), "t1", "r1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.Records != 30 || state.Bytes != 300 {
 		t.Fatalf("run after failure = %d/%d, want the engine's 30/300", state.Records, state.Bytes)
+	}
+	if len(state.Resources) != 1 || state.Resources[0].Records != 30 || state.Resources[0].Bytes != 300 {
+		t.Fatalf("resources after failure = %+v, want users at the engine's 30/300", state.Resources)
 	}
 }

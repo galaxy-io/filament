@@ -4,95 +4,68 @@ sidebarTitle: "CLI"
 description: "Manage local and deployed Filament from the command line, from connections and pipelines to runs and their progress."
 ---
 
-The `filament` CLI manages connections, pipelines, and runs. It works against
-the local runtime or a deployed Filament server. A context selects the target,
-and most management commands work with both.
+The `filament` CLI manages connections, pipelines and runs from your terminal. It works the same against Filament on your machine and a deployed server.
 
-The built-in `local` context needs no external services. It runs a local
-engine, `filament-standalone`, that the CLI downloads for its own version on
-first use. State, secrets, run history, and checkpoints survive between
-commands.
+<CardGroup cols={2}>
+  <Card title="On your machine">
+    The built-in `local` context needs nothing else. The CLI downloads a local engine on first use and keeps your state between commands.
+  </Card>
+  <Card title="Against a deployment">
+    Add a [remote context](#remote-contexts) and the same commands run on your server.
+  </Card>
+</CardGroup>
 
 ## Install
 
-Run the install script on Linux or macOS:
-
-```sh
+<CodeGroup>
+```sh Install script
 curl -fsSL https://getgalaxy.io/filament/install | sh
 ```
 
-On macOS, you can also use Homebrew:
-
-```sh
-brew install galaxy-io/tap/filament
+```sh Homebrew
+brew install --cask galaxy-io/tap/filament
 ```
+</CodeGroup>
 
-Prebuilt binaries are available from
-[GitHub Releases](https://github.com/galaxy-io/filament/releases). Confirm the
-installation with `filament version`.
-
-## Interactive mode
-
-Open the main menu in a terminal:
-
-```sh
-filament -i
-```
-
-The menu can create and manage connections and pipelines, discover resources,
-run pipelines, inspect run history, and edit local configuration.
-
-You can also open a specific wizard:
-
-```sh
-filament source create
-filament sink create
-filament pipeline create
-filament run
-```
-
-Interactive mode is optional. Every operation also has flags for scripts and
-CI.
+The script runs on Linux and macOS. Prebuilt binaries are on [GitHub Releases](https://github.com/galaxy-io/filament/releases). Check the install with `filament version`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `filament source <create\|edit\|list\|discover\|delete>` | Manage sources |
-| `filament sink <create\|edit\|list\|delete>` | Manage sinks |
-| `filament pipeline <create\|edit\|list\|delete>` | Manage pipelines |
-| `filament run [pipeline]` | Run a saved pipeline or an inline transfer |
-| `filament run list [pipeline]` | List run history |
-| `filament up` | Keep the local engine and web UI running |
-| `filament down` | Stop the local engine started by `up` |
-| `filament engine install` | Download the local engine ahead of first use |
-| `filament status` | Show the selected context and runtime |
-| `filament context <add\|list\|current\|use\|rename\|delete>` | Manage targets |
-| `filament auth <login\|status\|logout>` | Manage remote authentication |
-| `filament config <path\|validate\|edit>` | Manage local YAML configuration |
+| `filament source` | Create, edit, list, discover and delete sources |
+| `filament sink` | Create, edit, list and delete sinks |
+| `filament pipeline` | Create, edit, list and delete pipelines |
+| `filament run` | Run a saved pipeline or an inline transfer |
+| `filament run list` | List past runs |
+| `filament run cancel` | Cancel a run, or stop a continuous one |
+| `filament up` and `down` | Start and stop the local engine and web app |
+| `filament status` | Show the current context and whether it is reachable |
+| `filament context` | Add, list, switch, rename and delete contexts |
+| `filament auth` | Log in to and out of a deployment |
+| `filament config` | Find, validate and edit the local YAML file |
+| `filament upgrade` | Upgrade the CLI |
 
-`list` can be shortened to `ls`, and `context` to `ctx`. Add `--help` after a
-command to see its flags. When a connector is selected, help also lists that
-connector's fields.
+Add `--help` to any command to see its flags. With a connector selected, help lists that connector's fields too. `list` shortens to `ls` and `context` to `ctx`.
 
-The global flags work in any position:
+### Global flags
 
 | Flag | What it does |
 |---|---|
 | `--context NAME` | Use a context for one command |
-| `--config PATH` | Use another local YAML file |
-| `-i`, `--interactive` | Open interactive menus |
-| `--layout boxed\|plain` | Select the table layout |
+| `--config PATH` | Read another local YAML file |
+| `-i`, `--interactive` | Open the interactive menu |
+| `--layout boxed\|plain` | Pick the table layout |
+
+### Interactive mode
+
+`filament -i` opens a menu for everything on this page. Running `filament source create`, `filament sink create`, `filament pipeline create` or `filament run` with no arguments opens that one wizard. Every operation also has flags, for scripts and CI.
 
 ## Connections
 
-Connector fields become flags with a `source-` or `sink-` prefix. Underscores
-become hyphens. For example, `database_name` becomes
-`--source-database-name`.
+A connector's fields become flags. Add `source-` or `sink-` in front and turn underscores into hyphens, so `database_name` becomes `--source-database-name`.
 
-Create two local connections:
-
-```sh
+```sh Terminal
 filament source create production \
   --source-connector postgres \
   --source-connection-method url \
@@ -104,58 +77,54 @@ filament sink create warehouse \
   --sink-dsn-env POSTGRES_SINK_DSN
 ```
 
-List them with `filament source ls` and `filament sink ls`. `edit` changes only
-the fields you pass. Use `--unset source-FIELD` or `--unset sink-FIELD` to
-remove an optional field.
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">List</div>
+    <p><code>filament source ls</code> and <code>filament sink ls</code>.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Edit</div>
+    <p><code>edit</code> changes only the fields you pass. <code>--unset source-FIELD</code> removes an optional one.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Delete</div>
+    <p><code>delete</code> asks first unless you pass <code>--force</code>. A connection a pipeline uses can't be deleted.</p>
+  </div>
+</div>
+</Visibility>
 
-`delete` asks for confirmation unless you pass `--force`. A connection cannot
-be deleted while a pipeline uses it.
+<Visibility for="agents">
+  - **List**: `filament source ls` and `filament sink ls`.
+  - **Edit**: `edit` changes only the fields you pass. `--unset source-FIELD` removes an optional one.
+  - **Delete**: `delete` asks first unless you pass `--force`. A connection a pipeline uses can't be deleted.
+</Visibility>
 
 ### Secrets
 
-Secret fields accept a value or an environment reference. These forms are
-equivalent in a local context:
+A secret field takes a value or a reference to an environment variable. These three are the same on a local context.
 
-```sh
+```sh Terminal
 --source-dsn-env POSTGRES_DSN
 --source-dsn '$POSTGRES_DSN'
 --source-dsn '${POSTGRES_DSN}'
 ```
 
-The reference is stored as `env:POSTGRES_DSN` and resolved from the CLI's
-environment when needed. Quote `$NAME` forms so the shell does not expand
-them first. References inside nested configuration are resolved too.
+Quote the `$NAME` forms so your shell doesn't expand them first. The CLI stores the reference and reads the variable when it needs it.
 
-On a remote context, secret references belong to the deployment's secret
-provider; they do not read the CLI process's environment. A secret value sent
-to the server is removed from connection configuration and stored by that
-provider.
+On a remote context, a reference points at the deployment's secrets provider, not at your shell. A secret value you send is stored by that provider and removed from the connection's settings.
 
 ## Discover resources
 
-Discover a saved source:
-
-```sh
+```sh Terminal
 filament source discover production
 ```
 
-The result shows resource names, primary keys, and estimated row counts. Use
-`--refresh` to bypass a cached discovery result.
-
-You can also discover without saving the source:
-
-```sh
-filament source discover \
-  --source-connector postgres \
-  --source-connection-method url \
-  --source-dsn-env POSTGRES_DSN
-```
+You get each resource's name, primary key and estimated row count. Add `--refresh` to skip the cached result. To discover without saving a source, pass the connector flags in place of a name.
 
 ## Pipelines
 
-Create a pipeline from saved connections:
-
-```sh
+```sh Terminal
 filament pipeline create users-copy \
   --source production \
   --sink warehouse \
@@ -164,90 +133,62 @@ filament pipeline create users-copy \
   --write-mode replace
 ```
 
-Leaving out `--resources` selects every resource discovered by the source.
-Available sync and write modes depend on the selected connectors.
+Leave out `--resources` to take every resource the source has. The modes you can pick depend on the two connectors. See [Replication modes](/pages/guides/concepts/replication-modes).
 
-Pipeline-scoped connector fields use the same prefixes. For example,
-`--sink-schema filament` selects a destination schema. When a sink declares a
-schema, namespace, database, or key-prefix field and it is empty, the CLI uses
-the normalized source name.
+Settings that belong to the pipeline use the same prefixes, such as `--sink-schema analytics`. When you leave a sink's schema, namespace, database or key prefix empty, the CLI uses the source's name.
 
-## Run pipelines
+## Runs
 
-Run a saved pipeline on the selected context:
+<CardGroup cols={3}>
+  <Card title="Run">
+    `filament run users-copy` starts the pipeline and follows it until it finishes.
+  </Card>
+  <Card title="List">
+    `filament run ls` shows past runs. Add a pipeline name to narrow it.
+  </Card>
+  <Card title="Cancel">
+    `filament run cancel <run-id>` cancels a queued or active run and stops a continuous one.
+  </Card>
+</CardGroup>
 
-```sh
-filament run users-copy
-```
+A finished run prints one line with its records and bytes. List commands show 25 items. Use `--limit` to change that and the printed `--next` cursor for the next page.
 
-A saved pipeline without overrides runs on its target. Local runs keep history
-and checkpoints in SQLite. Remote runs execute in the deployment. The CLI
-streams progress until every run finishes.
+### Inline runs
 
-Inspect run history with:
+An inline run moves data once without saving anything.
 
-```sh
-filament run ls
-filament run ls users-copy
-```
-
-List commands show 25 items by default. Use `--limit` to change the page size
-and the printed `--next` cursor to fetch the next page.
-
-### Direct local runs
-
-An inline transfer runs locally without saving connections or a pipeline:
-
-```sh
+```sh Terminal
 filament run \
   --source-connector postgres \
   --source-connection-method url \
   --source-dsn-env POSTGRES_DSN \
-  --sink-connector stdout
+  --sink-connector stdout \
+  --write-mode replace
 ```
 
-Flags passed with a saved pipeline also create a direct local run. They can
-change resources, modes, or pipeline-scoped connector fields for that run.
+Passing flags with a saved pipeline does the same for that one run, with your changes applied.
 
-Direct runs support full reads only. They do not keep run history or
-checkpoints. Remote contexts run saved pipelines without overrides; edit the
-remote pipeline before running it when its configuration must change.
+<Info>
+  Inline runs are local and full reads only. They keep no history and no checkpoints. On a remote context, edit the pipeline and then run it.
+</Info>
 
 ## Local engine
 
-Normal local commands start the local engine, perform one operation, and stop
-it. While `up` is running, local commands use that engine instead. Use `up` to
-keep the API and web UI available:
+A local command starts the engine, does its work and stops it. `filament up` keeps the engine running so the API and web app stay available at `127.0.0.1:8080`.
 
-```sh
-filament up
-```
-
-The default address is `127.0.0.1:8080`. Run it in the background with:
-
-```sh
+```sh Terminal
 filament up --detach
 filament status
 filament down
 ```
 
-`filament up` only accepts a local context. It uses the same SQLite database
-and secrets as other local commands.
+The engine is for local testing, not production. `filament engine install` downloads it ahead of time, for CI or offline work. Set `FILAMENT_ENGINE` to use a different binary.
 
-The engine is meant for local testing, not production. `filament engine
-install` downloads it ahead of time, for example in CI or before going
-offline. Set `FILAMENT_ENGINE` to run a different binary.
+## Configuration file
 
-## Local configuration
+The local context can also read connections and pipelines from YAML. `filament config path` prints where the file lives, `~/.config/filament/filament.yaml` by default.
 
-The built-in local context reads
-`~/.config/filament/filament.yaml`, or
-`$XDG_CONFIG_HOME/filament/filament.yaml` when `XDG_CONFIG_HOME` is set.
-`filament config path` prints the active path.
-
-The YAML file is a declarative input to the local runtime:
-
-```yaml
+```yaml filament.yaml
 version: 1
 
 sources:
@@ -273,44 +214,47 @@ pipelines:
     write_mode: replace
 ```
 
-The file is input, not an inventory. The CLI applies it when it changes and
-creates or updates the declared connections and pipelines. Removing an entry
-from YAML does not delete it from local state. Items created through the CLI or
-web app remain in SQLite and are not written back to YAML.
+<Visibility for="humans">
+<div className="gx-points">
+  <div>
+    <div className="gx-point-label">It is input only</div>
+    <p>The CLI creates or updates what the file declares. Removing an entry doesn't delete it, and things you create elsewhere aren't written back.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Validate and edit</div>
+    <p><code>filament config validate</code> checks the file. <code>filament config edit</code> opens it in your editor.</p>
+  </div>
+  <div>
+    <div className="gx-point-label">Local only</div>
+    <p>The YAML file applies to local contexts.</p>
+  </div>
+</div>
+</Visibility>
 
-Use `filament config validate` to check the file and `filament config edit` to
-open it in `$VISUAL` or `$EDITOR`. An invalid edit leaves a recovery file. Raw
-YAML commands apply only to local contexts.
+<Visibility for="agents">
+  - **It is input only**: The CLI creates or updates what the file declares. Removing an entry doesn't delete it, and things you create elsewhere aren't written back.
+  - **Validate and edit**: `filament config validate` checks the file. `filament config edit` opens it in your editor.
+  - **Local only**: The YAML file applies to local contexts.
+</Visibility>
 
 ## Remote contexts
 
-Add an unauthenticated deployment and select it:
-
-```sh
+```sh Terminal
 filament context add production --server https://filament.example.com
 filament context use production
 ```
 
-Use `--context production` to select it for one command instead. `filament
-status` shows the active context and whether its server is reachable.
+Use `--context production` to target it for one command. `filament status` shows the active context and whether its server answers.
 
-For an authenticated deployment, log in with a service account:
+For a deployment with sign-in turned on, log in with a service account.
 
-```sh
+```sh Terminal
 filament --context production auth login \
   --server https://filament.example.com
 ```
 
-The CLI prompts for the client ID and secret when they are not passed as
-flags. It verifies the credentials, creates and selects the context, and
-refreshes access tokens when needed. `filament auth status` shows the current
-state; `filament auth logout` removes the context's credentials.
-
-Contexts and credentials are stored separately with owner-only permissions.
+The CLI asks for the client ID and secret, checks them, then creates and selects the context. It refreshes tokens on its own. `filament auth status` shows where you stand and `filament auth logout` removes the credentials.
 
 ## Output
 
-Tables use the boxed layout by default. Select a plain layout with
-`--layout plain` or `FILAMENT_LAYOUT=plain`. A layout chosen from the
-interactive Settings menu is saved for later commands. Set `NO_COLOR` to
-disable terminal colors.
+Tables are boxed by default. Use `--layout plain` or set `FILAMENT_LAYOUT=plain` for plain ones. Set `NO_COLOR` to turn colors off.

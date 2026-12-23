@@ -52,7 +52,9 @@ evidence explicit and continue independent work without inventing an API contrac
 Check whether an established connector for the product exists, such as Airbyte
 or Fivetran, and whether the provider offers its own warehouse export. Their
 settings and table lists are the benchmark for scope. They are not evidence for
-the API contract.
+the API contract. Before calling coverage complete, compare their stream and
+metric lists with yours as [pitfalls.md](references/pitfalls.md#benchmark-against-an-established-connector)
+describes.
 
 Keep research notes in an existing plan when one exists. Do not create a separate
 research document for every small connector. User docs should contain the setup
@@ -113,7 +115,15 @@ the appropriate write mode. Never invent uniqueness to satisfy a convention.
 
 Only declare incremental reads after verifying the upstream filter and watermark
 semantics. An event date is not an update timestamp. Full reads are the correct
-choice when a date cursor would miss edits or late processing.
+choice when a date cursor would miss edits or late processing. For ads and
+other metrics APIs, read the
+[reporting traps](references/pitfalls.md#reporting-and-analytics-apis) before
+designing report resources.
+
+Once a manifest runs to several hundred lines, split its resources into files
+by the provider's API families with
+[`includes`](references/grammar-guide.md#includes--split-a-large-manifest).
+The root keeps metadata, config, connection, defaults and discovery.
 
 Write the manifest, validate it, then follow [wiring.md](references/wiring.md) for
 catalog registration, logos, and the Configuration / Resources / Modes / Behavior

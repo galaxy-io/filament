@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"runtime/debug"
@@ -8,6 +9,7 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/telemetry"
 )
 
@@ -34,16 +36,81 @@ func (p *Pipeline) writer(ctx context.Context) {
 			continue
 		}
 		if b.Control != nil {
-			item.complete <- BarrierReceipt{Sequence: b.Seq, Boundary: b.Control.Clone()}
-			b.Release()
+			p.completeControl(ctx, b, item.complete)
 			continue
 		}
 		p.processBatch(ctx, b, item.epoch, item.gate)
 	}
 }
 
-func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch *filament.EpochRef, gate *resourceGate) (ok bool) {
+// completeControl applies a control and answers the barrier waiting on it. The
+// barrier returns a failure from the pipeline's own error. A sink that panics
+// fails the run, not the worker, as it does in processBatch.
+func (p *Pipeline) completeControl(ctx context.Context, b *arrowbatch.Batch, complete chan<- BarrierReceipt) {
 	defer b.Release()
+	defer func() {
+		if r := recover(); r != nil {
+			p.setErr(sinkWriteError(fmt.Errorf("control for %s seq %d panicked: %v\n%s", b.Control.Resource, b.Seq, r, debug.Stack())))
+		}
+	}()
+	if err := p.applyControl(ctx, *b.Control); err != nil {
+		p.setErr(err)
+		return
+	}
+	complete <- BarrierReceipt{Sequence: b.Seq, Boundary: b.Control.Clone()}
+}
+
+// applyControl carries a source's baseline controls to a BaselineSink, in
+// order with the batches around them. Another sink merges the rows, which is
+// always correct, and keeps what it holds.
+func (p *Pipeline) applyControl(ctx context.Context, c rowmodel.Control) error {
+	sink, ok := p.sink.(filament.BaselineSink)
+	if !ok {
+		return nil
+	}
+	switch c.Kind {
+	case rowmodel.KnownNewKeys:
+		p.markKnownNew(c)
+	case rowmodel.Truncate:
+		return p.truncate(ctx, sink, c.Resource)
+	case rowmodel.TxnEnd:
+		clear(p.knownNew)
+	}
+	return nil
+}
+
+// markKnownNew records a KnownNewKeys control until its transaction ends. A
+// transform may rewrite a resource's keys, so the source's claim about them
+// does not hold for what reaches the sink.
+func (p *Pipeline) markKnownNew(c rowmodel.Control) {
+	if p.transforms(c.Resource) {
+		return
+	}
+	if p.knownNew == nil {
+		p.knownNew = make(map[string]string)
+	}
+	p.knownNew[c.Resource] = c.Landing
+}
+
+// truncate empties resource's destination. An append destination keeps what it
+// holds: it is a history, and a baseline read again adds to it.
+func (p *Pipeline) truncate(ctx context.Context, sink filament.BaselineSink, resource string) error {
+	policy, err := p.policyFor(resource)
+	if err != nil {
+		return err
+	}
+	if policy.Capability.Mode == filament.WriteAppend {
+		return nil
+	}
+	if err := sink.Truncate(ctx, cmp.Or(policy.DestinationResource, resource)); err != nil {
+		return sinkWriteError(fmt.Errorf("truncate %s: %w", resource, err))
+	}
+	return nil
+}
+
+func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch *filament.EpochRef, gate *resourceGate) (ok bool) {
+	// Conformance may replace the batch, so release whichever one is current.
+	defer func() { b.Release() }()
 	// A sink that panics fails the run, not the worker. A panic is a bug, not a
 	// data condition, so it is never scoped to one resource.
 	defer func() {
@@ -64,6 +131,12 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		return true
 	}
 
+	// Fit the batch to the sink's types before anything reads it: the contract
+	// check, the read-side CRC and the sink all see the fitted rows.
+	if b, ok = p.conformBatch(b, policy.Capability.Mode); !ok {
+		return false
+	}
+
 	// Validate the negotiated contract before invoking any destination effect.
 	if p.stream != nil {
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
@@ -78,18 +151,16 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		p.reject(b, p.dropCause(gate))
 		return false
 	}
-	if p.prepareSchema != nil {
-		p.registryMu.Lock()
-		registered := p.schemas[b.Resource]
-		p.registryMu.Unlock()
-		registered.preparation.once.Do(func() { registered.preparation.err = p.prepareSchema(ctx, b.Resource, registered.model.Clone()) })
-		if err := registered.preparation.err; err != nil {
-			p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("prepare schema for %s: %w", b.Resource, err))})
-			return false
-		}
+	if err := p.prepare(ctx, b.Resource); err != nil {
+		p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("prepare schema for %s: %w", b.Resource, err))})
+		return false
 	}
 	readCRC := b.IntegrityCRC()
-	receipt, err := p.writeBatch(ctx, b, policy)
+	opts := filament.ApplyOptions{Policy: policy}
+	if p.knownNewKeys(b) {
+		opts.KnownNewKeys, opts.Landing = true, p.knownNew[b.Resource]
+	}
+	receipt, err := p.writeBatch(ctx, b, opts)
 	if err != nil {
 		p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: sinkWriteError(fmt.Errorf("write %s seq %d: %w", b.Resource, b.Seq, err))})
 		return false
@@ -143,14 +214,45 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 	return false
 }
 
-func (p *Pipeline) writeBatch(ctx context.Context, b *arrowbatch.Batch, policy filament.WritePolicy) (filament.WriteReceipt, error) {
+// prepare materializes a resource's landed schema once, before its first
+// Apply, and returns that first result to every later batch.
+func (p *Pipeline) prepare(ctx context.Context, resource string) error {
+	if p.prepareSchema == nil {
+		return nil
+	}
+	p.registryMu.Lock()
+	registered := p.schemas[resource]
+	p.registryMu.Unlock()
+	registered.preparation.once.Do(func() {
+		registered.preparation.err = p.prepareSchema(ctx, resource, registered.landed())
+	})
+	return registered.preparation.err
+}
+
+// knownNewKeys reports whether a batch's rows may land as plain inserts: its
+// resource is under a KnownNewKeys control and every row is an insert.
+func (p *Pipeline) knownNewKeys(b *arrowbatch.Batch) bool {
+	if p.stream == nil || p.knownNew[b.Resource] == "" {
+		return false
+	}
+	for i := range b.NumRows() {
+		if b.Op(i) != rowmodel.OpInsert {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Pipeline) writeBatch(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	policy := opts.Policy
 	destination := policy.DestinationResource
 	policy.DestinationResource = ""
+	opts.Policy = policy
 	if destination == "" || destination == b.Resource {
-		return p.sink.Apply(ctx, b, filament.ApplyOptions{Policy: policy})
+		return p.sink.Apply(ctx, b, opts)
 	}
 	b.Rows().Retain()
-	output := arrowbatch.NewBatch(b.Rows(), b.Operations())
+	output := b.WithRows(b.Rows())
 	output.Resource, output.Part, output.Seq = destination, b.Part, b.Seq
 	output.Last = b.Last
 	if b.Cursor != nil {
@@ -159,8 +261,8 @@ func (p *Pipeline) writeBatch(ctx context.Context, b *arrowbatch.Batch, policy f
 		output.Cursor = &cursor
 	}
 	defer output.Release()
-	policy.Resource = destination
-	receipt, err := p.sink.Apply(ctx, output, filament.ApplyOptions{Policy: policy})
+	opts.Policy.Resource = destination
+	receipt, err := p.sink.Apply(ctx, output, opts)
 	if receipt.Checkpoint != nil {
 		checkpoint := *receipt.Checkpoint
 		checkpoint.ResourceName = b.Resource

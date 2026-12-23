@@ -27,6 +27,7 @@ func RefFromProto(ref *workerv1.Ref) (filament.ConnectorRef, error) {
 // engine facts it omits.
 func SourceToProto(spec filament.ConnectorSpec) *workerv1.Source {
 	out := &workerv1.Source{
+		Custom:   spec.IsCustom,
 		Spec:     SourceSpecToProto(spec),
 		Policies: sourcePoliciesToProto(spec.SourcePolicies),
 		Resources: &workerv1.ResourceCapabilities{
@@ -64,6 +65,7 @@ func SourceFromProto(source *workerv1.Source) (filament.ConnectorSpec, error) {
 		}
 		spec.Modes = append(spec.Modes, decoded)
 	}
+	spec.IsCustom = source.GetCustom()
 	if spec.SourcePolicies, err = sourcePoliciesFromProto(source.GetPolicies()); err != nil {
 		return filament.ConnectorSpec{}, fmt.Errorf("source %q: %w", spec.Name, err)
 	}
@@ -250,6 +252,7 @@ func InspectionsToProto(inspections []filament.Inspection) []*workerv1.Inspectio
 			Columns:            CursorColumnsToProto(inspection.Columns),
 			Ranked:             inspection.Ranked,
 			ManagedIncremental: inspection.ManagedIncremental,
+			CursorStart:        inspection.CursorStart,
 			Schema:             schemaToProto(inspection.Schema),
 			Partitions:         inspection.Partitions,
 		})
@@ -273,6 +276,7 @@ func InspectionsFromProto(inspections []*workerv1.Inspection) ([]filament.Inspec
 			Columns:            CursorColumnsFromProto(inspection.GetColumns()),
 			Ranked:             inspection.GetRanked(),
 			ManagedIncremental: inspection.GetManagedIncremental(),
+			CursorStart:        inspection.GetCursorStart(),
 			Schema:             schemaFromProto(inspection.GetName(), inspection.GetSchema()),
 			Partitions:         inspection.GetPartitions(),
 		})

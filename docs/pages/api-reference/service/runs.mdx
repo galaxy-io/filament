@@ -15,16 +15,18 @@ version. Its messages are defined in `protos/ingestion/v1/runs.proto`.
 | `ListRuns` | List runs with status and time-window filters |
 | `GetRun` | Read one run and its per-resource progress |
 | `TailRun` | Stream current and live run events |
-| `SignalRun` | Pause or resume a run; cancel bounded work or stop continuous execution |
+| `SignalRun` | Pause or resume a run. Cancel bounded work or stop continuous execution |
 
 ## RunPipeline
+
+When saved progress may be incompatible, the RPC returns `failed_precondition` with one `StreamContinuityReview` detail per affected route. Each detail includes the route, reason and a token. After explicit approval, retry the same request with all reviewed tokens in `new_generation_tokens`. This requires pipeline update permission and starts new generations for those routes. If the stream or proposed configuration changes, review the latest request again.
 
 One call may produce several runs. A graph that fans one source out to two sinks
 has two routes, so the response contains two `edge_runs`, each keyed by its
 `pipeline_edge_key`.
 
 `client_token` distinguishes retry from intent. Reuse the token when retrying the
-same user action; choose a new token for a deliberate rerun. The token contributes
+same user action. Choose a new token for a deliberate rerun. The token contributes
 to stable run IDs, preventing a transport retry from dispatching duplicates.
 
 `worker_configuration` overrides pipeline worker settings field by field. The
@@ -49,18 +51,18 @@ change stream route runs all of its resources or none.
 this start. Omit it to inherit the pipeline setting. False isolates a failed
 resource and lets the others commit. True stops the run at the first resource
 failure. Change stream routes and continuous runs always stop. See
-[Runs and recovery](/pages/guides/concepts/runs-and-recovery#resource-failure-isolation).
+[Runs and recovery](/pages/reference/run-lifecycle#resource-failure-isolation).
 
-A zero value asks the engine or sink to choose its normal default:
+A zero value asks the engine or sink to choose its normal default.
 
 | Field | Current behavior |
 |---|---|
 | `batch_max_rows` | Maximum rows in an Arrow batch |
-| `batch_max_bytes` | Approximate byte limit used while building an Arrow batch |
-| `snapshot_parallelism` | Writer-pool size and source snapshot planning hint; forced to one for ordered/checkpointed routes |
-| `checkpoint_every` | Written batches between eligible checkpoint saves; default 25 |
-| `fetch_size` | Stored for the run; not currently consumed by the engine |
-| `rate_limit` | Stored for the run; not currently consumed by the engine |
+| `batch_max_bytes` | Approximate byte limit used while building an Arrow batch. Defaults to the sink's preference, or 64 MiB when the sink has none |
+| `snapshot_parallelism` | Writer-pool size and source snapshot planning hint. Forced to one for ordered/checkpointed routes |
+| `checkpoint_every` | Written batches between eligible checkpoint saves. Default 25 |
+| `fetch_size` | Stored for the run. Not currently consumed by the engine |
+| `rate_limit` | Stored for the run. Not currently consumed by the engine |
 
 ## Status and recovery
 
@@ -84,7 +86,7 @@ the route must meet the safe-resume rules. See
 [Runs and recovery](/pages/guides/concepts/runs-and-recovery) for those boundaries.
 
 Continuous runs also expose `execution_mode` and `execution_status`. The latter
-separates the requested state from what the worker is doing: an execution can
+separates the requested state from what the worker is doing. An execution can
 be draining toward a pause, retrying, or blocked even while the logical run
 remains active. Its record and byte totals reflect certified epochs, and
 `last_committed_at` records the latest saved commit. See
@@ -103,8 +105,18 @@ creates the next run in advance and promotes it to requested at fire time.
 
 ## GetRun
 
+Set `include_schema_history` to read source, expected output and inspected
+destination schemas. A prepared schema does not guarantee a successful write.
+The `pending_resources` list identifies tables held for approval. Those tables
+do not consume the resource failure limit.
+
 Returns `RunSnapshot` with run-level status, record and byte totals, errors,
 lifecycle timestamps, connection IDs, worker usage, and per-resource progress.
+
+`altered_values` counts the values the run changed to fit the destination's
+types. Each resource repeats the count and breaks it down in `conformed`, one
+entry per column and rule. See
+[type conformance](/pages/guides/concepts/conformance) for the rules.
 
 The protobuf also contains `at_seq`, but the current `GetRun` implementation does
 not populate it, so clients should treat it as zero/reserved rather than as a
@@ -118,29 +130,32 @@ type, resource, monotonic sequence, and relevant measurements.
 With `should_replay`, the server first synthesizes events from stored resource
 progress and marks them `is_replay: true`, then forwards live facts. This helps a
 reconnecting client render current progress before new events arrive. The stream
-closes after a terminal or paused/canceled event. An event bus is required;
-without one the RPC returns `failed_precondition`.
+closes after a terminal or paused/canceled event. An event bus is required.
+Without one the RPC returns `failed_precondition`.
 
 ## SignalRun
 
 For bounded runs, send `PAUSE`, `RESUME`, or `CANCEL` with a `run_id`. An optional `tenant_id` is
 checked against the run when present.
 
-The allowed transition depends on current state:
+The allowed transition depends on current state.
 
-- requested runs can be paused or canceled without worker coordination;
-- running pause/cancel requests wait for the worker to acknowledge its safe
-  commit or abort boundary;
-- paused and partial runs can be resumed to requested or canceled; and
+- requested runs can be paused or canceled without worker coordination.
+- Running pause/cancel requests wait for the worker to acknowledge its safe
+  commit or abort boundary.
+- Paused and partial runs can be resumed to requested or canceled. And
 - repeated signals that already match the intended state are idempotent where
   safe, while invalid transitions return `failed_precondition`.
 
-Running signals require both an event bus and datastore support for atomic run
-transitions. A request may also end with `deadline_exceeded` or `canceled` while
-waiting for worker acknowledgement.
+Signals require an event bus. The control plane's tracker applies a pause,
+resume, or cancel that needs no worker, and the call returns once the tracker
+has applied it, so it waits for a running control plane. A request may also end with
+`deadline_exceeded` or `canceled` while waiting for the tracker or for worker
+acknowledgement. A command the tracker has not reached yet is still applied
+unless the run has moved on.
 
 Continuous runs accept `PAUSE`, `RESUME`, and `STOP`. These update the desired
 state and return the current execution status while the worker responds.
-An optional `expected_revision` detects a conflicting control change; a stale
+An optional `expected_revision` detects a conflicting control change. A stale
 revision returns `aborted`. A stopped execution cannot be resumed and requires
 a new start.

@@ -20,6 +20,8 @@ api:
   specs:
     - openapi: ../api/openapi.json
       overrides: ./openapi-overrides.yml
+    - openapi: ../api/auth.openapi.json
+      overrides: ./auth-overrides.yml
 default-group: python
 groups:
   python:

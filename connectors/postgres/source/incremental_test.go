@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -19,16 +20,20 @@ func TestIncrementalCursorRequiresTimestamp(t *testing.T) {
 
 func TestIncrementalBoundsUsesCompoundStrictCursor(t *testing.T) {
 	cols := []pkColumn{{name: "updated_at", typ: "timestamptz"}, {name: "tenant", typ: "text"}, {name: "id", typ: "bigint"}}
-	where, args := incrementalBounds(cols, []string{"2026-08-01T00:00:00Z", "a", "4"}, []string{"2026-08-03T00:00:00Z", "z", "9"})
+	where, args := incrementalBounds(cols, []string{"2026-08-01T00:00:00Z", "a", "4"}, []string{"2026-08-03T00:00:00Z", "z", "9"}, false)
 	if len(args) != 6 {
 		t.Fatalf("args = %v", args)
 	}
 	if where == "" {
 		t.Fatal("empty bounds")
 	}
-	_, args = incrementalBounds(cols, []string{"2026-07-31T23:55:00Z"}, []string{"2026-08-03T00:00:00Z", "z", "9"})
-	if len(args) != 4 {
-		t.Fatalf("lookback args = %v", args)
+	where, args = incrementalBounds(cols, []string{"2026-07-31T23:55:00Z"}, []string{"2026-08-03T00:00:00Z", "z", "9"}, false)
+	if len(args) != 4 || !strings.Contains(where, `t."updated_at" >= $1::timestamptz`) {
+		t.Fatalf("lookback bounds = %s %v", where, args)
+	}
+	where, _ = incrementalBounds(cols, []string{"2026-07-31T23:55:00Z"}, []string{"2026-08-03T00:00:00Z", "z", "9"}, true)
+	if !strings.Contains(where, `t."updated_at" > $1::timestamptz`) {
+		t.Fatalf("start bounds = %s", where)
 	}
 }
 

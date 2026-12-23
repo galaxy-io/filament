@@ -44,7 +44,10 @@ const getEdgeConfigKey = ({
   destinationResource,
 }: PipelineCanvasEdgeData): string =>
   `${JSON.stringify(destinationResource ?? "")}|${readMode}|${writeMode}|${cursors
-    .map((cursor) => `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}`)
+    .map(
+      (cursor) =>
+        `${cursor.resource}:${cursor.field}:${cursor.lookbackSeconds}:${JSON.stringify(cursor.start)}`,
+    )
     .sort()
     .join(";")}|${JSON.stringify(
     (columns ?? [])

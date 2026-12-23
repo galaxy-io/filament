@@ -3,13 +3,15 @@
 package sqlserver_test
 
 import (
-	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
@@ -87,12 +89,23 @@ func TestSQLServerCDC(t *testing.T) {
 		resource, id string
 		op           filament.Operation
 	}
-	// changes lists the data rows in emission order.
-	changes := func(out *testutil.CollectSink) []change {
-		data := slices.Clone(testutil.DataRecords(out.Records))
-		slices.SortStableFunc(data, func(a, b testutil.Record) int { return cmp.Compare(a.Seq, b.Seq) })
+	// changes lists the data rows in the order the sink received them. Each
+	// collected writer flushes every row as it ends, and replay emits every
+	// table's changes from one merged stream, so that order is emission
+	// order across tables. It fails when a change row's Seq goes backwards.
+	// Snapshot rows carry no Seq and run concurrently, so callers only count
+	// them.
+	changes := func(t *testing.T, out *testutil.CollectSink) []change {
+		t.Helper()
 		var got []change
-		for _, r := range data {
+		var last uint64
+		for _, r := range testutil.DataRecords(out.Records) {
+			if r.Seq > 0 {
+				if r.Seq < last {
+					t.Fatalf("%s %s emitted with seq %d after seq %d", r.Resource, r.ID, r.Seq, last)
+				}
+				last = r.Seq
+			}
 			got = append(got, change{r.Resource, r.ID, r.Op})
 		}
 		return got
@@ -113,10 +126,33 @@ func TestSQLServerCDC(t *testing.T) {
 	// tables and capture instances earlier ones leave behind, so run the test
 	// as a whole rather than one subtest with -run.
 
+	// Change tables do not record the rows a partition switch moves, so
+	// capture the source enables refuses one.
+	t.Run("managed capture blocks partition switches", func(t *testing.T) {
+		exec(t,
+			"CREATE PARTITION FUNCTION parted_fn (bigint) AS RANGE LEFT FOR VALUES (100)",
+			"CREATE PARTITION SCHEME parted_scheme AS PARTITION parted_fn ALL TO ([PRIMARY])",
+			"CREATE TABLE dbo.parted (id bigint PRIMARY KEY, v int NOT NULL) ON parted_scheme (id)",
+			"CREATE TABLE dbo.parted_out (id bigint PRIMARY KEY, v int NOT NULL)",
+			"INSERT INTO dbo.parted VALUES (1, 1), (200, 2)",
+		)
+		extract(t, configure(t, nil), filament.ChangeExtractOpts{Resources: []string{"parted"}})
+		var switching bool
+		if err := ms.DB.QueryRowContext(ctx, "SELECT partition_switch FROM cdc.change_tables WHERE source_object_id = OBJECT_ID('dbo.parted')").Scan(&switching); err != nil || switching {
+			t.Fatalf("partition_switch = %v, %v", switching, err)
+		}
+		_, err := ms.DB.ExecContext(ctx, "ALTER TABLE dbo.parted SWITCH PARTITION 1 TO dbo.parted_out")
+		// CDC's DDL trigger raises the refusal, and the batch then aborts.
+		var sqlErr mssql.Error
+		if !errors.As(err, &sqlErr) || !slices.ContainsFunc(sqlErr.All, func(e mssql.Error) bool { return e.Number == 22843 }) {
+			t.Fatalf("partition switch of a table the source captures = %v, want error 22843", err)
+		}
+	})
+
 	t.Run("snapshot, then changes in commit order across tables", func(t *testing.T) {
 		src := configure(t, nil) // manage_capture enables both tables
 		first := extract(t, src, filament.ChangeExtractOpts{Resources: resources})
-		if got := changes(first); len(got) != 3 {
+		if got := changes(t, first); len(got) != 3 {
 			t.Fatalf("snapshot rows = %v", got)
 		}
 		cps := checkpoints(t, first, resources...)
@@ -140,12 +176,12 @@ func TestSQLServerCDC(t *testing.T) {
 			{"accounts", "10", filament.OpInsert},
 			{"ledger", "1\x1fopen", filament.OpDelete},
 		}
-		if got := changes(second); !slices.Equal(got, want) {
+		if got := changes(t, second); !slices.Equal(got, want) {
 			t.Fatalf("changes = %v\nwant      %v", got, want)
 		}
 
 		idle := extract(t, src, filament.ChangeExtractOpts{Resources: resources, Checkpoints: checkpoints(t, second, resources...)})
-		if got := changes(idle); len(got) != 0 {
+		if got := changes(t, idle); len(got) != 0 {
 			t.Fatalf("resumed cycle re-read %v", got)
 		}
 	})
@@ -278,7 +314,7 @@ func TestSQLServerCDC(t *testing.T) {
 		captured(t)
 		out := extract(t, src, filament.ChangeExtractOpts{Resources: pair, Checkpoints: checkpoints(t, base, pair...)})
 		want := []change{{"rot_a", "1", filament.OpInsert}, {"rot_b", "1", filament.OpInsert}}
-		if got := changes(out); !slices.Equal(got, want) {
+		if got := changes(t, out); !slices.Equal(got, want) {
 			t.Fatalf("changes = %v, want %v", got, want)
 		}
 	})
@@ -303,7 +339,7 @@ func TestSQLServerCDC(t *testing.T) {
 		}
 		captured(t)
 		out := extract(t, src, filament.ChangeExtractOpts{Resources: wide, Checkpoints: checkpoints(t, base, wide...)})
-		if got := changes(out); !slices.Equal(got, want) {
+		if got := changes(t, out); !slices.Equal(got, want) {
 			t.Fatalf("changes = %v, want %v", got, want)
 		}
 	})

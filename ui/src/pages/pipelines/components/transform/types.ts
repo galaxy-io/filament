@@ -90,12 +90,6 @@ export type TransformEditableStep = Exclude<TransformStep, { kind: TransformStep
 export type TransformRenameStep = Extract<TransformStep, { kind: TransformStepKind.RENAME }>;
 export type TransformDropStep = Extract<TransformStep, { kind: TransformStepKind.DROP }>;
 export type TransformComputeStep = Extract<TransformStep, { kind: TransformStepKind.COMPUTE }>;
-export interface TransformAlchemyReturnMessage {
-  request: string;
-  functionId: string;
-  version: number;
-}
-
 export type TransformAlchemyStep = Extract<TransformStep, { kind: TransformStepKind.ALCHEMY }>;
 
 export enum TransformActionKind {
@@ -114,6 +108,12 @@ export type TransformAction =
   | { kind: TransformActionKind.COPY }
   | { kind: TransformActionKind.LITERAL; literalKind: TransformLiteralKind }
   | { kind: TransformActionKind.FUNCTION; fn: TransformFunction["name"] };
+
+export enum TransformResultKind {
+  ADD = "ADD",
+  REPLACE = "REPLACE",
+  REMOVE = "REMOVE",
+}
 
 export interface PipelineTransformFieldsDraft {
   id: TransformStep["id"] | null;

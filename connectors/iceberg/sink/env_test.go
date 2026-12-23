@@ -37,7 +37,7 @@ type testEnv struct {
 	schema rowmodel.Schema
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+func newTestEnv(t testing.TB) *testEnv {
 	t.Helper()
 	dir, err := os.MkdirTemp(t.TempDir(), "iceberg")
 	if err != nil {

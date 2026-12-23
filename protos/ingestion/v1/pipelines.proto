@@ -60,6 +60,19 @@ message PipelineEdge {
   // edge may configure only its own resource. An omitted resource uses the
   // sink's defaults.
   repeated ResourceSinkConfig sink_configs = 12;
+  // An opt-in glob on a named route. The named table stays selected.
+  string include_pattern = 13;
+  // Report matching unselected tables without admitting them.
+  bool review_matches = 14;
+  repeated string ignored_tables = 15;
+  // Review controls apply only to this named table, never to wildcard matches.
+  bool review_schema = 16;
+  map<string, string> approved_changes = 17;
+  repeated string keep_limits = 18;
+  repeated string retain_columns = 19;
+  map<string, string> column_types = 20;
+  bool hourly_schema_check = 21;
+  map<string, string> rejected_changes = 22;
 }
 
 message ResourceSinkConfig {
@@ -82,6 +95,9 @@ message ResourceCursorConfig {
   string resource = 1;
   string field = 2;
   int64 lookback_seconds = 3;
+  // start is a cursor value in the source's text form. When set, the first run
+  // reads only rows whose cursor is greater than it instead of backfilling.
+  string start = 4;
 }
 
 message PipelineGraph {
@@ -127,6 +143,10 @@ message Pipeline {
   // completed with failed resources. Change-stream routes always stop.
   // Pipelines created before this setting existed are true.
   optional bool fail_on_error = 17;
+  // disable_conformance fails a resource on the first value the sink's types
+  // cannot store. False alters such a value to its best fit and counts it on
+  // the run. Lossless changes, such as widening an integer, always apply.
+  optional bool disable_conformance = 18;
 }
 
 // PipelineScheduleConfig is the client-owned portion of a pipeline's schedule.
@@ -164,6 +184,12 @@ message CreatePipelineRequest {
   ExecutionMode execution_mode = 5;
   // Defaults to false, which isolates resource failures in bounded runs.
   bool fail_on_error = 6;
+  // graph is the first version, saved with the pipeline so a caller who may
+  // create but not update a pipeline is never left with an empty one. Omit it
+  // to create the pipeline with no version.
+  PipelineGraph graph = 7;
+  // Defaults to false, which fits values to the sink's types and counts them.
+  bool disable_conformance = 8;
 }
 
 message CreatePipelineResponse {
@@ -192,6 +218,7 @@ message UpdatePipelineScheduleResponse {
 message CreatePipelineVersionRequest {
   string pipeline_id = 1;
   PipelineGraph graph = 2;
+  string expected_version_id = 3;
 }
 
 message CreatePipelineVersionResponse {
@@ -207,6 +234,8 @@ message UpdatePipelineRequest {
   ExecutionMode execution_mode = 5;
   // Omit to preserve the saved setting.
   optional bool fail_on_error = 6;
+  // Omit to preserve the saved setting.
+  optional bool disable_conformance = 7;
 }
 
 message UpdatePipelineResponse {

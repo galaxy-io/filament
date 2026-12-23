@@ -6,8 +6,6 @@ import type { ConnectorSpec } from "@/gen/ingestion/v1/connectors_pb";
 
 import { getConnectorVersionPrefix } from "@/components/connections/utils";
 
-import { CreateConnectionSelectorShelf } from "@/pages/connections/components/create/types";
-
 import { createFilamentFlowSearch } from "@/module/paths";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 import { createFilamentFlowCloseSearch } from "@/module/utils";
@@ -21,13 +19,6 @@ export const getConnectorVersions = (family: ConnectorSpec, catalog: ConnectorSp
           candidate.name.startsWith(getConnectorVersionPrefix(family)),
       )
     : [];
-
-export const isConnectorOnShelf = (
-  connector: ConnectorSpec,
-  shelf: CreateConnectionSelectorShelf,
-): boolean => {
-  return shelf === CreateConnectionSelectorShelf.ALL || connector.isPreview;
-};
 
 const addConnectionToFlowSeed = (
   search: FilamentLayoutSearch,

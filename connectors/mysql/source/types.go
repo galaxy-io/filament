@@ -6,6 +6,7 @@ package mysql
 // appends into a row. A type absent from the table travels as utf8.
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -88,6 +90,18 @@ func typeFor(dataType, fullType string) mysqlType {
 	default: // char, varchar, text, year, and anything else
 		return mysqlType{logical: rowmodel.LogicalString, parse: parseText}
 	}
+}
+
+// withCharset gives a text column's type the binlog renderer that decodes its
+// character set to UTF-8. Only the character and text types carry their bytes in
+// the column's character set. An enum or set takes its members from the
+// declaration, which MySQL reports as UTF-8, and the binary types stay raw.
+func withCharset(t mysqlType, dataType, charset string) mysqlType {
+	switch strings.ToLower(dataType) {
+	case "char", "varchar", "tinytext", "text", "mediumtext", "longtext":
+		t.binlog = binlogText(charset)
+	}
+	return t
 }
 
 // members reads the quoted member list of an enum(...) or set(...) declaration.
@@ -322,7 +336,7 @@ func zeroInDate(text []byte) bool {
 // meaning, land as null.
 func parseDate(w arrowbatch.RowWriter, text []byte) error {
 	if zeroInDate(text) && (len(text) == len("2006-01-02") || text[len("2006-01-02")] == 'T') {
-		w.Null()
+		w.NullBecause(conform.RuleTemporalZero)
 		return nil
 	}
 	// Prepared statements use MySQL's binary protocol. go-sql-driver/mysql
@@ -348,7 +362,7 @@ func parseDate(w arrowbatch.RowWriter, text []byte) error {
 // month or day), lands as null.
 func parseDatetime(w arrowbatch.RowWriter, text []byte) error {
 	if strings.HasPrefix(string(text), "0000-00-00") || zeroInDate(text) {
-		w.Null()
+		w.NullBecause(conform.RuleTemporalZero)
 		return nil
 	}
 	// Prepared-statement rows are typed by the driver and render as RFC3339 on
@@ -374,13 +388,47 @@ func parseDatetime(w arrowbatch.RowWriter, text []byte) error {
 	return nil
 }
 
-// parseTime reads "[-]HH:MM:SS[.ffffff]" as microseconds; a negative value
-// has no time-of-day form and is rejected, as is a value past a day.
+// parseTime reads "[-]HH:MM:SS[.ffffff]" as microseconds. A MySQL TIME is a
+// duration of up to 838 hours either side of zero. One outside the day has no
+// time-of-day form, so it lands as null and is counted. Text that is not a
+// TIME at all is an error.
 func parseTime(w arrowbatch.RowWriter, text []byte) error {
 	us, rest, err := arrowtext.ReadTimeOfDay(text)
 	if err != nil || len(rest) != 0 || us >= arrowtext.MicrosPerDay {
-		return fmt.Errorf("time %q is not a time of day", text)
+		if !isDuration(text) {
+			return fmt.Errorf("time %q is not a time", text)
+		}
+		w.NullBecause(conform.RuleTimeRange)
+		return nil
 	}
 	w.Time(us)
 	return nil
+}
+
+// isDuration reports whether text has the shape of a MySQL TIME,
+// "[-]H{2,3}:MM:SS[.f{1,6}]" with minutes and seconds below 60.
+func isDuration(text []byte) bool {
+	text = bytes.TrimPrefix(text, []byte("-"))
+	hours := bytes.IndexByte(text, ':')
+	if hours < 2 || hours > 3 || !allDigits(text[:hours]) {
+		return false
+	}
+	rest := text[hours:]
+	if len(rest) < 6 || rest[3] != ':' || !allDigits(rest[1:3]) || !allDigits(rest[4:6]) || rest[1] > '5' || rest[4] > '5' {
+		return false
+	}
+	frac := rest[6:]
+	if len(frac) == 0 {
+		return true
+	}
+	return frac[0] == '.' && len(frac) >= 2 && len(frac) <= 7 && allDigits(frac[1:])
+}
+
+func allDigits(text []byte) bool {
+	for _, c := range text {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(text) > 0
 }

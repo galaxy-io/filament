@@ -18,6 +18,8 @@ type streamWriter struct {
 	resource string
 	inRow    bool
 	closed   bool
+	// wrote says the epoch holds rows of the resource.
+	wrote bool
 }
 
 func (w *streamWriter) beforeWrite() bool {
@@ -42,12 +44,19 @@ func (w *streamWriter) beforeWrite() bool {
 	}
 	w.in.active = w
 	w.inRow = true
+	w.wrote = true
 	return true
 }
 
 func (w *streamWriter) Null() {
 	if w.beforeWrite() {
 		w.RowWriter.Null()
+	}
+}
+
+func (w *streamWriter) NullBecause(rule string) {
+	if w.beforeWrite() {
+		w.RowWriter.NullBecause(rule)
 	}
 }
 

@@ -1,11 +1,13 @@
 name: "CI: Labeler"
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 jobs:
   label:
+    # A fork's pull request gets a read-only token and cannot be labeled.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read

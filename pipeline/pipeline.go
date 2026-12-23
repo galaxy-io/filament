@@ -35,6 +35,10 @@ import (
 // defaultBatchRows is used when Config.Options.BatchMaxRows is unset.
 const defaultBatchRows = 8_192
 
+// defaultBatchBytes is used when neither Config.Options.BatchMaxBytes nor the
+// sink states a limit, so wide rows cannot grow a batch without bound.
+const defaultBatchBytes = 64 << 20
+
 // defaultFlushInterval bounds how long a partial batch waits before flushing.
 const defaultFlushInterval = time.Second
 
@@ -46,7 +50,9 @@ type Config struct {
 	MessageSchemaPolicy schemadrift.Policy
 	MessageSchemas      map[string]schemadrift.MessageLayout
 	// PrepareSchema runs once per admitted resource layout, on the writer,
-	// before its first Apply. Live message layouts change only between epochs.
+	// before its first Apply, with the layout the sink receives: after the
+	// transform, CDC history and lineage. Live message layouts change only
+	// between epochs.
 	PrepareSchema func(context.Context, string, rowmodel.Schema) error
 	Tenant        filament.TenantID
 	Run           filament.RunID
@@ -70,6 +76,9 @@ type Config struct {
 	// Failures decides whether a resource-scoped failure quarantines its
 	// resource or stops the run. The zero value stops the run.
 	Failures FailurePolicy
+	// Conformance fits every batch to the sink's types before it is written.
+	// Nil leaves batches as the source, or the transform, produced them.
+	Conformance *Conformance
 }
 
 // FunctionBatch sizes and parallelizes alchemy calls; zero fields take the defaults.
@@ -107,6 +116,10 @@ type Pipeline struct {
 	batchCh     chan queuedBatch
 	transformCh chan queuedBatch
 	stream      *streamInlet
+	// knownNew maps the resources whose rows a KnownNewKeys control marked in
+	// the open source transaction to its landing. Only the stream's single
+	// writer touches it.
+	knownNew map[string]string
 
 	registryMu    sync.Mutex
 	schemas       map[string]registeredSchema
@@ -130,6 +143,8 @@ type Pipeline struct {
 	twg      sync.WaitGroup // transformer pool; the writer channel closes after these
 	errVal   atomic.Pointer[error]
 
+	conformance *Conformance
+
 	policy           FailurePolicy
 	gateMu           sync.Mutex
 	gates            map[string]*resourceGate
@@ -152,6 +167,9 @@ func New(cfg Config) *Pipeline {
 	bytes := cfg.Options.BatchMaxBytes
 	if bytes <= 0 {
 		bytes = sinkCapabilities.PreferredBatchBytes
+	}
+	if bytes <= 0 {
+		bytes = defaultBatchBytes
 	}
 	ivl := cfg.FlushInterval
 	if ivl <= 0 {
@@ -202,6 +220,7 @@ func New(cfg Config) *Pipeline {
 		done:             make(chan struct{}),
 		tickStop:         make(chan struct{}),
 		tickDone:         make(chan struct{}),
+		conformance:      cfg.Conformance,
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
 	}

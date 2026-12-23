@@ -31,7 +31,11 @@ func (p *Pipeline) BindEpoch(ref filament.EpochRef) error {
 	in.epochWritten = false
 	in.completed = make(filament.DomainPositions)
 	in.epochRows, in.epochBytes = 0, 0
+	in.epochConformed = make(map[string][]filament.ConformedValues)
 	in.epochResources = make(map[string]streamproof.ResourceTotals)
+	for _, w := range in.writers {
+		w.wrote = false
+	}
 	return nil
 }
 
@@ -52,5 +56,6 @@ func (p *Pipeline) SealEpoch() (filament.EpochCompletion, error) {
 		return filament.EpochCompletion{}, filament.ErrIncompleteCoverage
 	}
 	in.sealed = true
-	return streamproof.NewWithMessageSchemas(in.epoch.Binding(), in.completed, in.epochRows, in.epochBytes, in.epochResources, p.messageSchemas), nil
+	proof := streamproof.NewWithMessageSchemas(in.epoch.Binding(), in.completed, in.epochRows, in.epochBytes, in.epochResources, p.messageSchemas)
+	return streamproof.WithConformance(proof, in.epochConformed), nil
 }

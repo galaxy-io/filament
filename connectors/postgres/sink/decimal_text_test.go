@@ -10,6 +10,26 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 )
 
+func TestCopierReusesEquivalentSchemas(t *testing.T) {
+	tbl := table{idents: []string{`"v"`}, types: []string{"text"}}
+	var first *copier
+	for range 100 {
+		schema := arrow.NewSchema([]arrow.Field{{Name: "v", Type: arrow.BinaryTypes.String}}, nil)
+		builder := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+		rows := builder.NewRecordBatch()
+		builder.Release()
+		c, err := tbl.copierFor(rows)
+		rows.Release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first != nil && first != c {
+			t.Fatal("rebuilt renderer for equivalent schema")
+		}
+		first = c
+	}
+}
+
 func TestCopierDecimalText(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -49,7 +69,7 @@ func TestCopierDecimalText(t *testing.T) {
 			if copier.binary {
 				t.Fatal("array column must force text COPY")
 			}
-			got, checksum := copier.encode(rows, 0, 4, false)
+			got, checksum := copier.encode(rows, 0, 4, false, nil)
 			want := tt.want + "\t{}\n-" + tt.want + "\t{}\n" + tt.zero + "\t{}\n\\N\t{}\n"
 			if string(got) != want {
 				t.Fatalf("COPY payload = %q, want %q", got, want)

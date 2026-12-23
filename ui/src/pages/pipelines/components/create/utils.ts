@@ -13,6 +13,8 @@ import {
   CreatePipelineModalStep,
 } from "@/pages/pipelines/components/create/types";
 import { PIPELINE_SCHEDULE_DEFAULT_STATE } from "@/pages/pipelines/components/schedule/constants";
+import { PIPELINE_SCHEMA_DEFAULT_MODE } from "@/pages/pipelines/components/schema/constants";
+import { isPipelineSchemaConnector } from "@/pages/pipelines/components/schema/rules";
 import { PIPELINE_WORKER_CONFIGURATION_DEFAULT_TEXT } from "@/pages/pipelines/components/worker/constants";
 
 export const createInitialCreatePipelineModalState = (): CreatePipelineModalState => ({
@@ -25,6 +27,7 @@ export const createInitialCreatePipelineModalState = (): CreatePipelineModalStat
   resourceSelection: {},
   resourceReadModes: {},
   resourceCursors: {},
+  resourceCursorStarts: {},
   resourceColumns: {},
   resourcePartitions: {},
   resourceWriteModes: {},
@@ -41,8 +44,21 @@ export const createInitialCreatePipelineModalState = (): CreatePipelineModalStat
   notifiers: [],
   workerConfiguration: PIPELINE_WORKER_CONFIGURATION_DEFAULT_TEXT,
   failOnError: false,
+  schemaMode: PIPELINE_SCHEMA_DEFAULT_MODE,
   isSubmitting: false,
 });
+
+export const getCreatePipelineSchemaNodeIds = ({
+  sourceConnection,
+  sinkConnections,
+}: Pick<CreatePipelineModalState, "sourceConnection" | "sinkConnections">): Set<
+  Connection["id"]
+> => {
+  const sinks = sinkConnections.filter((sink) => isPipelineSchemaConnector(sink.connector));
+  return sourceConnection && sinks.length && isPipelineSchemaConnector(sourceConnection.connector)
+    ? new Set([sourceConnection, ...sinks].map((connection) => connection.id))
+    : new Set();
+};
 
 export const isCreatePipelineModalConnectionSelectable = (
   connection: Connection,

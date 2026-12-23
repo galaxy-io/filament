@@ -342,6 +342,15 @@ eventBus:
   # @ignore
   kafka: {}
 
+latchkey:
+  # -- Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`.
+  # Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles.
+  mode: "off"
+  # -- Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`.
+  addr: ""
+  # -- Audience of the projected service account token the server calls Latchkey with.
+  tokenAudience: latchkey
+
 auth:
   # -- Enable authentication. Disabled leaves the API unauthenticated and every
   # request scoped to the default tenant.
@@ -419,6 +428,42 @@ auth:
       # `keycloak.existingSecret`, supply that key in the Secret instead.
       clientSecret: ""
 
+  proxy:
+    # -- Issuer of the gateway's signed assertions, stored as `AUTH_ISSUER`.
+    # Must equal their `iss` claim.
+    # @default -- required when `auth.type=proxy`
+    issuer: ""
+    # -- The gateway's signing keys as a JSON Web Key Set URL, stored as
+    # `AUTH_PROXY_JWKS_URL`.
+    # @default -- required when `auth.type=proxy`
+    jwksUrl: ""
+    # -- Audience every assertion must carry, stored as `AUTH_PROXY_AUDIENCE`.
+    # Give each deployment its own when one gateway signs for several without
+    # a tenant claim.
+    audience: filament
+    # -- The one tenant this deployment serves, stored as `AUTH_PROXY_TENANT`.
+    # Assertions for any other tenant are refused. Empty serves every tenant
+    # an assertion names.
+    tenant: ""
+    # -- Require each assertion to name the procedure it is used for, stored
+    # as `AUTH_PROXY_PROCEDURES`.
+    procedures: true
+    services:
+      # -- Issuer of the tokens workloads present when they call directly,
+      # past the gateway, such as the cluster's OIDC issuer, stored as
+      # `AUTH_PROXY_SERVICES_ISSUER`. Needs `auth.proxy.tenant`. Empty allows
+      # no direct callers.
+      issuer: ""
+      # -- That issuer's signing keys as a JSON Web Key Set URL, stored as
+      # `AUTH_PROXY_SERVICES_JWKS_URL`.
+      # @default -- required with `auth.proxy.services.issuer`
+      jwksUrl: ""
+      # -- Token subjects allowed to call, such as
+      # `system:serviceaccount:<namespace>:<name>`, stored comma-separated as
+      # `AUTH_PROXY_SERVICES_ALLOWED`.
+      # @default -- required with `auth.proxy.services.issuer`
+      allowed: []
+
 observability:
   otel:
     # -- OTLP endpoint metrics and traces are exported to, stored in the
@@ -443,12 +488,17 @@ observability:
 
 alchemy:
   # -- Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as
-  # `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables alchemy steps.
+  # `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables the alchemy source and alchemy steps.
   serverUrl: ""
   # -- Arrow bytes batched into one alchemy call, stored as `ALCHEMY_BATCH_MAX_BYTES`. Zero takes the 16 MiB default; at most 64 MiB.
   batchMaxBytes: 0
   # -- Alchemy calls a run keeps in flight, stored as `ALCHEMY_MAX_IN_FLIGHT`. Zero takes the default of 4.
   maxInFlight: 0
+  # -- Audience of the projected service account token every call to Alchemy carries, such as `alchemy`. Needs
+  # `alchemy.serverUrl`, the only address the token is sent to. Also needs `auth.enabled=false`, or `auth.type=proxy`
+  # with `auth.proxy.tenant`, because Alchemy answers the token in the one tenant it serves, which must be the same
+  # tenant. Empty sends no token.
+  tokenAudience: ""
 
 # Vendored Bitnami PostgreSQL configuration.
 # It is strongly recommended to use an external PostgreSQL instance in production.

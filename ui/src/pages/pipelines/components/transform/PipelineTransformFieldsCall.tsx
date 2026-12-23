@@ -32,6 +32,7 @@ import {
 import {
   createTransformChainCall,
   getTransformExprType,
+  hasTransformCallArguments,
 } from "@/pages/pipelines/components/transform/utils";
 
 interface PipelineTransformFieldsCallProps {
@@ -75,28 +76,34 @@ const PipelineTransformFieldsCall: FC<PipelineTransformFieldsCallProps> = ({
     onChange({ ...call, args });
   };
 
+  const picker = (
+    <PipelineTransformFieldsFunctionPicker
+      input={input}
+      inputType={inputType}
+      fn={call.fn}
+      onChange={(name) =>
+        onChange(
+          createTransformChainCall(
+            name,
+            call,
+            sameTypeInput,
+            functionsByName,
+            editor.columns,
+            rootColumn,
+          ),
+        )
+      }
+      isError={call.fn !== "" && editor.errors.has(path)}
+    />
+  );
+
+  if (!hasTransformCallArguments(fn, call)) return showFunction ? picker : null;
+
   return (
     <PipelineTransformFieldsBox>
       {showFunction && (
         <PipelineTransformFieldsRow variant={PipelineTransformFieldsRowVariant.STEP}>
-          <PipelineTransformFieldsFunctionPicker
-            input={input}
-            inputType={inputType}
-            fn={call.fn}
-            onChange={(name) =>
-              onChange(
-                createTransformChainCall(
-                  name,
-                  call,
-                  sameTypeInput,
-                  functionsByName,
-                  editor.columns,
-                  rootColumn,
-                ),
-              )
-            }
-            isError={call.fn !== "" && editor.errors.has(path)}
-          />
+          {picker}
         </PipelineTransformFieldsRow>
       )}
       {fn &&
@@ -104,8 +111,8 @@ const PipelineTransformFieldsCall: FC<PipelineTransformFieldsCallProps> = ({
           const spec = getTransformArgumentSpec(fn, position + 1);
           const repeat = position - fixedCount;
           const label = spec
-            ? `${spec.displayName || spec.name}${spec.isVariadic && repeat > 0 ? ` ${repeat + 1}` : ""}`
-            : `Extra ${position + 1}`;
+            ? `${spec.displayName || spec.name}${spec.isVariadic && repeat > 0 ? ` ${repeat + 1}` : ""}`.toLowerCase()
+            : `extra ${position + 1}`;
           const canRemove = (isVariadic && position > fixedCount) || spec === undefined;
           const argumentPath = getTransformArgumentPath(path, call, position);
           return (
@@ -116,7 +123,7 @@ const PipelineTransformFieldsCall: FC<PipelineTransformFieldsCallProps> = ({
               action={
                 canRemove ? (
                   <PipelineTransformFieldsRemoveButton
-                    label={`Remove ${label.toLowerCase()}`}
+                    label={`Remove ${label}`}
                     onClick={() =>
                       onChange({ ...call, args: call.args.filter((_, slot) => slot !== position) })
                     }
@@ -142,7 +149,7 @@ const PipelineTransformFieldsCall: FC<PipelineTransformFieldsCallProps> = ({
           <Button
             label={fn.variadicAddLabel || "Add value"}
             icon={PlusIcon}
-            variant={ButtonVariant.TERTIARY}
+            variant={ButtonVariant.SECONDARY}
             size={ButtonSize.SMALL}
             onClick={() => onChange({ ...call, args: [...call.args, TRANSFORM_EMPTY_EXPR] })}
             isDisabled={editor.isDisabled}

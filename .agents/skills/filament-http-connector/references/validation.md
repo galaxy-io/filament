@@ -27,6 +27,18 @@ cover date/dotted identifiers, absent versions, unsafe paths, and mismatches
 between the registry and YAML `api_version`. Fix all reported errors.
 They do not test the upstream API, response paths, permissions, or completeness.
 
+## Restructuring a manifest
+
+A pure reorganization, such as splitting a manifest into `includes`, must not
+change behavior, and the checks above cannot show that. Compose the new files
+with `manifest.ReadFS` from a throwaway test or script and compare the result
+with the original single file. Root keys and field sets should match exactly,
+and every resource should match by name. Then confirm the connection probe,
+the first top-level resource that is not a stream, export or webhook, is the
+same one. Grouping by family usually changes the resource order, which users
+see in discovery. Print the composed order and check that it still reads
+sensibly. Delete the throwaway code before committing.
+
 ## Review the API contract
 
 Do not write provider-specific tests for manifest-based API connectors. Check
@@ -88,7 +100,7 @@ generated artifacts, and stale claims about coverage or preview status.
 ## Live verification and completion
 
 When authorized credentials and account features are available, run a bounded
-read-only smoke test. Confirm the connection probe, a known record or period,
+read-only smoke test. Confirm the connection probe (a webhook-only source has none, so send it one real delivery instead), a known record or period,
 pagination, empty results, and selected optional resources. Compare IDs and
 counts where the upstream view supports it. Avoid a large account backfill just
 to prove connectivity, and never put credentials or customer data into fixtures.

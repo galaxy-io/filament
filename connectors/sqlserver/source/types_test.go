@@ -16,14 +16,15 @@ import (
 // recordingWriter renders each appended value as text.
 type recordingWriter struct{ vals []string }
 
-func (w *recordingWriter) add(v string)      { w.vals = append(w.vals, v) }
-func (w *recordingWriter) Null()             { w.add("null") }
-func (w *recordingWriter) Bool(v bool)       { w.add(fmt.Sprint("bool:", v)) }
-func (w *recordingWriter) Int16(v int16)     { w.add(fmt.Sprint("i16:", v)) }
-func (w *recordingWriter) Int32(v int32)     { w.add(fmt.Sprint("i32:", v)) }
-func (w *recordingWriter) Int64(v int64)     { w.add(fmt.Sprint("i64:", v)) }
-func (w *recordingWriter) Float32(v float32) { w.add(fmt.Sprint("f32:", v)) }
-func (w *recordingWriter) Float64(v float64) { w.add(fmt.Sprint("f64:", v)) }
+func (w *recordingWriter) add(v string)       { w.vals = append(w.vals, v) }
+func (w *recordingWriter) Null()              { w.add("null") }
+func (w *recordingWriter) NullBecause(string) { w.Null() }
+func (w *recordingWriter) Bool(v bool)        { w.add(fmt.Sprint("bool:", v)) }
+func (w *recordingWriter) Int16(v int16)      { w.add(fmt.Sprint("i16:", v)) }
+func (w *recordingWriter) Int32(v int32)      { w.add(fmt.Sprint("i32:", v)) }
+func (w *recordingWriter) Int64(v int64)      { w.add(fmt.Sprint("i64:", v)) }
+func (w *recordingWriter) Float32(v float32)  { w.add(fmt.Sprint("f32:", v)) }
+func (w *recordingWriter) Float64(v float64)  { w.add(fmt.Sprint("f64:", v)) }
 func (w *recordingWriter) Decimal(v decimal128.Num) {
 	w.add("dec:" + v.BigInt().String())
 }
@@ -202,14 +203,16 @@ func TestIntDecoderRejectsAWiderValue(t *testing.T) {
 
 func TestFloat32DecoderRejectsAWiderValue(t *testing.T) {
 	dec := floatDecoder(rowmodel.LogicalFloat32)
-	for _, v := range []float64{1.5, 3.4e38, math.Inf(1)} {
+	for _, v := range []float64{0, math.Copysign(0, -1), 1.5, -1.5, 3.4e38, 1e-38, math.Inf(1)} {
 		w := &recordingWriter{}
 		if err := dec(nil, w, binary.LittleEndian.AppendUint64(nil, math.Float64bits(v))); err != nil {
 			t.Errorf("%g rejected: %v", v, err)
 		}
 	}
-	if err := dec(nil, &recordingWriter{}, binary.LittleEndian.AppendUint64(nil, math.Float64bits(1e100))); err == nil {
-		t.Error("1e100 accepted as real")
+	for _, v := range []float64{1e100, -1e100, 1e-100, -1e-100} {
+		if err := dec(nil, &recordingWriter{}, binary.LittleEndian.AppendUint64(nil, math.Float64bits(v))); err == nil {
+			t.Errorf("%g accepted as real", v)
+		}
 	}
 }
 
@@ -254,6 +257,26 @@ func TestDecimalDecodersRejectAWiderColumn(t *testing.T) {
 	} {
 		if _, err := decoderFor(&tc.col, tc.field); (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want accepted %v", tc.name, err, tc.ok)
+		}
+	}
+}
+
+func TestTruncatedKeyType(t *testing.T) {
+	for _, tc := range []struct {
+		typ   string
+		scale int
+		want  bool
+	}{
+		{"datetime2", 7, true},
+		{"time", 7, true},
+		{"datetimeoffset", 7, true},
+		{"datetime2", 6, false},
+		{"time", 3, false},
+		{"datetime", 3, false},
+		{"int", 0, false},
+	} {
+		if got := truncatedKeyType(tc.typ, tc.scale); got != tc.want {
+			t.Errorf("truncatedKeyType(%s, %d) = %v, want %v", tc.typ, tc.scale, got, tc.want)
 		}
 	}
 }

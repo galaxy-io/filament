@@ -1,0 +1,91 @@
+resources:
+  - name: campaigns
+    path: /adaccounts/{ad_account_id}/campaigns
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.campaigns
+      unwrap: {variants: [campaign], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: string?
+      name: string?
+      status: string?
+      objective: string?
+      buy_model: string?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      daily_budget_micro: int64?
+      lifetime_spend_cap_micro: int64?
+      delivery_status: json?
+      creation_state: string?
+      objective_v2_properties: json?
+      measurement_spec: json?
+      product_properties: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      campaign_id: id
+  - name: ad_squads
+    path: /adaccounts/{ad_account_id}/adsquads
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+      return_placement_v2: "true"
+    response:
+      records: $.adsquads
+      unwrap: {variants: [adsquad], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      campaign_id: string?
+      name: string?
+      status: string?
+      type: string?
+      billing_event: string?
+      bid_strategy: string?
+      bid_micro: int64?
+      daily_budget_micro: int64?
+      lifetime_budget_micro: int64?
+      optimization_goal: string?
+      start_time: timestamptz?
+      end_time: timestamptz?
+      pixel_id: string?
+      delivery_status: json?
+      targeting: json?
+      placement_v2: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      ad_squad_id: id
+  - name: ads
+    path: /adaccounts/{ad_account_id}/ads
+    params:
+      ad_account_id: parent.ad_account_id
+    for_each: ad_accounts
+    query:
+      limit: "500"
+    response:
+      records: $.ads
+      unwrap: {variants: [ad], tag: sub_request_entity, remainder: sub_request}
+    primary_key: [id]
+    use_fields: [entity]
+    fields:
+      ad_account_id: {path: parent.ad_account_id, type: string}
+      ad_squad_id: string?
+      creative_id: string?
+      name: string?
+      status: string?
+      type: string?
+      render_type: string?
+      review_status: string?
+      review_status_reasons: json?
+      delivery_status: json?
+      raw: {path: $, type: json, mode: remainder}
+    capture:
+      ad_id: id

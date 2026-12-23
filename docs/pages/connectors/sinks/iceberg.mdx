@@ -18,19 +18,37 @@ catalog. Rows remain staged until their resource commits.
   route.
 </Warning>
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **Iceberg** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-sink-iceberg.png" alt="The Iceberg sink connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-iceberg --sink-connector iceberg
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 | --- | --- | --- | --- |
-| `catalog` | Connection | — | Required. Catalog connection object. See below. |
-| `catalog.provider` | Connection | — | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
-| `table.location_root` | Connection | — | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
+| `catalog` | Connection | | Required. Catalog connection object. See below. |
+| `catalog.provider` | Connection | | Required. `generic`, `rest`, `polaris`, or `lakekeeper`. |
+| `table.location_root` | Connection | | Optional object-storage root for new tables (e.g. `s3://bucket/warehouse`). Leave empty when the catalog assigns locations. |
 | `namespace` | Pipeline | `default` | Destination namespace, dot-separated |
-| `stage_buffer_limit_mb` | Pipeline | `256` | In-memory buffer threshold in MiB before upsert, delete, and merge runs spill to temp files |
+| `stage_buffer_limit_mb` | Pipeline | `256` | Memory budget in MiB. Upsert, delete, and merge tables share it for staged rows before they spill to temp files, and append and replace tables split a second budget of the same size for their open data files |
 | `commit_interval` | Pipeline | `1m` | How often a continuous run commits to the table. Longer intervals write fewer, larger files and snapshots. |
 | `commit_concurrency` | Pipeline | `8` | Append and replace tables committed at once, from 1 through 64. Upsert, delete, and merge tables commit one at a time |
 | `update_mode` | Pipeline, Table | `copy-on-write` | How new tables apply updates and deletes, `merge-on-read` or `copy-on-write`. Set it on the pipeline for every table, and on a table to override the pipeline. Existing tables keep their own setting. |
-| `partition_by` | Table | — | Partitions the table when the sink creates it. Each entry is a column or an Iceberg transform of one, such as `day(created_at)` or `bucket[16](id)`. Existing tables keep their partitioning. |
+| `partition_by` | Table | | Partitions the table when the sink creates it. Each entry is a column or an Iceberg transform of one, such as `day(created_at)` or `bucket[16](id)`. Existing tables keep their partitioning. |
 
 A `namespace` left empty is defaulted server-side to the normalized source
 connection name.
@@ -38,7 +56,7 @@ connection name.
 A field with the Table scope is set per resource on the pipeline edge, under
 `sink_configs`.
 
-Per provider, inside `catalog`:
+Per provider, inside `catalog`.
 
 | Provider | Fields |
 | --- | --- |
@@ -52,16 +70,16 @@ and `properties` is free-form, passed to iceberg-go. For `polaris`, `uri` is
 the REST endpoint (typically ending `/api/catalog`) and `warehouse` is the
 catalog name in Polaris. For `lakekeeper`, `uri` ends in `/catalog`.
 
-REST-style providers share an `auth` object:
+REST-style providers share an `auth` object.
 
 | Field | Default | Description |
 | --- | --- | --- |
 | `auth.type` | `none` | `none`, `bearer`, or `client_credentials` |
-| `auth.token` | — | Bearer token. Required for `bearer`. Secret. |
-| `auth.client_id` / `auth.client_secret` | — | Required for `client_credentials`. `client_secret` is secret. |
-| `auth.token_uri` | — | OAuth token endpoint. Empty uses the catalog's default. |
-| `auth.scope` | — | Optional OAuth scope (Polaris commonly uses `PRINCIPAL_ROLE:ALL`) |
-| `auth.audience` / `auth.resource` | — | Optional OAuth audience and resource indicators |
+| `auth.token` | | Bearer token. Required for `bearer`. Secret. |
+| `auth.client_id` / `auth.client_secret` | | Required for `client_credentials`. `client_secret` is secret. |
+| `auth.token_uri` | | OAuth token endpoint. Empty uses the catalog's default. |
+| `auth.scope` | | Optional OAuth scope (Polaris commonly uses `PRINCIPAL_ROLE:ALL`) |
+| `auth.audience` / `auth.resource` | | Optional OAuth audience and resource indicators |
 
 Data files go to the table's storage via the catalog's FileIO. The `s3`/`s3a`/
 `s3n`, `gs`, and `azure` schemes are supported. `TestConnection` loads the
@@ -69,12 +87,29 @@ catalog and lists namespaces.
 
 ## Supported write modes
 
-The sink supports full replace, append, and upsert; incremental upsert and
-delete; and CDC append and merge. Incremental delete can hard-delete rows from
+
+The sink supports full replace, append, and upsert. Incremental upsert and
+delete, and CDC append and merge. Incremental delete can hard-delete rows from
 Iceberg tables. See
 [replication modes](/pages/guides/concepts/replication-modes).
 
-## Table management
+## Table maintenance
+
+
+The sink does not expire snapshots, remove orphan files, or compact data
+files. The catalog or another engine has to do that work.
+
+| | |
+| --- | --- |
+| **Snapshots** | Grow with every commit. At the default `commit_interval` a continuous run adds up to 1,440 a day to each table that keeps receiving rows. A replace keeps the previous copy of the table on storage until its snapshot expires. |
+| **Small files** | Build up because each commit adds at least one file to every table it writes. A longer `commit_interval` writes fewer, larger files. |
+| **Equality deletes** | Collect in a `merge-on-read` table until something compacts them, and reads slow down as they grow. |
+| **Unreferenced files** | Are normal while a run is in progress. Append and replace files are written before their commit, which can be the whole run. A killed worker, a commit whose outcome is unclear, and a retried upsert, delete, or merge commit also leave files that no snapshot references. An orphan sweep must only remove files older than the longest run. Three days is the usual default. |
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Table management">
 
 `EnsureSchema` creates the namespace and the table with
 `write.format.default=parquet`, `write.metadata.delete-after-commit.enabled`,
@@ -84,7 +119,7 @@ Iceberg tables. See
 nullability changes, and drops are never applied. A resource whose name
 collides with Iceberg's reserved metadata names gets a `_` suffix.
 
-### Type mapping
+**Type mapping**
 
 | Logical type | Iceberg type |
 | --- | --- |
@@ -103,9 +138,10 @@ Primary key fields become the table's identifier fields.
 
 Array columns are written as their source's literal text. A table created by an older
 Filament version with a `list` column for the same source column must be
-recreated; commits fail on the type mismatch rather than rewriting the column.
+recreated. Commits fail on the type mismatch rather than rewriting the column.
 
-## Write mechanics and atomicity
+</Accordion>
+<Accordion title="Write mechanics and atomicity">
 
 Append and replace write each resource's batches to Parquet data files in the
 table's location while the run is in progress, and commit adds those files to
@@ -113,43 +149,69 @@ the table in one snapshot. Every 15 minutes the writer finishes its current file
 reloads the table, so long runs pick up fresh storage credentials from the
 catalog.
 
-Upsert, delete, and merge buffer each resource's Arrow batches and
-spill them to a compressed temporary file after `stage_buffer_limit_mb`. At
-commit, they write the buffered rows to Parquet and update the Iceberg table.
+A Parquet writer holds a whole row group in memory before writing it, and an
+append or replace table keeps its data file open from its first batch until
+the file rotates or commits. The run's append and replace tables split a
+`stage_buffer_limit_mb` budget between their open files, so each cuts row
+groups at its share of the budget, between 4 MiB and 64 MiB of Arrow data, or
+sooner when the table sets a lower `write.parquet.row-group-limit`. Memory for
+open files therefore stays near the budget however many tables a run writes,
+plus about a MiB per column per open file. A run with many tables writes
+smaller row groups. Rows much wider than a data file started with begin a new
+file, so the cut keeps up with the data. A partitioned table keeps one data
+file open per partition it has written, each with the table's share, so its
+memory grows with the partitions a run touches. `copy-on-write` rewrites use
+the table's own row group settings.
+
+Upsert, delete, and merge buffer each resource's Arrow batches in memory.
+Every table of a run shares one `stage_buffer_limit_mb` budget, and a table
+whose next batch does not fit spills its buffer to a compressed temporary
+file. At commit, they write the buffered rows to Parquet and update the
+Iceberg table.
+A spilled buffer also writes its key columns to a second file, and the sink
+finds each key's latest row and writes equality deletes from those keys alone.
+The surviving rows stream from the buffer to the Parquet writer in small
+slices, so a spilled buffer is never loaded into memory whole. Beyond the open
+writers, commit memory holds each distinct key once with its text, plus about
+one byte and one bit for every buffered row. A `copy-on-write` commit also
+holds a filter naming every touched key.
+
+A continuous merge table skips the buffer for the baseline rows a source
+marks as new keys, such as PostgreSQL's unchanged baseline rows. They are
+written to data files as they arrive and commit as an append. Each such commit
+records its window as `filament.baseline.landing`, in the snapshot summary and
+in the table properties, so a window read again after a restart is not appended
+twice. Expiring snapshots does not remove that guard. Leave the
+`filament.baseline` table properties in place while a baseline runs. A window
+that was committed and not yet certified when its snapshot expired can be
+ambiguous. If its data file was also rewritten by compaction or removed by a
+rollback, the run stops and asks for a resync of the table, because the rows
+may or may not be there.
+
+The first window of a merge table's baseline empties the table. Rows marked as
+new keys replace its contents in one catalog commit. Other rows, such as those of
+MySQL, SQL Server and transformed tables, merge after a snapshot that empties
+it, so a reader can briefly find the table empty. Append tables are never
+emptied.
 
 `EnsureSchema` is outside the stage. It may create the namespace or table, or
 commit add-only schema evolution, before extraction begins. Those catalog
 changes can therefore be visible even if the later run fails.
 
-Buffering validates operations against the bound mode:
+Buffering validates operations against the bound mode.
 
 - append rejects updates and deletes
 - replace rejects deletes
 - upsert, delete, and merge require key fields
 
 At commit, the sink reloads each table from the catalog so it uses current
-storage credentials, then opens one Iceberg transaction:
+storage credentials, then opens one Iceberg transaction.
 
-- **append** adds the data files written during the run.
-- **replace** removes every data file of the current snapshot and adds the
-  files written during the run, in one overwrite snapshot. On a format version
-  3 table the removal and the new files are two snapshots in one commit. A replace run that
-  produced **zero records still overwrites the table to empty**. An empty
-  source empties the destination. Under the table's default serializable
-  isolation, a data file another writer commits during the replace makes the
-  commit fail rather than survive it.
-- **upsert, delete, and merge** keep the latest operation for each key, then
-  update or delete matching rows. The table's write mode decides how.
-  `write.merge.mode` governs upsert and merge, and `write.delete.mode` governs
-  delete. Under `merge-on-read` the sink writes the surviving rows and an
-  equality delete for every touched key in one snapshot, so the cost follows
-  the change instead of the table. Under `copy-on-write`, the Iceberg default for tables the sink did not
-  create, it rewrites every data file that may hold a touched key.
-  The sink never compacts equality deletes into the data files, so run
-  compaction from the catalog or another engine. Partitioned tables, format version 1 tables, and tables
-  keyed on a floating-point column always use `copy-on-write`. A `copy-on-write`
-  write fails while the table still has delete files, because the rewrite
-  would bring the deleted rows back.
+| | |
+| --- | --- |
+| **append** | Adds the data files written during the run. |
+| **replace** | Removes every data file of the current snapshot and adds the files written during the run, in one overwrite snapshot. On a format version 3 table the removal and the new files are two snapshots in one commit. A replace run that produced **zero records still overwrites the table to empty**. An empty source empties the destination. Under the table's default serializable isolation, a data file another writer commits during the replace makes the commit fail rather than survive it. |
+| **upsert, delete, and merge** | Keep the latest operation for each key, then update or delete matching rows. The table's write mode decides how. `write.merge.mode` governs upsert and merge, and `write.delete.mode` governs delete. Under `merge-on-read` the sink writes the surviving rows and an equality delete for every touched key in one snapshot, so the cost follows the change instead of the table. Under `copy-on-write`, the Iceberg default for tables the sink did not create, it rewrites every data file that may hold a touched key. The sink never compacts equality deletes into the data files, so run compaction from the catalog or another engine. Partitioned tables, format version 1 tables, and tables keyed on a floating-point column always use `copy-on-write`. A `copy-on-write` write fails while the table still has delete files, because the rewrite would bring the deleted rows back. |
 
 Query engines must read equality deletes to see `merge-on-read` tables
 correctly. Trino and Spark read them. Check any other engine before setting `update_mode` to `merge-on-read`. For a table that already exists, compact its delete files,
@@ -177,7 +239,8 @@ exactly-once boundary across the route.
 A catalog that serializes writes, such as the SQL catalog on SQLite, needs a
 busy timeout in its connection string or `commit_concurrency` set to `1`.
 
-## Failure behavior
+</Accordion>
+<Accordion title="Failure behavior">
 
 `Abort` discards in-memory buffers and temporary spill files, and deletes data
 files an append or replace wrote before commit. If a commit was attempted, its files are
@@ -186,22 +249,5 @@ error. `Abort` does not undo
 namespace/table creation, schema evolution from `EnsureSchema`, or any resource
 transaction that committed before a later resource failed.
 
-## Table maintenance
-
-The sink does not expire snapshots, remove orphan files, or compact data
-files. The catalog or another engine has to do that work.
-
-- **Snapshots** grow with every commit. At the default `commit_interval` a
-  continuous run adds up to 1,440 a day to each table that keeps receiving
-  rows. A replace keeps the previous copy of the table on storage until its
-  snapshot expires.
-- **Small files** build up because each commit adds at least one file to every
-  table it writes. A longer `commit_interval` writes fewer, larger files.
-- **Equality deletes** collect in a `merge-on-read` table until something
-  compacts them, and reads slow down as they grow.
-- **Unreferenced files** are normal while a run is in progress. Append and
-  replace files are written before their commit, which can be the whole run.
-  A killed worker, a commit whose outcome is unclear, and a retried upsert,
-  delete, or merge commit also leave files that no snapshot references. An
-  orphan sweep must only remove files older than the longest run. Three days
-  is the usual default.
+</Accordion>
+</AccordionGroup>

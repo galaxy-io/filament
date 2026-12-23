@@ -65,7 +65,7 @@ const createOpenColumn = (hasSinkFields: boolean): TableColumn<CreatePipelineMod
   width: CREATE_PIPELINE_MODAL_COLUMN_WIDTH_OPEN,
   align: "right",
   cell: ({ row }) =>
-    row.isColumnSelectable || hasSinkFields ? (
+    row.hasDetails || hasSinkFields ? (
       <Icon
         component={CaretRightIcon}
         size={CREATE_PIPELINE_MODAL_OPEN_CARET_SIZE}
@@ -143,16 +143,16 @@ const CreatePipelineModalResourcesTable: FC<CreatePipelineModalResourcesTablePro
     });
 
   const handleRowClick = (row: CreatePipelineModalResourceRow) => {
-    if (!row.isColumnSelectable && !hasSinkFields) return;
+    if (!row.hasDetails && !hasSinkFields) return;
     onActiveResourceChange(row.name === activeRow?.name ? undefined : row.name);
   };
 
-  const hasColumnSelection = hasSinkFields || rows.some((row) => row.isColumnSelectable);
+  const hasDetails = hasSinkFields || rows.some((row) => row.hasDetails);
   const { webhook } = useConnectionWebhookSpec(sourceConnection);
   const isWebhookOnly = !!webhook && rows.every((row) => isWebhookResource(webhook, row.name));
   const columns = useMemo(() => {
     if (isWebhookOnly) return RESOURCE_COLUMNS_WEBHOOK;
-    if (!hasColumnSelection) {
+    if (!hasDetails) {
       return hasReadLevers ? RESOURCE_COLUMNS_WITH_LEVERS : RESOURCE_COLUMNS_BASE;
     }
     const openColumn = createOpenColumn(hasSinkFields);
@@ -163,7 +163,7 @@ const CreatePipelineModalResourcesTable: FC<CreatePipelineModalResourcesTablePro
     return hasReadLevers
       ? [...RESOURCE_COLUMNS_WITH_LEVERS, pinnedOpenColumn]
       : [...RESOURCE_COLUMNS_BASE, openColumn];
-  }, [hasReadLevers, hasColumnSelection, hasSinkFields, isWebhookOnly]);
+  }, [hasReadLevers, hasDetails, hasSinkFields, isWebhookOnly]);
 
   return (
     <FlexItem grow={1} basis={0} minHeight={0} fillWidth>
@@ -176,7 +176,7 @@ const CreatePipelineModalResourcesTable: FC<CreatePipelineModalResourcesTablePro
           isLoading={isLoading}
           value={selectedNames}
           onChange={handleSelectionChange}
-          onRowClick={hasColumnSelection ? handleRowClick : undefined}
+          onRowClick={hasDetails ? handleRowClick : undefined}
           activeRowId={activeRow?.name ?? null}
           emptyState={
             <Flex

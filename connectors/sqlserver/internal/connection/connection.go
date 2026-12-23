@@ -144,7 +144,7 @@ func (p Profile) authField(visible *filament.FieldCondition) filament.ConfigFiel
 	fields := []filament.ConfigField{
 		{Name: "type", Type: filament.FieldEnum, Required: true, Default: AuthSQL, Help: "Authentication method", Enum: p.authTypes()},
 		{Name: "username", Type: filament.FieldString, Required: true, VisibleWhen: when(AuthSQL), Help: p.Name() + " login"},
-		{Name: "password", Type: filament.FieldSecret, Required: true, VisibleWhen: when(AuthSQL), Help: p.Name() + " password"},
+		{Name: "password", PreservesContinuity: true, Type: filament.FieldSecret, Required: true, VisibleWhen: when(AuthSQL), Help: p.Name() + " password"},
 	}
 	if p == AzureSQL {
 		fields = append(fields,
@@ -190,7 +190,13 @@ func (p Profile) Resolve(cfg filament.Config) (Resolved, error) {
 	// which skips certificate checks. A connection timeout bounds the login
 	// exchange: without one the driver bounds only the dial, so a server that
 	// accepts the connection and never answers holds it past any deadline.
-	q := u.Query()
+	// u.Query drops a malformed pair, such as database=app%ZZ, without an
+	// error, and the driver would then sign in to the login's default
+	// database. The parse error can quote a secret, so it is not passed on.
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return Resolved{}, errors.New("parse connection: the connection URL has a malformed query parameter")
+	}
 	for key, value := range map[string]string{
 		"packet size":        strconv.Itoa(defaultPacketSize),
 		"app name":           appName,

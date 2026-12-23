@@ -109,6 +109,7 @@ var (
 	_ filament.ResumePlanner            = (*Source)(nil)
 	_ filament.IncrementalPlanner       = (*Source)(nil)
 	_ filament.CursorColumnProvider     = (*Source)(nil)
+	_ filament.CursorStartSource        = (*Source)(nil)
 	_ filament.ChangeSource             = (*Source)(nil)
 	_ filament.ChangeAcknowledger       = (*Source)(nil)
 	_ filament.ReplicationStreamPlanner = (*Source)(nil)

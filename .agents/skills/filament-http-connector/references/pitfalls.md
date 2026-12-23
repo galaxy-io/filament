@@ -18,6 +18,10 @@ All manifest paths below are relative to `connectors/http/manifests/`.
 | `stripe/2026-07-29.dahlia/manifest.yaml` | Basic auth with optional password, numeric event cursors |
 | `granola/v1/manifest.yaml` | Separate paginated transcripts, keyless repeated items, update-based note reads |
 | `gong/v2/manifest.yaml` | Account base URL, bulk POST reads, full-only data, exact empty-response rules, folder JSON arrays |
+| `servicetitan/v2/manifest.yaml` | Resources split into `includes` by API family, export endpoints with continuation tokens |
+| `snapchat_ads/v1/manifest.yaml` | Tagged entity unwrap, stats at several grains, async report jobs per ad account, shared `fields/` |
+| `reddit_ads/v3/manifest.yaml` | POST report bodies, daily reports that re-read a trailing window with `overlap_seconds` |
+| `meta_ads/v27.0/manifest.yaml` | Graph `paging.next`, fan-out over ad accounts, insights breakdowns as separate resources, throttle codes |
 
 These are implementation examples, not evidence for another company's API.
 Do not copy endpoint limits, auth scopes, headers, or timing assumptions across
@@ -99,6 +103,42 @@ setting is a cost to every user, so each one must unlock a table they want.
 - Do not request expiring media URLs or binary downloads by default just because
   the API supports them. Check whether durable data is returned, whether extra
   scope is required, and whether downloads fit the source's JSON model.
+
+## Reporting and analytics APIs
+
+Ads platforms and other metrics APIs share a set of traps.
+
+- Reported numbers change after the fact. Conversions are credited days or
+  weeks after the click, and platforms restate recent days. Re-read a trailing
+  window with `incremental.overlap_seconds` sized to the attribution window,
+  key rows on entity and date, and tell users to write in upsert mode.
+- Pin every request setting whose default depends on account settings, such as
+  attribution windows, currency or time zone, so numbers stay comparable.
+- Look for async report jobs before ruling a report out. `mode: export` creates
+  a job, polls it and reads the artifact. A fanned-out export reads one
+  artifact per parent, and `export.next` continues only top-level full reads.
+- Providers reject some breakdown and metric combinations. Give each breakdown
+  its own resource, and keep fields that the docs leave unclear in a separate
+  resource that is not selected by default, so one rejection cannot fail a core
+  table.
+- A static query value with the same name as `incremental.start_param` is
+  overwritten by the watermark. Do not set both.
+- A fanned-out child keeps one watermark across all parents.
+  `commit_on_complete` only applies to top-level paginated row cursors. Say in
+  the docs that a run failing partway can skip a slower parent, and that a full
+  read recovers it.
+- Templates have no current date, and the `default` filter only takes a quoted
+  literal. Use the provider's relative date presets or the watermark for
+  rolling windows instead of a config date in a template.
+
+## Benchmark against an established connector
+
+When Airbyte, Fivetran or a similar connector covers the product, compare its
+stream list with yours before calling coverage complete. For report streams
+also compare the metric and dimension lists. Add what is missing or record why
+it stays out, such as config-driven custom streams or endpoints the API has
+since retired. Their code shows scope, not the API contract. Confirm each
+addition against the provider's docs.
 
 ## Errors and runtime changes
 

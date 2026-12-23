@@ -14,7 +14,7 @@ import (
 
 // StartAttempt reserves immutable execution without dispatching a Job. A retry
 // of an admitted execution ID returns the original attempt without lease renewal.
-// Until destination fencing exists, every predecessor must have ended cleanly.
+// Every predecessor must have ended clean or been reaped.
 func (s *Store) StartAttempt(ctx context.Context, req filament.StartAttemptRequest) (filament.Attempt, error) {
 	if !validTTL(req.TTL) || req.TTL%time.Microsecond != 0 || req.ExecutionID == "" {
 		return filament.Attempt{}, errors.New("stream: execution ID and whole-microsecond TTL in [1us,24h] required")
@@ -53,7 +53,7 @@ func (s *Store) StartAttempt(ctx context.Context, req filament.StartAttemptReque
 		return filament.Attempt{}, filament.ErrVersionConflict
 	}
 	previous, err := q.GetLatestRouteAttempt(ctx, sqlcgen.GetLatestRouteAttemptParams{PipelineID: stream.PipelineID, Route: stream.RouteKey, TenantID: stream.TenantID})
-	if err == nil && previous.Termination.String != string(filament.AttemptClean) {
+	if err == nil && !filament.AttemptTermination(previous.Termination.String).AllowsTakeover() {
 		return filament.Attempt{}, filament.ErrTakeoverBlocked
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -145,14 +145,14 @@ func (s *Store) YieldAttempt(ctx context.Context, lease filament.LeaseToken) err
 	return err
 }
 
-// EndAttempt conditionally records termination for the latest route attempt.
-// Clean means the owner has already joined its work and proven native closure;
-// reaped/unproven declarations never authorize takeover. A retired generation's
-// still-current owner may record closure before its lease expires. Reaped and
-// unproven observations may also be recorded after expiry; neither grants takeover.
+// EndAttempt conditionally records the owner's termination for the latest route
+// attempt. Clean means the owner has already joined its work and proven native
+// closure. A retired generation's still-current owner may record closure before
+// its lease expires. Unproven may also be recorded after expiry and does not
+// grant takeover. Only ReapAttempt records reaped.
 func (s *Store) EndAttempt(ctx context.Context, req filament.EndAttemptRequest) error {
 	switch req.Termination {
-	case filament.AttemptClean, filament.AttemptReaped, filament.AttemptUnproven:
+	case filament.AttemptClean, filament.AttemptUnproven:
 	default:
 		return errors.New("stream: invalid termination")
 	}
@@ -175,6 +175,42 @@ func (s *Store) EndAttempt(ctx context.Context, req filament.EndAttemptRequest) 
 	}
 	if rows != 1 {
 		return filament.ErrLeaseExpired
+	}
+	if err := settleStoppedStream(ctx, q, stream.ID, stream.TenantID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ReapAttempt ends the latest route attempt as reaped once its lease has
+// expired. It applies to a claimed attempt that never ended or ended unproven.
+func (s *Store) ReapAttempt(ctx context.Context, lease filament.LeaseToken) error {
+	if err := lease.Attempt.Validate(); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	stream, err := lockRuntime(ctx, q, requestOf(lease))
+	if err != nil {
+		return err
+	}
+	latest, err := q.GetLatestRouteAttempt(ctx, sqlcgen.GetLatestRouteAttemptParams{PipelineID: stream.PipelineID, Route: stream.RouteKey, TenantID: stream.TenantID})
+	if err != nil {
+		return runtimeError(err)
+	}
+	if latest.Token != lease.Attempt.Token || latest.StreamID != stream.ID || latest.ExecutionID != lease.Attempt.ExecutionID {
+		return filament.ErrFenced
+	}
+	rows, err := q.ReapStreamAttempt(ctx, sqlcgen.ReapStreamAttemptParams{Token: lease.Attempt.Token, TenantID: stream.TenantID, Reason: filament.AttemptReasonWorkerLost})
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return filament.ErrTakeoverBlocked
 	}
 	if err := settleStoppedStream(ctx, q, stream.ID, stream.TenantID); err != nil {
 		return err

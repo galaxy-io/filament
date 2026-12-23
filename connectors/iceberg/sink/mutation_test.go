@@ -2,8 +2,11 @@ package iceberg
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -213,5 +216,225 @@ func TestCreatePropertiesFollowUpdateMode(t *testing.T) {
 		if props[writeMergeModeKey] != want || props[table.WriteDeleteModeKey] != want {
 			t.Fatalf("update mode %q: merge %q, delete %q, want %q", mode, props[writeMergeModeKey], props[table.WriteDeleteModeKey], want)
 		}
+	}
+}
+
+// TestMutationRowsStreamFromSpilledBuffer folds a buffer that spilled to disk
+// and reads its rows back. The fold and the deletes read the key spill file,
+// so no key is retained in memory, and the live rows come from the row spill. Last-write-wins
+// crosses batch boundaries, a key deleted and then reinserted survives, and
+// one deleted at the end does not. The sequence stops cleanly when its
+// consumer does and can be ranged again, as a retried commit does.
+func TestMutationRowsStreamFromSpilledBuffer(t *testing.T) {
+	rb := newRecordBuf(newStageBudget(0)) // every batch spills
+	keyed(t, rb)
+	defer func() { _ = rb.close(context.Background()) }()
+	batches := [][]mutationRow{
+		{{[]any{int64(1)}, "a1", rowmodel.OpInsert}, {[]any{int64(2)}, "a2", rowmodel.OpInsert}, {[]any{int64(3)}, "a3", rowmodel.OpInsert}},
+		{{[]any{int64(1)}, "b1", rowmodel.OpUpdate}, {[]any{int64(2)}, "", rowmodel.OpDelete}},
+		{{[]any{int64(2)}, "c2", rowmodel.OpInsert}, {[]any{int64(3)}, "", rowmodel.OpDelete}},
+	}
+	for _, rows := range batches {
+		applyRows(t, testSchema, rows, true)(func(b *arrowbatch.Batch) {
+			if err := rb.append(b, arrowbatch.Bytes(b.Rows())); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if rb.file == nil || rb.keys == nil || len(rb.mem) != 0 {
+		t.Fatal("buffer did not spill its rows and keys")
+	}
+
+	m, err := foldMutations(nil, rb, []string{"id"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.touched != 3 {
+		t.Fatalf("touched = %d, want 3", m.touched)
+	}
+	target := arrowbatch.Schema(testSchema)
+	collect := func(live bool) map[int64]string {
+		got := map[int64]string{}
+		rows := m.deletes(context.Background(), target)
+		if live {
+			rows = m.live(context.Background(), target)
+		}
+		for rec, err := range rows {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range int(rec.NumRows()) {
+				got[rec.Column(0).(*array.Int64).Value(i)] = rec.Column(1).(*array.String).Value(i)
+			}
+		}
+		return got
+	}
+	if got, want := collect(true), map[int64]string{1: "b1", 2: "c2"}; !maps.Equal(got, want) {
+		t.Fatalf("live rows = %v, want %v", got, want)
+	}
+	if got, want := collect(false), map[int64]string{1: "", 2: "", 3: ""}; !maps.Equal(got, want) {
+		t.Fatalf("delete keys = %v, want %v", got, want)
+	}
+
+	for rec, err := range m.live(context.Background(), target) {
+		if err != nil || rec.NumRows() == 0 {
+			t.Fatalf("first batch: rows %v, err %v", rec, err)
+		}
+		break
+	}
+	if got := collect(true); len(got) != 2 {
+		t.Fatalf("after an early stop, live rows = %v", got)
+	}
+
+	// Writers queue batches, so wide rows reach them in small slices.
+	defer func(old int64) { writeChunkBytes = old }(writeChunkBytes)
+	writeChunkBytes = 1
+	for rec, err := range m.live(context.Background(), target) {
+		if err != nil || rec.NumRows() != 1 {
+			t.Fatalf("chunked live batch: rows %d, err %v", rec.NumRows(), err)
+		}
+	}
+	if got, want := collect(true), map[int64]string{1: "b1", 2: "c2"}; !maps.Equal(got, want) {
+		t.Fatalf("chunked live rows = %v, want %v", got, want)
+	}
+}
+
+// TestDeleteGroupsBoundWhatAWriteHolds folds a spilled buffer and hands its
+// keys out in groups. Every key reaches exactly one group, no group outgrows
+// its size by more than the batch that filled it, and a key file that fails
+// to read ends the groups with its error instead of handing it to a writer.
+func TestDeleteGroupsBoundWhatAWriteHolds(t *testing.T) {
+	rb := newRecordBuf(newStageBudget(0)) // every batch spills
+	keyed(t, rb)
+	defer func() { _ = rb.close(context.Background()) }()
+	const batches, perBatch = 8, 50
+	for b := range batches {
+		var rows []mutationRow
+		for i := range perBatch {
+			rows = append(rows, mutationRow{[]any{int64(b*perBatch + i)}, "v", rowmodel.OpInsert})
+		}
+		applyRows(t, testSchema, rows, true)(func(batch *arrowbatch.Batch) {
+			if err := rb.append(batch, arrowbatch.Bytes(batch.Rows())); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	m, err := foldMutations(nil, rb, []string{"id"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := arrowbatch.Schema(testSchema)
+	batchBytes := int64(perBatch * 8) // one int64 key per row
+	groupBytes := 3 * batchBytes
+
+	seen := map[int64]int{}
+	groups := 0
+	err = m.deleteGroups(context.Background(), target, groupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		groups++
+		var size int64
+		for rec, err := range keys {
+			if err != nil {
+				t.Fatalf("group %d carries an error: %v", groups, err)
+			}
+			size += arrowbatch.Bytes(rec)
+			for i := range int(rec.NumRows()) {
+				seen[rec.Column(0).(*array.Int64).Value(i)]++
+			}
+		}
+		if size > groupBytes+batchBytes {
+			t.Errorf("group %d holds %d bytes, over %d", groups, size, groupBytes+batchBytes)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups < 2 {
+		t.Fatalf("groups = %d, want several", groups)
+	}
+	if len(seen) != batches*perBatch {
+		t.Fatalf("keys = %d, want %d", len(seen), batches*perBatch)
+	}
+	for k, n := range seen {
+		if n != 1 {
+			t.Fatalf("key %d reached %d groups", k, n)
+		}
+	}
+
+	stop := errors.New("writer failed")
+	if err := m.deleteGroups(context.Background(), target, groupBytes, func(iter.Seq2[arrow.RecordBatch, error]) error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("writer error = %v, want %v", err, stop)
+	}
+
+	// Cut the key file short, so reading it back fails partway.
+	info, err := rb.keys.file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rb.keys.file.Truncate(info.Size() / 2); err != nil {
+		t.Fatal(err)
+	}
+	err = m.deleteGroups(context.Background(), target, groupBytes, func(keys iter.Seq2[arrow.RecordBatch, error]) error {
+		for _, err := range keys {
+			if err != nil {
+				t.Fatalf("group carries the read error: %v", err)
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("a truncated key file read back without an error")
+	}
+}
+
+// TestMergeOverSpilledEpoch commits a merge whose buffer spilled across many
+// batches, under both update modes, so the writers read every row back from
+// disk. Keys change in several batches, some are deleted and some reinserted.
+func TestMergeOverSpilledEpoch(t *testing.T) {
+	const keys, batches = 4000, 12
+	// Small row groups split the equality deletes across several writes.
+	previous := rowGroupBytes
+	rowGroupBytes = 64 << 10
+	t.Cleanup(func() { rowGroupBytes = previous })
+	for _, mode := range updateModes {
+		t.Run(mode, func(t *testing.T) {
+			env := newTestEnv(t)
+			env.updateMode(mode)
+			env.cfg["stage_buffer_limit_mb"] = 1
+			want := map[string]string{}
+			var base []mutationRow
+			for id := range keys {
+				base = append(base, mutationRow{[]any{int64(id)}, "base", rowmodel.OpInsert})
+				want[fmt.Sprint(int64(id))] = "base"
+			}
+			env.run(t, eventsPolicy(filament.IngestionFullAppend), applyRows(t, testSchema, base, false))
+
+			// Batch b updates every key, deletes keys = b mod 7, and reinserts
+			// keys = (b-1) mod 7. A padded value pushes the epoch past 1 MiB.
+			pad := strings.Repeat("x", 40)
+			env.run(t, eventsPolicy(filament.IngestionCDCMerge), func(apply func(*arrowbatch.Batch)) {
+				for b := range batches {
+					var rows []mutationRow
+					for id := range keys {
+						k := fmt.Sprint(int64(id))
+						switch {
+						case id%7 == b%7:
+							rows = append(rows, mutationRow{[]any{int64(id)}, "", rowmodel.OpDelete})
+							delete(want, k)
+						case b > 0 && id%7 == (b-1)%7:
+							v := fmt.Sprintf("re%d-%s", b, pad)
+							rows = append(rows, mutationRow{[]any{int64(id)}, v, rowmodel.OpInsert})
+							want[k] = v
+						default:
+							v := fmt.Sprintf("up%d-%s", b, pad)
+							rows = append(rows, mutationRow{[]any{int64(id)}, v, rowmodel.OpUpdate})
+							want[k] = v
+						}
+					}
+					applyRows(t, testSchema, rows, true)(apply)
+				}
+			})
+			assertTable(t, env, want)
+		})
 	}
 }

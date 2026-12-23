@@ -35,12 +35,11 @@ const (
 	retryBase = 250 * time.Millisecond
 )
 
-// Config configures a Client; only URL is required, and Credentials need Tenants.
+// Config configures a Client; only URL is required. An HTTPClient whose
+// transport is a BearerFile authenticates every call.
 type Config struct {
 	URL             string
 	HTTPClient      connect.HTTPClient
-	Credentials     Credentials
-	Tenants         filament.TenantDirectory
 	Interceptors    []connect.Interceptor
 	Timeout         time.Duration
 	MaxPayloadBytes int
@@ -72,13 +71,6 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Allocator == nil {
 		cfg.Allocator = memory.DefaultAllocator
 	}
-	if cfg.Credentials != nil {
-		if cfg.Tenants == nil {
-			return nil, errors.New("alchemy: credentials need a tenant directory")
-		}
-		auth := &authenticator{creds: cfg.Credentials, tenants: cfg.Tenants}
-		cfg.Interceptors = append([]connect.Interceptor{connect.UnaryInterceptorFunc(auth.intercept)}, cfg.Interceptors...)
-	}
 	return &Client{
 		fns: functionsv1connect.NewFunctionsServiceClient(cfg.HTTPClient, cfg.URL,
 			connect.WithInterceptors(cfg.Interceptors...), connect.WithReadMaxBytes(cfg.MaxPayloadBytes+(1<<20))),
@@ -90,7 +82,7 @@ func New(cfg Config) (*Client, error) {
 
 var _ transform.FunctionService = (*Client)(nil)
 
-// Functions exposes the raw service for catalog calls, scoped with WithTenant.
+// Functions exposes the raw service for catalog calls.
 func (c *Client) Functions() functionsv1connect.FunctionsServiceClient { return c.fns }
 
 // resolved is the outcome of resolving a set of refs, keeping why each unusable one cannot run.
@@ -107,9 +99,9 @@ func (r *resolved) Contract(ref transform.FunctionRef) (transform.Contract, erro
 	return r.contracts.Contract(ref)
 }
 
-// Resolve fetches each ref's contract as tenant, recording per ref why one is missing, not ready, or not Arrow.
-func (c *Client) Resolve(ctx context.Context, tenant filament.TenantID, refs []transform.FunctionRef) transform.Contracts {
-	ctx = WithTenant(ctx, tenant)
+// Resolve fetches each ref's contract, recording per ref why one is missing, not ready, or not Arrow.
+// Alchemy answers in the one tenant it serves, so the tenant argument is unused.
+func (c *Client) Resolve(ctx context.Context, _ filament.TenantID, refs []transform.FunctionRef) transform.Contracts {
 	r := &resolved{contracts: make(transform.ContractMap, len(refs)), errs: map[transform.FunctionRef]error{}}
 	var (
 		mu sync.Mutex
@@ -129,6 +121,18 @@ func (c *Client) Resolve(ctx context.Context, tenant filament.TenantID, refs []t
 	}
 	wg.Wait()
 	return r
+}
+
+// Describe reports function id's name and latest ready version.
+func (c *Client) Describe(ctx context.Context, _ filament.TenantID, id string) (transform.Function, error) {
+	ctx, cancel := context.WithTimeout(ctx, min(c.timeout, lookupTimeout))
+	defer cancel()
+	resp, err := c.fns.GetFunction(ctx, connect.NewRequest(&functionsv1.GetFunctionRequest{Id: id}))
+	if err != nil {
+		return transform.Function{}, err
+	}
+	fn := resp.Msg.GetFunction()
+	return transform.Function{ID: fn.GetId(), Name: fn.GetName(), Version: fn.GetCurrentVersion().GetVersion()}, nil
 }
 
 func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (transform.Contract, error) {
@@ -151,7 +155,7 @@ func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (trans
 	}
 	arrowContract := v.GetSpec().GetContract().GetArrow()
 	if arrowContract == nil {
-		return transform.Contract{}, errors.New("function has no Arrow contract; alchemy steps need one")
+		return transform.Contract{}, errors.New("function has no Arrow contract")
 	}
 	in, err := decodeSchema(arrowContract.GetInputSchema())
 	if err != nil {
@@ -164,9 +168,10 @@ func (c *Client) contract(ctx context.Context, ref transform.FunctionRef) (trans
 	return transform.Contract{Input: in, Output: outSchema}, nil
 }
 
-// Invoke runs call.Function over in as tenant, splitting an input over the payload cap across calls.
-func (c *Client) Invoke(ctx context.Context, tenant filament.TenantID, call transform.Call, in arrow.RecordBatch) (transform.Result, error) {
-	ctx, cancel := context.WithTimeout(WithTenant(ctx, tenant), c.timeout)
+// Invoke runs call.Function over in, splitting an input over the payload cap across calls. The output is one batch
+// of however many rows the function returned; a caller that needs it row-aligned checks that.
+func (c *Client) Invoke(ctx context.Context, _ filament.TenantID, call transform.Call, in arrow.RecordBatch) (transform.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	var res transform.Result
 	rec, err := c.invokeSized(ctx, call.Function, in, &res.Invocations)
@@ -251,10 +256,6 @@ func (c *Client) invokeOnce(ctx context.Context, ref transform.FunctionRef, inpu
 	rec, err := decodeBatch(msg.GetOutput(), c.mem)
 	if err != nil {
 		return transform.Invocation{}, nil, fmt.Errorf("decode output of invocation %s: %w", msg.GetInvocationId(), err)
-	}
-	if rec.NumRows() != rows {
-		rec.Release()
-		return transform.Invocation{}, nil, fmt.Errorf("invocation %s returned %d rows, want %d", msg.GetInvocationId(), rec.NumRows(), rows)
 	}
 	return transform.Invocation{
 		ID:       msg.GetInvocationId(),

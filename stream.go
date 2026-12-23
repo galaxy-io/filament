@@ -47,6 +47,9 @@ type (
 	Ordering string
 	// DeliveryGuarantee describes input replay and loss semantics.
 	DeliveryGuarantee string
+	// ReplayGuarantee describes what a replay from certified positions
+	// delivers.
+	ReplayGuarantee string
 )
 
 // Source input, ordering, and delivery capabilities are negotiated independently.
@@ -60,6 +63,11 @@ const (
 	OrderingGlobalStrict          Ordering          = "global_strict"
 	DeliveryReplayableAtLeastOnce DeliveryGuarantee = "replayable_at_least_once"
 	DeliveryBestEffort            DeliveryGuarantee = "best_effort"
+	// ReplayRepeatable promises that a replay from certified positions
+	// delivers the same records in the same order as the reads that certified
+	// past them did. A source change that could break this, such as a failover
+	// to another server, must start a new domain incarnation.
+	ReplayRepeatable ReplayGuarantee = "repeatable"
 )
 
 // StreamCapabilities describes source input, ordering, and replay guarantees.
@@ -69,6 +77,10 @@ type StreamCapabilities struct {
 	Input    InputSemantics
 	Ordering []Ordering
 	Delivery DeliveryGuarantee
+	// Replay is empty for a source whose replay can deliver other records or
+	// another order, such as one that resumes on another server after a
+	// failover.
+	Replay ReplayGuarantee
 }
 
 // Boundary defines soft record, byte, idle, and age targets for one epoch.
@@ -117,6 +129,8 @@ const (
 	TxnEnd               = rowmodel.TxnEnd
 	ProgressBoundary     = rowmodel.ProgressBoundary
 	MemberActivated      = rowmodel.MemberActivated
+	KnownNewKeys         = rowmodel.KnownNewKeys
+	Truncate             = rowmodel.Truncate
 )
 
 // StreamSource is an optional native factory for reusable source sessions.
@@ -170,6 +184,16 @@ type StreamOpenOpts struct {
 	Membership         map[string]ReplicationStreamResourceStatus
 	MembershipRevision int64
 	Attempt            AttemptRef
+	// Retains names the resources whose destination merges changes and keeps
+	// the rows it holds when a baseline starts over, because its sink ignores
+	// Truncate. A new baseline cannot show which of those rows the source
+	// deleted, so the session must deliver the deletes that precede it.
+	Retains map[string]bool
+	// Appends names the resources whose destination appends every change, as a
+	// history. A baseline row must not repeat a change the session delivers.
+	Appends map[string]bool
+	// PartialUpdates permits updates to inherit non-key fields by resource.
+	PartialUpdates map[string]bool
 }
 
 // StreamSession owns its connection and protocol liveness under backpressure.
@@ -182,6 +206,15 @@ type StreamSession interface {
 	Read(context.Context, StreamRecordSink, Boundary) (Coverage, error)
 	Acknowledge(context.Context, Coverage) error
 	Close(context.Context) error
+}
+
+// StreamMembershipObserver is an optional StreamSession capability for
+// sessions that activate members one baseline at a time. Certifying an
+// activation moves the stream's membership revision. The runner reports the
+// reloaded revision before the session's next Read, so later MemberActivated
+// controls carry it. It is serialized with Read and Acknowledge.
+type StreamMembershipObserver interface {
+	MembershipChanged(revision int64)
 }
 
 // StreamRecordSink extends row writing with owner-ordered source boundary controls.

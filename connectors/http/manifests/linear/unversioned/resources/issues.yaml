@@ -1,0 +1,457 @@
+# Issues and the records attached to them.
+# https://linear.app/developers/graphql
+resources:
+  - name: issues
+    path: /graphql
+    primary_key: [id]
+    capture: {issue_id: id, updated_at: updatedAt}
+    fields:
+      id: string
+      identifier: string?
+      number: int64?
+      title: string
+      description: string?
+      priority: int64?
+      estimate: float64?
+      url: string?
+      branch_name: {path: branchName, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      completed_at: {path: completedAt, type: timestamptz, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      canceled_at: {path: canceledAt, type: timestamptz, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      team_key: {path: team.key, type: string, nullable: true}
+      team:
+        type: json
+        nullable: true
+        shape:
+          id: team.id
+          key: team.key
+          name: team.name
+      state_id: {path: state.id, type: string, nullable: true}
+      state:
+        type: json
+        nullable: true
+        shape:
+          id: state.id
+          name: state.name
+          type: state.type
+      assignee_id: {path: assignee.id, type: string, nullable: true}
+      assignee:
+        type: json
+        nullable: true
+        shape:
+          id: assignee.id
+          name: assignee.name
+          display_name: assignee.displayName
+          email: assignee.email
+      creator_id: {path: creator.id, type: string, nullable: true}
+      creator:
+        type: json
+        nullable: true
+        shape:
+          id: creator.id
+          name: creator.name
+          display_name: creator.displayName
+          email: creator.email
+      project_id: {path: project.id, type: string, nullable: true}
+      project:
+        type: json
+        nullable: true
+        shape:
+          id: project.id
+          name: project.name
+      labels: {path: labels.nodes, type: json, nullable: true}
+      added_to_cycle_at: {path: addedToCycleAt, type: timestamptz, nullable: true}
+      added_to_project_at: {path: addedToProjectAt, type: timestamptz, nullable: true}
+      added_to_team_at: {path: addedToTeamAt, type: timestamptz, nullable: true}
+      asks_external_user_requester_id: {path: asksExternalUserRequester.id, type: string, nullable: true}
+      asks_requester_id: {path: asksRequester.id, type: string, nullable: true}
+      auto_archived_at: {path: autoArchivedAt, type: timestamptz, nullable: true}
+      auto_closed_at: {path: autoClosedAt, type: timestamptz, nullable: true}
+      bot_actor_id: {path: botActor.id, type: string, nullable: true}
+      cycle_id: {path: cycle.id, type: string, nullable: true}
+      delegate_id: {path: delegate.id, type: string, nullable: true}
+      document_content_id: {path: documentContent.id, type: string, nullable: true}
+      due_date: {path: dueDate, type: date, nullable: true}
+      external_user_creator_id: {path: externalUserCreator.id, type: string, nullable: true}
+      inherits_shared_access: {path: inheritsSharedAccess, type: bool, nullable: true}
+      integration_source_type: {path: integrationSourceType, type: string, nullable: true}
+      label_ids: {path: labelIds, type: json, nullable: true}
+      last_applied_template_id: {path: lastAppliedTemplate.id, type: string, nullable: true}
+      parent_id: {path: parent.id, type: string, nullable: true}
+      previous_identifiers: {path: previousIdentifiers, type: json, nullable: true}
+      priority_label: {path: priorityLabel, type: string, nullable: true}
+      priority_sort_order: {path: prioritySortOrder, type: float64, nullable: true}
+      project_milestone_id: {path: projectMilestone.id, type: string, nullable: true}
+      reaction_data: {path: reactionData, type: json, nullable: true}
+      recurring_issue_template_id: {path: recurringIssueTemplate.id, type: string, nullable: true}
+      sla_breaches_at: {path: slaBreachesAt, type: timestamptz, nullable: true}
+      sla_high_risk_at: {path: slaHighRiskAt, type: timestamptz, nullable: true}
+      sla_medium_risk_at: {path: slaMediumRiskAt, type: timestamptz, nullable: true}
+      sla_started_at: {path: slaStartedAt, type: timestamptz, nullable: true}
+      sla_type: {path: slaType, type: string, nullable: true}
+      snoozed_by_id: {path: snoozedBy.id, type: string, nullable: true}
+      snoozed_until_at: {path: snoozedUntilAt, type: timestamptz, nullable: true}
+      sort_order: {path: sortOrder, type: float64, nullable: true}
+      source_comment_id: {path: sourceComment.id, type: string, nullable: true}
+      started_at: {path: startedAt, type: timestamptz, nullable: true}
+      started_triage_at: {path: startedTriageAt, type: timestamptz, nullable: true}
+      sub_issue_sort_order: {path: subIssueSortOrder, type: float64, nullable: true}
+      trashed: bool?
+      triaged_at: {path: triagedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Issues($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            issues(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id addedToCycleAt addedToProjectAt addedToTeamAt archivedAt asksExternalUserRequester { id }
+                asksRequester { id } assignee { id name displayName email } autoArchivedAt autoClosedAt botActor { id } branchName
+                canceledAt completedAt createdAt creator { id name displayName email } cycle { id } delegate { id } description
+                documentContent { id } dueDate estimate externalUserCreator { id } identifier
+                inheritsSharedAccess integrationSourceType labelIds lastAppliedTemplate { id } number
+                parent { id } previousIdentifiers priority priorityLabel prioritySortOrder project { id name }
+                projectMilestone { id } reactionData recurringIssueTemplate { id } slaBreachesAt slaHighRiskAt
+                slaMediumRiskAt slaStartedAt slaType snoozedBy { id } snoozedUntilAt sortOrder
+                sourceComment { id } startedAt startedTriageAt state { id name type } subIssueSortOrder team { id key name } title
+                trashed triagedAt updatedAt url labels(first: 50) { nodes { id name color } }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 50
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.issues.nodes
+      pagination:
+        cursor:
+          response: data.issues.pageInfo.endCursor
+          request: body.variables.after
+          more: data.issues.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: issues_updated_at
+      comparator: time
+  - name: issue_history
+    path: /graphql
+    for_each: issues
+    parent: {since: updated_at}
+    primary_key: [id]
+    fields:
+      id: string
+      actor_id: {path: actorId, type: string, nullable: true}
+      added_label_ids: {path: addedLabelIds, type: json, nullable: true}
+      added_to_release_ids: {path: addedToReleaseIds, type: json, nullable: true}
+      archived: bool?
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      attachment_id: {path: attachmentId, type: string, nullable: true}
+      auto_archived: {path: autoArchived, type: bool, nullable: true}
+      auto_closed: {path: autoClosed, type: bool, nullable: true}
+      bot_actor_id: {path: botActor.id, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      customer_need_id: {path: customerNeedId, type: string, nullable: true}
+      from_assignee_id: {path: fromAssigneeId, type: string, nullable: true}
+      from_cycle_id: {path: fromCycleId, type: string, nullable: true}
+      from_delegate_id: {path: fromDelegate.id, type: string, nullable: true}
+      from_due_date: {path: fromDueDate, type: date, nullable: true}
+      from_estimate: {path: fromEstimate, type: float64, nullable: true}
+      from_parent_id: {path: fromParentId, type: string, nullable: true}
+      from_priority: {path: fromPriority, type: float64, nullable: true}
+      from_project_id: {path: fromProjectId, type: string, nullable: true}
+      from_project_milestone_id: {path: fromProjectMilestone.id, type: string, nullable: true}
+      from_sla_breached: {path: fromSlaBreached, type: bool, nullable: true}
+      from_sla_breaches_at: {path: fromSlaBreachesAt, type: timestamptz, nullable: true}
+      from_sla_started_at: {path: fromSlaStartedAt, type: timestamptz, nullable: true}
+      from_sla_type: {path: fromSlaType, type: string, nullable: true}
+      from_state_id: {path: fromStateId, type: string, nullable: true}
+      from_team_id: {path: fromTeamId, type: string, nullable: true}
+      from_title: {path: fromTitle, type: string, nullable: true}
+      issue_id: {path: issue.id, type: string, nullable: true}
+      issue_import_id: {path: issueImport.id, type: string, nullable: true}
+      removed_from_release_ids: {path: removedFromReleaseIds, type: json, nullable: true}
+      removed_label_ids: {path: removedLabelIds, type: json, nullable: true}
+      to_assignee_id: {path: toAssigneeId, type: string, nullable: true}
+      to_converted_project_id: {path: toConvertedProjectId, type: string, nullable: true}
+      to_cycle_id: {path: toCycleId, type: string, nullable: true}
+      to_delegate_id: {path: toDelegate.id, type: string, nullable: true}
+      to_due_date: {path: toDueDate, type: date, nullable: true}
+      to_estimate: {path: toEstimate, type: float64, nullable: true}
+      to_parent_id: {path: toParentId, type: string, nullable: true}
+      to_priority: {path: toPriority, type: float64, nullable: true}
+      to_project_id: {path: toProjectId, type: string, nullable: true}
+      to_project_milestone_id: {path: toProjectMilestone.id, type: string, nullable: true}
+      to_sla_breached: {path: toSlaBreached, type: bool, nullable: true}
+      to_sla_breaches_at: {path: toSlaBreachesAt, type: timestamptz, nullable: true}
+      to_sla_started_at: {path: toSlaStartedAt, type: timestamptz, nullable: true}
+      to_sla_type: {path: toSlaType, type: string, nullable: true}
+      to_state_id: {path: toStateId, type: string, nullable: true}
+      to_team_id: {path: toTeamId, type: string, nullable: true}
+      to_title: {path: toTitle, type: string, nullable: true}
+      trashed: bool?
+      triage_responsibility_auto_assigned: {path: triageResponsibilityAutoAssigned, type: bool, nullable: true}
+      triage_responsibility_team_id: {path: triageResponsibilityTeam.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      updated_description: {path: updatedDescription, type: bool, nullable: true}
+      relation_changes: {path: relationChanges, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query IssueHistory($id: String!, $first: Int!, $after: String) {
+            issue(id: $id) {
+              history(first: $first, after: $after, includeArchived: true) {
+                nodes {
+                  id actorId addedLabelIds addedToReleaseIds archived archivedAt attachmentId autoArchived
+                  autoClosed botActor { id } createdAt customerNeedId fromAssigneeId fromCycleId
+                  fromDelegate { id } fromDueDate fromEstimate fromParentId fromPriority fromProjectId
+                  fromProjectMilestone { id } fromSlaBreached fromSlaBreachesAt fromSlaStartedAt fromSlaType
+                  fromStateId fromTeamId fromTitle issue { id } issueImport { id } removedFromReleaseIds
+                  removedLabelIds toAssigneeId toConvertedProjectId toCycleId toDelegate { id } toDueDate
+                  toEstimate toParentId toPriority toProjectId toProjectMilestone { id } toSlaBreached
+                  toSlaBreachesAt toSlaStartedAt toSlaType toStateId toTeamId toTitle trashed
+                  triageResponsibilityAutoAssigned triageResponsibilityTeam { id } updatedAt updatedDescription
+                  relationChanges { identifier type }
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+        variables:
+          id: '{{ parent.issue_id }}'
+          first: 100
+    response:
+      records: $.data.issue.history.nodes
+      pagination:
+        cursor:
+          response: data.issue.history.pageInfo.endCursor
+          request: body.variables.after
+          more: data.issue.history.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: issue_history_updated_at
+      comparator: time
+  - name: issue_relations
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      issue_id: {path: issue.id, type: string, nullable: true}
+      related_issue_id: {path: relatedIssue.id, type: string, nullable: true}
+      type: string?
+      updated_at: {path: updatedAt, type: timestamptz, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query IssueRelations($first: Int!, $after: String) {
+            issueRelations(first: $first, after: $after, includeArchived: true) {
+              nodes {
+                id archivedAt createdAt issue { id } relatedIssue { id } type updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+    response:
+      records: $.data.issueRelations.nodes
+      pagination:
+        cursor:
+          response: data.issueRelations.pageInfo.endCursor
+          request: body.variables.after
+          more: data.issueRelations.pageInfo.hasNextPage
+          null_terminates: true
+  - name: comments
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      agent_session_id: {path: agentSession.id, type: string, nullable: true}
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      body: string?
+      bot_actor_id: {path: botActor.id, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      document_content_id: {path: documentContentId, type: string, nullable: true}
+      edited_at: {path: editedAt, type: timestamptz, nullable: true}
+      external_thread_id: {path: externalThread.id, type: string, nullable: true}
+      external_user_id: {path: externalUser.id, type: string, nullable: true}
+      initiative_id: {path: initiativeId, type: string, nullable: true}
+      initiative_update_id: {path: initiativeUpdateId, type: string, nullable: true}
+      issue_id: {path: issueId, type: string, nullable: true}
+      on_behalf_of_id: {path: onBehalfOf.id, type: string, nullable: true}
+      parent_id: {path: parentId, type: string, nullable: true}
+      project_id: {path: projectId, type: string, nullable: true}
+      project_update_id: {path: projectUpdateId, type: string, nullable: true}
+      quoted_text: {path: quotedText, type: string, nullable: true}
+      reaction_data: {path: reactionData, type: json, nullable: true}
+      resolved_at: {path: resolvedAt, type: timestamptz, nullable: true}
+      resolving_comment_id: {path: resolvingCommentId, type: string, nullable: true}
+      resolving_user_id: {path: resolvingUser.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      user_id: {path: user.id, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Comments($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            comments(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id agentSession { id } archivedAt body botActor { id } createdAt documentContentId editedAt
+                externalThread { id } externalUser { id } initiativeId initiativeUpdateId issueId
+                onBehalfOf { id } parentId projectId projectUpdateId quotedText reactionData resolvedAt
+                resolvingCommentId resolvingUser { id } updatedAt url user { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.comments.nodes
+      pagination:
+        cursor:
+          response: data.comments.pageInfo.endCursor
+          request: body.variables.after
+          more: data.comments.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: comments_updated_at
+      comparator: time
+  - name: attachments
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      body_data: {path: bodyData, type: string, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      creator_id: {path: creator.id, type: string, nullable: true}
+      external_user_creator_id: {path: externalUserCreator.id, type: string, nullable: true}
+      group_by_source: {path: groupBySource, type: bool, nullable: true}
+      issue_id: {path: issue.id, type: string, nullable: true}
+      metadata: json?
+      original_issue_id: {path: originalIssue.id, type: string, nullable: true}
+      source: json?
+      source_type: {path: sourceType, type: string, nullable: true}
+      subtitle: string?
+      title: string?
+      updated_at: {path: updatedAt, type: timestamptz}
+      url: string?
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Attachments($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            attachments(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt bodyData createdAt creator { id } externalUserCreator { id } groupBySource
+                issue { id } metadata originalIssue { id } source sourceType subtitle title updatedAt url
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.attachments.nodes
+      pagination:
+        cursor:
+          response: data.attachments.pageInfo.endCursor
+          request: body.variables.after
+          more: data.attachments.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: attachments_updated_at
+      comparator: time
+  - name: cycles
+    path: /graphql
+    primary_key: [id]
+    fields:
+      id: string
+      archived_at: {path: archivedAt, type: timestamptz, nullable: true}
+      auto_archived_at: {path: autoArchivedAt, type: timestamptz, nullable: true}
+      completed_at: {path: completedAt, type: timestamptz, nullable: true}
+      completed_issue_count_history: {path: completedIssueCountHistory, type: json, nullable: true}
+      completed_scope_history: {path: completedScopeHistory, type: json, nullable: true}
+      created_at: {path: createdAt, type: timestamptz, nullable: true}
+      description: string?
+      ends_at: {path: endsAt, type: timestamptz, nullable: true}
+      in_progress_scope_history: {path: inProgressScopeHistory, type: json, nullable: true}
+      inherited_from_id: {path: inheritedFrom.id, type: string, nullable: true}
+      is_active: {path: isActive, type: bool, nullable: true}
+      is_future: {path: isFuture, type: bool, nullable: true}
+      is_next: {path: isNext, type: bool, nullable: true}
+      is_past: {path: isPast, type: bool, nullable: true}
+      is_previous: {path: isPrevious, type: bool, nullable: true}
+      issue_count_history: {path: issueCountHistory, type: json, nullable: true}
+      name: string?
+      number: float64?
+      progress: float64?
+      scope_history: {path: scopeHistory, type: json, nullable: true}
+      starts_at: {path: startsAt, type: timestamptz, nullable: true}
+      team_id: {path: team.id, type: string, nullable: true}
+      updated_at: {path: updatedAt, type: timestamptz}
+      raw: {path: $, type: json, mode: remainder}
+    body:
+      encoding: json
+      template:
+        query: |
+          query Cycles($first: Int!, $after: String, $updatedAfter: DateTimeOrDuration!) {
+            cycles(first: $first, after: $after, includeArchived: true, orderBy: updatedAt, filter: { updatedAt: { gt: $updatedAfter } }) {
+              nodes {
+                id archivedAt autoArchivedAt completedAt completedIssueCountHistory completedScopeHistory
+                createdAt description endsAt inProgressScopeHistory inheritedFrom { id } isActive isFuture isNext
+                isPast isPrevious issueCountHistory name number progress scopeHistory startsAt team { id }
+                updatedAt
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        variables:
+          first: 100
+          updatedAfter: "1970-01-01T00:00:00Z"
+    response:
+      records: $.data.cycles.nodes
+      pagination:
+        cursor:
+          response: data.cycles.pageInfo.endCursor
+          request: body.variables.after
+          more: data.cycles.pageInfo.hasNextPage
+          null_terminates: true
+    incremental:
+      cursor_field: updated_at
+      start_param: variables.updatedAfter
+      inject_into: body
+      initial: "1970-01-01T00:00:00Z"
+      checkpoint_key: cycles_updated_at
+      comparator: time

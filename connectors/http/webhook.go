@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/connectors/http/manifest"
@@ -47,16 +48,23 @@ func webhookSpec(m *manifest.Manifest) *filament.WebhookSpec {
 		return nil
 	}
 	// Validation built the verifier from these params, so they encode.
-	params, _ := m.Webhook.Verifier.ParamsJSON()
+	verification := m.Webhook.Verification()
+	params, _ := verification.ParamsJSON()
 	var resources []string
 	for _, r := range m.Resources {
 		if r.IsWebhook() {
 			resources = append(resources, r.Name)
 		}
 	}
+	// With no API resources there is nothing to choose, and an empty field
+	// means every connection of the source receives webhooks.
+	ingestion := manifest.IngestionField
+	if m.OnlyWebhooks() {
+		ingestion = ""
+	}
 	return &filament.WebhookSpec{
-		Verifier: m.Webhook.Verifier.Profile, VerifierParams: params, Ingress: m.IngressJSON(),
-		IngestionField: manifest.IngestionField, Setup: m.Webhook.Setup, Resources: resources,
+		Verifier: verification.Profile, VerifierParams: params, Ingress: m.IngressJSON(),
+		IngestionField: ingestion, Setup: m.Webhook.Setup, Resources: resources,
 		SecretIssuer: m.Webhook.Secret,
 	}
 }
@@ -93,10 +101,15 @@ var apiVisibleWhen = filament.FieldCondition{
 }
 
 // ingestion returns how a connection with cfg reads the source. A source
-// without webhooks reads only the API.
+// without webhooks reads only the API, and one with nothing but webhook
+// resources reads only webhooks, whatever cfg says.
 func (s *Source) ingestion(cfg filament.Config) string {
-	if s.webhookManifest() == nil {
+	m := s.webhookManifest()
+	switch {
+	case m == nil:
 		return filament.IngestionAPI
+	case m.OnlyWebhooks():
+		return filament.IngestionWebhooks
 	}
 	return filament.IngestionOf(cfg.String(manifest.IngestionField))
 }
@@ -190,7 +203,7 @@ func (s *Source) writeDeliveries(ctx context.Context, rows *rowSink, batch []str
 			s.Reject(ctx, d, fmt.Errorf("names unknown webhook resource %q", d.Resource))
 			continue
 		}
-		records, err := decodeDelivery(rows, res, d.Body, s.connector.creds)
+		records, err := decodeDelivery(rows, res, d, s.connector.creds)
 		if err != nil {
 			s.Reject(ctx, d, err)
 			continue
@@ -210,17 +223,31 @@ func (s *Source) writeDeliveries(ctx context.Context, rows *rowSink, batch []str
 
 // decodeDelivery turns one delivery body into its resource's records and
 // checks each against the resource schema. Every record decodes before any is
-// written, so a delivery is written whole or rejected whole.
-func decodeDelivery(rows *rowSink, res manifest.Resource, body []byte, creds map[string]string) ([]record, error) {
-	raw, err := response.New(res.Response).Records(body)
+// written, so a delivery is written whole or rejected whole. Fields that read
+// delivery metadata get the same values on every record of the delivery.
+func decodeDelivery(rows *rowSink, res manifest.Resource, d stream.Delivery, creds map[string]string) ([]record, error) {
+	raw, err := response.New(res.Response).Records(d.Body)
 	if err != nil {
 		return nil, err
+	}
+	metadata := map[string]string{
+		manifest.DeliveryID:         d.ID,
+		manifest.DeliveryProviderID: d.ProviderDeliveryID,
+		manifest.DeliveryReceivedAt: d.AcceptedAt.UTC().Format(time.RFC3339Nano),
 	}
 	out := make([]record, 0, len(raw))
 	for _, rec := range raw {
 		data, projected, err := projectRecord(res, rec, nil, creds)
 		if err != nil {
 			return nil, err
+		}
+		for _, field := range res.Fields {
+			if field.Delivery == "" {
+				continue
+			}
+			if data[field.Name], err = coerceValue(field.Type, metadata[field.Delivery]); err != nil {
+				return nil, err
+			}
 		}
 		keyJSON, err := json.Marshal(extractKey(data, res.PrimaryKey))
 		if err != nil {

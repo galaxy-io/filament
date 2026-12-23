@@ -54,6 +54,10 @@ const PIPELINE_NOTIFIER_EVENT_TO_LABEL_MAP: Record<NotifierEvent, string> = {
   [NotifierEvent.RUN_PARTIAL]: "run.partial",
   [NotifierEvent.RUN_CANCELED]: "run.canceled",
   [NotifierEvent.RUN_PAUSED]: "run.paused",
+  [NotifierEvent.SCHEMA_REVIEW]: "schema.review",
+  [NotifierEvent.BATCH_WRITTEN]: "batch.written",
+  [NotifierEvent.STREAM_ATTEMPT_ENDED]: "stream.attempt_ended",
+  [NotifierEvent.SCHEMA_DETECTED]: "schema.detected",
 };
 
 export const PIPELINE_NOTIFIER_EVENT_TO_RUN_STATUS_MAP: Record<NotifierEvent, RunStatus> = {
@@ -64,6 +68,10 @@ export const PIPELINE_NOTIFIER_EVENT_TO_RUN_STATUS_MAP: Record<NotifierEvent, Ru
   [NotifierEvent.RUN_PARTIAL]: RunStatus.PARTIAL,
   [NotifierEvent.RUN_CANCELED]: RunStatus.CANCELED,
   [NotifierEvent.RUN_PAUSED]: RunStatus.PAUSED,
+  [NotifierEvent.SCHEMA_REVIEW]: RunStatus.PARTIAL,
+  [NotifierEvent.BATCH_WRITTEN]: RunStatus.COMPLETED,
+  [NotifierEvent.STREAM_ATTEMPT_ENDED]: RunStatus.FAILED,
+  [NotifierEvent.SCHEMA_DETECTED]: RunStatus.PARTIAL,
 };
 
 export const PIPELINE_NOTIFIER_EVENTS = getEnumValues(NotifierEvent);

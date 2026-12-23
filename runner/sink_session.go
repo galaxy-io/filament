@@ -32,6 +32,9 @@ type boundarySink struct {
 	policy    schema.Policy
 	// commitBytes is the last committed sink's CommitBytes report.
 	commitBytes map[string]int64
+	// evidence is the certified evidence the runner last handed over, kept for
+	// the fresh instance a single-write sink gets at the next Begin.
+	evidence map[string]filament.ResumedEvidence
 }
 
 func newBoundarySink(sink filament.Sink, factory func() (filament.Sink, error)) filament.Sink {
@@ -101,11 +104,38 @@ func (s *boundarySink) Begin(ctx context.Context) error {
 				}
 			}
 		}
+		if err := resumeEvidence(ctx, s.current, s.evidence); err != nil {
+			return fmt.Errorf("prepare sink boundary: %w", err)
+		}
 	}
 	return s.current.Begin(ctx)
 }
 
+// holdEvidence keeps certified evidence for the sinks this boundary opens and
+// hands it to the open one. Between writes there is no live sink, so the next
+// Begin hands it to the fresh one.
+func (s *boundarySink) holdEvidence(ctx context.Context, certified map[string]filament.ResumedEvidence) error {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.evidence = cloneResumed(certified)
+	if s.current == nil {
+		return nil
+	}
+	return resumeEvidence(ctx, s.current, s.evidence)
+}
+
+// evidenceContract returns the current sink's evidence contract when it keeps
+// evidence for this write.
+func (s *boundarySink) evidenceContract() (filament.EvidenceSink, bool) {
+	return keepsEvidence(s.current)
+}
+
+// Apply passes KnownNewKeys only to a sink with the baseline contract. The
+// pipeline sees that contract on every boundarySink.
 func (s *boundarySink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+	if _, ok := s.current.(filament.BaselineSink); !ok {
+		opts.KnownNewKeys, opts.Landing = false, ""
+	}
 	return s.current.Apply(ctx, b, opts)
 }
 
@@ -122,6 +152,16 @@ func (s *boundarySink) Commit(ctx context.Context) error {
 		return s.Close(ctx)
 	}
 	return nil
+}
+
+// Truncate passes a baseline's truncate to the current sink. A sink without
+// the contract keeps what it holds, as the pipeline does for an unwrapped one.
+func (s *boundarySink) Truncate(ctx context.Context, resource string) error {
+	sink, ok := s.current.(filament.BaselineSink)
+	if !ok {
+		return nil
+	}
+	return sink.Truncate(ctx, resource)
 }
 
 // CommitBytes reports what the last committed boundary's sink wrote outside
@@ -145,6 +185,8 @@ func (s *boundarySink) Close(ctx context.Context) error {
 	}
 	return s.closeErr
 }
+
+var _ filament.BaselineSink = (*boundarySink)(nil)
 
 type boundarySchemaSink struct{ *boundarySink }
 

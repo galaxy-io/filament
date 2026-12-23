@@ -3,27 +3,34 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/crc32"
+	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
-	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 )
 
-// Apply validates the batch against the run's write policy, then routes it: replace
-// and append COPY into the table, upsert folds through a temp table, merge applies
-// the change stream in order.
+// Apply stages replacements, appends directly, folds upserts through a temp
+// table or merges the change stream in order according to the write policy.
 func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	defer func() {
-		if result != nil {
-			t.session.lifecycle.Fail(result)
+		if result == nil {
+			return
 		}
+		var local *filament.ResourceError
+		if t.IsolatesResources() && errors.As(result, &local) && local.Resource == b.Resource {
+			result = t.session.lifecycle.FailResource(b.Resource, result)
+			return
+		}
+		t.session.lifecycle.Fail(result)
 	}()
-	if err := t.session.lifecycle.CheckApply(); err != nil {
+	if err := t.session.lifecycle.CheckApplyResource(b.Resource); err != nil {
 		return filament.WriteReceipt{}, err
 	}
 	if t.transactionalWrites {
@@ -39,14 +46,17 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	if tbl == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: no schema ensured for resource %q", b.Resource)
 	}
+	if t.modeFor(b.Resource) != opts.Policy.Capability.Mode {
+		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: write mode changed for resource %q", b.Resource)
+	}
 	switch opts.Policy.Capability.Mode {
 	case filament.WriteReplace:
 		policy := opts.Policy
 		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)
+			return filament.WriteReceipt{}, &filament.ResourceError{Resource: b.Resource, Err: err}
 		}
-		return t.write(ctx, tbl, b)
+		return t.stageReplacement(ctx, tbl, b)
 	case filament.WriteAppend:
 		if err := opts.Policy.ValidateBatch(b.Resource, b); err != nil {
 			return filament.WriteReceipt{}, fmt.Errorf("postgres sink: %w", err)
@@ -67,10 +77,9 @@ func (t *Sink) Apply(ctx context.Context, b *arrowbatch.Batch, opts filament.App
 	}
 }
 
-// copierFor returns the batch's COPY renderer over all columns, built once per
-// Arrow schema (one per source builder). Column order is the schema's; the
-// destination column list is the same order.
-func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly bool) (*copier, error) {
+// copierFor keeps only the last renderer. Fitted batches can each have a
+// distinct schema pointer even when all their column types match.
+func (tbl *table) copierFor(rows arrow.RecordBatch) (*copier, error) {
 	schema := rows.Schema()
 	if tbl.input != nil && !tbl.input.Equal(schema) {
 		return nil, blocked(tbl.model.Resource, "batch schema differs from the schema prepared for writing")
@@ -85,34 +94,26 @@ func (tbl *table) copierFor(rows arrow.RecordBatch, keysOnly bool) (*copier, err
 	}
 	tbl.mu.Lock()
 	defer tbl.mu.Unlock()
-	cache := tbl.copier
-	if keysOnly {
-		cache = tbl.keys
-	}
-	if c := cache[schema]; c != nil {
-		return c, nil
+	if tbl.copySchema != nil && tbl.copySchema.Equal(schema) {
+		return tbl.copier, nil
 	}
 	idx := make([]int, schema.NumFields())
 	for i := range idx {
 		idx[i] = i
 	}
-	types := tbl.types
-	if keysOnly {
-		idx, types = tbl.keyIdx, pick(tbl.types, tbl.keyIdx)
-	}
-	c := newCopier(schema, idx, types)
-	cache[schema] = c
+	c := newCopier(schema, idx, tbl.types)
+	tbl.copySchema, tbl.copier = schema, c
 	return c, nil
 }
 
 // write COPYs the whole batch into the table.
 func (t *Sink) write(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows, false)
+	c, err := tbl.copierFor(rows)
 	if err != nil {
 		return filament.WriteReceipt{}, err
 	}
-	payload, expectedCRC := c.encode(rows, 0, b.NumRows(), false)
+	payload, expectedCRC := c.encode(rows, 0, b.NumRows(), false, nil)
 	integrity := writeIntegrity{arrow: b.IntegrityCRC()}
 	conn, err := t.pool.Acquire(ctx)
 	if err != nil {
@@ -180,11 +181,11 @@ func (t *Sink) upsertRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowb
 		return 0, 0, copyError("temp table", b.Resource, b.Seq, err)
 	}
 	rows := b.Rows()
-	c, err := tbl.copierFor(rows, false)
+	c, err := tbl.copierFor(rows)
 	if err != nil {
 		return 0, 0, err
 	}
-	payload, expectedCRC := c.encode(rows, lo, hi, true)
+	payload, expectedCRC := c.encode(rows, lo, hi, true, nil)
 	integrity.arrow = b.IntegrityCRC()
 	idents := append(append(make([]string, 0, len(tbl.idents)+1), tbl.idents...), "_ord")
 	integrity.encoded = crc32.Update(integrity.encoded, copyCRCTable, payload)
@@ -200,36 +201,9 @@ func (t *Sink) upsertRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowb
 	return hi - lo, int64(len(payload)), nil
 }
 
-// deleteRange COPYs the keys of rows [lo, hi) into the keys temp table and deletes
-// the matching destination rows.
-func (t *Sink) deleteRange(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowbatch.Batch, lo, hi int, integrity *writeIntegrity) (int, int64, error) {
-	if _, err := tx.Exec(ctx, tbl.keysTempSQL); err != nil {
-		return 0, 0, copyError("keys temp table", b.Resource, b.Seq, err)
-	}
-	rows := b.Rows()
-	c, err := tbl.copierFor(rows, true)
-	if err != nil {
-		return 0, 0, err
-	}
-	payload, expectedCRC := c.encode(rows, lo, hi, false)
-	integrity.arrow = b.IntegrityCRC()
-	keyIdents := pick(tbl.idents, tbl.keyIdx)
-	integrity.encoded = crc32.Update(integrity.encoded, copyCRCTable, payload)
-	if err := verifyCopyChecksum(payload, expectedCRC); err != nil {
-		return 0, 0, copyError("verify copy keys", b.Resource, b.Seq, err)
-	}
-	if _, err := tx.Conn().PgConn().CopyFrom(ctx, bytes.NewReader(payload), c.sql(tbl.keysTemp, keyIdents)); err != nil {
-		return 0, 0, copyError("copy keys", b.Resource, b.Seq, err)
-	}
-	if _, err := tx.Exec(ctx, tbl.deleteSQL); err != nil {
-		return 0, 0, copyError("delete", b.Resource, b.Seq, err)
-	}
-	return hi - lo, int64(len(payload)), nil
-}
-
-// writeMerge applies CDC rows in arrival order. Maximal delete/non-delete runs
-// become one fold each, and one database transaction makes the whole batch atomic
-// before its WAL checkpoint can be committed.
+// writeMerge applies a batch of CDC rows, the last operation per key winning,
+// in one database transaction that makes the batch atomic before its WAL
+// checkpoint can be committed.
 func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
 	if tbl.upsertSQL == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: merge on keyless resource %q", b.Resource)
@@ -254,40 +228,68 @@ func (t *Sink) writeMerge(ctx context.Context, tbl *table, b *arrowbatch.Batch) 
 	return r, nil
 }
 
-// mergeInTransaction shares ordered CDC application between batch and epoch commits.
+// mergeInTransaction shares CDC application between batch and epoch commits.
+// COPY includes each row's operation and position. Resolve partial rows
+// before applying the existing last-row-per-key merge.
 func (t *Sink) mergeInTransaction(ctx context.Context, tx pgx.Tx, tbl *table, b *arrowbatch.Batch) (filament.WriteReceipt, error) {
-	if tbl.upsertSQL == "" {
+	if tbl.mergeSQL == "" {
 		return filament.WriteReceipt{}, fmt.Errorf("postgres sink: merge on keyless resource %q", b.Resource)
 	}
-
-	var nbytes int64
-	rows := 0
-	var integrity writeIntegrity
+	stage, ddl := tbl.mergeTemp, tbl.mergeTempSQL
+	var plan sqlfold.Plan
+	if b.HasPartialUpdates() {
+		stage = tbl.partialTemp
+		mask := pgx.Identifier{sqlfold.BatchMaskName(b)}.Sanitize()
+		ddl = mergeTempSQL(stage, append(slices.Clone(tbl.idents), mask), append(slices.Clone(tbl.types), "text"))
+		plan = sqlfold.Plan{Stage: stage, Target: tbl.qualified, Op: "_op", Ord: "_ord", Mask: mask, Columns: tbl.idents, Keys: pick(tbl.idents, tbl.keyIdx)}
+		plan.Fields.Add(b)
+	}
+	if _, err := tx.Exec(ctx, ddl); err != nil {
+		return filament.WriteReceipt{}, copyError("merge temp table", b.Resource, b.Seq, err)
+	}
+	rows := b.Rows()
+	c, err := tbl.copierFor(rows)
+	if err != nil {
+		return filament.WriteReceipt{}, err
+	}
 	n := b.NumRows()
-	for lo := 0; lo < n; {
-		deleting := b.Op(lo) == rowmodel.OpDelete
-		hi := lo + 1
-		for hi < n && (b.Op(hi) == rowmodel.OpDelete) == deleting {
-			hi++
+	if b.HasPartialUpdates() {
+		local := *c
+		local.partial = b
+		c = &local
+	}
+	payload, expectedCRC := c.encode(rows, 0, n, true, b.Op)
+	integrity := writeIntegrity{arrow: b.IntegrityCRC()}
+	integrity.encoded = crc32.Update(integrity.encoded, copyCRCTable, payload)
+	if err := verifyCopyChecksum(payload, expectedCRC); err != nil {
+		return filament.WriteReceipt{}, copyError("verify copy", b.Resource, b.Seq, err)
+	}
+	idents := append(append(make([]string, 0, len(tbl.idents)+2), tbl.idents...), "_ord", "_op")
+	if b.HasPartialUpdates() {
+		idents = append(idents, plan.Mask)
+	}
+	if _, err := tx.Conn().PgConn().CopyFrom(ctx, bytes.NewReader(payload), c.sql(stage, idents)); err != nil {
+		return filament.WriteReceipt{}, copyError("copy", b.Resource, b.Seq, err)
+	}
+	statement := tbl.mergeSQL
+	if b.HasPartialUpdates() {
+		const folded = "_filament_resolved"
+		if _, err := tx.Exec(ctx, "CREATE TEMP TABLE "+folded+" ON COMMIT DROP AS "+plan.Query()); err != nil {
+			return filament.WriteReceipt{}, fmt.Errorf("postgres resolve %s: %w", b.Resource, err)
 		}
-		var (
-			k   int
-			nb  int64
-			err error
-		)
-		if deleting {
-			k, nb, err = t.deleteRange(ctx, tx, tbl, b, lo, hi, &integrity)
-		} else {
-			k, nb, err = t.upsertRange(ctx, tx, tbl, b, lo, hi, &integrity)
-		}
-		if err != nil {
+		var invalid int64
+		if err := tx.QueryRow(ctx, plan.Check(folded)).Scan(&invalid); err != nil {
 			return filament.WriteReceipt{}, err
 		}
-		rows += k
-		nbytes += nb
-		lo = hi
+		if invalid != 0 {
+			return filament.WriteReceipt{}, fmt.Errorf("postgres %s: %w", b.Resource, sqlfold.ErrBase)
+		}
+		statement = mergeFrom(tbl, folded) + "; DROP TABLE " + folded
 	}
-	return t.receipt(b, rows, nbytes, integrity), nil
+	if _, err := tx.Exec(ctx, statement); err != nil {
+		return filament.WriteReceipt{}, copyError("merge", b.Resource, b.Seq, err)
+	}
+	return t.receipt(b, n, int64(len(payload)), integrity), nil
 }
 
 type writeIntegrity struct {

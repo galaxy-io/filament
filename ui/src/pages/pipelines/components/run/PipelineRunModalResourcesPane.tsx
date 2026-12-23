@@ -112,7 +112,7 @@ const PipelineRunModalResourcesPane: FC<PipelineRunModalResourcesPaneProps> = ({
   );
 
   return (
-    <Box width={PIPELINE_RUN_MODAL_RESOURCES_PANE_WIDTH} height="100%">
+    <Box width={PIPELINE_RUN_MODAL_RESOURCES_PANE_WIDTH} minWidth="100%" height="100%">
       <Flex direction={FlexDirection.COLUMN} height="100%">
         <Flex alignItems={AlignItems.CENTER} padding={[12, 12, 12, 16]} shrink={0}>
           <BaseHeader

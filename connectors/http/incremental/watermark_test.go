@@ -268,3 +268,32 @@ func TestTrackerNormalizesColonLessInitial(t *testing.T) {
 		t.Fatalf("checkpoint = %q, want normalized RFC3339", got)
 	}
 }
+
+func TestStructuredWatermarkBody(t *testing.T) {
+	spec := manifest.IncrementalSpec{
+		CursorField: "changed", Comparator: "time", InjectInto: "body", StartParam: "filters", OverlapSeconds: 60,
+		BodyValue: []any{map[string]any{"gte": map[string]any{"audit.changed": "{{ state.value }}"}}},
+	}
+	for _, seed := range []string{"", "2026-01-02T00:01:00Z"} {
+		tracker, err := New(spec, "items", seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for page := 0; page < 2; page++ {
+			overrides, err := tracker.Apply(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seed == "" {
+				if len(overrides) != 0 {
+					t.Fatalf("unexpected first-run filter: %v", overrides)
+				}
+			} else if value := overrides["filters"].([]any)[0].(map[string]any)["gte"].(map[string]any)["audit.changed"]; value != "2026-01-02T00:00:00Z" {
+				t.Fatalf("filter = %v", value)
+			}
+			if _, err := tracker.ObserveChecked(map[string]any{"changed": "2026-01-03T00:00:00Z"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

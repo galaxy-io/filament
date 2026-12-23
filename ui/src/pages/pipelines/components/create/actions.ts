@@ -1,7 +1,7 @@
 import type { ExecutionMode, ReadMode, WriteMode } from "@/gen/ingestion/v1/common_pb";
 import type { Connection } from "@/gen/ingestion/v1/connections_pb";
 import type { Resource, ResourceColumn, ResourceColumns } from "@/gen/ingestion/v1/connectors_pb";
-import type { Pipeline } from "@/gen/ingestion/v1/pipelines_pb";
+import type { Pipeline, ResourceCursorConfig } from "@/gen/ingestion/v1/pipelines_pb";
 
 import type { CreatePipelineModalStep } from "@/pages/pipelines/components/create/types";
 import type { PipelineNodeConfig } from "@/pages/pipelines/components/node/types";
@@ -11,6 +11,7 @@ import type {
 } from "@/pages/pipelines/components/notifier/types";
 import type { PipelineResourceSinkConfig } from "@/pages/pipelines/components/resource/types";
 import type { PipelineScheduleState } from "@/pages/pipelines/components/schedule/types";
+import type { PipelineSchemaMode } from "@/pages/pipelines/components/schema/types";
 
 export enum CreatePipelineModalActionType {
   SELECT_SOURCE = "SELECT_SOURCE",
@@ -21,6 +22,7 @@ export enum CreatePipelineModalActionType {
   SET_RESOURCE_SELECTION = "SET_RESOURCE_SELECTION",
   SET_RESOURCE_READ_MODE = "SET_RESOURCE_READ_MODE",
   SET_RESOURCE_CURSOR = "SET_RESOURCE_CURSOR",
+  SET_RESOURCE_CURSOR_START = "SET_RESOURCE_CURSOR_START",
   SET_RESOURCE_COLUMNS = "SET_RESOURCE_COLUMNS",
   SET_RESOURCE_PARTITIONS = "SET_RESOURCE_PARTITIONS",
   SET_RESOURCE_WRITE_MODE = "SET_RESOURCE_WRITE_MODE",
@@ -35,6 +37,7 @@ export enum CreatePipelineModalActionType {
   REMOVE_NOTIFIER = "REMOVE_NOTIFIER",
   SET_WORKER_CONFIGURATION = "SET_WORKER_CONFIGURATION",
   SET_FAIL_ON_ERROR = "SET_FAIL_ON_ERROR",
+  SET_SCHEMA_MODE = "SET_SCHEMA_MODE",
   GO_TO_STEP = "GO_TO_STEP",
   GO_BACK = "GO_BACK",
   GO_NEXT = "GO_NEXT",
@@ -86,6 +89,15 @@ export interface SetResourceCursorAction {
     sinkId: Connection["id"];
     resource: Resource["name"];
     cursorField: ResourceColumn["name"];
+  };
+}
+
+export interface SetResourceCursorStartAction {
+  type: CreatePipelineModalActionType.SET_RESOURCE_CURSOR_START;
+  payload: {
+    sinkId: Connection["id"];
+    resource: Resource["name"];
+    start: ResourceCursorConfig["start"];
   };
 }
 
@@ -171,6 +183,11 @@ export interface SetFailOnErrorAction {
   payload: Pipeline["failOnError"];
 }
 
+export interface SetSchemaModeAction {
+  type: CreatePipelineModalActionType.SET_SCHEMA_MODE;
+  payload: PipelineSchemaMode;
+}
+
 export interface GoToStepAction {
   type: CreatePipelineModalActionType.GO_TO_STEP;
   payload: CreatePipelineModalStep;
@@ -198,6 +215,7 @@ export type CreatePipelineModalAction =
   | SetResourceSelectionAction
   | SetResourceReadModeAction
   | SetResourceCursorAction
+  | SetResourceCursorStartAction
   | SetResourceColumnsAction
   | SetResourcePartitionsAction
   | SetResourceWriteModeAction
@@ -212,6 +230,7 @@ export type CreatePipelineModalAction =
   | RemoveNotifierAction
   | SetWorkerConfigurationAction
   | SetFailOnErrorAction
+  | SetSchemaModeAction
   | GoToStepAction
   | GoBackAction
   | GoNextAction

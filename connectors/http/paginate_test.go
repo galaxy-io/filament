@@ -222,6 +222,34 @@ func TestHTTPEmptyResponseRule(t *testing.T) {
 	}
 }
 
+func TestHTTPStatusOnlyEmptyChild(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			src := isolationSource(t, &isolationAPI{childStatus: status})
+			for i := range src.connector.manifest.Resources {
+				res := &src.connector.manifest.Resources[i]
+				if res.Name == "children" {
+					res.Response.Empty = &manifest.EmptyResponseSpec{Status: http.StatusNotFound, StatusOnly: true}
+				}
+			}
+			var sink collectSink
+			err := src.Extract(t.Context(), &sink, filament.ExtractOpts{Resources: []string{"children"}})
+			if status == http.StatusForbidden {
+				if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+					t.Fatalf("expected HTTP 403, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(sink.records) != 2 || sink.records[0].ID != "c-p1" || sink.records[1].ID != "c-p3" {
+				t.Fatalf("expected children before and after the empty parent, got %v", sink.records)
+			}
+		})
+	}
+}
+
 func TestHTTPPendingResponseCanBeCancelled(t *testing.T) {
 	src := throttleTestSource(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "3600")
@@ -357,5 +385,320 @@ func TestHTTPLinkHeaderWalksRepeatedLinkFields(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "1,2" {
 		t.Fatalf("ids=%v, want [1 2] — the rel=\"next\" field after the first was not followed", ids)
+	}
+}
+
+const lastRecordTestManifest = `
+version: 1
+name: test
+display_name: Test
+description: Generic HTTP runtime fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+config:
+  api_key:
+    type: string
+    required: true
+  api_token:
+    type: secret
+    required: true
+connection:
+  base_url: https://example.com
+  auth:
+    header:
+      name: Authorization
+      value: OAuth oauth_consumer_key="{{ config.api_key }}", oauth_token="{{ config.api_token }}"
+  headers: {Accept: application/json}
+resources:
+  - name: items
+    path: /items
+    query:
+      limit: "2"
+    pagination:
+      last_record:
+        field: id
+        request: query.before
+        page_size: 2
+    primary_key: [id]
+    fields:
+      id: string
+    response:
+      records: $
+`
+
+// TestLastRecordPaginationWalksBeforeCursor pages a root-array API that caps
+// at two rows per request and offers no next-page token. The first full page
+// must continue with before set to the last record's id, and the short second
+// page must end the walk. Every request must carry the templated OAuth
+// Authorization header, never the credentials in the URL.
+func TestLastRecordPaginationWalksBeforeCursor(t *testing.T) {
+	var calls atomic.Int64
+	var befores []string
+	var authorizations []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		befores = append(befores, r.URL.Query().Get("before"))
+		authorizations = append(authorizations, r.Header.Get("Authorization"))
+		if got := r.URL.Query().Get("key"); got != "" {
+			t.Errorf("request carried key in the URL query: %q", got)
+		}
+		if got := r.URL.Query().Get("token"); got != "" {
+			t.Errorf("request carried token in the URL query: %q", got)
+		}
+		switch r.URL.Query().Get("before") {
+		case "":
+			fmt.Fprint(w, `[{"id":"a1"},{"id":"a2"}]`)
+		case "a2":
+			fmt.Fprint(w, `[{"id":"a3"}]`)
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	t.Cleanup(api.Close)
+
+	src := NewManifest([]byte(strings.Replace(lastRecordTestManifest,
+		"base_url: https://example.com", "base_url: "+api.URL, 1)))
+	if err := src.Configure(t.Context(), filament.NewConfig(map[string]any{
+		"api_key": "test-key", "api_token": "test-token",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
+
+	var sink collectSink
+	if err := src.Extract(context.Background(), &sink, filament.ExtractOpts{
+		Resources: []string{"items"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if calls.Load() != 2 {
+		t.Fatalf("requests=%d, want 2 (one full page plus one short page)", calls.Load())
+	}
+	if len(befores) != 2 || befores[0] != "" || befores[1] != "a2" {
+		t.Fatalf("before params=%v, want [\"\" \"a2\"]", befores)
+	}
+	const wantAuth = `OAuth oauth_consumer_key="test-key", oauth_token="test-token"`
+	for i, got := range authorizations {
+		if got != wantAuth {
+			t.Fatalf("request %d Authorization=%q, want %q", i, got, wantAuth)
+		}
+	}
+	var ids []string
+	for _, rec := range sink.records {
+		ids = append(ids, rec.ID)
+	}
+	if strings.Join(ids, ",") != "a1,a2,a3" {
+		t.Fatalf("ids=%v, want [a1 a2 a3]", ids)
+	}
+}
+
+const repeatedPageManifestTemplate = `
+version: 1
+name: test
+display_name: Test
+description: Generic HTTP runtime fixture.
+dark_logo_url: https://example.com/dark.svg
+light_logo_url: https://example.com/light.svg
+connection:
+  base_url: https://example.com
+resources:
+  - name: items
+    path: /items
+    pagination:
+%s
+    primary_key: [id]
+    fields:
+      id: int64
+    response:
+      records: $.data
+`
+
+func repeatedPageSource(t *testing.T, pagination string, handler http.HandlerFunc) (*Source, *atomic.Int64) {
+	t.Helper()
+	var calls atomic.Int64
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		handler(w, r)
+	}))
+	t.Cleanup(api.Close)
+
+	manifestText := fmt.Sprintf(repeatedPageManifestTemplate, pagination)
+	src := NewManifest([]byte(strings.Replace(manifestText,
+		"base_url: https://example.com", "base_url: "+api.URL, 1)))
+	if err := src.Configure(t.Context(), filament.NewConfig(nil)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Teardown(context.Background()) })
+	return src, &calls
+}
+
+// TestHTTPOffsetPaginationErrorsOnRepeatedPage serves an API that ignores the
+// offset parameter and always returns the same full page with has_more true.
+// The walk must fail instead of refetching that page forever.
+func TestHTTPOffsetPaginationErrorsOnRepeatedPage(t *testing.T) {
+	src, calls := repeatedPageSource(t, `
+      offset:
+        offset: query.offset
+        limit: query.limit
+        page_size: 2
+        more: has_more`, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"has_more":true}`)
+	})
+
+	var sink collectSink
+	err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}})
+	if err == nil || !strings.Contains(err.Error(), "same 2 records") {
+		t.Fatalf("err=%v, want a repeated-page error", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("requests=%d, want 2 (the repeat is caught on the second page)", calls.Load())
+	}
+	if len(sink.records) != 4 {
+		t.Fatalf("records=%d, want 4 (two pages emitted before the error)", len(sink.records))
+	}
+}
+
+// TestHTTPOffsetPaginationWalksHonoredOffsets is the control: an API that
+// honors offset walks to a short final page and finishes.
+func TestHTTPOffsetPaginationWalksHonoredOffsets(t *testing.T) {
+	src, calls := repeatedPageSource(t, `
+      offset:
+        offset: query.offset
+        limit: query.limit
+        page_size: 2
+        more: has_more`, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("offset") {
+		case "", "0":
+			fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"has_more":true}`)
+		case "2":
+			fmt.Fprint(w, `{"data":[{"id":3},{"id":4}],"has_more":true}`)
+		default:
+			fmt.Fprint(w, `{"data":[{"id":5}],"has_more":false}`)
+		}
+	})
+
+	var sink collectSink
+	if err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("requests=%d, want 3", calls.Load())
+	}
+	var ids []string
+	for _, rec := range sink.records {
+		ids = append(ids, rec.ID)
+	}
+	if strings.Join(ids, ",") != "1,2,3,4,5" {
+		t.Fatalf("ids=%v, want [1 2 3 4 5]", ids)
+	}
+}
+
+// TestHTTPOffsetPaginationAllowsOverlappingPages keeps a walk whose pages
+// overlap by one record, as offset walks over shifting data do. Only a page
+// identical to its predecessor is an error.
+func TestHTTPOffsetPaginationAllowsOverlappingPages(t *testing.T) {
+	src, _ := repeatedPageSource(t, `
+      offset:
+        offset: query.offset
+        limit: query.limit
+        page_size: 2
+        more: has_more`, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("offset") {
+		case "", "0":
+			fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"has_more":true}`)
+		case "2":
+			fmt.Fprint(w, `{"data":[{"id":2},{"id":3}],"has_more":true}`)
+		default:
+			fmt.Fprint(w, `{"data":[{"id":4}],"has_more":false}`)
+		}
+	})
+
+	var sink collectSink
+	if err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, rec := range sink.records {
+		ids = append(ids, rec.ID)
+	}
+	if strings.Join(ids, ",") != "1,2,2,3,4" {
+		t.Fatalf("ids=%v, want [1 2 2 3 4]", ids)
+	}
+}
+
+// TestHTTPPagePaginationErrorsOnRepeatedPage serves an API that ignores the
+// page parameter. The page number advances, so only the repeated records
+// reveal that the walk is stuck.
+func TestHTTPPagePaginationErrorsOnRepeatedPage(t *testing.T) {
+	src, calls := repeatedPageSource(t, `
+      page:
+        number: query.page
+        size: query.limit
+        page_size: 2
+        more: has_more`, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"has_more":true}`)
+	})
+
+	var sink collectSink
+	err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}})
+	if err == nil || !strings.Contains(err.Error(), "same 2 records") {
+		t.Fatalf("err=%v, want a repeated-page error", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("requests=%d, want 2", calls.Load())
+	}
+}
+
+// TestHTTPCursorPaginationErrorsWhenRecordsRepeatWithFreshCursor serves an
+// API that mints a new cursor per page but never moves its records. A token
+// repeat check cannot catch this; the repeated records can.
+func TestHTTPCursorPaginationErrorsWhenRecordsRepeatWithFreshCursor(t *testing.T) {
+	var page atomic.Int64
+	src, calls := repeatedPageSource(t, `
+      cursor:
+        response: next_cursor
+        request: query.cursor
+        more: has_more`, func(w http.ResponseWriter, r *http.Request) {
+		n := page.Add(1)
+		fmt.Fprintf(w, `{"data":[{"id":1},{"id":2}],"next_cursor":"c%d","has_more":true}`, n)
+	})
+
+	var sink collectSink
+	err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}})
+	if err == nil || !strings.Contains(err.Error(), "same 2 records") {
+		t.Fatalf("err=%v, want a repeated-page error", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("requests=%d, want 2", calls.Load())
+	}
+}
+
+// TestHTTPOffsetPaginationEndsOnRepeatedFinalPage keeps a walk whose last
+// page repeats its predecessor but ends the walk with has_more false. The
+// repeat is only an error when the walk would continue past it.
+func TestHTTPOffsetPaginationEndsOnRepeatedFinalPage(t *testing.T) {
+	src, calls := repeatedPageSource(t, `
+      offset:
+        offset: query.offset
+        limit: query.limit
+        page_size: 2
+        more: has_more`, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("offset") == "2" {
+			fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"has_more":false}`)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":1},{"id":2}],"has_more":true}`)
+	})
+
+	var sink collectSink
+	if err := src.Extract(context.Background(), &sink, filament.ExtractOpts{Resources: []string{"items"}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("requests=%d, want 2", calls.Load())
+	}
+	if len(sink.records) != 4 {
+		t.Fatalf("records=%d, want 4", len(sink.records))
 	}
 }

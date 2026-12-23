@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
+
+	"github.com/galaxy-io/filament/schema"
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
@@ -15,11 +18,13 @@ import (
 // routeGroup is the set of edges that share a source node and sink node, and
 // so collapse into a single run.
 type routeGroup struct {
-	key    string
-	source *ingestionv1.PipelineNode
-	sink   *ingestionv1.PipelineNode
-	from   string
-	to     string
+	pending []string
+	reviews map[string]schema.Review
+	key     string
+	source  *ingestionv1.PipelineNode
+	sink    *ingestionv1.PipelineNode
+	from    string
+	to      string
 	// tables holds what the route declares for each resource. The "" entry is
 	// the route default set by an all-resources edge.
 	tables map[string]*routeTable
@@ -157,6 +162,18 @@ func groupEdges(edges []*ingestionv1.PipelineEdge, nodes map[string]*ingestionv1
 		}
 		resource := edge.GetResource()
 		table := group.table(resource)
+		if edge.ReviewSchema || len(edge.KeepLimits)+len(edge.RetainColumns)+len(edge.ApprovedChanges)+len(edge.ColumnTypes) > 0 {
+			if resource == "" {
+				return nil, fmt.Errorf("%w: schema review requires a named table", ErrInvalid)
+			}
+			if group.reviews == nil {
+				group.reviews = map[string]schema.Review{}
+			}
+			if _, dup := group.reviews[resource]; dup {
+				return nil, fmt.Errorf("%w: duplicate schema review for %q", ErrInvalid, resource)
+			}
+			group.reviews[resource] = schema.Review{Required: edge.ReviewSchema, ColumnTypes: edge.ColumnTypes, Approved: edge.ApprovedChanges, Rejected: edge.RejectedChanges, KeepLimits: edge.KeepLimits, RetainColumns: edge.RetainColumns}
+		}
 		if label := edge.GetDestinationResource(); label != "" {
 			table.destination = label
 		}
@@ -200,7 +217,10 @@ func (g *routeGroup) routeWriteMode() (filament.WriteMode, error) {
 // edges may not give one resource different settings.
 func mergeSettings(group *routeGroup, edge *ingestionv1.PipelineEdge) error {
 	for _, cursor := range edge.GetCursors() {
-		config := filament.ResourceCursorConfig{Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds()}
+		config := filament.ResourceCursorConfig{
+			Field: cursor.GetField(), LookbackSeconds: cursor.GetLookbackSeconds(),
+			Start: strings.TrimSpace(cursor.GetStart()),
+		}
 		table := group.table(cursor.GetResource())
 		if table.cursor.set && table.cursor.value != config {
 			return fmt.Errorf("%w: conflicting cursor configuration for resource %q", ErrInvalid, cursor.GetResource())

@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -44,6 +46,8 @@ type Step struct {
 type AlchemyStep struct {
 	Function string `yaml:"function"`
 	Version  int64  `yaml:"version"`
+	// Reshapes says the function may return a different number of rows, in any order and under new keys.
+	Reshapes bool `yaml:"reshapes,omitempty"`
 }
 
 // Expr is a column reference, a literal, or a function call, and exactly one
@@ -96,6 +100,26 @@ func (e *Expr) UnmarshalYAML(n *yaml.Node) error {
 	return fmt.Errorf("line %d: invalid expression", n.Line)
 }
 
+// MarshalYAML writes the forms UnmarshalYAML reads: a scalar literal, a
+// {col: name} reference, or a call whose single argument is inlined and whose
+// several arguments are a list. A whole-number float keeps its decimal point,
+// or it would read back as an integer.
+func (e Expr) MarshalYAML() (any, error) {
+	switch {
+	case e.Fn != "" && len(e.Args) == 1:
+		return map[string]Expr{e.Fn: e.Args[0]}, nil
+	case e.Fn != "":
+		return map[string][]Expr{e.Fn: e.Args}, nil
+	case e.Lit != nil:
+		if f, ok := e.Lit.(float64); ok && f == math.Trunc(f) && !math.IsInf(f, 0) {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: strconv.FormatFloat(f, 'f', 1, 64)}, nil
+		}
+		return e.Lit, nil
+	default:
+		return map[string]string{"col": e.Col}, nil
+	}
+}
+
 // Parse checks a yaml document against the grammar and decodes it. Parse
 // knows nothing about schemas; column and type checks happen in Compile.
 func Parse(data []byte) (*Definition, error) {
@@ -118,4 +142,18 @@ func Parse(data []byte) (*Definition, error) {
 		return nil, &errs
 	}
 	return &d, nil
+}
+
+// Format renders a definition as the yaml document Parse reads.
+func Format(d *Definition) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(d); err != nil {
+		return nil, fmt.Errorf("format transform: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, fmt.Errorf("format transform: %w", err)
+	}
+	return buf.Bytes(), nil
 }

@@ -36,7 +36,7 @@ func (f runtimeFixture) epoch(t *testing.T, a filament.Attempt, epoch int64, val
 func (f runtimeFixture) epochPosition(t *testing.T, a filament.Attempt, epoch int64, position rowmodel.Position, incarnation string, count ...int) filament.EpochCommit {
 	t.Helper()
 	ref := filament.EpochRef{Attempt: a.Lease.Attempt, Epoch: epoch, MembershipRevision: f.state.MembershipRevision}
-	p, err := pipeline.NewStream(pipeline.Config{Sink: &epochTestSink{bound: ref}, WritePolicies: map[string]filament.WritePolicy{"": filament.WritePolicyForIngestion(filament.IngestionFullReplace)}}, filament.OrderingNone)
+	p, err := pipeline.NewStream(pipeline.Config{Conformance: &pipeline.Conformance{}, Sink: &epochTestSink{bound: ref}, WritePolicies: map[string]filament.WritePolicy{"": filament.WritePolicyForIngestion(filament.IngestionFullReplace)}}, filament.OrderingNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,12 +47,16 @@ func (f runtimeFixture) epochPosition(t *testing.T, a filament.Attempt, epoch in
 	var records int64
 	var receipts []filament.EpochReceipt
 	if len(count) > 0 && count[0] > 0 {
-		w, err := p.Records().Builder("events", 0, rowmodel.Schema{Fields: []rowmodel.Field{{Name: "id", Logical: rowmodel.LogicalInt64}}})
+		w, err := p.Records().Builder("events", 0, rowmodel.Schema{Fields: []rowmodel.Field{{Name: "id", Logical: rowmodel.LogicalInt64, Nullable: true}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := range count[0] {
-			w.Int64(int64(i))
+			if i == 0 {
+				w.NullBecause("integer.range")
+			} else {
+				w.Int64(int64(i))
+			}
 			if err := w.EndRow(rowmodel.Meta{}); err != nil {
 				t.Fatal(err)
 			}
@@ -155,6 +159,48 @@ func TestRuntimeEpochProgressAndMembershipGuards(t *testing.T) {
 	}
 	if _, err := f.store.CommitEpoch(ctx, req); !errors.Is(err, filament.ErrMembershipChanged) {
 		t.Fatalf("membership: %v", err)
+	}
+}
+
+// A baseline can span epochs: a member waiting on one may carry rows before
+// the epoch that activates it, and stays pending until then. A failed member
+// may not.
+func TestRuntimeEpochAcceptsRowsForBaseliningMember(t *testing.T) {
+	f := newRuntimeFixture(t)
+	a := f.start(t)
+	ctx := context.Background()
+	setStatus := func(status filament.ReplicationStreamResourceStatus) {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(ctx, "UPDATE replication_stream_resources SET status=$2 WHERE replication_stream_id=$1", f.request.Stream.ID, int16(status)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statusOf := func() filament.ReplicationStreamResourceStatus {
+		t.Helper()
+		var status int16
+		if err := f.store.Pool().QueryRow(ctx, "SELECT status FROM replication_stream_resources WHERE replication_stream_id=$1 AND resource_name='events'", f.request.Stream.ID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		return filament.ReplicationStreamResourceStatus(status)
+	}
+
+	setStatus(filament.ReplicationStreamResourcePending)
+	position := func(v string) rowmodel.Position { return rowmodel.Position{Codec: "counter", Value: []byte(v)} }
+	if _, err := f.store.CommitEpoch(ctx, f.epochPosition(t, a, 1, position("10"), "source", 3)); err != nil {
+		t.Fatalf("pending member rows: %v", err)
+	}
+	if got := statusOf(); got != filament.ReplicationStreamResourcePending {
+		t.Fatalf("status after unactivated epoch = %d, want pending", got)
+	}
+
+	setStatus(filament.ReplicationStreamResourceBootstrapping)
+	if _, err := f.store.CommitEpoch(ctx, f.epochPosition(t, a, 2, position("11"), "source", 3)); err != nil {
+		t.Fatalf("bootstrapping member rows: %v", err)
+	}
+
+	setStatus(filament.ReplicationStreamResourceError)
+	if _, err := f.store.CommitEpoch(ctx, f.epochPosition(t, a, 3, position("12"), "source", 3)); !errors.Is(err, filament.ErrMembershipChanged) {
+		t.Fatalf("failed member rows: %v", err)
 	}
 }
 
@@ -295,6 +341,7 @@ func TestRuntimeGenerationReplacement(t *testing.T) {
 	desired.ID = uuid.NewString()
 	desired.ConsumerName = "replacement"
 	desired.ContinuityFingerprint = "different"
+	confirmGeneration(t, f.store, &desired)
 	replacement, err := f.store.ResolveReplicationStream(ctx, desired)
 	if err != nil {
 		t.Fatal(err)
@@ -476,3 +523,44 @@ func TestRuntimeRetainsStoppedRun(t *testing.T) {
 
 func (*epochTestSink) Begin(context.Context) error { return nil }
 func (*epochTestSink) Close(context.Context) error { return nil }
+
+func TestEpochConformanceCommittedOnce(t *testing.T) {
+	f := newRuntimeFixture(t)
+	a := f.start(t)
+	for n := int64(1); n <= 2; n++ {
+		stale, err := f.store.LoadRun(t.Context(), tenantA, a.Lease.Attempt.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := f.epochPosition(t, a, n, rowmodel.Position{Codec: "counter", Value: []byte(fmt.Sprint(n))}, "source", 2)
+		if _, err := f.store.CommitEpoch(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		req.Completion = filament.EpochCompletion{}
+		if _, err := f.store.CommitEpoch(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.SaveRun(t.Context(), stale); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.SaveRunProgress(t.Context(), stale, uint64(n)); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := f.store.ListResources(t.Context(), tenantA, a.Lease.Attempt.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int64
+		for _, r := range rows {
+			if r.Resource == "events" {
+				if r.Records != 2*n {
+					t.Fatalf("got %d records after epoch %d", r.Records, n)
+				}
+				got = r.AlteredValues()
+			}
+		}
+		if got != n {
+			t.Fatalf("got %d alterations after epoch %d", got, n)
+		}
+	}
+}
