@@ -148,7 +148,14 @@ func TestBaselineCursorRoundTrip(t *testing.T) {
 	if err != nil || back.ByteLimit != c.ByteLimit || back.Since != c.Since || back.Hi[0] != "199" {
 		t.Fatalf("round trip = %+v %v", back, err)
 	}
-	c.Merge = true
+	c.Since = ""
+	if g, err = c.generic(); err != nil {
+		t.Fatal(err)
+	}
+	if back, err = cursorFrom(g); err != nil || back.Since != "" {
+		t.Fatalf("cursor planned at an empty position = %+v %v", back, err)
+	}
+	c.Merge, c.Since = true, "3e11fa47-71ca-11e1-9e33-c80aa9429562:1-5"
 	if g, err = c.generic(); err != nil {
 		t.Fatal(err)
 	}

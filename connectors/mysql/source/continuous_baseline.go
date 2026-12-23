@@ -158,7 +158,8 @@ func cursorFrom(g streamkit.BaselineCursor) (baselineCursor, error) {
 			return c, errors.New("mysql: baseline cursor key out of range")
 		}
 	}
-	if c.Merge != (c.Since == "") || c.RowLimit < 0 || c.ByteLimit < 0 {
+	// Since is empty for a window planned while the server had logged nothing.
+	if (c.Merge && c.Since != "") || c.RowLimit < 0 || c.ByteLimit < 0 {
 		return c, errors.New("mysql: baseline cursor out of range")
 	}
 	return c, nil

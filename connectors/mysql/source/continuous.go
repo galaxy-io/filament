@@ -420,6 +420,10 @@ func (s *binlogSession) decode(ctx context.Context, out filament.StreamRecordSin
 		return step, err
 	case *replication.QueryEvent:
 		return s.query(ctx, step, e)
+	case *replication.ExecuteLoadQueryEvent:
+		if !s.replaying {
+			return step, errStatementChange()
+		}
 	}
 	if isXAPrepare(ev) {
 		at, err := s.commit(ctx)

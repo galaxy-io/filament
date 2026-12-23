@@ -179,6 +179,8 @@ func (g *gtidStream) apply(ctx context.Context, s *Source, run *cdcRun, ev *repl
 			return false, g.fold()
 		}
 		return false, run.statement(ctx, s, e)
+	case *replication.ExecuteLoadQueryEvent:
+		return false, errStatementChange()
 	case *replication.GenericEvent:
 		if isXAPrepare(ev) {
 			run.xa = false

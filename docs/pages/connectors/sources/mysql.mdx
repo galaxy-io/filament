@@ -126,6 +126,12 @@ Behavior worth knowing.
   without some of their columns. A bounded run fails at the first such change to a CDC
   table rather than write NULL over the columns left out. Set the option back
   to `FULL` in that session, then re-snapshot the table.
+- A session with `binlog_format` set to `STATEMENT` or `MIXED` logs changes as
+  statements, without their rows, including a `LOAD DATA` and a stored function
+  that writes. A run fails at the first such change. Set the option back to
+  `ROW` in that session, then re-snapshot every table on the pipeline. A
+  statement does not say which tables it changed, and a table left behind reads
+  it again.
 - `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
   run fails at a truncate of a CDC table. Re-snapshot the table.
 - `ALTER TABLE` with `DROP`, `TRUNCATE`, `EXCHANGE`, `DISCARD` or `IMPORT
