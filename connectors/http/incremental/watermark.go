@@ -257,8 +257,28 @@ func (t *Tracker) Below(v string) (bool, error) {
 			return false, fmt.Errorf("cursor value %q is not a timestamp: %w", v, err)
 		}
 		v = normalized
+		start = t.sentStart(start)
 	}
 	return t.cmp.Less(v, start)
+}
+
+// sentStart lowers start to the instant value_date_format actually sends. A
+// date layout drops the time of day, so an overlap that is not a whole number
+// of days asks for rows from the start of that day.
+func (t *Tracker) sentStart(start string) string {
+	switch t.spec.ValueDateFormat {
+	case "", "epoch_millis", "epoch_seconds":
+		return start
+	}
+	exact, err := time.Parse(time.RFC3339, start)
+	if err != nil {
+		return start
+	}
+	sent, err := time.ParseInLocation(t.spec.ValueDateFormat, exact.Format(t.spec.ValueDateFormat), exact.Location())
+	if err != nil || !sent.Before(exact) {
+		return start
+	}
+	return sent.Format(time.RFC3339)
 }
 
 // Scope returns the {start_param: effective_start} pair, plus

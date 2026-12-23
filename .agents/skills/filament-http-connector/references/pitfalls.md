@@ -123,13 +123,14 @@ Ads platforms and other metrics APIs share a set of traps.
   table.
 - A static query value with the same name as `incremental.start_param` is
   overwritten by the watermark. Do not set both.
-- A fanned-out child keeps one watermark across all parents.
-  `commit_on_complete` only applies to top-level paginated row cursors. Say in
-  the docs that a run failing partway can skip a slower parent, and that a full
-  read recovers it.
+- A fanned-out child keeps one watermark across all parents. Set
+  `commit_on_complete` on a paginated child so the watermark is saved only
+  after every parent finishes. Without it, a run failing partway can skip a
+  slower parent. A parent added later still starts from the shared watermark,
+  so say in the docs that a full read loads its history.
 - Templates have no current date, and the `default` filter only takes a quoted
-  literal. Use the provider's relative date presets or the watermark for
-  rolling windows instead of a config date in a template.
+  literal. Use the provider's relative date presets, or `incremental.end_param`
+  when the API requires an end date, instead of a config date in a template.
 
 ## Benchmark against an established connector
 

@@ -336,6 +336,10 @@ An `incremental` block turns a resource into an incremental read.
   RFC3339. The checkpoint keeps the normalized RFC3339 value. Filament rejects a
   layout that renders the same value for every watermark, and a bad initial
   watermark fails at setup.
+- `commit_on_complete: true` saves the watermark only after a paginated read
+  finishes. For a child resource that means after every parent finishes, so a
+  run that fails partway cannot skip a slower parent. It cannot be combined
+  with `emit_as`.
 - `end_param` names a second parameter for APIs that require a window end,
   such as Mixpanel's raw export. It receives the time the run started, in the
   same place as `start_param` and in `value_date_format`, without the value
@@ -740,8 +744,9 @@ longer honors falls back to a full read with a warning rather than failing.
 **Incremental child resources.** Children share one watermark per resource
 across all parents. There is no per-parent checkpoint. If parents progress
 at different speeds (say, per-repository issues), a run can advance the
-watermark past rows in slower parents. Set `overlap_seconds` generously to
-re-read the window and let an upsert write mode absorb the duplicates.
+watermark past rows in slower parents. Set `commit_on_complete` to save it only
+after every parent finishes, and set `overlap_seconds` generously to re-read the
+window and let an upsert write mode absorb the duplicates.
 
 **Retries and limits.** Responses are handled by status.
 
