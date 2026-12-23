@@ -1272,7 +1272,12 @@ func TestCaptureOnlyParentGatesChildFanOutOnSince(t *testing.T) {
 	ctx := context.Background()
 	var threadRequests int
 	var replyRequests []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/threads":
@@ -2055,7 +2060,12 @@ func TestResendDomainRecordsProjectNestedArrayFromDomainDetail(t *testing.T) {
 func TestResendWebhookAttemptsInheritWebhookIDThroughEventCapture(t *testing.T) {
 	ctx := context.Background()
 	var attemptPaths []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/webhooks":
@@ -2314,7 +2324,12 @@ func TestStripeSubscriptionItemFanOut(t *testing.T) {
 	ctx := context.Background()
 	var subscriptionStatus string
 	var itemScopes []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/subscriptions":
@@ -2385,7 +2400,12 @@ func TestStripeSubscriptionItemFanOut(t *testing.T) {
 func TestStripeInvoiceLineItemFanOut(t *testing.T) {
 	ctx := context.Background()
 	var linePaths []string
+	var mu sync.Mutex
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The fan-out runs parents concurrently, so the handler must not
+		// touch shared state without the lock.
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/v1/invoices":
