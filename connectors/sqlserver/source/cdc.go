@@ -44,6 +44,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -252,6 +253,9 @@ func (s *Source) replay(ctx context.Context, run *cdcRun, watermark lsn) error {
 		if ct.plan, err = planRead(ct.t, ct.instances, ct.floor); err != nil {
 			return err
 		}
+		if err := s.prepareUncaptured(ctx, ct); err != nil {
+			return err
+		}
 	}
 	for {
 		next := watermark
@@ -280,6 +284,9 @@ func (s *Source) replay(ctx context.Context, run *cdcRun, watermark lsn) error {
 		for _, ct := range run.tables {
 			if ct.plan.rotating && ct.plan.stop.compare(reached) <= 0 {
 				if ct.plan, err = planRead(ct.t, ct.instances, ct.plan.stop); err != nil {
+					return err
+				}
+				if err := s.prepareUncaptured(ctx, ct); err != nil {
 					return err
 				}
 			}
@@ -771,6 +778,112 @@ func (st *changeStream) keyChanged(r *changeReader, table int, after func(int) (
 	return false
 }
 
+type ddlHistoryEntry struct {
+	lsn     lsn
+	command string
+}
+
+func (s *Source) prepareUncaptured(ctx context.Context, ct *cdcTable) error {
+	if len(ct.plan.uncaptured) == 0 {
+		return nil
+	}
+	var eligible []string
+	for _, name := range ct.plan.uncaptured {
+		for _, c := range ct.t.cols {
+			if c.name == name && c.nullable && !c.hasDefault {
+				eligible = append(eligible, name)
+				break
+			}
+		}
+	}
+	if len(eligible) == 0 {
+		return nil
+	}
+
+	rows, err := s.db.QueryContext(ctx, `SELECT ddl_lsn, ddl_command
+FROM cdc.ddl_history
+WHERE source_object_id = OBJECT_ID(@p1)
+ORDER BY ddl_lsn`, ct.t.qualified)
+	if err != nil {
+		return fmt.Errorf("sqlserver cdc: DDL history of %s: %w", ct.t.qualified, err)
+	}
+	patterns := make(map[string]*regexp.Regexp, len(eligible))
+	for _, name := range eligible {
+		patterns[name] = nullableAddPattern(s.schema, ct.t.name, name)
+	}
+	var history []ddlHistoryEntry
+	for rows.Next() {
+		var raw []byte
+		var command string
+		if err := rows.Scan(&raw, &command); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("sqlserver cdc: scan DDL history of %s: %w", ct.t.qualified, err)
+		}
+		matches := false
+		for _, pattern := range patterns {
+			matches = matches || pattern.MatchString(command)
+		}
+		if !matches {
+			continue
+		}
+		at, err := lsnFromBytes(raw)
+		if err != nil || at.isZero() {
+			_ = rows.Close()
+			if err == nil {
+				err = fmt.Errorf("zero DDL LSN")
+			}
+			return fmt.Errorf("sqlserver cdc: DDL LSN for %s: %w", ct.t.qualified, err)
+		}
+		history = append(history, ddlHistoryEntry{lsn: at, command: command})
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("sqlserver cdc: read DDL history of %s: %w", ct.t.qualified, err)
+	}
+	ct.plan.nullBeforeAdd = nullableAddLSNs(s.schema, ct.t.name, ct.plan.inst.start, ct.plan.uncaptured, ct.t.cols, history)
+	return nil
+}
+
+func nullableAddPattern(schema, table, column string) *regexp.Regexp {
+	identifier := func(name string) string { return regexp.QuoteMeta(quoteIdent(name)) }
+	const typeName = `(?:\[(?:[^\]]|\]\])+\]|[A-Za-z_][A-Za-z0-9_$#@]*)`
+	const typeArgs = `(?:\s*\(\s*(?:max|[0-9]+)(?:\s*,\s*[0-9]+)?\s*\))?`
+	return regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+` +
+		identifier(schema) + `\s*\.\s*` + identifier(table) +
+		`\s+ADD\s+` + identifier(column) + `\s+` + typeName + typeArgs +
+		`\s+NULL\s*;?\s*$`)
+}
+
+func nullableAddLSNs(schema, table string, instanceStart lsn, missing []string, columns []column, history []ddlHistoryEntry) map[string]lsn {
+	eligible := make(map[string]bool, len(missing))
+	for _, name := range missing {
+		for _, c := range columns {
+			if c.name == name && c.nullable && !c.hasDefault {
+				eligible[name] = true
+				break
+			}
+		}
+	}
+	lsns := make(map[string]lsn, len(eligible))
+	counts := make(map[string]int, len(eligible))
+	patterns := make(map[string]*regexp.Regexp, len(eligible))
+	for name := range eligible {
+		patterns[name] = nullableAddPattern(schema, table, name)
+	}
+	for _, entry := range history {
+		for name, pattern := range patterns {
+			if pattern.MatchString(entry.command) {
+				counts[name]++
+				if counts[name] == 1 && entry.lsn.compare(instanceStart) > 0 {
+					lsns[name] = entry.lsn
+				} else {
+					delete(lsns, name)
+				}
+			}
+		}
+	}
+	return lsns
+}
+
 // emit appends one change row, stamped with the position just before its
 // transaction's commit.
 func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmodel.Operation) error {
@@ -793,12 +906,14 @@ func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmod
 			return err
 		}
 	}
-	if missing := r.plans[table].uncaptured; len(missing) > 0 {
-		// NULL would overwrite the row's real value in the destination, and
-		// the row model cannot say "unknown".
-		return fmt.Errorf("a change to %s at %s is in capture instance %q, which does not capture %s, so the change's value for it is unknown; "+
-			"snapshot the table again to read it from the instance that does",
-			ct.t.qualified, r.stream.cur, r.plans[table].inst.name, quoteNames(missing))
+	plan := r.plans[table]
+	if missing := plan.uncaptured; len(missing) > 0 {
+		for _, name := range missing {
+			alter, ok := plan.nullBeforeAdd[name]
+			if !ok || r.stream.cur.compare(alter) >= 0 {
+				return uncapturedChangeError(ct, plan, missing, r.stream.cur)
+			}
+		}
 	}
 	run := r.stream.run
 	w, err := run.writer(ct)
@@ -807,6 +922,9 @@ func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmod
 	}
 	for i, dec := range r.decs[table] {
 		v, ok := value(i)
+		if _, added := plan.nullBeforeAdd[ct.t.schema.Fields[i].Name]; added {
+			ok = false
+		}
 		if !ok {
 			w.Null()
 			continue
@@ -824,6 +942,12 @@ func (r *changeReader) emit(table int, value func(int) ([]byte, bool), op rowmod
 		run.limited = true
 	}
 	return nil
+}
+
+func uncapturedChangeError(ct *cdcTable, plan readPlan, missing []string, at lsn) error {
+	return fmt.Errorf("a change to %s at %s is in capture instance %q, which does not capture %s, so the change's value for it is unknown; "+
+		"snapshot the table again to read it from the instance that does",
+		ct.t.qualified, at, plan.inst.name, quoteNames(missing))
 }
 
 // key renders a change's key as checkpoint text, nil when the instance holds

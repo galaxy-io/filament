@@ -35,7 +35,7 @@ func (s *Source) tableMeta(ctx context.Context, name string) (*table, error) {
 	const q = `
 SELECT c.name,
 	CASE WHEN t.is_assembly_type = 1 THEN t.name ELSE bt.name END,
-	c.max_length, c.precision, c.scale, c.is_nullable,
+	c.max_length, c.precision, c.scale, c.is_nullable, c.default_object_id <> 0,
 	COALESCE(ic.key_ordinal, 0), COALESCE(c.collation_name, N''), c.is_computed
 FROM sys.columns c
 LEFT JOIN sys.types t ON t.user_type_id = c.user_type_id
@@ -58,7 +58,7 @@ ORDER BY c.column_id`
 		var maxLength int16
 		var precision, scale uint8
 		var computed bool
-		if err := rows.Scan(&c.name, &typeName, &maxLength, &precision, &scale, &c.nullable, &c.pkOrder, &c.collation, &computed); err != nil {
+		if err := rows.Scan(&c.name, &typeName, &maxLength, &precision, &scale, &c.nullable, &c.hasDefault, &c.pkOrder, &c.collation, &computed); err != nil {
 			return nil, fmt.Errorf("scan column: %w", err)
 		}
 		if computed && s.cdc {
