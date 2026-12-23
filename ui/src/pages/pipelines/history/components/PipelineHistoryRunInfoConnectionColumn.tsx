@@ -12,6 +12,8 @@ import type { RunResourceState } from "@/gen/ingestion/v1/runs_pb";
 import ConnectorTile from "@/components/connections/ConnectorTile";
 import { ConnectorTileSize } from "@/components/connections/types";
 
+import { PIPELINE_HISTORY_RUN_INFO_RESOURCE_NAME_MAX_WIDTH } from "@/pages/pipelines/history/constants";
+
 import { useFilamentSearchUpdate } from "@/module/hooks";
 import type { FilamentLayoutSearch } from "@/module/schemas";
 
@@ -46,27 +48,34 @@ const PipelineHistoryRunInfoConnectionColumn: FC<PipelineHistoryRunInfoConnectio
 
   const renderContent = () => {
     return (
-      <Flex alignItems={AlignItems.CENTER} gap={8} width={200}>
-        <ConnectorTile
-          connector={connectionData?.connection?.connector ?? ""}
-          kind={connectionData?.connection?.kind}
-          size={ConnectorTileSize.SMALL}
-          onClick={handleConnectorTileClick}
-        />
+      <Flex alignItems={AlignItems.CENTER} gap={8} fillWidth>
         <FlexItem shrink={0}>
-          <Text size={TextSize.BODY_SM}>{connectionData?.connection?.name ?? EMPTY_VALUE}</Text>
+          <ConnectorTile
+            connector={connectionData?.connection?.connector ?? ""}
+            kind={connectionData?.connection?.kind}
+            size={ConnectorTileSize.SMALL}
+            onClick={handleConnectorTileClick}
+          />
+        </FlexItem>
+        <FlexItem minWidth={0}>
+          <Text size={TextSize.BODY_SM} lineClamp={1} shouldTooltipOnOverflow>
+            {connectionData?.connection?.name ?? EMPTY_VALUE}
+          </Text>
         </FlexItem>
         {resourceName && (
           <>
-            <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY} family={FontFamily.MONO}>
-              /
-            </Text>
             <FlexItem shrink={0}>
+              <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY} family={FontFamily.MONO}>
+                /
+              </Text>
+            </FlexItem>
+            <FlexItem shrink={0} maxWidth={PIPELINE_HISTORY_RUN_INFO_RESOURCE_NAME_MAX_WIDTH}>
               <Text
                 size={TextSize.BODY_SM}
                 weight={TextWeight.MEDIUM}
                 family={FontFamily.MONO}
                 lineClamp={1}
+                shouldTooltipOnOverflow
               >
                 {resourceName}
               </Text>
