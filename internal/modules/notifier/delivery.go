@@ -244,9 +244,9 @@ func (m *Module) readSecret(ctx context.Context, rule *ingestionv1.Notifier, ref
 	}
 	secret, err := m.secrets.Read(ctx, ref)
 	if err != nil {
-		return nil, err
+		return nil, filament.SecretError(err)
 	}
-	if secret.Tenant != "" && secret.Tenant != tenant {
+	if secret.Tenant != "" && secret.Tenant != string(tenant) {
 		return nil, errInvalidConfiguration
 	}
 	return secret.Value, nil

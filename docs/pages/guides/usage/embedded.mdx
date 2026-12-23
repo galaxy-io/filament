@@ -115,7 +115,8 @@ bus, err := nats.New(natsURL, events.Codec)      // eventbus/nats
 if err != nil {
     log.Fatal(err)
 }
-secrets, err := secretpg.NewFromEnv(pool)        // secret/postgres, reads ENCRYPTION_KEY
+secrets, err := datastore.NewFromEnv(            // modules/secret/datastore, reads ENCRYPTION_KEY
+    postgres.NewSecretStore(pool), filament.SecretScope)
 if err != nil {
     log.Fatal(err)
 }
@@ -131,8 +132,10 @@ Each swap has a clear role.
 
 - `eventbus/nats` gives you durable, replayable JetStream delivery
 - `datastore/postgres` persists everything Filament tracks
-- secrets can come from `secret/postgres` (AES-GCM, `ENCRYPTION_KEY`),
-  `secret/aws`, or the read-only `secret/env` provider
+- secrets come from `github.com/galaxy-io/modules/secret`: `secret/datastore`
+  over `postgres.NewSecretStore` or `sqlite.NewSecretStore` (AES-GCM,
+  `ENCRYPTION_KEY`), `secret/aws`, `secret/gcp`, or the read-only `secret/env`
+  provider, each scoped with `filament.SecretScope`
 
 ## Advanced composition
 

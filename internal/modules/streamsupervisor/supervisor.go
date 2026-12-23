@@ -55,12 +55,26 @@ type Supervisor struct {
 	retries map[string]*retryState
 	// yielded records that this pass already yielded one stale attempt.
 	yielded bool
+	// keyID is the key dispatched workers encrypt datastore secrets with.
+	keyID string
 }
 
+// Option configures a Supervisor.
+type Option func(*Supervisor)
+
+// WithKeyID records id, the key dispatched workers encrypt datastore secrets
+// with, on each attempt, and yields attempts recorded with another, so a key
+// rotation moves continuous runs onto workers that write with the new key.
+func WithKeyID(id string) Option { return func(s *Supervisor) { s.keyID = id } }
+
 // New creates a supervisor; a nil dispatcher executes workers in process.
-func New(deps runner.Deps, dispatch filament.Dispatcher) *Supervisor {
+func New(deps runner.Deps, dispatch filament.Dispatcher, opts ...Option) *Supervisor {
 	prober, _ := dispatch.(workloadProber)
-	return &Supervisor{deps: deps, store: deps.StreamStore, dispatch: dispatch, prober: prober, running: map[string]bool{}, launched: map[string]string{}, returned: map[string]string{}, held: map[string]heldAttempt{}}
+	s := &Supervisor{deps: deps, store: deps.StreamStore, dispatch: dispatch, prober: prober, running: map[string]bool{}, launched: map[string]string{}, returned: map[string]string{}, held: map[string]heldAttempt{}}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Start begins reconciliation until cancellation or Close. Call it once.
@@ -181,7 +195,7 @@ func (s *Supervisor) reconcileRun(ctx context.Context, r filament.RunState) erro
 				return nil
 			}
 		}
-		admitted, err := s.store.StartAttempt(ctx, filament.StartAttemptRequest{Tenant: r.Tenant, Stream: req.Stream, Run: r.Run, ExecutionID: uuid.NewString(), PipelineVersionID: state.PipelineVersionID, Route: state.Route, DispatchVersion: version.Version, ExpectedRevision: state.Revision, TTL: runner.DefaultLeaseTTL})
+		admitted, err := s.store.StartAttempt(ctx, filament.StartAttemptRequest{Tenant: r.Tenant, Stream: req.Stream, Run: r.Run, ExecutionID: uuid.NewString(), PipelineVersionID: state.PipelineVersionID, Route: state.Route, DispatchVersion: version.Version, DispatchKeyID: s.keyID, ExpectedRevision: state.Revision, TTL: runner.DefaultLeaseTTL})
 		if err != nil {
 			return err
 		}
@@ -315,11 +329,12 @@ func (s *Supervisor) logHeld(run filament.RunID, a *filament.Attempt, evidence s
 	s.deps.Log.Warn("continuous restart held: the previous worker is not confirmed stopped", fields...)
 }
 
-// yieldStale yields a live attempt dispatched by an older release, at most one
-// per reconcile pass, so an upgrade restarts streams one at a time. The stream
-// stays enabled and the next pass starts a fresh attempt on the current image.
+// yieldStale yields a live attempt dispatched by another release or with
+// another encryption key, at most one per reconcile pass, so an upgrade or key
+// rotation restarts streams one at a time. The stream stays enabled and the
+// next pass starts a fresh attempt on the current image and key.
 func (s *Supervisor) yieldStale(ctx context.Context, run filament.RunID, a *filament.Attempt) error {
-	if a.YieldRequested || a.DispatchVersion == version.Version || s.yielded {
+	if a.YieldRequested || (a.DispatchVersion == version.Version && a.DispatchKeyID == s.keyID) || s.yielded {
 		return nil
 	}
 	if err := s.store.YieldAttempt(ctx, a.Lease); err != nil {
@@ -331,7 +346,9 @@ func (s *Supervisor) yieldStale(ctx context.Context, run filament.RunID, a *fila
 			filament.Field{Key: "run_id", Value: string(run)},
 			filament.Field{Key: "execution_id", Value: a.Lease.Attempt.ExecutionID},
 			filament.Field{Key: "attempt_version", Value: a.DispatchVersion},
-			filament.Field{Key: "control_plane_version", Value: version.Version})
+			filament.Field{Key: "control_plane_version", Value: version.Version},
+			filament.Field{Key: "attempt_key_id", Value: a.DispatchKeyID},
+			filament.Field{Key: "control_plane_key_id", Value: s.keyID})
 	}
 	return nil
 }

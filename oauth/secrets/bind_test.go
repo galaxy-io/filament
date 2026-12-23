@@ -6,25 +6,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/galaxy-io/modules/secret"
+
+	secretdatastore "github.com/galaxy-io/modules/secret/datastore"
+	secretenv "github.com/galaxy-io/modules/secret/env"
+
 	"github.com/galaxy-io/filament"
 	datastoresqlite "github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/oauth"
 	oauthsecrets "github.com/galaxy-io/filament/oauth/secrets"
-	secretenv "github.com/galaxy-io/filament/secret/env"
-	secretsqlite "github.com/galaxy-io/filament/secret/sqlite"
 )
 
 func TestManagedRefreshSecretLifecycle(t *testing.T) {
 	db := datastoresqlite.NewMemory()
 	defer func() { _ = db.Close() }()
-	provider, err := secretsqlite.New(db.DB(), "test", make([]byte, 32))
+	provider, err := secretdatastore.New(datastoresqlite.NewSecretStore(db.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ref := filament.ConnectionSecretRef(string(tenant), "connection", "refresh_token", 1)
 	// Even JSON-looking refresh tokens must remain opaque without the marker.
 	initial := `{"opaque":"initial-refresh"}`
-	if err := provider.Write(t.Context(), ref, filament.Secret{Tenant: tenant, Value: []byte(initial), Meta: map[string]string{"field": "refresh_token"}}); err != nil {
+	if err := provider.Write(t.Context(), ref, secret.Secret{Tenant: string(tenant), Value: []byte(initial), Meta: map[string]string{"field": "refresh_token"}}); err != nil {
 		t.Fatal(err)
 	}
 	store, err := oauthsecrets.FromRefreshToken(provider, tenant, ref, "account-client-binding")

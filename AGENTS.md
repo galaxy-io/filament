@@ -48,7 +48,7 @@ Four binaries under `cmd/` share one wiring layer in `cmd/internal/`. Each `main
 - Every RPC runs through the auth interceptor from `github.com/galaxy-io/modules/identity`, mounted in `server/api.go`. Every RPC outside AuthService's sign-in calls is authenticated and tenant-scoped. Handlers pass the tenant to the store explicitly, and SQL filters on `tenant_id`.
 - `filament.DataStore` in `infra.go` is the store contract. Optional capabilities such as schedules, metrics and continuous runs are separate interfaces found by type assertion. Postgres and SQLite each have `queries/*.sql` compiled by sqlc into `sqlcgen/`. Do not edit generated code.
 - Migrations are goose files under `datastore/{postgres,sqlite}/migrations`. The Postgres schema is deployed, so never edit a shipped migration. Append a new numbered file.
-- Secrets resolve through `secret/`. The datastore-backed provider is the default and needs `ENCRYPTION_KEY`. AWS and GCP providers are separate modules selected by `SECRET_PROVIDER`.
+- Secrets resolve through `github.com/galaxy-io/modules/secret`, wired in `cmd/internal/secret` and scoped with `filament.SecretScope`. The datastore-backed provider is the default and needs `ENCRYPTION_KEY` or `ENCRYPTION_KEYS_DIR`; its tables are `datastore/postgres.NewSecretStore` and `datastore/sqlite.NewSecretStore`. AWS and GCP are selected by `SECRET_PROVIDER`.
 - Identity is optional. `AUTH_PROVIDER` unset means every request uses the default tenant. The Zitadel and Keycloak providers come from `github.com/galaxy-io/modules/identity`. The proxy provider, which verifies a gateway's signed assertions, comes from the same module.
 
 ## Runtime configuration

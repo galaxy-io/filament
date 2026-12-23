@@ -13,6 +13,8 @@ import (
 
 	"github.com/galaxy-io/modules/usage"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus/host"
 	"github.com/galaxy-io/filament/module"
@@ -109,7 +111,7 @@ func datastoreName(store filament.DataStore) string {
 	}
 }
 
-func secretsName(secrets filament.Secrets) string {
+func secretsName(secrets secret.Secrets) string {
 	if secrets == nil {
 		return "none"
 	}

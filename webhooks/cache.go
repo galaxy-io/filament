@@ -8,6 +8,8 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 )
 
@@ -39,7 +41,7 @@ type Resolved struct {
 // a slow database or secret store cannot pin receiver slots.
 type EndpointCache struct {
 	Loader      EndpointLoader
-	Secrets     filament.Secrets
+	Secrets     secret.Secrets
 	TTL         time.Duration
 	NegativeTTL time.Duration
 	LoadTimeout time.Duration
@@ -117,14 +119,14 @@ func (c *EndpointCache) load(ctx context.Context, sourceID string) (Resolved, er
 	}
 	keys := make([][]byte, 0, len(refs))
 	for _, ref := range refs {
-		secret, err := c.Secrets.Read(ctx, ref)
+		value, err := c.Secrets.Read(ctx, ref)
 		if err != nil {
-			return Resolved{}, err
+			return Resolved{}, filament.SecretError(err)
 		}
-		if len(secret.Value) == 0 || (secret.Tenant != "" && secret.Tenant != endpoint.Tenant) {
+		if len(value.Value) == 0 || (value.Tenant != "" && value.Tenant != string(endpoint.Tenant)) {
 			return Resolved{}, errors.New("webhook signing key does not belong to the endpoint tenant")
 		}
-		keys = append(keys, secret.Value)
+		keys = append(keys, value.Value)
 	}
 	return Resolved{Endpoint: endpoint, Keys: keys, Verifier: verifier}, nil
 }

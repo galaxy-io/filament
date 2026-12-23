@@ -10,13 +10,15 @@ import (
 	"os"
 	"time"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/cmd/internal/eventbus"
 	"github.com/galaxy-io/filament/cmd/internal/integrations/alchemy"
 	"github.com/galaxy-io/filament/cmd/internal/logger"
 	"github.com/galaxy-io/filament/cmd/internal/otel"
 	"github.com/galaxy-io/filament/cmd/internal/persistence"
-	"github.com/galaxy-io/filament/cmd/internal/secret"
+	secretprovider "github.com/galaxy-io/filament/cmd/internal/secret"
 	"github.com/galaxy-io/filament/datastore/postgres"
 	bus "github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/host"
@@ -40,10 +42,21 @@ type Deps struct {
 	Store  filament.DataStore
 	// StreamStore is the same underlying store exposed through its stream interface.
 	StreamStore filament.ContinuousRunStore
-	Secrets     filament.Secrets
+	Secrets     secret.Secrets
 	Metrics     *telemetry.Set
 	Tracer      filament.Tracer
 	Alchemy     alchemy.Config
+}
+
+// ServiceFromEnv is FromEnv for the server and control plane, which also keep
+// datastore secrets on the current key during a key rotation. Workers use
+// FromEnv, so one started with an older key never moves secrets back to it.
+func ServiceFromEnv(ctx context.Context) (Deps, func(), error) {
+	deps, closeDeps, err := FromEnv(ctx)
+	if err == nil {
+		secretprovider.KeepCurrent(ctx, deps.Secrets)
+	}
+	return deps, closeDeps, err
 }
 
 // FromEnv builds logger, datastore, secrets, and otel providers. The returned
@@ -70,7 +83,7 @@ func FromEnv(ctx context.Context) (Deps, func(), error) {
 			_ = c.Close()
 		}
 	}
-	secrets, err := secret.FromEnv(ctx, store)
+	secrets, err := secretprovider.FromEnv(ctx, store)
 	if err != nil {
 		closeStore()
 		flushTelemetry()

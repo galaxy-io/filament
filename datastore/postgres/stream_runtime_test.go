@@ -71,9 +71,10 @@ func TestRuntimeYieldMarksOnlyTheLiveAttempt(t *testing.T) {
 	f := newRuntimeFixture(t)
 	ctx := context.Background()
 	f.request.DispatchVersion = "v0.1.0"
+	f.request.DispatchKeyID = "k1"
 	attempt := f.start(t)
 	state, err := f.store.LoadStreamState(ctx, f.activation.StreamStateRequest)
-	if err != nil || state.Attempt.DispatchVersion != "v0.1.0" || state.Attempt.YieldRequested {
+	if err != nil || state.Attempt.DispatchVersion != "v0.1.0" || state.Attempt.DispatchKeyID != "k1" || state.Attempt.YieldRequested {
 		t.Fatalf("fresh attempt: %+v %v", state.Attempt, err)
 	}
 	for range 2 {

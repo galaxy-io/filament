@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
@@ -37,7 +39,7 @@ type Deps struct {
 	Bus         eventbus.Bus
 	DataStore   filament.DataStore
 	StreamStore filament.ContinuousRunStore
-	Secrets     filament.Secrets
+	Secrets     secret.Secrets
 	Sources     filament.SourceRegistry
 	Sinks       filament.SinkRegistry
 	Log         filament.Logger

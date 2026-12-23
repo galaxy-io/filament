@@ -10,7 +10,9 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	secretsqlite "github.com/galaxy-io/filament/secret/sqlite"
+	"github.com/galaxy-io/modules/secret"
+
+	secretdatastore "github.com/galaxy-io/modules/secret/datastore"
 
 	"connectrpc.com/connect"
 
@@ -64,15 +66,15 @@ func (s *refreshCredentialSource) Spec() filament.ConnectorSpec {
 }
 
 type unavailableSecrets struct {
-	filament.Secrets
+	secret.Secrets
 	blocked      string
 	blockedReads int
 }
 
-func (s *unavailableSecrets) Read(ctx context.Context, ref string) (filament.Secret, error) {
+func (s *unavailableSecrets) Read(ctx context.Context, ref string) (secret.Secret, error) {
 	if ref == s.blocked {
 		s.blockedReads++
-		return filament.Secret{}, errors.New("secret temporarily unavailable")
+		return secret.Secret{}, errors.New("secret temporarily unavailable")
 	}
 	return s.Secrets.Read(ctx, ref)
 }
@@ -80,7 +82,7 @@ func (s *unavailableSecrets) Read(ctx context.Context, ref string) (filament.Sec
 func TestConnectionCanReplaceUnavailableRefreshCredential(t *testing.T) {
 	store := sqlite.NewMemory()
 	defer store.Close()
-	backend, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	backend, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func TestConnectionCanReplaceUnavailableRefreshCredential(t *testing.T) {
 	if err != nil || string(value.Value) != "fresh" {
 		t.Fatalf("replacement not persisted: %v", err)
 	}
-	if _, err := backend.Read(testCtx(), secrets.blocked); !errors.Is(err, filament.ErrNotFound) {
+	if _, err := backend.Read(testCtx(), secrets.blocked); !errors.Is(err, secret.ErrNotFound) {
 		t.Fatal("old credential not retired")
 	}
 }
@@ -119,7 +121,7 @@ func TestConnectionCanReplaceUnavailableRefreshCredential(t *testing.T) {
 func TestSecretSaveRetriesUseDistinctReferences(t *testing.T) {
 	store := sqlite.NewMemory()
 	defer store.Close()
-	backend, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	backend, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +224,7 @@ func (s *keyPairSource) TestConnection(context.Context, filament.Config) error {
 func TestGeneratedKeyPairThroughTheConnectionLifecycle(t *testing.T) {
 	store := sqlite.NewMemory()
 	defer store.Close()
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

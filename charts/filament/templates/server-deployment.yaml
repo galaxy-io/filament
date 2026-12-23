@@ -110,7 +110,8 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- end }}
-          {{- if or $latchkeyToken $alchemyToken }}
+          {{- $keys := include "filament.encryptionKeys.enabled" . }}
+          {{- if or $latchkeyToken $alchemyToken $keys }}
           volumeMounts:
             {{- if $latchkeyToken }}
             - name: latchkey-token
@@ -120,10 +121,13 @@ spec:
             {{- if $alchemyToken }}
             {{- include "filament.alchemyToken.mount" . | nindent 12 }}
             {{- end }}
+            {{- if $keys }}
+            {{- include "filament.encryptionKeys.mount" . | nindent 12 }}
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
-      {{- if or $latchkeyToken $alchemyToken }}
+      {{- if or $latchkeyToken $alchemyToken (include "filament.encryptionKeys.enabled" .) }}
       volumes:
         {{- if $latchkeyToken }}
         - name: latchkey-token
@@ -136,5 +140,8 @@ spec:
         {{- end }}
         {{- if $alchemyToken }}
         {{- include "filament.alchemyToken.volume" . | nindent 8 }}
+        {{- end }}
+        {{- if include "filament.encryptionKeys.enabled" . }}
+        {{- include "filament.encryptionKeys.volume" . | nindent 8 }}
         {{- end }}
       {{- end }}

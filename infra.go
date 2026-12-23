@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
+
+	"github.com/galaxy-io/modules/secret"
 
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/arrowbatch"
@@ -456,27 +457,19 @@ type ScheduleFilter struct {
 	Cursor  string
 }
 
-// Secrets resolves opaque references to secret material, keeping plaintext
-// out of configs and stores.
-type Secrets interface {
-	Read(ctx context.Context, ref string) (Secret, error)
-	Write(ctx context.Context, ref string, s Secret) error
-	Delete(ctx context.Context, ref string) error
-	Name() string
-}
+// SecretScope is the namespace filament mints tenant-owned secret refs under:
+// filament/<tenant>/... Refs outside it, such as env-style refs, carry no
+// tenant.
+var SecretScope = secret.Scope{Prefix: ConnectionSecretPrefix}
 
-// Secret is plaintext, in-memory only; never logged, never on the bus.
-type Secret struct {
-	Tenant TenantID
-	Value  []byte
-	Meta   map[string]string
-}
-
-// SecretRotator replaces the value of an existing secret without creating a
-// secret or changing its reference. Rotation must not recreate a deleted secret.
-// Implementations preserve tenant isolation and encrypt values at rest.
-type SecretRotator interface {
-	RotateSecret(ctx context.Context, ref string, secret Secret) error
+// SecretError returns err from a secret provider, also matching ErrNotFound
+// when the secret is missing, so a missing secret is handled like any other
+// missing record.
+func SecretError(err error) error {
+	if errors.Is(err, secret.ErrNotFound) && !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	return err
 }
 
 // ConnectionSecretPrefix namespaces the secret refs the connection API mints on
@@ -485,7 +478,7 @@ const ConnectionSecretPrefix = "filament/"
 
 // ConnectionSecretRef builds the canonical ref for a connection-managed secret.
 func ConnectionSecretRef(tenant, connID, field string, version int64) string {
-	return fmt.Sprintf("%s%s/%s/%s/v%d", ConnectionSecretPrefix, tenant, connID, field, version)
+	return SecretScope.Ref(tenant, connID, field, fmt.Sprintf("v%d", version))
 }
 
 // ValidateConnectionSecretRef enforces the sole cross-tenant isolation rule for
@@ -493,17 +486,7 @@ func ConnectionSecretRef(tenant, connID, field string, version int64) string {
 // (filament/<tenant>/...) may only be read or written by its owning tenant.
 // Refs outside that namespace (e.g. env-style) carry no tenant and pass through.
 func ValidateConnectionSecretRef(ref string, tenant TenantID) error {
-	if !strings.HasPrefix(ref, ConnectionSecretPrefix) {
-		return nil
-	}
-	owner, _, ok := strings.Cut(ref[len(ConnectionSecretPrefix):], "/")
-	if !ok || owner == "" {
-		return fmt.Errorf("malformed connection secret ref %q", ref)
-	}
-	if owner != string(tenant) {
-		return fmt.Errorf("secret ref %q is not owned by tenant %q", ref, tenant)
-	}
-	return nil
+	return SecretScope.Check(ref, string(tenant))
 }
 
 // Dispatcher routes a resolved RunSpec to whatever executes it.

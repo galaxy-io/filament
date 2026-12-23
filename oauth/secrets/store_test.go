@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/oauth"
 	oauthsecrets "github.com/galaxy-io/filament/oauth/secrets"
@@ -16,18 +18,18 @@ import (
 const tenant = filament.TenantID("11111111-1111-4111-8111-111111111111")
 
 type recordingProvider struct {
-	filament.Secrets
-	value         filament.Secret
+	secret.Secrets
+	value         secret.Secret
 	reads, writes int
 	fail          bool
 }
 
-func (p *recordingProvider) Read(context.Context, string) (filament.Secret, error) {
+func (p *recordingProvider) Read(context.Context, string) (secret.Secret, error) {
 	p.reads++
 	return p.value, nil
 }
 
-func (p *recordingProvider) RotateSecret(_ context.Context, _ string, v filament.Secret) error {
+func (p *recordingProvider) RotateSecret(_ context.Context, _ string, v secret.Secret) error {
 	p.writes++
 	if p.fail {
 		return errors.New("save failed")
@@ -36,7 +38,7 @@ func (p *recordingProvider) RotateSecret(_ context.Context, _ string, v filament
 	return nil
 }
 
-func bound(t *testing.T, p filament.Secrets) *oauthsecrets.Store {
+func bound(t *testing.T, p secret.Secrets) *oauthsecrets.Store {
 	t.Helper()
 	s, err := oauthsecrets.FromRefreshToken(p, tenant, filament.ConnectionSecretRef(string(tenant), "connection", "refresh_token", 1), "binding")
 	if err != nil {
@@ -46,7 +48,7 @@ func bound(t *testing.T, p filament.Secrets) *oauthsecrets.Store {
 }
 
 func TestRunScopedWriteBack(t *testing.T) {
-	p := &recordingProvider{value: filament.Secret{Value: []byte("initial"), Meta: map[string]string{"field": "refresh_token"}}}
+	p := &recordingProvider{value: secret.Secret{Value: []byte("initial"), Meta: map[string]string{"field": "refresh_token"}}}
 	s := bound(t, p)
 	token := oauth.Token{AccessToken: "access", RefreshToken: "initial", ExpiresAt: time.Now().Add(time.Hour)}
 	for range 2 {
@@ -80,7 +82,7 @@ func TestRunScopedWriteBack(t *testing.T) {
 }
 
 func TestSaveFailureRetainsExchange(t *testing.T) {
-	p := &recordingProvider{value: filament.Secret{Value: []byte("initial")}, fail: true}
+	p := &recordingProvider{value: secret.Secret{Value: []byte("initial")}, fail: true}
 	s := bound(t, p)
 	next := oauth.Token{AccessToken: "access", RefreshToken: "rotated"}
 	if _, err := s.Update(t.Context(), func(context.Context, oauth.Token) (oauth.Token, error) { return next, nil }); err == nil {
@@ -97,7 +99,7 @@ func TestSaveFailureRetainsExchange(t *testing.T) {
 }
 
 func TestConcurrentCallersShareRunMemory(t *testing.T) {
-	p := &recordingProvider{value: filament.Secret{Value: []byte("initial")}}
+	p := &recordingProvider{value: secret.Secret{Value: []byte("initial")}}
 	s := bound(t, p)
 	var exchanges atomic.Int32
 	var wg sync.WaitGroup
@@ -123,7 +125,7 @@ func TestConcurrentCallersShareRunMemory(t *testing.T) {
 }
 
 func TestCallbackFailureAndCancellation(t *testing.T) {
-	p := &recordingProvider{value: filament.Secret{Value: []byte("initial")}}
+	p := &recordingProvider{value: secret.Secret{Value: []byte("initial")}}
 	s := bound(t, p)
 	rejected := errors.New("rejected")
 	_, err := s.Update(t.Context(), func(context.Context, oauth.Token) (oauth.Token, error) {
@@ -148,7 +150,7 @@ func TestCallbackFailureAndCancellation(t *testing.T) {
 }
 
 func TestLegacyPayloadUsesOnlyRefreshToken(t *testing.T) {
-	p := &recordingProvider{value: filament.Secret{Value: []byte(`{"token":{"access_token":"old-access","refresh_token":"initial"},"binding":"binding"}`), Meta: map[string]string{"oauth_format": "v1"}}}
+	p := &recordingProvider{value: secret.Secret{Value: []byte(`{"token":{"access_token":"old-access","refresh_token":"initial"},"binding":"binding"}`), Meta: map[string]string{"oauth_format": "v1"}}}
 	s := bound(t, p)
 	_, err := s.Update(t.Context(), func(_ context.Context, v oauth.Token) (oauth.Token, error) {
 		if v.AccessToken != "" || v.RefreshToken != "initial" {

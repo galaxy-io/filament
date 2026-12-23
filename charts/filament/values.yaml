@@ -297,12 +297,21 @@ secrets:
   prefix: ""
 
   datastore:
-    # -- Encryption key identifier stored with each secret row. Change this when rotating keys.
+    # -- Encryption key identifier stored with each secret row. With `keysSecret`,
+    # the key that encrypts new secrets; change it to switch to a new key.
     encryptionKeyId: ""
     # -- Base64-encoded AES key stored in the chart-created Secret as `ENCRYPTION_KEY`.
-    # Required unless `existingSecret` is set.
+    # Required unless `existingSecret` or `keysSecret` is set.
     # @default -- required
     encryptionKey: ""
+    # -- Name of an existing Secret holding the encryption keys, one entry per
+    # key named by its id, mounted on the server, control plane and worker Jobs
+    # as `ENCRYPTION_KEYS_DIR`. Use it instead of `encryptionKey` to rotate keys
+    # without downtime: add the new key, then point `encryptionKeyId` at it,
+    # and the server and control plane move every secret onto it in the
+    # background. Remove the old key once they log a pass with nothing moved or
+    # changed. Leave `ENCRYPTION_KEY` out of `existingSecret` when this is set.
+    keysSecret: ""
 
   aws:
     # -- AWS region for Secrets Manager, stored in the ConfigMap as `AWS_REGION`.

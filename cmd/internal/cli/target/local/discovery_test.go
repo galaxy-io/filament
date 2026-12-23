@@ -10,6 +10,8 @@ import (
 
 	"github.com/galaxy-io/modules/identity"
 
+	secretenv "github.com/galaxy-io/modules/secret/env"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
 	cliapp "github.com/galaxy-io/filament/cmd/internal/cli/app"
@@ -17,7 +19,6 @@ import (
 	"github.com/galaxy-io/filament/connectors/stdout"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/registry"
-	secretenv "github.com/galaxy-io/filament/secret/env"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/worker"
 )

@@ -11,7 +11,5 @@ use (
 	./connectors/redshift
 	./connectors/snowflake
 	./connectors/sqlserver
-	./secret/aws
-	./secret/gcp
 	./tests
 )

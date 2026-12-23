@@ -103,6 +103,40 @@ func TestReconcileYieldsOneStaleAttemptPerPass(t *testing.T) {
 	}
 }
 
+func TestReconcileYieldsAttemptOnAnotherKey(t *testing.T) {
+	store := &upgradeTestStore{states: map[filament.RunID]filament.StreamState{}}
+	for id, key := range map[string]string{"old": "k1", "new": "k2"} {
+		run, state := liveRun(id, version.Version)
+		state.Attempt.DispatchKeyID = key
+		store.runs = append(store.runs, run)
+		store.states[run.Run] = state
+	}
+	s := New(runner.Deps{StreamStore: store}, nil, WithKeyID("k2"))
+	ctx := context.Background()
+	for range 2 {
+		if err := s.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(store.yielded) != 1 || store.yielded[0].Attempt.RunID != "old" {
+		t.Fatalf("yielded %v, want only the attempt on the old key", store.yielded)
+	}
+
+	// A supervisor without a key yields nothing on the same release.
+	store.yielded = nil
+	for run, state := range store.states {
+		state.Attempt.YieldRequested = false
+		state.Attempt.DispatchKeyID = ""
+		store.states[run] = state
+	}
+	if err := New(runner.Deps{StreamStore: store}, nil).Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.yielded) != 0 {
+		t.Fatalf("yielded %v without a key change", store.yielded)
+	}
+}
+
 func TestRetryPolicyRestartsYieldedAttemptAtOnce(t *testing.T) {
 	s := New(runner.Deps{}, nil)
 	ended := time.Now()

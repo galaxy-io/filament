@@ -152,8 +152,9 @@ use the same implementation. Browser authorization and callback handlers are
 outside this package.
 
 Bind a run-scoped store to an existing connection refresh-token secret. The
-provider must implement `filament.SecretRotator`. PostgreSQL, SQLite, AWS and
-GCP providers support it.
+provider must implement `secret.Rotator` from
+`github.com/galaxy-io/modules/secret`. PostgreSQL, SQLite, AWS and GCP providers
+support it.
 
 ```go Go
 import (

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/eventbus"
@@ -39,7 +41,7 @@ const (
 type Module struct {
 	ds      filament.DataStore
 	bus     eventbus.Bus
-	secrets filament.Secrets
+	secrets secret.Secrets
 	log     filament.Logger
 	senders map[ingestionv1.NotificationType]notification.Sender
 }

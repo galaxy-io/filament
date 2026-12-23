@@ -313,6 +313,44 @@ func TestContinuousJobHasOneAttemptAndNoDeadline(t *testing.T) {
 	}
 }
 
+func TestJobForSpecEncryptionKeys(t *testing.T) {
+	m := &Module{cfg: Config{WorkerImage: "worker:test", WorkerSecretName: "filament-secret", JobNamePrefix: "filament", WorkerEncryptionKeysSecret: "filament-keys"}}
+	job, err := m.jobForSpec(filament.RunSpec{Tenant: "acme", Run: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := job.Spec.Template.Spec
+	volume := false
+	for _, v := range pod.Volumes {
+		volume = volume || (v.Name == "encryption-keys" && v.Secret != nil && v.Secret.SecretName == "filament-keys")
+	}
+	c := pod.Containers[0]
+	mounted := false
+	for _, vm := range c.VolumeMounts {
+		mounted = mounted || (vm.Name == "encryption-keys" && vm.MountPath == encryptionKeysDir && vm.ReadOnly)
+	}
+	dir := ""
+	for _, e := range c.Env {
+		if e.Name == "ENCRYPTION_KEYS_DIR" {
+			dir = e.Value
+		}
+	}
+	if !volume || !mounted || dir != encryptionKeysDir {
+		t.Fatalf("volumes = %+v, mounts = %+v, ENCRYPTION_KEYS_DIR = %q, want filament-keys read-only at %s", pod.Volumes, c.VolumeMounts, dir, encryptionKeysDir)
+	}
+
+	m.cfg.WorkerEncryptionKeysSecret = ""
+	job, err = m.jobForSpec(filament.RunSpec{Tenant: "acme", Run: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "ENCRYPTION_KEYS_DIR" {
+			t.Fatal("a Job without a keys Secret got ENCRYPTION_KEYS_DIR")
+		}
+	}
+}
+
 func TestJobForSpecAlchemyToken(t *testing.T) {
 	m := &Module{cfg: Config{WorkerImage: "worker:test", WorkerSecretName: "filament-secret", JobNamePrefix: "filament", WorkerAlchemyTokenAudience: "alchemy"}}
 	job, err := m.jobForSpec(filament.RunSpec{Tenant: "acme", Run: "run-1"})

@@ -205,8 +205,9 @@ encryption to protect resolved connection credentials in transit.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | secrets.aws.region | string | `""` | AWS region for Secrets Manager, stored in the ConfigMap as `AWS_REGION`. Leave empty to use the SDK default chain (env, IMDS). |
-| secrets.datastore.encryptionKey | string | required | Base64-encoded AES key stored in the chart-created Secret as `ENCRYPTION_KEY`. Required unless `existingSecret` is set. |
-| secrets.datastore.encryptionKeyId | string | `""` | Encryption key identifier stored with each secret row. Change this when rotating keys. |
+| secrets.datastore.encryptionKey | string | required | Base64-encoded AES key stored in the chart-created Secret as `ENCRYPTION_KEY`. Required unless `existingSecret` or `keysSecret` is set. |
+| secrets.datastore.encryptionKeyId | string | `""` | Encryption key identifier stored with each secret row. With `keysSecret`, the key that encrypts new secrets; change it to switch to a new key. |
+| secrets.datastore.keysSecret | string | `""` | Name of an existing Secret holding the encryption keys, one entry per key named by its id, mounted on the server, control plane and worker Jobs as `ENCRYPTION_KEYS_DIR`. Use it instead of `encryptionKey` to rotate keys without downtime: add the new key, then point `encryptionKeyId` at it, and the server and control plane move every secret onto it in the background. Remove the old key once they log a pass with nothing moved or changed. Leave `ENCRYPTION_KEY` out of `existingSecret` when this is set. |
 | secrets.gcp.projectId | string | `""` | GCP project containing Secret Manager secrets, stored as `GCP_PROJECT_ID`. Required when `secrets.type` is `gcp-secret-manager`. |
 | secrets.gcp.region | string | `""` | GCP region containing Secret Manager secrets, stored as `GCP_REGION`. Required when `secrets.type` is `gcp-secret-manager`. |
 | secrets.prefix | string | `""` | Root name external secret stores give every secret, stored in the ConfigMap as `SECRETS_PREFIX`. Defaults to `filament`: AWS names secrets `filament/<tenant>/...` and GCP `filament-<hash>`, and a prefix replaces that word. The separator is added for you. Unused by datastore. |

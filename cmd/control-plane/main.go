@@ -19,6 +19,7 @@ import (
 	"github.com/galaxy-io/filament/cmd/internal/boot"
 	"github.com/galaxy-io/filament/cmd/internal/dispatch"
 	"github.com/galaxy-io/filament/cmd/internal/health"
+	"github.com/galaxy-io/filament/cmd/internal/secret"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/internal/modules/notifier"
 	"github.com/galaxy-io/filament/internal/modules/reaper"
@@ -48,7 +49,7 @@ func main() {
 func run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	deps, closeDeps, err := boot.FromEnv(ctx)
+	deps, closeDeps, err := boot.ServiceFromEnv(ctx)
 	if err != nil {
 		return err
 	}
@@ -120,7 +121,7 @@ func run(ctx context.Context) error {
 	// Continuous attempts are dispatched like runs; without a dispatcher the
 	// long-lived worker supervises them itself.
 	if remote, ok := dispatcher.(filament.Dispatcher); ok {
-		streams := streamsupervisor.New(runner.Deps{Bus: eventBus, DataStore: deps.Store, StreamStore: deps.StreamStore, Secrets: deps.Secrets, Log: deps.Log}, remote)
+		streams := streamsupervisor.New(runner.Deps{Bus: eventBus, DataStore: deps.Store, StreamStore: deps.StreamStore, Secrets: deps.Secrets, Log: deps.Log}, remote, streamsupervisor.WithKeyID(secret.KeyID()))
 		streams.Start(ctx)
 		defer streams.Close()
 	}

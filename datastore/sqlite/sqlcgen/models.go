@@ -272,6 +272,7 @@ type StreamAttempt struct {
 	Reason           string
 	DispatchVersion  string
 	YieldRequestedAt sql.NullInt64
+	DispatchKeyID    string
 }
 
 type StreamEpoch struct {

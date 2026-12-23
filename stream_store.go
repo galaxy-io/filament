@@ -54,13 +54,15 @@ type LeaseToken struct {
 }
 
 // StartAttemptRequest supplies immutable execution identity and expected state for admission.
-// DispatchVersion records the release the supervisor dispatched the attempt with.
+// DispatchVersion records the release the supervisor dispatched the attempt
+// with, and DispatchKeyID the key datastore secrets were encrypted with then,
+// empty for an external secret provider.
 type StartAttemptRequest struct {
 	Tenant                                TenantID
 	Stream                                StreamRef
 	Run                                   RunID
 	ExecutionID, PipelineVersionID, Route string
-	DispatchVersion                       string
+	DispatchVersion, DispatchKeyID        string
 	ExpectedRevision                      int64
 	TTL                                   time.Duration
 }
@@ -81,6 +83,7 @@ type Attempt struct {
 	// successor can take over. The stream's desired state is unchanged.
 	YieldRequested       bool
 	DispatchVersion      string
+	DispatchKeyID        string
 	Spec                 RunSpec
 	Revision             int64
 	Termination          AttemptTermination

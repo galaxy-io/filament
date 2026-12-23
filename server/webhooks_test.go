@@ -12,11 +12,12 @@ import (
 	"github.com/galaxy-io/latchkey/latchkeytest"
 	access "github.com/galaxy-io/modules/latchkey"
 
+	secretdatastore "github.com/galaxy-io/modules/secret/datastore"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/registry"
-	secretsqlite "github.com/galaxy-io/filament/secret/sqlite"
 	"github.com/galaxy-io/filament/webhooks"
 	"github.com/galaxy-io/filament/worker"
 )
@@ -58,7 +59,7 @@ func newToggledWebhookServer(t *testing.T) *Server {
 	t.Helper()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func (*mutableWebhookSource) TestConnection(context.Context, filament.Config) er
 func TestWebhookEndpointsReconcileWithConnectorSpec(t *testing.T) {
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +308,7 @@ func boundWebhookEndpoint(t *testing.T) (*Server, *latchkeytest.Engine, *sqlite.
 	t.Helper()
 	store := sqlite.NewMemory()
 	t.Cleanup(func() { _ = store.Close() })
-	secrets, err := secretsqlite.New(store.DB(), "test", make([]byte, 32))
+	secrets, err := secretdatastore.New(sqlite.NewSecretStore(store.DB()), filament.SecretScope, "test", make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/galaxy-io/modules/secret"
+
 	"github.com/galaxy-io/filament"
 )
 
 // ResolveConfigRefs resolves opaque config and field references into the
 // process-local RunSpec copy immediately before connector configuration.
-func ResolveConfigRefs(ctx context.Context, secrets filament.Secrets, spec *filament.RunSpec) error {
+func ResolveConfigRefs(ctx context.Context, secrets secret.Secrets, spec *filament.RunSpec) error {
 	if err := resolveRefConfig(ctx, secrets, &spec.Source, spec.Tenant, "source"); err != nil {
 		return err
 	}
@@ -27,7 +29,7 @@ func ResolveConfigRefs(ctx context.Context, secrets filament.Secrets, spec *fila
 // resolveSecretRefs reads each of the ref's declared secrets and injects the
 // plaintext value into the provider config under the mapped field. Every ref is
 // tenant-scoped first, so a spec cannot read another tenant's connection secrets.
-func resolveSecretRefs(ctx context.Context, secrets filament.Secrets, ref *filament.Ref, tenant filament.TenantID, role string) error {
+func resolveSecretRefs(ctx context.Context, secrets secret.Secrets, ref *filament.Ref, tenant filament.TenantID, role string) error {
 	if len(ref.SecretRefs) == 0 {
 		return nil
 	}
@@ -41,11 +43,11 @@ func resolveSecretRefs(ctx context.Context, secrets filament.Secrets, ref *filam
 		if err := filament.ValidateConnectionSecretRef(name, tenant); err != nil {
 			return fmt.Errorf("resolve %s secret for field %q: %w", role, field, err)
 		}
-		secret, err := secrets.Read(ctx, name)
+		value, err := secrets.Read(ctx, name)
 		if err != nil {
-			return fmt.Errorf("resolve %s secret %q for field %q: %w", role, name, field, err)
+			return fmt.Errorf("resolve %s secret %q for field %q: %w", role, name, field, filament.SecretError(err))
 		}
-		setConfigPath(ref.Config, field, string(secret.Value))
+		setConfigPath(ref.Config, field, string(value.Value))
 	}
 	return nil
 }
@@ -66,7 +68,7 @@ func setConfigPath(cfg map[string]any, path string, value any) {
 	current[parts[len(parts)-1]] = value
 }
 
-func resolveRefConfig(ctx context.Context, secrets filament.Secrets, ref *filament.Ref, tenant filament.TenantID, role string) error {
+func resolveRefConfig(ctx context.Context, secrets secret.Secrets, ref *filament.Ref, tenant filament.TenantID, role string) error {
 	if ref.ConfigRef == "" || len(ref.Config) > 0 {
 		return nil
 	}
@@ -76,12 +78,12 @@ func resolveRefConfig(ctx context.Context, secrets filament.Secrets, ref *filame
 	if err := filament.ValidateConnectionSecretRef(ref.ConfigRef, tenant); err != nil {
 		return fmt.Errorf("read %s config ref: %w", role, err)
 	}
-	secret, err := secrets.Read(ctx, ref.ConfigRef)
+	value, err := secrets.Read(ctx, ref.ConfigRef)
 	if err != nil {
-		return fmt.Errorf("read %s config ref %q: %w", role, ref.ConfigRef, err)
+		return fmt.Errorf("read %s config ref %q: %w", role, ref.ConfigRef, filament.SecretError(err))
 	}
 	var cfg map[string]any
-	if err := json.Unmarshal(secret.Value, &cfg); err != nil {
+	if err := json.Unmarshal(value.Value, &cfg); err != nil {
 		return fmt.Errorf("decode %s config ref %q as JSON object: %w", role, ref.ConfigRef, err)
 	}
 	ref.Config = cfg

@@ -18,20 +18,93 @@ func (q *Queries) DeleteSecret(ctx context.Context, ref string) error {
 	return err
 }
 
+const deleteTenantSecret = `-- name: DeleteTenantSecret :exec
+DELETE FROM secrets WHERE tenant_id = ?1 AND ref = ?2
+`
+
+type DeleteTenantSecretParams struct {
+	TenantID string
+	Ref      string
+}
+
+func (q *Queries) DeleteTenantSecret(ctx context.Context, arg DeleteTenantSecretParams) error {
+	_, err := q.db.ExecContext(ctx, deleteTenantSecret, arg.TenantID, arg.Ref)
+	return err
+}
+
+const listSecretsAfter = `-- name: ListSecretsAfter :many
+SELECT tenant_id, ref, ciphertext, nonce, key_id, metadata FROM secrets
+WHERE ref > ?1 ORDER BY ref LIMIT ?2
+`
+
+type ListSecretsAfterParams struct {
+	Ref      string
+	RowLimit int64
+}
+
+type ListSecretsAfterRow struct {
+	TenantID   string
+	Ref        string
+	Ciphertext []byte
+	Nonce      []byte
+	KeyID      string
+	Metadata   string
+}
+
+func (q *Queries) ListSecretsAfter(ctx context.Context, arg ListSecretsAfterParams) ([]*ListSecretsAfterRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSecretsAfter, arg.Ref, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListSecretsAfterRow
+	for rows.Next() {
+		var i ListSecretsAfterRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.Ref,
+			&i.Ciphertext,
+			&i.Nonce,
+			&i.KeyID,
+			&i.Metadata,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readSecret = `-- name: ReadSecret :one
-SELECT ciphertext, nonce, metadata FROM secrets WHERE ref = ?1
+SELECT tenant_id, ref, ciphertext, nonce, key_id, metadata FROM secrets WHERE ref = ?1
 `
 
 type ReadSecretRow struct {
+	TenantID   string
+	Ref        string
 	Ciphertext []byte
 	Nonce      []byte
+	KeyID      string
 	Metadata   string
 }
 
 func (q *Queries) ReadSecret(ctx context.Context, ref string) (*ReadSecretRow, error) {
 	row := q.db.QueryRowContext(ctx, readSecret, ref)
 	var i ReadSecretRow
-	err := row.Scan(&i.Ciphertext, &i.Nonce, &i.Metadata)
+	err := row.Scan(
+		&i.TenantID,
+		&i.Ref,
+		&i.Ciphertext,
+		&i.Nonce,
+		&i.KeyID,
+		&i.Metadata,
+	)
 	return &i, err
 }
 
@@ -60,6 +133,37 @@ func (q *Queries) RotateSecret(ctx context.Context, arg RotateSecretParams) (int
 		arg.UpdatedAt,
 		arg.TenantID,
 		arg.Ref,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const swapSecret = `-- name: SwapSecret :execrows
+UPDATE secrets SET ciphertext = ?1, nonce = ?2, key_id = ?3, updated_at = ?4
+WHERE tenant_id = ?5 AND ref = ?6 AND ciphertext = ?7
+`
+
+type SwapSecretParams struct {
+	Ciphertext    []byte
+	Nonce         []byte
+	KeyID         string
+	UpdatedAt     int64
+	TenantID      string
+	Ref           string
+	OldCiphertext []byte
+}
+
+func (q *Queries) SwapSecret(ctx context.Context, arg SwapSecretParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, swapSecret,
+		arg.Ciphertext,
+		arg.Nonce,
+		arg.KeyID,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.Ref,
+		arg.OldCiphertext,
 	)
 	if err != nil {
 		return 0, err

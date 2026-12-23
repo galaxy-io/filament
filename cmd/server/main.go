@@ -57,7 +57,7 @@ func run(ctx context.Context, migrateOnly bool) error {
 		return persistence.MigrateFromEnv(ctx)
 	}
 
-	deps, closeDeps, err := boot.FromEnv(ctx)
+	deps, closeDeps, err := boot.ServiceFromEnv(ctx)
 	if err != nil {
 		return err
 	}
