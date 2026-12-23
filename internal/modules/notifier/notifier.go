@@ -99,6 +99,9 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 		m.ignored("invalid_event", msg.Seq())
 		return nil
 	}
+	if notification.Silent(f) {
+		return nil
+	}
 	if msg.Seq() == 0 {
 		return errors.New("notifier: trigger requires a stream sequence")
 	}
@@ -138,6 +141,9 @@ func (m *Module) rulesFor(ctx context.Context, f events.Fact, event ingestionv1.
 		}
 
 		request = run.Request
+	}
+	if notification.ContinuousOnly(event) && request.Options.Execution.Normalize() != filament.ExecutionContinuous {
+		return nil, request, "", nil
 	}
 	if request.PipelineID == "" {
 		return nil, request, "", nil
