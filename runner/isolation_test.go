@@ -73,7 +73,9 @@ type isoSink struct {
 	incrementalTestSink
 	isolation  bool
 	failApply  string
+	late       map[string]error
 	abortErr   error
+	commitErr  error
 	mu         sync.Mutex
 	rows       map[string]int
 	aborted    []string
@@ -112,7 +114,12 @@ func (s *isoSink) AbortResource(_ context.Context, resource string) error {
 	return s.abortErr
 }
 
-func (s *isoSink) Commit(context.Context) error { s.mu.Lock(); s.commits++; s.mu.Unlock(); return nil }
+func (s *isoSink) Commit(context.Context) error {
+	s.mu.Lock()
+	s.commits++
+	s.mu.Unlock()
+	return s.commitErr
+}
 
 func (s *isoSink) Abort(context.Context) error {
 	s.mu.Lock()
@@ -393,5 +400,48 @@ func TestSettleRefusesSharedDestination(t *testing.T) {
 	}
 	if len(sink.aborted) != 0 {
 		t.Fatalf("aborted = %v, want nothing aborted", sink.aborted)
+	}
+}
+
+func TestDiscardedOnAbortByWriteMode(t *testing.T) {
+	policy := func(mode filament.WriteMode, cp filament.CheckpointPolicy) filament.WritePolicy {
+		return filament.WritePolicy{Capability: filament.WritePolicyCapability{Mode: mode}, Checkpoint: cp}
+	}
+	spec := filament.RunSpec{WritePolicies: map[string]filament.WritePolicy{
+		"replace":       policy(filament.WriteReplace, ""),
+		"append":        policy(filament.WriteAppend, filament.CheckpointAfterBatch),
+		"upsert_commit": policy(filament.WriteUpsert, filament.CheckpointAfterCommit),
+	}}
+	for resource, want := range map[string]bool{"replace": true, "append": false, "upsert_commit": true, "unknown": true} {
+		if got := discardedOnAbort(spec, resource); got != want {
+			t.Errorf("discardedOnAbort(%s) = %v, want %v", resource, got, want)
+		}
+	}
+}
+
+func (s *isoSink) DrainResourceWrites(context.Context) (map[string]error, error) { return s.late, nil }
+
+func TestLateSinkFailureExcludesRowsAndReportsResource(t *testing.T) {
+	sink := &isoSink{isolation: true, late: map[string]error{"bad": errors.New("upload rejected")}}
+	out := runIsolated(t, &isoSource{rows: 5}, sink, true, "bad", "good")
+	done, ok := out.terminal(t).Data.(events.RunCompletedEvent)
+	if !ok || done.Records != 5 || !slices.Equal(done.FailedResources, []string{"bad"}) || !slices.Equal(sink.aborted, []string{"bad"}) || sink.rows["good"] != 5 || sink.commits != 1 {
+		t.Fatalf("terminal=%+v aborted=%v rows=%v commits=%d", out.terminal(t).Data, sink.aborted, sink.rows, sink.commits)
+	}
+}
+
+func TestCommitFailureKeepsResourceCause(t *testing.T) {
+	sink := &isoSink{isolation: true, commitErr: errors.New("commit failed")}
+	out := runIsolated(t, &isoSource{failBad: true, rows: 1}, sink, true, "bad", "good")
+	failures := map[string][]string{}
+	for _, f := range out.facts {
+		if d, ok := f.Data.(events.ResourceFailedEvent); ok {
+			failures[f.Resource] = append(failures[f.Resource], d.Error)
+		}
+	}
+	for name, want := range map[string]string{"bad": "permission denied", "good": "commit failed"} {
+		if got := failures[name]; len(got) != 1 || !strings.Contains(got[0], want) {
+			t.Errorf("%s failures = %v, want only %q", name, got, want)
+		}
 	}
 }
