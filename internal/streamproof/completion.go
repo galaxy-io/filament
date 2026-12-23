@@ -4,6 +4,7 @@ package streamproof
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
@@ -15,6 +16,7 @@ type ResourceTotals struct{ Rows, Bytes int64 }
 // Completion binds accepted native boundaries and applied totals to one epoch.
 // Its zero value is invalid; exported accessors return independently owned data.
 type Completion struct {
+	conformed      map[string][]rowmodel.ConformedValues
 	messageSchemas map[string]schema.MessageLayout
 	binding        string
 	positions      rowmodel.DomainPositions
@@ -50,3 +52,22 @@ func (c Completion) Totals() (int64, int64) { return c.rows, c.bytes }
 
 // Resources returns independently owned per-resource Apply totals.
 func (c Completion) Resources() map[string]ResourceTotals { return maps.Clone(c.resources) }
+
+// WithConformance binds aggregate alterations to a sealed epoch.
+func WithConformance(c Completion, counts map[string][]rowmodel.ConformedValues) Completion {
+	c.conformed = cloneCounts(counts)
+	return c
+}
+
+// Conformed returns a copy of the epoch's changes by resource.
+func (c Completion) Conformed() map[string][]rowmodel.ConformedValues {
+	return cloneCounts(c.conformed)
+}
+
+func cloneCounts(counts map[string][]rowmodel.ConformedValues) map[string][]rowmodel.ConformedValues {
+	out := maps.Clone(counts)
+	for name, values := range counts {
+		out[name] = slices.Clone(values)
+	}
+	return out
+}

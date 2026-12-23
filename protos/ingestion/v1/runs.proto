@@ -18,6 +18,8 @@ enum RunStatus {
   RUN_STATUS_PAUSED = 6;
   RUN_STATUS_PARTIAL = 7;
   RUN_STATUS_SCHEDULED = 8;
+  RUN_STATUS_AWAITING_REVIEW = 9;
+  RUN_STATUS_SCHEMA_REJECTED = 10;
 }
 
 // RunSignal is a lifecycle command sent to a run.
@@ -112,6 +114,15 @@ message RunPipelineRequest {
   // routed resource. A continuous run, or a change-stream route named in part,
   // always runs all of its resources, so such a subset is rejected.
   repeated string resources = 6;
+  // Confirms the exact generation changes returned by a previous failed precondition.
+  repeated string new_generation_tokens = 7;
+}
+
+// StreamContinuityReview accompanies a RunPipeline failed precondition.
+message StreamContinuityReview {
+  string route = 1;
+  string reason = 2;
+  string token = 3;
 }
 
 // PipelineEdgeRun ties one compiled pipeline edge to the run it produced.
@@ -131,6 +142,24 @@ message RunResourceState {
   int64 records = 3;
   int64 bytes = 4;
   string error = 5;
+  // altered_values counts the values changed to fit the sink's types. It is
+  // a distinct count. One value may appear under several rules.
+  int64 altered_values = 6;
+  // conformed breaks altered_values down by column and rule.
+  repeated ConformedValues conformed = 7;
+}
+
+// ConformedValues counts the values one conformance rule altered in one
+// column. It carries no row values.
+message ConformedValues {
+  string column = 1;
+  // rule names what was altered and why, such as decimal.nan.
+  string rule = 2;
+  // action is what the rule did to the value, such as null or round.
+  string action = 3;
+  int64 values = 4;
+  // Sum values minus repeated across rules to get the distinct total.
+  int64 repeated_values = 5;
 }
 
 // RunInfo is the run-level persisted state exposed by the API.
@@ -166,16 +195,101 @@ message RunInfo {
   // failed_resources names the resources that failed in this run. A completed
   // run with failed resources isolated them and committed the rest.
   repeated string failed_resources = 22;
+  // altered_values counts the values this run changed to fit the sink's
+  // types, across every resource. The run's resources carry the breakdown.
+  int64 altered_values = 23;
+  repeated string pending_resources = 24;
+  repeated string rejected_resources = 25;
 }
 
 message RunSnapshot {
   RunInfo run = 1;
   repeated RunResourceState resources = 2;
   uint64 at_seq = 3;
+  repeated SchemaRevision schema_history = 4;
+}
+
+message SchemaRevision {
+  string resource = 1;
+  string destination = 2;
+  string outcome = 3;
+  string policy = 4;
+  repeated string changes = 5;
+  repeated SchemaColumn source = 6;
+  repeated SchemaColumn landed = 7;
+  repeated SchemaColumn destination_before = 8;
+  bool inspected = 9;
+  repeated SchemaProposal proposals = 10;
+  // Latest matching decision. The preparation outcome stays immutable.
+  string review_state = 11;
+}
+
+message SchemaProposal {
+  string column = 1;
+  string kind = 2;
+  string token = 3;
+  bool allowed = 4;
+}
+
+message CheckPipelineSchemaRequest {
+  string pipeline_id = 1;
+}
+
+message CheckPipelineSchemaResponse {
+  int32 checked = 1;
+}
+
+message SchemaTransition {
+  string proposal_id = 1;
+  string resource = 2;
+  string column = 3;
+  string kind = 4;
+  string state = 5;
+  int64 changed_at = 6;
+  string actor = 7;
+  int64 version = 8;
+  string run_id = 9;
+  string check_id = 10;
+  string destination = 11;
+  string route = 12;
+  string token = 13;
+}
+
+message ListSchemaReviewsRequest {
+  string pipeline_id = 1;
+  bool include_transitions = 3;
+  bool pending_only = 2;
+}
+
+message SchemaReview {
+  string from_node = 1;
+  string to_node = 2;
+  string run_id = 3;
+  SchemaRevision revision = 4;
+  string check_id = 5;
+  repeated SchemaTransition proposals = 6;
+}
+
+message ListSchemaReviewsResponse {
+  repeated SchemaReview reviews = 1;
+  repeated SchemaTransition transitions = 2;
+}
+
+message SchemaColumn {
+  string name = 1;
+  string type = 2;
+  bool nullable = 3;
+  bool primary_key = 4;
+  int32 precision = 5;
+  int32 scale = 6;
+  int64 length = 7;
+  // Microseconds per tick for time and timestamp columns. Zero means unspecified.
+  int32 resolution_micros = 8;
 }
 
 message GetRunRequest {
   string run_id = 1;
+  bool include_schema_history = 2;
 }
 
 message GetRunResponse {
