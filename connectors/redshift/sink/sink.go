@@ -3,11 +3,15 @@ package redshift
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/galaxy-io/filament"
@@ -22,7 +26,7 @@ const sinkName = "redshift"
 // PostgreSQL-compatible endpoint consumed here.
 type Sink struct {
 	sinkstate.SingleWrite
-	pool     *pgxpool.Pool
+	pool     pgPool
 	staging  *stagingStore
 	run      filament.RunID
 	database string
@@ -31,6 +35,32 @@ type Sink struct {
 	ledger   string
 	policies map[string]filament.WritePolicy
 	tables   map[string]tableDefinition
+
+	// isolate is set when the run isolates resource failures. Every Apply
+	// stages and loads one table in its own transaction, so one table's
+	// failure touches no other table.
+	isolate bool
+	// lifecycle tracks per-resource and session failures under isolation.
+	// Strict sessions do not consult it.
+	lifecycle sinkstate.Lifecycle
+
+	// mu guards aborted and leftover, which concurrent Apply calls and
+	// AbortResource share.
+	mu sync.Mutex
+	// aborted lists resources discarded by AbortResource. Commit skips them.
+	aborted map[string]bool
+	// leftover holds staged S3 keys whose post-Apply cleanup failed, by
+	// resource, so AbortResource can retry and report them.
+	leftover map[string][]string
+}
+
+// pgPool is the subset of *pgxpool.Pool the sink uses.
+type pgPool interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+	Close()
 }
 
 // New returns an unconfigured Redshift sink.
@@ -129,6 +159,10 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	s.ledger = qualified(schema, "_filament_load_batches")
 	s.policies = run.WritePolicies
 	s.tables = make(map[string]tableDefinition)
+	s.isolate = run.Options.IsolateResourceFailures
+	s.lifecycle = sinkstate.Lifecycle{}
+	s.aborted = nil
+	s.leftover = nil
 
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoteIdent(schema)); err != nil {
 		s.release()
@@ -138,17 +172,38 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 		s.release()
 		return fmt.Errorf("redshift sink: create replay ledger: %w", err)
 	}
+	s.lifecycle.Open()
 	return nil
 }
 
-// Commit atomically promotes each full-replacement resource, then closes the
-// clients. Other modes are durable when Apply commits their transaction.
+// Begin admits the run's single write. Under isolation it also opens the
+// lifecycle boundary that tracks resource failures.
+func (s *Sink) Begin(ctx context.Context) error {
+	if err := s.SingleWrite.Begin(ctx); err != nil {
+		return err
+	}
+	if s.isolate {
+		return s.lifecycle.MarkBegun()
+	}
+	return nil
+}
+
+// Commit atomically promotes each full-replacement resource that was not
+// aborted. Other modes are durable when Apply commits their transaction.
 func (s *Sink) Commit(ctx context.Context) error {
 	if s.pool == nil {
 		return fmt.Errorf("redshift sink: commit before open")
 	}
+	if s.isolate {
+		if failure := s.lifecycle.Failure(); failure != nil {
+			return fmt.Errorf("redshift sink: commit after failed write: %w", failure)
+		}
+	}
 	resources := make([]string, 0, len(s.tables))
 	for resource := range s.tables {
+		if s.isAborted(resource) {
+			continue
+		}
 		resources = append(resources, resource)
 	}
 	sort.Strings(resources)
@@ -164,21 +219,48 @@ func (s *Sink) Commit(ctx context.Context) error {
 	return nil
 }
 
-// Abort removes run-scoped replacement tables and their batch-ledger entries.
+// Abort retries staged object deletion and removes run-scoped replacement
+// tables and their batch-ledger entries.
 // Append and keyed Apply transactions are already durable and replay-safe.
+// Every table is attempted, and any cleanup failure is reported.
 func (s *Sink) Abort(ctx context.Context) error {
 	if s.pool == nil {
 		return nil
 	}
+	// Resource settlement may have stopped before reaching every table.
+	s.mu.Lock()
+	pending := s.leftover
+	s.leftover = nil
+	s.mu.Unlock()
+	var errs []error
+	for resource, keys := range pending {
+		if err := s.retryStaged(ctx, resource, keys); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	cleanup := context.WithoutCancel(ctx)
 	for _, table := range s.tables {
-		if table.replacement == "" {
-			continue
+		if err := s.discardReplacement(cleanup, table); err != nil {
+			errs = append(errs, err)
 		}
-		_, _ = s.pool.Exec(cleanup, "DROP TABLE IF EXISTS "+table.replacement)
-		_, _ = s.pool.Exec(cleanup, "DELETE FROM "+s.ledger+" WHERE run_id = $1 AND destination = $2", string(s.run), table.qualified)
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// discardReplacement drops a full replacement's run-scoped table and its
+// ledger entries. Other modes have nothing uncommitted to discard.
+func (s *Sink) discardReplacement(ctx context.Context, table tableDefinition) error {
+	if table.replacement == "" {
+		return nil
+	}
+	var errs []error
+	if _, err := s.pool.Exec(ctx, "DROP TABLE IF EXISTS "+table.replacement); err != nil {
+		errs = append(errs, fmt.Errorf("redshift sink: drop replacement for %s: %w", table.qualified, err))
+	}
+	if _, err := s.pool.Exec(ctx, "DELETE FROM "+s.ledger+" WHERE run_id = $1 AND destination = $2", string(s.run), table.qualified); err != nil {
+		errs = append(errs, fmt.Errorf("redshift sink: clear replacement ledger for %s: %w", table.qualified, err))
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Sink) promoteReplacement(ctx context.Context, table tableDefinition) error {

@@ -207,7 +207,7 @@ func (rb *recordBuf) track(b *arrowbatch.Batch, nbytes int64) ([]rowmodel.Operat
 	if rb.schema == nil {
 		rb.schema = rows.Schema()
 	} else if !rb.schema.Equal(rows.Schema()) {
-		return nil, fmt.Errorf("batch schema differs from the buffer's")
+		return nil, tableFault{fmt.Errorf("batch schema differs from the buffer's")}
 	}
 	rb.bytes += nbytes
 	rb.count += int(rows.NumRows())
@@ -402,7 +402,9 @@ func (rb *recordBuf) close(ctx context.Context) error {
 	var err error
 	if rb.files != nil {
 		err = rb.files.abort(ctx)
-		rb.files = nil
+		if err == nil {
+			rb.files = nil
+		}
 	}
 	rb.releaseMem()
 	rb.file.close()

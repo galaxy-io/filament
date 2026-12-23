@@ -42,11 +42,13 @@ type Sink struct {
 	layout      object.Layout
 	session     *multipartSession
 	applyWG     sync.WaitGroup
+	drained     bool
 	format      encoder.FileFormat
 	compression encoder.Compression
 	maxFileSize int64
 	enc         map[string]*resourceEncoder
 	commitBytes map[string]int64 // bytes appended outside receipts; see CommitBytes
+	isolation   *object.Isolation
 }
 
 var _ filament.CommitBytesReporter = (*Sink)(nil)
@@ -123,22 +125,37 @@ func (s *Sink) open(ctx context.Context, run filament.RunSpec, cfg sinkConfig, s
 		contentType: cfg.fileFormat.ContentType(), contentEncoding: cfg.compression.ContentEncoding(),
 	})
 	s.applyWG = sync.WaitGroup{}
+	s.drained = false
 	s.enc = make(map[string]*resourceEncoder)
 	s.commitBytes = nil
+	s.isolation = object.NewIsolation(run.Options.IsolateResourceFailures)
 	return nil
 }
 
 // Commit completes every resource object and publishes _SUCCESS.json last.
+// Resources aborted by AbortResource are neither completed nor listed, so the
+// manifest names exactly the objects this run published.
 func (s *Sink) Commit(ctx context.Context) error {
 	session, bucket, layout, err := s.beginCommit()
 	if err != nil {
 		return err
 	}
+	if err := s.currentIsolation().Failure(); err != nil {
+		session.Cancel()
+		return fmt.Errorf("s3 sink: commit after failed write: %w", err)
+	}
 	stop := context.AfterFunc(ctx, session.Cancel)
 	defer stop()
 
-	if err := s.finalizeEncoders(ctx, session); err != nil {
-		return err
+	for name, cause := range s.isolation.ResourceFailures() {
+		if !s.isolation.Aborted(name) {
+			return fmt.Errorf("s3 sink: %s failed without abort: %w", name, cause)
+		}
+	}
+	if !s.drained {
+		if err := s.finalizeEncoders(ctx, session, nil); err != nil {
+			return err
+		}
 	}
 	results, err := session.Complete(ctx)
 	if err != nil {
