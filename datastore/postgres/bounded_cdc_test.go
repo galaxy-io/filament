@@ -197,6 +197,12 @@ func testPostgresDrain(t *testing.T, legacy, resync bool) {
 			t.Fatal(err)
 		}
 		state, err = s.LoadRun(ctx, tenantA, id)
+		if want > 0 {
+			var started time.Time
+			if err := s.Pool().QueryRow(ctx, "SELECT _filament_run_started_at FROM "+namespace+"."+name+" WHERE id=1").Scan(&started); err != nil || !started.Equal(state.StartedAt) {
+				t.Fatalf("audit start=%v run start=%v err=%v", started, state.StartedAt, err)
+			}
+		}
 		if err != nil || state.Status != filament.RunCompleted || state.Records != want {
 			t.Fatalf("status=%v records=%d want=%d err=%v", state.Status, state.Records, want, err)
 		}
@@ -212,7 +218,17 @@ func testPostgresDrain(t *testing.T, legacy, resync bool) {
 	}
 	exec("UPDATE " + name + " SET value='after' WHERE id=1; DELETE FROM " + name + " WHERE id=2; INSERT INTO " + name + " VALUES (3,'new')")
 	cycle(3)
+	// Generate unrelated WAL while the publication stays idle.
+	exec("CREATE TABLE " + namespace + ".unpublished (id int)")
+	var head string
+	if err := s.Pool().QueryRow(ctx, "SELECT pg_current_wal_lsn()::text").Scan(&head); err != nil {
+		t.Fatal(err)
+	}
 	cycle(0)
+	var advanced bool
+	if err := s.Pool().QueryRow(ctx, "SELECT confirmed_flush_lsn >= $2::pg_lsn FROM pg_replication_slots WHERE slot_name=$1", consumer, head).Scan(&advanced); err != nil || !advanced {
+		t.Fatalf("idle drain did not acknowledge through %s: %v", head, err)
+	}
 	var actual string
 	if err := s.Pool().QueryRow(ctx, "SELECT string_agg(value, ',' ORDER BY id) FROM "+namespace+"."+name).Scan(&actual); err != nil || actual != "after,new" {
 		t.Fatalf("destination=%q err=%v", actual, err)

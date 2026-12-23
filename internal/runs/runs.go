@@ -92,8 +92,8 @@ func Submit(ctx context.Context, bus eventbus.Bus, ds filament.DataStore, submis
 	}
 	if err := dispatch(ctx, bus, req.Tenant, id, now); err != nil {
 		if req.Options.DrainToHead {
-			// The activation references this run. A retry of the same
-			// idempotency key republishes its missing trigger.
+			// The activation references this run. The reaper republishes
+			// stale requests even if the caller never retries.
 			return "", err
 		}
 		// A row with no trigger would sit Requested forever — reap it and

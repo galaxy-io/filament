@@ -157,6 +157,19 @@ func (m *Module) AttemptWorkload(ctx context.Context, run filament.RunID, execut
 		return filament.WorkloadAbsent, errors.New("k8sdispatch: execution id is required")
 	}
 	selector := "filament.getgalaxy.io/run-id=" + string(run) + ",filament.getgalaxy.io/execution-id=" + executionToken(executionID)
+	return m.workloadWithPods(ctx, selector)
+}
+
+// DrainWorkload checks all pods of a bounded run. Its execution ID is
+// assigned after dispatch, so only the run label is available on the Job.
+func (m *Module) DrainWorkload(ctx context.Context, run filament.RunID) (filament.Workload, error) {
+	if m.client == nil {
+		return filament.WorkloadAbsent, errors.New("k8sdispatch: module is not mounted")
+	}
+	return m.workloadWithPods(ctx, "filament.getgalaxy.io/run-id="+string(run))
+}
+
+func (m *Module) workloadWithPods(ctx context.Context, selector string) (filament.Workload, error) {
 	workload, err := m.jobWorkload(ctx, selector)
 	if err != nil || workload == filament.WorkloadActive {
 		return workload, err

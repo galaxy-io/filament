@@ -1057,6 +1057,29 @@ func TestDrainKeepaliveProvesTargetWithoutProgress(t *testing.T) {
 	}
 }
 
+func TestDrainCertifiesIdleTarget(t *testing.T) {
+	transport := &fakeTransport{events: make(chan fakeEvent, 2)}
+	s := newPolledLogSession(t, transport, nil, nil, logPos(9), true, func(o *LogSessionOptions[fakeEvent]) {
+		o.Activated = nil
+		o.CertifyDrainTarget = true
+	})
+	ctx := t.Context()
+	if done, err := s.DrainComplete(ctx); done || err != nil {
+		t.Fatalf("initial done=%v err=%v", done, err)
+	}
+	transport.events <- fakeEvent{'K', 12}
+	c, err := s.Read(ctx, &controlLog{}, quick)
+	if err != nil || string(c.Positions[logDomain].Value) != "9" {
+		t.Fatalf("keepalive coverage=%v err=%v", c, err)
+	}
+	if err := s.Acknowledge(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.DrainComplete(ctx); !done || err != nil {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+}
+
 func TestDrainAtOpeningHead(t *testing.T) {
 	for _, fresh := range []bool{false, true} {
 		s := newPolledLogSession(t, &fakeTransport{}, nil, nil, logPos(5), true, func(o *LogSessionOptions[fakeEvent]) { o.Activated = nil; o.Fresh = fresh })

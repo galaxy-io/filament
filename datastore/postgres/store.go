@@ -24,6 +24,7 @@ import (
 // Store provides ordinary and continuous-stream persistence on PostgreSQL.
 type Store struct {
 	pool   *pgxpool.Pool
+	worker *drainWorker
 	q      *sqlcgen.Queries
 	codecs filament.CodecResolver
 }

@@ -69,7 +69,8 @@ type LogStep struct {
 	Completed filament.Position
 	// Through is set when the event says the log was read through a position,
 	// as a server's keepalive can, whether or not a transaction ended there.
-	// It proves the session reached Head, and is never reported as progress.
+	// It proves the session reached Head. Only CertifyDrainTarget permits
+	// advancing an idle drain to its fixed target on this evidence.
 	Through filament.Position
 	// Rows and Bytes count toward the boundary's targets.
 	Rows  int
@@ -116,6 +117,9 @@ type LogSessionOptions[E any] struct {
 	// log or its server can fall silent while it works. Only reaching Head
 	// catches the session up.
 	Polled bool
+	// CertifyDrainTarget is for logs where a read through the target proves
+	// it is safe to resume there even without a published transaction.
+	CertifyDrainTarget bool
 	// Fresh says no position of the log was certified before. If its first
 	// log read completes nothing, the session then certifies Start, so a run
 	// that finds the log idle still records where the next one resumes.
@@ -526,6 +530,21 @@ func (s *LogSession[E]) readThrough(step LogStep) error {
 // cut ends a log read at end. A read that completed nothing reports nothing,
 // except to certify the start or finish pending activations on a drain.
 func (s *LogSession[E]) cut(ctx context.Context, out filament.StreamRecordSink, end filament.Position) (filament.Coverage, error) {
+	// Only advance to the fixed head, even if a keepalive reported a later
+	// position. Preserve any transaction that committed across the head.
+	if s.opts.CertifyDrainTarget && s.drainTarget.Codec != "" && s.awaited {
+		last := end
+		if last.Codec == "" {
+			last = s.position
+		}
+		order, err := s.opts.Codec.Compare(last, s.drainTarget)
+		if err != nil {
+			return filament.Coverage{}, err
+		}
+		if order == filament.PositionBefore {
+			end = s.drainTarget
+		}
+	}
 	empty := end.Codec == ""
 	activate := s.drainTarget.Codec != "" && len(s.activated) != 0
 	if empty && !s.opts.Fresh && !activate {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/galaxy-io/filament"
@@ -32,11 +33,12 @@ type WorkloadProbe func(ctx context.Context, run filament.RunID) (filament.Workl
 
 // Module is the staleness sweep over the run store.
 type Module struct {
-	ds    filament.DataStore
-	bus   eventbus.Bus
-	log   filament.Logger
-	mx    *telemetry.Set
-	probe WorkloadProbe
+	ds         filament.DataStore
+	bus        eventbus.Bus
+	log        filament.Logger
+	mx         *telemetry.Set
+	probe      WorkloadProbe
+	drainProbe WorkloadProbe
 
 	interval   time.Duration
 	staleAfter time.Duration
@@ -55,9 +57,12 @@ func WithStaleAfter(d time.Duration) Option { return func(m *Module) { m.staleAf
 // WithWorkloadProbe sets the dispatcher probe consulted before each kill. A
 // stale run whose workload is still up is held, since the worker may be alive
 // with its heartbeats lost, and a Requested run is only judged dead once the
-// probe proves its workload ran and finished. Without one, staleness alone
-// decides and only Running runs are swept.
+// probe proves its workload ran and finished. Bounded CDC also checks the stream attempt and can repair
+// a missing dispatch trigger without a probe.
 func WithWorkloadProbe(f WorkloadProbe) Option { return func(m *Module) { m.probe = f } }
+
+// WithDrainProbe also checks for surviving pods before releasing a CDC lease.
+func WithDrainProbe(f WorkloadProbe) Option { return func(m *Module) { m.drainProbe = f } }
 
 // New returns an unmounted reaper; providers are injected by Mount and the
 // timer is launched by Start.
@@ -131,20 +136,35 @@ func (m *Module) Start(ctx context.Context) {
 	}()
 }
 
-// reap fails every stale run the workload evidence says is dead. The kill
-// travels the bus as an ordinary run.failed fact, so the tracker remains the
-// only writer of terminal state. One run's emit failure doesn't stop the
-// sweep; the next tick retries anything still stale.
-func (m *Module) reap(ctx context.Context, now time.Time) error {
+func (m *Module) candidates(ctx context.Context, now time.Time) ([]filament.RunState, error) {
 	statuses := []filament.RunStatus{filament.RunRunning}
-	if m.probe != nil {
-		// A Requested run can only be judged with dispatch evidence.
+	drains, supportsDrains := m.ds.(drainRecovery)
+	if m.probe != nil || supportsDrains {
 		statuses = append(statuses, filament.RunRequested)
 	}
 	stale, _, err := m.ds.ListRuns(ctx, filament.RunFilter{
 		Status:        statuses,
 		UpdatedBefore: now.Add(-m.staleAfter),
 	})
+	if err != nil {
+		return nil, err
+	}
+	if supportsDrains {
+		expired, err := drains.ExpiredDrainRuns(ctx)
+		if err != nil {
+			return nil, err
+		}
+		stale = append(stale, expired...)
+	}
+	return stale, nil
+}
+
+// reap fails every stale run the workload evidence says is dead. The kill
+// travels the bus as an ordinary run.failed fact, so the tracker remains the
+// only writer of terminal state. One run's emit failure doesn't stop the
+// sweep; the next tick retries anything still stale.
+func (m *Module) reap(ctx context.Context, now time.Time) error {
+	stale, err := m.candidates(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -165,8 +185,12 @@ func (m *Module) reap(ctx context.Context, now time.Time) error {
 			continue
 		}
 		workload := filament.WorkloadAbsent
-		if m.probe != nil {
-			workload, err = m.probe(ctx, r.Run)
+		probe := m.probe
+		if r.Request.Options.DrainToHead && m.drainProbe != nil {
+			probe = m.drainProbe
+		}
+		if probe != nil {
+			workload, err = probe(ctx, r.Run)
 			if err != nil {
 				probeFailures++
 				held++
@@ -181,7 +205,18 @@ func (m *Module) reap(ctx context.Context, now time.Time) error {
 				continue
 			}
 		}
-		if !dead(r.Status, workload) {
+		if r.Request.Options.DrainToHead && workload != filament.WorkloadActive {
+			fail, err := m.recoverDrain(ctx, r, workload)
+			if err != nil {
+				held++
+				if m.log != nil {
+					m.log.Warn("bounded CDC recovery deferred", filament.Field{Key: "run_id", Value: string(r.Run)}, filament.Field{Key: "error", Value: err.Error()})
+				}
+			}
+			if !fail || err != nil {
+				continue
+			}
+		} else if !dead(r.Status, workload) {
 			held++
 			if m.log != nil {
 				m.log.Debug("stale run held",
@@ -192,15 +227,6 @@ func (m *Module) reap(ctx context.Context, now time.Time) error {
 					filament.Field{Key: "stale_since", Value: r.UpdatedAt.UTC().Format(time.RFC3339)})
 			}
 			continue
-		}
-		if r.Request.Options.DrainToHead {
-			if err := m.releaseDrain(ctx, r); err != nil {
-				held++
-				if m.log != nil {
-					m.log.Warn("bounded CDC lease held", filament.Field{Key: "run_id", Value: string(r.Run)}, filament.Field{Key: "error", Value: err.Error()})
-				}
-				continue
-			}
 		}
 		err := events.Emit(ctx, m.bus, events.RunFailed,
 			events.Envelope{Tenant: r.Tenant, Run: r.Run, At: now},
@@ -255,29 +281,61 @@ func dead(status filament.RunStatus, workload filament.Workload) bool {
 	}
 }
 
-// releaseDrain fences an expired worker before its terminal fact can
-// release the route. A stale heartbeat alone cannot prove a sink stopped.
-func (m *Module) releaseDrain(ctx context.Context, run filament.RunState) error {
+// drainRecovery supplies evidence for workers outside Kubernetes and finds
+// attempts whose run already received a terminal fact.
+type drainRecovery interface {
+	ExpiredDrainRuns(context.Context) ([]filament.RunState, error)
+	DrainWorkerGone(context.Context, filament.LeaseToken) (bool, error)
+}
+
+// recoverDrain returns true only if the tracker still needs a failure fact.
+func (m *Module) recoverDrain(ctx context.Context, run filament.RunState, workload filament.Workload) (bool, error) {
 	store, ok := m.ds.(filament.ContinuousRunStore)
 	if !ok {
-		return filament.ErrContinuousDisabled
+		return false, filament.ErrContinuousDisabled
 	}
 	req, err := run.StreamStateRequest()
 	if err != nil {
-		return err
+		return false, err
 	}
 	state, err := store.LoadStreamState(ctx, req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if state.Run != run.Run {
-		return filament.ErrFenced
+		return false, filament.ErrFenced
 	}
-	if state.Attempt == nil || state.Attempt.Termination.AllowsTakeover() {
-		return nil
+	a := state.Attempt
+	if run.Status == filament.RunRequested && workload == filament.WorkloadAbsent {
+		// A failed publish and a queued trigger are indistinguishable. Replay
+		// the same trigger. Admission serializes duplicate deliveries.
+		current, err := store.LoadRun(ctx, run.Tenant, run.Run)
+		if err != nil || current.Status != filament.RunRequested || !current.UpdatedAt.Equal(run.UpdatedAt) {
+			return false, err
+		}
+		prefix := fmt.Sprintf("%s/%d/", run.Run, current.ResumeCommandSeq)
+		claimed := a != nil && strings.HasPrefix(a.Lease.Attempt.ExecutionID, prefix)
+		if !claimed || (a.Reason == filament.AttemptReasonStartFailed && a.Termination == filament.AttemptClean) {
+			return false, events.Emit(ctx, m.bus, events.RunRequested, events.Envelope{Tenant: run.Tenant, Run: run.Run, At: current.RequestedAt}, events.RunRequestedEvent{})
+		}
 	}
-	if m.probe == nil {
-		return filament.ErrTakeoverBlocked
+	if a != nil && !a.Termination.AllowsTakeover() {
+		if m.probe == nil && m.drainProbe == nil {
+			proof, ok := store.(drainRecovery)
+			if !ok {
+				return false, filament.ErrTakeoverBlocked
+			}
+			gone, err := proof.DrainWorkerGone(ctx, a.Lease)
+			if err != nil {
+				return false, err
+			}
+			if !gone {
+				return false, filament.ErrTakeoverBlocked
+			}
+		}
+		if err := store.ReapAttempt(ctx, a.Lease); err != nil {
+			return false, err
+		}
 	}
-	return store.ReapAttempt(ctx, state.Attempt.Lease)
+	return run.Status == filament.RunRunning || run.Status == filament.RunRequested, nil
 }

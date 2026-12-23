@@ -204,6 +204,47 @@ func (q *Queries) EndStreamAttempt(ctx context.Context, arg EndStreamAttemptPara
 	return result.RowsAffected(), nil
 }
 
+const expiredDrainRuns = `-- name: ExpiredDrainRuns :many
+SELECT r.id, r.tenant_id
+FROM replication_streams s
+JOIN runs r ON r.id = s.current_run_id AND r.tenant_id = s.tenant_id
+JOIN LATERAL (
+ SELECT a.ended_at, a.termination, a.expires_at
+ FROM stream_attempts a
+ WHERE a.stream_id = s.id AND a.tenant_id = s.tenant_id
+ ORDER BY a.token DESC LIMIT 1
+) latest ON true
+WHERE r.ended_at IS NOT NULL AND r.request #>> '{Options,DrainToHead}' = 'true'
+ AND latest.expires_at <= now() AND (latest.ended_at IS NULL OR latest.termination = 'unproven')
+`
+
+type ExpiredDrainRunsRow struct {
+	ID       string
+	TenantID string
+}
+
+// Terminal facts can arrive even when attempt cleanup failed. Inspect only
+// current activations with an expired owner that still blocks takeover.
+func (q *Queries) ExpiredDrainRuns(ctx context.Context) ([]*ExpiredDrainRunsRow, error) {
+	rows, err := q.db.Query(ctx, expiredDrainRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ExpiredDrainRunsRow
+	for rows.Next() {
+		var i ExpiredDrainRunsRow
+		if err := rows.Scan(&i.ID, &i.TenantID); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishStoppedContinuousRun = `-- name: FinishStoppedContinuousRun :exec
 UPDATE runs r SET status=2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
 FROM replication_streams s WHERE s.current_run_id=r.id AND s.id=$1 AND s.tenant_id=$2

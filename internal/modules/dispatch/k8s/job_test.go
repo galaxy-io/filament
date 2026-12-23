@@ -78,7 +78,18 @@ func TestAttemptWorkloadReadsOnlyThatAttempt(t *testing.T) {
 	}
 }
 
-// The reaper's probe reads Jobs alone, so it answers under a Role that cannot
+func TestDrainWorkloadHoldsSurvivingPod(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "drain", Namespace: "ns", Labels: map[string]string{"filament.getgalaxy.io/run-id": "r"}},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	m := &Module{cfg: Config{Namespace: "ns"}, client: &client{clientset: fake.NewClientset(pod)}}
+	if got, err := m.DrainWorkload(t.Context(), "r"); err != nil || got != filament.WorkloadActive {
+		t.Fatalf("drain workload=%v err=%v", got, err)
+	}
+}
+
+// The ordinary run probe reads Jobs alone, so it answers under a Role that cannot
 // list pods.
 func TestWorkloadNeedsNoPodAccess(t *testing.T) {
 	failed := batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}}

@@ -37,10 +37,11 @@ func serve(ctx context.Context, serveConnectors, execute bool) error {
 	if err != nil {
 		return err
 	}
+	errCh := make(chan error, 2)
 	var log filament.Logger
 	var checks []health.Check
 	if execute {
-		deps, executorChecks, closeExecutor, err := startExecutor(ctx, sources, sinks)
+		deps, executorChecks, closeExecutor, err := startExecutor(ctx, sources, sinks, errCh)
 		if err != nil {
 			return err
 		}
@@ -63,7 +64,6 @@ func serve(ctx context.Context, serveConnectors, execute bool) error {
 	handler, healthState := workerHandler(connectorWorker, checks...)
 	addr := workerAddress()
 	srv := &http.Server{Addr: addr, Handler: otelhttp.NewHandler(handler, "worker"), ReadHeaderTimeout: 10 * time.Second}
-	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 	healthState.MarkStarted()
 	log.Info("worker started",
@@ -79,7 +79,7 @@ func serve(ctx context.Context, serveConnectors, execute bool) error {
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return fmt.Errorf("worker listener: %w", err)
+		return fmt.Errorf("worker: %w", err)
 	case <-ctx.Done():
 		log.Info("worker stopping", filament.Field{Key: "event.name", Value: "worker.stopping"})
 		healthState.MarkStopping()
@@ -108,18 +108,31 @@ func workerHandler(connectorWorker filament.Worker, checks ...health.Check) (htt
 // supervises continuous attempts in this process. It returns the booted
 // dependencies, the readiness checks the executor adds, and a close that
 // cancels in-flight work, then releases everything in order.
-func startExecutor(parent context.Context, sources filament.SourceRegistry, sinks filament.SinkRegistry) (boot.Deps, []health.Check, func(), error) {
+func startExecutor(parent context.Context, sources filament.SourceRegistry, sinks filament.SinkRegistry, failed chan<- error) (boot.Deps, []health.Check, func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	deps, closeDeps, err := boot.FromEnv(ctx)
 	if err != nil {
 		cancel()
 		return boot.Deps{}, nil, nil, err
 	}
+	// Keep worker locks through shutdown until the engine has joined.
+	workerCtx, releaseWorker := context.WithCancel(context.WithoutCancel(ctx))
+	if store, ok := deps.Store.(interface {
+		WatchDrainWorker(context.Context, chan<- error) error
+	}); ok {
+		if err := store.WatchDrainWorker(workerCtx, failed); err != nil {
+			cancel()
+			releaseWorker()
+			closeDeps()
+			return boot.Deps{}, nil, nil, err
+		}
+	}
 	deps.Sources = sources
 	deps.Sinks = sinks
 	bus, closeBus, err := boot.Bus()
 	if err != nil {
 		cancel()
+		releaseWorker()
 		closeDeps()
 		return boot.Deps{}, nil, nil, err
 	}
@@ -127,6 +140,7 @@ func startExecutor(parent context.Context, sources filament.SourceRegistry, sink
 	if err != nil {
 		cancel()
 		closeBus()
+		releaseWorker()
 		closeDeps()
 		return boot.Deps{}, nil, nil, err
 	}
@@ -147,6 +161,7 @@ func startExecutor(parent context.Context, sources filament.SourceRegistry, sink
 		streams.Close()
 		_ = h.Close()
 		closeBus()
+		releaseWorker()
 		closeDeps()
 	}, nil
 }

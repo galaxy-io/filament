@@ -55,6 +55,9 @@ func (s *Store) ClaimBoundedAttempt(ctx context.Context, req filament.StreamStat
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return filament.Attempt{}, err
 	}
+	if s.worker != nil {
+		prefix += "worker/"
+	}
 	row, err := q.CreateStreamAttempt(ctx, sqlcgen.CreateStreamAttemptParams{StreamID: stream.ID, TenantID: stream.TenantID, ExecutionID: prefix + uuid.NewString(), DesiredRevision: stream.DesiredRevision, TtlUs: ttl.Microseconds()})
 	if err != nil {
 		return filament.Attempt{}, err
@@ -73,6 +76,17 @@ func (s *Store) ClaimBoundedAttempt(ctx context.Context, req filament.StreamStat
 	if n != 1 {
 		return filament.Attempt{}, filament.ErrFenced
 	}
+	if s.worker != nil {
+		if err := s.worker.command("SELECT pg_advisory_lock($1::bigint)", -row.Token); err != nil {
+			return filament.Attempt{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		if s.worker != nil {
+			s.worker.release(row.Token)
+		}
+		return filament.Attempt{}, err
+	}
 	a.Claimed = true
-	return a, tx.Commit(ctx)
+	return a, nil
 }

@@ -23,7 +23,8 @@ func runBoundedCDC(ctx context.Context, deps Deps, spec filament.RunSpec, contro
 	if err != nil {
 		return err
 	}
-	if err := admit(em, startedAtFor(spec)); err != nil {
+	a.Spec.StartedAt = startedAtFor(spec)
+	if err := admit(em, a.Spec.StartedAt); err != nil {
 		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultDrainTimeout)
 		defer cancel()
 		return errors.Join(err, store.EndAttempt(c, filament.EndAttemptRequest{Lease: a.Lease, Termination: filament.AttemptClean, Reason: filament.AttemptReasonStartFailed}))

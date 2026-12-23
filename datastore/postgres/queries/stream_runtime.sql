@@ -168,3 +168,18 @@ SELECT resume_command_seq FROM runs
 WHERE tenant_id = @tenant_id AND id = @run_id AND status = @requested_status
  AND request #>> '{Options,DrainToHead}' = 'true'
 FOR UPDATE;
+
+-- name: ExpiredDrainRuns :many
+-- Terminal facts can arrive even when attempt cleanup failed. Inspect only
+-- current activations with an expired owner that still blocks takeover.
+SELECT r.id, r.tenant_id
+FROM replication_streams s
+JOIN runs r ON r.id = s.current_run_id AND r.tenant_id = s.tenant_id
+JOIN LATERAL (
+ SELECT a.ended_at, a.termination, a.expires_at
+ FROM stream_attempts a
+ WHERE a.stream_id = s.id AND a.tenant_id = s.tenant_id
+ ORDER BY a.token DESC LIMIT 1
+) latest ON true
+WHERE r.ended_at IS NOT NULL AND r.request #>> '{Options,DrainToHead}' = 'true'
+ AND latest.expires_at <= now() AND (latest.ended_at IS NULL OR latest.termination = 'unproven');

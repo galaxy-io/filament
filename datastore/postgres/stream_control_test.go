@@ -513,3 +513,86 @@ func TestBoundedCDCRecognizesLegacyGeneration(t *testing.T) {
 		t.Fatalf("legacy=%v err=%v", legacy, err)
 	}
 }
+
+func TestBoundedWorkerRecovery(t *testing.T) {
+	for _, termination := range []filament.AttemptTermination{"", filament.AttemptClean, filament.AttemptUnproven} {
+		t.Run("end-"+string(termination), func(t *testing.T) {
+			ctx := t.Context()
+			s, desired, versions := admissionFixture(t)
+			worker, stop := context.WithCancel(ctx)
+			defer stop()
+			if err := s.WatchDrainWorker(worker, make(chan error, 1)); err != nil {
+				t.Fatal(err)
+			}
+			r := admissionRun(versions[0], desired.Route, filament.RunRequested)
+			r.Request.Resources = []string{"events"}
+			r.Request.Options = filament.RunOptions{Execution: filament.ExecutionBounded, DrainToHead: true}
+			r.Request.IngestionTypes = map[string]filament.IngestionType{"events": filament.IngestionCDCAppend}
+			if err := s.CreateRunWithReplicationStream(ctx, r, desired); err != nil {
+				t.Fatal(err)
+			}
+			current, err := s.LoadRun(ctx, tenantA, r.Run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := current.StreamStateRequest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := s.ClaimBoundedAttempt(ctx, req, r.Run, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gone, err := s.DrainWorkerGone(ctx, a.Lease); err != nil || gone {
+				t.Fatalf("live worker gone=%v err=%v", gone, err)
+			}
+			if termination == filament.AttemptUnproven {
+				if err := s.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: termination}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Pool().Exec(ctx, "UPDATE stream_attempts SET expires_at=clock_timestamp() WHERE token=$1", a.Lease.Attempt.Token); err != nil {
+				t.Fatal(err)
+			}
+			if termination == filament.AttemptClean {
+				// A clean sink can release its lock even if EndAttempt fails.
+				if err := s.EndAttempt(ctx, filament.EndAttemptRequest{Lease: a.Lease, Termination: termination}); err == nil {
+					t.Fatal("ended expired lease")
+				}
+			}
+			if _, err := s.TransitionRun(ctx, tenantA, r.Run, []filament.RunStatus{filament.RunRequested}, filament.RunFailed, filament.RunTransitionOptions{Ended: true}); err != nil {
+				t.Fatal(err)
+			}
+			if runs, err := s.ExpiredDrainRuns(ctx); err != nil || len(runs) != 1 || runs[0].Run != r.Run {
+				t.Fatalf("expired=%d err=%v", len(runs), err)
+			}
+			if termination != filament.AttemptClean {
+				if gone, err := s.DrainWorkerGone(ctx, a.Lease); err != nil || gone {
+					t.Fatalf("expired live worker gone=%v err=%v", gone, err)
+				}
+				stop()
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				gone, err := s.DrainWorkerGone(ctx, a.Lease)
+				if err != nil || time.Now().After(deadline) {
+					t.Fatalf("worker lock not released: %v", err)
+				}
+				if gone {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := s.ReapAttempt(ctx, a.Lease); err != nil {
+				t.Fatal(err)
+			}
+			if runs, err := s.ExpiredDrainRuns(ctx); err != nil || len(runs) != 0 {
+				t.Fatalf("expired=%d err=%v", len(runs), err)
+			}
+			r.Run = filament.RunID(uuid.NewString())
+			if err := s.CreateRunWithReplicationStream(ctx, r, desired); err != nil {
+				t.Fatalf("successor: %v", err)
+			}
+		})
+	}
+}
