@@ -30,21 +30,20 @@ const chDest = "iso_ch"
 // destinations two of them collide with.
 //
 //   - iso_ch_a replaces cleanly.
-//   - iso_ch_b replaces, but rows above 300 carry a numeric NaN that the
-//     ClickHouse Decimal column rejects, so earlier batches already sit in
-//     its stage when it fails. Its destination holds 7 rows from before.
+//   - iso_ch_b replaces, but a CHECK on its stage rejects IDs above 300.
+//     Its destination holds 7 rows from before.
 //   - iso_ch_c appends cleanly.
 //   - iso_ch_d appends into a destination whose CHECK rejects every row.
 func seedClickHouse(t *testing.T, ctx context.Context, pg *testcontainers.PG, server *testcontainers.CH) {
 	t.Helper()
 	_, err := pg.Pool().Exec(ctx, `
 		DROP TABLE IF EXISTS iso_ch_a, iso_ch_b, iso_ch_c, iso_ch_d;
-		CREATE TABLE iso_ch_a (id bigint PRIMARY KEY, v text, n numeric);
+		CREATE TABLE iso_ch_a (id bigint PRIMARY KEY, v text);
 		CREATE TABLE iso_ch_b (id bigint PRIMARY KEY, v text, n numeric);
 		CREATE TABLE iso_ch_c (id bigint PRIMARY KEY, v text, n numeric);
 		CREATE TABLE iso_ch_d (id bigint PRIMARY KEY, v text, n numeric);
-		INSERT INTO iso_ch_a SELECT g, 'a', g FROM generate_series(1, 500) g;
-		INSERT INTO iso_ch_b SELECT g, 'b', CASE WHEN g > 300 THEN 'NaN'::numeric ELSE g END FROM generate_series(1, 500) g;
+		INSERT INTO iso_ch_a SELECT g, 'a' FROM generate_series(1, 500) g;
+		INSERT INTO iso_ch_b SELECT g, 'b', g FROM generate_series(1, 500) g;
 		INSERT INTO iso_ch_c SELECT g, 'c', g FROM generate_series(1, 500) g;
 		INSERT INTO iso_ch_d SELECT g, 'd', g FROM generate_series(1, 500) g;`)
 	if err != nil {
@@ -97,15 +96,33 @@ func chStages(t *testing.T, ctx context.Context, server *testcontainers.CH) uint
 	return chCount(t, ctx, server, "SELECT count() FROM system.tables WHERE database = '"+chDest+"' AND name LIKE '__filament_stage_%'")
 }
 
-func runToClickHouse(t *testing.T, ctx context.Context, pg *testcontainers.PG, dsn string, isolate bool, parallelism int) events.Fact {
+// Replacement stages are created from the source schema and do not inherit
+// destination constraints. Install the CHECK after creation and before Apply.
+type constrainedSink struct {
+	*chsink.Sink
+	t      *testing.T
+	server *testcontainers.CH
+}
+
+func (s *constrainedSink) EnsureSchema(ctx context.Context, resource string, schema filament.RecordSchema) error {
+	if err := s.Sink.EnsureSchema(ctx, resource, schema); err != nil || resource != "iso_ch_b" {
+		return err
+	}
+	// Only the replacement for iso_ch_b has a numeric column named n.
+	stage := chQuery(s.t, ctx, s.server, "SELECT table FROM system.columns WHERE database = '"+chDest+"' AND startsWith(table, '__filament_stage_') AND name = 'n'")
+	chQuery(s.t, ctx, s.server, "ALTER TABLE "+chDest+"."+stage+" ADD CONSTRAINT limit_b CHECK id <= 300")
+	return nil
+}
+
+func runToClickHouse(t *testing.T, ctx context.Context, pg *testcontainers.PG, server *testcontainers.CH, isolate bool, parallelism int) events.Fact {
 	t.Helper()
 	sources, sinks := registry.NewSources(), registry.NewSinks()
 	sources.Register("postgres", func() filament.Source { return pgsource.New() })
-	sinks.Register("clickhouse", func() filament.Sink { return chsink.New() })
+	sinks.Register("clickhouse", func() filament.Sink { return &constrainedSink{Sink: chsink.New(), t: t, server: server} })
 	spec := filament.RunSpec{
 		Tenant: "t1", Run: filament.RunID(fmt.Sprintf("iso-ch-%v-%d", isolate, parallelism)),
 		Source:    filament.Ref{Connector: "postgres", Config: map[string]any{"dsn": pg.DSN(), "shard_pages": 1}},
-		Sink:      filament.Ref{Connector: "clickhouse", Config: map[string]any{"dsn": dsn, "database": chDest}},
+		Sink:      filament.Ref{Connector: "clickhouse", Config: map[string]any{"dsn": server.DSN, "database": chDest}},
 		Resources: []string{"iso_ch_a", "iso_ch_b", "iso_ch_c", "iso_ch_d"},
 		IngestionTypes: map[string]filament.IngestionType{
 			"iso_ch_a": filament.IngestionFullReplace,
@@ -125,9 +142,9 @@ func TestClickHouseRunIsolatesSinkFailures(t *testing.T) {
 
 	t.Run("strict", func(t *testing.T) {
 		seedClickHouse(t, ctx, pg, server)
-		f := runToClickHouse(t, ctx, pg, server.DSN, false, 1)
-		if failed, ok := f.Data.(events.RunFailedEvent); !ok || failed.ErrorType != "sink_write" || !strings.Contains(failed.Error, "NaN") {
-			t.Fatalf("terminal = %#v, want sink_write failure containing NaN", f.Data)
+		f := runToClickHouse(t, ctx, pg, server, false, 1)
+		if failed, ok := f.Data.(events.RunFailedEvent); !ok || failed.ErrorType != "sink_write" || !strings.Contains(failed.Error, "limit_b") {
+			t.Fatalf("terminal = %#v, want sink_write failure from limit_b", f.Data)
 		}
 		if b := chRows(t, ctx, server, "iso_ch_b"); b != 7 {
 			t.Fatalf("destination b = %d, want its 7 earlier rows", b)
@@ -139,7 +156,7 @@ func TestClickHouseRunIsolatesSinkFailures(t *testing.T) {
 	for _, parallelism := range []int{1, 4} {
 		t.Run(fmt.Sprintf("parallelism=%d", parallelism), func(t *testing.T) {
 			seedClickHouse(t, ctx, pg, server)
-			f := runToClickHouse(t, ctx, pg, server.DSN, true, parallelism)
+			f := runToClickHouse(t, ctx, pg, server, true, parallelism)
 			done, ok := f.Data.(events.RunCompletedEvent)
 			if !ok {
 				t.Fatalf("terminal = %#v, want run.completed", f.Data)
