@@ -220,7 +220,23 @@ run lifecycle events are `NOTIFIER_EVENT_RUN_STARTED`,
 `NOTIFIER_EVENT_RUN_CANCELED`, and `NOTIFIER_EVENT_RUN_PAUSED`. Each webhook
 body carries the event `type` (for example `run.failed`), the `run_id`, and the
 time. `run.completed` adds `records` and `bytes`, and `run.paused` adds
-`committed`. Optional `resources` contains exact resource names. An empty list
+`committed`.
+
+Two more events report on a continuous pipeline.
+`NOTIFIER_EVENT_BATCH_WRITTEN` fires for each batch a continuous run commits
+to a table. Its body is `batch.written` with the `resource`, `records` and
+`bytes`. It fires once per table per batch, so a busy stream sends many. A
+write that carries no records sends nothing.
+`NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED` fires when a continuous run's worker
+ends with an error. Its body is `stream.attempt_ended` with the `error` text.
+The run itself may be retried or paused afterwards.
+
+`NOTIFIER_EVENT_SCHEMA_DETECTED` fires when a bounded or continuous run sees a
+schema difference on a table. Its body is `schema.detected` with the `resource`, the `side`
+(`source` or `sink`), the `policy` and a list of `changes`. Each change has a
+`kind` such as `add_field` and the `field` it applies to.
+
+Optional `resources` contains exact resource names. An empty list
 matches any resource. Headers are optional and can include a custom API-key header.
 Filament supplies `Content-Type` and `X-Filament-*` headers, so those names
 cannot be overridden.
@@ -285,6 +301,8 @@ The URL must use `https` and the host `hooks.slack.com` or
 
 Each message names the pipeline and the outcome, followed by the run ID and
 the event time. `run.completed` adds the record and byte counts, and
-`run.paused` adds whether the run committed. Slack notifiers take no custom
+`run.paused` adds whether the run committed. `batch.written` adds the table
+and its record and byte counts, `stream.attempt_ended` adds the error, and
+`schema.detected` adds the table and its changes. Slack notifiers take no custom
 headers. Delivery follows the same attempts and backoff as webhooks, and a
 restart can post the same message twice.
