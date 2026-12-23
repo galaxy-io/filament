@@ -70,7 +70,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		return nil, err
 	}
 	domain := filament.DomainKey{Domain: "postgres:" + s.slotName, Incarnation: fmt.Sprintf("%s/%d/%s", system.SystemID, system.Timeline, system.DBName)}
-	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, streamkit.ResumePositions(opts, domain, PositionCodec))
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	wal := &walSession{replayThrough: head, domain: domain, start: start, position: start, source: s, baseline: work, decoder: decoder}
 	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: wal, MembershipRevision: opts.MembershipRevision})
 	sessionOpts := streamkit.LogSessionOptions[walEvent]{
-		Fresh: len(positions) == 0,
+		Fresh: opts.LegacyCDCPosition != "" || len(positions) == 0,
 		Name:  "postgres continuous", Domain: domain, Codec: LSNCodec{},
 		Start: walPosition(start), Confirmed: walPosition(slot.start),
 		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,

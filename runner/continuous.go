@@ -182,7 +182,10 @@ func runStreamSession(ctx context.Context, cfg ContinuousConfig) (result error) 
 	if err := prepareContinuousSchemas(readCtx, &cfg, state); err != nil {
 		return stop.interrupted(runCtx, err)
 	}
-	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg), PartialUpdates: partialUpdateResources(cfg)})
+	if state.LastEpoch != nil {
+		spec.LegacyCDCPosition = ""
+	}
+	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, LegacyCDCPosition: spec.LegacyCDCPosition, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg), PartialUpdates: partialUpdateResources(cfg)})
 	if err != nil {
 		return stop.interrupted(runCtx, err)
 	}

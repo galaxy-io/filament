@@ -220,6 +220,12 @@ func (m *Module) finishProgress(ctx context.Context, f *runFold, t batchTotals) 
 func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) error {
 	var pipeline string
 	if err := m.mutateProgress(ctx, t.env, t.seq, func(r *filament.RunState) {
+		pipeline = r.Request.PipelineID
+		// CommitEpoch already added certified progress. Retain the tracker
+		// high-water mark and metrics without applying the deltas twice.
+		if r.Request.Options.DrainToHead {
+			return
+		}
 		r.Records += t.records
 		r.Bytes += t.bytes
 		for _, name := range t.order {
@@ -232,7 +238,6 @@ func (m *Module) saveTotals(ctx context.Context, f *runFold, t batchTotals) erro
 				rs.Status = filament.RunRunning
 			}
 		}
-		pipeline = r.Request.PipelineID
 	}); err != nil {
 		return err
 	}

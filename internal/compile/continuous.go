@@ -69,25 +69,13 @@ func (c *Compiler) compileContinuous(ctx context.Context, tenant filament.Tenant
 			return nil, err
 		}
 		resources, _ := routeResources(group)
-		streamID := uuid.NewString()
-		plan, err := planContinuousSource(ctx, c.Worker, sourceRef, resources, streamID, group.source.ConnectionId)
+		request := filament.RunRequest{Tenant: tenant, PipelineID: p.Id, PipelineVersionID: v.Id, IdempotencyKey: fmt.Sprintf("%s:%s:%s", p.Id, token, group.key), Source: sourceRef, Sink: sinkRef, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, Resources: resources, PendingTables: group.pending, SchemaReviews: group.reviews, Columns: routeSelection(group.columns()), Partitions: routeSelection(group.partitions()), SinkConfigs: routeSinkConfigs(group.sinkConfigs()), Resync: routeResync(group, resync), CheckpointRoute: group.key, Options: options, WorkerConfiguration: worker, Transform: transformDef}
+		desired, err := c.planEpochRoute(ctx, &request, group, connections, sourceSpec, sinkSpec)
 		if err != nil {
 			return nil, err
 		}
-		resources = plan.Resources
-		writePlan, err := planRouteContinuousWrite(sourceSpec, sinkSpec, group)
-		if err != nil {
-			return nil, err
-		}
-		policies := continuousWritePolicies(resources, writePlan.Policy)
-		applyContinuousDestinations(policies, graph.Edges, group)
-		ingestionTypes := continuousIngestionTypes(sourceSpec, sourceRef, resources, writePlan.Policy.Capability.Mode)
-		fingerprint, legacy, err := continuousFingerprints(sourceRef, sinkRef, sourceSpec.Config, sinkSpec.Config, writePlan, plan.ContinuityConfig)
-		if err != nil {
-			return nil, fmt.Errorf("fingerprint continuous route %q: %w", group.key, err)
-		}
-		desired := &filament.ReplicationStream{ID: streamID, Tenant: tenant, PipelineID: p.Id, Route: group.key, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, ConsumerName: plan.ConsumerName, ConsumerConfig: plan.ConsumerConfig, ContinuityFingerprint: fingerprint, LegacyFingerprint: legacy, CreatedFromPipelineVersionID: v.Id}
-		out = append(out, CompiledRun{Edge: group.key, Submission: filament.RunSubmission{DesiredReplicationStream: desired, Request: filament.RunRequest{Tenant: tenant, PipelineID: p.Id, PipelineVersionID: v.Id, IdempotencyKey: fmt.Sprintf("%s:%s:%s", p.Id, token, group.key), Source: sourceRef, Sink: sinkRef, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, Resources: resources, PendingTables: group.pending, SchemaReviews: group.reviews, Columns: routeSelection(group.columns()), Partitions: routeSelection(group.partitions()), SinkConfigs: routeSinkConfigs(group.sinkConfigs()), Resync: routeResync(group, resync), CheckpointRoute: group.key, Options: options, WorkerConfiguration: worker, WritePolicies: policies, IngestionTypes: ingestionTypes, Transform: transformDef}}})
+		applyContinuousDestinations(request.WritePolicies, graph.Edges, group)
+		out = append(out, CompiledRun{Edge: group.key, Submission: filament.RunSubmission{DesiredReplicationStream: desired, Request: request}})
 	}
 	return out, nil
 }
@@ -277,4 +265,40 @@ func validateContinuousResync(spec filament.ConnectorSpec, ref filament.Ref, res
 		return nil
 	}
 	return fmt.Errorf("%w: resync needs a change data capture source, %s streams cannot read a resource again", ErrInvalid, ref.Connector)
+}
+
+// planEpochRoute keeps the stream identity, membership and durability policy
+// independent of whether the worker drains or keeps following the log.
+func (c *Compiler) planEpochRoute(ctx context.Context, req *filament.RunRequest, group *routeGroup, connections map[string]filament.Connection, sourceSpec filament.ConnectorSpec, sinkSpec filament.SinkSpec) (*filament.ReplicationStream, error) {
+	streamID := uuid.NewString()
+	plan, err := planContinuousSource(ctx, c.Worker, req.Source, req.Resources, streamID, group.source.ConnectionId)
+	if err != nil {
+		return nil, err
+	}
+	req.Resources = plan.Resources
+	writePlan, err := planRouteContinuousWrite(sourceSpec, sinkSpec, group)
+	if err != nil {
+		return nil, err
+	}
+	policies := continuousWritePolicies(req.Resources, writePlan.Policy)
+
+	ingestionTypes := continuousIngestionTypes(sourceSpec, req.Source, req.Resources, writePlan.Policy.Capability.Mode)
+	fingerprint, legacy, err := continuousFingerprints(req.Source, req.Sink, sourceSpec.Config, sinkSpec.Config, writePlan, plan.ContinuityConfig)
+	if err != nil {
+		return nil, fmt.Errorf("fingerprint continuous route %q: %w", group.key, err)
+	}
+	desired := &filament.ReplicationStream{ID: streamID, Tenant: req.Tenant, PipelineID: req.PipelineID, Route: group.key, SourceConnectionID: group.source.ConnectionId, SinkConnectionID: group.sink.ConnectionId, ConsumerName: plan.ConsumerName, ConsumerConfig: plan.ConsumerConfig, ContinuityFingerprint: fingerprint, LegacyFingerprint: legacy, CreatedFromPipelineVersionID: req.PipelineVersionID}
+
+	for name, policy := range policies {
+		policy.DestinationResource = req.WritePolicies[name].DestinationResource
+		policies[name] = policy
+	}
+	req.WritePolicies, req.IngestionTypes = policies, ingestionTypes
+	if sourceSpec.Stream.Input == filament.InputChanges {
+		desired.LegacyCDC, err = c.legacyCheckpoint(ctx, *req, group, connections, sourceSpec.Config, sinkSpec.Config, plan.ContinuityConfig)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return desired, nil
 }

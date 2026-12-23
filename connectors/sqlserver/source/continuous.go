@@ -1,9 +1,7 @@
 package sqlserver
 
-// Continuous change data capture. A stream session reads every selected
-// table's change tables in commit order, as a bounded run does, but never
-// stops: a poller reads from the session's position to the newest captured
-// commit, waits, and reads again.
+// A session polls the selected change tables in commit order. A bounded
+// run drains to a fixed target using the same poller.
 //
 // # Positions
 //
@@ -66,8 +64,7 @@ const (
 
 // PlanReplicationStream names a continuous stream. SQL Server keeps no
 // consumer state: the position lives with the stream, and change tables are
-// kept for the cleanup job's retention whoever reads them. A bounded run
-// plans nothing.
+// kept for the cleanup job's retention whoever reads them.
 func (s *Source) PlanReplicationStream(request filament.ReplicationStreamPlanningRequest) (filament.ReplicationStreamPlan, error) {
 	if err := request.Execution.Validate(); err != nil {
 		return filament.ReplicationStreamPlan{}, err
@@ -168,7 +165,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err != nil {
 		return nil, err
 	}
-	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, streamkit.ResumePositions(opts, domain, PositionCodec))
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +206,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	}
 	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: session, MembershipRevision: opts.MembershipRevision})
 	sessionOpts := streamkit.LogSessionOptions[changeEvent]{
-		Fresh: fresh,
+		Fresh: opts.LegacyCDCPosition != "" || fresh,
 		Name:  "sqlserver continuous", Domain: domain, Codec: LSNCodec{},
 		Start: lsnPosition(certified), Confirmed: lsnPosition(certified),
 		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,

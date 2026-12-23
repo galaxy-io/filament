@@ -193,6 +193,15 @@ func (m *Module) reap(ctx context.Context, now time.Time) error {
 			}
 			continue
 		}
+		if r.Request.Options.DrainToHead {
+			if err := m.releaseDrain(ctx, r); err != nil {
+				held++
+				if m.log != nil {
+					m.log.Warn("bounded CDC lease held", filament.Field{Key: "run_id", Value: string(r.Run)}, filament.Field{Key: "error", Value: err.Error()})
+				}
+				continue
+			}
+		}
 		err := events.Emit(ctx, m.bus, events.RunFailed,
 			events.Envelope{Tenant: r.Tenant, Run: r.Run, At: now},
 			events.RunFailedEvent{
@@ -244,4 +253,31 @@ func dead(status filament.RunStatus, workload filament.Workload) bool {
 	default:
 		return false
 	}
+}
+
+// releaseDrain fences an expired worker before its terminal fact can
+// release the route. A stale heartbeat alone cannot prove a sink stopped.
+func (m *Module) releaseDrain(ctx context.Context, run filament.RunState) error {
+	store, ok := m.ds.(filament.ContinuousRunStore)
+	if !ok {
+		return filament.ErrContinuousDisabled
+	}
+	req, err := run.StreamStateRequest()
+	if err != nil {
+		return err
+	}
+	state, err := store.LoadStreamState(ctx, req)
+	if err != nil {
+		return err
+	}
+	if state.Run != run.Run {
+		return filament.ErrFenced
+	}
+	if state.Attempt == nil || state.Attempt.Termination.AllowsTakeover() {
+		return nil
+	}
+	if m.probe == nil {
+		return filament.ErrTakeoverBlocked
+	}
+	return store.ReapAttempt(ctx, state.Attempt.Lease)
 }

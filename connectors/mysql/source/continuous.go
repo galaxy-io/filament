@@ -51,7 +51,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 		return nil, err
 	}
 	domain := filament.DomainKey{Domain: "mysql:" + opts.Attempt.StreamID, Incarnation: s.database}
-	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, opts.CommittedPositions)
+	positions, cursors, err := streamkit.SplitBaselineCursors(domain, BaselineCodec, streamkit.ResumePositions(opts, domain, PositionCodec))
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	session := &binlogSession{domain: domain, source: s, committed: start, delivered: certified, tables: tracked, baseline: work}
 	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: session, MembershipRevision: opts.MembershipRevision})
 	sessionOpts := streamkit.LogSessionOptions[*replication.BinlogEvent]{
-		Fresh: fresh,
+		Fresh: opts.LegacyCDCPosition != "" || fresh,
 		Name:  "mysql continuous", Domain: domain, Codec: GTIDCodec{},
 		Start: gtidPosition(certified), Confirmed: gtidPosition(certified),
 		Lifecycle: lifecycle, CheckAuthority: opts.CheckAuthority,

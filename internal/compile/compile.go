@@ -7,20 +7,15 @@ package compile
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
-	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
-	"github.com/galaxy-io/filament/internal/continuity"
 )
 
 // ErrPrecondition marks a pipeline that exists but cannot run: it or a
@@ -51,11 +46,6 @@ type CompiledRun struct {
 type RunOptionOverrides struct {
 	Options     filament.RunOptions
 	FailOnError *bool
-}
-
-type durableReplicationStreamStore interface {
-	filament.ReplicationStreamStore
-	filament.ReplicationStreamRunStore
 }
 
 // Compile loads the pipeline's current version and collapses its edges into
@@ -129,41 +119,36 @@ func (c *Compiler) Compile(ctx context.Context, tenant filament.TenantID, pipeli
 		if err != nil {
 			return nil, err
 		}
-		replicationStream, err := c.planRouteReplicationStream(
-			ctx, cdc, pipeline.GetId(), version.GetId(), tenant,
-			key, group, connections, sourceRef, sinkRef, sourceSpec.Config,
-		)
+		request := filament.RunRequest{
+			Tenant:             tenant,
+			PipelineID:         pipeline.GetId(),
+			PipelineVersionID:  version.GetId(),
+			IdempotencyKey:     fmt.Sprintf("%s:%s:%s", pipeline.GetId(), token, key),
+			Source:             sourceRef,
+			Sink:               sinkRef,
+			SourceConnectionID: group.source.GetConnectionId(),
+			SinkConnectionID:   group.sink.GetConnectionId(),
+			Resources:          resources,
+			Selectors:          selectors,
+			PendingTables:      group.pending, SchemaReviews: group.reviews,
+			IngestionTypes:      ingestionTypes,
+			WritePolicies:       destinationWritePolicies(group),
+			CheckpointRoute:     key,
+			CursorConfigs:       group.cursorConfigs(),
+			Columns:             routeSelection(group.columns()),
+			Partitions:          routeSelection(group.partitions()),
+			SinkConfigs:         routeSinkConfigs(group.sinkConfigs()),
+			Resync:              routeResync(group, resync),
+			Options:             routeOptions,
+			ScheduleID:          scheduleID,
+			WorkerConfiguration: worker,
+			Transform:           transformDef,
+		}
+		stream, err := c.planBoundedRoute(ctx, &request, group, connections, sourceSpec, cdc)
 		if err != nil {
 			return nil, err
 		}
-		compiled = append(compiled, CompiledRun{Edge: key, Submission: filament.RunSubmission{
-			Request: filament.RunRequest{
-				Tenant:             tenant,
-				PipelineID:         pipeline.GetId(),
-				PipelineVersionID:  version.GetId(),
-				IdempotencyKey:     fmt.Sprintf("%s:%s:%s", pipeline.GetId(), token, key),
-				Source:             sourceRef,
-				Sink:               sinkRef,
-				SourceConnectionID: group.source.GetConnectionId(),
-				SinkConnectionID:   group.sink.GetConnectionId(),
-				Resources:          resources,
-				Selectors:          selectors,
-				PendingTables:      group.pending, SchemaReviews: group.reviews,
-				IngestionTypes:      ingestionTypes,
-				WritePolicies:       destinationWritePolicies(group),
-				CheckpointRoute:     key,
-				CursorConfigs:       group.cursorConfigs(),
-				Columns:             routeSelection(group.columns()),
-				Partitions:          routeSelection(group.partitions()),
-				SinkConfigs:         routeSinkConfigs(group.sinkConfigs()),
-				Resync:              routeResync(group, resync),
-				Options:             routeOptions,
-				ScheduleID:          scheduleID,
-				WorkerConfiguration: worker,
-				Transform:           transformDef,
-			},
-			DesiredReplicationStream: replicationStream,
-		}})
+		compiled = append(compiled, CompiledRun{Edge: key, Submission: filament.RunSubmission{Request: request, DesiredReplicationStream: stream}})
 	}
 	return compiled, nil
 }
@@ -172,6 +157,7 @@ func (c *Compiler) Compile(ctx context.Context, tenant filament.TenantID, pipeli
 // options, with the execution mode the run resolved to.
 func pipelineOptions(options filament.RunOptions, pipeline *ingestionv1.Pipeline, failOnError *bool, execution filament.ExecutionMode) filament.RunOptions {
 	options.Execution = execution
+	options.DrainToHead = false
 	options.IsolateResourceFailures = isolatesResourceFailures(pipeline, failOnError, execution)
 	options.DisableConformance = pipeline.GetDisableConformance()
 	return options
@@ -350,116 +336,6 @@ func routeResources(group *routeGroup) (resources, selectors []string) {
 	return resources, slices.Compact(selectors)
 }
 
-func (c *Compiler) planRouteReplicationStream(
-	ctx context.Context,
-	cdc bool,
-	pipelineID, pipelineVersionID string,
-	tenant filament.TenantID,
-	route string,
-	group *routeGroup,
-	connections map[string]filament.Connection,
-	sourceRef, sinkRef filament.Ref,
-	sourceConfig filament.ConfigSchema,
-) (*filament.ReplicationStream, error) {
-	if !cdc {
-		return nil, nil
-	}
-	// A CDC source without a planner has no external consumer to admit.
-	id := uuid.NewString()
-	plan, err := c.Worker.PlanReplicationStream(ctx, sourceRef.Connector, filament.ReplicationStreamPlanningRequest{
-		ReplicationStreamID: id, SourceConnectionID: group.source.ConnectionId, Config: filament.NewConfig(sourceRef.Config),
-	})
-	if errors.Is(err, filament.ErrUnsupported) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("plan replication stream %q: %w", route, err)
-	}
-	if _, ok := c.Store.(durableReplicationStreamStore); !ok {
-		return nil, fmt.Errorf("%w: datastore %q cannot durably admit replication streams", ErrPrecondition, c.Store.Name())
-	}
-	sinkSpec, err := c.Worker.SinkSpec(ctx, sinkRef.Connector)
-	if err != nil {
-		return nil, err
-	}
-	planned, err := c.planReplicationStream(
-		id, plan, pipelineID, pipelineVersionID, tenant, route, group, connections, sourceRef, sinkRef, sourceConfig, sinkSpec.Config,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return &planned, nil
-}
-
-func (c *Compiler) planReplicationStream(
-	id string,
-	plan filament.ReplicationStreamPlan,
-	pipelineID, pipelineVersionID string,
-	tenant filament.TenantID,
-	route string,
-	group *routeGroup,
-	connections map[string]filament.Connection,
-	sourceRef, sinkRef filament.Ref,
-	sourceConfig, sinkConfig filament.ConfigSchema,
-) (filament.ReplicationStream, error) {
-	legacy, err := replicationStreamContinuityFingerprint(group, connections, sourceRef.Connector, plan.ContinuityConfig, sinkRef)
-	if err != nil {
-		return filament.ReplicationStream{}, fmt.Errorf("fingerprint replication stream %q: %w", route, err)
-	}
-	mode, err := group.routeWriteMode()
-	if err != nil {
-		return filament.ReplicationStream{}, err
-	}
-	fingerprint, err := continuity.Fingerprint(continuity.Endpoint(sourceRef, sourceConfig), continuity.Endpoint(sinkRef, sinkConfig), plan.ContinuityConfig, []any{"bounded", mode, group.destinations()})
-	if err != nil {
-		return filament.ReplicationStream{}, err
-	}
-	desired := filament.ReplicationStream{
-		ID: id, Tenant: tenant, PipelineID: pipelineID, Route: route,
-		SourceConnectionID: group.source.GetConnectionId(), SinkConnectionID: group.sink.GetConnectionId(),
-		ConsumerName: plan.ConsumerName, ConsumerConfig: plan.ConsumerConfig,
-		ContinuityFingerprint: fingerprint, LegacyFingerprint: legacy, CreatedFromPipelineVersionID: pipelineVersionID,
-	}
-	return desired, nil
-}
-
-// replicationStreamContinuityFingerprint reproduces the original bounded CDC
-// hash for in-place upgrades. Versions have no role in the new identity.
-func replicationStreamContinuityFingerprint(group *routeGroup, connections map[string]filament.Connection, sourceConnector string, sourceContinuity map[string]any, sinkRef filament.Ref) (string, error) {
-	writeMode, err := group.routeWriteMode()
-	if err != nil {
-		return "", err
-	}
-	sourceConnection := connections[group.source.GetConnectionId()]
-	sinkConnection := connections[group.sink.GetConnectionId()]
-	identity := struct {
-		SourceConnector         string            `json:"source_connector"`
-		SourceConnectionID      string            `json:"source_connection_id"`
-		SourceConnectionVersion int64             `json:"source_connection_version"`
-		SourceContinuity        map[string]any    `json:"source_continuity"`
-		SinkConnector           string            `json:"sink_connector"`
-		SinkConnectionID        string            `json:"sink_connection_id"`
-		SinkConnectionVersion   int64             `json:"sink_connection_version"`
-		SinkConfig              map[string]any    `json:"sink_config"`
-		WriteMode               string            `json:"write_mode"`
-		DestinationResources    map[string]string `json:"destination_resources,omitempty"`
-	}{
-		SourceConnector: sourceConnector, SourceConnectionID: sourceConnection.ID,
-		SourceConnectionVersion: sourceConnection.Version,
-		SourceContinuity:        sourceContinuity,
-		SinkConnector:           sinkRef.Connector, SinkConnectionID: sinkConnection.ID,
-		SinkConnectionVersion: sinkConnection.Version, SinkConfig: sinkRef.Config,
-		WriteMode:            fmt.Sprint(writeMode),
-		DestinationResources: group.destinations(),
-	}
-	raw, err := json.Marshal(identity)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
-}
-
 func cdcIngestionFor(writeMode filament.WriteMode) filament.IngestionType {
 	if writeMode == filament.WriteMerge {
 		return filament.IngestionCDCMerge
@@ -586,4 +462,25 @@ func (c *Compiler) loadGraphConnections(ctx context.Context, tenant filament.Ten
 	}
 
 	return nodes, connections, nil
+}
+
+func (c *Compiler) planBoundedRoute(ctx context.Context, req *filament.RunRequest, group *routeGroup, connections map[string]filament.Connection, source filament.ConnectorSpec, cdc bool) (*filament.ReplicationStream, error) {
+	if !cdc {
+		return nil, nil
+	}
+	if _, ok := c.Store.(filament.BoundedCDCStore); !ok {
+		return nil, fmt.Errorf("%w: bounded CDC requires a datastore with durable stream admission", ErrPrecondition)
+	}
+	if source.Stream == nil || source.Stream.Input != filament.InputChanges {
+		return nil, fmt.Errorf("%w: source %q does not support CDC streams", ErrPrecondition, req.Source.Connector)
+	}
+	sink, err := c.Worker.SinkSpec(ctx, req.Sink.Connector)
+	if err != nil {
+		return nil, err
+	}
+	if err := filament.ValidateContinuous(source, sink); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrPrecondition, err)
+	}
+	req.Options.DrainToHead = true
+	return c.planEpochRoute(ctx, req, group, connections, source, sink)
 }

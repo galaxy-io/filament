@@ -110,6 +110,9 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		return nil
 	}
 	defer control.close()
+	if spec.Options.DrainToHead {
+		return runBoundedCDC(extractCtx, deps, spec, control, em)
+	}
 	runStartedAt := startedAtFor(spec)
 	if err := admit(em, runStartedAt); err != nil {
 		return err
