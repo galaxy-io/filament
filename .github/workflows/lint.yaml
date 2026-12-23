@@ -2,6 +2,8 @@ name: "CI: Lint"
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -37,6 +39,7 @@ jobs:
               - "**/go.sum"
               - ".golangci.yaml"
               - "justfile"
+              - ".github/workflows/lint.yaml"
             ui:
               - "ui/**"
               - "justfile"
@@ -56,13 +59,24 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         with:
           go-version-file: go.mod
-          cache-dependency-path: "**/go.sum"
+          cache: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-light-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: go-light-
 
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
@@ -79,7 +93,7 @@ jobs:
 
   ui:
     needs: changes
-    if: needs.changes.outputs.ui == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,7 +115,7 @@ jobs:
 
   chart:
     needs: changes
-    if: needs.changes.outputs.chart == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -139,6 +153,11 @@ jobs:
           helm template filament charts/filament --set existingSecret=runtime-byo --set keycloak.existingSecret=keycloak-byo --set auth.enabled=true --set auth.type=keycloak --set keycloak.enabled=true --set keycloak.hostname=https://id.example.com --set postgresql.enabled=true > /dev/null
           helm template filament charts/filament --set auth.enabled=true --set auth.zitadel.issuer=https://id.example.com --set auth.zitadel.pat=p > /dev/null
           helm template filament charts/filament --set existingSecret=runtime-byo --set auth.enabled=true --set auth.zitadel.issuer=https://id.example.com --set auth.zitadel.existingSecret=zitadel-byo > /dev/null
+          helm template filament charts/filament --set auth.enabled=true --set auth.type=proxy --set auth.proxy.issuer=https://edge.example.com --set auth.proxy.jwksUrl=https://edge.example.com/.well-known/jwks.json --set auth.proxy.tenant=t1 --set auth.proxy.services.issuer=https://oidc.example.com/id/1 --set auth.proxy.services.jwksUrl=https://oidc.example.com/id/1/keys --set "auth.proxy.services.allowed[0]=system:serviceaccount:t1:data-lake" --set alchemy.serverUrl=http://alchemy:8780 --set alchemy.tokenAudience=alchemy > /dev/null
+          unpinned=$(helm template filament charts/filament --set auth.enabled=true --set auth.type=proxy --set auth.proxy.issuer=https://edge.example.com --set auth.proxy.jwksUrl=https://edge.example.com/.well-known/jwks.json --set alchemy.serverUrl=http://alchemy:8780 --set alchemy.tokenAudience=alchemy 2>&1 || true)
+          grep -q "alchemy.tokenAudience needs auth" <<< "$unpinned"
+          nourl=$(helm template filament charts/filament --set galaxy.productUrls.alchemy=https://alchemy.example.com --set alchemy.tokenAudience=alchemy 2>&1 || true)
+          grep -q "alchemy.tokenAudience needs alchemy.serverUrl" <<< "$nourl"
 
       - name: Package
         run: helm package charts/filament --destination /tmp
@@ -159,7 +178,7 @@ jobs:
 
   migrations:
     needs: changes
-    if: needs.changes.outputs.migrations == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.migrations == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,7 +188,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: "**/go.sum"
+          cache: false
 
       - name: Validate
         run: |
@@ -199,7 +218,7 @@ jobs:
 
   manifests:
     needs: changes
-    if: needs.changes.outputs.manifests == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.manifests == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -207,7 +226,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: "**/go.sum"
+          cache: false
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 

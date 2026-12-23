@@ -75,6 +75,230 @@ func (InspectStatus) EnumDescriptor() ([]byte, []int) {
 	return file_worker_v1_resources_proto_rawDescGZIP(), []int{0}
 }
 
+type PreviewSchemaRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Source          string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	SourceConfig    *structpb.Struct       `protobuf:"bytes,2,opt,name=source_config,json=sourceConfig,proto3" json:"source_config,omitempty"`
+	Sink            string                 `protobuf:"bytes,3,opt,name=sink,proto3" json:"sink,omitempty"`
+	SinkConfig      *structpb.Struct       `protobuf:"bytes,4,opt,name=sink_config,json=sinkConfig,proto3" json:"sink_config,omitempty"`
+	Resource        string                 `protobuf:"bytes,5,opt,name=resource,proto3" json:"resource,omitempty"`
+	Destination     string                 `protobuf:"bytes,6,opt,name=destination,proto3" json:"destination,omitempty"`
+	Columns         []string               `protobuf:"bytes,7,rep,name=columns,proto3" json:"columns,omitempty"`
+	Cdc             bool                   `protobuf:"varint,8,opt,name=cdc,proto3" json:"cdc,omitempty"`
+	AppendHistory   bool                   `protobuf:"varint,9,opt,name=append_history,json=appendHistory,proto3" json:"append_history,omitempty"`
+	KeepLimits      []string               `protobuf:"bytes,10,rep,name=keep_limits,json=keepLimits,proto3" json:"keep_limits,omitempty"`
+	RetainColumns   []string               `protobuf:"bytes,11,rep,name=retain_columns,json=retainColumns,proto3" json:"retain_columns,omitempty"`
+	ColumnTypes     map[string]string      `protobuf:"bytes,12,rep,name=column_types,json=columnTypes,proto3" json:"column_types,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	InspectPlan     bool                   `protobuf:"varint,13,opt,name=inspect_plan,json=inspectPlan,proto3" json:"inspect_plan,omitempty"`
+	ReviewScope     string                 `protobuf:"bytes,14,opt,name=review_scope,json=reviewScope,proto3" json:"review_scope,omitempty"`
+	ReviewSchema    bool                   `protobuf:"varint,15,opt,name=review_schema,json=reviewSchema,proto3" json:"review_schema,omitempty"`
+	ApprovedChanges map[string]string      `protobuf:"bytes,16,rep,name=approved_changes,json=approvedChanges,proto3" json:"approved_changes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	RejectedChanges map[string]string      `protobuf:"bytes,17,rep,name=rejected_changes,json=rejectedChanges,proto3" json:"rejected_changes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PreviewSchemaRequest) Reset() {
+	*x = PreviewSchemaRequest{}
+	mi := &file_worker_v1_resources_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewSchemaRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewSchemaRequest) ProtoMessage() {}
+
+func (x *PreviewSchemaRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_resources_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewSchemaRequest.ProtoReflect.Descriptor instead.
+func (*PreviewSchemaRequest) Descriptor() ([]byte, []int) {
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *PreviewSchemaRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *PreviewSchemaRequest) GetSourceConfig() *structpb.Struct {
+	if x != nil {
+		return x.SourceConfig
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetSink() string {
+	if x != nil {
+		return x.Sink
+	}
+	return ""
+}
+
+func (x *PreviewSchemaRequest) GetSinkConfig() *structpb.Struct {
+	if x != nil {
+		return x.SinkConfig
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetResource() string {
+	if x != nil {
+		return x.Resource
+	}
+	return ""
+}
+
+func (x *PreviewSchemaRequest) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *PreviewSchemaRequest) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetCdc() bool {
+	if x != nil {
+		return x.Cdc
+	}
+	return false
+}
+
+func (x *PreviewSchemaRequest) GetAppendHistory() bool {
+	if x != nil {
+		return x.AppendHistory
+	}
+	return false
+}
+
+func (x *PreviewSchemaRequest) GetKeepLimits() []string {
+	if x != nil {
+		return x.KeepLimits
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetRetainColumns() []string {
+	if x != nil {
+		return x.RetainColumns
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetColumnTypes() map[string]string {
+	if x != nil {
+		return x.ColumnTypes
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetInspectPlan() bool {
+	if x != nil {
+		return x.InspectPlan
+	}
+	return false
+}
+
+func (x *PreviewSchemaRequest) GetReviewScope() string {
+	if x != nil {
+		return x.ReviewScope
+	}
+	return ""
+}
+
+func (x *PreviewSchemaRequest) GetReviewSchema() bool {
+	if x != nil {
+		return x.ReviewSchema
+	}
+	return false
+}
+
+func (x *PreviewSchemaRequest) GetApprovedChanges() map[string]string {
+	if x != nil {
+		return x.ApprovedChanges
+	}
+	return nil
+}
+
+func (x *PreviewSchemaRequest) GetRejectedChanges() map[string]string {
+	if x != nil {
+		return x.RejectedChanges
+	}
+	return nil
+}
+
+type PreviewSchemaResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Actions       []string               `protobuf:"bytes,1,rep,name=actions,proto3" json:"actions,omitempty"`
+	RevisionJson  []byte                 `protobuf:"bytes,2,opt,name=revision_json,json=revisionJson,proto3" json:"revision_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewSchemaResponse) Reset() {
+	*x = PreviewSchemaResponse{}
+	mi := &file_worker_v1_resources_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewSchemaResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewSchemaResponse) ProtoMessage() {}
+
+func (x *PreviewSchemaResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_resources_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewSchemaResponse.ProtoReflect.Descriptor instead.
+func (*PreviewSchemaResponse) Descriptor() ([]byte, []int) {
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PreviewSchemaResponse) GetActions() []string {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *PreviewSchemaResponse) GetRevisionJson() []byte {
+	if x != nil {
+		return x.RevisionJson
+	}
+	return nil
+}
+
 type DiscoverRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
@@ -86,7 +310,7 @@ type DiscoverRequest struct {
 
 func (x *DiscoverRequest) Reset() {
 	*x = DiscoverRequest{}
-	mi := &file_worker_v1_resources_proto_msgTypes[0]
+	mi := &file_worker_v1_resources_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -98,7 +322,7 @@ func (x *DiscoverRequest) String() string {
 func (*DiscoverRequest) ProtoMessage() {}
 
 func (x *DiscoverRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[0]
+	mi := &file_worker_v1_resources_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -111,7 +335,7 @@ func (x *DiscoverRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscoverRequest.ProtoReflect.Descriptor instead.
 func (*DiscoverRequest) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{0}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DiscoverRequest) GetSource() string {
@@ -146,7 +370,7 @@ type DiscoverResponse struct {
 
 func (x *DiscoverResponse) Reset() {
 	*x = DiscoverResponse{}
-	mi := &file_worker_v1_resources_proto_msgTypes[1]
+	mi := &file_worker_v1_resources_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -158,7 +382,7 @@ func (x *DiscoverResponse) String() string {
 func (*DiscoverResponse) ProtoMessage() {}
 
 func (x *DiscoverResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[1]
+	mi := &file_worker_v1_resources_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -171,7 +395,7 @@ func (x *DiscoverResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscoverResponse.ProtoReflect.Descriptor instead.
 func (*DiscoverResponse) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{1}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *DiscoverResponse) GetResources() []*v1.Resource {
@@ -194,7 +418,7 @@ type InspectRequest struct {
 
 func (x *InspectRequest) Reset() {
 	*x = InspectRequest{}
-	mi := &file_worker_v1_resources_proto_msgTypes[2]
+	mi := &file_worker_v1_resources_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -206,7 +430,7 @@ func (x *InspectRequest) String() string {
 func (*InspectRequest) ProtoMessage() {}
 
 func (x *InspectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[2]
+	mi := &file_worker_v1_resources_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -219,7 +443,7 @@ func (x *InspectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectRequest.ProtoReflect.Descriptor instead.
 func (*InspectRequest) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{2}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *InspectRequest) GetSource() string {
@@ -264,7 +488,7 @@ type Inspection struct {
 
 func (x *Inspection) Reset() {
 	*x = Inspection{}
-	mi := &file_worker_v1_resources_proto_msgTypes[3]
+	mi := &file_worker_v1_resources_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -276,7 +500,7 @@ func (x *Inspection) String() string {
 func (*Inspection) ProtoMessage() {}
 
 func (x *Inspection) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[3]
+	mi := &file_worker_v1_resources_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -289,7 +513,7 @@ func (x *Inspection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Inspection.ProtoReflect.Descriptor instead.
 func (*Inspection) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{3}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Inspection) GetName() string {
@@ -374,7 +598,7 @@ type Schema struct {
 
 func (x *Schema) Reset() {
 	*x = Schema{}
-	mi := &file_worker_v1_resources_proto_msgTypes[4]
+	mi := &file_worker_v1_resources_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -386,7 +610,7 @@ func (x *Schema) String() string {
 func (*Schema) ProtoMessage() {}
 
 func (x *Schema) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[4]
+	mi := &file_worker_v1_resources_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -399,7 +623,7 @@ func (x *Schema) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Schema.ProtoReflect.Descriptor instead.
 func (*Schema) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{4}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Schema) GetFields() []*SchemaField {
@@ -437,7 +661,7 @@ type SchemaField struct {
 
 func (x *SchemaField) Reset() {
 	*x = SchemaField{}
-	mi := &file_worker_v1_resources_proto_msgTypes[5]
+	mi := &file_worker_v1_resources_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -449,7 +673,7 @@ func (x *SchemaField) String() string {
 func (*SchemaField) ProtoMessage() {}
 
 func (x *SchemaField) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[5]
+	mi := &file_worker_v1_resources_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -462,7 +686,7 @@ func (x *SchemaField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SchemaField.ProtoReflect.Descriptor instead.
 func (*SchemaField) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{5}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SchemaField) GetName() string {
@@ -516,7 +740,7 @@ type InspectResponse struct {
 
 func (x *InspectResponse) Reset() {
 	*x = InspectResponse{}
-	mi := &file_worker_v1_resources_proto_msgTypes[6]
+	mi := &file_worker_v1_resources_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -528,7 +752,7 @@ func (x *InspectResponse) String() string {
 func (*InspectResponse) ProtoMessage() {}
 
 func (x *InspectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_resources_proto_msgTypes[6]
+	mi := &file_worker_v1_resources_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -541,7 +765,7 @@ func (x *InspectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectResponse.ProtoReflect.Descriptor instead.
 func (*InspectResponse) Descriptor() ([]byte, []int) {
-	return file_worker_v1_resources_proto_rawDescGZIP(), []int{6}
+	return file_worker_v1_resources_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *InspectResponse) GetInspections() []*Inspection {
@@ -555,7 +779,40 @@ var File_worker_v1_resources_proto protoreflect.FileDescriptor
 
 const file_worker_v1_resources_proto_rawDesc = "" +
 	"\n" +
-	"\x19worker/v1/resources.proto\x12\tworker.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1dingestion/v1/connectors.proto\"t\n" +
+	"\x19worker/v1/resources.proto\x12\tworker.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1dingestion/v1/connectors.proto\"\xdd\a\n" +
+	"\x14PreviewSchemaRequest\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12<\n" +
+	"\rsource_config\x18\x02 \x01(\v2\x17.google.protobuf.StructR\fsourceConfig\x12\x12\n" +
+	"\x04sink\x18\x03 \x01(\tR\x04sink\x128\n" +
+	"\vsink_config\x18\x04 \x01(\v2\x17.google.protobuf.StructR\n" +
+	"sinkConfig\x12\x1a\n" +
+	"\bresource\x18\x05 \x01(\tR\bresource\x12 \n" +
+	"\vdestination\x18\x06 \x01(\tR\vdestination\x12\x18\n" +
+	"\acolumns\x18\a \x03(\tR\acolumns\x12\x10\n" +
+	"\x03cdc\x18\b \x01(\bR\x03cdc\x12%\n" +
+	"\x0eappend_history\x18\t \x01(\bR\rappendHistory\x12\x1f\n" +
+	"\vkeep_limits\x18\n" +
+	" \x03(\tR\n" +
+	"keepLimits\x12%\n" +
+	"\x0eretain_columns\x18\v \x03(\tR\rretainColumns\x12S\n" +
+	"\fcolumn_types\x18\f \x03(\v20.worker.v1.PreviewSchemaRequest.ColumnTypesEntryR\vcolumnTypes\x12!\n" +
+	"\finspect_plan\x18\r \x01(\bR\vinspectPlan\x12!\n" +
+	"\freview_scope\x18\x0e \x01(\tR\vreviewScope\x12#\n" +
+	"\rreview_schema\x18\x0f \x01(\bR\freviewSchema\x12_\n" +
+	"\x10approved_changes\x18\x10 \x03(\v24.worker.v1.PreviewSchemaRequest.ApprovedChangesEntryR\x0fapprovedChanges\x12_\n" +
+	"\x10rejected_changes\x18\x11 \x03(\v24.worker.v1.PreviewSchemaRequest.RejectedChangesEntryR\x0frejectedChanges\x1a>\n" +
+	"\x10ColumnTypesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aB\n" +
+	"\x14ApprovedChangesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aB\n" +
+	"\x14RejectedChangesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"V\n" +
+	"\x15PreviewSchemaResponse\x12\x18\n" +
+	"\aactions\x18\x01 \x03(\tR\aactions\x12#\n" +
+	"\rrevision_json\x18\x02 \x01(\fR\frevisionJson\"t\n" +
 	"\x0fDiscoverRequest\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12/\n" +
 	"\x06config\x18\x02 \x01(\v2\x17.google.protobuf.StructR\x06config\x12\x18\n" +
@@ -618,34 +875,44 @@ func file_worker_v1_resources_proto_rawDescGZIP() []byte {
 }
 
 var file_worker_v1_resources_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_worker_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_worker_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_worker_v1_resources_proto_goTypes = []any{
-	(InspectStatus)(0),        // 0: worker.v1.InspectStatus
-	(*DiscoverRequest)(nil),   // 1: worker.v1.DiscoverRequest
-	(*DiscoverResponse)(nil),  // 2: worker.v1.DiscoverResponse
-	(*InspectRequest)(nil),    // 3: worker.v1.InspectRequest
-	(*Inspection)(nil),        // 4: worker.v1.Inspection
-	(*Schema)(nil),            // 5: worker.v1.Schema
-	(*SchemaField)(nil),       // 6: worker.v1.SchemaField
-	(*InspectResponse)(nil),   // 7: worker.v1.InspectResponse
-	(*structpb.Struct)(nil),   // 8: google.protobuf.Struct
-	(*v1.Resource)(nil),       // 9: ingestion.v1.Resource
-	(*v1.ResourceColumn)(nil), // 10: ingestion.v1.ResourceColumn
+	(InspectStatus)(0),            // 0: worker.v1.InspectStatus
+	(*PreviewSchemaRequest)(nil),  // 1: worker.v1.PreviewSchemaRequest
+	(*PreviewSchemaResponse)(nil), // 2: worker.v1.PreviewSchemaResponse
+	(*DiscoverRequest)(nil),       // 3: worker.v1.DiscoverRequest
+	(*DiscoverResponse)(nil),      // 4: worker.v1.DiscoverResponse
+	(*InspectRequest)(nil),        // 5: worker.v1.InspectRequest
+	(*Inspection)(nil),            // 6: worker.v1.Inspection
+	(*Schema)(nil),                // 7: worker.v1.Schema
+	(*SchemaField)(nil),           // 8: worker.v1.SchemaField
+	(*InspectResponse)(nil),       // 9: worker.v1.InspectResponse
+	nil,                           // 10: worker.v1.PreviewSchemaRequest.ColumnTypesEntry
+	nil,                           // 11: worker.v1.PreviewSchemaRequest.ApprovedChangesEntry
+	nil,                           // 12: worker.v1.PreviewSchemaRequest.RejectedChangesEntry
+	(*structpb.Struct)(nil),       // 13: google.protobuf.Struct
+	(*v1.Resource)(nil),           // 14: ingestion.v1.Resource
+	(*v1.ResourceColumn)(nil),     // 15: ingestion.v1.ResourceColumn
 }
 var file_worker_v1_resources_proto_depIdxs = []int32{
-	8,  // 0: worker.v1.DiscoverRequest.config:type_name -> google.protobuf.Struct
-	9,  // 1: worker.v1.DiscoverResponse.resources:type_name -> ingestion.v1.Resource
-	8,  // 2: worker.v1.InspectRequest.config:type_name -> google.protobuf.Struct
-	0,  // 3: worker.v1.Inspection.status:type_name -> worker.v1.InspectStatus
-	10, // 4: worker.v1.Inspection.columns:type_name -> ingestion.v1.ResourceColumn
-	5,  // 5: worker.v1.Inspection.schema:type_name -> worker.v1.Schema
-	6,  // 6: worker.v1.Schema.fields:type_name -> worker.v1.SchemaField
-	4,  // 7: worker.v1.InspectResponse.inspections:type_name -> worker.v1.Inspection
-	8,  // [8:8] is the sub-list for method output_type
-	8,  // [8:8] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	13, // 0: worker.v1.PreviewSchemaRequest.source_config:type_name -> google.protobuf.Struct
+	13, // 1: worker.v1.PreviewSchemaRequest.sink_config:type_name -> google.protobuf.Struct
+	10, // 2: worker.v1.PreviewSchemaRequest.column_types:type_name -> worker.v1.PreviewSchemaRequest.ColumnTypesEntry
+	11, // 3: worker.v1.PreviewSchemaRequest.approved_changes:type_name -> worker.v1.PreviewSchemaRequest.ApprovedChangesEntry
+	12, // 4: worker.v1.PreviewSchemaRequest.rejected_changes:type_name -> worker.v1.PreviewSchemaRequest.RejectedChangesEntry
+	13, // 5: worker.v1.DiscoverRequest.config:type_name -> google.protobuf.Struct
+	14, // 6: worker.v1.DiscoverResponse.resources:type_name -> ingestion.v1.Resource
+	13, // 7: worker.v1.InspectRequest.config:type_name -> google.protobuf.Struct
+	0,  // 8: worker.v1.Inspection.status:type_name -> worker.v1.InspectStatus
+	15, // 9: worker.v1.Inspection.columns:type_name -> ingestion.v1.ResourceColumn
+	7,  // 10: worker.v1.Inspection.schema:type_name -> worker.v1.Schema
+	8,  // 11: worker.v1.Schema.fields:type_name -> worker.v1.SchemaField
+	6,  // 12: worker.v1.InspectResponse.inspections:type_name -> worker.v1.Inspection
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_worker_v1_resources_proto_init() }
@@ -659,7 +926,7 @@ func file_worker_v1_resources_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_worker_v1_resources_proto_rawDesc), len(file_worker_v1_resources_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   7,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

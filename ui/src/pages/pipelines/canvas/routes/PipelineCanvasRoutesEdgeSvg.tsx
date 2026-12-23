@@ -29,6 +29,12 @@ const EdgeSvg = styled.svg`
     transition: stroke ${t.duration.fast};
   }
 
+  &[data-changed="true"] line,
+  &[data-changed="true"] path {
+    stroke: ${t.color.border.warning};
+    stroke-dasharray: ${PIPELINE_CANVAS_ROUTES_EDGE_DASH_ARRAY};
+  }
+
   &[data-selected="true"] line,
   &[data-selected="true"] path {
     stroke: ${t.color.solid.primary.background};
@@ -62,17 +68,19 @@ interface PipelineCanvasRoutesEdgeSvgProps {
   groupIndex: PipelineCanvasRoute["groupIndex"];
   isSelected: boolean;
   isRunning: boolean;
+  isChanged: boolean;
 }
 
 const PipelineCanvasRoutesEdgeSvg: FC<PipelineCanvasRoutesEdgeSvgProps> = ({
   groupIndex,
   isSelected,
   isRunning,
+  isChanged,
 }) => {
   const { cy, lineStartX, fanPath } = getPipelineCanvasRouteEdgeGeometry(groupIndex);
 
   return (
-    <EdgeSvg data-edge data-selected={isSelected} data-running={isRunning}>
+    <EdgeSvg data-edge data-selected={isSelected} data-running={isRunning} data-changed={isChanged}>
       {fanPath && <path d={fanPath} />}
       <line x1={lineStartX} y1={cy} x2="100%" y2={cy} />
     </EdgeSvg>
