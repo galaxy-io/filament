@@ -2,6 +2,7 @@ package sink
 
 import (
 	"github.com/galaxy-io/filament"
+	jsonencoder "github.com/galaxy-io/filament/connectors/internal/json"
 	"github.com/galaxy-io/filament/connectors/sqs/internal/client"
 )
 
@@ -23,6 +24,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		DisplayName:  client.DisplayName,
 		Version:      "1",
 		IsPreview:    true,
+		Types:        jsonencoder.TypeProfile(),
 		DarkLogoURL:  client.DarkLogoURL,
 		LightLogoURL: client.LightLogoURL,
 		Description:  "Publish acknowledged JSON records to Amazon SQS Standard and FIFO queues in bounded or continuous runs, with best-effort FIFO deduplication.",
