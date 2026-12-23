@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
+	alchemysource "github.com/galaxy-io/filament/connectors/alchemy"
 	"github.com/galaxy-io/filament/datastore/sqlite"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/host"
@@ -43,6 +44,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
+	"github.com/galaxy-io/filament/internal/modules/usagedata"
 	"github.com/galaxy-io/filament/internal/modules/webhookretention"
 	"github.com/galaxy-io/filament/module"
 	"github.com/galaxy-io/filament/pipeline"
@@ -76,6 +78,7 @@ type Config struct {
 	webhookBaseURL   string
 	webhookSlots     int
 	webhookRetention *webhookretention.Module
+	usageData        *usagedata.Module
 }
 
 // Option mutates a Config. Options passed to Run override the defaults.
@@ -100,7 +103,7 @@ func WithSinks(s filament.SinkRegistry) Option { return func(c *Config) { c.Sink
 // WithSecrets sets the secrets provider used to resolve secret refs (default: none).
 func WithSecrets(s filament.Secrets) Option { return func(c *Config) { c.Secrets = s } }
 
-// WithAlchemy enables alchemy transform steps; a nil client leaves them disabled.
+// WithAlchemy enables the alchemy source and transform steps; a nil client leaves them disabled.
 func WithAlchemy(client *alchemy.Client, batch pipeline.FunctionBatch) Option {
 	return func(c *Config) {
 		if client == nil {
@@ -120,6 +123,9 @@ func WithWebhookInbox(i *inbox.Inbox, publicBaseURL string, maxInFlight int, ret
 		c.webhookInbox, c.webhookBaseURL, c.webhookSlots, c.webhookRetention = i, publicBaseURL, maxInFlight, retention
 	}
 }
+
+// WithUsageData mounts the anonymous daily usage report.
+func WithUsageData(m *usagedata.Module) Option { return func(c *Config) { c.usageData = m } }
 
 // WithUI mounts a handler for the web UI at "/" (default: none). The ui
 // package provides one: app.WithUI(ui.Handler(ui.Config{})). ConnectRPC routes take
@@ -191,6 +197,9 @@ func Serve(ctx context.Context, ln net.Listener, opts ...Option) error {
 func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []string, cleanup func(), err error) {
 	orch := orchestrator.New()
 	w := worker.Local(cfg.Sources, cfg.Sinks)
+	if cfg.alchemy != nil {
+		w = alchemysource.Worker(w, cfg.alchemy)
+	}
 	apiOptions := []server.Option{server.WithSecrets(cfg.Secrets), server.WithMetricsStore(cfg.Metrics), server.WithLogger(cfg.Log)}
 	var receiver *webhooks.Receiver
 	if cfg.webhookInbox != nil {
@@ -221,6 +230,9 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	if cfg.webhookRetention != nil {
 		modules = append(modules, cfg.webhookRetention)
 	}
+	if cfg.usageData != nil {
+		modules = append(modules, cfg.usageData)
+	}
 	mods, err := module.MountAll(ctx, deps, modules...)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("mount: %w", err)
@@ -245,15 +257,15 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		return nil, nil, nil, fmt.Errorf("run: %w", err)
 	}
 	streams.Start(ctx)
-	sched.Start(ctx)
-	if cfg.webhookRetention != nil {
-		cfg.webhookRetention.Start(ctx)
-	}
+	startTimers(ctx, sched, cfg)
 	if receiver != nil {
 		api.StartWebhookReconciler(ctx)
 	}
 	mux = http.NewServeMux()
-	api.Mount(mux)
+	if err := api.Mount(mux); err != nil {
+		cleanup()
+		return nil, nil, nil, fmt.Errorf("mount api: %w", err)
+	}
 	if receiver != nil {
 		receiver.Mount(mux)
 	}
@@ -262,6 +274,17 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		mux.Handle("/", cfg.UI)
 	}
 	return mux, h.Mounted(), cleanup, nil
+}
+
+// startTimers starts the timer-driven modules.
+func startTimers(ctx context.Context, sched *scheduler.Module, cfg Config) {
+	sched.Start(ctx)
+	if cfg.webhookRetention != nil {
+		cfg.webhookRetention.Start(ctx)
+	}
+	if cfg.usageData != nil {
+		cfg.usageData.Start(ctx)
+	}
 }
 
 // serve runs mux on ln until ctx is cancelled, then shuts down gracefully.

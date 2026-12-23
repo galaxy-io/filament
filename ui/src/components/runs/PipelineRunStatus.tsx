@@ -9,18 +9,15 @@ import { FontFamily } from "@galaxy-io/dls/theme/enums";
 
 import type { RunInfo, RunStatus } from "@/gen/ingestion/v1/runs_pb";
 
-import PipelineRunStatusSwatch from "@/components/runs/PipelineRunStatusSwatch";
-import {
-  formatPipelineRunFailedResources,
-  getPipelineRunStatusLabel,
-  isPipelineRunCompletedWithFailures,
-} from "@/components/runs/utils";
+import PipelineRunStatusBeacon from "@/components/runs/PipelineRunStatusBeacon";
+import { formatPipelineRunPartialReason, getPipelineRunStatusLabel } from "@/components/runs/utils";
 
 interface PipelineRunStatusProps {
   status: RunStatus;
   error?: RunInfo["error"];
   executionStatus?: RunInfo["executionStatus"];
   failedResources?: RunInfo["failedResources"];
+  pendingResources?: RunInfo["pendingResources"];
 }
 
 const PipelineRunStatus: FC<PipelineRunStatusProps> = ({
@@ -28,21 +25,23 @@ const PipelineRunStatus: FC<PipelineRunStatusProps> = ({
   error,
   executionStatus,
   failedResources = [],
+  pendingResources = [],
 }) => {
-  const failuresReason = isPipelineRunCompletedWithFailures(status, failedResources)
-    ? formatPipelineRunFailedResources(failedResources)
-    : undefined;
-  const reason = executionStatus?.reason || error || failuresReason;
+  const reason =
+    executionStatus?.reason ||
+    error ||
+    formatPipelineRunPartialReason(status, failedResources, pendingResources);
 
   return (
     <Flex alignItems={AlignItems.CENTER} gap={8}>
-      <PipelineRunStatusSwatch
+      <PipelineRunStatusBeacon
         status={status}
         failedResources={failedResources}
         executionStatus={executionStatus}
+        pendingResources={pendingResources}
       />
       <Text size={TextSize.BODY_SM} lineClamp={1}>
-        {getPipelineRunStatusLabel(status, failedResources, executionStatus)}
+        {getPipelineRunStatusLabel(status, failedResources, executionStatus, pendingResources)}
       </Text>
       {reason && (
         <Icon

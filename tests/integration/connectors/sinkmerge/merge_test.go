@@ -96,7 +96,7 @@ func TestMergeMatchesInOrderApplication(t *testing.T) {
 	defer cancel()
 
 	pg := testcontainers.Postgres(t)
-	my := testcontainers.MySQLContainer(t)
+	my := testcontainers.SharedMySQL(t)
 	mysqlConfig := map[string]any{"dsn": my.DSN, "database": "landing"}
 	targets := []target{
 		{"postgres", "merged", nil, func() filament.Sink { return pgsink.New() }, map[string]any{"dsn": pg.DSN(), "schema": "landing"}, readPG(pg.Pool(), "landing.merged")},

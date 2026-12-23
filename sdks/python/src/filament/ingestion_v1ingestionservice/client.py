@@ -6,12 +6,14 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.connect_timeout_header import ConnectTimeoutHeader
 from ..types.google_protobuf_struct import GoogleProtobufStruct
+from ..types.ingestion_v1check_pipeline_schema_response import IngestionV1CheckPipelineSchemaResponse
 from ..types.ingestion_v1get_alchemy_function_response import IngestionV1GetAlchemyFunctionResponse
 from ..types.ingestion_v1get_version_request import IngestionV1GetVersionRequest
 from ..types.ingestion_v1get_version_response import IngestionV1GetVersionResponse
 from ..types.ingestion_v1get_webhook_delivery_url_response import IngestionV1GetWebhookDeliveryUrlResponse
 from ..types.ingestion_v1get_webhook_endpoint_response import IngestionV1GetWebhookEndpointResponse
 from ..types.ingestion_v1list_alchemy_functions_response import IngestionV1ListAlchemyFunctionsResponse
+from ..types.ingestion_v1list_schema_reviews_response import IngestionV1ListSchemaReviewsResponse
 from ..types.ingestion_v1list_transform_functions_response import IngestionV1ListTransformFunctionsResponse
 from ..types.ingestion_v1pagination_request import IngestionV1PaginationRequest
 from ..types.ingestion_v1put_webhook_endpoint_response import IngestionV1PutWebhookEndpointResponse
@@ -37,6 +39,48 @@ class IngestionV1IngestionserviceClient:
         RawIngestionV1IngestionserviceClient
         """
         return self._raw_client
+
+    def checkpipelineschema(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1CheckPipelineSchemaResponse:
+        """
+        Runs; compile + submit a pipeline, then list / snapshot / signal.
+
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1CheckPipelineSchemaResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.checkpipelineschema(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.checkpipelineschema(
+            connect_timeout_ms=connect_timeout_ms, pipeline_id=pipeline_id, request_options=request_options
+        )
+        return _response.data
 
     def getalchemyfunction(
         self,
@@ -253,6 +297,56 @@ class IngestionV1IngestionserviceClient:
         )
         return _response.data
 
+    def listschemareviews(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        include_transitions: typing.Optional[bool] = OMIT,
+        pending_only: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1ListSchemaReviewsResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        include_transitions : typing.Optional[bool]
+
+        pending_only : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1ListSchemaReviewsResponse
+            Success
+
+        Examples
+        --------
+        from filament import Filament
+
+        client = Filament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+        client.ingestion_v1ingestionservice.listschemareviews(
+            connect_timeout_ms=1000.0,
+        )
+        """
+        _response = self._raw_client.listschemareviews(
+            connect_timeout_ms=connect_timeout_ms,
+            pipeline_id=pipeline_id,
+            include_transitions=include_transitions,
+            pending_only=pending_only,
+            request_options=request_options,
+        )
+        return _response.data
+
     def listtransformfunctions(
         self,
         *,
@@ -428,6 +522,56 @@ class AsyncIngestionV1IngestionserviceClient:
         AsyncRawIngestionV1IngestionserviceClient
         """
         return self._raw_client
+
+    async def checkpipelineschema(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1CheckPipelineSchemaResponse:
+        """
+        Runs; compile + submit a pipeline, then list / snapshot / signal.
+
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1CheckPipelineSchemaResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.checkpipelineschema(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.checkpipelineschema(
+            connect_timeout_ms=connect_timeout_ms, pipeline_id=pipeline_id, request_options=request_options
+        )
+        return _response.data
 
     async def getalchemyfunction(
         self,
@@ -681,6 +825,64 @@ class AsyncIngestionV1IngestionserviceClient:
         """
         _response = await self._raw_client.listalchemyfunctions(
             connect_timeout_ms=connect_timeout_ms, search=search, pagination=pagination, request_options=request_options
+        )
+        return _response.data
+
+    async def listschemareviews(
+        self,
+        *,
+        connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
+        pipeline_id: typing.Optional[str] = OMIT,
+        include_transitions: typing.Optional[bool] = OMIT,
+        pending_only: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> IngestionV1ListSchemaReviewsResponse:
+        """
+        Parameters
+        ----------
+        connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
+            Define the timeout, in ms
+
+        pipeline_id : typing.Optional[str]
+
+        include_transitions : typing.Optional[bool]
+
+        pending_only : typing.Optional[bool]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        IngestionV1ListSchemaReviewsResponse
+            Success
+
+        Examples
+        --------
+        import asyncio
+
+        from filament import AsyncFilament
+
+        client = AsyncFilament(
+            client_id="YOUR_CLIENT_ID",
+            client_secret="YOUR_CLIENT_SECRET",
+        )
+
+
+        async def main() -> None:
+            await client.ingestion_v1ingestionservice.listschemareviews(
+                connect_timeout_ms=1000.0,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.listschemareviews(
+            connect_timeout_ms=connect_timeout_ms,
+            pipeline_id=pipeline_id,
+            include_transitions=include_transitions,
+            pending_only=pending_only,
+            request_options=request_options,
         )
         return _response.data
 

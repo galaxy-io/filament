@@ -80,7 +80,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	}
 	// The changes a baseline table's anchor sees are in its windows, and it has
 	// no use for any before its anchor, so the decoder drops both.
-	decoder := &pgCDCRun{schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains, appends: opts.Appends}
+	decoder := &pgCDCRun{partialUpdates: opts.PartialUpdates, schema: s.schema, resources: append([]string(nil), opts.Resources...), tracked: tracked, relations: map[uint32]*cdcRelation{}, floors: map[string]cdcPosition{}, anchors: map[string]pgSnapshot{}, retains: opts.Retains, appends: opts.Appends}
 	work, planned, err := s.planBaselines(ctx, opts, cursors, len(positions) == 0, decoder)
 	if err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func (s *Source) OpenStream(ctx context.Context, opts filament.StreamOpenOpts) (
 	if err != nil {
 		return nil, err
 	}
-	wal := &walSession{domain: domain, start: start, position: start, source: s, baseline: work, decoder: decoder}
+	wal := &walSession{replayThrough: head, domain: domain, start: start, position: start, source: s, baseline: work, decoder: decoder}
 	baselines := streamkit.NewBaselines(streamkit.BaselinesOptions{Domain: domain, Codec: BaselineCodec, Tables: planned, Reader: wal, MembershipRevision: opts.MembershipRevision})
 	sessionOpts := streamkit.LogSessionOptions[walEvent]{
 		Fresh: len(positions) == 0,
@@ -163,19 +163,24 @@ type walEvent struct {
 // walSession decodes pgoutput for a streamkit.LogSession and reads baseline
 // windows for its streamkit.Baselines. Only the session's reader calls it.
 type walSession struct {
-	domain  filament.DomainKey
-	decoder *pgCDCRun
-	start   pglogrepl.LSN
-	source  *Source
+	// An earlier execution may have committed SQL batches beyond the last
+	// checkpoint. Bound that uncertain interval once, when the slot opens.
+	replayThrough pglogrepl.LSN
+	domain        filament.DomainKey
+	decoder       *pgCDCRun
+	start         pglogrepl.LSN
+	source        *Source
 	// position is the last complete WAL position the session reported, which
 	// baseline epochs carry unchanged.
 	position pglogrepl.LSN
 	baseline *baselineWork
+	repair   *toastWindow
 	txn      string
 	skip     bool
 }
 
 var (
+	_ streamkit.LogReadGuard         = (*walSession)(nil)
 	_ streamkit.LogDecoder[walEvent] = (*walSession)(nil)
 	_ streamkit.BaselineReader       = (*walSession)(nil)
 )
@@ -187,7 +192,7 @@ func (s *walSession) InTransaction() bool { return s.txn != "" }
 // position the server has decoded and sent everything before.
 func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, event walEvent) (streamkit.LogStep, error) {
 	if len(event.data) == 0 {
-		return streamkit.LogStep{Through: walPosition(event.progress)}, nil
+		return streamkit.LogStep{Through: walPosition(event.progress)}, s.finishRepair(event.progress)
 	}
 	s.decoder.sink = out
 	before := s.decoder.emitted
@@ -197,9 +202,12 @@ func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, 
 	}
 	step := streamkit.LogStep{Rows: s.decoder.emitted - before, Bytes: int64(len(event.data))}
 	if completed != 0 {
+		if s.repair != nil {
+			delete(s.repair.writers, s.decoder.xid)
+		}
 		step.Completed = walPosition(completed)
 	}
-	return step, nil
+	return step, s.finishRepair(completed)
 }
 
 // checkRelation rejects a layout that changes under the session rather than
@@ -331,7 +339,11 @@ func (s *walSession) decodeEvent(ctx context.Context, out filament.StreamRecordS
 		s.txn = ""
 	}
 	if _, ok := msg.(*pglogrepl.RelationMessage); ok || !s.skip {
-		if _, err := s.decoder.process(event.data, event.start); err != nil {
+		covered, err := s.reconcileToast(ctx, msg, event.start)
+		if err != nil || covered {
+			return 0, err
+		}
+		if _, err := s.decoder.processMessage(msg, event.start); err != nil {
 			return 0, err
 		}
 	}

@@ -104,7 +104,7 @@ func TestSnapshotSeesDecodedTransactions(t *testing.T) {
 // does not see it. Above, the snapshot is never asked, however far ids have
 // moved on since.
 func TestAnchorAppliesWhatItsSnapshotMisses(t *testing.T) {
-	run := pgCDCRun{inTxn: true, floors: map[string]pglogrepl.LSN{}, anchors: map[string]pgSnapshot{}}
+	run := pgCDCRun{inTxn: true, floors: map[string]cdcPosition{}, anchors: map[string]pgSnapshot{}}
 	run.unanchor("t")
 	run.xid, run.commitLSN = 102, 0x20
 	if run.pastFloor("t", run.floorPosition(0)) {
@@ -159,5 +159,38 @@ func TestBaselineSettledTransactions(t *testing.T) {
 	work.settled(pgSnapshot{xmin: 102, xmax: 105, xip: []uint64{102}})
 	if !slices.Equal(work.recent, []uint32{102, 105}) {
 		t.Fatalf("recent = %v, want the hidden 102 and the later 105", work.recent)
+	}
+}
+
+func TestToastWindowRequiresCompleteCoverage(t *testing.T) {
+	s := &walSession{repair: &toastWindow{through: 100, writers: map[uint32]struct{}{71: {}}, touched: map[toastKey]bool{}}}
+	if err := s.finishRepair(99); err != nil || !s.HoldCut() {
+		t.Fatalf("cut before the snapshot writer: %v", err)
+	}
+	s.txn = "71"
+	if err := s.finishRepair(101); err != nil || !s.HoldCut() {
+		t.Fatalf("cut inside a transaction: %v", err)
+	}
+	s.txn = ""
+	// An xmin from a savepoint never appears as a top-level xid.
+	if err := s.finishRepair(100); err != nil || s.HoldCut() {
+		t.Fatalf("did not release at the WAL fence: %v", err)
+	}
+	key := toastKey{"jobs", "42"}
+	s.repair = &toastWindow{through: 100, touched: map[toastKey]bool{key: true}, missing: 1}
+	if err := s.finishRepair(99); err != nil || !s.HoldCut() {
+		t.Fatalf("cut before a required delete: %v", err)
+	}
+	if err := s.finishRepair(100); err == nil || s.HoldCut() {
+		t.Fatal("missing predecessor without delete must fail and release")
+	}
+	s.repair = &toastWindow{through: 100, touched: map[toastKey]bool{key: true}, missing: 1}
+	s.repair.touch(toastKey{"other", "42"}, true)
+	if s.repair.missing != 1 {
+		t.Fatal("delete on another table cleared the dependency")
+	}
+	s.repair.touch(key, true)
+	if err := s.finishRepair(99); err != nil || s.HoldCut() {
+		t.Fatalf("held after the delete committed: %v", err)
 	}
 }

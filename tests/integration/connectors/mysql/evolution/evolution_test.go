@@ -56,7 +56,7 @@ func rowBatch(t *testing.T, model rowmodel.Schema, write func(filament.RowWriter
 }
 
 func TestMySQLReconcileBlocksBeforeReplace(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	for _, mode := range []string{"strict", "type", "required", "drop", "key"} {
 		t.Run(mode, func(t *testing.T) {
 			policy := "nullable_add"
@@ -102,7 +102,7 @@ func TestMySQLReconcileBlocksBeforeReplace(t *testing.T) {
 }
 
 func TestMySQLNullableAddRestartAndWriteDrift(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	ctx, s, spec, qualified := driftSink(t, db, "nullable_add", filament.IngestionFullAppend)
 	model := driftModel()
 	if err := s.EnsureSchema(ctx, "items", model); err != nil {
@@ -149,7 +149,7 @@ func TestMySQLNullableAddRestartAndWriteDrift(t *testing.T) {
 }
 
 func TestMySQLUnsupportedTableFeatures(t *testing.T) {
-	db := testcontainers.MySQLContainer(t)
+	db := testcontainers.SharedMySQL(t)
 	for _, change := range []string{"MODIFY COLUMN id BIGINT UNSIGNED NOT NULL", "ADD COLUMN derived BIGINT GENERATED ALWAYS AS (id+1)", "ADD UNIQUE KEY duplicate_key (id)", "MODIFY COLUMN name LONGTEXT COLLATE utf8mb4_0900_ai_ci"} {
 		t.Run(change, func(t *testing.T) {
 			ctx, s, _, qualified := driftSink(t, db, "nullable_add", filament.IngestionFullAppend)

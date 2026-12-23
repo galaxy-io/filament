@@ -247,11 +247,27 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 | auth.keycloak.clientId | string | `"filament"` | Filament's confidential client, stored as `AUTH_CLIENT_ID`. |
 | auth.keycloak.clientSecret | string | required unless `keycloak.existingSecret` is set | The client's secret, stored as `AUTH_CLIENT_SECRET` in the dedicated Keycloak Secret. Supply a stable value; the chart never generates it. |
 | auth.keycloak.issuer | string | required when `auth.type=keycloak` and `keycloak.enabled=false` | Realm URL, `https://<host>/realms/<realm>`, stored as `AUTH_ISSUER`. Must match what the realm advertises. Derived from `keycloak.hostname` when vendored. Keycloak 26 or newer. |
+| auth.proxy.audience | string | `"filament"` | Audience every assertion must carry, stored as `AUTH_PROXY_AUDIENCE`. Give each deployment its own when one gateway signs for several without a tenant claim. |
+| auth.proxy.issuer | string | required when `auth.type=proxy` | Issuer of the gateway's signed assertions, stored as `AUTH_ISSUER`. Must equal their `iss` claim. |
+| auth.proxy.jwksUrl | string | required when `auth.type=proxy` | The gateway's signing keys as a JSON Web Key Set URL, stored as `AUTH_PROXY_JWKS_URL`. |
+| auth.proxy.procedures | bool | `true` | Require each assertion to name the procedure it is used for, stored as `AUTH_PROXY_PROCEDURES`. |
+| auth.proxy.services.allowed | list | required with `auth.proxy.services.issuer` | Token subjects allowed to call, such as `system:serviceaccount:<namespace>:<name>`, stored comma-separated as `AUTH_PROXY_SERVICES_ALLOWED`. |
+| auth.proxy.services.issuer | string | `""` | Issuer of the tokens workloads present when they call directly, past the gateway, such as the cluster's OIDC issuer, stored as `AUTH_PROXY_SERVICES_ISSUER`. Needs `auth.proxy.tenant`. Empty allows no direct callers. |
+| auth.proxy.services.jwksUrl | string | required with `auth.proxy.services.issuer` | That issuer's signing keys as a JSON Web Key Set URL, stored as `AUTH_PROXY_SERVICES_JWKS_URL`. |
+| auth.proxy.tenant | string | `""` | The one tenant this deployment serves, stored as `AUTH_PROXY_TENANT`. Assertions for any other tenant are refused. Empty serves every tenant an assertion names. |
 | auth.type | string | `"zitadel"` | Identity provider. Valid values are `zitadel`, `keycloak` and `proxy`. |
 | auth.uiOrigin | string | `""` | Origin the UI is served from, stored in the ConfigMap as `AUTH_UI_ORIGIN`; normally the ingress host. An https origin marks the session cookie Secure. |
 | auth.zitadel.existingSecret | string | `""` | Server-only Secret containing `AUTH_PAT` for external Zitadel, plus `AUTH_BOOTSTRAP_ADMIN_PASSWORD` when bootstrapping an admin. Kept apart from `existingSecret`, which every worker receives. Unset, the chart creates a dedicated Secret from `auth.zitadel.pat` and `auth.bootstrap.adminPassword`. Vendored Zitadel mints its own PAT. |
 | auth.zitadel.issuer | string | required when `auth.enabled=true` | Issuer URL Filament reaches the provider at, stored in the ConfigMap as `AUTH_ISSUER`. Only the server talks to Zitadel, so an in-cluster name is fine, but it must equal the issuer Zitadel advertises or discovery fails. |
 | auth.zitadel.pat | string | required for external Zitadel unless `auth.zitadel.existingSecret` is set | Machine-user personal access token, stored in the chart-created Secret as `AUTH_PAT`. Zitadel generates the token itself and will not accept one you choose, so create the machine user out of band and paste the result here. Ignored when `zitadel.enabled=true`: the vendored setup job mints a token into its own Secret and the server reads it from there. |
+
+## Access control parameters
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| latchkey.addr | string | `""` | Latchkey service address, stored as `LATCHKEY_ADDR`. Required in `shadow` and `remote`. |
+| latchkey.mode | string | `"off"` | Who decides access, stored as `LATCHKEY_MODE`: `off`, `shadow` or `remote`. Read only with `auth.enabled`. `off` and `shadow` keep the identity provider's roles. |
+| latchkey.tokenAudience | string | `"latchkey"` | Audience of the projected service account token the server calls Latchkey with. |
 
 ## Observability parameters
 
@@ -268,7 +284,8 @@ Earlier chart versions stored `AUTH_PAT` in the runtime Secret; move it to the p
 |-----|------|---------|-------------|
 | alchemy.batchMaxBytes | int | `0` | Arrow bytes batched into one alchemy call, stored as `ALCHEMY_BATCH_MAX_BYTES`. Zero takes the 16 MiB default; at most 64 MiB. |
 | alchemy.maxInFlight | int | `0` | Alchemy calls a run keeps in flight, stored as `ALCHEMY_MAX_IN_FLIGHT`. Zero takes the default of 4. |
-| alchemy.serverUrl | string | `""` | Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables alchemy steps. |
+| alchemy.serverUrl | string | `""` | Alchemy API that filament's server, control plane and workers call, stored in the ConfigMaps as `GALAXY_ALCHEMY_SERVER_URL`. Empty uses `galaxy.productUrls.alchemy`; both empty disables the alchemy source and alchemy steps. |
+| alchemy.tokenAudience | string | `""` | Audience of the projected service account token every call to Alchemy carries, such as `alchemy`. Needs `alchemy.serverUrl`, the only address the token is sent to. Also needs `auth.enabled=false`, or `auth.type=proxy` with `auth.proxy.tenant`, because Alchemy answers the token in the one tenant it serves, which must be the same tenant. Empty sends no token. |
 
 ## Vendored PostgreSQL parameters
 

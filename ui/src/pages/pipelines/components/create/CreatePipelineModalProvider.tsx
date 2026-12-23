@@ -35,6 +35,7 @@ import {
   type SetResourceSinkConfigAction,
   type SetResourceWriteModeAction,
   type SetScheduleAction,
+  type SetSchemaModeAction,
   type SetSinkWriteModeAction,
   type SetSubmittingAction,
   type SetWorkerConfigurationAction,
@@ -53,7 +54,10 @@ import {
   type CreatePipelineModalSeed,
   CreatePipelineModalStep,
 } from "@/pages/pipelines/components/create/types";
-import { createSeededCreatePipelineModalState } from "@/pages/pipelines/components/create/utils";
+import {
+  createSeededCreatePipelineModalState,
+  getCreatePipelineSchemaNodeIds,
+} from "@/pages/pipelines/components/create/utils";
 import { isPipelineNotifierValid } from "@/pages/pipelines/components/notifier/utils";
 import { formatPipelineScheduleSummary } from "@/pages/pipelines/components/schedule/utils";
 import { parseWorkerConfiguration } from "@/pages/pipelines/components/worker/utils";
@@ -137,6 +141,8 @@ export const useCreatePipelineModalActions = () => {
         dispatch({ type: CreatePipelineModalActionType.SET_WORKER_CONFIGURATION, payload }),
       setFailOnError: (payload: SetFailOnErrorAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.SET_FAIL_ON_ERROR, payload }),
+      setSchemaMode: (payload: SetSchemaModeAction["payload"]) =>
+        dispatch({ type: CreatePipelineModalActionType.SET_SCHEMA_MODE, payload }),
       goToStep: (payload: GoToStepAction["payload"]) =>
         dispatch({ type: CreatePipelineModalActionType.GO_TO_STEP, payload }),
       goBack: () => dispatch({ type: CreatePipelineModalActionType.GO_BACK }),
@@ -236,6 +242,7 @@ const CreatePipelineModalProvider: FC<PropsWithChildren<CreatePipelineModalProvi
       activeSinkId,
       rowsBySink,
       sinks,
+      schemaNodeIds: getCreatePipelineSchemaNodeIds(state),
       replication,
       issuesBySink,
       selectedCountBySink,

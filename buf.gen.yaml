@@ -5,6 +5,10 @@ managed:
   override:
     - file_option: go_package_prefix
       value: github.com/galaxy-io/filament/api
+    # Latchkey's annotations resolve to its own Go module, not a copy here.
+    - file_option: go_package_prefix
+      module: buf.build/galaxy-io/latchkey
+      value: github.com/galaxy-io/latchkey/api
 plugins:
   - local: protoc-gen-go
     out: api

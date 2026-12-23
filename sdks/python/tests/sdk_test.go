@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/modules/identity"
+	authv1 "github.com/galaxy-io/modules/identity/auth/v1"
+	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 
-	authv1 "github.com/galaxy-io/filament/api/auth/v1"
-	"github.com/galaxy-io/filament/api/auth/v1/authv1connect"
 	"github.com/galaxy-io/filament/datastore/sqlite"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/registry"
 	"github.com/galaxy-io/filament/server"
 	"github.com/galaxy-io/filament/worker"
@@ -34,8 +34,10 @@ func TestPythonSDK(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	mux := http.NewServeMux()
-	server.New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil,
-		server.WithIdentity(testIdentity{})).Mount(mux)
+	if err := server.New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil,
+		server.WithIdentity(testIdentity{})).Mount(mux); err != nil {
+		t.Fatal(err)
+	}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Connect-Protocol-Version"); got != "1" {
 			t.Errorf("Connect-Protocol-Version = %q, want 1", got)

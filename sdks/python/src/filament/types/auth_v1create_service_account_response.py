@@ -11,7 +11,7 @@ from .auth_v1service_account import AuthV1ServiceAccount
 
 class AuthV1CreateServiceAccountResponse(UniversalBaseModel):
     """
-    CreateServiceAccountResponse returns client_secret exactly once. Filament
+    CreateServiceAccountResponse returns client_secret exactly once. The app
      does not persist it and Zitadel cannot retrieve it again.
     """
 

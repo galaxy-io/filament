@@ -4,9 +4,9 @@ description: "Add discovery, schemas, recovery, and CDC behavior to a connector 
 ---
 
 The base source and sink interfaces are enough for a simple full copy. Other
-workflows are assembled from small interfaces. Treat each one as a promise:
+workflows are assembled from small interfaces. Treat each one as a promise.
 advertising a capability without implementing the contracts it needs usually
-fails planning or the run; it does not always degrade to a simpler mode.
+fails planning or the run. It does not always degrade to a simpler mode.
 
 ## Start from the developer outcome
 
@@ -29,12 +29,12 @@ source policy.
 
 ## Discovery and schemas
 
-`Discoverable.Discover` supplies the catalog used before a pipeline exists:
+`Discoverable.Discover` supplies the catalog used before a pipeline exists.
 resource names, selectors, primary keys, optional schemas, and row estimates.
 `DiscoverOpts.Refresh` asks the connector to bypass any cached catalog.
 
 `SchemaProvider.Schema` is the runtime schema contract. It becomes mandatory
-when the selected sink implements `Schematized`; without it, the run fails before
+when the selected sink implements `Schematized`. Without it, the run fails before
 data moves. Schema fields carry a portable logical type and may also preserve a
 backend-native type.
 
@@ -45,7 +45,7 @@ schema lookup, policy binding, and checkpoint setup.
 ## Snapshot resume and incremental reads
 
 Both workflows eventually call `Resumable.ExtractFrom`, but their plans come
-from different places:
+from different places.
 
 - `ResumePlanner` creates a stable per-resource or per-part plan for continuing
   the same logical run. A nil checkpoint marks a resource that must be reread.
@@ -56,18 +56,18 @@ from different places:
 
 During extraction, each row's `RowMeta.Key` identifies checkpoint progress and
 the writer's part identifies which planned unit advanced. Implementations should
-read only from the supplied plan; silently inventing new part layouts makes
+read only from the supplied plan. Silently inventing new part layouts makes
 recovery ambiguous.
 
 ## CDC
 
 A connection is CDC when the source spec declares a CDC source policy and the
 connection config sets `replication` to `cdc`. Filament derives this with
-`ReplicationFor`; a source without a CDC policy is always standard. A CDC route
+`ReplicationFor`. A source without a CDC policy is always standard. A CDC route
 then uses `ChangeSource.ExtractChanges`, supplying selected resources, prior
 checkpoints, limits, and an observation callback.
 
-`ChangeAcknowledger` is narrower: after sink commit and durable checkpoint
+`ChangeAcknowledger` is narrower. After sink commit and durable checkpoint
 observation, the runner can tell the source which upstream positions are safe to
 release. A source must never acknowledge beyond those positions.
 
@@ -88,7 +88,7 @@ otherwise require it, including sinks. It must not make network calls.
 
 `LiveValidatable.TestConnection` performs an explicit network probe for either
 a source or sink. `RateLimited.Limits` lets a source publish its own requests per
-second and burst ceiling; it describes source behavior rather than replacing
+second and burst ceiling. It describes source behavior rather than replacing
 run-level rate settings.
 
 ## Sink extensions
@@ -99,6 +99,8 @@ run-level rate settings.
 | `SinkCapabilities.WritePolicies` | Declares write modes shared by bounded and continuous runs. The sink applies negotiated policies inside `Apply`. |
 | `SinkCapabilities.ReusableSession` | Allows repeated finite writes on an open session. Otherwise continuous runs open a fresh sink for each boundary. |
 | `SinkCapabilities.EncodedIntegrity` | Every `Apply` must return an `EncodedCRC` verified over the exact serialized bytes. |
+| `EvidenceSink` | Continuous runs only. `Evidence` reports destination-owned state for each resource an epoch wrote, before its `Commit`, and the store certifies it with the epoch's positions. Before each `Begin`, `ResumeEvidence` hands back the latest certified evidence of each of the run's resources that has any. When its `Repeats` is set, a replayed epoch can skip rows the sink already landed. `KeepsEvidence` lets the sink's config turn the contract off. |
+| `ReplayBound` | Continuous runs only. `RequiresRepeatableReplay` reports, from the pipeline's sink config, that the sink needs a source that declares `ReplayRepeatable`. Planning fails for any other source. |
 
 The runner starts writes with `Begin`, writes through `Apply`, and finishes through
 `Commit` or `Abort`. `Close` releases the session. Both execution modes use this
@@ -107,8 +109,8 @@ A sink that needs staging manages it inside its own lifecycle.
 
 ## Keep declaration and behavior together
 
-`ConnectorSpec.SourcePolicies` and `SinkSpec.Capabilities` are advertisements;
-the interfaces are executable behavior. Review both whenever you add a mode.
+`ConnectorSpec.SourcePolicies` and `SinkSpec.Capabilities` are advertisements.
+The interfaces are executable behavior. Review both whenever you add a mode.
 Planning checks the advertised policy, write capability, primary keys, and
 cursor metadata, while the runner later asserts the interfaces required to
 carry it out. Keeping those two views aligned gives connector users an early,

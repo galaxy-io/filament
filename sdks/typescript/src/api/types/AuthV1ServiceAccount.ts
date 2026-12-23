@@ -4,7 +4,7 @@ import type * as Filament from "../index.js";
 
 /**
  * ServiceAccount is a non-human identity used by automation such as the
- *  filament CLI. Its client secret is never returned by list operations.
+ *  app's CLI. Its client secret is never returned by list operations.
  */
 export interface AuthV1ServiceAccount {
     userId?: string | undefined;
