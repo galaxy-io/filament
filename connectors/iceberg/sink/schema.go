@@ -49,6 +49,11 @@ func buildIcebergSchema(schema rowmodel.Schema) *iceberg.Schema {
 // dropped columns are intentionally NOT applied (an Iceberg promote tolerates a
 // superset schema, but a narrowing change could break readers). New column IDs
 // are assigned by iceberg-go.
+//
+// Added columns are always optional, even when the source column is NOT NULL.
+// Iceberg rejects a required column added to a table that may hold rows, since
+// those rows have no value for it ("required field has no default value"), and
+// the source's own constraint already keeps new rows non-null.
 func evolveSchema(ctx context.Context, tbl *icetable.Table, schema rowmodel.Schema) error {
 	existing := tbl.Schema()
 	txn := tbl.NewTransaction()
@@ -58,7 +63,7 @@ func evolveSchema(ctx context.Context, tbl *icetable.Table, schema rowmodel.Sche
 		if _, found := existing.FindFieldByName(f.Name); found {
 			continue
 		}
-		us.AddColumn([]string{f.Name}, logicalToIceType(f), "", !f.Nullable, nil)
+		us.AddColumn([]string{f.Name}, logicalToIceType(f), "", false, nil)
 		changed = true
 	}
 	if !changed {

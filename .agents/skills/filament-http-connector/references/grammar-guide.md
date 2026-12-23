@@ -375,6 +375,7 @@ pagination:
     request: query.cursor                      # query.<name> | body.<path> | header.<name>
     more: has_more                             # optional has-more path
     null_terminates: true                      # optional
+    stop_on_empty: true                        # optional: stop on an empty records array
 pagination:
   offset: { offset: body.offset, limit: body.limit, page_size: 500 }  # both must share query.* or body.*
 pagination:
@@ -389,6 +390,10 @@ Cursor response paths use bare dot paths such as `records.cursor`, not the
 Explicit null requires `null_terminates: true`. A configured `more` flag takes
 precedence and a missing, null, or false flag stops pagination, so do not invent
 a has-more field. Cursor pagination does not stop merely because a page is short.
+Set `stop_on_empty: true` only when the API keeps returning a cursor on its
+final, empty page, for example Intercom's `/companies/scroll`. The walk then
+ends on a page whose records array is empty, before the cursor or `more` flag
+is read. Missing or null records do not end it.
 
 Body injection changes the cursor field while preserving rendered filters and
 selectors. Offset targets must both be in query or both in body. Verify page
@@ -415,6 +420,7 @@ incremental:
   overlap_seconds: 60           # optional re-read window
   value_prefix: "ge"            # optional prefix on the injected value only
   value_date_format: epoch_millis # optional wire format for time watermarks
+  commit_on_complete: true      # optional, saves the watermark after the whole read
 ```
 
 The cursor must be projected, non-nullable, and compatible with its comparator.
@@ -431,6 +437,9 @@ fields take an unquoted epoch-milliseconds number that a raw RFC3339
 watermark cannot express. Filament rejects a layout that renders the same
 value for every watermark, and a bad initial watermark fails at setup
 instead of reaching the API.
+`commit_on_complete` applies to paginated resources without `emit_as`. A child
+saves its watermark only after every parent finishes. Set it when rows are not
+ordered by the cursor, or when one watermark spans several parents.
 See Slack for `ts` + `oldest` + `numeric`, and Granola for an update timestamp.
 Read [research.md](research.md) before deciding that incremental reads are sound.
 

@@ -238,6 +238,28 @@ func TestLocalAbortDropsStageIntegration(t *testing.T) {
 	}
 }
 
+// Staged rows do not survive reopening the run, so the spec must not advertise
+// replace or upsert batches as durable before Commit.
+func TestLocalReopenDiscardsStagedRowsIntegration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "reopen.duckdb")
+	schema := integrationSchema()
+	policy := writePolicy(filament.WriteUpsert, []string{"id"})
+	first := openLocalSink(t, ctx, path, "reopen-run", policy, 1, schema)
+	applyBatch(t, ctx, first, integrationBatch(t, schema, "events", 1, 6), policy)
+
+	// The first attempt gets neither Commit nor Abort, as when its worker is lost.
+	second := openLocalSink(t, ctx, path, "reopen-run", policy, 1, schema)
+	applyBatch(t, ctx, second, integrationBatch(t, schema, "events", 7, 4), policy)
+	if err := second.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := queryLocal(t, path, `SELECT min(id), max(id), count(*) FROM "main"."events"`)
+	if rows[0][0] != int64(7) || rows[0][1] != int64(10) || rows[0][2] != int64(4) {
+		t.Fatalf("committed rows = %#v, want only the second attempt's ids 7 to 10", rows[0])
+	}
+}
+
 func TestLocalParallelApplyIntegration(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "parallel.duckdb")
