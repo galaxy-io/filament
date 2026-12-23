@@ -11,4 +11,11 @@ export interface IngestionV1RunResourceState {
     records?: string | undefined;
     bytes?: string | undefined;
     error?: string | undefined;
+    /**
+     * altered_values counts the values changed to fit the sink's types. It is
+     *  a distinct count. One value may appear under several rules.
+     */
+    alteredValues?: string | undefined;
+    /** conformed breaks altered_values down by column and rule. */
+    conformed?: Filament.IngestionV1ConformedValues[] | undefined;
 }

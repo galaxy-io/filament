@@ -168,6 +168,19 @@ var _ filament.EvidenceSink = (*Sink)(nil)
 // treats the sink as one without the evidence contract.
 func (s *Sink) KeepsEvidence() bool { return s.persistent != nil }
 
+var _ filament.ReplayBound = (*Sink)(nil)
+
+// RequiresRepeatableReplay reports exactly_once delivery. The sink tells the
+// replayed rows a stream already committed only by counting them, which is
+// right only when the replay repeats the same rows in the same order.
+func (*Sink) RequiresRepeatableReplay(cfg filament.Config) (bool, error) {
+	delivery := strings.TrimSpace(cfg.String("delivery"))
+	if err := validateDelivery(delivery); err != nil {
+		return false, err
+	}
+	return delivery == deliveryExactlyOnce, nil
+}
+
 // exactlyOnce returns the persistent side of the sink once a continuous run
 // resumed it, and nil while the write goes through Arrow Flight.
 func (s *Sink) exactlyOnce() *persistentState {

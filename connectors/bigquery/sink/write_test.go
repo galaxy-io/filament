@@ -36,10 +36,12 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 type fakeBigQuery struct {
+	masks []string
 	storagepb.UnimplementedBigQueryWriteServer
 	mu                                              sync.Mutex
 	tables                                          map[string]json.RawMessage
@@ -47,6 +49,7 @@ type fakeBigQuery struct {
 	streams                                         map[string]int64
 	ordinals                                        map[string][]int64
 	statements                                      []string
+	costs                                           []string
 	appends, finalizes, commits                     int
 	deletes                                         int
 	cancels                                         []string
@@ -324,7 +327,19 @@ func (f *fakeBigQuery) AppendRows(stream storagepb.BigQueryWrite_AppendRowsServe
 			return fmt.Errorf("empty IPC: %v", err)
 		}
 		record := reader.RecordBatch()
-		ordinal := record.Column(int(record.NumCols() - 1)).(*array.Int64)
+		if record.Schema().Field(0).Name == "cost" {
+			for i := range int(record.NumRows()) {
+				f.costs = append(f.costs, record.Column(0).ValueStr(i))
+			}
+		}
+		last := int(record.NumCols() - 1)
+		if masks, ok := record.Column(last).(*array.String); ok {
+			for i := range masks.Len() {
+				f.masks = append(f.masks, strings.Clone(masks.Value(i)))
+			}
+			last--
+		}
+		ordinal := record.Column(last).(*array.Int64)
 		for i := 0; i < ordinal.Len(); i++ {
 			f.ordinals[request.WriteStream] = append(f.ordinals[request.WriteStream], ordinal.Value(i))
 		}
@@ -988,5 +1003,126 @@ func TestCloseRetainsUncertainPublication(t *testing.T) {
 	}
 	if err := sink.Close(context.Background()); err == nil {
 		t.Fatal("unknown publication reported clean")
+	}
+}
+
+func TestWideDecimalStorage(t *testing.T) {
+	for _, native := range []string{"bignumeric", ""} {
+		model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{{Name: "v", Logical: rowmodel.LogicalDecimal, Precision: 77, Scale: 38, Native: native, Nullable: true}}}
+		plan, err := conform.Compile(model, conform.Profile{}, typeProfile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+		defer b.Release()
+		b.Field(0).(*array.StringBuilder).AppendValues([]string{"1e38", "6e38"}, nil)
+		rec := b.NewRecordBatch()
+		defer rec.Release()
+		out, counts, err := plan.Apply(nil, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if out.Column(0).ValueStr(0) != "1e38" {
+			t.Fatal(out)
+		}
+		if native == "" {
+			if len(counts) != 0 || out.Column(0).ValueStr(1) != "6e38" {
+				t.Fatal(out, counts)
+			}
+		} else if !out.Column(0).IsNull(1) || len(counts) != 1 || counts[0].Rule != conform.RuleDecimalOverflow || counts[0].Values != 1 {
+			t.Fatal(out, counts)
+		}
+	}
+}
+
+func TestBigNumericLimits(t *testing.T) {
+	const upper = "578960446186580977117854925043439539266.34992332820282019728792003956564819967"
+	const lower = "-578960446186580977117854925043439539266.34992332820282019728792003956564819968"
+	for _, tc := range []struct {
+		modifier, ddl string
+		valid         int
+	}{
+		{"", "BIGNUMERIC", 4},
+		{`,"precision":"76","scale":"38"`, "BIGNUMERIC(76,38)", 1},
+	} {
+		s, fake := newFixture(t, filament.IngestionFullAppend)
+		s.policies["costs"] = filament.WritePolicy{Capability: bigQueryWriteCapabilities(filament.IngestionFullAppend)[0]}
+		fake.tables["costs"] = json.RawMessage(`{"schema":{"fields":[{"name":"cost","type":"BIGNUMERIC"` + tc.modifier + `}]}}`)
+		live, err := s.DestinationColumns(t.Context(), "costs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "costs", Fields: []rowmodel.Field{{Name: "cost", Logical: rowmodel.LogicalDecimal, Nullable: true}}}
+		plan, err := conform.Compile(model, conform.Profile{}, typeProfile, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := columnType(plan.Schema().Fields[0]); got != tc.ddl {
+			t.Fatal(got)
+		}
+		if got := tableSchema(plan.Schema(), false)[0]; (got.Precision == 0) != (tc.modifier == "") {
+			t.Fatal(got)
+		}
+		b := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(model))
+		defer b.Release()
+		values := []string{"1e37", "1e38", upper, lower, "578960446186580977117854925043439539266.34992332820282019728792003956564819968", "-578960446186580977117854925043439539266.34992332820282019728792003956564819969", "6e38"}
+		b.Field(0).(*array.StringBuilder).AppendValues(values, nil)
+		raw := b.NewRecordBatch()
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := arrowbatch.NewBatch(out, arrowbatch.Operations{})
+		batch.Resource = "costs"
+		defer batch.Release()
+		if err := s.EnsureSchema(t.Context(), batch.Resource, plan.Schema()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Apply(t.Context(), batch, filament.ApplyOptions{Policy: s.policies["costs"]}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		fake.mu.Lock()
+		costs := fake.costs
+		fake.mu.Unlock()
+		if len(costs) != len(values) {
+			t.Fatal(costs)
+		}
+		if len(changes) != 1 || changes[0].Rule != conform.RuleDecimalOverflow || int(changes[0].Values) != len(values)-tc.valid {
+			t.Fatal(changes)
+		}
+		for i, want := range []string{"1" + strings.Repeat("0", 37), "1" + strings.Repeat("0", 38), upper, lower}[:tc.valid] {
+			if got := costs[i]; got != want {
+				t.Errorf("got %s, want %s", got, want)
+			}
+		}
+		for i := tc.valid; i < len(values); i++ {
+			if out.Column(0).IsValid(i) {
+				t.Errorf("accepted %s", values[i])
+			}
+		}
+	}
+}
+
+func TestDestinationMetadata(t *testing.T) {
+	s, fake := newFixture(t, filament.IngestionFullAppend, "costs")
+	fake.tables["costs"] = json.RawMessage(`{"schema":{"fields":[{"name":"id","type":"STRING","mode":"REQUIRED","maxLength":"6"},{"name":"count","type":"INTEGER"},{"name":"cost","type":"BIGNUMERIC","precision":"50","scale":"14"}]},"tableConstraints":{"primaryKey":{"columns":["id"]}}}`)
+	live, err := s.DestinationColumns(t.Context(), "costs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live.Fields) != 3 || live.Fields[1].Logical != rowmodel.LogicalInt64 || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != "id" || live.Fields[0].Nullable || len(live.Extra["id"]) != 1 {
+		t.Fatalf("table: %+v", live)
+	}
+	plan, err := conform.Compile(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "cost", Logical: rowmodel.LogicalDecimal}}}, conform.Profile{}, typeProfile, conform.WithColumns(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := columnType(plan.Schema().Fields[0]); got != "BIGNUMERIC(50,14)" {
+		t.Fatal(got)
 	}
 }

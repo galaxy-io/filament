@@ -21,6 +21,7 @@ export interface PipelineCanvasNodeTableInfo {
   isConnected: boolean;
   hasTransform: boolean;
   isInvalid: boolean;
+  schemaStatus?: string;
 }
 
 type PipelineCanvasConnectionNodeData = {

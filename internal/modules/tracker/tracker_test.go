@@ -103,12 +103,12 @@ type failSaveRunOnce struct {
 	failed bool
 }
 
-func (s *failSaveRunOnce) SaveRun(ctx context.Context, r filament.RunState) error {
+func (s *failSaveRunOnce) SaveRunProgress(ctx context.Context, r filament.RunState, seq uint64) error {
 	if !s.failed {
 		s.failed = true
 		return errors.New("injected save failure")
 	}
-	return s.Store.SaveRun(ctx, r)
+	return s.Store.SaveRunProgress(ctx, r, seq)
 }
 
 func TestTrackerRedeliversFactWhenApplyFails(t *testing.T) {

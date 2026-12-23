@@ -130,7 +130,7 @@ that failed.
 | `warehouse_id` | Connection | | SQL warehouse that runs the DDL and grants when `create_table` is on. |
 | `schema` | Pipeline | | Destination schema. Empty defaults to the normalized source connection name. |
 | `create_table` | Pipeline | `false` | Create the schema and tables if they do not exist and grant the principal on them. Requires `warehouse_id`. |
-| `delivery` | Pipeline | `at_least_once` | `at_least_once` or `exactly_once`. Exactly once applies to continuous runs, see [Exactly-once delivery](#exactly-once-delivery). |
+| `delivery` | Pipeline | `at_least_once` | `at_least_once` or `exactly_once`. Exactly once applies to continuous runs from a PostgreSQL or SQL Server source, see [Exactly-once delivery](#exactly-once-delivery). |
 | `ipc_compression` | Pipeline | `none` | Arrow IPC compression on the ingest stream, one of `none`, `lz4` or `zstd`. |
 
 The sink prefers batches no larger than 50,000 rows or approximately 32 MiB.
@@ -240,12 +240,17 @@ generation with no certified positions. The baseline then lands every table
 again, so settle them before the first run. Renaming a connection keeps the
 generation.
 
-The skip applies only when the replay repeats the same rows in the same order.
-That takes a source that promises strict global order, such as the
-[PostgreSQL CDC source](/pages/connectors/sources/postgres), and a table whose
-baseline has finished. A replayed baseline window can hold fewer rows, and an
-unordered source such as Kafka or NATS can deliver them in another order, so in
-those cases the replay lands every row again.
+The skip is right only when the replay repeats the same rows in the same
+order, so `exactly_once` needs a source that promises that, such as the
+[PostgreSQL CDC source](/pages/connectors/sources/postgres) or the
+[SQL Server CDC source](/pages/connectors/sources/sqlserver). With any other
+source, such as MySQL, Kafka or NATS, the run fails before it starts. A MySQL
+stream resumes on whichever server is primary, and after a failover the new
+primary can lack transactions the old one sent, so a replay may not repeat what
+landed.
+
+A table whose baseline has not finished also lands every replayed row again,
+because a replayed baseline window can hold fewer rows.
 
 The first epoch that writes a table opens a new stream, and Zerobus assigns its
 ID. That ID becomes durable only with the epoch's certificate, so a failure in

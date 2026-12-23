@@ -2,9 +2,11 @@ package filament
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 )
 
 // Sink owns a destination session independently of source execution mode.
@@ -90,6 +92,15 @@ type EpochBounded interface {
 	EpochBoundary(cfg Config) (Boundary, error)
 }
 
+// ReplayBound is the optional sink contract for a sink whose pipeline config
+// can promise a guarantee that only holds when a replay repeats the records
+// it replays, such as exactly-once delivery that skips what a replay already
+// landed. A continuous run whose source does not declare ReplayRepeatable
+// fails planning when RequiresRepeatableReplay reports true.
+type ReplayBound interface {
+	RequiresRepeatableReplay(cfg Config) (bool, error)
+}
+
 // EvidenceSink is the optional sink contract for destination-owned state that
 // a continuous epoch certifies together with its source positions, such as a
 // destination stream's identity and the last offset a commit made durable.
@@ -167,6 +178,10 @@ type SinkSpec struct {
 	Config       ConfigSchema
 	Capabilities SinkCapabilities
 
+	// Types bounds the values this sink can store, independent of any
+	// narrower limits on individual destination columns.
+	Types conform.Profile
+
 	// SchemaField names the pipeline-scoped config field holding where the
 	// sink lands this pipeline's output — a schema, namespace, database, or
 	// key prefix — so the server can default it from the source connection's
@@ -174,9 +189,19 @@ type SinkSpec struct {
 	SchemaField string
 }
 
+// DestinationProfiler optionally reports live column limits before schema
+// preparation. The name is the resolved destination table. Return an empty
+// destination for a missing table and an error if inspection failed.
+type DestinationProfiler interface {
+	DestinationColumns(ctx context.Context, table string) (conform.Destination, error)
+}
+
 // SinkCapabilities advertises the optional contracts and write modes a sink
 // supports, so the engine can match it to an ingestion type.
 type SinkCapabilities struct {
+	// PartialUpdateModes lists modes that preserve omitted update fields.
+	// Only WriteMerge can currently receive partial updates.
+	PartialUpdateModes []WriteMode
 	// ReusableSession permits repeated Begin/Commit boundaries on one open sink.
 	// Otherwise the runner opens a fresh instance for each finite write.
 	ReusableSession bool
@@ -199,4 +224,9 @@ type SinkCapabilities struct {
 	// PreferredEpochBoundary is used for continuous runs when the run does not
 	// set Options.EpochBoundary. Nil uses the engine default for the session kind.
 	PreferredEpochBoundary *Boundary
+}
+
+// SupportsPartialUpdates checks both the engine contract and the sink's advertised modes.
+func (c SinkCapabilities) SupportsPartialUpdates(mode WriteMode) bool {
+	return mode.allowsPartialUpdates() && slices.Contains(c.PartialUpdateModes, mode)
 }

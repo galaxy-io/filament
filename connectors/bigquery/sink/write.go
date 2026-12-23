@@ -25,6 +25,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -33,6 +34,7 @@ const maxArrowBytes = 8 << 20
 var encodedCRCTable = crc32.MakeTable(crc32.Castagnoli)
 
 type tableState struct {
+	inherited                           sqlfold.Fields
 	definition                          tableDefinition
 	model                               rowmodel.Schema
 	stage                               string
@@ -82,6 +84,7 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 			s.fail(err)
 		}
 	}()
+	state.inherited.Add(batch)
 	rows, err := stageRecord(state, batch)
 	if err != nil {
 		return receipt, err
@@ -223,6 +226,12 @@ func stageRecord(state *tableState, batch *arrowbatch.Batch) (arrow.RecordBatch,
 	defer ordinals.Release()
 	fields = append(fields, arrow.Field{Name: state.definition.operation.name, Type: arrow.PrimitiveTypes.Int16}, arrow.Field{Name: state.definition.ordinal.name, Type: arrow.PrimitiveTypes.Int64})
 	columns = append(columns, ops, ordinals)
+	if mask := state.definition.mask.name; mask != "" {
+		inherited := sqlfold.MaskArray(batch)
+		defer inherited.Release()
+		fields = append(fields, arrow.Field{Name: mask, Type: arrow.BinaryTypes.String})
+		columns = append(columns, inherited)
+	}
 	return array.NewRecordBatch(arrow.NewSchema(fields, nil), columns, base.NumRows()), nil
 }
 
