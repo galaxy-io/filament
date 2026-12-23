@@ -34,8 +34,10 @@ func TestPythonSDK(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	mux := http.NewServeMux()
-	server.New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil,
-		server.WithIdentity(testIdentity{})).Mount(mux)
+	if err := server.New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil,
+		server.WithIdentity(testIdentity{})).Mount(mux); err != nil {
+		t.Fatal(err)
+	}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Connect-Protocol-Version"); got != "1" {
 			t.Errorf("Connect-Protocol-Version = %q, want 1", got)

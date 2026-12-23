@@ -3,6 +3,7 @@ export enum Flow {
   EDIT_CONNECTION = "EDIT_CONNECTION",
   CREATE_PIPELINE = "CREATE_PIPELINE",
   RUN_PIPELINE = "RUN_PIPELINE",
+  REVIEW_SCHEMA = "REVIEW_SCHEMA",
 }
 
 declare module "@tanstack/react-router" {

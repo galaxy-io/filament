@@ -96,7 +96,7 @@ empty and fills in as rows change. Updates carry the full row, so a merge sink
 upserts rows it has never seen. Deletes of unseen rows are no-ops. This mode
 needs neither `LOCK TABLES` nor InnoDB.
 
-Requirements.
+Requirements for bounded CDC.
 
 - `ROW` binlog format (the 8.0+ default)
 - `binlog_row_image` set to `FULL` and `binlog_row_value_options` left empty,
@@ -124,7 +124,7 @@ Behavior worth knowing.
   such update to a CDC table, rather than write a wrong document. Clear the
   setting wherever it is set, then re-snapshot the table.
 - A session with `binlog_row_image` set to `MINIMAL` or `NOBLOB` logs changes
-  without some of their columns. A run fails at the first such change to a CDC
+  without some of their columns. A bounded run fails at the first such change to a CDC
   table rather than write NULL over the columns left out. Set the option back
   to `FULL` in that session, then re-snapshot the table.
 - A session with `binlog_format` set to `STATEMENT` or `MIXED` logs changes as
@@ -186,11 +186,39 @@ accepts CDC operations.
 The control datastore must support continuous runs,
 which the PostgreSQL datastore does. Each selected table needs a primary key.
 
-The server needs `gtid_mode=ON`, `binlog_format=ROW`,
-`binlog_row_image=FULL` and `binlog_row_metadata=FULL`. The last makes the
+The server needs `gtid_mode=ON`, `binlog_format=ROW` and
+`binlog_row_metadata=FULL`. The last makes the
 binlog name each change's columns, so a worker that resumes can tell a change
 logged before a column change from one after it. A server without GTIDs keeps
 using bounded runs.
+
+Use `binlog_row_image=FULL` for append, transformed resources, streams
+without an initial copy and destinations that require complete rows.
+Keep `binlog_row_value_options` empty on the server and in every writer
+session. Filament cannot apply `PARTIAL_JSON` diffs.
+
+**Partial row images**
+
+With `snapshot_mode=initial` and CDC merge, untransformed resources can use
+`binlog_row_image=NOBLOB` or `MINIMAL` with PostgreSQL, MySQL, SQL Server,
+BigQuery, Redshift, Snowflake and Iceberg destinations. Every selected
+resource must qualify when the server uses either setting.
+
+- `NOBLOB` can omit unchanged text and binary values. `MINIMAL` can omit
+  any unchanged field. Filament recovers omitted key columns from the
+  before-image and preserves previous values for omitted fields. An
+  explicit `NULL` still clears a field.
+- Keep primary keys stable or log key changes with `FULL`. A key change
+  with unresolved fields stops the stream before the old row is deleted.
+- During the initial copy or replay after a restart, Filament can read
+  omitted fields by primary key from an InnoDB snapshot. It waits for the
+  binlog to reach the end observed after that snapshot opened. If a row
+  is already gone, its delete must appear in the log. This can extend a
+  write beyond its usual targets. With `max_conns=1`, recovery can open a
+  separate snapshot connection so metadata checks can continue.
+- Keep the destination synchronized. A missing predecessor during normal
+  streaming requires a resync. Changing a server setting only affects
+  future binlog events.
 
 Keep every writer session on `ROW`. A statement-based write can affect several
 tables, so the reader stops even when the statement names another database.
@@ -284,9 +312,9 @@ repeat after a failure between destination success and checkpoint persistence.
   A few events stop a continuous worker until someone acts.
 
   - A truncate or drop of a streamed table, a partition statement that drops,
-    empties or swaps its rows, a change to one inside an XA transaction, or a
-    change logged as a statement or without all its columns stops the worker. See
-    [Recover a stopped table](#recover-a-stopped-table).
+    empties or swaps its rows, a change to one inside an XA transaction, a
+    change logged as a statement, or an unsupported partial row image stops the
+    worker. See [Recover a stopped table](#recover-a-stopped-table).
   - A column change to a streamed table stops the worker, and so does a
     change a resumed worker reads in the columns the table had before. Review
     the schema and resync the table. A destination that keeps its rows through

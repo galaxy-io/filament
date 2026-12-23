@@ -107,8 +107,8 @@ type continuousTestSource struct {
 	ackStarted chan struct{}
 	block      bool
 	opened     chan struct{}
-	// ordering is the ordering the source's stream capabilities promise.
-	ordering []filament.Ordering
+	// replay is the replay guarantee the source's stream capabilities promise.
+	replay filament.ReplayGuarantee
 }
 
 func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error) {
@@ -116,7 +116,7 @@ func (*continuousTestSource) Lookup(string, int) (rowmodel.PositionCodec, error)
 }
 
 func (s *continuousTestSource) Spec() filament.ConnectorSpec {
-	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Ordering: s.ordering, Delivery: filament.DeliveryReplayableAtLeastOnce}}
+	return filament.ConnectorSpec{Stream: &filament.StreamCapabilities{Input: filament.InputMessages, Delivery: filament.DeliveryReplayableAtLeastOnce, Replay: s.replay}}
 }
 
 func (*continuousTestSource) Configure(context.Context, filament.Config) error { return nil }
@@ -1121,5 +1121,33 @@ func TestContinuousFailedOpenKeepsItsError(t *testing.T) {
 	cfg.Source = &failedOpenSource{continuousTestSource: src, err: refused}
 	if err := RunContinuous(t.Context(), cfg); !errors.Is(err, refused) {
 		t.Fatalf("run = %v, want %v", err, refused)
+	}
+}
+
+func TestPartialUpdatesRequireSupportedModeAndNoTransform(t *testing.T) {
+	merge := filament.WritePolicyForIngestion(filament.IngestionCDCMerge)
+	caps := filament.SinkCapabilities{PartialUpdateModes: []filament.WriteMode{filament.WriteMerge, filament.WriteUpsert}}
+	cfg := ContinuousConfig{
+		Sink: specSink{spec: filament.SinkSpec{Capabilities: caps}},
+		Spec: filament.RunSpec{
+			Resources: []string{"jobs", "events", "history", "upserts"},
+			WritePolicies: map[string]filament.WritePolicy{
+				"":        merge,
+				"events":  merge,
+				"history": filament.WritePolicyForIngestion(filament.IngestionCDCAppend),
+				"upserts": filament.WritePolicyForIngestion(filament.IngestionIncrementalUpsert),
+			},
+			Transform: `{"version":1,"resources":{"events":{"steps":[{"compute":{"note":{"upper":[{"col":"note"}]}}}]}}}`,
+		},
+	}
+	if err := prepareContinuousTransform(t.Context(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := partialUpdateResources(cfg); len(got) != 1 || !got["jobs"] {
+		t.Fatalf("partial resources = %v", got)
+	}
+	cfg.Sink = specSink{}
+	if got := partialUpdateResources(cfg); len(got) != 0 {
+		t.Fatalf("unsupported sink admitted %v", got)
 	}
 }

@@ -45,20 +45,21 @@ type Sink struct {
 // renderer, and the merge path's temp table and fold. resumable marks a
 // table whose writes are idempotent by key, so a resume must preserve its rows.
 type table struct {
-	flavor    flavor
-	model     rowmodel.Schema
-	input     *arrow.Schema
-	qualified string
-	idents    []string // quoted column names, schema order
-	keyIdx    []int    // primary-key positions in schema order
-	resumable bool
-	rows      *loader // LOAD DATA renderer over every column
-	convert   []bool  // columns loaded through a utf8mb4 conversion
+	flavor             flavor
+	model              rowmodel.Schema
+	input              *arrow.Schema
+	qualified          string
+	idents             []string // quoted column names, schema order
+	keyIdx             []int    // primary-key positions in schema order
+	replacementPending bool
+	resumable          bool
+	rows               *loader // LOAD DATA renderer over every column
+	convert            []bool  // columns loaded through a utf8mb4 conversion
 
 	// The merge path's temp table (its name, DDL, load columns and their
 	// conversion marks), the two statements that fold it, and the join delete of the
 	// direct path. Empty for a keyless table. exactKeys picks the direct path.
-	mergeTemp, mergeTempSQL        string
+	mask, mergeTemp, mergeTempSQL  string
 	mergeIdents                    []string
 	mergeConvert                   []bool
 	mergeDeleteSQL, mergeUpsertSQL string
@@ -96,6 +97,16 @@ func (t *Sink) errorf(format string, args ...any) error {
 func (t *Sink) serverChecks() []mysqlconnection.Check {
 	if t.flavor == flavorMariaDB {
 		return []mysqlconnection.Check{mariadb.Require}
+	}
+	return nil
+}
+
+// checkServer runs the flavor's server checks on db.
+func (t *Sink) checkServer(ctx context.Context, db *sql.DB) error {
+	for _, check := range t.serverChecks() {
+		if err := check(ctx, db); err != nil {
+			return t.errorf("%w", err)
+		}
 	}
 	return nil
 }
@@ -140,6 +151,15 @@ func (t *Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 // does no DDL beyond CREATE DATABASE — tables are created per resource by
 // EnsureSchema before extraction.
 func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
+	return t.open(ctx, run, true)
+}
+
+// OpenInspection skips database creation and uses the existing catalog.
+func (t *Sink) OpenInspection(ctx context.Context, cfg filament.Config) error {
+	return t.open(ctx, filament.RunSpec{Sink: filament.Ref{Config: cfg.Raw()}}, false)
+}
+
+func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) error {
 	cfg := filament.NewConfig(run.Sink.Config)
 	policy, err := schemaPolicy(cfg.String("schema_evolution"))
 	if err != nil {
@@ -164,27 +184,29 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	t.written.Store(0)
 	t.tables = map[string]*table{}
 
-	bootstrap := *mc
-	bootstrap.DBName = ""
-	bdb, err := mysqlconnection.Open(ctx, mysqlconnection.Resolved{DriverConfig: &bootstrap})
-	if err != nil {
-		return t.errorf("open: %w", err)
-	}
-	for _, check := range t.serverChecks() {
-		if err := check(ctx, bdb); err != nil {
+	if create {
+		bootstrap := *mc
+		bootstrap.DBName = ""
+		bdb, err := mysqlconnection.Open(ctx, mysqlconnection.Resolved{DriverConfig: &bootstrap})
+		if err != nil {
+			return t.errorf("open: %w", err)
+		}
+		if err := t.checkServer(ctx, bdb); err != nil {
 			_ = bdb.Close()
 			t.release()
-			return t.errorf("%w", err)
+			return err
 		}
+		_, err = bdb.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(t.database))
+		_ = bdb.Close()
+		if err != nil {
+			t.release()
+			return t.errorf("create database %q: %w", t.database, err)
+		}
+		mc.DBName = t.database
+	} else {
+		// Inspection queries information_schema by name, even before creation.
+		mc.DBName = ""
 	}
-	_, err = bdb.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(t.database))
-	_ = bdb.Close()
-	if err != nil {
-		t.release()
-		return t.errorf("create database %q: %w", t.database, err)
-	}
-
-	mc.DBName = t.database
 	// The source renders timestamps in UTC; a same-engine timestamp column must
 	// read them back in the same zone.
 	if mc.Params == nil {
@@ -194,6 +216,13 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 	db, err := mysqlconnection.Open(ctx, resolved)
 	if err != nil {
 		return t.errorf("open: %w", err)
+	}
+	if !create {
+		if err := t.checkServer(ctx, db); err != nil {
+			_ = db.Close()
+			t.release()
+			return err
+		}
 	}
 	if n := run.Options.SnapshotParallelism; n > 0 {
 		db.SetMaxOpenConns(max(n, 4))
@@ -218,7 +247,7 @@ func (t *Sink) Abort(ctx context.Context) error {
 	// other Abort path.)
 	var cleanupErr error
 	for resource, tbl := range t.tables {
-		if t.modeFor(resource) != filament.WriteReplace || tbl.resumable {
+		if t.modeFor(resource) != filament.WriteReplace || tbl.resumable || tbl.replacementPending {
 			continue
 		}
 		if _, err := t.db.ExecContext(ctx, "TRUNCATE "+tbl.qualified); err != nil {

@@ -337,7 +337,7 @@ func (s *binlogSession) replay(t *baselineTable, typ replication.EventType, e *r
 		t.cursor = nil
 		return nil
 	}
-	_, err := appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any) error {
+	_, err := appendChanges(t.dec, typ, e.Rows, func(op rowmodel.Operation, row []any, _ int) error {
 		_, err := t.owns(op, row, s.txn)
 		return err
 	})
@@ -758,6 +758,13 @@ func (s *binlogSession) ReadWindow(ctx context.Context, w *streamkit.BaselineWin
 	}
 	t.cursor = &c
 	if c.Done {
+		if table := s.tables[t.name]; table.partial {
+			// A merge window can see a delete ahead of the binlog reader.
+			table.repairThrough, err = s.source.masterPosition(ctx)
+			if err != nil {
+				return streamkit.BaselineCursor{}, err
+			}
+		}
 		delete(s.baseline.tables, t.name)
 	}
 	return c.generic()

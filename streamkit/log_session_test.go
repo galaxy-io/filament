@@ -1010,3 +1010,47 @@ func TestLogSessionPumpFailureOnShutdown(t *testing.T) {
 		t.Fatal("shutdown masked a transport failure")
 	}
 }
+
+type guardedDecoder struct {
+	fakeDecoder
+	holding, released bool
+	cancel            context.CancelFunc
+}
+
+func (d *guardedDecoder) HoldCut() bool { return d.holding }
+func (d *guardedDecoder) EndRead()      { d.released = true }
+func (d *guardedDecoder) Decode(ctx context.Context, out filament.StreamRecordSink, e fakeEvent) (LogStep, error) {
+	d.holding = e.pos < 20
+	if d.cancel != nil {
+		d.cancel()
+	}
+	return d.fakeDecoder.Decode(ctx, out, e)
+}
+
+func TestLogSessionGuard(t *testing.T) {
+	for _, cancelRead := range []bool{false, true} {
+		transport := &fakeTransport{events: make(chan fakeEvent, 8)}
+		guard := &guardedDecoder{}
+		s := startLogSession(t, transport, func(o *LogSessionOptions[fakeEvent]) { o.Decoder = guard })
+		transport.events <- fakeEvent{kind: 'S', pos: 10}
+		if !cancelRead {
+			transport.events <- fakeEvent{kind: 'S', pos: 20}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		if cancelRead {
+			guard.cancel = cancel
+		}
+		coverage, err := s.Read(ctx, &controlLog{}, filament.Boundary{MaxRecords: 1, MaxBytes: 1, MaxWait: time.Second})
+		cancel()
+		if !guard.released {
+			t.Fatal("guard leaked")
+		}
+		if cancelRead {
+			if !errors.Is(err, context.Canceled) || len(coverage.Positions) != 0 {
+				t.Fatalf("returned partial coverage on cancellation: %+v %v", coverage, err)
+			}
+		} else if err != nil || string(coverage.Positions[logDomain].Value) != "20" {
+			t.Fatalf("cut early: %+v %v", coverage, err)
+		}
+	}
+}

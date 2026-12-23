@@ -3,13 +3,34 @@ package mysql
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+// Only portable bounded fields can change their DDL based on the row
+// layout. Use the existing table's format or the server default for CREATE.
+func (t *Sink) rowLayout(ctx context.Context, resource string, model rowmodel.Schema) (rowLayout, error) {
+	var layout rowLayout
+	for _, f := range model.Fields {
+		if f.Length <= 0 || (f.Logical != rowmodel.LogicalString && f.Logical != rowmodel.LogicalBytes) {
+			continue
+		}
+		err := t.db.QueryRowContext(ctx, `SELECT @@innodb_page_size, COALESCE(
+ (SELECT ROW_FORMAT FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?),
+ @@innodb_default_row_format)`, t.database, resource).Scan(&layout.pageSize, &layout.format)
+		if err != nil {
+			return layout, t.errorf("inspect row layout: %w", err)
+		}
+		break
+	}
+	return layout, nil
+}
 
 // EnsureSchema creates resource's typed table from schema (the server's column types, NOT
 // NULL, primary key), empties it for full-snapshot replace semantics, and prepares
@@ -19,29 +40,24 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	if t.db == nil {
 		return t.errorf("ensure schema before open")
 	}
+	layout, err := t.rowLayout(ctx, resource, schema)
+	if err != nil {
+		return err
+	}
+	types := layout.columnTypes(t.flavor, schema, t.evolution == "")
 	var checked rowmodel.Schema
 	if t.evolution != "" {
-		var err error
-		checked, err = physicalSchema(t.flavor, resource, schema)
+		checked, err = physicalSchema(t.flavor, resource, schema, types)
 		if err != nil {
 			return err
 		}
 	}
 	qualified := quoteIdent(t.database) + "." + quoteIdent(resource)
-
 	cols := make([]string, len(schema.Fields))   // `name` type [NOT NULL] for DDL
 	idents := make([]string, len(schema.Fields)) // quoted names
-	types := make([]string, len(schema.Fields))
 	for i, f := range schema.Fields {
 		idents[i] = quoteIdent(f.Name)
-		types[i] = t.flavor.columnTypeFrom(schema.Engine, f)
-		if t.evolution != "" {
-			types[i] = checked.Fields[i].Native
-		}
-		cols[i] = idents[i] + " " + types[i]
-		if !f.Nullable {
-			cols[i] += " NOT NULL"
-		}
+		cols[i] = columnDefinition(f, types[i])
 	}
 
 	ddl := "CREATE TABLE IF NOT EXISTS " + qualified + " (\n\t" + strings.Join(cols, ",\n\t") //nolint:gosec // identifiers backtick-quoted via quoteIdent; no user values
@@ -55,8 +71,10 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	ddl += "\n)"
 	mode := t.modeFor(resource)
 	resumable := t.resumableFor(resource)
+	var pending bool
 	if t.evolution != "" {
-		if err := t.reconcileSchema(ctx, checked, ddl); err != nil {
+		pending = mode == filament.WriteReplace && deferReplacement(ctx, t, resource)
+		if err := t.reconcileSchema(ctx, &checked, ddl, pending); err != nil {
 			return err
 		}
 	} else if err := t.legacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
@@ -70,7 +88,7 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	for i := range all {
 		all[i] = i
 	}
-	tbl := &table{flavor: t.flavor, model: checked, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), convert: make([]bool, len(types))}
+	tbl := &table{flavor: t.flavor, model: checked, replacementPending: pending, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), convert: make([]bool, len(types))}
 	for i, typ := range types {
 		tbl.convert[i] = loadsAsText(typ)
 	}
@@ -128,11 +146,16 @@ func (tbl *table) prepareMerge(resource string, fields []rowmodel.Field, types [
 		}
 		defs = append(defs, def+" NULL")
 	}
-	defs = append(defs, mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
+	tbl.mask = quoteIdent(sqlfold.MaskName(fields))
+	defs = append(defs, tbl.mask+" TEXT NULL", mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
 	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
 	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
 	tbl.mergeConvert = append(append([]bool{}, tbl.convert...), false, false)
 
+	tbl.prepareFold()
+}
+
+func (tbl *table) prepareFold() {
 	keys := make([]string, len(tbl.keyIdx))
 	on := make([]string, len(tbl.keyIdx))
 	for n, i := range tbl.keyIdx {
@@ -219,6 +242,29 @@ func (t *Sink) columnSet(ctx context.Context, resource string) (map[string]bool,
 	return out, rows.Err()
 }
 
+func columnDefinition(f rowmodel.Field, typ string) string {
+	def := quoteIdent(f.Name) + " " + typ
+	if !f.Nullable {
+		def += " NOT NULL"
+	}
+	return def
+}
+
+// The input row budget excludes retained columns. Their widths are unknown
+// here, so use LOBs for portable non-key additions to the permanent table.
+func legacyAddition(fl flavor, model rowmodel.Schema, f rowmodel.Field, def string) string {
+	if f.Length <= 0 || fl.columnTypeFrom(model.Engine, f) != columnType(f, false) || slices.Contains(model.PrimaryKey, f.Name) {
+		return def
+	}
+	switch f.Logical {
+	case rowmodel.LogicalString:
+		return columnDefinition(f, "longtext")
+	case rowmodel.LogicalBytes:
+		return columnDefinition(f, "longblob")
+	}
+	return def
+}
+
 func (t *Sink) legacySchema(ctx context.Context, resource string, schema rowmodel.Schema, qualified, ddl string, cols []string) error {
 	if _, err := t.db.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("create %s: %w", qualified, err)
@@ -238,11 +284,21 @@ func (t *Sink) legacySchema(ctx context.Context, resource string, schema rowmode
 	if err != nil {
 		return fmt.Errorf("columns %s: %w", qualified, err)
 	}
+	retained := len(existing)
+	for _, f := range schema.Fields {
+		if existing[f.Name] {
+			retained--
+		}
+	}
 	for i, f := range schema.Fields {
 		if existing[f.Name] {
 			continue
 		}
-		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+qualified+" ADD COLUMN "+cols[i]); err != nil {
+		def := cols[i]
+		if retained > 0 {
+			def = legacyAddition(t.flavor, schema, f, def)
+		}
+		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+qualified+" ADD COLUMN "+def); err != nil {
 			return fmt.Errorf("add column on %s: %w", qualified, err)
 		}
 	}

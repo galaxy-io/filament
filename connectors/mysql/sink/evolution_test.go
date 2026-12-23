@@ -48,7 +48,7 @@ func TestCheckedPhysicalSchema(t *testing.T) {
 		model := driftModel()
 		model.Engine = flavorMySQL.name()
 		model.Fields[1] = f
-		if _, err := physicalSchema(flavorMySQL, "items", model); !errors.Is(err, schema.ErrBlocked) {
+		if _, err := physicalSchema(flavorMySQL, "items", model, rowLayout{}.columnTypes(flavorMySQL, model, false)); !errors.Is(err, schema.ErrBlocked) {
 			t.Fatalf("unsupported field admitted: %+v %v", f, err)
 		}
 	}

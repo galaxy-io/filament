@@ -190,6 +190,7 @@
                   "pages/guides/concepts/architecture",
                   "pages/guides/concepts/replication-modes",
                   "pages/guides/concepts/transformations",
+          "pages/guides/concepts/conformance",
                   "pages/guides/concepts/streaming",
                   "pages/guides/concepts/integrity-and-checkpoints",
                   "pages/guides/concepts/runs-and-recovery"
@@ -250,6 +251,7 @@
                       "pages/connectors/sources/apollo",
                       "pages/connectors/sources/asana",
                       "pages/connectors/sources/attio",
+                      "pages/connectors/sources/azuga",
                       "pages/connectors/sources/calendly",
                       "pages/connectors/sources/claude",
                       "pages/connectors/sources/clay",
@@ -283,6 +285,7 @@
                       "pages/connectors/sources/sage_intacct",
                       "pages/connectors/sources/sentry",
                       "pages/connectors/sources/servicetitan",
+                      "pages/connectors/sources/shopify",
                       "pages/connectors/sources/slack",
                       "pages/connectors/sources/snapchat_ads",
                       "pages/connectors/sources/splunk",
@@ -356,6 +359,8 @@
                   "pages/reference/engine-internals",
                   "pages/guides/deployment/configuration",
                   "pages/guides/deployment/metrics",
+                  "pages/guides/deployment/access-control",
+                  "pages/guides/deployment/usage-data",
                   "pages/benchmarks/overview",
                   {
                     "group": "API",
