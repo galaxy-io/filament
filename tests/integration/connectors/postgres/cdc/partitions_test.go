@@ -155,7 +155,7 @@ func TestPostgresCDCPartitionedTableBackfillsSelectedPartitions(t *testing.T) {
 	}
 
 	initial := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"events"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_partitions", Resources: []string{"events"}}); err != nil {
 		t.Fatal(err)
 	}
 	got := eventIDs(t, initial.Records)
@@ -171,7 +171,7 @@ func TestPostgresCDCPartitionedTableBackfillsSelectedPartitions(t *testing.T) {
 	if !viaRoot || !slices.Equal(tables, []string{"events"}) {
 		t.Fatalf("publication via root = %v tables = %v, want the partitioned table published via its root", viaRoot, tables)
 	}
-	first := testutil.StreamCheckpoint(t, initial.Records, "events")
+	first := initial.Positions
 
 	// Changes reach the stream from every partition, including one the backfill
 	// skipped and one created after the stream started.
@@ -185,7 +185,7 @@ func TestPostgresCDCPartitionedTableBackfillsSelectedPartitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{Resources: []string{"events"}, Checkpoints: map[string]filament.Checkpoint{"events": first}}); err != nil {
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{StreamID: "test_partitions", Resources: []string{"events"}, Positions: first}); err != nil {
 		t.Fatal(err)
 	}
 	records := testutil.DataRecords(changes.Records)
@@ -215,7 +215,7 @@ func TestPostgresCDCPartitionColumnListFollowsLeafIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"events"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_partition_identity", Resources: []string{"events"}}); err != nil {
 		t.Fatal(err)
 	}
 	var viaRoot bool
@@ -236,7 +236,7 @@ func TestPostgresCDCPartitionColumnListFollowsLeafIdentity(t *testing.T) {
 	if _, err := pg.Pool().Exec(ctx, `ALTER TABLE events_2026_10_us REPLICA IDENTITY DEFAULT`); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.ExtractChanges(ctx, &testutil.CollectSink{}, filament.ChangeExtractOpts{Resources: []string{"events"}, Checkpoints: map[string]filament.Checkpoint{"events": testutil.StreamCheckpoint(t, initial.Records, "events")}}); err != nil {
+	if err := testutil.Drain(ctx, src, &testutil.CollectSink{}, testutil.DrainOptions{StreamID: "test_partition_identity", Resources: []string{"events"}, Positions: initial.Positions}); err != nil {
 		t.Fatal(err)
 	}
 	if got := publishedColumns(t, pg, "filament_test_partition_identity", "events"); strings.Join(got, ",") != "id,at,region" {
@@ -261,7 +261,7 @@ func TestPostgresCDCAdministeredPublicationNeedsPartitionRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = src.Teardown(ctx) }()
-	err := src.ExtractChanges(ctx, &testutil.CollectSink{}, filament.ChangeExtractOpts{Resources: []string{"events"}})
+	err := testutil.Drain(ctx, src, &testutil.CollectSink{}, testutil.DrainOptions{StreamID: "test_shared_partitions", Resources: []string{"events"}})
 	if err == nil || !strings.Contains(err.Error(), "publish_via_partition_root") {
 		t.Fatalf("an administered publication without publish_via_partition_root must be rejected: %v", err)
 	}
@@ -280,18 +280,18 @@ func TestPostgresCDCPartitionedTableWithoutBackfillStreamsChanges(t *testing.T) 
 		t.Fatal(err)
 	}
 	initial := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"events"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_partitions_none", Resources: []string{"events"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := eventIDs(t, initial.Records); len(got) != 0 {
 		t.Fatalf("backfill = %v, want none", got)
 	}
-	first := testutil.StreamCheckpoint(t, initial.Records, "events")
+	first := initial.Positions
 	if _, err := pg.Pool().Exec(ctx, `INSERT INTO events VALUES (10, '2026-10-10', 'eu', 'j')`); err != nil {
 		t.Fatal(err)
 	}
 	changes := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{Resources: []string{"events"}, Checkpoints: map[string]filament.Checkpoint{"events": first}}); err != nil {
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{StreamID: "test_partitions_none", Resources: []string{"events"}, Positions: first}); err != nil {
 		t.Fatal(err)
 	}
 	if ids := eventIDs(t, changes.Records); !slices.Equal(ids, []string{"10"}) {

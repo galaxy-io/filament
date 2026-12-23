@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/checkpoint"
 	pgsink "github.com/galaxy-io/filament/connectors/postgres/sink"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
@@ -125,7 +124,7 @@ func TestPostgresCDCBootstrapSnapshotThenWAL(t *testing.T) {
 	sink := newSnapshotBarrierSink()
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- src.ExtractChanges(ctx, sink, filament.ChangeExtractOpts{Resources: []string{"cdc_handoff"}})
+		errCh <- testutil.Drain(ctx, src, sink, testutil.DrainOptions{StreamID: "test_handoff", Resources: []string{"cdc_handoff"}})
 	}()
 
 	select {
@@ -163,7 +162,7 @@ func TestPostgresCDCBootstrapSnapshotThenWAL(t *testing.T) {
 	if records[2].ID != "2" || records[2].Op != filament.OpInsert || records[2].LSN == "" {
 		t.Fatalf("third record = %#v, want WAL insert for row 2", records[2])
 	}
-	_ = testutil.StreamCheckpoint(t, sink.Records, "cdc_handoff")
+	sink.LogPosition(t, pgsource.PositionCodec)
 }
 
 func TestPostgresCDCCatchupAndResume(t *testing.T) {
@@ -186,25 +185,14 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 	defer func() { _ = src.Teardown(ctx) }()
 
 	initial := &duplicateRejectingSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"cdc_users"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_cdc", Resources: []string{"cdc_users"}}); err != nil {
 		t.Fatal(err)
 	}
 	initialData := testutil.DataRecords(initial.Records)
 	if len(initialData) != 1 || initialData[0].ID != "10" || initialData[0].Op != filament.OpInsert {
 		t.Fatalf("initial CDC snapshot = %#v, want existing row 10", initialData)
 	}
-	first := testutil.StreamCheckpoint(t, initial.Records, "cdc_users")
-
-	// Simulate an interrupted bootstrap whose slot survived but whose checkpoint
-	// did not. The retry must take another full snapshot before resuming the slot.
-	retry := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, retry, filament.ChangeExtractOpts{Resources: []string{"cdc_users"}}); err != nil {
-		t.Fatal(err)
-	}
-	retryData := testutil.DataRecords(retry.Records)
-	if len(retryData) != 1 || retryData[0].ID != "10" {
-		t.Fatalf("retried CDC snapshot = %#v, want existing row 10", retryData)
-	}
+	first := initial.Positions
 
 	if _, err := pg.Pool().Exec(ctx, `
 		INSERT INTO cdc_users VALUES (1, 'Ada');
@@ -214,8 +202,9 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
-		Resources: []string{"cdc_users"}, Checkpoints: map[string]filament.Checkpoint{"cdc_users": first},
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{
+		StreamID:  "test_cdc",
+		Resources: []string{"cdc_users"}, Positions: first,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -276,17 +265,8 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 		t.Fatalf("CDC destination rows = %d, want only the snapshotted row", destinationRows)
 	}
 
-	next := testutil.StreamCheckpoint(t, changes.Records, "cdc_users")
-	// The runner invokes this only after the sink commit and tracker promotion.
-	// Advancing here verifies the source releases WAL for the final completed
-	// cycle instead of waiting for another extraction to start.
-	if err := src.AcknowledgeChanges(ctx, map[string]filament.Checkpoint{"cdc_users": next}); err != nil {
-		t.Fatal(err)
-	}
-	nextLSN, _, ok := checkpoint.ParseStream(next)
-	if !ok {
-		t.Fatalf("next checkpoint is not a stream cursor: %#v", next)
-	}
+	next := changes.Positions
+	nextLSN := changes.LogPosition(t, pgsource.PositionCodec)
 	var acknowledged bool
 	if err := pg.Pool().QueryRow(ctx, `SELECT confirmed_flush_lsn >= $2::pg_lsn
 		FROM pg_replication_slots WHERE slot_name=$1`, "filament_test_cdc", nextLSN).Scan(&acknowledged); err != nil {
@@ -297,8 +277,9 @@ func TestPostgresCDCCatchupAndResume(t *testing.T) {
 	}
 
 	idle := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, idle, filament.ChangeExtractOpts{
-		Resources: []string{"cdc_users"}, Checkpoints: map[string]filament.Checkpoint{"cdc_users": next},
+	if err := testutil.Drain(ctx, src, idle, testutil.DrainOptions{
+		StreamID:  "test_cdc",
+		Resources: []string{"cdc_users"}, Positions: next,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -329,15 +310,15 @@ func TestPostgresCDCResumeKeepsTransactionStraddlingCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = src.Teardown(context.Background()) }()
-	checkpoints := map[string]filament.Checkpoint{}
+	var checkpoints filament.DomainPositions
 	cycle := func() []string {
 		t.Helper()
 		out := &testutil.CollectSink{}
 		defer out.Release()
-		if err := src.ExtractChanges(ctx, out, filament.ChangeExtractOpts{Resources: []string{"cdc_straddle"}, Checkpoints: checkpoints}); err != nil {
+		if err := testutil.Drain(ctx, src, out, testutil.DrainOptions{StreamID: "test_straddle", Resources: []string{"cdc_straddle"}, Positions: checkpoints}); err != nil {
 			t.Fatal(err)
 		}
-		checkpoints["cdc_straddle"] = testutil.StreamCheckpoint(t, out.Records, "cdc_straddle")
+		checkpoints = out.Positions
 		var ids []string
 		for _, rec := range testutil.DataRecords(out.Records) {
 			ids = append(ids, rec.ID)
@@ -393,13 +374,13 @@ func TestPostgresCDCSnapshotModeNone(t *testing.T) {
 
 	// First run: a new slot, no baseline, only a stream mark at its consistent point.
 	first := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, first, filament.ChangeExtractOpts{Resources: []string{"cdc_nosnap"}}); err != nil {
+	if err := testutil.Drain(ctx, src, first, testutil.DrainOptions{StreamID: "test_nosnap", Resources: []string{"cdc_nosnap"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := testutil.DataRecords(first.Records); len(got) != 0 {
 		t.Fatalf("snapshot_mode none emitted %d baseline rows, want 0", len(got))
 	}
-	cp := testutil.StreamCheckpoint(t, first.Records, "cdc_nosnap")
+	cp := first.Positions
 
 	// Second run: only changes after that point.
 	if _, err := pg.Pool().Exec(ctx, `
@@ -409,8 +390,9 @@ func TestPostgresCDCSnapshotModeNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, second, filament.ChangeExtractOpts{
-		Resources: []string{"cdc_nosnap"}, Checkpoints: map[string]filament.Checkpoint{"cdc_nosnap": cp},
+	if err := testutil.Drain(ctx, src, second, testutil.DrainOptions{
+		StreamID:  "test_nosnap",
+		Resources: []string{"cdc_nosnap"}, Positions: cp,
 	}); err != nil {
 		t.Fatal(err)
 	}

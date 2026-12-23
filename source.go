@@ -43,20 +43,6 @@ type Resumable interface {
 	ExtractFrom(ctx context.Context, sink RecordSink, opts ExtractOpts, prev map[string]Checkpoint) error
 }
 
-// ChangeSource is the optional contract for CDC extraction: emit ordered
-// changes from per-resource checkpoints instead of a full read.
-type ChangeSource interface {
-	ExtractChanges(ctx context.Context, sink RecordSink, opts ChangeExtractOpts) error
-}
-
-// ChangeAcknowledger lets a CDC source release upstream stream retention after
-// the sink commit and the final per-resource checkpoints are both durable.
-// The runner calls it only after observing those checkpoints in the DataStore;
-// implementations must never advance beyond the supplied positions.
-type ChangeAcknowledger interface {
-	AcknowledgeChanges(ctx context.Context, checkpoints map[string]Checkpoint) error
-}
-
 // ResourcePlanner lets a source translate externally selected resources into the
 // concrete resource names it will emit. Selectors remain source-private; the
 // returned names are used by the engine for policy, schema, and checkpoint setup.
@@ -474,15 +460,6 @@ type ExtractOpts struct {
 	Selectors   []string
 	Limit       int // 0 = unbounded
 	Parallelism int
-	Observe     SourceObserver
-}
-
-// ChangeExtractOpts scopes one CDC extraction: resources plus the checkpoints
-// to resume each from.
-type ChangeExtractOpts struct {
-	Resources   []string
-	Checkpoints map[string]Checkpoint
-	Limit       int
 	Observe     SourceObserver
 }
 

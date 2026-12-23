@@ -23,28 +23,6 @@ type incrementalTestSource struct {
 	cursors  map[string]filament.ResourceCursorConfig
 }
 
-func TestScheduledCDCLoadsPipelineCheckpointAcrossRuns(t *testing.T) {
-	ctx := context.Background()
-	store := sqlite.NewMemory()
-	spec := filament.RunSpec{
-		Tenant: "tenant", Run: "run-b", PipelineID: "pipe", PipelineVersionID: "version-2",
-		CheckpointRoute: "route/source/sink/cdc", Resources: []string{"users"},
-	}
-	key, _ := spec.ResourceCheckpointKey("users")
-	want := checkpoint.NewStreamDelta("users", "0/16B6C50", 41)
-	if err := store.SaveResourceCheckpoint(ctx, spec.Tenant, filament.ResourceCheckpointState{Key: key, Run: "run-a", Checkpoint: want}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := loadChangeCheckpoints(ctx, store, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lsn, seq, ok := checkpoint.ParseStream(got["users"])
-	if !ok || lsn != "0/16B6C50" || seq != 41 {
-		t.Fatalf("scheduled checkpoint = %#v", got["users"])
-	}
-}
-
 func (*incrementalTestSource) Spec() filament.ConnectorSpec {
 	return filament.ConnectorSpec{
 		Name: "test",
@@ -110,7 +88,6 @@ func (s *incrementalTestSource) PlanIncremental(_ context.Context, resources []s
 func TestResolveExtractorCarriesCheckpointAcrossRuns(t *testing.T) {
 	ctx := context.Background()
 	store := sqlite.NewMemory()
-	plan := filament.IngestionPlan{}
 	base := filament.RunSpec{
 		Tenant: "tenant", Run: "run-a", PipelineID: "pipe", PipelineVersionID: "version-1", CheckpointRoute: "route/source/sink",
 		Source: filament.Ref{Connector: "test"}, Resources: []string{"users"},
@@ -118,7 +95,7 @@ func TestResolveExtractorCarriesCheckpointAcrossRuns(t *testing.T) {
 		CursorConfigs:  map[string]filament.ResourceCursorConfig{"users": {Field: "updated_at", LookbackSeconds: 300}},
 	}
 	first := &incrementalTestSource{}
-	if _, err := resolveExtractor(ctx, store, first, base, plan, nil); err != nil {
+	if _, err := resolveExtractor(ctx, store, first, base, nil); err != nil {
 		t.Fatal(err)
 	}
 	key, _ := base.ResourceCheckpointKey("users")
@@ -134,7 +111,7 @@ func TestResolveExtractorCarriesCheckpointAcrossRuns(t *testing.T) {
 	secondSpec := base
 	secondSpec.Run = "run-b"
 	second := &incrementalTestSource{}
-	if _, err := resolveExtractor(ctx, store, second, secondSpec, plan, nil); err != nil {
+	if _, err := resolveExtractor(ctx, store, second, secondSpec, nil); err != nil {
 		t.Fatal(err)
 	}
 	if second.previous["users"].String("position") != "next-run" {
@@ -385,7 +362,7 @@ func TestIncrementalAttemptRestoreDoesNotPromoteJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := &replayTestSource{}
-	if _, err := resolveExtractor(ctx, store, src, spec, filament.IngestionPlan{}, nil); err != nil {
+	if _, err := resolveExtractor(ctx, store, src, spec, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := checkpoint.ParseKeyset(src.attempts["users"])
@@ -401,13 +378,13 @@ func TestIncrementalAttemptRestoreDoesNotPromoteJobs(t *testing.T) {
 		t.Fatal("attempt leaked into durable state")
 	}
 	spec.Run = "run-b"
-	if _, err := resolveExtractor(ctx, store, src, spec, filament.IngestionPlan{}, nil); err != nil {
+	if _, err := resolveExtractor(ctx, store, src, spec, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(src.attempts) != 0 {
 		t.Fatal("new run inherited failed run's jobs")
 	}
-	if _, err := resolveExtractor(ctx, store, &incrementalTestSource{}, spec, filament.IngestionPlan{}, nil); err == nil {
+	if _, err := resolveExtractor(ctx, store, &incrementalTestSource{}, spec, nil); err == nil {
 		t.Fatal("accepted replay state without resume contract")
 	}
 }

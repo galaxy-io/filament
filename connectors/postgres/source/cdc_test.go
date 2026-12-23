@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -94,29 +95,6 @@ func TestMissingKeyColumnStopsTheStream(t *testing.T) {
 	}
 }
 
-func TestPostgresCDCRowCursorResumesInsideItsTransaction(t *testing.T) {
-	const resource = "customers"
-	cursor := cdcPosition{commit: 200, change: 150}
-	parsed, err := parseCDCPosition(cursor.String())
-	if err != nil || parsed != cursor {
-		t.Fatalf("parse(%q) = %v, %v; want %v", cursor.String(), parsed, err, cursor)
-	}
-	run := pgCDCRun{floors: map[string]cdcPosition{resource: parsed}}
-
-	if run.pastFloor(resource, cdcPosition{commit: 200, change: 149}) {
-		t.Fatal("earlier record of the cursor's transaction must be filtered")
-	}
-	if !run.pastFloor(resource, cdcPosition{commit: 200, change: 150}) {
-		t.Fatal("record at the cursor must be replayed")
-	}
-	if !run.pastFloor(resource, cdcPosition{commit: 300, change: 100}) {
-		t.Fatal("record of a later transaction must be replayed even below the cursor's change")
-	}
-	if run.pastFloor(resource, cdcPosition{commit: 199, change: 180}) {
-		t.Fatal("record of an earlier transaction must be filtered")
-	}
-}
-
 func TestTruncateAfterRowCursorInItsTransactionStopsTheRun(t *testing.T) {
 	const table = "t"
 	run := pgCDCRun{
@@ -187,4 +165,12 @@ func TestCDCUnchangedToast(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (r *pgCDCRun) process(data []byte, walStart pglogrepl.LSN) (pglogrepl.LSN, error) {
+	msg, err := pglogrepl.Parse(data)
+	if err != nil {
+		return 0, fmt.Errorf("postgres cdc: decode pgoutput at %s: %w", walStart, err)
+	}
+	return r.processMessage(msg, walStart)
 }

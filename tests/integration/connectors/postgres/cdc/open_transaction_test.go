@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/checkpoint"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
 	"github.com/galaxy-io/filament/tests/testcontainers"
@@ -39,16 +38,12 @@ func (w pausingWriter) EndRow(meta filament.RowMeta) error {
 }
 
 // boundedCycles runs one table's bounded CDC cycles the way the runner does.
-// Each run first acknowledges the durable cursor, then extracts from it. A
-// completed cycle leaves its stream mark as the cursor. A paused one leaves
-// the cursor of the last row that reached the sink, which is what a paused
-// run persists.
 type boundedCycles struct {
 	t        *testing.T
 	ctx      context.Context
 	src      *pgsource.Source
 	resource string
-	cursor   filament.Checkpoint
+	cursor   filament.DomainPositions
 }
 
 func newBoundedCycles(t *testing.T, ctx context.Context, pg *testcontainers.PG, resource string) *boundedCycles {
@@ -72,11 +67,6 @@ func newBoundedCycles(t *testing.T, ctx context.Context, pg *testcontainers.PG, 
 // and returns the ids it delivered.
 func (c *boundedCycles) run(pauseAfter int) (ids []string, paused bool) {
 	c.t.Helper()
-	if c.cursor != nil {
-		if err := c.src.AcknowledgeChanges(c.ctx, map[string]filament.Checkpoint{c.resource: c.cursor}); err != nil {
-			c.t.Fatal(err)
-		}
-	}
 	out := &testutil.CollectSink{}
 	defer out.Release()
 	if pauseAfter > 0 {
@@ -85,11 +75,11 @@ func (c *boundedCycles) run(pauseAfter int) (ids []string, paused bool) {
 			return pausingWriter{RowWriter: w, rows: &rows, after: pauseAfter}
 		})
 	}
-	opts := filament.ChangeExtractOpts{Resources: []string{c.resource}}
+	opts := testutil.DrainOptions{StreamID: c.resource, Resources: []string{c.resource}}
 	if c.cursor != nil {
-		opts.Checkpoints = map[string]filament.Checkpoint{c.resource: c.cursor}
+		opts.Positions = c.cursor
 	}
-	err := c.src.ExtractChanges(c.ctx, out, opts)
+	err := testutil.Drain(c.ctx, c.src, out, opts)
 	if paused = errors.Is(err, errCyclePaused); err != nil && !paused {
 		c.t.Fatal(err)
 	}
@@ -97,12 +87,7 @@ func (c *boundedCycles) run(pauseAfter int) (ids []string, paused bool) {
 	for _, rec := range rows {
 		ids = append(ids, rec.ID)
 	}
-	if paused {
-		last := rows[len(rows)-1]
-		c.cursor = checkpoint.NewStreamDelta(c.resource, last.LSN, last.Seq)
-	} else {
-		c.cursor = testutil.StreamCheckpoint(c.t, out.Records, c.resource)
-	}
+	c.cursor = out.Positions
 	return ids, paused
 }
 
@@ -175,9 +160,7 @@ func TestBoundedCDCResumesPauseInsideTransactionOpenAcrossCycles(t *testing.T) {
 	}
 }
 
-// Runs paused partway through one large transaction must each resume where
-// the last one stopped, so the transaction is delivered in a few runs.
-func TestBoundedCDCPausedRunsProgressThroughLargeTransaction(t *testing.T) {
+func TestBoundedCDCPauseReplaysWholeTransaction(t *testing.T) {
 	const rows, pauseAfter = 3000, 1000
 	pg := testcontainers.SharedPostgresCDC(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -187,21 +170,15 @@ func TestBoundedCDCPausedRunsProgressThroughLargeTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	seen := map[string]bool{}
-	for run := 1; ; run++ {
-		if run > rows/pauseAfter+1 {
-			t.Fatalf("%d paused runs delivered %d of %d rows", run-1, len(seen), rows)
-		}
-		ids, paused := cycles.run(pauseAfter)
-		for _, id := range ids {
-			seen[id] = true
-		}
-		if !paused {
-			break
-		}
+	if ids, paused := cycles.run(pauseAfter); !paused || len(ids) != pauseAfter {
+		t.Fatalf("pause delivered %d rows", len(ids))
+	}
+	ids, paused := cycles.run(0)
+	if paused || len(ids) != rows {
+		t.Fatalf("resume delivered %d rows", len(ids))
 	}
 	for id := 1; id <= rows; id++ {
-		if !seen[strconv.Itoa(id)] {
+		if ids[id-1] != strconv.Itoa(id) {
 			t.Fatalf("row %d was never delivered", id)
 		}
 	}

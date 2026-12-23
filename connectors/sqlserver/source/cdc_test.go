@@ -122,10 +122,10 @@ func TestPlanRead(t *testing.T) {
 }
 
 func TestChangeQuery(t *testing.T) {
-	a := &cdcTable{t: cdcTestTable("id", "v"), floor: mustLSN(t, "00000010000000000001")}
+	a := &cdcTable{t: cdcTestTable("id", "v")}
 	ia := instance(t, "dbo_a", "00000001000000000001", "id", "v")
 	a.plan = readPlan{inst: &ia}
-	b := &cdcTable{t: cdcTestTable("k"), floor: mustLSN(t, "00000012000000000001")}
+	b := &cdcTable{t: cdcTestTable("k")}
 	b.t.cols[0].typeName = "hierarchyid"
 	b.t.schema.Fields[0].Logical = rowmodel.LogicalString
 	ib := instance(t, "dbo_b", "00000001000000000001")
@@ -134,7 +134,8 @@ func TestChangeQuery(t *testing.T) {
 	b.plan = readPlan{inst: &ib, stop: mustLSN(t, "00000014000000000000")}
 
 	end := mustLSN(t, "00000020000000000000")
-	q, args := changeQuery([]*cdcTable{a, b}, func(ct *cdcTable) lsn { return ct.floor }, end)
+	floors := map[*cdcTable]lsn{a: mustLSN(t, "00000010000000000001"), b: mustLSN(t, "00000012000000000001")}
+	q, args := changeQuery([]*cdcTable{a, b}, func(ct *cdcTable) lsn { return floors[ct] }, end)
 	for _, want := range []string{
 		"SELECT [__$start_lsn] AS [s], [__$command_id] AS [c], [__$seqval] AS [q], [__$operation] AS [o], 0 AS [t], [id] AS [f0_0], [v] AS [f0_1], CAST(NULL AS hierarchyid).ToString() AS [f1_0] FROM [cdc].[dbo_a_CT] WHERE [__$start_lsn] > @p1 AND [__$start_lsn] <= @p2",
 		"UNION ALL\nSELECT [__$start_lsn] AS [s], CAST(0 AS int) AS [c], [__$seqval] AS [q], [__$operation] AS [o], 1 AS [t], CAST(NULL AS int), CAST(NULL AS int), [k].ToString() FROM [cdc].[dbo_b_CT] WHERE [__$start_lsn] > @p3 AND [__$start_lsn] <= @p4",

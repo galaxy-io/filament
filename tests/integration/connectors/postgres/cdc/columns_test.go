@@ -62,7 +62,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 	}
 
 	initial := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"cdc_columns"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_columns", Resources: []string{"cdc_columns"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := batchColumns(t, initial, "cdc_columns"); strings.Join(got, ",") != "id,name" {
@@ -71,7 +71,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 	if got := publishedColumns(t, pg, "filament_test_columns", "cdc_columns"); strings.Join(got, ",") != "id,name" {
 		t.Fatalf("publication columns = %v, want id,name", got)
 	}
-	first := testutil.StreamCheckpoint(t, initial.Records, "cdc_columns")
+	first := initial.Positions
 
 	if _, err := pg.Pool().Exec(ctx, `
 		INSERT INTO cdc_columns VALUES (2, 'Grace', 'hidden');
@@ -80,7 +80,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{Resources: []string{"cdc_columns"}, Checkpoints: map[string]filament.Checkpoint{"cdc_columns": first}}); err != nil {
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{StreamID: "test_columns", Resources: []string{"cdc_columns"}, Positions: first}); err != nil {
 		t.Fatal(err)
 	}
 	records := testutil.DataRecords(changes.Records)
@@ -90,7 +90,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 	if got := batchColumns(t, changes, "cdc_columns"); strings.Join(got, ",") != "id,name" {
 		t.Fatalf("WAL columns = %v, want id,name", got)
 	}
-	second := testutil.StreamCheckpoint(t, changes.Records, "cdc_columns")
+	second := changes.Positions
 
 	// Clearing the selection restores every column on the stream's publication.
 	if err := src.SelectColumns(nil); err != nil {
@@ -100,7 +100,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	widened := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, widened, filament.ChangeExtractOpts{Resources: []string{"cdc_columns"}, Checkpoints: map[string]filament.Checkpoint{"cdc_columns": second}}); err != nil {
+	if err := testutil.Drain(ctx, src, widened, testutil.DrainOptions{StreamID: "test_columns", Resources: []string{"cdc_columns"}, Positions: second, Pending: []string{"cdc_columns"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := publishedColumns(t, pg, "filament_test_columns", "cdc_columns"); strings.Join(got, ",") != "id,name,secret" {
@@ -109,7 +109,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 	if got := batchColumns(t, widened, "cdc_columns"); strings.Join(got, ",") != "id,name,secret" {
 		t.Fatalf("widened columns = %v", got)
 	}
-	third := testutil.StreamCheckpoint(t, widened.Records, "cdc_columns")
+	third := widened.Positions
 
 	// The publication is this stream's own, so a narrower selection narrows it.
 	if err := src.SelectColumns(map[string][]string{"cdc_columns": {"id"}}); err != nil {
@@ -119,7 +119,7 @@ func TestPostgresCDCColumnSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	narrowed := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, narrowed, filament.ChangeExtractOpts{Resources: []string{"cdc_columns"}, Checkpoints: map[string]filament.Checkpoint{"cdc_columns": third}}); err != nil {
+	if err := testutil.Drain(ctx, src, narrowed, testutil.DrainOptions{StreamID: "test_columns", Resources: []string{"cdc_columns"}, Positions: third, Pending: []string{"cdc_columns"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := publishedColumns(t, pg, "filament_test_columns", "cdc_columns"); strings.Join(got, ",") != "id" {
@@ -151,15 +151,15 @@ func TestPostgresCDCColumnSelectionWithReplicaIdentityFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"cdc_full_columns"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_full_columns", Resources: []string{"cdc_full_columns"}}); err != nil {
 		t.Fatal(err)
 	}
-	first := testutil.StreamCheckpoint(t, initial.Records, "cdc_full_columns")
+	first := initial.Positions
 	if _, err := pg.Pool().Exec(ctx, `UPDATE cdc_full_columns SET name = 'Ada L' WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
 	changes := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{Resources: []string{"cdc_full_columns"}, Checkpoints: map[string]filament.Checkpoint{"cdc_full_columns": first}}); err != nil {
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{StreamID: "test_full_columns", Resources: []string{"cdc_full_columns"}, Positions: first}); err != nil {
 		t.Fatal(err)
 	}
 	// Postgres refuses a column list on a REPLICA IDENTITY FULL table, so the
@@ -192,7 +192,7 @@ func TestPostgresCDCPublicationMustCoverSelection(t *testing.T) {
 	if err := src.SelectColumns(map[string][]string{"cdc_narrow": {"id", "name"}}); err != nil {
 		t.Fatal(err)
 	}
-	err := src.ExtractChanges(ctx, &testutil.CollectSink{}, filament.ChangeExtractOpts{Resources: []string{"cdc_narrow"}})
+	err := testutil.Drain(ctx, src, &testutil.CollectSink{}, testutil.DrainOptions{StreamID: "test_narrow", Resources: []string{"cdc_narrow"}})
 	if err == nil || !strings.Contains(err.Error(), "does not publish every selected column") {
 		t.Fatalf("narrower publication must be refused, got %v", err)
 	}
@@ -264,7 +264,7 @@ func TestPostgresCDCColumnSelectionKeepsIndexIdentityWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{"cdc_index_identity"}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "test_index_identity", Resources: []string{"cdc_index_identity"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := publishedColumns(t, pg, "filament_test_index_identity", "cdc_index_identity"); strings.Join(got, ",") != "id,code,secret" {
@@ -274,9 +274,9 @@ func TestPostgresCDCColumnSelectionKeepsIndexIdentityWritable(t *testing.T) {
 	if _, err := pg.Pool().Exec(ctx, `UPDATE cdc_index_identity SET secret = 'changed' WHERE id = 1`); err != nil {
 		t.Fatalf("application write blocked by the publication: %v", err)
 	}
-	first := testutil.StreamCheckpoint(t, initial.Records, "cdc_index_identity")
+	first := initial.Positions
 	changes := &testutil.CollectSink{}
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{Resources: []string{"cdc_index_identity"}, Checkpoints: map[string]filament.Checkpoint{"cdc_index_identity": first}}); err != nil {
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{StreamID: "test_index_identity", Resources: []string{"cdc_index_identity"}, Positions: first}); err != nil {
 		t.Fatal(err)
 	}
 	if got := batchColumns(t, changes, "cdc_index_identity"); strings.Join(got, ",") != "id,secret" {

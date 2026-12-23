@@ -8,13 +8,12 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
-	"github.com/galaxy-io/filament/checkpoint"
 	pgsource "github.com/galaxy-io/filament/connectors/postgres/source"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
 	"github.com/galaxy-io/filament/tests/testcontainers"
 )
 
-func TestReproSeqTie(t *testing.T) {
+func TestBoundedResumeAfterMultirowCommit(t *testing.T) {
 	pg := testcontainers.SharedPostgresCDC(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -31,40 +30,30 @@ func TestReproSeqTie(t *testing.T) {
 	defer func() { _ = src.Teardown(context.Background()) }()
 	initial := &testutil.CollectSink{}
 	defer initial.Release()
-	if err := src.ExtractChanges(ctx, initial, filament.ChangeExtractOpts{Resources: []string{resource}}); err != nil {
+	if err := testutil.Drain(ctx, src, initial, testutil.DrainOptions{StreamID: "seq_tie", Resources: []string{resource}}); err != nil {
 		t.Fatal(err)
 	}
-	start := testutil.StreamCheckpoint(t, initial.Records, resource)
+	start := initial.Positions
 	if _, err := pg.Pool().Exec(ctx, `INSERT INTO repro_tie VALUES (1), (2), (3)`); err != nil {
 		t.Fatal(err)
 	}
 	changes := &testutil.CollectSink{}
 	defer changes.Release()
-	if err := src.ExtractChanges(ctx, changes, filament.ChangeExtractOpts{
-		Resources: []string{resource}, Checkpoints: map[string]filament.Checkpoint{resource: start},
+	if err := testutil.Drain(ctx, src, changes, testutil.DrainOptions{
+		StreamID:  "seq_tie",
+		Resources: []string{resource}, Positions: start,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if rows := testutil.DataRecords(changes.Records); len(rows) != 3 {
 		t.Fatalf("got %d rows, want 3", len(rows))
 	}
-	mark := testutil.StreamCheckpoint(t, changes.Records, resource)
-	// A drain can be folded before an earlier batch completes. Fold all rows
-	// after the drain to exercise the emitter's out-of-order completion path.
-	var folded filament.Checkpoint = mark
-	for _, rec := range changes.Records {
-		if !rec.Drained {
-			folded = checkpoint.MergeStream(folded, checkpoint.NewStreamDelta(resource, rec.LSN, rec.Seq))
-		}
-	}
-	wantLSN, _, _ := checkpoint.ParseStream(mark)
-	if gotLSN, _, _ := checkpoint.ParseStream(folded); gotLSN != wantLSN {
-		t.Fatalf("folded cursor regressed from %s to %s", wantLSN, gotLSN)
-	}
+	mark := changes.Positions
 	idle := &testutil.CollectSink{}
 	defer idle.Release()
-	if err := src.ExtractChanges(ctx, idle, filament.ChangeExtractOpts{
-		Resources: []string{resource}, Checkpoints: map[string]filament.Checkpoint{resource: folded},
+	if err := testutil.Drain(ctx, src, idle, testutil.DrainOptions{
+		StreamID:  "seq_tie",
+		Resources: []string{resource}, Positions: mark,
 	}); err != nil {
 		t.Fatal(err)
 	}
