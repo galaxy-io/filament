@@ -3,6 +3,7 @@ package transform
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -154,5 +155,32 @@ func TestCompareBoundedDecimalUsesArrow(t *testing.T) {
 	defer out.Release()
 	if gt, eq := boolText(out, "gt"), boolText(out, "eq"); gt[0] != "true" || eq[0] != "false" || gt[1] != "false" || eq[1] != "true" {
 		t.Fatalf("gt=%v eq=%v", gt, eq)
+	}
+}
+
+func TestFloatComparisonLiteralFit(t *testing.T) {
+	for _, tc := range []struct {
+		typ   rowmodel.LogicalType
+		value any
+		fits  bool
+	}{
+		{rowmodel.LogicalFloat32, int64(1 << 24), true},
+		{rowmodel.LogicalFloat32, int64(1<<24 + 1), false},
+		{rowmodel.LogicalFloat32, int64(-1<<24 - 2), true},
+		{rowmodel.LogicalFloat64, int64(1<<53 + 1), false},
+		{rowmodel.LogicalFloat64, int64(1<<53 + 2), true},
+		{rowmodel.LogicalFloat64, int64(math.MaxInt64), false},
+		{rowmodel.LogicalFloat64, int64(math.MinInt64), true},
+		{rowmodel.LogicalFloat32, 1.25, true},
+		{rowmodel.LogicalFloat32, 0.1, false},
+		{rowmodel.LogicalFloat32, 1e40, false},
+		{rowmodel.LogicalFloat32, -1e-50, false},
+	} {
+		schema := rowmodel.Schema{Resource: "items", Fields: []rowmodel.Field{{Name: "a", Logical: tc.typ}}}
+		eq := Expr{Fn: "eq", Args: []Expr{{Col: "a"}, {Lit: tc.value}}}
+		def := &Definition{Version: 1, Resources: map[string]Resource{"items": {Steps: []Step{{Compute: map[string]Expr{"same": eq}}}}}}
+		if _, err := Compile(def, schema); (err == nil) != tc.fits {
+			t.Errorf("%v == %v: fits %v, got %v", tc.typ, tc.value, tc.fits, err)
+		}
 	}
 }
