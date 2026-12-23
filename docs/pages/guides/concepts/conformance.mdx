@@ -117,8 +117,8 @@ resource instead.
 A sink with no profile takes no part. Conformance then leaves the batch as the
 source produced it.
 
-A source nulls a value its own column type cannot carry and counts it the
-same way. A MySQL `TIME` outside the day is one, counted under `time.range`.
+MySQL emits signed `TIME` durations. A sink limited to time of day counts
+durations outside its range under `time.range` and stores them as null.
 
 A source's profile only removes work. PostgreSQL, MySQL and SQL Server declare
 what they can emit, so a column the sink holds in full is never scanned. A
@@ -139,7 +139,7 @@ never fire for those columns.
 | Databricks Zerobus | Up to 38 digits, wider as text | Kept | Year 1 to 9999 | Before 24:00, stored as text |
 | Iceberg | Up to 38 digits, no `NaN` or infinity. No declared precision lands as `decimal(38,9)` | Kept | Any | Before 24:00 |
 | MotherDuck | Up to 38 digits, wider as text | Kept | Any date, timestamps from year -290307 | Before 24:00 |
-| MySQL | Up to 65 digits and 30 fraction digits, no `NaN` or infinity | Null | Year 1 to 9999 | 00:00 to 838:59:59 |
+| MySQL | Up to 65 digits and 30 fraction digits, no `NaN` or infinity | Null | Year 1 to 9999 | -838:59:59 to 838:59:59 |
 | PostgreSQL | Up to 1000 digits or no declared precision, with `NaN`. Infinity from Postgres 14 | Kept | From 4713 BC | Through 24:00 |
 | Redshift | Up to 38 digits and 37 fraction digits, wider as text | Kept | 4713 BC to 294276 AD | Before 24:00 |
 | Snowflake | Up to 38 digits and 37 fraction digits, wider as text | Kept | Year 1 to 9999 | Before 24:00 |
@@ -148,8 +148,8 @@ never fire for those columns.
 | S3 or GCS in Parquet | Any | Kept | Any | Any |
 
 PostgreSQL, Iceberg and the last two rows also keep the `infinity` and
-`-infinity` dates and timestamps a Postgres source can emit. Every other sink
-stores them as null and counts them under `temporal.range`.
+`-infinity` dates and timestamps a Postgres source can emit. MotherDuck keeps both date infinities.
+Unsupported infinities land as null and count toward `temporal.range`.
 
 Text, JSON, UUID and bytes have their own bounds.
 

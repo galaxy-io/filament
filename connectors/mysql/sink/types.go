@@ -194,7 +194,7 @@ func (d decimalStorage) ForField(_ string, source, live rowmodel.Field) conform.
 // typeProfile is what MySQL's types hold short of the engine's: a decimal of
 // at most 65 digits and 30 fraction digits with a declared precision, no
 // float special values, and the calendar above. A TIME reaches 838:59:59,
-// and the sink writes none before midnight. Text is valid UTF-8, a JSON
+// in either direction from zero. Text is valid UTF-8, a JSON
 // column parses its document and a UUID lands in a char(36).
 var typeProfile = func() conform.Profile {
 	calendar := conform.Temporal{
@@ -210,7 +210,7 @@ var typeProfile = func() conform.Profile {
 		rowmodel.LogicalFloat32:     {conform.Float{}, conform.Number{}},
 		rowmodel.LogicalFloat64:     {conform.Float{}, conform.Number{}},
 		rowmodel.LogicalDate:        {calendar, conform.Resolution{}},
-		rowmodel.LogicalTime:        {conform.Time{Max: maxTime}, conform.Resolution{}},
+		rowmodel.LogicalTime:        {conform.Time{Min: -maxTime, Max: maxTime}, conform.Resolution{}},
 		rowmodel.LogicalTimestamp:   {calendar, conform.Resolution{}},
 		rowmodel.LogicalTimestampTZ: {calendar, conform.Resolution{}},
 		rowmodel.LogicalString:      {text},
@@ -278,7 +278,12 @@ func textFor(f arrow.Field) valueFn {
 		}
 	case arrow.TIME64:
 		return func(dst []byte, col arrow.Array, i int) []byte {
-			return arrowtext.AppendTimeOfDay(dst, int64(col.(*array.Time64).Value(i)))
+			us := int64(col.(*array.Time64).Value(i))
+			if us < 0 {
+				dst = append(dst, '-')
+				us = -us
+			}
+			return arrowtext.AppendTimeOfDay(dst, us)
 		}
 	case arrow.TIMESTAMP:
 		return func(dst []byte, col arrow.Array, i int) []byte {
