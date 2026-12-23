@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/modules/identity"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/galaxy-io/filament"
@@ -25,7 +26,6 @@ import (
 	"github.com/galaxy-io/filament/eventbus/host"
 	"github.com/galaxy-io/filament/eventbus/inproc"
 	"github.com/galaxy-io/filament/events"
-	"github.com/galaxy-io/filament/identity"
 	"github.com/galaxy-io/filament/internal/modules/engine"
 	"github.com/galaxy-io/filament/internal/modules/orchestrator"
 	"github.com/galaxy-io/filament/internal/modules/streamjanitor"
@@ -308,7 +308,7 @@ func (h *harness) fail(t *testing.T, ctx context.Context, pipelineID, token stri
 // setup returns a harness with one CDC pipeline and its source connection.
 func setup(t *testing.T) (context.Context, *harness, string, string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(identity.WithTenant(t.Context(), filament.DefaultTenantID), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(identity.WithTenant(t.Context(), string(filament.DefaultTenantID)), 5*time.Minute)
 	t.Cleanup(cancel)
 	h, sourceDSN, sinkDSN := newHarness(t, ctx)
 	pipelineID, connectionID := h.pipeline(t, ctx, sourceDSN, sinkDSN)
