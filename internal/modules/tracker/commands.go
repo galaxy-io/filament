@@ -154,6 +154,9 @@ func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
 			}
 		}
 	}
+	if err := m.resetStreams(ctx, env); err != nil {
+		return err
+	}
 	var pipeline string
 	var queued time.Duration
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {

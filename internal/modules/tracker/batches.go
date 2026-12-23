@@ -148,6 +148,23 @@ func (m *Module) foldChanges(ctx context.Context, env events.Envelope, seq uint6
 // so a tracker restart can drop them; the run's terminal fact carries the
 // engine's totals and corrects the stored ones.
 func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64, d events.BatchWrittenEvent) error {
+	// A stream position folds first and is saved under the run before anything
+	// is deduped, so a failed save naks the fact and the redelivery folds it
+	// again with its totals still uncounted. Every other cursor folds after the
+	// totals are saved, because a fold that consumed its completion before a
+	// failed totals save would not persist it when the fact is redelivered.
+	m.rememberBoundary(env, d.CheckpointPolicy)
+	var (
+		cp      filament.Checkpoint
+		persist bool
+	)
+	stream := isStreamDelta(d.Checkpoint)
+	if stream {
+		var err error
+		if cp, persist, err = m.foldStreamDurably(ctx, env, d.Checkpoint); err != nil {
+			return err
+		}
+	}
 	f := m.fold(runKey{env.Tenant, env.Run})
 	next, due := f.nextBatch(env, seq, m.clock())
 	next.records += d.Records
@@ -170,8 +187,10 @@ func (m *Module) foldBatch(ctx context.Context, env events.Envelope, seq uint64,
 		f.hw = max(f.hw, seq)
 	}
 
-	m.rememberBoundary(env, d.CheckpointPolicy)
-	if cp, persist := m.foldCursor(ctx, env, d.Checkpoint); cp != nil && persist {
+	if !stream {
+		cp, persist = m.foldCursor(ctx, env, d.Checkpoint)
+	}
+	if cp != nil && persist {
 		// Totals reach the store before the cursor that covers them.
 		if err := m.flushTotals(ctx, env.Tenant, env.Run); err != nil {
 			return err

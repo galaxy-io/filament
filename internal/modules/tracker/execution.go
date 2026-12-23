@@ -19,6 +19,8 @@ const maxExecutionModes = 4096
 type runInfo struct {
 	mode     filament.ExecutionMode
 	pipeline string
+	// route is the part of the request that keys the run's checkpoints.
+	route filament.RunRequest
 }
 
 func (m *Module) executionMode(ctx context.Context, tenant filament.TenantID, run filament.RunID) (filament.ExecutionMode, error) {
@@ -46,7 +48,11 @@ func (m *Module) runInfo(ctx context.Context, tenant filament.TenantID, run fila
 	if err != nil {
 		return runInfo{}, false, err
 	}
-	info = runInfo{mode: state.Request.Options.Execution.Normalize(), pipeline: state.Request.PipelineID}
+	info = runInfo{
+		mode:     state.Request.Options.Execution.Normalize(),
+		pipeline: state.Request.PipelineID,
+		route:    routeOf(state.Request),
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.modes == nil {
