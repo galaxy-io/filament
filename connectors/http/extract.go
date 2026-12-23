@@ -300,7 +300,7 @@ func (c *Connector) newTracker(res manifest.Resource, stateResource string) (*in
 	}
 	spec := *res.Incremental
 	if field, ok := manifest.IncrementalCursorField(res); ok {
-		spec.CursorPath = field.Path
+		spec.CursorPath, spec.CursorUnit = field.Path, field.Unit
 	}
 	if lookback, ok := c.incrementalLookbacks[stateResource]; ok {
 		spec.OverlapSeconds = lookback
