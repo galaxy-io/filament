@@ -19,6 +19,7 @@ import type {
   PipelineNodeConfig,
   PipelineNodeConfigState,
 } from "@/pages/pipelines/components/node/types";
+import { PIPELINE_SCHEMA_POLICY_FIELD } from "@/pages/pipelines/components/schema/constants";
 
 import { createGetAlchemyFunctionInput, useGetAlchemyFunctionQuery } from "@/api/queries/alchemy";
 import { createGetConnectorInput, useGetConnectorQuery } from "@/api/queries/connectors";
@@ -28,6 +29,7 @@ export const usePipelineNodeConfig = (
   kind: ConnectorKind,
   config: PipelineNodeConfig,
   defaultSchema?: string,
+  hasSchemaRules = false,
 ): PipelineNodeConfigState => {
   const { data } = useGetConnectorQuery({
     input: createGetConnectorInput(connection?.connector ?? "", kind),
@@ -72,6 +74,10 @@ export const usePipelineNodeConfig = (
       : undefined;
   const values = { ...connection?.config, ...schemaDefaults, ...config };
   const displayValue = { ...getFieldDefaults(allFields, values), ...values };
-  const fields = scopedFields.filter((field) => isFieldVisible(field, displayValue));
+  const fields = scopedFields.filter(
+    (field) =>
+      isFieldVisible(field, displayValue) &&
+      !(hasSchemaRules && field.name === PIPELINE_SCHEMA_POLICY_FIELD),
+  );
   return { scopedFields, fields, displayValue };
 };

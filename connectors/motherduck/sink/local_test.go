@@ -20,6 +20,20 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func TestLocalIdentifierMatching(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "names.duckdb")
+	queryLocal(t, path, `CREATE TABLE "ÄOrders" (upper_id BIGINT PRIMARY KEY)`)
+	queryLocal(t, path, `CREATE TABLE "äOrders" (lower_id BIGINT PRIMARY KEY)`)
+	s := openLocalSink(t, ctx, path, "names", writePolicy(filament.WriteAppend, nil), 1, integrationSchema())
+	for name, want := range map[string]string{"Äorders": "upper_id", "äORDERS": "lower_id"} {
+		live, err := s.DestinationColumns(ctx, name)
+		if err != nil || len(live.Fields) != 1 || live.Fields[0].Name != want || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != want {
+			t.Fatalf("%s: %+v %v", name, live, err)
+		}
+	}
+}
+
 func TestLocalAppendIntegration(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "append.duckdb")
@@ -27,6 +41,10 @@ func TestLocalAppendIntegration(t *testing.T) {
 	policy := writePolicy(filament.WriteAppend, nil)
 	sink := openLocalSink(t, ctx, path, "append-run", policy, 1, schema)
 
+	live, err := sink.DestinationColumns(ctx, "EvEnTs")
+	if err != nil || len(live.Fields) != len(schema.Fields) {
+		t.Fatalf("live columns: %+v, %v", live, err)
+	}
 	batch := integrationBatch(t, schema, "events", 1, 2505)
 	defer batch.Release()
 	receipt, err := sink.Apply(ctx, batch, filament.ApplyOptions{Policy: policy})

@@ -17,6 +17,7 @@ import (
 	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/streamkit"
 	"github.com/galaxy-io/filament/telemetry"
+	"github.com/galaxy-io/filament/transform"
 )
 
 // DefaultLeaseTTL bounds worker ownership between renewals.
@@ -28,8 +29,11 @@ const DefaultDrainTimeout = 30 * time.Second
 // ContinuousConfig configures an admitted serial attempt. RunOne handles only
 // bounded runs. Write intent is resolved by the shared stream planner. Schemas default to the configured source.
 type ContinuousConfig struct {
+	conformance    *pipeline.Conformance
 	messagePolicy  schema.Policy
 	messageSchemas map[string]schema.MessageLayout
+	transform      *transform.Definition
+	contracts      transform.Contracts
 	Bus            eventbus.Bus
 	Log            filament.Logger
 	Metrics        *telemetry.Set
@@ -50,6 +54,10 @@ type ContinuousConfig struct {
 	truncates bool
 	// MaxEpochs bounds integration runs; zero runs until stopped or canceled.
 	MaxEpochs int
+	// Functions backs alchemy steps in Spec.Transform; nil fails a stream
+	// that calls one.
+	Functions     transform.FunctionService
+	FunctionBatch pipeline.FunctionBatch
 }
 
 // errShutdown ends an attempt whose worker was asked to stop during startup or
@@ -162,7 +170,7 @@ func RunContinuous(ctx context.Context, cfg ContinuousConfig) (result error) {
 	if err := prepareContinuousSchemas(readCtx, &cfg, state); err != nil {
 		return stop.interrupted(runCtx, err)
 	}
-	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg)})
+	session, err = openContinuousStream(readCtx, cfg, filament.StreamOpenOpts{Tenant: spec.Tenant, MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: schema.CloneMessageLayouts(cfg.messageSchemas), ReportResourceError: continuousResourceErrorReporter(cfg, lease), SourceConnectionID: spec.SourceConnectionID, CheckAuthority: func(c context.Context) error { return cfg.Store.RenewLease(c, lease, cfg.LeaseTTL) }, Resources: spec.Resources, CommittedPositions: state.CommittedPositions.Clone(), Membership: state.Membership, MembershipRevision: state.MembershipRevision, Attempt: lease.Attempt, Retains: retainedResources(cfg), Appends: appendedResources(cfg), PartialUpdates: partialUpdateResources(cfg)})
 	if err != nil {
 		return stop.interrupted(runCtx, err)
 	}
@@ -300,6 +308,7 @@ func publishCertified(cfg ContinuousConfig, dst filament.Sink, receipts []filame
 	cfg.pipelineEvents.certified()
 	publishCommitBytes(cfg.events, dst)
 	for _, receipt := range receipts {
+		cfg.events.confirmPrepared(receipt.Resource)
 		emit(cfg.events, events.CheckpointSaved, receipt.Resource, events.CheckpointSavedEvent{})
 	}
 }
@@ -325,6 +334,12 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 	if state.LastEpoch != nil {
 		epoch = state.LastEpoch.Epoch + 1
 	}
+	// evidence follows the store's evidence snapshot, advanced by each
+	// certified epoch, so every Begin resumes from what is durable.
+	evidence := newAttemptEvidence(state.CommittedEvidence)
+	// A replay only happens as an attempt starts, so whether it repeats is
+	// decided once, from the state the session opened with.
+	repeats := replayRepeats(cfg.Source.Spec(), state, spec.Resources)
 	for count := 0; cfg.MaxEpochs == 0 || count < cfg.MaxEpochs; count++ {
 		if stop.stopping.Load() {
 			return nil
@@ -336,7 +351,7 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		if err := p.BindEpoch(ref); err != nil {
 			return err
 		}
-		if err := dst.Begin(runCtx); err != nil {
+		if err := beginEpoch(runCtx, spec, dst, evidence, repeats); err != nil {
 			return err
 		}
 		*activeEpoch = &ref
@@ -361,8 +376,8 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		// Check source coverage before making destination effects durable.
 		// SealEpoch has verified every Apply receipt. Commit confirms durability
 		// for those exact writes; source epoch identity stays inside the runner.
-		for resource, total := range proof.Resources() {
-			commit.Certificate.Receipts = append(commit.Certificate.Receipts, filament.EpochReceipt{Resource: resource, Rows: total.Rows, Bytes: total.Bytes})
+		if commit.Certificate.Receipts, err = epochReceipts(spec, dst, proof.Resources()); err != nil {
+			return err
 		}
 		if err := commit.ValidateCompletion(cfg.Codecs); err != nil {
 			return err
@@ -385,13 +400,16 @@ func runEpochs(runCtx, readCtx context.Context, cfg ContinuousConfig, p *pipelin
 		}
 		// Publish only certified progress, never tentative Apply results. A lost
 		// commit response verified above has the same durable outcome.
+		evidence.certify(commit.Certificate.Receipts)
 		publishCertified(cfg, dst, commit.Certificate.Receipts)
 		// Historical lookup alone does not authorize acknowledgement.
 		if err := cfg.Store.RenewLease(runCtx, lease, cfg.LeaseTTL); err != nil {
 			return err
 		}
-		if err := session.Acknowledge(runCtx, coverage); err != nil {
-			return err
+		// The epoch is certified, so a shutdown that cuts the acknowledgement
+		// short loses nothing: the next attempt acknowledges durable progress.
+		if err := session.Acknowledge(readCtx, coverage); err != nil {
+			return stop.interrupted(runCtx, err)
 		}
 		measureBaselines(runCtx, cfg, coverage, time.Now())
 		if len(coverage.Activated) > 0 {
@@ -429,18 +447,70 @@ func ensureContinuousSchemas(runCtx context.Context, cfg *ContinuousConfig) erro
 		return nil
 	} // Message schemas are complete only after the epoch probe.
 	if schemaSink, ok := cfg.Sink.(filament.Schematized); ok {
-		audit := continuousAudit(cfg.Spec)
 		for _, resource := range cfg.Spec.Resources {
-			shaped, err := auditSchema(cfg.Schemas[resource], audit.CDC, audit.CDCAppend)
+			shaped, err := continuousSinkSchema(cfg, resource, cfg.Schemas[resource])
+			if errors.Is(err, errPlannedTransform) {
+				// A discovery schema may lack columns the first batch infers. The
+				// pipeline compiles the transform against the actual layout and
+				// prepares the destination before that resource's first write.
+				continue
+			}
 			if err != nil {
 				return err
 			}
 			destination, model := destinationSchema(resource, shaped, cfg.Spec.WritePolicies)
-			if err := schemaSink.EnsureSchema(runCtx, destination, model); err != nil {
+			if err := prepareDestination(runCtx, cfg.events, schemaSink, cfg.conformance, resource, destination, cfg.Schemas[resource], model); err != nil {
 				return err
 			}
 		}
 	}
+	return nil
+}
+
+// errPlannedTransform reports a transform that does not compile against a
+// resource's planned schema.
+var errPlannedTransform = errors.New("transform does not compile against the planned schema")
+
+// continuousSinkSchema is the layout a resource lands in: the source schema,
+// through the stream's transform when it names the resource, then shaped with
+// CDC history and lineage the way the pipeline builds every batch.
+func continuousSinkSchema(cfg *ContinuousConfig, resource string, source rowmodel.Schema) (rowmodel.Schema, error) {
+	audit := continuousAudit(cfg.Spec)
+	if cfg.transform != nil {
+		if _, ok := cfg.transform.Resources[resource]; ok {
+			if source.Resource == "" {
+				source.Resource = resource
+			}
+			// The source has already narrowed the schema to the selection.
+			plan, err := transform.Compile(cfg.transform, rowmodel.InputFor(source, nil, audit.CDC), transform.WithContracts(cfg.contracts))
+			if err != nil {
+				return rowmodel.Schema{}, fmt.Errorf("%w: %q: %w", errPlannedTransform, resource, err)
+			}
+			source = plan.Schema()
+		}
+	}
+	shaped, err := auditSchema(source, audit.CDC, audit.CDCAppend)
+	if err != nil {
+		return rowmodel.Schema{}, err
+	}
+	return landedSchema(cfg.conformance, resource, shaped)
+}
+
+// prepareContinuousTransform parses the stream's transform and resolves the
+// alchemy contracts it calls, once per attempt, before any destination effect.
+func prepareContinuousTransform(ctx context.Context, cfg *ContinuousConfig) error {
+	if cfg.Spec.Transform == "" {
+		return nil
+	}
+	def, err := transform.Parse([]byte(cfg.Spec.Transform))
+	if err != nil {
+		return telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err))
+	}
+	contracts, err := resolveContracts(ctx, cfg.Spec.Tenant, cfg.Functions, def, cfg.Spec.Resources)
+	if err != nil {
+		return telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err))
+	}
+	cfg.transform, cfg.contracts = def, contracts
 	return nil
 }
 
@@ -462,6 +532,32 @@ func retainedResources(cfg ContinuousConfig) map[string]bool {
 		retained[resource] = true
 	}
 	return retained
+}
+
+// partialUpdateResources negotiates locally with the executing sink. A
+// transform must never evaluate a null placeholder as a column value.
+func partialUpdateResources(cfg ContinuousConfig) map[string]bool {
+	caps := cfg.Sink.Spec().Capabilities
+	var allowed map[string]bool
+	for _, name := range cfg.Spec.Resources {
+		policy, ok := cfg.Spec.WritePolicies[name]
+		if !ok {
+			policy = cfg.Spec.WritePolicies[""]
+		}
+		if !caps.SupportsPartialUpdates(policy.Capability.Mode) {
+			continue
+		}
+		if cfg.transform != nil {
+			if _, ok := cfg.transform.Resources[name]; ok {
+				continue
+			}
+		}
+		if allowed == nil {
+			allowed = make(map[string]bool)
+		}
+		allowed[name] = true
+	}
+	return allowed
 }
 
 // appendedResources names the resources written to an append destination.
@@ -489,7 +585,12 @@ func continuousReason(err error) string {
 	return err.Error()
 }
 
+// prepareContinuousConnectors prepares the transform, then configures the
+// source and sink and plans the ingestion.
 func prepareContinuousConnectors(ctx context.Context, cfg *ContinuousConfig) (filament.IngestionPlan, error) {
+	if err := prepareContinuousTransform(ctx, cfg); err != nil {
+		return filament.IngestionPlan{}, err
+	}
 	if err := cfg.Source.Configure(ctx, filament.NewConfig(cfg.Spec.Source.Config)); err != nil {
 		return filament.IngestionPlan{}, err
 	}
@@ -510,8 +611,13 @@ func prepareContinuousConnectors(ctx context.Context, cfg *ContinuousConfig) (fi
 	}
 	cfg.Schemas = schemas
 	_, cfg.truncates = cfg.Sink.(filament.BaselineSink)
+	opened := cfg.Sink
 	cfg.Sink = newBoundarySink(cfg.Sink, cfg.NewSink)
 	if err := cfg.Sink.Open(ctx, sinkSpec); err != nil {
+		return filament.IngestionPlan{}, err
+	}
+	cfg.conformance = conformanceFor(cfg.Spec, cfg.Source, opened)
+	if err := loadDestinations(ctx, cfg.conformance, opened, cfg.Spec, nil); err != nil {
 		return filament.IngestionPlan{}, err
 	}
 	return plan, nil
@@ -546,22 +652,22 @@ func continuousAudit(spec filament.RunSpec) pipeline.AuditConfig {
 func newContinuousPipeline(cfg *ContinuousConfig, ordering filament.Ordering) (*pipeline.Pipeline, error) {
 	spec := cfg.Spec
 	audit := continuousAudit(spec)
-	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit}
+	pipelineConfig := pipeline.Config{MessageSchemaPolicy: cfg.messagePolicy, MessageSchemas: cfg.messageSchemas, Tenant: spec.Tenant, Run: spec.Run, Sink: cfg.Sink, WritePolicies: spec.WritePolicies, Options: spec.Options, Log: cfg.Log, Audit: &audit, Conformance: cfg.conformance, Transform: cfg.transform, Contracts: cfg.contracts, Functions: cfg.Functions, FunctionBatch: cfg.FunctionBatch}
 	if schemaSink, ok := cfg.Sink.(filament.Schematized); ok {
-		// The pipeline hands over the shaped layout, so compare against the
-		// planned schema shaped the same way.
+		// The pipeline hands over the layout the sink receives, so compare
+		// against the planned schema transformed and shaped the same way.
 		pipelineConfig.PrepareSchema = func(ctx context.Context, resource string, schema rowmodel.Schema) error {
 			if planned, ok := cfg.Schemas[resource]; cfg.messagePolicy == "" && ok {
-				shaped, err := auditSchema(planned, audit.CDC, audit.CDCAppend)
-				if err != nil {
+				shaped, err := continuousSinkSchema(cfg, resource, planned)
+				if err != nil && !errors.Is(err, errPlannedTransform) {
 					return err
 				}
-				if shaped.Equal(schema) {
+				if err == nil && shaped.Equal(schema) {
 					return nil
 				}
 			}
 			destination, actual := destinationSchema(resource, schema, spec.WritePolicies)
-			return schemaSink.EnsureSchema(ctx, destination, actual)
+			return prepareDestination(ctx, cfg.events, schemaSink, cfg.conformance, resource, destination, cfg.Schemas[resource], actual)
 		}
 	}
 	if cfg.events != nil {
@@ -575,6 +681,7 @@ func emitContinuousStarted(cfg ContinuousConfig) {
 	spec := cfg.Spec
 	if cfg.events != nil {
 		emit(cfg.events, events.RunStarted, "", events.RunStartedEvent{})
+		emitPendingTables(cfg.events, spec)
 		for _, resource := range spec.Resources {
 			emit(cfg.events, events.ResourceStarted, resource, events.ResourceStartedEvent{})
 		}

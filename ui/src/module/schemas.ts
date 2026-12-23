@@ -13,7 +13,6 @@ import {
   ObservabilityUsageView,
 } from "@/pages/observability/types";
 import { PipelineCanvasView } from "@/pages/pipelines/canvas/types";
-import { SettingsTeamView } from "@/pages/settings/types";
 
 import { Flow } from "@/module/types";
 
@@ -48,13 +47,6 @@ export type FilamentFlowSeed = Omit<
   FilamentLayoutSearch,
   "flow" | "connectionId" | "alchemyRequest" | "alchemyFunctionId" | "alchemyFunctionVersion"
 >;
-
-export const teamSearchSchema = z.object({
-  view: z.enum(SettingsTeamView).optional().catch(undefined),
-  inviteToken: z.string().optional().catch(undefined),
-});
-
-export type TeamSearch = z.infer<typeof teamSearchSchema>;
 
 export const observabilitySearchSchema = z.object({
   timeframe: z.enum(ObservabilityTimeframe).optional().catch(undefined),

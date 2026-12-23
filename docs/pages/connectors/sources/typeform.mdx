@@ -9,7 +9,25 @@ Connector ID `typeform`
 
 The Typeform source reads account details, workspaces, form definitions, and submissions from Typeform. It uses an [HTTP manifest](/pages/connectors/building-a-connector/http-manifests). It has been verified against Typeform's official REST API documentation and validated against a live Typeform account. It targets the unversioned REST API.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Typeform** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-typeform.png" alt="The Typeform source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-typeform --source-connector typeform
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -19,6 +37,9 @@ The Typeform source reads account details, workspaces, form definitions, and sub
 Create a personal access token in **Account → Personal tokens** inside your Typeform settings. OAuth 2.0 access tokens with appropriate scopes (`forms:read`, `responses:read`, `workspaces:read`, `themes:read`, `webhooks:read`) are also accepted.
 
 ## Resources
+
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint | Parent |
 |---|---|---|
@@ -30,6 +51,8 @@ Create a personal access token in **Account → Personal tokens** inside your Ty
 | `themes` | `GET /themes` | |
 | `images` | `GET /images` | |
 | `webhooks` | `GET /forms/{form_id}/webhooks` | `forms` |
+
+</div>
 
 `account`, `workspaces`, `forms`, `form_details`, and `responses` are selected by default. `themes`, `images`, and `webhooks` are optional.
 
@@ -51,12 +74,21 @@ Create a personal access token in **Account → Personal tokens** inside your Ty
 
 ## Modes
 
+
 All resources use full reads. Typeform list endpoints do not provide filter watermarks for incremental synchronization across multiple parent forms. Use **full replace** write mode to capture updated form structures, newly submitted responses, and workspace changes.
 
-## Behavior
+## Go deeper
 
-- **Auth**: requests send the token as an HTTP Bearer credential in the `Authorization` header to the configured API host.
-- **Pagination**: `workspaces`, `forms`, and `themes` use page pagination requesting up to 200 items per page until `page_count` is reached. `responses` uses cursor pagination passing the last item's `response_id` into the `before` parameter with a page size of 100 until no further items return.
-- **Rate limiting**: throttled at 2 requests per second with a burst allowance of 5 requests to stay within Typeform fair use guidelines.
-- **Dependencies**: `form_details`, `responses`, and `webhooks` depend on `forms` to provide parent form IDs.
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Requests send the token as an HTTP Bearer credential in the `Authorization` header to the configured API host. |
+| **Pagination** | `workspaces`, `forms`, and `themes` use page pagination requesting up to 200 items per page until `page_count` is reached. `responses` uses cursor pagination passing the last item's `response_id` into the `before` parameter with a page size of 100 until no further items return. |
+| **Rate limiting** | Throttled at 2 requests per second with a burst allowance of 5 requests to stay within Typeform fair use guidelines. |
+| **Dependencies** | `form_details`, `responses`, and `webhooks` depend on `forms` to provide parent form IDs. |
 - The `raw` column preserves unmapped response fields as JSON.
+
+</Accordion>
+</AccordionGroup>

@@ -4,6 +4,7 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 
 import Button, { ButtonVariant } from "@galaxy-io/dls/buttons/Button";
+import { useOverlaySession } from "@galaxy-io/dls/hooks/useOverlaySession";
 import ErrorLayout from "@galaxy-io/dls/layout/ErrorLayout";
 import PendingLayout from "@galaxy-io/dls/layout/PendingLayout";
 import { ToastVariant } from "@galaxy-io/dls/toast/Toast";
@@ -33,8 +34,6 @@ import {
   useGetConnectionQuery,
   useUpdateConnectionMutation,
 } from "@/api/queries/connections";
-
-import { useOverlaySession } from "@/hooks/useOverlaySession";
 
 import { IS_DEBUG } from "@/constants";
 

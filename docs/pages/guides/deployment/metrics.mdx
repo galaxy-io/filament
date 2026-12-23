@@ -25,6 +25,8 @@ run. Set a tenant for the whole deployment as a resource attribute, for example
 | `filament.source.type`, `filament.sink.type` | The connector names |
 | `filament.resource.name` | The resource's name |
 | `filament.webhook.outcome` | How a webhook delivery was answered |
+| `filament.conformance.rule` | The conformance rule that altered a value, such as `decimal.nan` |
+| `filament.conformance.action` | What the rule did to the value. One of `null`, `round`, `truncate`, `strip` or `replace` |
 | `error.type` | Why something failed, from a fixed set per metric. See [Error types](#error-types) |
 
 An attribute that does not apply to a measurement is left off. `error.type` is
@@ -44,17 +46,17 @@ curly braces add no suffix. `filament.run.duration` becomes
 
 The control plane records these as runs move through their lifecycle.
 
-| Metric | Type | Unit | Attributes | What it measures |
-|---|---|---|---|---|
-| `filament.run.submissions` | Counter | `{run}` |  | Runs accepted and requested |
-| `filament.dispatches` | Counter | `{run}` |  | Runs handed to a worker |
-| `filament.dispatch.failures` | Counter | `{failure}` | `error.type` | Runs that could not be handed to a worker |
-| `filament.run.reaps` | Counter | `{run}` |  | Stale runs the reaper failed |
-| `filament.run.queue.duration` | Histogram | `s` | `filament.pipeline.id` | How long a run waited from submission to starting on a worker |
-| `filament.runs` | Counter | `{run}` | `filament.run.status`, `filament.source.type`, `filament.sink.type`, `filament.pipeline.id`, `error.type` | Runs that reached a terminal status |
-| `filament.run.duration` | Histogram | `s` | `filament.run.status`, `filament.pipeline.id`, `error.type` | How long a run took from start to its terminal status |
-| `filament.pipeline.last_success.time` | Gauge | `s` | `filament.pipeline.id` | When a pipeline's last run completed, as a Unix timestamp |
-| `filament.pipeline.last_failure.time` | Gauge | `s` | `filament.pipeline.id` | When a pipeline's last run failed, as a Unix timestamp |
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.run.submissions`<br/><span className="gx-cell-note">Runs accepted and requested</span> | Counter | `{run}` |  |
+| `filament.dispatches`<br/><span className="gx-cell-note">Runs handed to a worker</span> | Counter | `{run}` |  |
+| `filament.dispatch.failures`<br/><span className="gx-cell-note">Runs that could not be handed to a worker</span> | Counter | `{failure}` | `error.type` |
+| `filament.run.reaps`<br/><span className="gx-cell-note">Stale runs the reaper failed</span> | Counter | `{run}` |  |
+| `filament.run.queue.duration`<br/><span className="gx-cell-note">How long a run waited from submission to starting on a worker</span> | Histogram | `s` | `filament.pipeline.id` |
+| `filament.runs`<br/><span className="gx-cell-note">Runs that reached a terminal status</span> | Counter | `{run}` | `filament.run.status`, `filament.source.type`, `filament.sink.type`, `filament.pipeline.id`, `error.type` |
+| `filament.run.duration`<br/><span className="gx-cell-note">How long a run took from start to its terminal status</span> | Histogram | `s` | `filament.run.status`, `filament.pipeline.id`, `error.type` |
+| `filament.pipeline.last_success.time`<br/><span className="gx-cell-note">When a pipeline's last run completed, as a Unix timestamp</span> | Gauge | `s` | `filament.pipeline.id` |
+| `filament.pipeline.last_failure.time`<br/><span className="gx-cell-note">When a pipeline's last run failed, as a Unix timestamp</span> | Gauge | `s` | `filament.pipeline.id` |
 
 `filament.run.queue.duration` has buckets from 0.1 seconds to an hour. It
 measures runs that are not continuous. A run resumed from a pause keeps its
@@ -68,13 +70,14 @@ the records written, and the records dropped before the sink. A worker for such
 a run lives only as long as the run, so it counts nothing itself. A continuous
 run's worker is long-lived and counts its own records.
 
-| Metric | Type | Unit | Attributes | What it measures |
-|---|---|---|---|---|
-| `filament.source.records` | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` | Records read from sources |
-| `filament.sink.records` | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` | Records written to sinks |
-| `filament.records.rejected` | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` | Records read from sources but not written to sinks |
-| `filament.sink.io` | Counter | `By` | `filament.pipeline.id`, `filament.resource.name` | Bytes written to sinks |
-| `filament.checkpoint.failures` | Counter | `{failure}` |  | Cursor writes that failed and were only logged |
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.source.records`<br/><span className="gx-cell-note">Records read from sources</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
+| `filament.sink.records`<br/><span className="gx-cell-note">Records written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
+| `filament.conformance.values`<br/><span className="gx-cell-note">Values altered to fit the sink by rule</span> | Counter | `{value}` | `filament.pipeline.id`, `filament.resource.name`, `filament.conformance.rule`, `filament.conformance.action` |
+| `filament.records.rejected`<br/><span className="gx-cell-note">Records read from sources but not written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
+| `filament.sink.io`<br/><span className="gx-cell-note">Bytes written to sinks</span> | Counter | `By` | `filament.pipeline.id`, `filament.resource.name` |
+| `filament.checkpoint.failures`<br/><span className="gx-cell-note">Cursor writes that failed and were only logged</span> | Counter | `{failure}` |  |
 
 Once a run has ended, `filament.source.records` equals
 `filament.sink.records` plus `filament.records.rejected`. A rejected record was
@@ -90,45 +93,45 @@ A continuous stream copies a table's existing rows in windows while it follows
 the log. The worker records each window once its epoch is certified. The
 anchor that starts a baseline counts as a window.
 
-| Metric | Type | Unit | Attributes | What it measures |
-|---|---|---|---|---|
-| `filament.stream.baseline.windows` | Counter | `{window}` | `filament.pipeline.id`, `filament.resource.name` | Baseline windows a continuous stream certified, its anchor included |
-| `filament.stream.baseline.window.time` | Gauge | `s` | `filament.pipeline.id`, `filament.resource.name` | When a continuous stream last certified a baseline window of a resource, as a Unix timestamp, or zero once its baseline is done |
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.stream.baseline.windows`<br/><span className="gx-cell-note">Baseline windows a continuous stream certified, its anchor included</span> | Counter | `{window}` | `filament.pipeline.id`, `filament.resource.name` |
+| `filament.stream.baseline.window.time`<br/><span className="gx-cell-note">When a continuous stream last certified a baseline window of a resource, as a Unix timestamp, or zero once its baseline is done</span> | Gauge | `s` | `filament.pipeline.id`, `filament.resource.name` |
 
 ## Schedules
 
 The scheduler in the control plane records these.
 
-| Metric | Type | Unit | Attributes | What it measures |
-|---|---|---|---|---|
-| `filament.schedule.fires` | Counter | `{run}` |  | Scheduled runs the scheduler requested |
-| `filament.schedule.skips` | Counter | `{run}` |  | Scheduled runs skipped because the last one was still running |
-| `filament.schedule.tick.failures` | Counter | `{failure}` |  | Scheduler ticks that failed |
-| `filament.schedule.submit.failures` | Counter | `{failure}` |  | Scheduled runs that could not be requested |
-| `filament.schedule.reconcile.failures` | Counter | `{failure}` |  | Schedule reconciliations that failed |
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.schedule.fires`<br/><span className="gx-cell-note">Scheduled runs the scheduler requested</span> | Counter | `{run}` |  |
+| `filament.schedule.skips`<br/><span className="gx-cell-note">Scheduled runs skipped because the last one was still running</span> | Counter | `{run}` |  |
+| `filament.schedule.tick.failures`<br/><span className="gx-cell-note">Scheduler ticks that failed</span> | Counter | `{failure}` |  |
+| `filament.schedule.submit.failures`<br/><span className="gx-cell-note">Scheduled runs that could not be requested</span> | Counter | `{failure}` |  |
+| `filament.schedule.reconcile.failures`<br/><span className="gx-cell-note">Schedule reconciliations that failed</span> | Counter | `{failure}` |  |
 
 ## Webhooks
 
 The server counts deliveries as it receives them. The control plane reports the inbox on each retention sweep, and workers count the deliveries they cannot read.
 
-| Metric | Type | Unit | Attributes | What it measures |
-|---|---|---|---|---|
-| `filament.webhook.requests` | Counter | `{request}` | `filament.webhook.outcome` | Webhook deliveries received, by how they were answered |
-| `filament.webhook.rejections` | Counter | `{delivery}` | `filament.resource.name` | Stored deliveries a source could not turn into rows |
-| `filament.webhook.inbox.purges` | Counter | `{delivery}` |  | Deliveries removed from the inbox after their rows were written |
-| `filament.webhook.inbox.expirations` | Counter | `{delivery}` |  | Deliveries removed from the inbox unread, past retention |
-| `filament.webhook.inbox.oldest_wait.duration` | Gauge | `s` |  | How long the oldest delivery still in the inbox has waited |
-| `filament.webhook.inbox.messages` | Gauge | `{message}` |  | Deliveries held in the inbox |
-| `filament.webhook.inbox.size` | Gauge | `By` |  | Bytes held in the inbox |
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.webhook.requests`<br/><span className="gx-cell-note">Webhook deliveries received, by how they were answered</span> | Counter | `{request}` | `filament.webhook.outcome` |
+| `filament.webhook.rejections`<br/><span className="gx-cell-note">Stored deliveries a source could not turn into rows</span> | Counter | `{delivery}` | `filament.resource.name` |
+| `filament.webhook.inbox.purges`<br/><span className="gx-cell-note">Deliveries removed from the inbox after their rows were written</span> | Counter | `{delivery}` |  |
+| `filament.webhook.inbox.expirations`<br/><span className="gx-cell-note">Deliveries removed from the inbox unread, past retention</span> | Counter | `{delivery}` |  |
+| `filament.webhook.inbox.oldest_wait.duration`<br/><span className="gx-cell-note">How long the oldest delivery still in the inbox has waited</span> | Gauge | `s` |  |
+| `filament.webhook.inbox.messages`<br/><span className="gx-cell-note">Deliveries held in the inbox</span> | Gauge | `{message}` |  |
+| `filament.webhook.inbox.size`<br/><span className="gx-cell-note">Bytes held in the inbox</span> | Gauge | `By` |  |
 
 ## Workers
 
 Each worker samples its own pod on the heartbeat interval.
 
-| Metric | Type | Unit | Attributes | What it measures |
-|---|---|---|---|---|
-| `filament.worker.cpu.time` | Counter | `s` | `filament.pipeline.id` | CPU time used by workers |
-| `filament.worker.memory.usage` | Gauge | `By` | `filament.pipeline.id` | Memory a worker is using |
+| Metric | Type | Unit | Attributes |
+|---|---|---|---|
+| `filament.worker.cpu.time`<br/><span className="gx-cell-note">CPU time used by workers</span> | Counter | `s` | `filament.pipeline.id` |
+| `filament.worker.memory.usage`<br/><span className="gx-cell-note">Memory a worker is using</span> | Gauge | `By` | `filament.pipeline.id` |
 
 ## Error types
 
@@ -144,6 +147,7 @@ others describes.
 | `source_read` | Planning resources, resolving the extractor, or extraction, including a source that panicked or reported a failed resource |
 | `schema_mismatch` | A schema change the schema policy blocked, or the sink could not create or evolve a destination for the schema |
 | `transform` | Parsing or compiling the transform, or applying it to a batch, including an alchemy function |
+| `conformance` | A value the destination cannot store while conformance is disabled, or one in a primary key or not null column that would have to change |
 | `sink_write` | Opening, beginning, writing to, or committing the sink, a write the sink's write policy refused, an incomplete receipt, a failed integrity check, or aborting a failed resource |
 | `timeout` | A deadline passed or a network operation timed out |
 | `canceled` | The run's context was canceled outside a cancel request, such as a worker shutting down |
@@ -151,11 +155,11 @@ others describes.
 | `internal` | Filament itself, such as restoring progress or reconciling a replication stream in its datastore, or a resource with no write policy |
 | `_OTHER` | Anything else, such as resolving secret references or the sink connector, loading resource schemas, or resolving the ingestion plan |
 
-A rejected record takes the value of the failure that stopped it: its own
+A rejected record takes the value of the failure that stopped it. That is its own
 write or transform, its resource's quarantine, or the run's failure. Records
 are rejected only once the pipeline holds them, so rejections use
-`source_read`, `schema_mismatch`, `transform`, `sink_write`, `internal`,
-`timeout`, `canceled`, and `_OTHER`.
+`source_read`, `schema_mismatch`, `transform`, `conformance`, `sink_write`,
+`internal`, `timeout`, `canceled`, and `_OTHER`.
 
 ### Dispatch failures
 
@@ -174,7 +178,7 @@ current time minus its value passes the longest gap a pipeline may go without a
 completed run. Each control plane replica reports the last run it saw, so take
 the newest value for a pipeline.
 
-```promql
+```promql PROMQL
 time() - max by (filament_pipeline_id) (filament_pipeline_last_success_time_seconds)
 ```
 
@@ -186,14 +190,14 @@ Alert when a resource whose baseline is not done has certified no window for
 longer than a window takes. A window waits for the log to read past the rows it
 copied, so a busy source takes longer.
 
-```promql
+```promql PROMQL
 time() - (filament_stream_baseline_window_time_seconds > 0) > 900
 ```
 
 A worker that restarts before it certifies a window records none, and its
 series goes stale. Alert on that too.
 
-```promql
+```promql PROMQL
 absent_over_time(filament_stream_baseline_window_time_seconds[30m])
   and on() max(filament_stream_baseline_window_time_seconds offset 30m) > 0
 ```
@@ -212,7 +216,7 @@ For something rare, such as a failed run, that is most of them. To count over a
 window, add the increase of the series that existed before it to the last value
 of the series created inside it.
 
-```promql
+```promql PROMQL
 (sum(increase(filament_runs_total{filament_run_status="failed"}[1h])
     and filament_runs_total offset 1h) or vector(0))
 +

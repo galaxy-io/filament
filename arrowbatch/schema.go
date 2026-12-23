@@ -4,6 +4,7 @@ package arrowbatch
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -16,6 +17,12 @@ import (
 const (
 	MetaLogical = "filament.logical"
 	MetaNative  = "filament.native"
+
+	metaLength        = "filament.length"
+	metaResolution    = "filament.resolution"
+	metaPrecision     = "filament.precision"
+	metaScale         = "filament.scale"
+	metaDecimalAsText = "filament.decimal_as_text"
 )
 
 // maxDecimalPrecision is the widest decimal that fits decimal128.
@@ -30,13 +37,34 @@ func Schema(rs rowmodel.Schema) *arrow.Schema {
 	return arrow.NewSchema(fields, nil)
 }
 
-// Field maps one schema field, keeping its logical and native types as metadata.
+// Field preserves bounds that the Arrow storage type cannot express.
 func Field(f rowmodel.Field) arrow.Field {
+	typ := Type(f)
+	keys := []string{MetaLogical, MetaNative}
+	values := []string{string(f.Logical), f.Native}
+	if f.Length != 0 {
+		keys = append(keys, metaLength)
+		values = append(values, strconv.Itoa(f.Length))
+	}
+	if f.Resolution != 0 {
+		keys = append(keys, metaResolution)
+		values = append(values, strconv.Itoa(f.Resolution))
+	}
+	if f.Logical == rowmodel.LogicalDecimal && typ.ID() == arrow.STRING {
+		if f.Precision != 0 || f.Scale != 0 {
+			keys = append(keys, metaPrecision, metaScale)
+			values = append(values, strconv.Itoa(f.Precision), strconv.Itoa(f.Scale))
+		}
+		if f.DecimalAsText {
+			keys = append(keys, metaDecimalAsText)
+			values = append(values, "true")
+		}
+	}
 	return arrow.Field{
 		Name:     f.Name,
-		Type:     Type(f),
+		Type:     typ,
 		Nullable: f.Nullable,
-		Metadata: arrow.NewMetadata([]string{MetaLogical, MetaNative}, []string{string(f.Logical), f.Native}),
+		Metadata: arrow.NewMetadata(keys, values),
 	}
 }
 
@@ -58,7 +86,7 @@ func Type(f rowmodel.Field) arrow.DataType {
 	case rowmodel.LogicalFloat64:
 		return arrow.PrimitiveTypes.Float64
 	case rowmodel.LogicalDecimal:
-		if f.Precision > 0 && f.Precision <= maxDecimalPrecision {
+		if !f.DecimalAsText && f.Precision > 0 && f.Precision <= maxDecimalPrecision {
 			return &arrow.Decimal128Type{Precision: int32(f.Precision), Scale: int32(f.Scale)} //nolint:gosec // bounded above
 		}
 		return arrow.BinaryTypes.String
@@ -77,11 +105,42 @@ func Type(f rowmodel.Field) arrow.DataType {
 	}
 }
 
+func fieldBound(af arrow.Field, key string) (int, error) {
+	value, ok := af.Metadata.GetValue(key)
+	if !ok {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || (n < 0 && key != metaScale) {
+		return 0, fmt.Errorf("field %q: invalid %s", af.Name, key)
+	}
+	return n, nil
+}
+
 // FieldOf inverts Field; a filament.logical hint must match the storage type.
 func FieldOf(af arrow.Field) (rowmodel.Field, error) {
 	f := rowmodel.Field{Name: af.Name, Nullable: af.Nullable, Logical: LogicalOf(af), Native: NativeOf(af)}
+	var err error
+	if f.Length, err = fieldBound(af, metaLength); err != nil {
+		return rowmodel.Field{}, err
+	}
+	if f.Resolution, err = fieldBound(af, metaResolution); err != nil {
+		return rowmodel.Field{}, err
+	}
 	if dec, ok := af.Type.(*arrow.Decimal128Type); ok {
 		f.Precision, f.Scale = int(dec.Precision), int(dec.Scale)
+	} else if f.Logical == rowmodel.LogicalDecimal && af.Type.ID() == arrow.STRING {
+		if f.Precision, err = fieldBound(af, metaPrecision); err != nil {
+			return rowmodel.Field{}, err
+		}
+		if f.Scale, err = fieldBound(af, metaScale); err != nil {
+			return rowmodel.Field{}, err
+		}
+		if value, ok := af.Metadata.GetValue(metaDecimalAsText); ok {
+			if f.DecimalAsText, err = strconv.ParseBool(value); err != nil {
+				return rowmodel.Field{}, fmt.Errorf("field %q: invalid %s", af.Name, metaDecimalAsText)
+			}
+		}
 	}
 	if f.Logical != rowmodel.LogicalUnknown && !f.Logical.Known() {
 		return rowmodel.Field{}, fmt.Errorf("field %q: %q is not a filament logical type", af.Name, f.Logical)

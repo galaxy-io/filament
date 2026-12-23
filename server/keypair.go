@@ -33,7 +33,7 @@ func prepareKeyPairs(schema []filament.ConfigField, cfg map[string]any, refs map
 			generated = generated || nestedGenerated
 			continue
 		}
-		if !fieldIsVisible(field, filament.NewConfig(cfg)) {
+		if !fieldIsVisible(field, schema, filament.NewConfig(cfg)) {
 			continue
 		}
 		private, _ := cfg[field.Name].(string)
