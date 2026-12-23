@@ -380,6 +380,7 @@ type StreamAttempt struct {
 	Reason           string
 	DispatchVersion  string
 	YieldRequestedAt pgtype.Timestamptz
+	DispatchKeyID    string
 }
 
 type StreamEpoch struct {

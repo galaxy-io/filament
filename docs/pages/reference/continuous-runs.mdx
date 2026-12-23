@@ -134,6 +134,7 @@ A blocked execution recovers once the worker is proven gone.
 | Event | Reason recorded | What happens |
 | --- | --- | --- |
 | The control plane comes up on a newer release | `yielded for upgrade` | It asks one stale attempt to yield in each reconcile pass. That worker finishes its epoch and exits. The next pass starts a fresh attempt on the current image, with no backoff. |
+| The control plane comes up with another `ENCRYPTION_KEY_ID` | `yielded for upgrade` | The same, for attempts started under the previous key, so every continuous run moves onto a worker that encrypts secrets with the new key. |
 | A worker is asked to shut down, such as when its node is drained | `worker shut down` | It stops reading, lets a commit in progress finish and discards the epoch it was reading. The next pass starts a fresh attempt, with no backoff. |
 
 Streams move to a new release one at a time.

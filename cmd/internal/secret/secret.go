@@ -2,6 +2,7 @@
 package secret
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -55,6 +56,15 @@ func fromStore(store filament.DataStore) (*datastore.Provider, error) {
 		return datastore.NewFromEnv(sqlite.NewSecretStore(s.DB()), filament.SecretScope, datastore.WithName("sqlite"))
 	}
 	return nil, fmt.Errorf("secret: datastore %q has no secrets provider", store.Name())
+}
+
+// KeyID is the id of the key datastore secrets are encrypted with, from
+// ENCRYPTION_KEY_ID, or empty for an external SECRET_PROVIDER.
+func KeyID() string {
+	if os.Getenv("SECRET_PROVIDER") != "" {
+		return ""
+	}
+	return cmp.Or(os.Getenv("ENCRYPTION_KEY_ID"), "default")
 }
 
 // keepInterval is how often a server re-encrypts during a key rotation.

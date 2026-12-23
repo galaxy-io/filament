@@ -118,11 +118,14 @@ step is one rolling deploy:
    run `kubectl rollout restart` on the server and control-plane deployments.
 2. Point `ENCRYPTION_KEY_ID` at it and deploy. New secrets use the new key,
    and the server moves existing secrets onto it in the background, logging
-   each pass every 10 minutes while more than one key is configured.
-3. Once a pass that started after the rollout logs `moved=0 changed=0`,
-   remove the old key file and deploy. Moving to `ENCRYPTION_KEYS_DIR` from
-   `ENCRYPTION_KEY` works the same way: put the current key in the folder
-   under its current id, `default` unless `ENCRYPTION_KEY_ID` was set.
+   each pass every 10 minutes while more than one key is configured. The
+   control plane also restarts continuous runs started under the old key, one
+   at a time, logging `continuous attempt yielded for upgrade` for each.
+3. Once the control plane has stopped logging those yields and a pass that
+   started after that logs `moved=0 changed=0`, remove the old key file and
+   deploy. Moving to `ENCRYPTION_KEYS_DIR` from `ENCRYPTION_KEY` works the
+   same way: put the current key in the folder under its current id,
+   `default` unless `ENCRYPTION_KEY_ID` was set.
 
 The AWS provider loads credentials through the standard AWS SDK chain. It
 stores each Filament secret as a JSON envelope in AWS Secrets Manager.

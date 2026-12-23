@@ -36,9 +36,9 @@ func (q *Queries) ChangeStreamDesiredState(ctx context.Context, arg ChangeStream
 }
 
 const createStreamAttempt = `-- name: CreateStreamAttempt :one
-INSERT INTO stream_attempts(stream_id,tenant_id,execution_id,desired_revision,request_ttl_us,expires_at,run_spec,dispatch_version)
-SELECT ?1, ?2, ?3, ?4, ttl_us, CAST(unixepoch('subsec') * 1000 AS INTEGER) + (ttl_us + 999) / 1000, (SELECT run_spec FROM replication_streams WHERE id=?1 AND tenant_id=?2), ?5
-FROM (SELECT CAST(?6 AS INTEGER) AS ttl_us) RETURNING token, stream_id, tenant_id, execution_id, desired_revision, request_ttl_us, started_at, claimed_at, run_spec, expires_at, ended_at, termination, reason, dispatch_version, yield_requested_at
+INSERT INTO stream_attempts(stream_id,tenant_id,execution_id,desired_revision,request_ttl_us,expires_at,run_spec,dispatch_version,dispatch_key_id)
+SELECT ?1, ?2, ?3, ?4, ttl_us, CAST(unixepoch('subsec') * 1000 AS INTEGER) + (ttl_us + 999) / 1000, (SELECT run_spec FROM replication_streams WHERE id=?1 AND tenant_id=?2), ?5, ?6
+FROM (SELECT CAST(?7 AS INTEGER) AS ttl_us) RETURNING token, stream_id, tenant_id, execution_id, desired_revision, request_ttl_us, started_at, claimed_at, run_spec, expires_at, ended_at, termination, reason, dispatch_version, yield_requested_at, dispatch_key_id
 `
 
 type CreateStreamAttemptParams struct {
@@ -47,6 +47,7 @@ type CreateStreamAttemptParams struct {
 	ExecutionID     string
 	DesiredRevision int64
 	DispatchVersion string
+	DispatchKeyID   string
 	TtlUs           int64
 }
 
@@ -57,6 +58,7 @@ func (q *Queries) CreateStreamAttempt(ctx context.Context, arg CreateStreamAttem
 		arg.ExecutionID,
 		arg.DesiredRevision,
 		arg.DispatchVersion,
+		arg.DispatchKeyID,
 		arg.TtlUs,
 	)
 	var i StreamAttempt
@@ -76,6 +78,7 @@ func (q *Queries) CreateStreamAttempt(ctx context.Context, arg CreateStreamAttem
 		&i.Reason,
 		&i.DispatchVersion,
 		&i.YieldRequestedAt,
+		&i.DispatchKeyID,
 	)
 	return &i, err
 }
@@ -108,7 +111,7 @@ func (q *Queries) EndStreamAttempt(ctx context.Context, arg EndStreamAttemptPara
 }
 
 const getLatestRouteAttempt = `-- name: GetLatestRouteAttempt :one
-SELECT a.token, a.stream_id, a.tenant_id, a.execution_id, a.desired_revision, a.request_ttl_us, a.started_at, a.claimed_at, a.run_spec, a.expires_at, a.ended_at, a.termination, a.reason, a.dispatch_version, a.yield_requested_at FROM stream_attempts a JOIN replication_streams s ON s.id = a.stream_id
+SELECT a.token, a.stream_id, a.tenant_id, a.execution_id, a.desired_revision, a.request_ttl_us, a.started_at, a.claimed_at, a.run_spec, a.expires_at, a.ended_at, a.termination, a.reason, a.dispatch_version, a.yield_requested_at, a.dispatch_key_id FROM stream_attempts a JOIN replication_streams s ON s.id = a.stream_id
 WHERE s.pipeline_id = ?1 AND s.route_key = ?2 AND s.tenant_id = ?3
 ORDER BY a.token DESC LIMIT 1
 `
@@ -138,12 +141,13 @@ func (q *Queries) GetLatestRouteAttempt(ctx context.Context, arg GetLatestRouteA
 		&i.Reason,
 		&i.DispatchVersion,
 		&i.YieldRequestedAt,
+		&i.DispatchKeyID,
 	)
 	return &i, err
 }
 
 const getLatestStreamAttempt = `-- name: GetLatestStreamAttempt :one
-SELECT token, stream_id, tenant_id, execution_id, desired_revision, request_ttl_us, started_at, claimed_at, run_spec, expires_at, ended_at, termination, reason, dispatch_version, yield_requested_at FROM stream_attempts WHERE stream_id = ?1 AND tenant_id = ?2 ORDER BY token DESC LIMIT 1
+SELECT token, stream_id, tenant_id, execution_id, desired_revision, request_ttl_us, started_at, claimed_at, run_spec, expires_at, ended_at, termination, reason, dispatch_version, yield_requested_at, dispatch_key_id FROM stream_attempts WHERE stream_id = ?1 AND tenant_id = ?2 ORDER BY token DESC LIMIT 1
 `
 
 type GetLatestStreamAttemptParams struct {
@@ -170,6 +174,7 @@ func (q *Queries) GetLatestStreamAttempt(ctx context.Context, arg GetLatestStrea
 		&i.Reason,
 		&i.DispatchVersion,
 		&i.YieldRequestedAt,
+		&i.DispatchKeyID,
 	)
 	return &i, err
 }
@@ -197,7 +202,7 @@ func (q *Queries) GetReplicationStreamPipelineID(ctx context.Context, arg GetRep
 }
 
 const getStreamAttemptByExecutionID = `-- name: GetStreamAttemptByExecutionID :one
-SELECT token, stream_id, tenant_id, execution_id, desired_revision, request_ttl_us, started_at, claimed_at, run_spec, expires_at, ended_at, termination, reason, dispatch_version, yield_requested_at FROM stream_attempts WHERE tenant_id = ?1 AND execution_id = ?2
+SELECT token, stream_id, tenant_id, execution_id, desired_revision, request_ttl_us, started_at, claimed_at, run_spec, expires_at, ended_at, termination, reason, dispatch_version, yield_requested_at, dispatch_key_id FROM stream_attempts WHERE tenant_id = ?1 AND execution_id = ?2
 `
 
 type GetStreamAttemptByExecutionIDParams struct {
@@ -224,6 +229,7 @@ func (q *Queries) GetStreamAttemptByExecutionID(ctx context.Context, arg GetStre
 		&i.Reason,
 		&i.DispatchVersion,
 		&i.YieldRequestedAt,
+		&i.DispatchKeyID,
 	)
 	return &i, err
 }

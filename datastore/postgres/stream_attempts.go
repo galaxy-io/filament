@@ -59,7 +59,7 @@ func (s *Store) StartAttempt(ctx context.Context, req filament.StartAttemptReque
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return filament.Attempt{}, err
 	}
-	row, err := q.CreateStreamAttempt(ctx, sqlcgen.CreateStreamAttemptParams{StreamID: stream.ID, TenantID: stream.TenantID, ExecutionID: req.ExecutionID, DesiredRevision: req.ExpectedRevision, TtlUs: req.TTL.Microseconds(), DispatchVersion: req.DispatchVersion})
+	row, err := q.CreateStreamAttempt(ctx, sqlcgen.CreateStreamAttemptParams{StreamID: stream.ID, TenantID: stream.TenantID, ExecutionID: req.ExecutionID, DesiredRevision: req.ExpectedRevision, TtlUs: req.TTL.Microseconds(), DispatchVersion: req.DispatchVersion, DispatchKeyID: req.DispatchKeyID})
 	if err != nil {
 		return filament.Attempt{}, err
 	}
