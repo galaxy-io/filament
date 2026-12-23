@@ -16,16 +16,18 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/databricks/internal/connection"
+	"github.com/galaxy-io/filament/connectors/databricks/internal/protorow"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // fakePersistentServer keeps persistent streams the way Zerobus does: records
-// commit on flush or close, a resume reports the last committed offset, and a
-// stream one session holds refuses another.
+// commit on flush or close, a resume reports the last committed offset, a
+// stream one session holds refuses another, and a stream keeps its record type.
 type fakePersistentServer struct {
 	streams map[string]*fakeServerStream
 	created int
@@ -35,27 +37,37 @@ type fakePersistentServer struct {
 	// flush.
 	skew     int64
 	flushErr error
+	// openGate and flushGate, when set, hold every open and flush until
+	// they are closed, as a server that stopped answering does.
+	openGate, flushGate chan struct{}
 }
 
 type fakeServerStream struct {
 	table     string
-	committed []string
+	json      bool
+	committed [][]byte
 	open      bool
 }
 
-func (f *fakePersistentServer) open(table, id string) (persistentStream, error) {
+func (f *fakePersistentServer) open(table, id string, descriptor []byte) (persistentStream, error) {
+	if f.openGate != nil {
+		<-f.openGate
+	}
 	if f.streams == nil {
 		f.streams = map[string]*fakeServerStream{}
 	}
 	if id == "" {
 		f.created++
 		id = fmt.Sprintf("stream-%d", f.created)
-		f.streams[id] = &fakeServerStream{table: table, open: true}
+		f.streams[id] = &fakeServerStream{table: table, json: descriptor == nil, open: true}
 		return &fakePersistent{server: f, id: id}, nil
 	}
 	st, ok := f.streams[id]
 	if !ok || st.table != table {
 		return nil, errors.New("no such stream")
+	}
+	if st.json != (descriptor == nil) {
+		return nil, errors.New("record type mismatch: code 4039")
 	}
 	if f.busy > 0 || st.open {
 		if f.busy > 0 {
@@ -67,22 +79,50 @@ func (f *fakePersistentServer) open(table, id string) (persistentStream, error) 
 	return &fakePersistent{server: f, id: id, resumed: true}, nil
 }
 
-// rows returns the committed records of the stream for table.
-func (f *fakePersistentServer) rows(table string) []string {
-	var out []string
+// userIDs returns the ids of the committed records of every stream for table,
+// in the order the streams were created.
+func (f *fakePersistentServer) userIDs(t *testing.T, table string) []int64 {
+	t.Helper()
+	var out []int64
 	for i := 1; i <= f.created; i++ {
-		if st := f.streams[fmt.Sprintf("stream-%d", i)]; st != nil && st.table == table {
-			out = append(out, st.committed...)
+		st := f.streams[fmt.Sprintf("stream-%d", i)]
+		if st == nil || st.table != table {
+			continue
+		}
+		for _, r := range st.committed {
+			out = append(out, recordID(t, r, st.json))
 		}
 	}
 	return out
+}
+
+// recordID reads the id of a users record: field 1 of a protobuf record, or
+// the id key of a JSON one.
+func recordID(t *testing.T, record []byte, isJSON bool) int64 {
+	t.Helper()
+	if isJSON {
+		var row struct{ ID int64 }
+		if err := json.Unmarshal(record, &row); err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	num, typ, n := protowire.ConsumeTag(record)
+	if n < 0 || num != 1 || typ != protowire.VarintType {
+		t.Fatalf("record %x does not start with the id", record)
+	}
+	v, m := protowire.ConsumeVarint(record[n:])
+	if m < 0 {
+		t.Fatalf("record %x has a malformed id", record)
+	}
+	return int64(v)
 }
 
 type fakePersistent struct {
 	server  *fakePersistentServer
 	id      string
 	resumed bool
-	pending []string
+	pending [][]byte
 }
 
 func (s *fakePersistent) stream() *fakeServerStream { return s.server.streams[s.id] }
@@ -92,12 +132,15 @@ func (s *fakePersistent) Watermark() (int64, bool) {
 	return int64(n - 1), s.resumed && n > 0
 }
 
-func (s *fakePersistent) IngestJSON(record string) (int64, error) {
-	s.pending = append(s.pending, record)
+func (s *fakePersistent) Ingest(record []byte) (int64, error) {
+	s.pending = append(s.pending, append([]byte(nil), record...))
 	return int64(len(s.stream().committed)+len(s.pending)-1) + s.server.skew, nil
 }
 
 func (s *fakePersistent) Flush() error {
+	if s.server.flushGate != nil {
+		<-s.server.flushGate
+	}
 	if s.server.flushErr != nil {
 		return s.server.flushErr
 	}
@@ -191,6 +234,16 @@ func (w eosWrite) commit(repeats bool) map[string]filament.ResumedEvidence {
 	return out
 }
 
+// sameAttempt hands evidence on to the next epoch of the attempt that
+// certified it, without Repeats.
+func sameAttempt(evidence map[string]filament.ResumedEvidence) map[string]filament.ResumedEvidence {
+	out := map[string]filament.ResumedEvidence{}
+	for destination, e := range evidence {
+		out[destination] = filament.ResumedEvidence{Evidence: e.Evidence, ThisAttempt: true}
+	}
+	return out
+}
+
 func usersBatch(t *testing.T, ids []int64) *arrowbatch.Batch {
 	t.Helper()
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, arrowbatch.Schema(testSchema()))
@@ -208,19 +261,6 @@ func ids(from, to int64) []int64 {
 	var out []int64
 	for i := from; i <= to; i++ {
 		out = append(out, i)
-	}
-	return out
-}
-
-func userIDs(t *testing.T, records []string) []int64 {
-	t.Helper()
-	var out []int64
-	for _, r := range records {
-		var row struct{ ID int64 }
-		if err := json.Unmarshal([]byte(r), &row); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, row.ID)
 	}
 	return out
 }
@@ -244,8 +284,8 @@ func TestExactlyOnceReplaySkipsLandedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	certified := first.commit(true)
-	if e := offsetOf(t, certified); e.Table != "main.sales.users" || e.Stream != "stream-1" || e.Offset != 2 {
-		t.Fatalf("first evidence = %+v", e)
+	if e := offsetOf(t, certified); e.Table != "main.sales.users" || e.Stream != "stream-1" || e.Offset != 2 || certified["users"].Evidence.Version != evidenceProto {
+		t.Fatalf("first evidence = %+v, version %d", e, certified["users"].Evidence.Version)
 	}
 	lost := openEOS(t, server, certified)
 	if err := lost.apply(ids(4, 6), 3); err != nil {
@@ -257,7 +297,7 @@ func TestExactlyOnceReplaySkipsLandedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := replay.commit(true)
-	if got, want := userIDs(t, server.rows("main.sales.users")), ids(1, 8); !reflect.DeepEqual(got, want) {
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 8); !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
 	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 7 || server.created != 1 {
@@ -292,13 +332,13 @@ func TestExactlyOnceShortReplayCarriesTheSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = rest.commit(true)
-	if got, want := userIDs(t, server.rows("main.sales.users")), ids(1, 9); !reflect.DeepEqual(got, want) {
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 9); !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
 }
 
 // Without Repeats the replay may hold other rows, so the sink lands all of
-// them again and reports the server's offsets.
+// them again, on a new stream.
 func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
 	server := &fakePersistentServer{}
 	first := openEOS(t, server, nil)
@@ -316,11 +356,107 @@ func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := replay.commit(false)
-	if got, want := userIDs(t, server.rows("main.sales.users")), []int64{1, 2, 3, 4, 3}; !reflect.DeepEqual(got, want) {
+	if got, want := server.userIDs(t, "main.sales.users"), []int64{1, 2, 3, 4, 3}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("table rows = %v, want %v", got, want)
 	}
-	if e := offsetOf(t, next); e.Offset != 4 {
-		t.Fatalf("evidence = %+v, want the server's last offset 4", e)
+	if e := offsetOf(t, next); e.Stream != "stream-3" || e.Offset != 0 || server.created != 3 {
+		t.Fatalf("evidence = %+v, streams created %d; want a new stream for each write", e, server.created)
+	}
+}
+
+// A worker froze in the lost epoch before any of its rows reached the server,
+// and its replay without Repeats held other rows. When the frozen worker's SDK
+// recovers the certified stream and appends what it queued, a later replay
+// with Repeats must not take that row for one of its own.
+func TestExactlyOnceFrozenWorkerCannotShiftALaterSkip(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(false)
+	replay := openEOS(t, server, certified)
+	if err := replay.apply([]int64{31}, 1); err != nil {
+		t.Fatal(err)
+	}
+	certified = replay.commit(true)
+	if e := offsetOf(t, certified); e.Stream != "stream-2" || e.Offset != 0 {
+		t.Fatalf("evidence after the replay = %+v, want a new stream", e)
+	}
+	// The frozen worker's SDK appends a row it queued to the stream it had.
+	old := server.streams["stream-1"]
+	old.committed = append(old.committed, old.committed[len(old.committed)-1])
+	later := openEOS(t, server, certified)
+	if err := later.apply([]int64{50, 60}, 2); err != nil {
+		t.Fatal(err)
+	}
+	next := later.commit(true)
+	if got, want := server.userIDs(t, "main.sales.users"), []int64{1, 2, 2, 31, 50, 60}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Stream != "stream-2" || e.Offset != 2 || server.created != 2 {
+		t.Fatalf("evidence = %+v, streams created %d", e, server.created)
+	}
+}
+
+// A version 1 stream, which an earlier release created with JSON records,
+// resumes with JSON records, since Zerobus refuses another record type. The
+// replay skips what landed as with any stream.
+func TestExactlyOnceResumesAJSONStreamWithJSON(t *testing.T) {
+	server := &fakePersistentServer{created: 1, streams: map[string]*fakeServerStream{"stream-1": {table: "main.sales.users", json: true, committed: [][]byte{
+		[]byte(`{"id":1,"name":"u1"}`), []byte(`{"id":2,"name":"u2"}`), []byte(`{"id":3,"name":"u3"}`),
+	}}}}
+	certified := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceJSON, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":1}`)}, Repeats: true}}
+	replay := openEOS(t, server, certified)
+	if err := replay.apply(ids(3, 5), 3); err != nil {
+		t.Fatal(err)
+	}
+	next := replay.commit(true)
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 5); !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 4 || next["users"].Evidence.Version != evidenceJSON || server.created != 1 {
+		t.Fatalf("evidence = %+v, version %d, streams created %d", e, next["users"].Evidence.Version, server.created)
+	}
+}
+
+// Zerobus takes protobuf records only for column names of letters, digits and
+// underscores, so a table with another name gets a stream of JSON records.
+func TestExactlyOnceUsesJSONForNamesProtobufRefuses(t *testing.T) {
+	ctx := context.Background()
+	server := &fakePersistentServer{}
+	s := openTestSink(t, &fakeClient{persistent: server}, map[string]any{"delivery": "exactly_once"})
+	rs := testSchema()
+	rs.Fields[1].Name = "full name"
+	if err := s.EnsureSchema(ctx, "users", rs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumeEvidence(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := testBatch(t, rs)
+	defer b.Release()
+	b.Seq = 1
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	if _, err := s.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := s.Evidence()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := evidence["users"].Version; v != evidenceJSON || !server.streams["stream-1"].json {
+		t.Fatalf("evidence version %d, JSON stream %v; want a version 1 stream of JSON records", v, server.streams["stream-1"].json)
+	}
+	if got := server.userIDs(t, "main.sales.users"); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Fatalf("table rows = %v", got)
 	}
 }
 
@@ -328,7 +464,7 @@ func TestExactlyOnceWithoutRepeatsLandsEveryRow(t *testing.T) {
 // or an unknown version fails before any write.
 func TestExactlyOnceEvidenceForAnotherTable(t *testing.T) {
 	server := &fakePersistentServer{}
-	other := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{"table":"main.sales.people","stream":"stream-9","offset":4}`)}, Repeats: true}}
+	other := map[string]filament.ResumedEvidence{"users": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceProto, Payload: []byte(`{"table":"main.sales.people","stream":"stream-9","offset":4}`)}, Repeats: true}}
 	w := openEOS(t, server, other)
 	if err := w.apply(ids(1, 1), 1); err != nil {
 		t.Fatal(err)
@@ -338,7 +474,7 @@ func TestExactlyOnceEvidenceForAnotherTable(t *testing.T) {
 	}
 	s := &Sink{persistent: newPersistentState(), catalog: "main", schema: "sales"}
 	for name, r := range map[string]filament.ResumedEvidence{
-		"malformed": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{`)}},
+		"malformed": {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceProto, Payload: []byte(`{`)}},
 		"version":   {Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: 9, Payload: []byte(`{}`)}},
 	} {
 		if err := s.ResumeEvidence(context.Background(), map[string]filament.ResumedEvidence{"users": r}); err == nil {
@@ -535,7 +671,7 @@ func TestExactlyOnceGuardsFailTheEpoch(t *testing.T) {
 			}
 			certified := first.commit(true)
 			if tc.behind {
-				certified["users"] = filament.ResumedEvidence{Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceVersion, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":5}`)}, Repeats: true}
+				certified["users"] = filament.ResumedEvidence{Evidence: filament.ReceiptEvidence{Format: evidenceFormat, Version: evidenceProto, Payload: []byte(`{"table":"main.sales.users","stream":"stream-1","offset":5}`)}, Repeats: true}
 			}
 			server.skew, server.flushErr = tc.skew, tc.flush
 			w := openEOS(t, server, certified)
@@ -598,7 +734,7 @@ func TestRowEncoderUsesZerobusForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := enc.appendRow(nil, rec, 0)
+	got, err := enc.AppendRow(nil, rec, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,8 +757,188 @@ func TestRowEncoderUsesZerobusForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range []string{`{"d":"NaN","f":"Infinity"}`, `{"d":"-Infinity","f":2.5}`} {
-		if got, err := fenc.appendRow(nil, frec, i); err != nil || string(got) != want {
+		if got, err := fenc.AppendRow(nil, frec, i); err != nil || string(got) != want {
 			t.Fatalf("float row %d = %s, %v, want %s", i, got, err, want)
 		}
+	}
+}
+
+// BenchmarkRecordEncoders compares the client cost and size of the JSON and
+// protobuf record of one row with the integration test's column types.
+func BenchmarkRecordEncoders(b *testing.B) {
+	model := rowmodel.Schema{Resource: "t", Fields: []rowmodel.Field{
+		{Name: "id", Logical: rowmodel.LogicalInt64},
+		{Name: "name", Logical: rowmodel.LogicalString, Nullable: true},
+		{Name: "day", Logical: rowmodel.LogicalDate, Nullable: true},
+		{Name: "at", Logical: rowmodel.LogicalTimestampTZ, Nullable: true},
+		{Name: "amount", Logical: rowmodel.LogicalDecimal, Precision: 10, Scale: 2, Nullable: true},
+		{Name: "ratio", Logical: rowmodel.LogicalFloat64, Nullable: true},
+	}}
+	schema := arrowbatch.Schema(model)
+	rb := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer rb.Release()
+	rb.Field(0).(*array.Int64Builder).Append(1797437854)
+	rb.Field(1).(*array.StringBuilder).Append("customer-42")
+	rb.Field(2).(*array.Date32Builder).Append(arrow.Date32(20432))
+	rb.Field(3).(*array.TimestampBuilder).Append(arrow.Timestamp(1765400000000000))
+	rb.Field(4).(*array.Decimal128Builder).Append(decimal128.FromI64(123456))
+	rb.Field(5).(*array.Float64Builder).Append(0.125)
+	rec := rb.NewRecord()
+	defer rec.Release()
+	jsonEnc, err := newRowEncoder(schema)
+	if err != nil {
+		b.Fatal(err)
+	}
+	protoEnc, err := protorow.New(schema)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, bc := range []struct {
+		name string
+		enc  recordEncoder
+	}{{"json", jsonEnc}, {"proto", protoEnc}} {
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var buf []byte
+			for b.Loop() {
+				if buf, err = bc.enc.AppendRow(buf[:0], rec, 0); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(buf)), "bytes/record")
+		})
+	}
+}
+
+// Commit stops waiting for a flush the server doesn't answer once its context
+// ends. The streams are closed in the background, and the SDK client is freed
+// only after that.
+func TestExactlyOnceCommitStopsWaitingWhenTheContextEnds(t *testing.T) {
+	server := &fakePersistentServer{}
+	w := openEOS(t, server, nil)
+	if err := w.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	server.flushGate = make(chan struct{})
+	fc := w.sink.client.(*fakeClient)
+	fc.closedCh = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := w.sink.Commit(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("commit = %v, want the context's error", err)
+	}
+	if err := w.sink.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fc.closed != 0 {
+		t.Fatal("the SDK client was freed while a stream call still ran")
+	}
+	close(server.flushGate)
+	<-fc.closedCh
+	if st := server.streams["stream-1"]; st.open || len(st.committed) != 2 {
+		t.Fatalf("stream open %v with %d records, want closed with 2", st.open, len(st.committed))
+	}
+}
+
+// A stream the SDK opens after the caller stopped waiting is closed, so it
+// doesn't hold the stream from the next attempt.
+func TestExactlyOnceOpenStopsWaitingWhenTheContextEnds(t *testing.T) {
+	server := &fakePersistentServer{}
+	w := openEOS(t, server, nil)
+	server.openGate = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	policy := filament.WritePolicyForIngestion(filament.IngestionFullAppend)
+	policy.Resource = "users"
+	b := usersBatch(t, ids(1, 2))
+	b.Seq = 1
+	defer b.Release()
+	if _, err := w.sink.Apply(ctx, b, filament.ApplyOptions{Policy: policy}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("apply = %v, want the context's error", err)
+	}
+	close(server.openGate)
+	w.sink.persistent.background.Wait()
+	if st := server.streams["stream-1"]; st == nil || st.open {
+		t.Fatalf("stream opened late = %+v, want it closed", st)
+	}
+}
+
+// endedContext has ended, but its Done channel never fires: select sees only
+// a result that arrived at the same moment.
+type endedContext struct{ context.Context }
+
+func (endedContext) Done() <-chan struct{} { return nil }
+func (endedContext) Err() error            { return context.Canceled }
+
+// A stream that arrives together with the end of the caller's context is
+// closed, never handed to the caller, even when select takes the result.
+func TestExactlyOnceOpenThatRacesTheContextEndIsClosed(t *testing.T) {
+	p := newPersistentState()
+	stream := &fakePersistent{server: &fakePersistentServer{streams: map[string]*fakeServerStream{"stream-1": {open: true}}}, id: "stream-1"}
+	got, err := awaitSDK(endedContext{context.Background()}, p, func() (persistentStream, error) {
+		return stream, nil
+	}, func(s persistentStream, err error) {
+		if err == nil {
+			_ = s.Close()
+		}
+	})
+	if got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("awaitSDK = %v, %v; want the context's error", got, err)
+	}
+	p.background.Wait()
+	if stream.stream().open {
+		t.Fatal("the stream that raced the context's end was left open")
+	}
+}
+
+// An attempt that starts without Repeats, as the first attempt of a pipeline
+// does during its baseline, writes every epoch to the stream its first write
+// opened. When a later certification is lost, the next attempt, with Repeats,
+// finds the lost rows on that stream and skips them.
+func TestExactlyOnceAttemptWithoutRepeatsKeepsItsStream(t *testing.T) {
+	server := &fakePersistentServer{}
+	first := openEOS(t, server, nil)
+	if err := first.apply(ids(1, 2), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified := first.commit(false)
+	second := openEOS(t, server, sameAttempt(certified))
+	if err := second.apply(ids(3, 4), 2); err != nil {
+		t.Fatal(err)
+	}
+	certified = second.commit(false)
+	if e := offsetOf(t, certified); e.Stream != "stream-1" || e.Offset != 3 {
+		t.Fatalf("evidence after the attempt's second epoch = %+v, want the stream its first write opened", e)
+	}
+	lost := openEOS(t, server, sameAttempt(certified))
+	if err := lost.apply(ids(5, 6), 2); err != nil {
+		t.Fatal(err)
+	}
+	_ = lost.commit(false) // committed, never certified
+	replay := openEOS(t, server, map[string]filament.ResumedEvidence{"users": {Evidence: certified["users"].Evidence, Repeats: true}})
+	if err := replay.apply(ids(5, 7), 3); err != nil {
+		t.Fatal(err)
+	}
+	next := replay.commit(true)
+	if got, want := server.userIDs(t, "main.sales.users"), ids(1, 7); !reflect.DeepEqual(got, want) {
+		t.Fatalf("table rows = %v, want %v", got, want)
+	}
+	if e := offsetOf(t, next); e.Stream != "stream-1" || e.Offset != 6 || server.created != 1 {
+		t.Fatalf("evidence = %+v, streams created %d", e, server.created)
+	}
+}
+
+// Only exactly_once needs a source whose replay repeats its rows, so a
+// continuous run plans it only with such a source.
+func TestExactlyOnceRequiresARepeatableReplay(t *testing.T) {
+	s := &Sink{}
+	for delivery, want := range map[string]bool{"": false, "at_least_once": false, "exactly_once": true, " exactly_once ": true} {
+		got, err := s.RequiresRepeatableReplay(filament.NewConfig(map[string]any{"delivery": delivery}))
+		if err != nil || got != want {
+			t.Fatalf("delivery %q: %v, %v, want %v", delivery, got, err, want)
+		}
+	}
+	if _, err := s.RequiresRepeatableReplay(filament.NewConfig(map[string]any{"delivery": "twice"})); err == nil {
+		t.Fatal("unknown delivery accepted")
 	}
 }

@@ -2,12 +2,14 @@ package zerobus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/connectors/databricks/internal/protorow"
 )
 
 // EnsureSchema builds the Arrow schema for a resource and opens its Zerobus
@@ -18,8 +20,8 @@ import (
 // stream's authorization at creation time.
 //
 // With exactly_once delivery the Arrow stream opens as well, because its open
-// is the only check of the schema against the table: Zerobus rounds a JSON
-// decimal with more scale than its column instead of refusing it.
+// is the only check of the schema against the table: Zerobus rounds a decimal
+// record value with more scale than its column instead of refusing it.
 func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filament.RecordSchema) error {
 	if s.client == nil {
 		return fmt.Errorf("databrickszerobus sink: ensure schema before open")
@@ -30,17 +32,23 @@ func (s *Sink) EnsureSchema(ctx context.Context, resource string, schema filamen
 			return err
 		}
 	}
-	var enc *rowEncoder
+	arrowSchema := arrowbatch.Schema(schema)
+	var enc encoders
 	if s.persistent != nil {
 		var err error
-		if enc, err = newRowEncoder(arrowbatch.Schema(schema)); err != nil {
+		if enc.proto, err = protorow.New(arrowSchema); errors.Is(err, protorow.ErrColumnName) {
+			enc.noProto = err
+		} else if err != nil {
+			return fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
+		}
+		if enc.json, err = newRowEncoder(arrowSchema); err != nil {
 			return fmt.Errorf("databrickszerobus sink: %s: %w", table, err)
 		}
 	}
-	if err := s.openArrowStream(ctx, resource, conformSchema(arrowbatch.Schema(schema))); err != nil {
+	if err := s.openArrowStream(ctx, resource, conformSchema(arrowSchema)); err != nil {
 		return err
 	}
-	if enc != nil {
+	if s.persistent != nil {
 		s.persistent.mu.Lock()
 		s.persistent.encoders[resource] = enc
 		s.persistent.mu.Unlock()
