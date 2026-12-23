@@ -57,7 +57,9 @@ const ConnectionCard: FC<ConnectionCardProps> = ({ connection, pipelineCount, on
         <ConnectionKindChip kind={connection.kind} size={ChipSize.SMALL} />
       </Flex>
       <Flex alignItems={AlignItems.START}>
-        <Chip icon={FlowArrowIcon} label={pipelineLabel} variant={ChipVariant.SECONDARY} />
+        <FlexItem shrink={0}>
+          <Chip icon={FlowArrowIcon} label={pipelineLabel} variant={ChipVariant.SECONDARY} />
+        </FlexItem>
       </Flex>
     </Widget>
   );
