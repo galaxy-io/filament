@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -360,15 +361,15 @@ func validateConfigScope(schema filament.ConfigSchema, cfg filament.Config, scop
 		if scope == filament.ScopePipeline && field.Default != nil && !cfg.Has(field.Name) {
 			continue
 		}
-		if err := validateConfigField(field, cfg, field.Name); err != nil {
+		if err := validateConfigField(field, schema.Fields, cfg, field.Name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateConfigField(field filament.ConfigField, cfg filament.Config, path string) error {
-	if !fieldIsVisible(field, cfg) {
+func validateConfigField(field filament.ConfigField, siblings []filament.ConfigField, cfg filament.Config, path string) error {
+	if !fieldIsVisible(field, siblings, cfg) {
 		return nil
 	}
 	if field.Required && !cfg.Has(field.Name) {
@@ -385,7 +386,7 @@ func validateConfigField(field filament.ConfigField, cfg filament.Config, path s
 	}
 	nested := cfg.Sub(field.Name)
 	for _, child := range field.Fields {
-		if err := validateConfigField(child, nested, path+"."+child.Name); err != nil {
+		if err := validateConfigField(child, field.Fields, nested, path+"."+child.Name); err != nil {
 			return err
 		}
 	}
@@ -411,20 +412,27 @@ func configListLen(value any) int {
 	}
 }
 
-func fieldIsVisible(field filament.ConfigField, cfg filament.Config) bool {
+// fieldIsVisible reports whether a conditional field is active for cfg. A
+// controlling field that is absent or blank counts as its schema default,
+// because that is the value the connector will use.
+func fieldIsVisible(field filament.ConfigField, siblings []filament.ConfigField, cfg filament.Config) bool {
 	if field.VisibleWhen == nil {
 		return true
 	}
-	actual := cfg.String(field.VisibleWhen.Field)
-	if b, ok := cfg.Raw()[field.VisibleWhen.Field].(bool); ok {
+	controller := field.VisibleWhen.Field
+	actual := cfg.String(controller)
+	if b, ok := cfg.Raw()[controller].(bool); ok {
 		actual = strconv.FormatBool(b)
 	}
-	for _, value := range field.VisibleWhen.Values {
-		if actual == value {
-			return true
+	if raw, ok := cfg.Raw()[controller]; !ok || raw == nil || raw == "" {
+		for _, sibling := range siblings {
+			if sibling.Name == controller && sibling.Default != nil {
+				actual = fmt.Sprint(sibling.Default)
+				break
+			}
 		}
 	}
-	return false
+	return slices.Contains(field.VisibleWhen.Values, actual)
 }
 
 // runOptionsFromProto keeps the optional failure policy separate until the
