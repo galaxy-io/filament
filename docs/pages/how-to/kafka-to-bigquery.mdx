@@ -6,6 +6,7 @@ description: "Read Kafka topics with Filament and load every retained message in
 
 Filament reads what each topic holds right now, turns JSON messages into columns and publishes one BigQuery table for each topic.
 
+<Visibility for="humans">
 <div className="gx-flow" role="img" aria-label="Filament reads the retained messages from Kafka topics and publishes one BigQuery table for each topic">
   <div className="gx-flow-group">
     <div className="gx-flow-label">Your cluster</div>
@@ -30,6 +31,15 @@ Filament reads what each topic holds right now, turns JSON messages into columns
     </div>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  Filament reads the retained messages from Kafka topics and publishes one BigQuery table for each topic.
+
+  1. Your cluster: Kafka (topics)
+  2. Filament: Read (every partition), Publish (one query a table)
+  3. Your warehouse: BigQuery (a table a topic)
+</Visibility>
 
 <Info>
   **Before you start**
@@ -167,6 +177,7 @@ Filament reads what each topic holds right now, turns JSON messages into columns
 
 ## Good to know
 
+<Visibility for="humans">
 <div className="gx-points">
   <div>
     <div className="gx-point-label">Each run reads the whole topic</div>
@@ -189,6 +200,15 @@ Filament reads what each topic holds right now, turns JSON messages into columns
     <p>The Kafka source can also run continuously. The BigQuery sink is built for runs that finish, so pair a continuous Kafka pipeline with a sink such as <a href="/pages/connectors/sinks/iceberg">Iceberg</a>.</p>
   </div>
 </div>
+</Visibility>
+
+<Visibility for="agents">
+  - **Each run reads the whole topic**: A run starts from the oldest retained message every time. Use Replace so tables don't fill with duplicates. Append adds the full topic again on every run.
+  - **The schema comes from the first message**: The first retained message sets each topic's columns. A missing key becomes null. A new key or a changed type fails the run before anything is published.
+  - **Messages that aren't JSON objects**: They land in one binary `payload` column. A topic can't mix both kinds in one run.
+  - **No consumer group**: Filament assigns partitions directly. It doesn't join a consumer group or write group offsets, so it needs no group permissions.
+  - **Always-on streaming**: The Kafka source can also run continuously. The BigQuery sink is built for runs that finish, so pair a continuous Kafka pipeline with a sink such as [Iceberg](/pages/connectors/sinks/iceberg).
+</Visibility>
 
 <Note>
   **Something not working?** `could not find default credentials` means the worker can't see Application Default Credentials. See [Troubleshooting](/pages/how-to/troubleshooting).

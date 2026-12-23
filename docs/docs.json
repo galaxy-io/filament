@@ -190,6 +190,7 @@
                   "pages/guides/concepts/architecture",
                   "pages/guides/concepts/replication-modes",
                   "pages/guides/concepts/transformations",
+          "pages/guides/concepts/conformance",
                   "pages/guides/concepts/streaming",
                   "pages/guides/concepts/integrity-and-checkpoints",
                   "pages/guides/concepts/runs-and-recovery"
@@ -249,6 +250,7 @@
                       "pages/connectors/sources/apollo",
                       "pages/connectors/sources/asana",
                       "pages/connectors/sources/attio",
+                      "pages/connectors/sources/azuga",
                       "pages/connectors/sources/calendly",
                       "pages/connectors/sources/claude",
                       "pages/connectors/sources/clay",
@@ -282,6 +284,7 @@
                       "pages/connectors/sources/sage_intacct",
                       "pages/connectors/sources/sentry",
                       "pages/connectors/sources/servicetitan",
+                      "pages/connectors/sources/shopify",
                       "pages/connectors/sources/slack",
                       "pages/connectors/sources/snapchat_ads",
                       "pages/connectors/sources/splunk",
@@ -354,6 +357,8 @@
                   "pages/reference/engine-internals",
                   "pages/guides/deployment/configuration",
                   "pages/guides/deployment/metrics",
+                  "pages/guides/deployment/access-control",
+                  "pages/guides/deployment/usage-data",
                   "pages/benchmarks/overview",
                   {
                     "group": "API",
@@ -447,5 +452,14 @@
       "source": "/pages/how-to/postgres-to-snowflake",
       "destination": "/pages/how-to/postgres-to-iceberg"
     }
-  ]
+  ],
+  "markdown": {
+    "instructions": [
+      "Galaxy here means the data infrastructure company at getgalaxy.io (Intergalactic Data Labs). This site documents Filament, the open source engine for replication, ingestion and change data capture.",
+      "Galaxy publishes four documentation sites. For a question this site does not answer, read the index of the site that covers it.",
+      "Galaxy Cloud, the managed service that runs Filament, Alchemy and a Managed Data Lake for your organization. Index at https://docs.getgalaxy.io/llms.txt",
+      "Alchemy, the open source runtime for serverless functions and sandboxes beside your data. Index at https://alchemy.getgalaxy.io/llms.txt",
+      "Latchkey, open source authorization for ConnectRPC services. Index at https://latchkey.getgalaxy.io/llms.txt"
+    ]
+  }
 }

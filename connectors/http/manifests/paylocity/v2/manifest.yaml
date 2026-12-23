@@ -200,6 +200,7 @@ resources:
     query:
       includetotalcount: "false"
     response:
+      empty: {status: 404, status_only: true}
       pagination:
         page: {number: query.pagenumber, size: query.pagesize, page_size: 25, start: 0}
     primary_key: []
@@ -235,6 +236,7 @@ resources:
     query:
       includetotalcount: "false"
     response:
+      empty: {status: 404, status_only: true}
       pagination:
         page: {number: query.pagenumber, size: query.pagesize, page_size: 25, start: 0}
     primary_key: []

@@ -14,6 +14,14 @@ For the overview, see [Streaming](/pages/guides/concepts/streaming). To build a 
 
 Rows written by a continuous run carry the same `_filament_` columns as a bounded run. See [Columns Filament adds](/pages/reference/replication-modes#columns-filament-adds).
 
+## Resuming after edits
+
+Filament checks each route before reusing its saved position for bounded CDC or continuous replication. A connection rename or a change to a separate password field marked safe by the connector can keep the same stream. A matching table schema alone cannot prove that two connections read the same change log.
+
+If the source, destination or write settings may change the meaning of saved progress, the run stops before replacing the stream. This includes changing an opaque connection string reference. On the first run after an upgrade, edits can also require review if Filament cannot verify the previous settings.
+
+Start the pipeline manually to review the affected routes. Cancel to keep the current stream or confirm a new generation to start those routes without their previous checkpoints. Replaying rows can produce duplicates in append mode. Scheduled runs cannot approve a new generation. Schema checks still apply to the new run.
+
 ## Epoch sizes
 
 A reusable sink keeps its connection open across writes. Other sinks get a fresh instance for each write, including client setup and schema preparation. The source session stays open in both cases.
