@@ -409,3 +409,32 @@ func TestMySQLWideDecimalRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLDurationRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	my := testcontainers.SharedMySQL(t)
+	for _, stmt := range []string{
+		"CREATE TABLE durations (id int PRIMARY KEY, elapsed time(6) NOT NULL)",
+		"INSERT INTO durations VALUES (1,'-838:59:59'), (2,'-00:00:00.000001'), (3,'24:00:00'), (4,'100:00:00.123456'), (5,'838:59:59')",
+	} {
+		if _, err := my.DB.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources, sinks := registry.NewSources(), registry.NewSinks()
+	sources.Register("mysql", func() filament.Source { return mysqlsource.New() })
+	sinks.Register("mysql", func() filament.Sink { return mysqlsink.New() })
+	got := runPair(t, ctx, sources, sinks, filament.RunSpec{
+		Run:       "durations",
+		Source:    filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN}},
+		Sink:      filament.Ref{Connector: "mysql", Config: map[string]any{"dsn": my.DSN, "database": "duration_dest"}},
+		Resources: []string{"durations"},
+	})
+	if got.terminal != events.RunCompleted.Name() || len(got.altered) != 0 {
+		t.Fatal(got.err, got.altered)
+	}
+	var result string
+	if err := my.RootDB.QueryRowContext(ctx, "SELECT GROUP_CONCAT(elapsed ORDER BY id) FROM duration_dest.durations").Scan(&result); err != nil || result != "-838:59:59.000000,-00:00:00.000001,24:00:00.000000,100:00:00.123456,838:59:59.000000" {
+		t.Fatal(result, err)
+	}
+}
