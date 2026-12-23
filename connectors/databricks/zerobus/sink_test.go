@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -20,8 +21,10 @@ import (
 
 // --- fakes -------------------------------------------------------------------
 
-// fakeStream is an in-memory ingestStream that records ingested batches.
+// fakeStream is an in-memory ingestStream that records ingested batches. Like
+// the SDK stream, it takes concurrent Ingest calls.
 type fakeStream struct {
+	mu       sync.Mutex
 	ingested [][]byte
 	flushed  int
 	closed   int
@@ -29,6 +32,8 @@ type fakeStream struct {
 
 // Ingest records the batch and returns its 1-based offset.
 func (f *fakeStream) Ingest(ipcBytes []byte) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.ingested = append(f.ingested, ipcBytes)
 	return int64(len(f.ingested)), nil
 }
@@ -45,6 +50,10 @@ type fakeClient struct {
 	opened  []string
 	closed  int
 	openErr error
+	// closedCh, when set, is closed when the client is.
+	closedCh chan struct{}
+	// persistent serves exactly_once streams.
+	persistent *fakePersistentServer
 }
 
 // OpenStream records the table name and returns a fresh fakeStream for it, or
@@ -62,8 +71,22 @@ func (c *fakeClient) OpenStream(_ context.Context, table string, _ []byte) (inge
 	return st, nil
 }
 
+// OpenPersistent hands out streams of the fake persistent server.
+func (c *fakeClient) OpenPersistent(_ context.Context, table, id string, descriptor []byte) (persistentStream, error) {
+	if c.persistent == nil {
+		return nil, errors.New("no persistent server")
+	}
+	return c.persistent.open(table, id, descriptor)
+}
+
 // Close counts the close call.
-func (c *fakeClient) Close() error { c.closed++; return nil }
+func (c *fakeClient) Close() error {
+	c.closed++
+	if c.closedCh != nil {
+		close(c.closedCh)
+	}
+	return nil
+}
 
 // fakeExecutor is an in-memory sqlExecutor that records the statements it is
 // asked to run. Statements starting with failPrefix fail.

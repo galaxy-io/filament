@@ -14,12 +14,14 @@ func (*Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-snowflake-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-snowflake-light.svg",
 		Version:      "1",
+		Types:        typeProfile,
 		Config: filament.ConfigSchema{Fields: append(snowflakeconnection.Fields(), filament.ConfigField{
 			Name: "schema", Type: filament.FieldString, Default: snowflakeconnection.DefaultSchema,
 			Scope: filament.ScopePipeline, Help: "Destination schema. Empty defaults to the normalized source connection name.",
 		})},
 		SchemaField: "schema",
 		Capabilities: filament.SinkCapabilities{
+			PartialUpdateModes:  []filament.WriteMode{filament.WriteMerge},
 			Schematized:         true,
 			EncodedIntegrity:    true,
 			PreferredBatchRows:  100_000,

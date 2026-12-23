@@ -2,9 +2,11 @@
 package jsonencoder
 
 import (
+	"bytes"
 	"encoding/base64"
 	"math"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -60,11 +62,7 @@ func valueFor(f arrow.Field) valueFn {
 			}
 		case rowmodel.LogicalDecimal: // unbounded numeric text: a JSON number unless special
 			return func(dst []byte, col arrow.Array, i int) []byte {
-				v := col.(*array.String).Value(i)
-				if v != "" && (v[0] == 'N' || v[0] == 'I' || v[0] == '-' && len(v) > 1 && v[1] == 'I') {
-					return appendString(dst, v)
-				}
-				return append(dst, v...)
+				return appendDecimalText(dst, col.(*array.String).Value(i))
 			}
 		}
 		return func(dst []byte, col arrow.Array, i int) []byte {
@@ -106,9 +104,15 @@ func valueFor(f arrow.Field) valueFn {
 				dst = append(dst, "-infinity"...)
 			default:
 				dst = arrowtext.AppendTimestamp(dst, v, 'T')
-				if utc {
-					dst = append(dst, 'Z')
+				if !utc {
+					break
 				}
+				// The zone belongs to the time, so it goes before an era suffix.
+				if era := len(dst) - len(" BC"); bytes.HasSuffix(dst, []byte(" BC")) {
+					dst = append(dst[:era], "Z BC"...)
+					break
+				}
+				dst = append(dst, 'Z')
 			}
 			return append(dst, '"')
 		}
@@ -117,6 +121,29 @@ func valueFor(f arrow.Field) valueFn {
 			return appendString(dst, col.ValueStr(i))
 		}
 	}
+}
+
+// appendDecimalText keeps exponents compact. The decimal grammar also
+// permits a leading plus, leading zeros and a missing digit beside a point.
+func appendDecimalText(dst []byte, v string) []byte {
+	unsigned := strings.TrimPrefix(strings.TrimPrefix(v, "-"), "+")
+	if unsigned == "" || unsigned[0] > '9' {
+		return appendString(dst, v)
+	}
+	if v[0] == '-' {
+		dst = append(dst, '-')
+	}
+	for len(unsigned) > 1 && unsigned[0] == '0' && unsigned[1] >= '0' && unsigned[1] <= '9' {
+		unsigned = unsigned[1:]
+	}
+	if unsigned[0] == '.' {
+		dst = append(dst, '0')
+	}
+	if i := strings.IndexByte(unsigned, '.'); i >= 0 && (i+1 == len(unsigned) || unsigned[i+1] == 'E' || unsigned[i+1] == 'e') {
+		dst = append(dst, unsigned[:i]...)
+		unsigned = unsigned[i+1:]
+	}
+	return append(dst, unsigned...)
 }
 
 // appendFloat renders a float as a JSON number, or as the strings "NaN",
@@ -134,6 +161,10 @@ func appendFloat(dst []byte, v float64, bits int) []byte {
 }
 
 const hexDigits = "0123456789abcdef"
+
+// AppendString appends s as a JSON string literal. Invalid UTF-8 bytes become
+// U+FFFD. It is exported for sinks that render their own JSON values.
+func AppendString(dst []byte, s string) []byte { return appendString(dst, s) }
 
 // appendString appends s as a JSON string literal; invalid UTF-8 bytes become
 // U+FFFD.

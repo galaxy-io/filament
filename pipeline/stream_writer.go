@@ -54,6 +54,12 @@ func (w *streamWriter) Null() {
 	}
 }
 
+func (w *streamWriter) NullBecause(rule string) {
+	if w.beforeWrite() {
+		w.RowWriter.NullBecause(rule)
+	}
+}
+
 func (w *streamWriter) Bool(v bool) {
 	if w.beforeWrite() {
 		w.RowWriter.Bool(v)

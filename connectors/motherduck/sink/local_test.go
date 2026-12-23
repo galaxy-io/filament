@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +17,24 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/connectors/motherduck/internal/connection"
 	"github.com/galaxy-io/filament/rowmodel"
 )
+
+func TestLocalIdentifierMatching(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "names.duckdb")
+	queryLocal(t, path, `CREATE TABLE "ÄOrders" (upper_id BIGINT PRIMARY KEY)`)
+	queryLocal(t, path, `CREATE TABLE "äOrders" (lower_id BIGINT PRIMARY KEY)`)
+	s := openLocalSink(t, ctx, path, "names", writePolicy(filament.WriteAppend, nil), 1, integrationSchema())
+	for name, want := range map[string]string{"Äorders": "upper_id", "äORDERS": "lower_id"} {
+		live, err := s.DestinationColumns(ctx, name)
+		if err != nil || len(live.Fields) != 1 || live.Fields[0].Name != want || len(live.PrimaryKey) != 1 || live.PrimaryKey[0] != want {
+			t.Fatalf("%s: %+v %v", name, live, err)
+		}
+	}
+}
 
 func TestLocalAppendIntegration(t *testing.T) {
 	ctx := context.Background()
@@ -27,6 +43,10 @@ func TestLocalAppendIntegration(t *testing.T) {
 	policy := writePolicy(filament.WriteAppend, nil)
 	sink := openLocalSink(t, ctx, path, "append-run", policy, 1, schema)
 
+	live, err := sink.DestinationColumns(ctx, "EvEnTs")
+	if err != nil || len(live.Fields) != len(schema.Fields) {
+		t.Fatalf("live columns: %+v, %v", live, err)
+	}
 	batch := integrationBatch(t, schema, "events", 1, 2505)
 	defer batch.Release()
 	receipt, err := sink.Apply(ctx, batch, filament.ApplyOptions{Policy: policy})
@@ -498,5 +518,46 @@ func text(v any) string {
 		return value.String()
 	default:
 		return fmt.Sprint(v)
+	}
+}
+
+func TestLocalRequiredInfinityDates(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "dates.duckdb")
+	queryLocal(t, path, "CREATE TABLE events (d DATE NOT NULL)")
+	schema := rowmodel.Schema{Resource: "events", Fields: []rowmodel.Field{{Name: "d", Logical: rowmodel.LogicalDate}}}
+	plan, err := conform.Compile(schema, conform.Profile{}, typeProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Identity() {
+		t.Fatal("DATE should preserve every Postgres date")
+	}
+	policy := writePolicy(filament.WriteAppend, nil)
+	sink := openLocalSink(t, ctx, path, "dates", policy, 1, schema)
+	collector := &integrationCollector{}
+	b := arrowbatch.NewBuilder(arrowbatch.Schema(schema), nil, arrowbatch.Options{MaxRows: 4}, collector)
+	defer b.Close()
+	for _, d := range []int32{math.MinInt32, 0, math.MaxInt32} {
+		b.Date(d)
+		if err := b.EndRow(rowmodel.Meta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	batch := collector.batches[0]
+	defer batch.Release()
+	batch.Resource = "events"
+	if _, err := sink.Apply(ctx, batch, filament.ApplyOptions{Policy: policy}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows := queryLocal(t, path, "SELECT CAST(d AS VARCHAR) FROM events ORDER BY d")
+	if fmt.Sprint(rows) != "[[-infinity] [1970-01-01] [infinity]]" {
+		t.Fatal(rows)
 	}
 }

@@ -1,0 +1,205 @@
+---
+title: "Type conformance"
+sidebarTitle: "Conformance"
+description: "How Filament fits values to the types a destination can store, and how a run reports what it changed"
+---
+
+Two systems rarely agree on every type. Postgres stores `NaN` in a numeric
+column and Iceberg has no decimal `NaN`. Postgres keeps far more decimal
+digits than MySQL. Conformance is the step that fits each value to what the
+destination can store, after any transformation and before the sink writes
+the batch.
+
+Each connector declares a type profile. The profile says, per logical type,
+what the connector can hold, such as its largest decimal precision and scale,
+whether a float may be `NaN` or infinite, and the date range it accepts.
+Filament compares the source's profile with the sink's when a run registers a
+resource's schema and builds a plan for the columns that differ. A column
+both sides agree on is left untouched.
+
+## Existing tables
+
+Filament reads column metadata once when a run opens. It uses the destination
+table name after applying resource mappings. Schema preparation and batch
+writes share the same limits. A missing table uses the connector's defaults.
+A failed catalog lookup stops the run by default. With resource isolation
+enabled, a snapshot skips the affected resource and reports it as failed.
+Its destination and checkpoint stay untouched. The run fails if every resource
+fails or the failure limit is exceeded. CDC always stops on lookup failure
+because resources share a stream position.
+
+The identity used for the run needs
+permission to read destination metadata, including Unity Catalog for Zerobus.
+
+| Destination | Examples of live limits |
+|---|---|
+| Postgres | Signed numeric widths, decimal shape, varchar characters, fractional seconds, enums and array elements |
+| MySQL | Integer ranges including unsigned columns, decimal shape, CHAR and VARCHAR widths, binary widths, TEXT and BLOB byte limits, TIMESTAMP range, fractional seconds and enums |
+| SQL Server and Azure SQL | Numeric widths, fractional seconds, binary size and UTF-16 units for nvarchar |
+| Iceberg | Numeric widths, decimal shape, required fields and identifier fields |
+| BigQuery | NUMERIC and BIGNUMERIC shape, STRING characters, BYTES length and required fields |
+| ClickHouse | Numeric widths, DateTime64 fractional seconds, enum labels and primary keys |
+| MotherDuck | Numeric widths, decimal shape, enum labels and primary keys |
+| Redshift | Decimal shape, signed widths and varchar bytes |
+| Snowflake | NUMBER shape, fractional seconds, varchar characters and binary size |
+| Databricks Zerobus | Delta numeric widths, decimal shape and nullability |
+
+Postgres numeric columns can round to the left of the decimal point. For
+example, a column declared as `numeric(3,-2)` stores 1250 as 1300. A scale
+above the precision limits the leading fractional digits. Both shapes keep
+the same rounding and overflow protections.
+
+ClickHouse and MotherDuck replace tables by swapping in a new schema. In
+that mode the old table does not limit incoming values. Restart a run after
+changing a destination column. Schema policies still check the prepared
+layout and can reject other differences.
+
+Postgres arrays travel as text. For existing varchar, numeric and enum arrays,
+Filament fits individual elements and preserves dimensions, lower bounds and
+null elements. Each affected array counts once per rule. Other array text
+uses the column's text limits. A native nested column that requires structured
+input can block preparation. Filament does not infer a record layout from
+sample JSON. Database checks, domains and custom types can still reject writes.
+
+## Row and request sizes
+
+A row can exceed a transport limit even when every column fits. BigQuery
+splits Arrow requests and fails if one row still exceeds the request budget.
+Kafka rejects oversized encoded records. SQL Server budgets 900 bytes across
+key columns. Filament never shortens a key or discards fields to fit a request.
+These failures do not add alteration counts.
+
+## What conformance changes
+
+A change is either lossless or lossy.
+
+A lossless change keeps every value. Widening a 16-bit integer for a sink
+with no such type is one. Lossless changes always apply and are never
+counted.
+
+A lossy change alters a value. Each one belongs to a named rule.
+
+| Rule | Applies to | What happens |
+|---|---|---|
+| `enum.invalid` | A label outside the declared set | Stored as null |
+| `integer.range` | A signed integer outside the destination width | Stored as null |
+| `float.range` | A finite float that becomes infinite at the destination width | Stored as null |
+| `float.precision` | A finite float that loses precision at the destination width | Rounded to the nearest representable value |
+| `temporal.precision` | More fractional seconds than the destination holds | Extra digits are truncated |
+| `decimal.scale` | A decimal with more fractional digits than the sink keeps | Rounded half away from zero |
+| `decimal.overflow` | A decimal with more whole digits than the sink keeps | Stored as null |
+| `decimal.nan` | A decimal `NaN` the sink cannot store | Stored as null |
+| `decimal.infinity` | An infinite decimal the sink cannot store | Stored as null |
+| `decimal.invalid` | Decimal text that is not a number | Stored as null |
+| `float.nan` | A float `NaN` the sink cannot store | Stored as null |
+| `float.infinity` | An infinite float the sink cannot store | Stored as null |
+| `temporal.zero` | A MySQL date or datetime with a zero month or day | Stored as null |
+| `temporal.range` | A date or timestamp outside the sink's range | Stored as null |
+| `time.range` | A time of day outside the sink's range | Stored as null |
+| `text.length` | Text longer than the sink's column | A string is cut at a character boundary. JSON, a UUID or an array is stored as null |
+| `text.trailing_spaces` | Trailing spaces in a MySQL CHAR column | Spaces are stripped |
+| `text.nul` | Text with a NUL character the sink refuses | The character is removed |
+| `text.encoding` | Text that is not valid UTF-8 | Each bad sequence becomes U+FFFD |
+| `json.invalid` | A JSON value that does not parse | Stored as null |
+| `json.nul` | A JSON document with the escape `\u0000` the sink refuses | Stored as null |
+| `uuid.invalid` | A UUID that does not parse | Stored as null |
+| `binary.padding` | A shorter value in a MySQL BINARY column | Padded on the right with zero bytes |
+| `binary.length` | Bytes longer than the sink's column | Stored as null |
+
+Each count carries the action the rule took, one of `null`, `round`,
+`truncate`, `strip` or `replace`.
+
+Two kinds of column are never altered. A primary key column keeps its value,
+because a changed key could merge two rows into one. A column declared not
+null is never set to null. A value that would need either change fails its
+resource instead.
+
+A sink with no profile takes no part. Conformance then leaves the batch as the
+source produced it.
+
+MySQL emits signed `TIME` durations. A sink limited to time of day counts
+durations outside its range under `time.range` and stores them as null.
+
+A source's profile only removes work. PostgreSQL, MySQL and SQL Server declare
+what they can emit, so a column the sink holds in full is never scanned. A
+source with no profile is assumed to emit anything, and so is any resource
+with a transformation, because a transformation can compute a value its
+source never holds.
+
+## What each sink holds
+
+Every sink declares a profile. A sink that stores a wide decimal as text keeps
+its digits and its `NaN` or infinity spelling as written, so the decimal rules
+never fire for those columns.
+
+| Sink | Decimal | Float `NaN` and infinity | Dates and timestamps | Time of day |
+|---|---|---|---|---|
+| BigQuery | Up to 38 digits, wider as text | Kept | Year 1 to 9999 | Before 24:00 |
+| ClickHouse | Up to 76 digits, no `NaN` or infinity. No declared precision lands as `Decimal(38,9)` | Kept | Dates 1900 to 2299, timestamps 1900 to 2262 | Before 24:00 |
+| Databricks Zerobus | Up to 38 digits, wider as text | Kept | Year 1 to 9999 | Before 24:00, stored as text |
+| Iceberg | Up to 38 digits, no `NaN` or infinity. No declared precision lands as `decimal(38,9)` | Kept | Any | Before 24:00 |
+| MotherDuck | Up to 38 digits, wider as text | Kept | Any date, timestamps from year -290307 | Before 24:00 |
+| MySQL | Up to 65 digits and 30 fraction digits, no `NaN` or infinity | Null | Year 1 to 9999 | -838:59:59 to 838:59:59 |
+| PostgreSQL | Up to 1000 digits or no declared precision, with `NaN`. Infinity from Postgres 14 | Kept | From 4713 BC | Through 24:00 |
+| Redshift | Up to 38 digits and 37 fraction digits, wider as text | Kept | 4713 BC to 294276 AD | Before 24:00 |
+| Snowflake | Up to 38 digits and 37 fraction digits, wider as text | Kept | Year 1 to 9999 | Before 24:00 |
+| SQL Server | Up to 38 digits, wider as text | Null | Year 1 to 9999 | Before 24:00 |
+| Kafka, NATS, Meilisearch, stdout, and S3 or GCS in a JSON format | Any, as a JSON number | Kept | Any | Through 24:00 |
+| S3 or GCS in Parquet | Any | Kept | Any | Any |
+
+PostgreSQL, Iceberg and the last two rows also keep the `infinity` and
+`-infinity` dates and timestamps a Postgres source can emit. MotherDuck keeps both date infinities.
+Unsupported infinities land as null and count toward `temporal.range`.
+
+Text, JSON, UUID and bytes have their own bounds.
+
+| Sink | Text | JSON | UUID | Bytes |
+|---|---|---|---|---|
+| BigQuery | Valid UTF-8 | Must parse | Text | Any |
+| ClickHouse | Any | Text | Must parse | Any |
+| Databricks Zerobus | Valid UTF-8 | Text | Text | Any |
+| Iceberg | Valid UTF-8 | Text | Must parse | Any |
+| MotherDuck | Valid UTF-8, no NUL | Text | Must parse | Any |
+| MySQL | Valid UTF-8 | Must parse | Up to 36 bytes | Any |
+| PostgreSQL | Valid UTF-8, no NUL, up to 1 GB | Must parse, no `\u0000` | Must parse | Up to 1 GB |
+| Redshift | Valid UTF-8, no NUL, up to 65535 bytes | Must parse, up to 65535 bytes | Up to 36 bytes | Up to 16 MB |
+| Snowflake | Valid UTF-8, 16777216 characters by default and at most 128 MiB | Must parse, subject to VARIANT storage overhead | Text | 8 MiB by default |
+| SQL Server | Valid UTF-8 | Text | Must parse | Any |
+| Kafka, NATS, Meilisearch, stdout, and S3 or GCS in a JSON format | Valid UTF-8 | Must parse | Text | Any |
+| S3 or GCS in Parquet | Any | Text | Text | Any |
+
+Filament uses years 1 through 9999 for Snowflake loads. Snowflake
+[recommends years 1582 through 9999](https://docs.snowflake.com/en/sql-reference/data-types-datetime)
+and accepts some dates outside that range. Its
+[string and binary limits](https://docs.snowflake.com/en/sql-reference/data-types-text)
+depend on the column declaration. Redshift
+[stores 19-digit decimal coefficients in signed 64-bit integers](https://docs.aws.amazon.com/redshift/latest/dg/r_Numeric_types201.html).
+Values beyond that range count as decimal overflow.
+
+## The report
+
+A value changed by two rules counts once in the total and once under each
+rule. For example, stripping a NUL and shortening the same string produces
+two rule counts for one altered value. The run keeps the totals per resource, column
+and rule, and never keeps the values themselves. `GetRun` returns
+`altered_values` on the run and on each resource, and each resource lists its
+counts in `conformed`. Sum `values` minus `repeated_values` across those entries to recover the distinct total. The `filament.conformance.values` metric counts the
+same alterations by pipeline, resource, rule and action.
+
+Bounded runs publish cumulative counts so the next update or final report
+can recover a missed batch. Continuous runs save changes with the epoch
+that commits the records. Retrying that epoch does not add the counts again.
+Source flags follow column renames when checking destination keys and
+nullability.
+
+A run that alters values still completes. Check `altered_values` after the
+first run of a new pipeline to see what the destination could not hold.
+
+## Turning it off
+
+`disable_conformance` is a pipeline setting, false by default. Set it to true
+in pipeline settings or through `CreatePipeline` or `UpdatePipeline` when a silently changed value is
+worse than a failed load. The first value that would be altered then fails
+its resource, and the error names the column, the rule and the number of
+values. The resource follows the pipeline's `fail_on_error` setting from
+there, so it is isolated or it stops the run. Lossless changes still apply.

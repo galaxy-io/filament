@@ -113,6 +113,30 @@ class IngestionV1RunInfo(UniversalBaseModel):
      run with failed resources isolated them and committed the rest.
     """
 
+    altered_values: typing_extensions.Annotated[
+        typing.Optional[str],
+        FieldMetadata(alias="alteredValues"),
+        pydantic.Field(
+            alias="alteredValues",
+            description="altered_values counts the values this run changed to fit the sink's\n types, across every resource. The run's resources carry the breakdown.",
+        ),
+    ] = None
+    """
+    altered_values counts the values this run changed to fit the sink's
+     types, across every resource. The run's resources carry the breakdown.
+    """
+
+    pending_resources: typing_extensions.Annotated[
+        typing.Optional[typing.List[str]],
+        FieldMetadata(alias="pendingResources"),
+        pydantic.Field(alias="pendingResources"),
+    ] = None
+    rejected_resources: typing_extensions.Annotated[
+        typing.Optional[typing.List[str]],
+        FieldMetadata(alias="rejectedResources"),
+        pydantic.Field(alias="rejectedResources"),
+    ] = None
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

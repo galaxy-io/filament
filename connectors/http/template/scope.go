@@ -8,6 +8,7 @@
 //	{{ state.<key> }}    — watermark / checkpoint values
 //	{{ env.<key> }}      — process environment captured at connector configuration
 //	{{ cursor }}         — current pagination cursor (no sub-key)
+//	{{ row.<key> }}      — incoming record field, write operations only (sinks)
 //
 // Filters:
 //
@@ -54,12 +55,16 @@ type Scope struct {
 	Env    map[string]string
 	Cursor string
 	Job    map[string]string
+	Row    map[string]string
 }
 
 func (s Scope) lookup(scope, key string) (string, bool) {
 	switch scope {
 	case "job":
 		v, ok := s.Job[key]
+		return v, ok
+	case "row":
+		v, ok := s.Row[key]
 		return v, ok
 	case "config":
 		v, ok := s.Config[key]

@@ -307,6 +307,9 @@ func (m *Manifest) validateSemantics() error {
 					_ = agg.Addf(fieldPath, "precision and scale require a valid decimal128 declaration")
 				}
 			}
+			if f.Unit != "" && ((f.Type != "timestamp" && f.Type != "timestamptz") || !timestamps.ValidUnit(f.Unit)) {
+				_ = agg.Addf(fieldPath+".unit", "requires a timestamp or timestamptz with seconds, milliseconds or microseconds")
+			}
 			if f.Rounding != "" && (f.Rounding != "half_even" || f.Type != "decimal" || f.Precision == 0) {
 				_ = agg.Addf(fieldPath+".rounding", "requires a fixed decimal with half_even rounding")
 			}
@@ -385,7 +388,11 @@ func (m *Manifest) validateSemantics() error {
 			if empty.Status < 400 || empty.Status > 499 {
 				_ = agg.Addf(path+".response.empty.status", "must be a 4xx status")
 			}
-			if empty.BodyPath == "" || len(empty.BodyEquals) == 0 || slices.Contains(empty.BodyEquals, "") {
+			if empty.StatusOnly {
+				if empty.Status != 404 || empty.BodyPath != "" || empty.BodyEquals != nil {
+					_ = agg.Addf(path+".response.empty", "status_only requires status 404 without body_path or body_equals")
+				}
+			} else if empty.BodyPath == "" || len(empty.BodyEquals) == 0 || slices.Contains(empty.BodyEquals, "") {
 				_ = agg.Addf(path+".response.empty", "requires a body_path and a nonempty array of messages in body_equals")
 			}
 		}
@@ -479,10 +486,10 @@ func (m *Manifest) validateSemantics() error {
 			if err := ValidateValueDateFormat(r.Incremental.ValueDateFormat); err != nil {
 				_ = agg.Addf(path+".incremental.value_date_format", "%v", err)
 			}
-			if err := validateIncrementalInitial(*r.Incremental); err != nil {
+			cursor, found := IncrementalCursorField(*r)
+			if err := validateIncrementalInitial(*r.Incremental, cursor.Unit); err != nil {
 				_ = agg.Addf(path+".incremental.initial", "%v", err)
 			}
-			cursor, found := IncrementalCursorField(*r)
 			if !found {
 				_ = agg.Addf(path+".incremental.cursor_field", "field %q must be declared and projected in fields", r.Incremental.CursorField)
 			} else {
@@ -707,7 +714,7 @@ func incrementalTypeCompatible(comparator, fieldType string) bool {
 	return false
 }
 
-func validateIncrementalInitial(spec IncrementalSpec) error {
+func validateIncrementalInitial(spec IncrementalSpec, unit string) error {
 	if spec.Initial == "" {
 		return nil
 	}
@@ -717,7 +724,7 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 			return fmt.Errorf("must be numeric")
 		}
 	case "time":
-		if _, err := timestamps.Parse(spec.Initial); err != nil {
+		if _, err := timestamps.NormalizeCursor(spec.Initial, unit); err != nil {
 			return fmt.Errorf("must be a timestamp")
 		}
 	}

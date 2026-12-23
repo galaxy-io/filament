@@ -15,14 +15,17 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 
+	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // copier renders rows of one Arrow schema as a COPY payload for a subset of the
 // destination table's columns.
 type copier struct {
-	binary bool
-	cols   []copyCol
+	partial *arrowbatch.Batch
+	binary  bool
+	cols    []copyCol
 }
 
 // copyCol is one destination column: its Arrow column and value renderers.
@@ -90,6 +93,9 @@ func (c *copier) encodeBinary(dst []byte, rows arrow.RecordBatch, lo, hi int, or
 	dst = append(dst, copyHeader...)
 	cols := rows.Columns()
 	ncols := len(c.cols)
+	if c.partial != nil {
+		ncols++
+	}
 	if ord {
 		ncols++
 	}
@@ -117,6 +123,10 @@ func (c *copier) encodeBinary(dst []byte, rows arrow.RecordBatch, lo, hi int, or
 			dst = binary.BigEndian.AppendUint32(dst, 2)
 			dst = binary.BigEndian.AppendUint16(dst, uint16(ops(i))) //nolint:gosec // operation code
 		}
+		if c.partial != nil {
+			dst = binary.BigEndian.AppendUint32(dst, uint32(len(c.cols))) //nolint:gosec // One mask byte per column in the 16-bit COPY column count.
+			dst = sqlfold.AppendMask(dst, c.partial, i)
+		}
 	}
 	return append(dst, 0xff, 0xff) // trailer: -1 column count
 }
@@ -142,6 +152,9 @@ func (c *copier) encodeText(dst []byte, rows arrow.RecordBatch, lo, hi int, ord 
 		if ops != nil {
 			dst = append(dst, '\t')
 			dst = strconv.AppendInt(dst, int64(ops(i)), 10)
+		}
+		if c.partial != nil {
+			dst = sqlfold.AppendMask(append(dst, '\t'), c.partial, i)
 		}
 		dst = append(dst, '\n')
 	}

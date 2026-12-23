@@ -312,3 +312,55 @@ func TestContinuousJobHasOneAttemptAndNoDeadline(t *testing.T) {
 		t.Fatal("dispatched continuous job without admitted attempt")
 	}
 }
+
+func TestJobForSpecAlchemyToken(t *testing.T) {
+	m := &Module{cfg: Config{WorkerImage: "worker:test", WorkerSecretName: "filament-secret", JobNamePrefix: "filament", WorkerAlchemyTokenAudience: "alchemy"}}
+	job, err := m.jobForSpec(filament.RunSpec{Tenant: "acme", Run: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := job.Spec.Template.Spec
+	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
+		t.Fatal("the Alchemy token must not bring the Kubernetes API token with it")
+	}
+	var projected *corev1.ServiceAccountTokenProjection
+	for _, v := range pod.Volumes {
+		if v.Name == "alchemy-token" && v.Projected != nil && len(v.Projected.Sources) == 1 {
+			projected = v.Projected.Sources[0].ServiceAccountToken
+		}
+	}
+	if projected == nil || projected.Audience != "alchemy" || projected.Path != "token" || projected.ExpirationSeconds == nil {
+		t.Fatalf("volumes = %+v, want a projected token for audience alchemy", pod.Volumes)
+	}
+	c := pod.Containers[0]
+	mounted := false
+	for _, vm := range c.VolumeMounts {
+		mounted = mounted || (vm.Name == "alchemy-token" && vm.MountPath == alchemyTokenDir && vm.ReadOnly)
+	}
+	if !mounted {
+		t.Fatalf("mounts = %+v, want the token read-only at %s", c.VolumeMounts, alchemyTokenDir)
+	}
+	file := ""
+	for _, e := range c.Env {
+		if e.Name == "GALAXY_ALCHEMY_TOKEN_FILE" {
+			file = e.Value
+		}
+	}
+	if file != alchemyTokenDir+"/token" {
+		t.Fatalf("GALAXY_ALCHEMY_TOKEN_FILE = %q", file)
+	}
+
+	m.cfg.WorkerAlchemyTokenAudience = ""
+	job, err = m.jobForSpec(filament.RunSpec{Tenant: "acme", Run: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+		if e.Name == "GALAXY_ALCHEMY_TOKEN_FILE" {
+			t.Fatal("a Job without an audience got an Alchemy token file")
+		}
+	}
+	if n := len(job.Spec.Template.Spec.Volumes); n != 1 {
+		t.Fatalf("a Job without an audience has %d volumes, want only /tmp", n)
+	}
+}

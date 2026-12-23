@@ -2,17 +2,34 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/galaxy-io/latchkey"
 	latchkeyv1 "github.com/galaxy-io/latchkey/api/latchkey/v1"
+	"github.com/galaxy-io/latchkey/api/latchkey/v1/latchkeyv1connect"
+	"github.com/galaxy-io/latchkey/latchkeytest"
+	"github.com/galaxy-io/modules/identity"
+	access "github.com/galaxy-io/modules/latchkey"
+
+	"github.com/galaxy-io/filament"
+	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
+	"github.com/galaxy-io/filament/api/ingestion/v1/ingestionv1connect"
+	"github.com/galaxy-io/filament/datastore/sqlite"
+	"github.com/galaxy-io/filament/registry"
+	"github.com/galaxy-io/filament/worker"
 )
 
 var updateAccessTable = flag.Bool("update-access-table", false, "rewrite the access tables in the docs from the annotations")
@@ -156,4 +173,161 @@ func code(s string) string {
 		return ""
 	}
 	return "`" + s + "`"
+}
+
+// A run resolves to its pipeline only within the request's own tenant.
+func TestRunParent(t *testing.T) {
+	store := sqlite.NewMemory()
+	ctx := identity.WithTenant(t.Context(), "tenant-1")
+	if err := store.SaveRun(ctx, filament.RunState{Run: "run-1", Tenant: "tenant-1", Request: filament.RunRequest{PipelineID: "p1"}}); err != nil {
+		t.Fatal(err)
+	}
+	resolve := RunParent(store)
+	if got, err := resolve(ctx, "acme", "run-1"); err != nil || got != "p1" {
+		t.Errorf("resolve = %q, %v, want p1", got, err)
+	}
+	if got, err := resolve(identity.WithTenant(t.Context(), "tenant-2"), "other", "run-1"); err == nil {
+		t.Errorf("another tenant's run resolved to %q", got)
+	}
+	if got, err := resolve(t.Context(), "acme", "run-1"); err == nil {
+		t.Errorf("a request with no tenant resolved to %q", got)
+	}
+}
+
+// enforcedAPI is a Server checking against real Latchkey, where alice of
+// tenant acme starts with what every new member has: Everyone is a Viewer.
+func enforcedAPI(t *testing.T) (*Server, *latchkeytest.Engine, *sqlite.Store) {
+	t.Helper()
+	reg, err := NewLatchkeyRegistration("0.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := latchkeytest.NewEngine(t, reg)
+	store := sqlite.NewMemory()
+	ic, err := reg.Interceptor(latchkey.ModeEmbedded, engine, access.Caller, append(LatchkeyOptions(store), latchkey.WithPurger(engine))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ic.Run(t.Context())
+	return New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil, WithLatchkey(ic)), engine, store
+}
+
+func asAlice(t *testing.T) context.Context {
+	return identity.WithCaller(t.Context(), identity.Caller{UserID: "alice", TenantExternalID: "acme", Tenant: string(filament.DefaultTenantID)})
+}
+
+const (
+	create = latchkeyv1.Action_ACTION_CREATE
+	invoke = latchkeyv1.Action_ACTION_INVOKE
+)
+
+// "CreatePipeline with a schedule also needs invoke on every pipeline,
+// because a schedule runs the pipeline later."
+func TestCreatePipelineWithAScheduleNeedsInvoke(t *testing.T) {
+	api, engine, _ := enforcedAPI(t)
+	scheduled := &ingestionv1.CreatePipelineRequest{Name: "nightly", Schedule: &ingestionv1.PipelineScheduleConfig{Cron: "0 3 * * *", Timezone: "UTC", IsEnabled: true}}
+	engine.Grant(t, "acme", "user:alice", pipelineKind, create, "")
+	engine.Grant(t, "acme", "user:alice", pipelineKind, invoke, "some-other-pipeline")
+	if _, err := api.CreatePipeline(asAlice(t), connect.NewRequest(scheduled)); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("without invoke on every pipeline: %v, want PermissionDenied", err)
+	}
+	if listed, err := api.ListPipelines(asAlice(t), connect.NewRequest(&ingestionv1.ListPipelinesRequest{})); err != nil || len(listed.Msg.GetPipelines()) != 0 {
+		t.Fatalf("pipelines after the refused create = %v, %v, want none", listed, err)
+	}
+	if _, err := api.CreatePipeline(asAlice(t), connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "manual"})); err != nil {
+		t.Fatalf("without a schedule: %v", err)
+	}
+	engine.Grant(t, "acme", "user:alice", pipelineKind, invoke, "")
+	if _, err := api.CreatePipeline(asAlice(t), connect.NewRequest(scheduled)); err != nil {
+		t.Fatalf("with invoke on every pipeline: %v", err)
+	}
+}
+
+// headerIdentity is alice, or whoever X-User names, in tenant acme.
+type headerIdentity struct{}
+
+func (headerIdentity) Authenticate(_ context.Context, h http.Header) (identity.Caller, error) {
+	user := h.Get("X-User")
+	if user == "" {
+		return identity.Caller{}, connect.NewError(connect.CodeUnauthenticated, errors.New("no user"))
+	}
+	return identity.Caller{UserID: user, TenantExternalID: "acme"}, nil
+}
+
+// Every service Mount serves is registered, and requests through it are
+// checked after authentication.
+func TestMountEnforcesLatchkey(t *testing.T) {
+	reg, err := NewLatchkeyRegistration("0.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := latchkeytest.NewEngine(t, reg)
+	store := sqlite.NewMemory()
+	ic, err := reg.Interceptor(latchkey.ModeEmbedded, engine, access.Caller, LatchkeyOptions(store)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil,
+		WithIdentity(headerIdentity{}), WithLatchkey(ic))
+	mux := http.NewServeMux()
+	if err := api.Mount(mux); err != nil {
+		t.Fatal(err)
+	}
+	latchkeytest.AssertMuxCovered(t, mux, reg)
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	client := ingestionv1connect.NewIngestionServiceClient(srv.Client(), srv.URL)
+	as := func(user string, msg *ingestionv1.CreatePipelineRequest) error {
+		req := connect.NewRequest(msg)
+		req.Header().Set("X-User", user)
+		_, err := client.CreatePipeline(t.Context(), req)
+		return err
+	}
+	engine.Grant(t, "acme", "user:bob", pipelineKind, create, "") // acme exists, Everyone a Viewer
+	if err := as("alice", &ingestionv1.CreatePipelineRequest{Name: "p"}); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("a Viewer created a pipeline: %v", err)
+	}
+	if err := as("bob", &ingestionv1.CreatePipelineRequest{Name: "p"}); err != nil {
+		t.Errorf("bob, granted create: %v", err)
+	}
+	list := connect.NewRequest(&ingestionv1.ListPipelinesRequest{})
+	list.Header().Set("X-User", "alice")
+	if _, err := client.ListPipelines(t.Context(), list); err != nil {
+		t.Errorf("a Viewer listed pipelines: %v", err)
+	}
+
+	// CallCheckService answers the caller's own access from the same
+	// annotations, after authentication. Creating a pipeline with a graph
+	// also needs Use on each connection in it.
+	checks := latchkeyv1connect.NewCallCheckServiceClient(srv.Client(), srv.URL)
+	withGraph := &ingestionv1.CreatePipelineRequest{Name: "p", Graph: &ingestionv1.PipelineGraph{Nodes: []*ingestionv1.PipelineNode{{Id: "src", ConnectionId: "c1"}}}}
+	canCall := func(user string, msgs ...*ingestionv1.CreatePipelineRequest) ([]bool, bool) {
+		t.Helper()
+		calls := make([]*latchkeyv1.Call, len(msgs))
+		for i, msg := range msgs {
+			b, err := proto.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls[i] = &latchkeyv1.Call{Procedure: ingestionv1connect.IngestionServiceCreatePipelineProcedure, Request: b}
+		}
+		req := connect.NewRequest(&latchkeyv1.CheckCallsRequest{Calls: calls})
+		req.Header().Set("X-User", user)
+		resp, err := checks.CheckCalls(t.Context(), req)
+		if err != nil {
+			t.Fatalf("CheckCalls as %s: %v", user, err)
+		}
+		return resp.Msg.GetAllowed(), resp.Msg.GetEnforced()
+	}
+	if got, enforced := canCall("bob", &ingestionv1.CreatePipelineRequest{Name: "p"}, withGraph); !slices.Equal(got, []bool{true, false}) || !enforced {
+		t.Errorf("bob without Use on c1 = %v, enforced %v, want [true false] and enforced", got, enforced)
+	}
+	engine.Grant(t, "acme", "user:bob", "filament.connection", latchkeyv1.Action_ACTION_USE, "c1")
+	if got, _ := canCall("bob", withGraph); !slices.Equal(got, []bool{true}) {
+		t.Errorf("bob with Use on c1 = %v, want [true]", got)
+	}
+	if got, _ := canCall("alice", withGraph); !slices.Equal(got, []bool{false}) {
+		t.Errorf("a Viewer = %v, want [false]", got)
+	}
 }

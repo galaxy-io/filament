@@ -227,8 +227,8 @@ github.com/creasty/defaults v1.8.0 h1:z27FJxCAa0JKt3utc0sCImAEb+spPucmKoOdLHvHYK
 github.com/creasty/defaults v1.8.0/go.mod h1:iGzKe6pbEHnpMPtfDXZEr0NVxWnPTjb1bbDy08fPzYM=
 github.com/danieljoos/wincred v1.2.3 h1:v7dZC2x32Ut3nEfRH+vhoZGvN72+dQ/snVXo/vMFLdQ=
 github.com/danieljoos/wincred v1.2.3/go.mod h1:6qqX0WNrS4RzPZ1tnroDzq9kY3fu1KwE7MRLQK4X0bs=
-github.com/databricks/zerobus-sdk/go v1.7.0 h1:g8dY7YjjC/y3ulCeSKtkF01GLDpC1JoXw8Xlas2dFm8=
-github.com/databricks/zerobus-sdk/go v1.7.0/go.mod h1:5wZnWhYl2B5cyT5cc1/eic/j50d1KH2GX+pPdapuOYg=
+github.com/databricks/zerobus-sdk/go v1.10.0 h1:4o6wkl2R7PGBLtsUDfr3937FP1LysbEk9L5pvXkSvCU=
+github.com/databricks/zerobus-sdk/go v1.10.0/go.mod h1:5wZnWhYl2B5cyT5cc1/eic/j50d1KH2GX+pPdapuOYg=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
@@ -299,6 +299,10 @@ github.com/galaxy-io/latchkey v0.5.0 h1:rvUlm22b5a5dfuSk/waDfZov7w9NoVRLCENgYi/L
 github.com/galaxy-io/latchkey v0.5.0/go.mod h1:He4WeMqmZp/TB5P7MkIvP+G7b7xkW4/TShhtxQQygFg=
 github.com/galaxy-io/modules/identity v0.4.0 h1:rTe5k+jrYD/qJajxhkbZ4PzfbFR3/f7+77jAwoXRZBo=
 github.com/galaxy-io/modules/identity v0.4.0/go.mod h1:VWI7D69fBcCQjlB32LCOnR9mITQW3vBXNF0KcP3KRPQ=
+github.com/galaxy-io/modules/latchkey v0.2.1 h1:S/8SCCX/qyocFpcy1QZJI79PwXITiqYjx/W0upuGM5M=
+github.com/galaxy-io/modules/latchkey v0.2.1/go.mod h1:xcroCWc/+BSx9IBT8kETK4cBobkCCywxJiRLNMncz2I=
+github.com/galaxy-io/modules/usage v0.1.0 h1:lEVPmiJOwLJj/zrJPGPMpZDBFiX59xZcRul0SnvsvDU=
+github.com/galaxy-io/modules/usage v0.1.0/go.mod h1:vYz88eNkFE6kX9NLYQih22Lmtzb8/vRxlIjtxA8G8eM=
 github.com/gdamore/encoding v1.0.1 h1:YzKZckdBL6jVt2Gc+5p82qhrGiqMdG/eNs6Wy0u3Uhw=
 github.com/gdamore/encoding v1.0.1/go.mod h1:0Z0cMFinngz9kS1QfMjCP8TY7em3bZYeeklsSDPivEo=
 github.com/gdamore/tcell/v2 v2.13.4 h1:k4fdtdHGvLsLr2RttPnWEGTZEkEuTaL+rL6AOVFyRWU=

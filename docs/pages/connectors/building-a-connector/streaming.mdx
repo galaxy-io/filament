@@ -177,12 +177,28 @@ skips one.
 
 Each resource's evidence comes with `Repeats`. It reports that the replay
 delivers the same rows in the same order, so the sink may skip the leading rows
-it already landed. The runner sets it once per attempt. The source must promise
-strict global order, and the resource must have been an active member with no
-unfinished baseline when the attempt started. A replayed baseline window can
-hold fewer rows than the one it replays, and an unordered source can interleave
-its domains another way. Without `Repeats` the sink lands every replayed row
-again.
+it already landed. The runner sets it once per attempt. The source must declare
+`StreamCapabilities.Replay` as `ReplayRepeatable`, and the resource must have
+been an active member with no unfinished baseline when the attempt started. A
+replayed baseline window can hold fewer rows than the one it replays. Without
+`Repeats` the sink lands every replayed row again.
+
+Declare `ReplayRepeatable` only when a replay from certified positions always
+delivers the records the certified reads delivered, in the same order. Strict
+global order is not enough. A source that resumes on another server after a
+failover, such as MySQL, can find the new server missing transactions the old
+one sent. A source whose domain incarnation names the server, such as
+PostgreSQL and SQL Server, starts a new incarnation on a failover instead, so
+its replays stay on one server's history.
+
+A sink whose config promises something that needs that guarantee implements
+`filament.ReplayBound`. When `RequiresRepeatableReplay` reports true for the
+pipeline's sink config, planning fails for a source that does not declare
+`ReplayRepeatable`, before the run opens anything.
+
+`ThisAttempt` reports that an earlier epoch of the current attempt certified the
+evidence. When it is false, the evidence comes from an earlier attempt, and a
+worker of that attempt that has not stopped yet may still be writing past it.
 
 A resync, a destination change, or a resource that rejoins the stream restarts
 its baseline. Whether that baseline empties the destination depends on the sink

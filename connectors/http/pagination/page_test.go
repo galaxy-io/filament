@@ -109,3 +109,31 @@ func TestPageZeroBased(t *testing.T) {
 		t.Fatalf("after the last of two pages: next=%+v err=%v", next, err)
 	}
 }
+
+func TestLastPageMarker(t *testing.T) {
+	for _, kind := range []string{"page", "offset"} {
+		t.Run(kind, func(t *testing.T) {
+			p, err := New(manifest.PaginationSpec{Type: kind, PageParam: "index", OffsetParam: "index", PageSize: 50, LastPagePath: "meta.last", ZeroBasedPages: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := func(last any) map[string]any { return map[string]any{"meta": map[string]any{"last": last}} }
+			next, err := p.Next(nil, body(false), 3)
+			if err != nil || next.Done || (kind == "page" && next.Page != 1) || (kind == "offset" && next.Offset != 3) {
+				t.Fatalf("short page: %+v, %v", next, err)
+			}
+			end, err := p.Next(nil, body(true), 50)
+			if err != nil || !end.Done {
+				t.Fatalf("last page: %+v, %v", end, err)
+			}
+			for _, bad := range []map[string]any{nil, body(nil), body("invalid")} {
+				if _, err := p.Next(nil, bad, 3); err == nil {
+					t.Fatal("accepted invalid last marker")
+				}
+			}
+			if _, err := p.Next(nil, body(false), 0); err == nil {
+				t.Fatal("accepted empty nonterminal page")
+			}
+		})
+	}
+}
