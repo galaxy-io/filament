@@ -404,9 +404,9 @@ func TestDeletedConnectionReleasesSlot(t *testing.T) {
 	}
 }
 
-// Without a workload probe the reaper can fail a run that is still executing,
-// and the sweep then gives its stream up. That run must not save a position on
-// the retired stream: no later run would resume from it.
+// A stream can be given up while a run is still executing, such as when a
+// workload probe reports a worker gone that is not. That run must not save a
+// position on the retired stream: no later run would resume from it.
 func TestRunThatOutlivesItsStreamDoesNotCommit(t *testing.T) {
 	ctx, h, pipelineID, _ := setup(t)
 
@@ -426,7 +426,7 @@ func TestRunThatOutlivesItsStreamDoesNotCommit(t *testing.T) {
 		t.Fatal("the run never wrote")
 	}
 
-	// What the reaper publishes for a run that stopped reporting.
+	// What the reaper publishes for a run whose workload it found gone.
 	if err := events.Emit(ctx, h.bus, events.RunFailed,
 		events.Envelope{Tenant: filament.DefaultTenantID, Run: run, At: time.Now()},
 		events.RunFailedEvent{Error: "reaped: no progress", ErrorType: telemetry.ErrorTypeWorkerLost},
@@ -509,5 +509,55 @@ func TestRunThatCommitsAfterItsStreamRetiredFails(t *testing.T) {
 	}
 	if slots, _ := h.sweep(t, ctx); slots != 1 {
 		t.Fatalf("%d slot(s) on the source, want only the retry's", slots)
+	}
+}
+
+// Without a workload probe the reaper can fail a run whose worker is still
+// executing. Its stream is kept for it, so when the worker finishes, the run
+// completes and saves its position on the stream the next run resumes from.
+func TestUnprovenReapKeepsTheStreamForTheRun(t *testing.T) {
+	ctx, h, pipelineID, _ := setup(t)
+
+	reached, resume := h.holdWrites()
+	defer resume()
+	resp, err := h.api.RunPipeline(ctx, connect.NewRequest(&ingestionv1.RunPipelineRequest{
+		PipelineId: pipelineID, ClientToken: "reaped-unproven",
+		Options: &ingestionv1.RunOptions{BatchMaxRows: 100},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := filament.RunID(resp.Msg.GetEdgeRuns()[0].GetRun().GetId())
+	select {
+	case <-reached:
+	case <-ctx.Done():
+		t.Fatal("the run never wrote")
+	}
+
+	// What the reaper publishes for a stale run when no probe can see its worker.
+	if err := events.Emit(ctx, h.bus, events.RunFailed,
+		events.Envelope{Tenant: filament.DefaultTenantID, Run: run, At: time.Now()},
+		events.RunFailedEvent{Error: "reaped: no progress", ErrorType: telemetry.ErrorTypeWorkerLost, Unproven: true},
+	); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitStatus(t, ctx, h.store, filament.DefaultTenantID, run, filament.RunFailed)
+	if retired, err := h.store.RetireReleasableReplicationStreams(ctx, filament.ReplicationStreamReleaseFilter{}); err != nil || retired != 0 {
+		t.Fatalf("retired %d streams, %v; want the reaped run's stream kept", retired, err)
+	}
+	resume()
+
+	state := h.outcome(t, ctx, run)
+	if state.Status != filament.RunCompleted {
+		t.Fatalf("the reaped run ended as %v (error %q), want completed", state.Status, state.Error)
+	}
+	if saved := h.positions(t, ctx, pipelineID); saved == 0 {
+		t.Fatal("the run that kept its stream saved no position")
+	}
+	if slots, _ := h.sweep(t, ctx); slots != 1 {
+		t.Fatalf("%d slot(s) on the source, want the run's own", slots)
+	}
+	if rows := h.sinkRows(t, ctx); rows != sourceRows {
+		t.Fatalf("the sink has %d rows, want %d", rows, sourceRows)
 	}
 }

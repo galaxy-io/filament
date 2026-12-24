@@ -72,6 +72,9 @@ type (
 		Records   int64           `json:"records,omitempty"`
 		Bytes     int64           `json:"bytes,omitempty"`
 		Resources []ResourceTotal `json:"resources,omitempty"`
+		// Unproven marks the reaper's failure of a run whose worker no
+		// dispatcher could prove stopped, so the worker may still commit.
+		Unproven bool `json:"unproven,omitempty"`
 	}
 	// RunPartialEvent marks a run that landed some resources but not all.
 	RunPartialEvent struct {

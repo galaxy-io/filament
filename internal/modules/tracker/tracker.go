@@ -345,7 +345,7 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 
 func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) error {
 	env := f.Envelope
-	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
+	if skip, err := m.beforeFold(ctx, f); err != nil || skip {
 		return err
 	}
 	switch d := f.Data.(type) {
@@ -547,7 +547,7 @@ func (m *Module) terminalExcept(
 	// evicted when the reap folded, so the store may have refused nothing.
 	retired := len(refused) != 0
 	if !retired && promoteCommitGated {
-		if retired, err = m.streamRetired(ctx, env.Tenant, env.Run); err != nil {
+		if retired, err = m.reapedOnRetiredStream(ctx, env.Tenant, env.Run); err != nil {
 			return err
 		}
 	}
@@ -555,7 +555,7 @@ func (m *Module) terminalExcept(
 	var recovered []events.ResourceTotal
 	alreadyFailed := false
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
-		alreadyFailed = r.Status == filament.RunFailed && r.EndedAt != nil
+		alreadyFailed = r.Status == filament.RunFailed
 		fn(r)
 		if retired {
 			refuseOutcome(r, refused)
@@ -589,9 +589,11 @@ func (m *Module) terminalExcept(
 	return nil
 }
 
-// streamRetired reports whether the run reads a replication stream that has
-// been retired.
-func (m *Module) streamRetired(ctx context.Context, tenant filament.TenantID, run filament.RunID) (bool, error) {
+// reapedOnRetiredStream reports whether a run that already failed, as a reaped
+// run has, reads a replication stream that has since been retired. A
+// run that ended any other way keeps its outcome: a completion redelivered
+// after its pipeline was deleted must not turn failed.
+func (m *Module) reapedOnRetiredStream(ctx context.Context, tenant filament.TenantID, run filament.RunID) (bool, error) {
 	streams, ok := m.ds.(streamLoader)
 	if !ok {
 		return false, nil
@@ -602,6 +604,9 @@ func (m *Module) streamRetired(ctx context.Context, tenant filament.TenantID, ru
 	}
 	if err != nil {
 		return false, err
+	}
+	if state.Status != filament.RunFailed {
+		return false, nil
 	}
 	ref := state.Request.ReplicationStream
 	if ref == nil || ref.ID == "" {
@@ -615,6 +620,43 @@ func (m *Module) streamRetired(ctx context.Context, tenant filament.TenantID, ru
 		return false, err
 	}
 	return stream.Tenant == tenant && stream.Status == filament.ReplicationStreamRetired, nil
+}
+
+// beforeFold drops a stale command outcome, and keeps the reap evidence of a
+// terminal fact, before the fact folds.
+func (m *Module) beforeFold(ctx context.Context, f events.Fact) (skip bool, err error) {
+	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
+		return stale, err
+	}
+	if _, terminal := terminalFactStatus(f.Data); terminal {
+		return false, m.recordReapEvidence(ctx, f)
+	}
+	return false, nil
+}
+
+// recordReapEvidence keeps the store's record of runs the reaper failed without
+// proof that their worker stopped, which holds their replication stream. The
+// reaper's unproven failure sets it. The run's own outcome after a failure
+// clears it, since the worker that sends one has finished the run.
+func (m *Module) recordReapEvidence(ctx context.Context, f events.Fact) error {
+	store, ok := m.ds.(filament.RunReapEvidenceStore)
+	if !ok {
+		return nil
+	}
+	if d, ok := f.Data.(events.RunFailedEvent); ok && d.Unproven {
+		return store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, true)
+	}
+	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if state.Status != filament.RunFailed {
+		return nil
+	}
+	return store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, false)
 }
 
 // streamLoader is the part of filament.ReplicationStreamStore the tracker reads.

@@ -198,6 +198,9 @@ func (m *Module) reap(ctx context.Context, now time.Time) error {
 			events.RunFailedEvent{
 				Error:     fmt.Sprintf("reaped: no progress since %s", r.UpdatedAt.UTC().Format(time.RFC3339)),
 				ErrorType: telemetry.ErrorTypeWorkerLost,
+				// Without a probe, staleness alone decided, and the worker may
+				// still be executing.
+				Unproven: m.probe == nil,
 			})
 		if err != nil {
 			publishFailures++

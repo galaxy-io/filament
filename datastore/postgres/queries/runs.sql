@@ -92,3 +92,8 @@ DELETE FROM runs WHERE tenant_id = @tenant_id AND schedule_id = @schedule_id AND
 -- name: LoadRun :one
 SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes, resume_command_seq
 FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
+
+-- name: SetRunReapedUnproven :exec
+-- Leaves updated_at alone: the stream release sweep reads it as the time of
+-- the run's last change.
+UPDATE runs SET reaped_unproven = @reaped_unproven WHERE tenant_id = @tenant_id AND id = @run_id;

@@ -140,6 +140,8 @@ run.
 
     - A pipeline with a saved position is paused, unscheduled or failing on every run.
     - A continuous pipeline was stopped or deleted.
+    - Under `DISPATCH_MODE=worker` a run was marked failed while its worker may
+      still have been executing, and no run has used the route since.
     - A pipeline no longer uses the route, for example after you replaced its sink
       or switched the source to standard replication.
     - The source could not be reached when Filament tried to drop the slot. The

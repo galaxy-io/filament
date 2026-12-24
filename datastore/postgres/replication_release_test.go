@@ -121,6 +121,42 @@ func TestStore_PausedRunHoldsStreamOnlyWhileResumable(t *testing.T) {
 	}
 }
 
+// The reaper can fail a run whose worker it cannot prove stopped. That worker
+// may still commit, so the run holds its stream until it reports its own
+// outcome, or until deleting the pipeline or the connection ends any chance of
+// resuming.
+func TestStore_UnprovenReapHoldsStream(t *testing.T) {
+	ctx := context.Background()
+	unproven := func(t *testing.T) releaseFixture {
+		t.Helper()
+		f := newReleaseFixture(t, filament.RunFailed)
+		if err := f.store.SetRunReapedUnproven(ctx, tenantA, f.run.Run, true); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	t.Run("held", func(t *testing.T) {
+		unproven(t).expect(t, filament.ReplicationStreamReleaseFilter{}, 0, 0)
+	})
+	t.Run("the run reported", func(t *testing.T) {
+		f := unproven(t)
+		if err := f.store.SetRunReapedUnproven(ctx, tenantA, f.run.Run, false); err != nil {
+			t.Fatal(err)
+		}
+		f.expect(t, filament.ReplicationStreamReleaseFilter{}, 1, 1)
+	})
+	t.Run("pipeline deleted", func(t *testing.T) {
+		f := unproven(t)
+		if err := f.store.DeletePipeline(ctx, tenantA, pipelineOne); err != nil {
+			t.Fatal(err)
+		}
+		f.expect(t, filament.ReplicationStreamReleaseFilter{}, 1, 1)
+	})
+	t.Run("connection going away", func(t *testing.T) {
+		unproven(t).expect(t, filament.ReplicationStreamReleaseFilter{Tenant: tenantA, SourceConnectionID: connectionOne}, 1, 1)
+	})
+}
+
 // A connection can be deleted while a run is still reading one of its streams.
 // The stream is released once that run ends.
 func TestStore_ReleaseStreamOfADeletedConnection(t *testing.T) {
@@ -211,17 +247,22 @@ func TestStore_AdmissionReplacesAnAbandonedStream(t *testing.T) {
 		name     string
 		age      string
 		position bool
+		unproven bool
 		replaced bool
 	}{
 		{name: "old without a position", age: "11 minutes", replaced: true},
 		{name: "young without a position", age: "9 minutes"},
 		{name: "old with a position", age: "11 minutes", position: true},
+		{name: "old, reaped without proof its worker stopped", age: "11 minutes", unproven: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			f := newReleaseFixture(t, filament.RunFailed)
 			if tt.position {
 				f.savePosition(t)
+			}
+			if err := f.store.SetRunReapedUnproven(ctx, tenantA, f.run.Run, tt.unproven); err != nil {
+				t.Fatal(err)
 			}
 			f.exec(t, "UPDATE replication_streams SET created_at = now() - $1::interval", tt.age)
 

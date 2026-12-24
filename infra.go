@@ -132,6 +132,14 @@ type ReplicationStreamReleaseStore interface {
 	MarkReplicationStreamCleaned(ctx context.Context, id string) error
 }
 
+// RunReapEvidenceStore records which failed runs the reaper failed without
+// proof that their worker stopped. Such a worker may still commit, so the
+// stream release sweep keeps the run's replication stream until the run
+// reports its own outcome or its pipeline or source connection is deleted.
+type RunReapEvidenceStore interface {
+	SetRunReapedUnproven(ctx context.Context, tenant TenantID, run RunID, unproven bool) error
+}
+
 // ReplicationStreamReleaseFilter narrows a release pass. The zero value covers
 // every tenant.
 type ReplicationStreamReleaseFilter struct {

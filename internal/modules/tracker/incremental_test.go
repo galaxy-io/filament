@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -412,6 +413,12 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 			name: "completed on its active stream", status: filament.RunRunning, stream: filament.ReplicationStreamActive,
 			fact: completed, want: filament.RunCompleted, counted: "completed/",
 		},
+		{
+			// Its pipeline was deleted after it completed, which retired its
+			// stream, and then the completion was delivered again.
+			name: "completion replayed after its stream retired", status: filament.RunCompleted, ended: &reapedAt, stream: filament.ReplicationStreamRetired,
+			fact: completed, want: filament.RunCompleted, counted: "completed/",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -485,3 +492,67 @@ type noInstrument struct{}
 func (noInstrument) Add(context.Context, float64, ...string)     {}
 func (noInstrument) Observe(context.Context, float64, ...string) {}
 func (noInstrument) Set(context.Context, float64, ...string)     {}
+
+// reapEvidenceStore records the reap evidence the tracker keeps.
+type reapEvidenceStore struct {
+	*sqlite.Store
+	unproven map[filament.RunID]bool
+}
+
+func (s reapEvidenceStore) SetRunReapedUnproven(_ context.Context, _ filament.TenantID, run filament.RunID, unproven bool) error {
+	s.unproven[run] = unproven
+	return nil
+}
+
+// A reap without proof that the worker stopped holds the run's stream until
+// the run reports its own outcome. A proven reap holds nothing.
+func TestReapEvidence(t *testing.T) {
+	envelope := events.Envelope{Tenant: "tenant", Run: "run-a"}
+	for _, tt := range []struct {
+		name  string
+		facts []events.Fact
+		want  map[filament.RunID]bool
+	}{
+		{
+			name:  "unproven reap",
+			facts: []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})},
+			want:  map[filament.RunID]bool{"run-a": true},
+		},
+		{
+			name:  "proven reap",
+			facts: []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped"})},
+			want:  map[filament.RunID]bool{},
+		},
+		{
+			name: "the run reports after an unproven reap",
+			facts: []events.Fact{
+				events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true}),
+				events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{}),
+			},
+			want: map[filament.RunID]bool{"run-a": false},
+		},
+		{
+			name:  "an ordinary completion",
+			facts: []events.Fact{events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})},
+			want:  map[filament.RunID]bool{},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := reapEvidenceStore{Store: sqlite.NewMemory(), unproven: map[filament.RunID]bool{}}
+			if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning}); err != nil {
+				t.Fatal(err)
+			}
+			m := New()
+			m.ds = store
+			for _, f := range tt.facts {
+				if err := m.apply(ctx, f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !maps.Equal(store.unproven, tt.want) {
+				t.Fatalf("unproven = %v, want %v", store.unproven, tt.want)
+			}
+		})
+	}
+}

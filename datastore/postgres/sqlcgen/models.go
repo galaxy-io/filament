@@ -255,6 +255,7 @@ type Run struct {
 	UpdatedAt         pgtype.Timestamptz
 	LastCommittedAt   pgtype.Timestamptz
 	ResumeCommandSeq  int64
+	ReapedUnproven    bool
 }
 
 type RunDedupSeen struct {

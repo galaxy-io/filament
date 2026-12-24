@@ -193,7 +193,21 @@ func (s *Store) MarkReplicationStreamCleaned(ctx context.Context, id string) err
 	return nil
 }
 
-var _ filament.ReplicationStreamReleaseStore = (*Store)(nil)
+var (
+	_ filament.ReplicationStreamReleaseStore = (*Store)(nil)
+	_ filament.RunReapEvidenceStore          = (*Store)(nil)
+)
+
+// SetRunReapedUnproven records whether the reaper failed the run without proof
+// that its worker stopped.
+func (s *Store) SetRunReapedUnproven(ctx context.Context, tenant filament.TenantID, run filament.RunID, unproven bool) error {
+	if err := s.q.SetRunReapedUnproven(ctx, sqlcgen.SetRunReapedUnprovenParams{
+		ReapedUnproven: unproven, TenantID: string(tenant), RunID: string(run),
+	}); err != nil {
+		return fmt.Errorf("datastore/postgres: record reap evidence: %w", err)
+	}
+	return nil
+}
 
 // RetireReleasableReplicationStreams retires the streams no run can continue
 // from. Each candidate is checked again under the pipeline lock run admission

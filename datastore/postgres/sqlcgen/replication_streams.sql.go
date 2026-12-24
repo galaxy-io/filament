@@ -274,7 +274,7 @@ WHERE s.status = 0
     WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
       AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
       AND (r.status IN (0, 1)
-        OR (r.status IN (5, 6) AND NOT (p.is_deleted OR c.is_deleted OR $2::uuid IS NOT NULL))
+        OR ((r.status IN (5, 6) OR r.reaped_unproven) AND NOT (p.is_deleted OR c.is_deleted OR $2::uuid IS NOT NULL))
         OR r.updated_at > now() - $4::bigint * interval '1 microsecond')
   )
 ORDER BY s.id
@@ -298,7 +298,8 @@ type ListReleasableReplicationStreamsRow struct {
 // source_connection_id set, every idle stream on that connection is
 // releasable, since the connection is going away. A stream with a run that may
 // still execute, or one that ran within the quiet period, is never listed. A
-// paused or partial run holds its stream only while it can still be resumed.
+// paused or partial run holds its stream only while it can still be resumed,
+// and so does a run the reaper failed without proof that its worker stopped.
 func (q *Queries) ListReleasableReplicationStreams(ctx context.Context, arg ListReleasableReplicationStreamsParams) ([]*ListReleasableReplicationStreamsRow, error) {
 	rows, err := q.db.Query(ctx, listReleasableReplicationStreams,
 		arg.ReplicationStreamID,
@@ -616,7 +617,7 @@ SELECT EXISTS (
       SELECT 1 FROM runs r
       WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
         AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
-        AND r.status IN (0, 1, 5, 6)
+        AND (r.status IN (0, 1, 5, 6) OR r.reaped_unproven)
     )
 )
 `
@@ -627,7 +628,8 @@ type ReplicationStreamAbandonedParams struct {
 }
 
 // A bounded stream that has had time to save a position, never did, and that
-// no run holds, so nothing will read the log its consumer retains.
+// no run holds, so nothing will read the log its consumer retains. A run the
+// reaper failed without proof that its worker stopped still holds it.
 func (q *Queries) ReplicationStreamAbandoned(ctx context.Context, arg ReplicationStreamAbandonedParams) (bool, error) {
 	row := q.db.QueryRow(ctx, replicationStreamAbandoned, arg.ReplicationStreamID, arg.AgeUs)
 	var exists bool

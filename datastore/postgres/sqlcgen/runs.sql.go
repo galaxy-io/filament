@@ -309,6 +309,23 @@ func (q *Queries) SaveRun(ctx context.Context, arg SaveRunParams) (int64, error)
 	return result.RowsAffected(), nil
 }
 
+const setRunReapedUnproven = `-- name: SetRunReapedUnproven :exec
+UPDATE runs SET reaped_unproven = $1 WHERE tenant_id = $2 AND id = $3
+`
+
+type SetRunReapedUnprovenParams struct {
+	ReapedUnproven bool
+	TenantID       string
+	RunID          string
+}
+
+// Leaves updated_at alone: the stream release sweep reads it as the time of
+// the run's last change.
+func (q *Queries) SetRunReapedUnproven(ctx context.Context, arg SetRunReapedUnprovenParams) error {
+	_, err := q.db.Exec(ctx, setRunReapedUnproven, arg.ReapedUnproven, arg.TenantID, arg.RunID)
+	return err
+}
+
 const transitionRun = `-- name: TransitionRun :exec
 UPDATE runs SET
     status = $1,
