@@ -146,12 +146,27 @@ func (s *stagingStore) putObject(ctx context.Context, key, contentType string, p
 }
 
 func (s *stagingStore) cleanup(ctx context.Context, staged stagedBatch) {
-	for _, key := range staged.manifestKeys {
-		_ = s.delete(ctx, key)
+	_, _ = s.remove(ctx, staged.keys())
+}
+
+// remove attempts every key and returns failed keys and the first cause.
+func (s *stagingStore) remove(ctx context.Context, keys []string) ([]string, error) {
+	var failed []string
+	var first error
+	for _, key := range keys {
+		if err := s.delete(ctx, key); err != nil {
+			failed = append(failed, key)
+			if first == nil {
+				first = err
+			}
+		}
 	}
-	for _, key := range staged.dataKeys {
-		_ = s.delete(ctx, key)
-	}
+	return failed, first
+}
+
+// keys lists a staged batch's manifests first, then its data files.
+func (b stagedBatch) keys() []string {
+	return append(append([]string(nil), b.manifestKeys...), b.dataKeys...)
 }
 
 func (s *stagingStore) delete(ctx context.Context, key string) error {

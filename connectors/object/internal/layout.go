@@ -77,7 +77,12 @@ func NewLayout(prefix string, partition *template.Template, extension string, ru
 	if startedAt.IsZero() {
 		startedAt = time.Now()
 	}
-	return Layout{prefix: prefix, run: run.Run, writeID: run.SinkWriteIdentity(), startedAt: startedAt, partition: partition, extension: extension}
+	writeID := run.SinkWriteIdentity()
+	if run.SinkWriteID == "" && run.ResumeWriteID != "" {
+		// The run ID names the objects and manifest committed before the pause.
+		writeID = run.ResumeWriteID
+	}
+	return Layout{prefix: prefix, run: run.Run, writeID: writeID, startedAt: startedAt, partition: partition, extension: extension}
 }
 
 // Object returns the key of a resource's file-th object. Files are numbered

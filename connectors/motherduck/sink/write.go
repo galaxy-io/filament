@@ -10,36 +10,34 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sinkstate"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
 // Apply validates the requested write policy and appends one Arrow batch.
-func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	if batch == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("%s sink: write requires a record batch", s.Name())
+	}
+	if s.isolate {
+		defer func() { result = s.settleApply(batch.Resource, result) }()
+		if err := s.lifecycle.CheckApplyResource(batch.Resource); err != nil {
+			return filament.WriteReceipt{}, err
+		}
 	}
 	if want := s.modeFor(batch.Resource); opts.Policy.Capability.Mode != want {
 		return filament.WriteReceipt{}, fmt.Errorf("%s sink: apply policy %q does not match resource policy %q", s.Name(), opts.Policy.Capability.Mode, want)
 	}
-	switch opts.Policy.Capability.Mode {
-	case filament.WriteReplace:
-		policy := opts.Policy
-		policy.Capability.AcceptsOps = []rowmodel.Operation{rowmodel.OpInsert}
-		if err := policy.ValidateBatch(batch.Resource, batch); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("%s sink: %w", s.Name(), err)
-		}
-	case filament.WriteAppend:
-		if err := opts.Policy.ValidateBatch(batch.Resource, batch); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("%s sink: %w", s.Name(), err)
-		}
+	policy := opts.Policy
+	switch policy.Capability.Mode {
+	case filament.WriteReplace, filament.WriteAppend:
 	case filament.WriteUpsert:
-		policy := opts.Policy
 		policy.Capability.AcceptsOps = []rowmodel.Operation{rowmodel.OpInsert, rowmodel.OpUpdate}
-		if err := policy.ValidateBatch(batch.Resource, batch); err != nil {
-			return filament.WriteReceipt{}, fmt.Errorf("%s sink: %w", s.Name(), err)
-		}
 	default:
 		return filament.WriteReceipt{}, fmt.Errorf("%s sink: write policy %q is not implemented", s.Name(), opts.Policy.Capability.Mode)
+	}
+	if err := sinkstate.ValidateBatch(s.Name(), policy, batch, s.isolate); err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	return s.write(ctx, batch)
 }
@@ -112,7 +110,7 @@ func appendRows(appender *duckdb.Appender, batch *arrowbatch.Batch, destination 
 		for i, f := range fields {
 			position, ok := index[strings.ToLower(f.Name)]
 			if !ok {
-				return fmt.Errorf("column %q is missing from the destination", f.Name)
+				return &missingColumnError{column: f.Name}
 			}
 			positions[i] = position
 		}
