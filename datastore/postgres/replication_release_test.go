@@ -155,6 +155,36 @@ func TestStore_UnprovenReapHoldsStream(t *testing.T) {
 	t.Run("connection going away", func(t *testing.T) {
 		unproven(t).expect(t, filament.ReplicationStreamReleaseFilter{Tenant: tenantA, SourceConnectionID: connectionOne}, 1, 1)
 	})
+	// A configuration change can retire the stream while the run holds it.
+	// Its consumer stays until the run reports.
+	retired := func(t *testing.T) releaseFixture {
+		t.Helper()
+		f := unproven(t)
+		f.exec(t, "UPDATE replication_streams SET status = 1, retired_at = now() WHERE id = $1", f.stream.ID)
+		return f
+	}
+	t.Run("retired while held", func(t *testing.T) {
+		f := retired(t)
+		f.expect(t, filament.ReplicationStreamReleaseFilter{}, 0, 0)
+		predecessors, err := f.store.ListRetiredReplicationStreams(ctx, pipelineOne, f.stream.Route)
+		if err != nil || len(predecessors) != 0 {
+			t.Fatalf("a successor would release %d held stream(s), %v", len(predecessors), err)
+		}
+		if err := f.store.SetRunReapedUnproven(ctx, tenantA, f.run.Run, false); err != nil {
+			t.Fatal(err)
+		}
+		f.expect(t, filament.ReplicationStreamReleaseFilter{}, 0, 1)
+	})
+	t.Run("retired while held, pipeline deleted", func(t *testing.T) {
+		f := retired(t)
+		if err := f.store.DeletePipeline(ctx, tenantA, pipelineOne); err != nil {
+			t.Fatal(err)
+		}
+		f.expect(t, filament.ReplicationStreamReleaseFilter{}, 0, 1)
+	})
+	t.Run("retired while held, connection going away", func(t *testing.T) {
+		retired(t).expect(t, filament.ReplicationStreamReleaseFilter{Tenant: tenantA, SourceConnectionID: connectionOne}, 0, 1)
+	})
 }
 
 // A connection can be deleted while a run is still reading one of its streams.

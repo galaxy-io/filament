@@ -373,12 +373,18 @@ func (q *Queries) ListReplicationStreamResources(ctx context.Context, replicatio
 
 const listRetiredReplicationStreamsForRoute = `-- name: ListRetiredReplicationStreamsForRoute :many
 SELECT id, tenant_id, pipeline_id, route_key, generation, source_connection_id, sink_connection_id, consumer_name, consumer_config, continuity_fingerprint, status, created_from_pipeline_version_id, error, retired_at, created_by_user_id, updated_by_user_id, deleted_by_user_id, created_at, updated_at, membership_revision, current_run_id, desired_state, desired_revision, run_spec, last_epoch
-FROM replication_streams
-WHERE pipeline_id = $1
-  AND route_key = $2
-  AND status = 1
-  AND NOT (consumer_config @> '{"_filament_cleanup_complete": true}'::jsonb)
-ORDER BY generation
+FROM replication_streams s
+WHERE s.pipeline_id = $1
+  AND s.route_key = $2
+  AND s.status = 1
+  AND NOT (s.consumer_config @> '{"_filament_cleanup_complete": true}'::jsonb)
+  AND NOT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
+      AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
+      AND r.reaped_unproven
+  )
+ORDER BY s.generation
 `
 
 type ListRetiredReplicationStreamsForRouteParams struct {
@@ -386,6 +392,8 @@ type ListRetiredReplicationStreamsForRouteParams struct {
 	RouteKey   string
 }
 
+// A retired stream that a run reaped without proof still holds is left until
+// that run reports, since its worker may still be reading the consumer.
 func (q *Queries) ListRetiredReplicationStreamsForRoute(ctx context.Context, arg ListRetiredReplicationStreamsForRouteParams) ([]*ReplicationStream, error) {
 	rows, err := q.db.Query(ctx, listRetiredReplicationStreamsForRoute, arg.PipelineID, arg.RouteKey)
 	if err != nil {
@@ -443,7 +451,11 @@ WHERE s.status = 1
     SELECT 1 FROM runs r
     WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
       AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
-      AND r.status IN (0, 1)
+      AND (r.status IN (0, 1)
+        OR (r.reaped_unproven
+          AND $1::uuid IS NULL
+          AND NOT EXISTS (SELECT 1 FROM pipelines p WHERE p.id = s.pipeline_id AND p.tenant_id = s.tenant_id AND p.is_deleted)
+          AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.id = s.source_connection_id AND c.tenant_id = s.tenant_id AND c.is_deleted)))
   )
   AND NOT EXISTS (
     SELECT 1 FROM stream_attempts a
@@ -459,7 +471,9 @@ type ListUnreleasedReplicationStreamsParams struct {
 
 // Retired streams whose consumer is still on the source. One that a run or a
 // live attempt may still be reading is left out. A retired stream cannot be
-// bound again, so a paused or partial run does not hold it.
+// bound again, so a paused or partial run does not hold it. A run reaped
+// without proof that its worker stopped does, until its pipeline or source
+// connection is deleted, or the connection is being deleted.
 func (q *Queries) ListUnreleasedReplicationStreams(ctx context.Context, arg ListUnreleasedReplicationStreamsParams) ([]*ReplicationStream, error) {
 	rows, err := q.db.Query(ctx, listUnreleasedReplicationStreams, arg.SourceConnectionID, arg.TenantID)
 	if err != nil {

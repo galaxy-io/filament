@@ -96,4 +96,6 @@ FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
 -- name: SetRunReapedUnproven :exec
 -- Leaves updated_at alone: the stream release sweep reads it as the time of
 -- the run's last change.
-UPDATE runs SET reaped_unproven = @reaped_unproven WHERE tenant_id = @tenant_id AND id = @run_id;
+-- A run that already has the value is not written.
+UPDATE runs SET reaped_unproven = @reaped_unproven
+WHERE tenant_id = @tenant_id AND id = @run_id AND reaped_unproven <> @reaped_unproven;
