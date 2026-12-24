@@ -327,12 +327,18 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 			if err != nil {
 				continue
 			}
-			switch f.Data.(type) {
-			case events.RunCompletedEvent, events.RunFailedEvent, events.RunPausedEvent, events.RunCanceledEvent, events.RunPartialEvent:
+			if want, terminal := terminalFactRunStatus(f.Data); terminal {
 				// The client acts on the terminal event the moment it arrives,
 				// so it must not leave before the tracker has persisted it.
-				if err := a.awaitTerminalPersisted(ctx, tenant, run); err != nil {
+				state, err := a.awaitTerminalPersisted(ctx, tenant, run, want)
+				if err != nil {
 					return err
+				}
+				// The tracker can fold a late outcome differently, such as the
+				// completion of a reaped run whose stream was retired. The
+				// client gets the outcome the run is stored with.
+				if state.Status != want {
+					return send(tailResponse(runSnapshotEvent(state, false)))
 				}
 				return send(tailResponse(eventToProto(f, false)))
 			}
@@ -343,22 +349,57 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 	}
 }
 
-func (a *Server) awaitTerminalPersisted(ctx context.Context, tenant filament.TenantID, run filament.RunID) error {
+// lateFoldWait bounds waiting for the tracker to fold a terminal fact for a run
+// that was already terminal, which it may skip.
+const lateFoldWait = 2 * time.Second
+
+// awaitTerminalPersisted waits until the run is stored terminal and returns it.
+// A run already stored with another terminal status got this fact late, so it
+// waits for the tracker to fold it too: until the stored status matches, the
+// row changes, or lateFoldWait passes.
+func (a *Server) awaitTerminalPersisted(ctx context.Context, tenant filament.TenantID, run filament.RunID, want filament.RunStatus) (filament.RunState, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	var late time.Time
+	var seen time.Time
 	for {
 		state, ok, err := a.loadRunSnapshot(ctx, tenant, run)
 		if err != nil {
-			return connect.NewError(connect.CodeInternal, err)
+			return filament.RunState{}, connect.NewError(connect.CodeInternal, err)
 		}
 		if ok && runStatusTerminal(state.Status) {
-			return nil
+			switch {
+			case state.Status == want:
+				return state, nil
+			case late.IsZero():
+				late, seen = time.Now(), state.UpdatedAt
+			case !state.UpdatedAt.Equal(seen) || time.Since(late) >= lateFoldWait:
+				return state, nil
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return state, nil
 		case <-ticker.C:
 		}
+	}
+}
+
+// terminalFactRunStatus is the status a terminal fact reports.
+func terminalFactRunStatus(data any) (filament.RunStatus, bool) {
+	switch data.(type) {
+	case events.RunCompletedEvent:
+		return filament.RunCompleted, true
+	case events.RunFailedEvent:
+		return filament.RunFailed, true
+	case events.RunPausedEvent:
+		return filament.RunPaused, true
+	case events.RunCanceledEvent:
+		return filament.RunCanceled, true
+	case events.RunPartialEvent:
+		return filament.RunPartial, true
+	default:
+		return 0, false
 	}
 }
 
