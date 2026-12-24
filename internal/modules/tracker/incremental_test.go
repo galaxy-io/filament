@@ -545,28 +545,46 @@ func (s reapEvidenceStore) LoadReplicationStream(_ context.Context, id string) (
 func TestReapEvidence(t *testing.T) {
 	envelope := events.Envelope{Tenant: "tenant", Run: "run-a"}
 	unproven := events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})
+	completed := events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})
 	for _, tt := range []struct {
-		name   string
-		cursor bool
-		facts  []events.Fact
-		held   bool
+		name string
+		// cursorBefore is the fact before which a batch cursor folds.
+		cursorBefore string
+		facts        []events.Fact
+		held         bool
+		// kept is how many cursors the tracker still holds after the facts.
+		kept   int
 		status filament.RunStatus
 		error  string
 		writes []string
 	}{
 		{name: "unproven reap", facts: []events.Fact{unproven}, held: true, status: filament.RunFailed, error: "reaped"},
 		{
-			name:   "proven reap",
-			facts:  []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped"})},
-			status: filament.RunFailed, error: "reaped",
+			name:         "unproven reap keeps the run's cursor",
+			cursorBefore: events.RunFailed.Name(),
+			facts:        []events.Fact{unproven},
+			held:         true, kept: 1, status: filament.RunFailed, error: "reaped",
 		},
 		{
-			name:   "the run completes after an unproven reap",
-			cursor: true,
-			facts:  []events.Fact{unproven, events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})},
+			name:         "proven reap",
+			cursorBefore: events.RunFailed.Name(),
+			facts:        []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped"})},
+			status:       filament.RunFailed, error: "reaped",
+		},
+		{
+			name:         "the run completes after an unproven reap",
+			cursorBefore: events.RunCompleted.Name(),
+			facts:        []events.Fact{unproven, completed},
 			// A completion keeps the reaper's error text, as before.
 			status: filament.RunCompleted, error: "reaped",
 			// The position is saved before the hold ends.
+			writes: []string{"hold=true", "position", "hold=false"},
+		},
+		{
+			name:         "the run completes with a cursor folded before an unproven reap",
+			cursorBefore: events.RunFailed.Name(),
+			facts:        []events.Fact{unproven, completed},
+			status:       filament.RunCompleted, error: "reaped",
 			writes: []string{"hold=true", "position", "hold=false"},
 		},
 		{
@@ -598,8 +616,7 @@ func TestReapEvidence(t *testing.T) {
 			m := New()
 			m.ds = store
 			for _, f := range tt.facts {
-				if tt.cursor && f.Name == events.RunCompleted.Name() {
-					// Batches folded after the reap.
+				if f.Name == tt.cursorBefore {
 					m.cp[ckKey{run: "run-a", resource: "users"}] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
 				}
 				if err := m.apply(ctx, f); err != nil {
@@ -608,6 +625,9 @@ func TestReapEvidence(t *testing.T) {
 			}
 			if store.unproven["run-a"] != tt.held {
 				t.Fatalf("held = %v, want %v", store.unproven["run-a"], tt.held)
+			}
+			if len(m.cp) != tt.kept {
+				t.Fatalf("kept %d cursors, want %d", len(m.cp), tt.kept)
 			}
 			state, err := store.LoadRun(ctx, "tenant", "run-a")
 			if err != nil {
@@ -620,5 +640,34 @@ func TestReapEvidence(t *testing.T) {
 				t.Fatalf("writes %v, want %v", writes, tt.writes)
 			}
 		})
+	}
+}
+
+// The accumulators of a run reaped without proof wait a bounded time for its
+// worker, so runs whose workers never report do not accumulate.
+func TestHeldAccumulatorsExpire(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	m := New()
+	m.now = func() time.Time { return now }
+	cursor := checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
+	m.cp[ckKey{run: "run-a", resource: "users"}] = cursor
+	m.setHeld("run-a", true)
+	m.evictRun("run-a")
+	now = now.Add(heldRetention)
+	m.cp[ckKey{run: "run-b", resource: "users"}] = cursor
+	m.setHeld("run-b", true)
+	if _, ok := m.cp[ckKey{run: "run-a", resource: "users"}]; !ok {
+		t.Fatal("run-a's cursor dropped within the retention")
+	}
+	now = now.Add(time.Second)
+	m.setHeld("run-c", true)
+	if _, ok := m.cp[ckKey{run: "run-a", resource: "users"}]; ok {
+		t.Fatal("run-a's cursor kept past the retention")
+	}
+	if _, ok := m.held["run-a"]; ok {
+		t.Fatal("run-a still held past the retention")
+	}
+	if _, ok := m.cp[ckKey{run: "run-b", resource: "users"}]; !ok {
+		t.Fatal("run-b's cursor dropped within the retention")
 	}
 }

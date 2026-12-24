@@ -41,7 +41,14 @@ type Module struct {
 	boundary map[ckKey]filament.CheckpointPolicy
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
-	now   func() time.Time // the clock, replaced in tests
+	// held marks the runs an unproven reap failed, with when. Their
+	// accumulators outlive the reap's fold, so a worker that was still
+	// executing can commit its position when its own outcome folds. They are
+	// dropped after heldRetention, or when the tracker restarts, as every
+	// run's unsaved cursors are, and the next run then rereads from the
+	// position saved before.
+	held map[filament.RunID]time.Time
+	now  func() time.Time // the clock, replaced in tests
 }
 
 func (m *Module) schemaFact(ctx context.Context, f events.Fact, seq uint64) (bool, error) {
@@ -87,6 +94,7 @@ func New() *Module {
 	return &Module{
 		cp: map[ckKey]filament.Checkpoint{}, since: map[ckKey]int{}, every: map[filament.RunID]int{},
 		bm: map[ckKey]*bmAccount{}, boundary: map[ckKey]filament.CheckpointPolicy{},
+		held: map[filament.RunID]time.Time{},
 	}
 }
 
@@ -643,6 +651,10 @@ func (m *Module) beforeFold(ctx context.Context, f events.Fact) (skip bool, err 
 		return stale, err
 	}
 	if !unprovenReap(f.Data) {
+		if _, terminal := terminalFactStatus(f.Data); terminal {
+			// The run's own outcome folds its accumulators and evicts them.
+			m.setHeld(f.Run, false)
+		}
 		return false, nil
 	}
 	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
@@ -659,9 +671,38 @@ func (m *Module) beforeFold(ctx context.Context, f events.Fact) (skip bool, err 
 		return true, nil
 	}
 	if store, ok := m.ds.(filament.RunReapEvidenceStore); ok {
-		return false, store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, true)
+		if err := store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, true); err != nil {
+			return false, err
+		}
 	}
+	// A CDC cursor is saved only when the run commits, so the reap's fold
+	// saves none. Keep it for the worker's outcome to promote.
+	m.setHeld(f.Run, true)
 	return false, nil
+}
+
+// heldRetention bounds how long the accumulators of a run reaped without proof
+// wait for its worker to report. A worker silent that long has stopped.
+const heldRetention = 24 * time.Hour
+
+// setHeld marks or clears an unproven reap's hold on the run's accumulators.
+// Marking one also drops the holds that outlived heldRetention, so runs whose
+// workers never report do not accumulate.
+func (m *Module) setHeld(run filament.RunID, held bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !held {
+		delete(m.held, run)
+		return
+	}
+	now := m.clock()
+	for other, since := range m.held {
+		if now.Sub(since) > heldRetention {
+			delete(m.held, other)
+			m.evictLocked(other)
+		}
+	}
+	m.held[run] = now
 }
 
 // afterFold ends an unproven reap's hold on the run's stream once the run's
@@ -745,6 +786,14 @@ func refuseOutcome(r *filament.RunState, refused []string) {
 func (m *Module) evictRun(run filament.RunID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, held := m.held[run]; held {
+		return
+	}
+	m.evictLocked(run)
+}
+
+// evictLocked is evictRun with m.mu held.
+func (m *Module) evictLocked(run filament.RunID) {
 	for key := range m.cp {
 		if key.run == run {
 			delete(m.cp, key)
