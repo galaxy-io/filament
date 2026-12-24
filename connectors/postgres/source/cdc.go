@@ -1223,7 +1223,8 @@ func (r *pgCDCRun) update(msg *pglogrepl.UpdateMessage, walStart pglogrepl.LSN) 
 		if !slices.Equal(oldKey, newKey) {
 			// The insert cannot inherit from the new key. Fail before
 			// emitting the delete, unless this change is baseline-covered.
-			if rel.drift == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
+			// A refused layout or identity is the reason push reports.
+			if rel.drift == nil && rel.identity == nil && r.pastFloor(rel.message.RelationName, r.floorPosition(walStart)) {
 				for _, i := range rel.cols {
 					if i >= 0 && msg.NewTuple.Columns[i].DataType == pglogrepl.TupleDataTypeToast && !materialized(fallback, i) {
 						return rel.missingToast(i, walStart)
