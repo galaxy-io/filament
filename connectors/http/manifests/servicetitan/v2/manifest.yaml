@@ -130,3 +130,4 @@ includes:
   - resources/serviceagreements.yaml
   - resources/forms.yaml
   - resources/jbce.yaml
+  - resources/taskmanagement.yaml

@@ -11,14 +11,14 @@ import (
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
-	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/connectors/internal/encoder"
 	parquetencoder "github.com/galaxy-io/filament/connectors/internal/parquet"
+	"github.com/galaxy-io/filament/internal/sinkstate"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
@@ -39,12 +39,22 @@ type encodedLoad struct {
 
 // Apply stages one Parquet batch and its explicit manifest in S3, COPYs it to
 // a session-local Redshift table, and applies the requested policy atomically.
-func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
+func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (receipt filament.WriteReceipt, result error) {
 	if s.pool == nil || s.staging == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: write before open")
 	}
 	if batch == nil || batch.Rows() == nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: write requires a record batch")
+	}
+	if s.isolate {
+		if err := s.lifecycle.CheckApplyResource(batch.Resource); err != nil {
+			return filament.WriteReceipt{}, err
+		}
+		defer func() {
+			if result != nil {
+				receipt, result = filament.WriteReceipt{}, s.settleApply(batch.Resource, result)
+			}
+		}()
 	}
 	table, ok := s.tables[batch.Resource]
 	if !ok {
@@ -54,12 +64,8 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	if expected := s.modeFor(batch.Resource); expected != "" && mode != expected {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: apply policy %q does not match resource policy %q", mode, expected)
 	}
-	policy := opts.Policy
-	if mode == filament.WriteReplace {
-		policy.Capability.AcceptsOps = []filament.Operation{filament.OpInsert}
-	}
-	if err := policy.ValidateBatch(batch.Resource, batch); err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: %w", err)
+	if err := sinkstate.ValidateBatch(s.Name(), opts.Policy, batch, s.isolate); err != nil {
+		return filament.WriteReceipt{}, err
 	}
 	keyed := mode == filament.WriteUpsert || mode == filament.WriteDelete || mode == filament.WriteMerge
 	if keyed && len(table.keys) == 0 {
@@ -79,6 +85,11 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 
 	rows := batch.Rows()
 	if keyed {
+		if batch.HasPartialUpdates() {
+			name := sqlfold.BatchMaskName(batch)
+			table.mask = internalColumn{name: name, identifier: quoteIdent(name)}
+
+		}
 		rows = foldRecord(table, batch)
 		defer rows.Release()
 	}
@@ -103,7 +114,7 @@ func (s *Sink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament
 	if err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: stage %s seq %d: %w", batch.Resource, batch.Seq, err)
 	}
-	defer s.staging.cleanup(context.WithoutCancel(ctx), staged)
+	defer s.discardStaged(context.WithoutCancel(ctx), batch.Resource, staged)
 
 	if err := s.applyStaged(ctx, table, batch, mode, keyed, token, payloadID, staged); err != nil {
 		return filament.WriteReceipt{}, fmt.Errorf("redshift sink: apply %s seq %d: %w", batch.Resource, batch.Seq, err)
@@ -133,7 +144,7 @@ func (s *Sink) applyStaged(
 	}
 	for i, manifestURI := range staged.manifestURIs {
 		if _, err := tx.Exec(ctx, s.copySQL(stageName, manifestURI)); err != nil {
-			return fmt.Errorf("COPY manifest %d: %w", i, err)
+			return fmt.Errorf("COPY manifest %d: %w", i, onLoad(err))
 		}
 	}
 	var loaded int
@@ -151,7 +162,7 @@ func (s *Sink) applyStaged(
 	// Serialize mutations of one destination. This also makes the replay-ledger
 	// check authoritative even though Redshift primary keys are informational.
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+destination); err != nil {
-		return fmt.Errorf("lock destination: %w", err)
+		return fmt.Errorf("lock destination: %w", onDestination(err))
 	}
 	applied, err := s.applied(ctx, tx.QueryRow(ctx, "SELECT payload_hash FROM "+s.ledger+" WHERE token = $1 LIMIT 1", token), token, payloadID)
 	if err != nil {
@@ -165,19 +176,34 @@ func (s *Sink) applyStaged(
 	}
 
 	if keyed {
-		if _, err := tx.Exec(ctx, createFoldTableSQL(foldName, stageName, table)); err != nil {
-			return fmt.Errorf("fold keys: %w", err)
+		foldSQL := createFoldTableSQL(foldName, stageName, table)
+		var plan sqlfold.Plan
+		if batch.HasPartialUpdates() {
+			plan = partialPlan(table, stageName, destination, batch)
+			foldSQL = "CREATE TEMP TABLE " + foldName + " AS " + plan.Query()
+		}
+		if _, err := tx.Exec(ctx, foldSQL); err != nil {
+			return fmt.Errorf("fold keys: %w", onLoad(err))
+		}
+		if batch.HasPartialUpdates() {
+			var invalid int64
+			if err := tx.QueryRow(ctx, plan.Check(foldName)).Scan(&invalid); err != nil {
+				return err
+			}
+			if invalid != 0 {
+				return fmt.Errorf("redshift %s: %w", batch.Resource, sqlfold.ErrBase)
+			}
 		}
 		if _, err := tx.Exec(ctx, deleteKeysSQL(destination, foldName, table)); err != nil {
-			return fmt.Errorf("delete matching keys: %w", err)
+			return fmt.Errorf("delete matching keys: %w", onDestination(err))
 		}
 		if mode != filament.WriteDelete {
 			if _, err := tx.Exec(ctx, insertFromStageSQL(destination, foldName, table, true)); err != nil {
-				return fmt.Errorf("insert folded rows: %w", err)
+				return fmt.Errorf("insert folded rows: %w", onDestination(err))
 			}
 		}
 	} else if _, err := tx.Exec(ctx, insertFromStageSQL(destination, stageName, table, false)); err != nil {
-		return fmt.Errorf("insert rows: %w", err)
+		return fmt.Errorf("insert rows: %w", onDestination(err))
 	}
 
 	if _, err := tx.Exec(ctx, "INSERT INTO "+s.ledger+
@@ -232,6 +258,9 @@ func createTempTableSQL(name string, table tableDefinition, keyed bool) string {
 			table.ordinal.identifier+" BIGINT NOT NULL",
 		)
 	}
+	if table.mask.name != "" {
+		definitions = append(definitions, table.mask.identifier+" VARCHAR(65535) NOT NULL")
+	}
 	return "CREATE TEMP TABLE " + name + " (" + strings.Join(definitions, ", ") + ")"
 }
 
@@ -256,7 +285,7 @@ func insertFromStageSQL(destination, source string, table tableDefinition, filte
 	values := make([]string, len(table.columns))
 	for i, column := range table.columns {
 		value := "s." + column.identifier
-		if column.logical == rowmodel.LogicalJSON {
+		if column.logical == rowmodel.LogicalJSON && table.mask.name == "" {
 			value = "JSON_PARSE(" + value + ")"
 		}
 		values[i] = value
@@ -270,31 +299,7 @@ func insertFromStageSQL(destination, source string, table tableDefinition, filte
 }
 
 func foldRecord(table tableDefinition, batch *arrowbatch.Batch) arrow.RecordBatch {
-	n := batch.NumRows()
-	operationBuilder := array.NewInt16Builder(memory.DefaultAllocator)
-	defer operationBuilder.Release()
-	ordinalBuilder := array.NewInt64Builder(memory.DefaultAllocator)
-	defer ordinalBuilder.Release()
-	operationBuilder.Reserve(n)
-	ordinalBuilder.Reserve(n)
-	for i := range n {
-		operationBuilder.Append(int16(batch.Op(i)))
-		ordinalBuilder.Append(int64(i))
-	}
-	operations := operationBuilder.NewArray()
-	defer operations.Release()
-	ordinals := ordinalBuilder.NewArray()
-	defer ordinals.Release()
-
-	base := batch.Rows()
-	fields := append(base.Schema().Fields(),
-		arrow.Field{Name: table.operation.name, Type: arrow.PrimitiveTypes.Int16},
-		arrow.Field{Name: table.ordinal.name, Type: arrow.PrimitiveTypes.Int64},
-	)
-	metadata := base.Schema().Metadata()
-	schema := arrow.NewSchema(fields, &metadata)
-	columns := append(append([]arrow.Array(nil), base.Columns()...), operations, ordinals)
-	return array.NewRecordBatch(schema, columns, int64(n))
+	return sqlfold.Record(batch, table.operation.name, table.ordinal.name, table.mask.name)
 }
 
 func encodeParquet(rows arrow.RecordBatch) ([]byte, error) {
@@ -376,4 +381,17 @@ func (s *Sink) receipt(batch *arrowbatch.Batch, bytes int64, writeCRC, encodedCR
 		WriteCRC:   writeCRC,
 		EncodedCRC: &encodedCRC,
 	}
+}
+
+func partialPlan(table tableDefinition, stageName, destination string, batch *arrowbatch.Batch) sqlfold.Plan {
+	plan := sqlfold.Plan{Stage: stageName, Target: destination, Op: table.operation.identifier, Ord: table.ordinal.identifier, Mask: table.mask.identifier, Keys: table.keys, Columns: columnIdentifiers(table.columns)}
+	plan.Fields.Add(batch)
+	plan.Value = func(i int, value string) string {
+		if table.columns[i].logical == rowmodel.LogicalJSON {
+			return "JSON_PARSE(" + value + ")"
+		}
+		return value
+	}
+
+	return plan
 }

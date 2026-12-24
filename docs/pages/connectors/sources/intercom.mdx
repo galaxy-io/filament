@@ -7,13 +7,31 @@ icon: "https://cdn.getgalaxy.io/sources/source-icon-intercom-dark.svg"
 
 Connector ID `intercom`
 
-The Intercom source reads contacts, conversations, admins, teams, tags,
-segments, data attributes, and ticket types and states. It uses an
+The Intercom source reads contacts, companies, conversations, admins, teams,
+tags, segments, data attributes, and ticket types and states. It uses an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
 This connector is in preview. It pins Intercom API version `2.18` through the
 `Intercom-Version` header.
 
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Intercom** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-intercom.png" alt="The Intercom source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-intercom --source-connector intercom
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
 ## Configuration
+
 
 | Field | Scope | Default | Description |
 |---|---|---|---|
@@ -32,13 +50,17 @@ US connections use `https://api.intercom.io`, EU connections use
 
 ## Resources
 
+
 Admins, contacts, conversations, tags, teams, and segments are selected by
 default. All other resources are optional.
+
+<div className="gx-table-fit">
 
 | Resource | Endpoint |
 |---|---|
 | `admins` | `GET /admins` |
 | `contacts` | `GET /contacts` |
+| `companies` | `GET /companies/scroll` |
 | `conversations` | `GET /conversations` |
 | `tags` | `GET /tags` |
 | `teams` | `GET /teams` |
@@ -47,6 +69,8 @@ default. All other resources are optional.
 | `data_attributes` | `GET /data_attributes?include_archived=true` |
 | `ticket_types` | `GET /ticket_types` |
 | `ticket_states` | `GET /ticket_states` |
+
+</div>
 
 Each row represents one API record keyed by its Intercom `id`. Data attributes
 are keyed by `model` and `full_name`, because Intercom's built-in attributes have
@@ -61,19 +85,16 @@ returned as entered rather than HTML-escaped.
 
 ### Coverage limits
 
-- **Nested lists**. Tags, companies, and notes embedded in a contact are capped
-  at 10 entries by Intercom. The full lists are not read as separate tables.
-- **Conversation parts and tickets**. Conversation messages require one request
-  per conversation, and tickets can only be listed through search. Neither is
-  read in this version.
-- **Companies**. Companies are not read in this version. Company segments
-  are read.
-- **Other APIs**. Activity logs, articles and help center content, news, calls,
-  and deleted records are not read.
-- **HTML escaping**. Segment names are returned HTML-escaped by Intercom, with
-  no option to disable it.
+| | |
+| --- | --- |
+| **Nested lists** | Tags, companies, and notes embedded in a contact are capped at 10 entries by Intercom. The full lists are not read as separate tables. |
+| **Conversation parts and tickets** | Conversation messages require one request per conversation, and tickets can only be listed through search. Neither is read in this version. |
+| **Companies** | Intercom allows one open company scroll per app and expires it after a minute without requests. Do not run two companies reads with the same app at once. |
+| **Other APIs** | Activity logs, articles and help center content, news, calls, and deleted records are not read. |
+| **HTML escaping** | Segment names are returned HTML-escaped by Intercom, with no option to disable it. |
 
 ## Modes
+
 
 All resources perform full reads. Incremental reads are not advertised yet.
 `GET /contacts` and `GET /conversations` have no updated-since filter.
@@ -81,14 +102,16 @@ All resources perform full reads. Incremental reads are not advertised yet.
 Use **full upsert** to refresh rows, or **full replace** to remove rows no longer
 returned.
 
-## Behavior
+## Go deeper
 
-- **Auth**. Every request sends the token as a Bearer credential to the selected
-  regional API host with `Intercom-Version: 2.18`. Authentication and permission
-  errors fail the read.
-- **Pagination**. Contacts and conversations follow `pages.next.starting_after`,
-  150 records per page. Other resources return all records in one response.
-- **Rate limiting**. Requests are paced at ten per second and follow Intercom's
-  `X-RateLimit-Remaining` and `X-RateLimit-Reset` headers. Private apps share
-  10,000 calls per minute per workspace. See
-  [rate limiting](https://developers.intercom.com/docs/references/rest-api/errors/rate-limiting).
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Every request sends the token as a Bearer credential to the selected regional API host with `Intercom-Version: 2.18`. Authentication and permission errors fail the read. |
+| **Pagination** | Contacts and conversations follow `pages.next.starting_after`, 150 records per page. Companies use the scroll API, follow `scroll_param`, and stop on the first empty page. An interrupted companies read starts over. Other resources return all records in one response. |
+| **Rate limiting** | Requests are paced at ten per second and follow Intercom's `X-RateLimit-Remaining` and `X-RateLimit-Reset` headers. Private apps share 10,000 calls per minute per workspace. See [rate limiting](https://developers.intercom.com/docs/references/rest-api/errors/rate-limiting). |
+
+</Accordion>
+</AccordionGroup>

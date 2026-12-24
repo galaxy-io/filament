@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/galaxy-io/filament/rowmodel"
@@ -44,7 +45,10 @@ func Compile(def *Definition, in rowmodel.Schema, opts ...Option) (*Plan, error)
 // produce, whether or not the whole definition did. A builder shows those
 // while the author is mid-edit.
 func Analyze(def *Definition, in rowmodel.Schema, opts ...Option) (*Plan, Analysis, error) {
-	c := compiler{layout: in.Clone(), typeIndex: map[string]int{}}
+	c := compiler{layout: in.Clone(), typeIndex: map[string]int{}, origins: make(map[string]string, len(in.Fields))}
+	for _, f := range in.Fields {
+		c.origins[f.Name] = f.Name
+	}
 	for _, opt := range opts {
 		opt(&c)
 	}
@@ -57,13 +61,19 @@ func Analyze(def *Definition, in rowmodel.Schema, opts ...Option) (*Plan, Analys
 	if err := c.errs.asError(); err != nil {
 		return nil, analysis, err
 	}
-	return newPlan(in, c.layout, c.ops), analysis, nil
+	plan := newPlan(in, c.layout, c.ops)
+	plan.outputs = make(map[string]string, len(c.origins))
+	for name, origin := range c.origins {
+		plan.outputs[origin] = name
+	}
+	return plan, analysis, nil
 }
 
 // compiler walks the steps while carrying the schema as each step leaves it.
 // Ops record column indices against that working layout, and Apply mutates
 // its frame in the same order, so the indices line up at run time.
 type compiler struct {
+	origins   map[string]string // current name to source name
 	layout    rowmodel.Schema
 	ops       []op
 	errs      Errors
@@ -118,7 +128,7 @@ func (c *compiler) rename(path string, m map[string]string) {
 		to := m[from]
 		i, ok := c.index(from)
 		if !ok {
-			c.errs.addf(fmt.Sprintf("%s[%q]", path, from), "unknown column")
+			c.errs.missingColumnf(fmt.Sprintf("%s[%q]", path, from), "unknown column")
 			continue
 		}
 		if slices.Contains(c.layout.PrimaryKey, from) {
@@ -138,6 +148,11 @@ func (c *compiler) rename(path string, m map[string]string) {
 		renamed[to] = i
 	}
 	for to, i := range renamed {
+		from := c.layout.Fields[i].Name
+		if origin, ok := c.origins[from]; ok {
+			delete(c.origins, from)
+			c.origins[to] = origin
+		}
 		c.layout.Fields[i].Name = to
 	}
 }
@@ -148,13 +163,14 @@ func (c *compiler) drop(path string, names []string) {
 	for j, name := range names {
 		i, ok := c.index(name)
 		if !ok {
-			c.errs.addf(fmt.Sprintf("%s[%d]", path, j), "unknown column %q", name)
+			c.errs.missingColumnf(fmt.Sprintf("%s[%d]", path, j), "unknown column %q", name)
 			continue
 		}
 		if slices.Contains(c.layout.PrimaryKey, name) {
 			c.errs.addf(fmt.Sprintf("%s[%d]", path, j), "cannot drop primary key column %q", name)
 			continue
 		}
+		delete(c.origins, name)
 		c.layout.Fields = slices.Delete(c.layout.Fields, i, i+1)
 		c.ops = append(c.ops, dropOp{idx: i})
 	}
@@ -236,7 +252,7 @@ func (c *compiler) expr(path string, e Expr) (node, argType, bool) {
 	case e.Col != "":
 		i, ok := c.index(e.Col)
 		if !ok {
-			c.errs.addf(path, "unknown column %q", e.Col)
+			c.errs.missingColumnf(path, "unknown column %q", e.Col)
 			return nil, argType{}, false
 		}
 		t := typeOf(c.layout.Fields[i])
@@ -324,13 +340,23 @@ func coercible(v any, to valueType) bool {
 			return x >= -1<<15 && x < 1<<15
 		case rowmodel.LogicalInt32:
 			return x >= -1<<31 && x < 1<<31
-		case rowmodel.LogicalInt64, rowmodel.LogicalFloat32, rowmodel.LogicalFloat64:
+		case rowmodel.LogicalInt64:
 			return true
+		case rowmodel.LogicalFloat32:
+			return exactFloatInt(x, float64(float32(x)))
+		case rowmodel.LogicalFloat64:
+			return exactFloatInt(x, float64(x))
 		}
 	case float64:
-		return to.logical == rowmodel.LogicalFloat32 || to.logical == rowmodel.LogicalFloat64
+		return to.logical == rowmodel.LogicalFloat64 ||
+			(to.logical == rowmodel.LogicalFloat32 && (math.IsNaN(x) || float64(float32(x)) == x))
 	}
 	return false
+}
+
+// MaxInt64 rounds up to 2^63, outside the range of the conversion back.
+func exactFloatInt(x int64, rounded float64) bool {
+	return rounded < 1<<63 && int64(rounded) == x
 }
 
 // literalType returns the logical type of a literal Expr admits.

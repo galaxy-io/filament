@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +56,7 @@ func (c *Connector) paginate(
 	tokenMode := res.Incremental != nil && res.Incremental.ResponseCursor != "" && c.incrementalEnabled(res.Name, res.Name)
 	strictCursor := tokenMode || res.Pagination.Strict
 	state, seen := c.initialPaginationState(res, pag, resumeState, tokenMode)
-	var totalRecords, pageCount int
+	totalRecords, pageCount, prevRecords := 0, 0, []map[string]any(nil)
 	progressResource, err := emittedResourceName(res, parent, c.env)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resource name: %w", err)
@@ -75,39 +77,41 @@ func (c *Connector) paginate(
 			return totalRecords, pageCount, err
 		}
 
-		if !strictCursor && matchesEmptyResponse(resp, raw, res.Response.Empty) {
+		verify := res.Pagination.VerifyBoundary && pageCount > 0
+		empty, err := checkPageResponse(res, extractor, resp, raw, strictCursor, verify, state.Offset)
+		if err != nil {
+			return totalRecords, pageCount, err
+		}
+		if empty {
 			return totalRecords, pageCount + 1, nil
 		}
-
-		if err := extractor.CheckError(raw); err != nil {
-			return totalRecords, pageCount, fmt.Errorf("response error on %s: %w", res.Name, err)
-		}
-
-		if !strictCursor && resp.StatusCode == http.StatusNoContent {
-			return totalRecords, pageCount + 1, nil
+		pageRecords, records, err := decodePageRecords(extractor, raw, res.Name, state.Offset, verify, prevRecords)
+		if err != nil {
+			return totalRecords, pageCount, err
 		}
 		token, more := "", false
 		if strictCursor {
+			// An empty final page may repeat or drop the cursor, so stop_on_empty
+			// ends the walk before the cursor envelope is validated.
+			if stopsOnEmptyPage(res, raw) {
+				return totalRecords, pageCount + 1, finishStrictEmptyPage(sink, progressResource, tokenMode, state.Cursor)
+			}
 			token, more, err = responseCursor(res, raw, seen)
 			if err != nil {
 				return totalRecords, pageCount, err
 			}
 		}
-		records, err := extractor.Records(raw)
-		if err != nil {
-			return totalRecords, pageCount, resourceScoped(fmt.Errorf("decode %s: %w", res.Name, err))
-		}
 
-		checkpointValue := ""
-		if pag != nil && !tokenMode && !res.RestartOnResume {
-			checkpointValue = state.Checkpoint()
-		}
-		n, captured, err := c.sendRecords(res, records, sink, parent, checkpointValue, extractor, tracker)
+		// A page identical to the one before it means the walk is not
+		// progressing and would refetch that page forever. The clone is
+		// taken before sendRecords filters records in place.
+		repeated := sameRecords(records, prevRecords)
+		prevRecords = slices.Clone(records)
+		n, captured, err := c.sendRecords(res, records, sink, parent, pageCheckpoint(res, pag, tokenMode, state), extractor, tracker)
 		if err != nil {
 			return totalRecords, pageCount, err
 		}
-		totalRecords += n
-		pageCount++
+		totalRecords, pageCount = totalRecords+n, pageCount+1
 
 		c.appendCaptures(res.Name, captured)
 		c.observe.Report(filament.SourceProgress{
@@ -124,17 +128,13 @@ func (c *Connector) paginate(
 				}
 				return totalRecords, pageCount, checkpointResponseCursor(sink, progressResource, token)
 			}
+			if repeated {
+				return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+			}
 			state = pagination.State{Cursor: token}
 			continue
 		}
-		if pag == nil {
-			// Single-request resource: we're done.
-			return totalRecords, pageCount, nil
-		}
-
-		// Decode body for paginators that consume response paths (cursor, next_url).
-		// Root-array bodies decode as nil - ok, those pagers don't use body.
-		state, err = pagination.Advance(pag, resp, decodeBody(raw), records)
+		state, err = advancePage(res, pag, resp, raw, pageRecords)
 		if err != nil {
 			return totalRecords, pageCount, fmt.Errorf("paginator next on %s: %w", res.Name, err)
 		}
@@ -142,7 +142,59 @@ func (c *Connector) paginate(
 		if state.Done {
 			return totalRecords, pageCount, nil
 		}
+		if repeated {
+			return totalRecords, pageCount, resourceScoped(fmt.Errorf("pagination on %s returned the same %d records as the previous page (would loop forever)", res.Name, len(records)))
+		}
 	}
+}
+
+// checkPageResponse reports whether an empty response ends the scan.
+// Verified continuations must include the overlapping row even on the last page.
+func checkPageResponse(res manifest.Resource, extractor *response.Extractor, resp *http.Response, raw []byte, strictCursor, verify bool, offset int) (bool, error) {
+	empty := !strictCursor && matchesEmptyResponse(resp, raw, res.Response.Empty)
+	if verify && (resp.StatusCode == http.StatusNoContent || empty) {
+		return false, fmt.Errorf("missing page boundary on %s at offset %d", res.Name, offset)
+	}
+	if empty {
+		return true, nil
+	}
+	if err := extractor.CheckError(raw); err != nil {
+		return false, fmt.Errorf("response error on %s: %w", res.Name, err)
+	}
+	return !strictCursor && resp.StatusCode == http.StatusNoContent, nil
+}
+
+// decodePageRecords returns the entire page for offset calculations and
+// the new rows for emission and watermark tracking.
+func decodePageRecords(extractor *response.Extractor, raw []byte, name string, offset int, verify bool, previous []map[string]any) (page, records []map[string]any, err error) {
+	page, err = extractor.Records(raw)
+	if err != nil {
+		return nil, nil, resourceScoped(fmt.Errorf("decode %s: %w", name, err))
+	}
+	if !verify {
+		return page, page, nil
+	}
+	if len(previous) == 0 || len(page) == 0 || !reflect.DeepEqual(previous[len(previous)-1], page[0]) {
+		return nil, nil, fmt.Errorf("page boundary changed on %s at offset %d", name, offset)
+	}
+	return page, page[1:], nil
+}
+
+// sameRecords reports whether a page carries exactly the previous page's
+// records, in order. An empty page never counts as a repeat.
+func sameRecords(page, prev []map[string]any) bool {
+	return len(page) > 0 && slices.EqualFunc(page, prev, func(a, b map[string]any) bool {
+		return reflect.DeepEqual(a, b)
+	})
+}
+
+// pageCheckpoint is the resume value stamped on a page's records, empty
+// when the walk cannot resume mid-resource.
+func pageCheckpoint(res manifest.Resource, pag pagination.Paginator, tokenMode bool, state pagination.State) string {
+	if pag == nil || tokenMode || res.RestartOnResume {
+		return ""
+	}
+	return state.Checkpoint()
 }
 
 // decodeBody is the paginators' view of a response body. Numbers stay
@@ -200,6 +252,40 @@ func responseCursor(res manifest.Resource, raw []byte, seen map[string]bool) (st
 	}
 	seen[token] = true
 	return token, more, nil
+}
+
+// stopsOnEmptyPage reports whether cursor stop_on_empty ends the walk on this
+// page. Only an empty records array counts: missing or null records, or an
+// array whose items decode to no records (such as [null]), are not the end of
+// the walk, so the cursor still decides whether there is a next page.
+func stopsOnEmptyPage(res manifest.Resource, raw []byte) bool {
+	if res.Pagination.Type != "cursor" || !res.Pagination.StopOnEmpty {
+		return false
+	}
+	arr := gjson.GetBytes(raw, strings.TrimPrefix(res.Response.RecordsPath, "$."))
+	return arr.IsArray() && len(arr.Array()) == 0
+}
+
+// advancePage moves pag past this page for extraction and discovery. A nil pag
+// is a single-request resource, so its first page is the last. stop_on_empty is
+// decided here because it needs the raw records array, which paginators do not
+// see.
+func advancePage(res manifest.Resource, pag pagination.Paginator, resp *http.Response, raw []byte, records []map[string]any) (pagination.State, error) {
+	if pag == nil || stopsOnEmptyPage(res, raw) {
+		return pagination.State{Done: true}, nil
+	}
+	// Decode body for paginators that consume response paths (cursor, next_url).
+	// Root-array bodies decode as nil - ok, those pagers don't use body.
+	return pagination.Advance(pag, resp, decodeBody(raw), records)
+}
+
+// finishStrictEmptyPage ends a strict cursor walk on an empty page. In token
+// mode it checkpoints the cursor that fetched the page, the last one validated.
+func finishStrictEmptyPage(sink recordSink, resource string, tokenMode bool, cursor string) error {
+	if !tokenMode || cursor == "" {
+		return nil
+	}
+	return checkpointResponseCursor(sink, resource, cursor)
 }
 
 func checkpointResponseCursor(sink recordSink, resource, token string) error {
@@ -399,7 +485,13 @@ func (c *Connector) doRequest(
 }
 
 func matchesEmptyResponse(resp *http.Response, body []byte, rule *manifest.EmptyResponseSpec) bool {
-	if rule == nil || resp.StatusCode != rule.Status || !gjson.ValidBytes(body) {
+	if rule == nil || resp.StatusCode != rule.Status {
+		return false
+	}
+	if rule.StatusOnly {
+		return resp.StatusCode == http.StatusNotFound
+	}
+	if !gjson.ValidBytes(body) {
 		return false
 	}
 	value := gjson.GetBytes(body, rule.BodyPath)

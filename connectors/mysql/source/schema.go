@@ -21,6 +21,9 @@ type rowDecoder struct {
 	selectList string
 	types      []mysqlType
 	pks        []pkColumn
+	// unsigned is the width in bits of each unsigned integer column, zero for
+	// any other.
+	unsigned []uint8
 }
 
 // decoderFor builds table's row decoder from information_schema.
@@ -36,20 +39,58 @@ func (s *Source) decoderFor(ctx context.Context, table string) (*rowDecoder, err
 // the parser for each column.
 func newRowDecoder(table string, cols []column, pks []pkColumn) *rowDecoder {
 	d := &rowDecoder{
-		schema: rowmodel.Schema{Resource: table, PrimaryKey: pkNames(pks), Engine: engine},
-		types:  make([]mysqlType, len(cols)),
-		pks:    pks,
+		schema:   rowmodel.Schema{Resource: table, PrimaryKey: pkNames(pks), Engine: engine},
+		types:    make([]mysqlType, len(cols)),
+		pks:      pks,
+		unsigned: make([]uint8, len(cols)),
 	}
 	parts := make([]string, len(cols))
 	for i, c := range cols {
-		t := typeFor(c.dataType, c.fullType)
+		t := withCharset(typeFor(c.dataType, c.fullType), c.dataType, c.charset)
 		parts[i], d.types[i] = "t."+quoteIdent(c.name), t
+		if isUnsignedType(c.fullType) {
+			d.unsigned[i] = intBits[strings.ToLower(c.dataType)]
+		}
 		d.schema.Fields = append(d.schema.Fields, rowmodel.Field{
 			Name: c.name, Nullable: c.nullable, Logical: t.logical, Native: c.fullType, Precision: t.precision, Scale: t.scale,
 		})
 	}
 	d.selectList = strings.Join(parts, ", ")
 	return d
+}
+
+// intBits is the width of each integer type.
+var intBits = map[string]uint8{"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "integer": 32, "bigint": 64}
+
+// unsign corrects the unsigned integers of binlog rows. A table map without
+// column signedness, which a server need not send, leaves one above the
+// signed range negative, at its column's width.
+func (d *rowDecoder) unsign(rows [][]any) {
+	for _, row := range rows {
+		for i, bits := range d.unsigned {
+			if bits == 0 || i >= len(row) {
+				continue
+			}
+			if n, ok := signedInt(row[i]); ok && n < 0 {
+				row[i] = uint64(n) & (1<<bits - 1) //nolint:gosec // the two's complement at the column's width is the value
+			}
+		}
+	}
+}
+
+// signedInt returns a binlog integer decoded as signed.
+func signedInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int8:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case int64:
+		return n, true
+	}
+	return 0, false
 }
 
 // indexOf returns the positions of the named columns; a name the live table
@@ -59,7 +100,7 @@ func (d *rowDecoder) indexOf(names []string) ([]int, error) {
 	for n, name := range names {
 		idx[n] = slices.IndexFunc(d.schema.Fields, func(f rowmodel.Field) bool { return f.Name == name })
 		if idx[n] < 0 {
-			return nil, fmt.Errorf("column %q not in table %q", name, d.schema.Resource)
+			return nil, &tableError{fmt.Errorf("column %q not in table %q", name, d.schema.Resource)}
 		}
 	}
 	return idx, nil
@@ -88,7 +129,7 @@ func (d *rowDecoder) appendRows(rows *sql.Rows, w arrowbatch.RowWriter, keyIdx [
 				continue
 			}
 			if err := t.parse(w, raw[i]); err != nil {
-				return n, last, fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)
+				return n, last, &tableError{fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)}
 			}
 		}
 		var meta rowmodel.Meta
@@ -115,11 +156,14 @@ func (d *rowDecoder) appendRows(rows *sql.Rows, w arrowbatch.RowWriter, keyIdx [
 
 // column is one live column of a table: its name and information_schema DATA_TYPE
 // (the bare type keyword, e.g. "varchar", "bigint"), plus COLUMN_TYPE (the full
-// declaration, e.g. "bigint unsigned", kept in SchemaField.Native).
+// declaration, e.g. "bigint unsigned", kept in SchemaField.Native). charset is the
+// CHARACTER_SET_NAME of a text column, empty for every other column; the binlog
+// carries text undecoded in that character set.
 type column struct {
 	name     string
 	dataType string
 	fullType string
+	charset  string
 	nullable bool
 	pkOrder  int // 1-based position in the primary key; 0 = not a key column
 }
@@ -128,7 +172,7 @@ type column struct {
 // in key order, from one information_schema query.
 func (s *Source) tableMeta(ctx context.Context, table string) ([]column, []pkColumn, error) {
 	const q = `
-SELECT c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE,
+SELECT c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, COALESCE(c.CHARACTER_SET_NAME, ''), c.IS_NULLABLE,
 	COALESCE((
 		SELECT k.ORDINAL_POSITION FROM information_schema.KEY_COLUMN_USAGE k
 		WHERE k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME
@@ -146,7 +190,7 @@ ORDER BY c.ORDINAL_POSITION`
 	for rows.Next() {
 		var c column
 		var isNullable string
-		if err := rows.Scan(&c.name, &c.dataType, &c.fullType, &isNullable, &c.pkOrder); err != nil {
+		if err := rows.Scan(&c.name, &c.dataType, &c.fullType, &c.charset, &isNullable, &c.pkOrder); err != nil {
 			return nil, nil, fmt.Errorf("scan column: %w", err)
 		}
 		c.nullable = isNullable == "YES"
@@ -156,7 +200,7 @@ ORDER BY c.ORDINAL_POSITION`
 		return nil, nil, err
 	}
 	if len(cols) == 0 {
-		return nil, nil, fmt.Errorf("resource %q has no columns (missing table?)", table)
+		return nil, nil, s.missingTable(ctx, table)
 	}
 	var pks []pkColumn
 	maxOrder := 0
@@ -176,6 +220,20 @@ ORDER BY c.ORDINAL_POSITION`
 		}
 	}
 	return cols, pks, nil
+}
+
+// missingTable explains a table information_schema shows no columns for. The
+// catalog hides a table the user holds no privilege on as well as a missing
+// one, so the table is probed for the server's own error (1142, 1146). A probe
+// that fails some other way is returned as is and stays fatal.
+func (s *Source) missingTable(ctx context.Context, table string) error {
+	qualified := quoteIdent(s.database) + "." + quoteIdent(table)
+	rows, err := s.db.QueryContext(ctx, "SELECT * FROM "+qualified+" LIMIT 0") //nolint:gosec // identifiers backtick-quoted via quoteIdent
+	if err != nil {
+		return fmt.Errorf("resource %q: %w", table, err)
+	}
+	_ = rows.Close()
+	return &tableError{fmt.Errorf("resource %q has no columns (missing table?)", table)}
 }
 
 // pkColumn is one primary-key column: its raw name and information_schema

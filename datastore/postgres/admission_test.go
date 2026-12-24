@@ -90,6 +90,7 @@ func TestStore_CrossVersionSuccessorRollback(t *testing.T) {
 	next.ConsumerName = "successor"
 	next.ContinuityFingerprint = "changed"
 	next.CreatedFromPipelineVersionID = versions[1]
+	confirmGeneration(t, s, &next)
 	if err := s.CreateRunWithReplicationStream(ctx, admissionRun(versions[1], desired.Route, filament.RunRequested), next); !errors.Is(err, filament.ErrRunOverlap) {
 		t.Fatalf("overlap: %v", err)
 	}

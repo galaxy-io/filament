@@ -15,7 +15,7 @@ import (
 // Complete finishes every object and returns immutable manifest input, one
 // result per object.
 func (s *multipartSession) Complete(ctx context.Context) ([]object.ResourceResult, error) {
-	resources := s.snapshot()
+	resources := s.publishable()
 	if err := s.completeResources(ctx, resources); err != nil {
 		return nil, err
 	}
@@ -181,18 +181,27 @@ func (s *multipartSession) Abort(ctx context.Context) error {
 		upload.inflight.Wait()
 		upload.mu.Lock()
 		upload.closed = true
-		uploadID, completed := upload.uploadID, upload.completed
+		uploadID, completed, discarded := upload.uploadID, upload.completed, upload.discarded
 		upload.buffer.Release()
 		upload.buffer = nil
 		upload.mu.Unlock()
-		if uploadID == "" || completed {
+		if uploadID == "" || completed || discarded {
 			continue
 		}
 		if err := s.withSlot(ctx, func(ctx context.Context) error {
-			return s.store.AbortMultipart(ctx, s.bucket, upload.key, uploadID)
+			return s.discardMultipart(ctx, upload.key, uploadID)
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("s3 sink: abort %s: %w", upload.key, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *multipartSession) discardMultipart(ctx context.Context, key, id string) error {
+	err := s.store.AbortMultipart(ctx, s.bucket, key, id)
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) && coded.ErrorCode() == "NoSuchUpload" {
+		return nil
+	}
+	return err
 }

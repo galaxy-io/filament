@@ -71,6 +71,10 @@ type Connector struct {
 	mu            sync.Mutex
 	parentRecords map[string][]Capture
 
+	// childWatermarks holds each commit_on_complete child's cursor until all
+	// of its parents finish. Guarded by mu.
+	childWatermarks map[string]*childWatermark
+
 	// enabledByResource, keyed by manifest resource name, holds the set of
 	// connector-side IDs the caller wants extracted. Built per-extract from
 	// ExtractOptions.EnabledResources cross-referenced against
@@ -231,7 +235,7 @@ func (c *Connector) TestConnection(ctx context.Context) error {
 	if probe == nil {
 		// A manifest that only receives webhooks makes no requests, and its
 		// deliveries are authenticated by their signatures instead.
-		if onlyWebhooks(c.manifest.Resources) {
+		if c.manifest.OnlyWebhooks() {
 			return nil
 		}
 		return fmt.Errorf("manifest has no top-level request suitable for connection validation")
@@ -308,13 +312,3 @@ func buildLimiter(rl manifest.RateLimit) request.Limiter {
 // SetOAuthStore binds token storage for one authorization before configuration.
 // Both extraction and connection testing use it. Nil keeps in-memory tokens.
 func (c *Connector) SetOAuthStore(store oauth.Store) { c.oauthStore = store }
-
-// onlyWebhooks reports whether every resource is read from webhook deliveries.
-func onlyWebhooks(resources []manifest.Resource) bool {
-	for _, r := range resources {
-		if !r.IsWebhook() {
-			return false
-		}
-	}
-	return len(resources) > 0
-}

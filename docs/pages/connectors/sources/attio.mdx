@@ -8,18 +8,40 @@ icon: "https://cdn.getgalaxy.io/sources/source-icon-attio-dark.svg"
 Connector ID `attio`
 
 The Attio source reads CRM objects and records, lists, notes, tasks, meetings,
-and call transcripts. It is built with an
+and call transcripts. It can also receive the change events Attio pushes to a
+[webhook](#webhooks). It is built with an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
 Its resources and columns may change between releases.
-It targets API version `v2`.
+It targets API version `v2`. The webhook resource follows Attio's published
+event schemas and has not yet been validated against a live workspace.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **Attio** and select **Connect**. Fill in the settings below and create the connection.
+
+    <img className="shot" src="/images/screenshots/form-source-attio.png" alt="The Attio source connection form" />
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-attio --source-connector attio
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
 
 ## Configuration
 
+
 | Field | Scope | Default | Description |
 |---|---|---|---|
-| `api_key` | Connection | | Required. Secret. Attio workspace API key. |
+| `ingestion` | Connection | `api` | `api` reads the Attio API. `webhooks` receives change events and needs no API key. `both` does both. See [Webhooks](#webhooks). |
+| `api_key` | Connection | | Required to read the API. Secret. Attio workspace API key. |
 
 ## Resources
+
 
 | Resource | Parent | Notes |
 |---|---|---|
@@ -40,31 +62,90 @@ It targets API version `v2`.
 | `meetings` | | Captures `meeting_id` for recordings |
 | `call_recordings` | `meetings` | One request per meeting |
 | `transcripts` | `call_recordings` | One transcript per recording |
-| `webhooks` | | Webhook subscriptions |
+| `webhooks` | | Webhook subscriptions. Received events are in [`events_webhook`](#webhooks) |
 | `people`, `companies`, `deals`, `users`, `workspaces` | | Query the standard objects directly, without the `objects` fan-out |
 
 Some selections produce many API calls. `objects` feeds `records`, which feed
-`record_entries`, `files`, and `threads`; meetings similarly feed recordings
+`record_entries`, `files`, and `threads`. Meetings similarly feed recordings
 and transcripts. Selecting the three per-record children for 50,000 records
 requires at least 150,000 child requests. Select only the resources you need.
 
+## Webhooks
+
+
+With `ingestion` set to `webhooks` or `both`, the connection offers
+`events_webhook`, which holds the change events Attio pushes to a
+[webhook](https://docs.attio.com/rest-api/guides/webhooks). A `webhooks`
+connection needs no API key and offers only this resource. With `both`, one
+pipeline can hold it and API resources together. Its schedule and **Run** read
+the API resources, and **Start stream** reads `events_webhook` continuously.
+Webhooks also need the server settings described in the
+[webhook source](/pages/connectors/sources/webhook#setup).
+
+Attio events carry IDs and no values. A `record.updated` event names the record
+and the attribute that changed but not what it changed to. Use `events_webhook`
+as a change log and read the API resources for current records.
+
+Attio generates the signing secret when you create the webhook, and the
+delivery URL exists only once the connection does. After you create the
+connection, Filament shows its delivery URL. In Attio's developer settings,
+open an integration and create a webhook. Set the target URL and choose the
+events to send. Copy the webhook's secret into **Signing key** and save it. To
+finish later, choose **Set up later** and then **Add** in the connection's
+**Secrets** section. Each webhook has its own secret and a connection verifies
+one, so point one webhook at each connection.
+
+Start the stream before you rely on the webhook. Until it runs, Attio gets
+`503` and retries each delivery up to 10 times over about three days. It then
+marks the webhook as degraded and emails you.
+
+`events_webhook` has one row per delivery, keyed by `delivery_id`.
+
+| Columns | Contents |
+|---|---|
+| `delivery_id` | Attio's `Idempotency-Key`, which stays the same across retries |
+| `received_at` | When Filament accepted the delivery. Attio sends no event time |
+| `webhook_id`, `event_type` | The webhook and the event, such as `record.updated` |
+| `actor_type`, `actor_id` | Who made the change, when Attio knows |
+| `workspace_id`, `object_id`, `record_id`, `attribute_id`, `list_id`, `entry_id`, `note_id`, `task_id`, `comment_id`, `file_id`, `meeting_id`, `call_recording_id`, `activity_id`, `workspace_member_id` | What changed. Columns that do not apply to the event are null |
+| `parent_object_id`, `parent_record_id` | The record a list entry or note belongs to |
+| `duplicate_object_id`, `duplicate_record_id` | The other record in a `record.merged` event |
+| `thread_id`, `comment_object_id`, `comment_record_id`, `comment_list_id`, `comment_entry_id` | The thread, record and list entry a comment belongs to |
+| `events` | The full `events` array as JSON |
+| `raw` | Fields the manifest does not project |
+
+Attio sends one event in each delivery and may batch them in future. The ID
+columns read the first event and `events` keeps every one.
+
+Attio signs each request with HMAC-SHA256 over the body, and Filament rejects a
+request whose signature does not verify. Delivery is at least once. A repeated
+delivery is stored once while the inbox still holds the first, and an upsert on
+`delivery_id` absorbs a later one. Attio does not document delivery order, so do
+not treat the latest row for a record as its latest change. A delivery whose
+body does not match the resource is skipped and counted, as the
+[webhook source](/pages/connectors/sources/webhook) describes.
+
 ## Modes
 
-Full only. The manifest declares no `incremental` blocks, so every run re-reads
-every selected resource from the start. Full runs checkpoint their pagination
-cursor per top-level resource and resume from the last completed page. Child
-resources always restart with their parent.
 
-## Behavior
+The API resources are full only. The manifest declares no `incremental` blocks,
+so every run re-reads every selected resource from the start. Full runs
+checkpoint their pagination cursor per top-level resource and resume from the
+last completed page. Child resources always restart with their parent.
+`events_webhook` is read only by a continuous stream.
 
-- **Auth**: bearer token from `api_key` on every request.
-- **Pagination**: offset paging on the query endpoints (injected into the
-  POST body for `records` and `entries`, into the query string for attribute
-  and entry lists), cursor paging with null termination on views, files,
-  meetings, and call recordings, and single-page responses elsewhere.
-- **Rate limiting**: the manifest configures no client-side rate limit. The
-  engine still backs off on 429 responses, honoring `Retry-After` for up to 10
-  attempts, but deeply nested resources still send requests as fast as Attio
-  accepts them. Large workspaces may be throttled frequently.
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `api_key` on every API request. |
+| **Pagination** | Offset paging on the query endpoints (injected into the POST body for `records` and `entries`, into the query string for attribute and entry lists), cursor paging with null termination on views, files, meetings, and call recordings, and single-page responses elsewhere. |
+| **Rate limiting** | The manifest configures no client-side rate limit. The engine still backs off on 429 responses, honoring `Retry-After` for up to 10 attempts, but deeply nested resources still send requests as fast as Attio accepts them. Large workspaces may be throttled frequently. |
 - Every resource carries a `raw` remainder column preserving fields the
   manifest does not project.
+
+</Accordion>
+</AccordionGroup>

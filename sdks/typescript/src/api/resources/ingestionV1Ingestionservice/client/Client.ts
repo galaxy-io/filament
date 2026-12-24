@@ -27,6 +27,84 @@ export class IngestionV1IngestionserviceClient {
     }
 
     /**
+     * Runs; compile + submit a pipeline, then list / snapshot / signal.
+     *
+     * @param {Filament.IngestionV1CheckPipelineSchemaRequest} request
+     * @param {IngestionV1IngestionserviceClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @throws {@link errors.FilamentError}
+     * @throws {@link errors.FilamentTimeoutError}
+     *
+     * @example
+     *     await client.ingestionV1Ingestionservice.checkpipelineschema({
+     *         "Connect-Timeout-Ms": 1000
+     *     })
+     */
+    public checkpipelineschema(
+        request: Filament.IngestionV1CheckPipelineSchemaRequest = {},
+        requestOptions?: IngestionV1IngestionserviceClient.RequestOptions,
+    ): core.HttpResponsePromise<Filament.IngestionV1CheckPipelineSchemaResponse> {
+        return core.HttpResponsePromise.fromPromise(this.__checkpipelineschema(request, requestOptions));
+    }
+
+    private async __checkpipelineschema(
+        request: Filament.IngestionV1CheckPipelineSchemaRequest = {},
+        requestOptions?: IngestionV1IngestionserviceClient.RequestOptions,
+    ): Promise<core.WithRawResponse<Filament.IngestionV1CheckPipelineSchemaResponse>> {
+        const { "Connect-Timeout-Ms": connectTimeoutMs, ..._body } = request;
+        const _authRequest: core.AuthRequest = await this._options.authProvider.getAuthRequest();
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            _authRequest.headers,
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Connect-Timeout-Ms": connectTimeoutMs,
+                "Connect-Protocol-Version": requestOptions?.connectProtocolVersion ?? "1",
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.FilamentEnvironment.Default,
+                "ingestion.v1.IngestionService/CheckPipelineSchema",
+            ),
+            method: "POST",
+            headers: _headers,
+            contentType: "application/json",
+            queryString: core.url.queryBuilder().mergeAdditional(requestOptions?.queryParams).build(),
+            requestType: "json",
+            body: mergeAdditionalBodyParameters(_body, requestOptions?.additionalBodyParameters),
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return {
+                data: _response.body as Filament.IngestionV1CheckPipelineSchemaResponse,
+                rawResponse: _response.rawResponse,
+            };
+        }
+
+        if (_response.error.reason === "status-code") {
+            throw new errors.FilamentError({
+                statusCode: _response.error.statusCode,
+                body: _response.error.body,
+                rawResponse: _response.rawResponse,
+            });
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "POST",
+            "/ingestion.v1.IngestionService/CheckPipelineSchema",
+        );
+    }
+
+    /**
      * @param {Filament.IngestionV1GetAlchemyFunctionRequest} request
      * @param {IngestionV1IngestionserviceClient.RequestOptions} requestOptions - Request-specific configuration.
      *
@@ -410,6 +488,82 @@ export class IngestionV1IngestionserviceClient {
             _response.rawResponse,
             "POST",
             "/ingestion.v1.IngestionService/ListAlchemyFunctions",
+        );
+    }
+
+    /**
+     * @param {Filament.IngestionV1ListSchemaReviewsRequest} request
+     * @param {IngestionV1IngestionserviceClient.RequestOptions} requestOptions - Request-specific configuration.
+     *
+     * @throws {@link errors.FilamentError}
+     * @throws {@link errors.FilamentTimeoutError}
+     *
+     * @example
+     *     await client.ingestionV1Ingestionservice.listschemareviews({
+     *         "Connect-Timeout-Ms": 1000
+     *     })
+     */
+    public listschemareviews(
+        request: Filament.IngestionV1ListSchemaReviewsRequest = {},
+        requestOptions?: IngestionV1IngestionserviceClient.RequestOptions,
+    ): core.HttpResponsePromise<Filament.IngestionV1ListSchemaReviewsResponse> {
+        return core.HttpResponsePromise.fromPromise(this.__listschemareviews(request, requestOptions));
+    }
+
+    private async __listschemareviews(
+        request: Filament.IngestionV1ListSchemaReviewsRequest = {},
+        requestOptions?: IngestionV1IngestionserviceClient.RequestOptions,
+    ): Promise<core.WithRawResponse<Filament.IngestionV1ListSchemaReviewsResponse>> {
+        const { "Connect-Timeout-Ms": connectTimeoutMs, ..._body } = request;
+        const _authRequest: core.AuthRequest = await this._options.authProvider.getAuthRequest();
+        const _headers: core.Fetcher.Args["headers"] = mergeHeaders(
+            _authRequest.headers,
+            this._options?.headers,
+            mergeOnlyDefinedHeaders({
+                "Connect-Timeout-Ms": connectTimeoutMs,
+                "Connect-Protocol-Version": requestOptions?.connectProtocolVersion ?? "1",
+            }),
+            requestOptions?.headers,
+        );
+        const _response = await core.fetcher({
+            url: core.url.join(
+                (await core.Supplier.get(this._options.baseUrl)) ??
+                    (await core.Supplier.get(this._options.environment)) ??
+                    environments.FilamentEnvironment.Default,
+                "ingestion.v1.IngestionService/ListSchemaReviews",
+            ),
+            method: "POST",
+            headers: _headers,
+            contentType: "application/json",
+            queryString: core.url.queryBuilder().mergeAdditional(requestOptions?.queryParams).build(),
+            requestType: "json",
+            body: mergeAdditionalBodyParameters(_body, requestOptions?.additionalBodyParameters),
+            timeoutMs: (requestOptions?.timeoutInSeconds ?? this._options?.timeoutInSeconds ?? 60) * 1000,
+            maxRetries: requestOptions?.maxRetries ?? this._options?.maxRetries,
+            abortSignal: requestOptions?.abortSignal,
+            fetchFn: this._options?.fetch,
+            logging: this._options.logging,
+        });
+        if (_response.ok) {
+            return {
+                data: _response.body as Filament.IngestionV1ListSchemaReviewsResponse,
+                rawResponse: _response.rawResponse,
+            };
+        }
+
+        if (_response.error.reason === "status-code") {
+            throw new errors.FilamentError({
+                statusCode: _response.error.statusCode,
+                body: _response.error.body,
+                rawResponse: _response.rawResponse,
+            });
+        }
+
+        return handleNonStatusCodeError(
+            _response.error,
+            _response.rawResponse,
+            "POST",
+            "/ingestion.v1.IngestionService/ListSchemaReviews",
         );
     }
 

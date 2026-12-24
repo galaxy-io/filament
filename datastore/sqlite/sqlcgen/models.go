@@ -62,6 +62,7 @@ type Pipeline struct {
 	UpdatedAt           int64
 	ExecutionMode       int64
 	FailOnError         int64
+	DisableConformance  int64
 }
 
 type PipelineResourceCheckpoint struct {
@@ -161,6 +162,7 @@ type Run struct {
 	DeletedByUserID   sql.NullString
 	CreatedAt         int64
 	UpdatedAt         int64
+	ResumeCommandSeq  int64
 }
 
 type RunDedupSeen struct {
@@ -190,6 +192,15 @@ type RunResourceState struct {
 	Error        sql.NullString
 	CreatedAt    int64
 	UpdatedAt    int64
+	Conformance  sql.NullString
+}
+
+type RunSchemaHistory struct {
+	TenantID     string
+	RunID        string
+	ResourceName string
+	EventSeq     int64
+	Snapshot     string
 }
 
 type Schedule struct {
@@ -209,6 +220,29 @@ type Schedule struct {
 	DeletedByUserID sql.NullString
 	CreatedAt       int64
 	UpdatedAt       int64
+}
+
+type SchemaProposalEvent struct {
+	ID             int64
+	TenantID       string
+	PipelineID     string
+	TransitionData string
+}
+
+type SchemaReview struct {
+	TenantID      string
+	PipelineID    string
+	Route         string
+	SourceID      string
+	SinkID        string
+	ResourceName  string
+	ObservationID string
+	IsCheck       int64
+	EventSeq      int64
+	OpenedSeq     int64
+	Fingerprint   string
+	Snapshot      string
+	Lifecycle     string
 }
 
 type Secret struct {
@@ -259,6 +293,11 @@ type Tenant struct {
 	DeletedByUserID sql.NullString
 	CreatedAt       int64
 	UpdatedAt       int64
+}
+
+type UsageDatum struct {
+	InstallID string
+	CreatedAt int64
 }
 
 type User struct {

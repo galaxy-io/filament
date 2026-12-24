@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
@@ -29,12 +30,17 @@ type connection interface {
 // tables and swaps each resource into place only on Commit.
 type Sink struct {
 	sinkstate.SingleWrite
-	conn     connection
-	database string
-	run      filament.RunID
-	written  atomic.Int64
-	policies map[string]filament.WritePolicy
-	tables   map[string]*table
+	// Apply and Commit share one record of failed and aborted resources.
+	isolate   bool
+	lifecycle sinkstate.Lifecycle
+
+	conn       connection
+	serverZone *time.Location
+	database   string
+	run        filament.RunID
+	written    atomic.Int64
+	policies   map[string]filament.WritePolicy
+	tables     map[string]*table
 }
 
 // modeFor returns the write mode governing one resource: its bound policy, or
@@ -119,21 +125,37 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 		return fmt.Errorf("clickhouse sink: create database %q: %w", s.database, err)
 	}
 
+	version, err := conn.ServerVersion()
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("clickhouse sink: server timezone: %w", err)
+	}
+	s.serverZone = version.Timezone
 	s.conn = conn
 	s.run = run.SinkWriteIdentity()
 	s.written.Store(0)
 	s.policies = run.WritePolicies
 	s.tables = map[string]*table{}
+	s.isolate = run.Options.IsolateResourceFailures
+	if s.isolate {
+		s.lifecycle.Open()
+	}
 	return nil
 }
 
-// Commit promotes snapshot replacement stages. Close releases the connection.
+// Commit promotes snapshot replacement stages, skipping resources aborted
+// under isolation. Close releases the connection.
 func (s *Sink) Commit(ctx context.Context) error {
 	if s.conn == nil {
 		return nil
 	}
+	if s.isolate {
+		if err := s.lifecycle.CheckApply(); err != nil {
+			return err
+		}
+	}
 	for _, tbl := range s.tables {
-		if tbl.stage == "" {
+		if tbl.stage == "" || s.skipCommit(tbl.name) {
 			continue
 		}
 		var exists uint8

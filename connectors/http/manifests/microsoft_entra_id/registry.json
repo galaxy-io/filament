@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "name": "microsoft_entra_id",
+  "default_version": "v1.0",
+  "versions": {
+    "v1.0": { "is_preview": true }
+  }
+}

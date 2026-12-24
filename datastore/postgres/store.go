@@ -67,6 +67,12 @@ func (s *Store) Name() string { return "postgres" }
 // SaveRun upserts the run row and reattaches any carried Resources into
 // run_resource_states, mirroring datastore/sqlite's SaveRun contract.
 func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
+	return s.SaveRunProgress(ctx, r, 0)
+}
+
+// SaveRunProgress commits the tracker sequence with all affected rows.
+// Sequence zero is a regular SaveRun without a deduplication update.
+func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq uint64) error {
 	req, err := json.Marshal(r.Request)
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: marshal request: %w", err)
@@ -102,11 +108,20 @@ func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
 	if rows == 0 {
 		return fmt.Errorf("save run %q: %w", r.Run, filament.ErrNotFound)
 	}
+	if seq != 0 {
+		seen, err := advanceProgress(ctx, q, string(r.Tenant), r.Run, seq)
+		if err != nil || seen {
+			return err
+		}
+	}
 
+	// Epoch commits own continuous progress. A tracker snapshot can predate
+	// the latest commit even when the tracker serializes its own saves.
+	continuous := r.Request.Options.Execution.Normalize() == filament.ExecutionContinuous
 	for _, rs := range r.Resources {
 		rs.Run = r.Run
 		rs.Tenant = r.Tenant
-		if err := upsertResource(ctx, q, rs); err != nil {
+		if err := saveResource(ctx, q, rs, continuous); err != nil {
 			return err
 		}
 	}
@@ -147,8 +162,13 @@ func (s *Store) TransitionRun(
 		return filament.RunState{}, fmt.Errorf("transition run %q from status %d: %w", id, current, filament.ErrVersionConflict)
 	}
 	if opts.ResetExecution {
+		cmdSeq, err := resumeCommandSeqValue(opts.CommandSeq)
+		if err != nil {
+			return filament.RunState{}, err
+		}
 		if err := q.ResetRunExecution(ctx, sqlcgen.ResetRunExecutionParams{
 			TenantID: string(tenant), RunID: string(id), Status: status, PreserveProgress: opts.PreserveProgress,
+			ResumeCommandSeq: cmdSeq,
 		}); err != nil {
 			return filament.RunState{}, fmt.Errorf("datastore/postgres: reset run transition: %w", err)
 		}
@@ -173,6 +193,13 @@ func runStatusValue(status filament.RunStatus) (int16, error) {
 		return 0, fmt.Errorf("datastore/postgres: run status %d is out of range", status)
 	}
 	return int16(status), nil //nolint:gosec // bounds checked above
+}
+
+func resumeCommandSeqValue(seq uint64) (int64, error) {
+	if seq > 1<<63-1 {
+		return 0, fmt.Errorf("datastore/postgres: resume command seq %d is out of range", seq)
+	}
+	return int64(seq), nil //nolint:gosec // bounds checked above
 }
 
 // CreateRun inserts the run or promotes a pre-created RunScheduled row; a row
@@ -316,6 +343,9 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 	if err != nil {
 		return filament.RunState{}, err
 	}
+	if row.ResumeCommandSeq > 0 {
+		r.ResumeCommandSeq = uint64(row.ResumeCommandSeq) //nolint:gosec // positive checked above
+	}
 
 	resources, err := s.ListResources(ctx, tenant, id)
 	if err != nil {
@@ -366,6 +396,13 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("datastore/postgres: list runs: %w", err)
 	}
+	// A window count has no row to travel on when the offset is past the end.
+	if len(out) == 0 && f.Offset > 0 {
+		query, args := runsQuery(f, true)
+		if err := s.pool.QueryRow(ctx, query, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("datastore/postgres: count runs: %w", err)
+		}
+	}
 
 	for i, id := range ids {
 		resources, err := s.ListResources(ctx, out[i].Tenant, id)
@@ -378,8 +415,15 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 }
 
 func listRunsQuery(f filament.RunFilter) (string, []any) {
-	q := `SELECT r.id, r.tenant_id, coalesce(r.schedule_id::text, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, count(*) OVER ()
-	      FROM runs r LEFT JOIN pipelines p ON p.tenant_id = r.tenant_id AND p.id = r.pipeline_id`
+	return runsQuery(f, false)
+}
+
+func runsQuery(f filament.RunFilter, countOnly bool) (string, []any) {
+	columns := `r.id, r.tenant_id, coalesce(r.schedule_id::text, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, count(*) OVER ()`
+	if countOnly {
+		columns = "count(*)"
+	}
+	q := "SELECT " + columns + ` FROM runs r LEFT JOIN pipelines p ON p.tenant_id = r.tenant_id AND p.id = r.pipeline_id`
 	args := []any{}
 	arg := func(v any) string {
 		args = append(args, v)
@@ -421,6 +465,9 @@ func listRunsQuery(f filament.RunFilter) (string, []any) {
 		q += " AND (r.id::text = " + exactPlaceholder + " OR r.pipeline_id::text = " + exactPlaceholder +
 			" OR p.name ILIKE '%' || " + likePlaceholder + " || '%' ESCAPE '\\'" +
 			" OR p.description ILIKE '%' || " + likePlaceholder + " || '%' ESCAPE '\\')"
+	}
+	if countOnly {
+		return q, args
 	}
 	switch f.SortBy {
 	case "name":
@@ -532,14 +579,24 @@ func (s *Store) UpsertResource(ctx context.Context, rs filament.ResourceState) e
 }
 
 func upsertResource(ctx context.Context, q *sqlcgen.Queries, rs filament.ResourceState) error {
+	return saveResource(ctx, q, rs, false)
+}
+
+func saveResource(ctx context.Context, q *sqlcgen.Queries, rs filament.ResourceState, preserveProgress bool) error {
+	conformance, err := filament.EncodeConformed(rs.Conformed)
+	if err != nil {
+		return fmt.Errorf("datastore/postgres: upsert resource: %w", err)
+	}
 	rows, err := q.UpsertResource(ctx, sqlcgen.UpsertResourceParams{
-		RunID:        string(rs.Run),
-		ResourceName: rs.Resource,
-		TenantID:     string(rs.Tenant),
-		Status:       int16(rs.Status), //nolint:gosec // small enum
-		Records:      rs.Records,
-		Bytes:        rs.Bytes,
-		Error:        rs.Error,
+		PreserveProgress: preserveProgress,
+		Conformance:      conformance,
+		RunID:            string(rs.Run),
+		ResourceName:     rs.Resource,
+		TenantID:         string(rs.Tenant),
+		Status:           int16(rs.Status), //nolint:gosec // small enum
+		Records:          rs.Records,
+		Bytes:            rs.Bytes,
+		Error:            rs.Error,
 	})
 	if err != nil {
 		return fmt.Errorf("datastore/postgres: upsert resource: %w", err)
@@ -558,15 +615,20 @@ func (s *Store) ListResources(ctx context.Context, tenant filament.TenantID, id 
 	}
 	out := make([]filament.ResourceState, len(rows))
 	for i, row := range rows {
+		conformed, err := filament.DecodeConformed(row.Conformance)
+		if err != nil {
+			return nil, fmt.Errorf("datastore/postgres: list resources: %w", err)
+		}
 		out[i] = filament.ResourceState{
-			Run:      filament.RunID(row.RunID),
-			Resource: row.ResourceName,
-			Tenant:   filament.TenantID(row.TenantID),
-			Enabled:  true,
-			Status:   filament.RunStatus(row.Status),
-			Records:  row.Records,
-			Bytes:    row.Bytes,
-			Error:    row.Error,
+			Conformed: conformed,
+			Run:       filament.RunID(row.RunID),
+			Resource:  row.ResourceName,
+			Tenant:    filament.TenantID(row.TenantID),
+			Enabled:   true,
+			Status:    filament.RunStatus(row.Status),
+			Records:   row.Records,
+			Bytes:     row.Bytes,
+			Error:     row.Error,
 		}
 	}
 	return out, nil
@@ -765,7 +827,11 @@ func (s *Store) DeleteResourceCheckpoint(ctx context.Context, tenant filament.Te
 // tracker processing each run's facts through one sequential pump, so seq
 // only ever increases per run
 func (s *Store) DedupSeen(ctx context.Context, tenant string, run filament.RunID, seq uint64) (bool, error) {
-	_, err := s.q.AdvanceDedupSeen(ctx, sqlcgen.AdvanceDedupSeenParams{
+	return advanceProgress(ctx, s.q, tenant, run, seq)
+}
+
+func advanceProgress(ctx context.Context, q *sqlcgen.Queries, tenant string, run filament.RunID, seq uint64) (bool, error) {
+	_, err := q.AdvanceDedupSeen(ctx, sqlcgen.AdvanceDedupSeenParams{
 		TenantID: tenant,
 		RunID:    string(run),
 		Seq:      int64(seq), //nolint:gosec // per-run batch counter, never near int64 max

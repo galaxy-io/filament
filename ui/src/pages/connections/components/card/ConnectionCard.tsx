@@ -1,5 +1,6 @@
 import type { FC } from "react";
 
+import { css } from "@linaria/core";
 import { FlowArrowIcon } from "@phosphor-icons/react";
 import pluralize from "pluralize";
 
@@ -18,6 +19,10 @@ import { useConnectionWebhookSpec } from "@/components/webhooks/hooks/useConnect
 import { getWebhookConnectorTileBadge } from "@/components/webhooks/utils";
 
 import { formatVersion } from "@/utils/format";
+
+const CONNECTION_CARD_NAME_CSS = css`
+  pointer-events: auto;
+`;
 
 interface ConnectionCardProps {
   connection: Connection;
@@ -41,8 +46,13 @@ const ConnectionCard: FC<ConnectionCardProps> = ({ connection, pipelineCount, on
         </Text>
       }
     >
-      <Flex alignItems={AlignItems.START} fillWidth justifyContent={JustifyContent.SPACE_BETWEEN}>
-        <Flex alignItems={AlignItems.CENTER} gap={8}>
+      <Flex
+        alignItems={AlignItems.START}
+        fillWidth
+        gap={8}
+        justifyContent={JustifyContent.SPACE_BETWEEN}
+      >
+        <Flex alignItems={AlignItems.CENTER} gap={8} minWidth={0}>
           <FlexItem shrink={0}>
             <ConnectorTile
               connector={connection.connector}
@@ -50,11 +60,25 @@ const ConnectionCard: FC<ConnectionCardProps> = ({ connection, pipelineCount, on
               badge={getWebhookConnectorTileBadge(webhook)}
             />
           </FlexItem>
-          <Text size={TextSize.BODY_LG} weight={TextWeight.MEDIUM}>
-            {connection.name}
-          </Text>
+          <FlexItem
+            minWidth={0}
+            overflow="hidden"
+            className={CONNECTION_CARD_NAME_CSS}
+            onClick={onClick}
+          >
+            <Text
+              size={TextSize.BODY_LG}
+              weight={TextWeight.MEDIUM}
+              lineClamp={1}
+              shouldTooltipOnOverflow
+            >
+              {connection.name}
+            </Text>
+          </FlexItem>
         </Flex>
-        <ConnectionKindChip kind={connection.kind} size={ChipSize.SMALL} />
+        <FlexItem shrink={0}>
+          <ConnectionKindChip kind={connection.kind} size={ChipSize.SMALL} />
+        </FlexItem>
       </Flex>
       <Flex alignItems={AlignItems.START}>
         <Chip icon={FlowArrowIcon} label={pipelineLabel} variant={ChipVariant.SECONDARY} />

@@ -1,17 +1,10 @@
 import { TextVariant } from "@galaxy-io/dls/text/Text";
+import { formatDate } from "@galaxy-io/dls/utils/format";
 
 import type { RunEvent } from "@/gen/ingestion/v1/runs_pb";
 
-const runEventTimeFormatter = new Intl.DateTimeFormat("en-US", {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-
-export const formatRunEventTime = (event: RunEvent): string => {
-  return runEventTimeFormatter.format(new Date(Number(event.createdAt)));
-};
+export const formatRunEventTime = (event: RunEvent): string =>
+  formatDate(event.createdAt, { style: "timeSeconds", hour12: false });
 
 const runEventKeys = new WeakMap<RunEvent, number>();
 let nextRunEventKey = 0;

@@ -87,6 +87,9 @@ type recordBuf struct {
 	// ops holds each spilled or retained batch's operations, in batch order; nil
 	// entries are all-insert batches.
 	ops [][]rowmodel.Operation
+	// Sparse, owned masks survive release of spilled Arrow records.
+	masks  map[int]arrowbatch.Unchanged
+	replay mutationReplay
 
 	// files, when set, holds an append or replace buffer's rows as data files
 	// written during the run; mem, file, and ops stay empty.
@@ -204,7 +207,7 @@ func (rb *recordBuf) track(b *arrowbatch.Batch, nbytes int64) ([]rowmodel.Operat
 	if rb.schema == nil {
 		rb.schema = rows.Schema()
 	} else if !rb.schema.Equal(rows.Schema()) {
-		return nil, fmt.Errorf("batch schema differs from the buffer's")
+		return nil, tableFault{fmt.Errorf("batch schema differs from the buffer's")}
 	}
 	rb.bytes += nbytes
 	rb.count += int(rows.NumRows())
@@ -246,6 +249,12 @@ func (rb *recordBuf) append(b *arrowbatch.Batch, nbytes int64) error {
 		if err := rb.bindKeys(); err != nil {
 			return err
 		}
+	}
+	if b.HasPartialUpdates() {
+		if rb.masks == nil {
+			rb.masks = make(map[int]arrowbatch.Unchanged)
+		}
+		rb.masks[len(rb.ops)] = b.Unchanged()
 	}
 	rb.ops = append(rb.ops, ops)
 
@@ -393,7 +402,9 @@ func (rb *recordBuf) close(ctx context.Context) error {
 	var err error
 	if rb.files != nil {
 		err = rb.files.abort(ctx)
-		rb.files = nil
+		if err == nil {
+			rb.files = nil
+		}
 	}
 	rb.releaseMem()
 	rb.file.close()

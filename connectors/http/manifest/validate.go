@@ -2,7 +2,9 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
 	"net/textproto"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -74,6 +76,10 @@ func (m *Manifest) Normalize() {
 		}
 		if r.Response.Pagination != nil {
 			r.Pagination = *r.Response.Pagination
+		}
+		// A missing records envelope cannot certify an empty scan.
+		if r.Pagination.VerifyBoundary {
+			r.Response.StrictRecords = true
 		}
 		if r.Response.Records != "" {
 			r.Records = r.Response.Records
@@ -166,8 +172,17 @@ func (m *Manifest) validateSemantics() error {
 	if m.Name == "" {
 		_ = agg.Addf("name", "is required")
 	}
-	if m.Connection.BaseURL == "" {
-		_ = agg.Addf("connection.base_url", "is required")
+	// A manifest that only receives webhooks makes no request, so a
+	// connection block would configure nothing and its auth could demand
+	// credentials no request sends.
+	c := m.Connection
+	switch {
+	case !m.OnlyWebhooks():
+		if c.BaseURL == "" {
+			_ = agg.Addf("connection.base_url", "is required")
+		}
+	case c.BaseURL != "" || c.BaseURLField != "" || len(c.BaseURLs) > 0 || len(c.Headers) > 0 || (c.Auth.Type != "" && c.Auth.Type != "none"):
+		_ = agg.Addf("connection", "a manifest with only webhook resources makes no request: omit connection")
 	}
 
 	// Connection-level templated fields. Headers run per-request (full scope
@@ -250,6 +265,8 @@ func (m *Manifest) validateSemantics() error {
 		validateTemplate(&agg, path+".emit_as", r.EmitAs)
 		validateTemplate(&agg, path+".path", r.Path)
 		validateExport(&agg, path, *r)
+		validateResourceWrites(&agg, m, path, r)
+
 		if r.Response.Unwrap != nil && r.Response.Unwrap.Tag == r.Response.Unwrap.Remainder {
 			_ = agg.Addf(path+".response.unwrap", "tag and remainder must name distinct fields")
 		}
@@ -269,8 +286,8 @@ func (m *Manifest) validateSemantics() error {
 				_ = agg.Addf(path+".for_each_config", "requires a top-level full-read paginated resource")
 			}
 		}
-		if r.Incremental != nil && r.Incremental.CommitOnComplete && (r.Parent != nil || r.Mode != "paginated" || r.Incremental.ResponseCursor != "") {
-			_ = agg.Addf(path+".incremental.commit_on_complete", "requires a top-level paginated row cursor")
+		if r.Incremental != nil && r.Incremental.CommitOnComplete && (r.EmitAs != "" || r.Mode != "paginated" || r.Incremental.ResponseCursor != "") {
+			_ = agg.Addf(path+".incremental.commit_on_complete", "requires a paginated row cursor without emit_as")
 		}
 		if r.Pagination.PageSizeFrom != "" && m.Config[r.Pagination.PageSizeFrom].Type != "int" {
 			_ = agg.Addf(path+".pagination", "page_size_from must name an integer config field")
@@ -290,6 +307,9 @@ func (m *Manifest) validateSemantics() error {
 					_ = agg.Addf(fieldPath, "precision and scale require a valid decimal128 declaration")
 				}
 			}
+			if f.Unit != "" && ((f.Type != "timestamp" && f.Type != "timestamptz") || !timestamps.ValidUnit(f.Unit)) {
+				_ = agg.Addf(fieldPath+".unit", "requires a timestamp or timestamptz with seconds, milliseconds or microseconds")
+			}
 			if f.Rounding != "" && (f.Rounding != "half_even" || f.Type != "decimal" || f.Precision == 0) {
 				_ = agg.Addf(fieldPath+".rounding", "requires a fixed decimal with half_even rounding")
 			}
@@ -305,7 +325,7 @@ func (m *Manifest) validateSemantics() error {
 			if f.Type == "" {
 				_ = agg.Addf(fieldPath+".type", "is required")
 			}
-			if f.Path == "" && len(f.Shape) == 0 {
+			if f.Path == "" && len(f.Shape) == 0 && f.Delivery == "" {
 				_ = agg.Addf(fieldPath+".path", "either path or shape is required")
 			}
 			if f.Mode != "" && f.Mode != "raw" && f.Mode != "remainder" {
@@ -368,7 +388,11 @@ func (m *Manifest) validateSemantics() error {
 			if empty.Status < 400 || empty.Status > 499 {
 				_ = agg.Addf(path+".response.empty.status", "must be a 4xx status")
 			}
-			if empty.BodyPath == "" || len(empty.BodyEquals) == 0 || slices.Contains(empty.BodyEquals, "") {
+			if empty.StatusOnly {
+				if empty.Status != 404 || empty.BodyPath != "" || empty.BodyEquals != nil {
+					_ = agg.Addf(path+".response.empty", "status_only requires status 404 without body_path or body_equals")
+				}
+			} else if empty.BodyPath == "" || len(empty.BodyEquals) == 0 || slices.Contains(empty.BodyEquals, "") {
 				_ = agg.Addf(path+".response.empty", "requires a body_path and a nonempty array of messages in body_equals")
 			}
 		}
@@ -407,6 +431,39 @@ func (m *Manifest) validateSemantics() error {
 				_ = agg.Addf(path+".incremental", "response_cursor requires matching cursor pagination with an explicit more path and records path")
 			}
 		}
+		if p := r.Pagination; p.VerifyBoundary {
+			field := path + ".response.pagination.offset.verify_boundary"
+			if p.NextOffsetPath == "" || p.PageSize < 2 || p.PageSizeFrom != "" {
+				_ = agg.Addf(field, "requires next and a fixed page_size of at least 2")
+			}
+			if r.Mode != "paginated" || r.Parent != nil || !r.RestartOnResume || len(r.PrimaryKey) == 0 {
+				_ = agg.Addf(field, "requires a top-level paginated resource with restart_on_resume and a primary key")
+			}
+			if r.Incremental != nil && !r.Incremental.CommitOnComplete {
+				_ = agg.Addf(field, "requires commit_on_complete for incremental reads")
+			}
+		}
+		if spec := r.Incremental; spec != nil && spec.BodyValue != nil {
+			field := path + ".incremental.body_value"
+			if r.Pagination.Type == "next_url" || r.Pagination.Type == "link_header" {
+				_ = agg.Addf(field, "cannot use next_url or link pagination because continuation URLs bypass watermark injection")
+			}
+			body, object := r.Body.Template.(map[string]any)
+			if spec.InjectInto != "body" || spec.ResponseCursor != "" || !object || r.Body.Encoding != "json" || r.Mode != "paginated" {
+				_ = agg.Addf(field, "requires a paginated field watermark injected into a JSON object body")
+			}
+			if _, exists := body[spec.StartParam]; exists {
+				_ = agg.Addf(field, "would overwrite the existing body parameter %q", spec.StartParam)
+			}
+			// A constant filter would silently ignore the checkpoint.
+			a, err := spec.RenderBodyValue("first")
+			b, _ := spec.RenderBodyValue("second")
+			if err != nil {
+				_ = agg.Addf(field, "%v", err)
+			} else if reflect.DeepEqual(a, b) {
+				_ = agg.Addf(field, "must reference {{ state.value }}")
+			}
+		}
 		if r.Incremental != nil && r.Incremental.ResponseCursor == "" {
 			if r.Incremental.CursorField == "" {
 				_ = agg.Addf(path+".incremental.cursor_field", "is required")
@@ -429,10 +486,10 @@ func (m *Manifest) validateSemantics() error {
 			if err := ValidateValueDateFormat(r.Incremental.ValueDateFormat); err != nil {
 				_ = agg.Addf(path+".incremental.value_date_format", "%v", err)
 			}
-			if err := validateIncrementalInitial(*r.Incremental); err != nil {
+			cursor, found := IncrementalCursorField(*r)
+			if err := validateIncrementalInitial(*r.Incremental, cursor.Unit); err != nil {
 				_ = agg.Addf(path+".incremental.initial", "%v", err)
 			}
-			cursor, found := IncrementalCursorField(*r)
 			if !found {
 				_ = agg.Addf(path+".incremental.cursor_field", "field %q must be declared and projected in fields", r.Incremental.CursorField)
 			} else {
@@ -604,6 +661,15 @@ func (m *Manifest) validateSemantics() error {
 	return agg.AsError()
 }
 
+// RenderBodyValue preserves the scalar injection used by default. A structured
+// value only has access to the formatted lower bound.
+func (s IncrementalSpec) RenderBodyValue(value string) (any, error) {
+	if s.BodyValue == nil {
+		return value, nil
+	}
+	return template.RenderAny(s.BodyValue, template.Scope{State: map[string]string{"value": value}})
+}
+
 // IncrementalCursorField resolves the declared, projectable cursor field for a
 // resource. Validation and extraction share this resolver so they cannot
 // disagree about parent-scoped or missing fields.
@@ -648,7 +714,7 @@ func incrementalTypeCompatible(comparator, fieldType string) bool {
 	return false
 }
 
-func validateIncrementalInitial(spec IncrementalSpec) error {
+func validateIncrementalInitial(spec IncrementalSpec, unit string) error {
 	if spec.Initial == "" {
 		return nil
 	}
@@ -658,7 +724,7 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 			return fmt.Errorf("must be numeric")
 		}
 	case "time":
-		if _, err := timestamps.Parse(spec.Initial); err != nil {
+		if _, err := timestamps.NormalizeCursor(spec.Initial, unit); err != nil {
 			return fmt.Errorf("must be a timestamp")
 		}
 	}
@@ -996,6 +1062,155 @@ func (m *Manifest) normalizeResourceFields(r *Resource) {
 		r.Fields = fields
 	}
 }
+
+// validateResourceWrites checks a resource's writes block: operation and
+// method keys are enum-checked the same way the read side is, primary_key is
+// required and resolves against the writes block's own field set
+// (use_fields, falling back to the resource's read-side fields when
+// use_fields is omitted, minus exclude_fields), and every {{row.x}}
+// reference in the path/query/headers/body resolves against that same set.
+func validateResourceWrites(agg *errs.ManifestErrors, m *Manifest, path string, r *Resource) {
+	if r.Writes == nil {
+		return
+	}
+	writesPath := path + ".writes"
+
+	var fields FieldList
+	if len(r.Writes.UseFields) == 0 {
+		fields = append(fields, r.Fields...)
+	}
+	for j, fieldSet := range r.Writes.UseFields {
+		set, ok := m.FieldSets[fieldSet]
+		if !ok {
+			_ = agg.Addf(fmt.Sprintf("%s.use_fields[%d]", writesPath, j), "unknown field set %q", fieldSet)
+			continue
+		}
+		fields = append(fields, set...)
+	}
+	if len(fields) == 0 {
+		_ = agg.Addf(writesPath, "needs a field set: declare fields or use_fields on the resource, or use_fields inside writes")
+	}
+
+	declared := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		declared[field.Name] = struct{}{}
+	}
+	excluded := make(map[string]struct{}, len(r.Writes.ExcludeFields))
+	for _, name := range r.Writes.ExcludeFields {
+		excluded[name] = struct{}{}
+	}
+	known := make(map[string]struct{}, len(declared))
+	for name := range declared {
+		if _, skip := excluded[name]; !skip {
+			known[name] = struct{}{}
+		}
+	}
+
+	for j, key := range r.Writes.PrimaryKey {
+		if msg := fieldStatus(key, declared, known); msg != "" {
+			_ = agg.Addf(fmt.Sprintf("%s.primary_key[%d]", writesPath, j), "%s", msg)
+		}
+	}
+	if len(r.Writes.PrimaryKey) == 0 {
+		_ = agg.Addf(writesPath+".primary_key", "is required")
+	}
+
+	if len(r.Writes.Ops) == 0 {
+		_ = agg.Addf(writesPath, "must declare at least one write operation")
+	}
+	for op, write := range r.Writes.Ops {
+		opPath := fmt.Sprintf("%s.%s", writesPath, op)
+		if err := checkEnum(op, ValidWriteOps); err != nil {
+			_ = agg.Addf(opPath, "%v", err)
+		}
+		if err := checkEnum(write.Method, ValidWriteMethods); err != nil {
+			_ = agg.Addf(opPath+".method", "%v", err)
+		}
+		validateWriteString(agg, opPath+".path", write.Path, declared, known)
+		for _, key := range slices.Sorted(maps.Keys(write.Query)) {
+			validateWriteString(agg, opPath+".query."+key, write.Query[key], declared, known)
+		}
+		for _, key := range slices.Sorted(maps.Keys(write.Headers)) {
+			validateWriteString(agg, opPath+".headers."+key, write.Headers[key], declared, known)
+		}
+		if write.Body.Encoding == "none" && write.Body.Template != nil {
+			_ = agg.Addf(opPath+".body.template", "is set but body.encoding is \"none\"")
+		}
+		validateWriteBodyFields(agg, opPath+".body", normalizeForJSONSchema(write.Body.Template), declared, known)
+	}
+}
+
+// fieldStatus returns a human error fragment for a field reference that
+// isn't currently writable, or "" when it's fine. Distinguishes a field
+// excluded via exclude_fields (declared, then deliberately removed) from one
+// that was never declared at all — the two call for a different fix in the
+// manifest, so they get different messages.
+func fieldStatus(name string, declared, known map[string]struct{}) string {
+	if _, ok := known[name]; ok {
+		return ""
+	}
+	if _, ok := declared[name]; ok {
+		return fmt.Sprintf("field %q is excluded by exclude_fields", name)
+	}
+	return fmt.Sprintf("unknown field %q", name)
+}
+
+// writeTemplateScopes lists the scopes a write operation's templates may
+// reference: config/env as usual, plus row for the incoming record.
+var writeTemplateScopes = []string{"config", "env", "row"}
+
+// validateWriteString validates one templated string in a write operation:
+// syntax/scopes, and that every {{row.x}} reference names a declared,
+// non-excluded field.
+func validateWriteString(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}) {
+	validateTemplateScopes(agg, path, s, writeTemplateScopes)
+	validateRowReferences(agg, path, s, declared, known)
+}
+
+// validateRowReferences finds every {{row.x}} placeholder in s (including
+// ones with a default filter) and checks x against the resolved field set.
+// A multi-segment reference like {{row.a.b}} is rejected outright: the
+// writes grammar only supports a single flat segment per row reference.
+func validateRowReferences(agg *errs.ManifestErrors, path, s string, declared, known map[string]struct{}) {
+	for _, match := range rowReferencePattern.FindAllStringSubmatch(s, -1) {
+		ref := match[1]
+		if strings.Contains(ref, ".") {
+			_ = agg.Addf(path, "nested row reference %q is not supported, row fields must be a single segment", ref)
+			continue
+		}
+		if msg := fieldStatus(ref, declared, known); msg != "" {
+			_ = agg.Addf(path, "%s", msg)
+		}
+	}
+}
+
+// validateWriteBodyFields walks a write op's body template (already passed
+// through normalizeForJSONSchema, so map[any]any keys from yaml.v3 are
+// already map[string]any) and validates every string leaf the same way
+// validateWriteString does.
+func validateWriteBodyFields(agg *errs.ManifestErrors, path string, node any, declared, known map[string]struct{}) {
+	switch v := node.(type) {
+	case string:
+		validateWriteString(agg, path, v, declared, known)
+	case map[string]any:
+		for key, value := range v {
+			validateWriteBodyFields(agg, path+"."+key, value, declared, known)
+		}
+	case []any:
+		for i, value := range v {
+			validateWriteBodyFields(agg, fmt.Sprintf("%s[%d]", path, i), value, declared, known)
+		}
+	}
+}
+
+// rowReferencePattern matches {{row.field}}, {{row.field | default "..."}},
+// and multi-segment/hyphenated references like {{row.a-b.c}} — mirroring
+// the template parser's own key grammar ([A-Za-z0-9_-]+ joined by "."), so
+// anything the parser would accept gets checked here too. A matched
+// reference containing "." is then rejected explicitly in
+// validateRowReferences, since the writes grammar doesn't support nested
+// row paths.
+var rowReferencePattern = regexp.MustCompile(`\{\{\s*row\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*(?:\|[^}]*)?\}\}`)
 
 func validateManagedAuth(agg *errs.ManifestErrors, m *Manifest, spec AuthSpec) {
 	if spec.Type == "select" {

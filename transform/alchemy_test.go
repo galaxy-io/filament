@@ -135,6 +135,9 @@ func TestCompileAlchemyContract(t *testing.T) {
 			if got := plan.Schema(); !slices.Equal(got.Fields, usersSchema().Fields[2:]) {
 				t.Fatalf("layout = %+v, want only the output's name", got.Fields)
 			}
+			if plan.OutputColumn("email") != "" || plan.OutputColumn("name") != "name" {
+				t.Fatalf("unexpected source mapping: %v", plan.outputs)
+			}
 		})
 	}
 }

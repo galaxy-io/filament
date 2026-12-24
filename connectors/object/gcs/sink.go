@@ -38,6 +38,7 @@ type Sink struct {
 	compression encoder.Compression
 	enc         map[string]*resourceEncoder
 	commitBytes map[string]int64 // bytes appended outside receipts; see CommitBytes
+	isolation   *object.Isolation
 }
 
 var _ filament.CommitBytesReporter = (*Sink)(nil)
@@ -113,6 +114,7 @@ func (s *Sink) open(ctx context.Context, run filament.RunSpec, cfg sinkConfig, s
 	s.applyWG = sync.WaitGroup{}
 	s.enc = make(map[string]*resourceEncoder)
 	s.commitBytes = nil
+	s.isolation = object.NewIsolation(run.Options.IsolateResourceFailures)
 	return nil
 }
 

@@ -55,14 +55,14 @@ func schemaFor(r resource) rowmodel.Schema {
 
 func appendObject(w arrowbatch.RowWriter, r resource, row object, key []string) error {
 	if row.ID == "" {
-		return fmt.Errorf("record has no id")
+		return resourceScoped(fmt.Errorf("record has no id"))
 	}
 	var modified time.Time
 	if r.modified != "" {
 		var err error
 		modified, err = modificationTime(row, r.modified)
 		if err != nil {
-			return err
+			return resourceScoped(err)
 		}
 	}
 	w.String(row.ID)

@@ -38,6 +38,7 @@ class VersionClient:
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         pipeline_id: typing.Optional[str] = OMIT,
         graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
+        expected_version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1CreatePipelineVersionResponse:
         """
@@ -49,6 +50,8 @@ class VersionClient:
         pipeline_id : typing.Optional[str]
 
         graph : typing.Optional[IngestionV1PipelineGraph]
+
+        expected_version_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -71,7 +74,11 @@ class VersionClient:
         )
         """
         _response = self._raw_client.create(
-            connect_timeout_ms=connect_timeout_ms, pipeline_id=pipeline_id, graph=graph, request_options=request_options
+            connect_timeout_ms=connect_timeout_ms,
+            pipeline_id=pipeline_id,
+            graph=graph,
+            expected_version_id=expected_version_id,
+            request_options=request_options,
         )
         return _response.data
 
@@ -193,6 +200,7 @@ class AsyncVersionClient:
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         pipeline_id: typing.Optional[str] = OMIT,
         graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
+        expected_version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> IngestionV1CreatePipelineVersionResponse:
         """
@@ -204,6 +212,8 @@ class AsyncVersionClient:
         pipeline_id : typing.Optional[str]
 
         graph : typing.Optional[IngestionV1PipelineGraph]
+
+        expected_version_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -234,7 +244,11 @@ class AsyncVersionClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.create(
-            connect_timeout_ms=connect_timeout_ms, pipeline_id=pipeline_id, graph=graph, request_options=request_options
+            connect_timeout_ms=connect_timeout_ms,
+            pipeline_id=pipeline_id,
+            graph=graph,
+            expected_version_id=expected_version_id,
+            request_options=request_options,
         )
         return _response.data
 

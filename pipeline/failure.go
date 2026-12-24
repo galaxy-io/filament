@@ -1,14 +1,19 @@
 package pipeline
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/events"
+	schemadrift "github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 )
 
@@ -71,17 +76,20 @@ type Quarantine struct {
 	// Applied reports that at least one Apply was attempted for the resource,
 	// so the sink may hold its uncommitted writes.
 	Applied bool
+	// Unprepared means the resource failed before the sink registered it.
+	Unprepared bool
 }
 
 // resourceGate is one resource's quarantine switch. Builders select on done;
 // writers check it under mu before handing a batch to the sink, so marking a
 // resource applied and quarantining it never interleave.
 type resourceGate struct {
-	resource string
-	done     chan struct{}
-	mu       sync.Mutex
-	err      error
-	applied  bool
+	resource   string
+	done       chan struct{}
+	mu         sync.Mutex
+	err        error
+	applied    bool
+	unprepared bool
 }
 
 func newResourceGate(resource string) *resourceGate {
@@ -149,14 +157,29 @@ func (p *Pipeline) report(f Failure) {
 	if f.Err == nil {
 		return
 	}
-	if reason := p.quarantine(f); reason != nil {
+	if reason := p.quarantine(f, false); reason != nil {
 		p.setErr(reason)
 	}
 }
 
+// FailPreparation reports a resource failure before Start and before the
+// sink registers the destination. A non-nil result must stop preparation.
+func (p *Pipeline) FailPreparation(resource string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return p.quarantine(Failure{Resource: resource, Scope: ScopeResource, Err: err}, true)
+}
+
+// FailPublication lets a sink reject a staged resource after Wait, while
+// the runner can still abort its writes under the normal failure policy.
+func (p *Pipeline) FailPublication(resource string, err error) error {
+	return p.quarantine(Failure{Resource: resource, Scope: ScopeResource, Err: err}, false)
+}
+
 // quarantine closes f's resource gate when policy allows, returning nil, or
 // returns the error that must stop the run instead.
-func (p *Pipeline) quarantine(f Failure) error {
+func (p *Pipeline) quarantine(f Failure, unprepared bool) error {
 	if !p.policy.Isolate || p.stream != nil || f.Scope != ScopeResource || f.Resource == "" {
 		return f.Err
 	}
@@ -171,9 +194,13 @@ func (p *Pipeline) quarantine(f Failure) error {
 		return fmt.Errorf("%w (sink %q cannot discard a failed resource's writes)", f.Err, p.sinkName())
 	}
 	g.err = f.Err
+	g.unprepared = unprepared
 	close(g.done)
 	g.mu.Unlock()
 
+	if unprepared && schemadrift.Held(f.Err) {
+		return nil
+	}
 	failed := p.quarantinedCount.Add(1)
 	if limit := p.policy.MaxFailedResources; limit > 0 && int(failed) > limit {
 		return fmt.Errorf("%d resources failed, more than the limit of %d: %w", failed, limit, f.Err)
@@ -198,7 +225,7 @@ func (p *Pipeline) sinkName() string {
 }
 
 // Quarantined returns every resource the arbiter stopped, with its first
-// cause. Call after Wait.
+// cause. Call before Start or after Wait.
 func (p *Pipeline) Quarantined() map[string]Quarantine {
 	p.gateMu.Lock()
 	defer p.gateMu.Unlock()
@@ -206,7 +233,7 @@ func (p *Pipeline) Quarantined() map[string]Quarantine {
 	for resource, g := range p.gates {
 		g.mu.Lock()
 		if g.err != nil {
-			out[resource] = Quarantine{Err: g.err, Applied: g.applied}
+			out[resource] = Quarantine{Err: g.err, Applied: g.applied, Unprepared: g.unprepared}
 		}
 		g.mu.Unlock()
 	}
@@ -282,4 +309,42 @@ func (p *Pipeline) dropCause(g *resourceGate) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.err
+}
+
+// DrainResourceWrites brings asynchronous sink failures through the same
+// quarantine rules as Apply. Call after Wait and before reading Quarantined.
+func (p *Pipeline) DrainResourceWrites(ctx context.Context, resources []string) error {
+	sink, ok := p.sink.(filament.ResourceWriteDrainer)
+	if !ok || !p.policy.Isolate || !p.policy.SinkIsolation || p.stream != nil {
+		return nil
+	}
+	failures, err := sink.DrainResourceWrites(ctx)
+	if err != nil {
+		return err
+	}
+	if len(failures) == 0 {
+		return nil
+	}
+	// A destination shared by multiple sources cannot be safely attributed.
+	sources := make(map[string]string, len(failures))
+	for _, name := range resources {
+		policy, _ := p.policyFor(name)
+		dest := cmp.Or(policy.DestinationResource, name)
+		if cause := failures[dest]; cause != nil {
+			if prev, ok := sources[dest]; ok && prev != name {
+				return fmt.Errorf("failed destination %q shared by %q and %q: %w", dest, prev, name, cause)
+			}
+			sources[dest] = name
+		}
+	}
+	for _, dest := range slices.Sorted(maps.Keys(failures)) {
+		name, ok := sources[dest]
+		if !ok {
+			return fmt.Errorf("unmatched sink failure for %q: %w", dest, failures[dest])
+		}
+		if err := p.quarantine(Failure{Scope: ScopeResource, Resource: name, Err: failures[dest]}, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
