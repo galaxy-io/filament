@@ -247,7 +247,8 @@
                     "pages": [
                       "pages/connectors/sources/alchemy",
                       "pages/connectors/sources/airtable",
-                      "pages/connectors/sources/apollo",
+                      "pages/connectors/sources/alpaca",
+              "pages/connectors/sources/apollo",
                       "pages/connectors/sources/asana",
                       "pages/connectors/sources/attio",
                       "pages/connectors/sources/azuga",
