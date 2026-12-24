@@ -2,6 +2,7 @@ package sink
 
 import (
 	"github.com/galaxy-io/filament"
+	jsonencoder "github.com/galaxy-io/filament/connectors/internal/json"
 	"github.com/galaxy-io/filament/connectors/rabbitmq/internal/connection"
 )
 
@@ -22,7 +23,7 @@ func (*Sink) Spec() filament.SinkSpec {
 		{Name: "max_record_bytes", Type: filament.FieldInt, Default: 1 << 20, Scope: filament.ScopePipeline, Help: "Maximum JSON body size, from 512 bytes to 100 MiB"},
 	}...)
 	return filament.SinkSpec{
-		Name: "rabbitmq", DisplayName: connection.DisplayName, Version: "1", IsPreview: true,
+		Name: "rabbitmq", DisplayName: connection.DisplayName, Version: "1", IsPreview: true, Types: jsonencoder.TypeProfile(),
 		DarkLogoURL: connection.DarkLogoURL, LightLogoURL: connection.LightLogoURL,
 		Description: "Publish acknowledged JSON messages to an existing RabbitMQ stream in bounded or continuous runs.",
 		Config:      filament.ConfigSchema{Fields: fields},
