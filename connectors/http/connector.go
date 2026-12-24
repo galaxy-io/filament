@@ -241,8 +241,17 @@ func (c *Connector) TestConnection(ctx context.Context) error {
 		return fmt.Errorf("manifest has no top-level request suitable for connection validation")
 	}
 
+	scope := template.Scope{Config: c.creds, Env: c.env}
+	if key := probe.ForEachConfig; key != "" {
+		// A read repeats this resource per configured value. Probe the first.
+		value, ok := firstConfigValue(c.creds[key])
+		if !ok {
+			return fmt.Errorf("connection probe: %s has no values", key)
+		}
+		scope.Parent = map[string]string{key: value}
+	}
 	build := func(ctx context.Context) (*http.Request, error) {
-		return c.builder.Build(ctx, *probe, template.Scope{Config: c.creds, Env: c.env})
+		return c.builder.Build(ctx, *probe, scope)
 	}
 	_, body, err := c.doRequest(ctx, build, *probe)
 	if err != nil {
@@ -312,3 +321,14 @@ func buildLimiter(rl manifest.RateLimit) request.Limiter {
 // SetOAuthStore binds token storage for one authorization before configuration.
 // Both extraction and connection testing use it. Nil keeps in-memory tokens.
 func (c *Connector) SetOAuthStore(store oauth.Store) { c.oauthStore = store }
+
+// firstConfigValue returns the first non-empty entry of a comma-separated
+// for_each_config value, trimmed as readResource trims it.
+func firstConfigValue(list string) (string, bool) {
+	for _, value := range strings.Split(list, ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			return value, true
+		}
+	}
+	return "", false
+}
