@@ -128,8 +128,11 @@ Other resources keep their progress. Continuous pipelines handle resync through 
 - A source panic is converted to a run error.
 - When a sink error causes extraction to stop, the sink error remains the root cause.
 - Terminal facts are published on a short detached context, so a cancellation doesn't leave a run looking active.
-- Under Kubernetes dispatch, workers emit heartbeats and the reaper fails stale running jobs. Partial runs are exempt, because they are waiting for a resume request.
-- In-process dispatch doesn't use the heartbeat and reaper path.
+- Workers emit heartbeats and the reaper fails stale running runs. Partial runs are exempt, because they are waiting for a resume request.
+- Under Kubernetes dispatch the reaper fails a run only once its Job is gone.
+- Under `DISPATCH_MODE=worker` the reaper decides on staleness alone, so the worker may still be executing. Such a run keeps its replication stream until it reports its own outcome, and a completion it reports then stands.
+- A completion or committed pause that reaches a run whose replication stream was retired leaves the run failed, because no later run resumes from its position. The tracker publishes `run.outcome_refused`.
+- The standalone engine runs work in its own process and doesn't use the reaper.
 
 ## Progress events
 
