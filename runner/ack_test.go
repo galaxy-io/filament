@@ -127,3 +127,36 @@ func TestWaitForDurableStreamCheckpointsStopsOnARetiredStream(t *testing.T) {
 		t.Fatalf("err = %v, want the retired stream", err)
 	}
 }
+
+// unreadableStreamStore cannot read the run's stream.
+type unreadableStreamStore struct {
+	*sqlite.Store
+	filament.ReplicationStreamStore
+}
+
+func (unreadableStreamStore) LoadReplicationStream(context.Context, string) (filament.ReplicationStream, error) {
+	return filament.ReplicationStream{}, errors.New("store is down")
+}
+
+// A stream that cannot be read is not known to be retired, so the wait keeps
+// polling for the promotion until its bound.
+func TestWaitForDurableStreamCheckpointsKeepsWaitingThroughAReadError(t *testing.T) {
+	store := unreadableStreamStore{Store: sqlite.NewMemory()}
+	spec := ackTestSpec()
+	spec.ReplicationStream = &filament.StreamRef{ID: "stream", Generation: 1}
+	target := checkpoint.NewStreamDelta("users", "0/20", 4)
+	key, _ := spec.ResourceCheckpointKey("users")
+	promoted := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		promoted <- store.SaveResourceCheckpoint(context.Background(), spec.Tenant, filament.ResourceCheckpointState{Key: key, Run: spec.Run, Checkpoint: target})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := waitForDurableStreamCheckpoints(ctx, store, spec, map[string]filament.Checkpoint{"users": target}); err != nil {
+		t.Fatalf("err = %v, want the promotion seen past the failed read", err)
+	}
+	if err := <-promoted; err != nil {
+		t.Fatal(err)
+	}
+}

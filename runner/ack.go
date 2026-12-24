@@ -93,7 +93,11 @@ func waitForDurableStreamCheckpoints(
 			return nil
 		}
 		if tick%streamCheckTicks == 0 {
-			if err := activeReplicationStream(ctx, ds, spec); err != nil {
+			// A stream read that fails is retried on the next check, within
+			// the wait's own bound. Only a stream that is retired or gone
+			// ends the wait.
+			err := activeReplicationStream(ctx, ds, spec)
+			if errors.Is(err, filament.ErrStreamRetired) || errors.Is(err, filament.ErrNotFound) {
 				return err
 			}
 		}
