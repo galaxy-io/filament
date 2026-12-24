@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -55,17 +56,32 @@ type harness struct {
 	// holdWrites makes the next sink wait in its first write. It reports when
 	// that write is reached and resumes it when the returned func is called.
 	holdWrites func() (reached <-chan struct{}, resume func())
+	// holdCommit is holdWrites for the next sink's commit, which a run reaches
+	// only after it has confirmed its replication stream.
+	holdCommit func() (reached <-chan struct{}, resume func())
 	bus        eventbus.Bus
 }
 
-// gate holds one write until told to go on.
+// gate holds one write, or with commit set one commit, until told to go on.
 type gate struct {
 	reached, resume chan struct{}
+	commit          bool
 	once            sync.Once
 }
 
+func (g *gate) wait(ctx context.Context) {
+	g.once.Do(func() {
+		close(g.reached)
+		select {
+		case <-g.resume:
+		case <-ctx.Done():
+		}
+	})
+}
+
 // gatedSink takes the armed gate when a run opens it, never when the catalog
-// builds a sink to read its spec, then waits in that run's first write.
+// builds a sink to read its spec, then waits in that run's first write or its
+// commit.
 type gatedSink struct {
 	*pgsink.Sink
 	armed *atomic.Pointer[gate]
@@ -78,16 +94,24 @@ func (s *gatedSink) Open(ctx context.Context, run filament.RunSpec) error {
 }
 
 func (s *gatedSink) Apply(ctx context.Context, batch *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
-	if g := s.gate; g != nil {
-		g.once.Do(func() {
-			close(g.reached)
-			select {
-			case <-g.resume:
-			case <-ctx.Done():
-			}
-		})
+	if g := s.gate; g != nil && !g.commit {
+		g.wait(ctx)
 	}
 	return s.Sink.Apply(ctx, batch, opts)
+}
+
+func (s *gatedSink) Commit(ctx context.Context) error {
+	if g := s.gate; g != nil && g.commit {
+		g.wait(ctx)
+	}
+	return s.Sink.Commit(ctx)
+}
+
+// hold arms a gate for the next sink a run opens.
+func hold(armed *atomic.Pointer[gate], commit bool) (<-chan struct{}, func()) {
+	g := &gate{reached: make(chan struct{}), resume: make(chan struct{}), commit: commit}
+	armed.Store(g)
+	return g.reached, sync.OnceFunc(func() { close(g.resume) })
 }
 
 func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
@@ -171,12 +195,9 @@ func newHarness(t *testing.T, ctx context.Context) (*harness, string, string) {
 		store:   store,
 		source:  source.Pool(), sink: control.Pool(),
 		failWrites: failing.Store,
-		holdWrites: func() (<-chan struct{}, func()) {
-			g := &gate{reached: make(chan struct{}), resume: make(chan struct{})}
-			armed.Store(g)
-			return g.reached, sync.OnceFunc(func() { close(g.resume) })
-		},
-		bus: bus,
+		holdWrites: func() (<-chan struct{}, func()) { return hold(&armed, false) },
+		holdCommit: func() (<-chan struct{}, func()) { return hold(&armed, true) },
+		bus:        bus,
 	}, source.DSN(), control.DSN()
 }
 
@@ -432,6 +453,59 @@ func TestRunThatOutlivesItsStreamDoesNotCommit(t *testing.T) {
 	h.run(t, ctx, pipelineID, "retries", filament.RunCompleted)
 	if rows := h.sinkRows(t, ctx); rows != sourceRows {
 		t.Fatalf("the retry delivered %d rows, want %d", rows, sourceRows)
+	}
+	if slots, _ := h.sweep(t, ctx); slots != 1 {
+		t.Fatalf("%d slot(s) on the source, want only the retry's", slots)
+	}
+}
+
+// The pre-commit check cannot see a stream retired after it. A run reaped
+// while it was committing reports its own outcome once the commit lands, and
+// the store refuses its position, so the run stays failed instead of reporting
+// completed, and the next run starts a new stream.
+func TestRunThatCommitsAfterItsStreamRetiredFails(t *testing.T) {
+	ctx, h, pipelineID, _ := setup(t)
+
+	reached, resume := h.holdCommit()
+	defer resume()
+	resp, err := h.api.RunPipeline(ctx, connect.NewRequest(&ingestionv1.RunPipelineRequest{
+		PipelineId: pipelineID, ClientToken: "commits-late",
+		Options: &ingestionv1.RunOptions{BatchMaxRows: 100},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := filament.RunID(resp.Msg.GetEdgeRuns()[0].GetRun().GetId())
+	select {
+	case <-reached:
+	case <-ctx.Done():
+		t.Fatal("the run never committed")
+	}
+
+	if err := events.Emit(ctx, h.bus, events.RunFailed,
+		events.Envelope{Tenant: filament.DefaultTenantID, Run: run, At: time.Now()},
+		events.RunFailedEvent{Error: "reaped: no progress", ErrorType: telemetry.ErrorTypeWorkerLost},
+	); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitStatus(t, ctx, h.store, filament.DefaultTenantID, run, filament.RunFailed)
+	retired, err := h.store.RetireReleasableReplicationStreams(ctx, filament.ReplicationStreamReleaseFilter{})
+	if err != nil || retired != 1 {
+		t.Fatalf("retired %d streams, %v", retired, err)
+	}
+	resume()
+
+	state := h.outcome(t, ctx, run)
+	if state.Status != filament.RunFailed || !strings.Contains(state.Error, "replication stream retired") {
+		t.Fatalf("the run that committed after its stream retired ended as %v (error %q)", state.Status, state.Error)
+	}
+	if saved := h.positions(t, ctx, pipelineID); saved != 0 {
+		t.Fatalf("%d position(s) saved on a retired stream", saved)
+	}
+
+	h.run(t, ctx, pipelineID, "retries", filament.RunCompleted)
+	if rows := h.sinkRows(t, ctx); rows != sourceRows {
+		t.Fatalf("the retry left %d rows, want %d", rows, sourceRows)
 	}
 	if slots, _ := h.sweep(t, ctx); slots != 1 {
 		t.Fatalf("%d slot(s) on the source, want only the retry's", slots)

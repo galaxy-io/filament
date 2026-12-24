@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -537,13 +538,28 @@ func (m *Module) terminalExcept(
 	for resource := range skip {
 		m.discardResource(env.Run, resource)
 	}
-	if err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status)); err != nil {
+	refused, err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status))
+	if err != nil {
 		return err
+	}
+	// An outcome that commits a position, completion or a committed pause,
+	// cannot stand on a retired stream. The cursors of a reaped run were
+	// evicted when the reap folded, so the store may have refused nothing.
+	retired := len(refused) != 0
+	if !retired && promoteCommitGated {
+		if retired, err = m.streamRetired(ctx, env.Tenant, env.Run); err != nil {
+			return err
+		}
 	}
 	var labels runLabels
 	var recovered []events.ResourceTotal
+	alreadyFailed := false
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
+		alreadyFailed = r.Status == filament.RunFailed && r.EndedAt != nil
 		fn(r)
+		if retired {
+			refuseOutcome(r, refused)
+		}
 		for _, total := range totals {
 			if len(total.Conformed) == 0 {
 				continue
@@ -561,9 +577,70 @@ func (m *Module) terminalExcept(
 			m.mx.ValuesConformed(ctx, labels.pipeline, total.Resource, a.Rule, a.Action, a.Values)
 		}
 	}
-	m.observeRun(ctx, env, status, errorType, labels)
+	switch {
+	case !retired:
+		m.observeRun(ctx, env, status, errorType, labels)
+	case !alreadyFailed:
+		m.observeRun(ctx, env, "failed", telemetry.ErrorTypeWorkerLost, labels)
+	default:
+		// The run's first terminal fold, the reap, already counted it failed.
+	}
 	m.evictRun(env.Run)
 	return nil
+}
+
+// streamRetired reports whether the run reads a replication stream that has
+// been retired.
+func (m *Module) streamRetired(ctx context.Context, tenant filament.TenantID, run filament.RunID) (bool, error) {
+	streams, ok := m.ds.(streamLoader)
+	if !ok {
+		return false, nil
+	}
+	state, err := m.ds.LoadRun(ctx, tenant, run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ref := state.Request.ReplicationStream
+	if ref == nil || ref.ID == "" {
+		return false, nil
+	}
+	stream, err := streams.LoadReplicationStream(ctx, ref.ID)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return stream.Tenant == tenant && stream.Status == filament.ReplicationStreamRetired, nil
+}
+
+// streamLoader is the part of filament.ReplicationStreamStore the tracker reads.
+type streamLoader interface {
+	LoadReplicationStream(ctx context.Context, id string) (filament.ReplicationStream, error)
+}
+
+// refuseOutcome fails a run that committed a position on a retired
+// replication stream. A stream is retired only once no run that may execute
+// holds it, so this is a run the reaper failed while its worker was still
+// executing, which then finished. Its rows may be in the sink, but no later
+// run resumes from them, so the run cannot report completed or paused, and a
+// paused run must not be resumed onto a stream that is gone. refused names the
+// resources whose position the store turned down.
+func refuseOutcome(r *filament.RunState, refused []string) {
+	r.Status = filament.RunFailed
+	r.Error = "replication stream retired before the run's position was saved; the next run starts a new stream"
+	if len(refused) != 0 {
+		r.Error = fmt.Sprintf("replication stream retired before the position for %s was saved; the next run starts a new stream",
+			strings.Join(refused, ", "))
+	}
+	for _, name := range refused {
+		rs := resourceRef(r, name)
+		rs.Status = filament.RunFailed
+		rs.Error = r.Error
+	}
 }
 
 // evictRun drops the run's accumulator entries once it is terminal, so the
@@ -790,8 +867,10 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 // flushRunFor persists every accumulated cursor for the run. Incremental and CDC
 // cursors become durable only after a terminal fact proves the worker reached a
 // committed pause/completion boundary; other cursor modes retain their existing
-// attempt-local resume behavior.
-func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason) error {
+// attempt-local resume behavior. It returns, sorted, the resources whose
+// position the store refused because the run's replication stream was retired.
+// Redelivering the fact cannot save those, so they are not errors.
+func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason) ([]string, error) {
 	m.mu.Lock()
 	pending := make(map[string]filament.Checkpoint)
 	for key, cp := range m.cp {
@@ -806,8 +885,20 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 	persisted := 0
 	failed := 0
 	var failures []error
+	var retired []string
 	for resource, cp := range pending {
 		wrote, err := m.persistCheckpoint(ctx, tenant, run, cp, promoteCommitGated, reason)
+		if errors.Is(err, filament.ErrStreamRetired) {
+			retired = append(retired, resource)
+			if m.log != nil {
+				m.log.Warn("position not saved; the run's replication stream was retired",
+					filament.Field{Key: "event.name", Value: "tracker.checkpoint.stream_retired"},
+					filament.Field{Key: "run_id", Value: string(run)},
+					filament.Field{Key: "resource_name", Value: resource},
+					filament.Field{Key: "error", Value: err.Error()})
+			}
+			continue
+		}
 		if err != nil {
 			failed++
 			failures = append(failures, fmt.Errorf("persist checkpoint for resource %q (%s): %w", resource, reason, err))
@@ -824,11 +915,13 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 			filament.Field{Key: "promote_commit_gated", Value: promoteCommitGated},
 			filament.Field{Key: "pending_checkpoints", Value: len(pending)},
 			filament.Field{Key: "persisted_checkpoints", Value: persisted},
-			filament.Field{Key: "deferred_checkpoints", Value: len(pending) - persisted - failed},
+			filament.Field{Key: "deferred_checkpoints", Value: len(pending) - persisted - failed - len(retired)},
 			filament.Field{Key: "failed_checkpoints", Value: failed},
+			filament.Field{Key: "refused_checkpoints", Value: len(retired)},
 		)
 	}
-	return errors.Join(failures...)
+	slices.Sort(retired)
+	return retired, errors.Join(failures...)
 }
 
 // cadence is the run's CheckpointEvery (cached; default when unset).
@@ -883,20 +976,7 @@ func (m *Module) persistCheckpoint(
 			return false, nil
 		}
 		if key, ok := state.Request.ResourceCheckpointKey(cp.Resource()); ok {
-			err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp})
-			if errors.Is(err, filament.ErrStreamRetired) {
-				// Redelivering the fact cannot save it, and would stall every
-				// fact behind this one.
-				if m.log != nil {
-					m.log.Warn("position not saved; the run's replication stream was retired",
-						filament.Field{Key: "event.name", Value: "tracker.checkpoint.stream_retired"},
-						filament.Field{Key: "run_id", Value: string(run)},
-						filament.Field{Key: "resource_name", Value: cp.Resource()},
-						filament.Field{Key: "replication_stream_id", Value: key.ReplicationStreamID})
-				}
-				return false, nil
-			}
-			if err != nil {
+			if err := m.ds.SaveResourceCheckpoint(ctx, tenant, filament.ResourceCheckpointState{Key: key, Run: run, Checkpoint: cp}); err != nil {
 				return false, err
 			}
 			m.logCheckpointPersisted(run, cp, mode, "pipeline", reason)
