@@ -28,6 +28,25 @@ func (q *Queries) DeletePipelineScheduledRuns(ctx context.Context, arg DeletePip
 	return err
 }
 
+const deleteRequestedRun = `-- name: DeleteRequestedRun :execrows
+DELETE FROM runs
+WHERE tenant_id = ?1 AND id = ?2 AND status = ?3 AND started_at IS NULL
+`
+
+type DeleteRequestedRunParams struct {
+	TenantID        string
+	RunID           string
+	RequestedStatus int64
+}
+
+func (q *Queries) DeleteRequestedRun(ctx context.Context, arg DeleteRequestedRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteRequestedRun, arg.TenantID, arg.RunID, arg.RequestedStatus)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteRun = `-- name: DeleteRun :exec
 DELETE FROM runs WHERE tenant_id = ?1 AND id = ?2
 `

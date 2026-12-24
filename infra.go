@@ -45,6 +45,10 @@ type DataStore interface {
 	// reap pre-created RunScheduled rows; deleting a run that ever executed would
 	// discard history. Deleting a missing run is a no-op.
 	DeleteRun(ctx context.Context, tenant TenantID, id RunID) error
+	// DeleteRequestedRun removes a run whose dispatch failed and reports whether
+	// it did. The check and the delete are one statement, so a run that started
+	// or moved on meanwhile is kept.
+	DeleteRequestedRun(ctx context.Context, tenant TenantID, id RunID) (bool, error)
 
 	UpsertResource(ctx context.Context, rs ResourceState) error // enabled toggle + progress
 	ListResources(ctx context.Context, tenant TenantID, id RunID) ([]ResourceState, error)

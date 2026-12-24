@@ -34,12 +34,12 @@ type failDeleteStore struct {
 	failures int
 }
 
-func (s *failDeleteStore) DeleteRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) error {
+func (s *failDeleteStore) DeleteRequestedRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (bool, error) {
 	if s.failures > 0 {
 		s.failures--
-		return errors.New("delete unavailable")
+		return false, errors.New("delete unavailable")
 	}
-	return s.DataStore.DeleteRun(ctx, tenant, id)
+	return s.DataStore.DeleteRequestedRun(ctx, tenant, id)
 }
 
 func TestIDForReturnsUUID(t *testing.T) {

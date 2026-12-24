@@ -233,6 +233,18 @@ func (s *Store) DeleteRun(ctx context.Context, tenant filament.TenantID, id fila
 	return nil
 }
 
+// DeleteRequestedRun removes the run only if it is still Requested and never
+// started, and reports whether it did.
+func (s *Store) DeleteRequestedRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (bool, error) {
+	rows, err := s.q.DeleteRequestedRun(ctx, sqlcgen.DeleteRequestedRunParams{
+		TenantID: string(tenant), RunID: string(id), RequestedStatus: int64(filament.RunRequested),
+	})
+	if err != nil {
+		return false, fmt.Errorf("datastore/sqlite: delete requested run: %w", err)
+	}
+	return rows > 0, nil
+}
+
 // LoadRun returns the run with its current resource states reattached.
 func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filament.RunID) (filament.RunState, error) {
 	row, err := s.q.LoadRun(ctx, sqlcgen.LoadRunParams{TenantID: string(tenant), RunID: string(id)})
