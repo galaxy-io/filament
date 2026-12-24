@@ -16,6 +16,37 @@ concurrency:
 # Go caches are saved only from main, by one job per family: build, unit and E2E (docker).
 # Writers restore the exact key on main. Everything else falls back to the newest cache in the family.
 jobs:
+  # Decides whether Integration and E2E run. Pushes to main skip it and run both.
+  changes:
+    if: github.event_name != 'push' && github.event.pull_request.user.login != 'gx-null[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      heavy: ${{ steps.filter.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          # A file sets heavy only when it is outside every path below.
+          predicate-quantifier: every
+          filters: |
+            heavy:
+              - "!docs/**"
+              - "!charts/**"
+              - "!sdks/**"
+              - "!fern/**"
+              - "!.agents/**"
+              # Linked only by cmd, covered by build and unit.
+              - "!connectors/http/**"
+              - "!ui/**/!(*.go)"
+              - "!**/*.md"
+              - "!.release-please-manifest.json"
+
   build:
     if: github.event.pull_request.user.login != 'gx-null[bot]'
     runs-on: ubuntu-latest
@@ -99,7 +130,9 @@ jobs:
 
   integration:
     name: Integration (${{ matrix.engine }})
-    if: github.event.pull_request.user.login != 'gx-null[bot]'
+    needs: changes
+    # Runs unless the filter says no, so a skipped or failed filter still runs it.
+    if: ${{ !cancelled() && github.event.pull_request.user.login != 'gx-null[bot]' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -143,7 +176,9 @@ jobs:
 
   e2e:
     name: E2E (${{ matrix.engine }})
-    if: github.event.pull_request.user.login != 'gx-null[bot]'
+    needs: changes
+    # Runs unless the filter says no, so a skipped or failed filter still runs it.
+    if: ${{ !cancelled() && github.event.pull_request.user.login != 'gx-null[bot]' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -205,7 +240,7 @@ jobs:
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   test-ok:
-    needs: [build, unit, integration, e2e]
+    needs: [changes, build, unit, integration, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -214,3 +249,14 @@ jobs:
           if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
             exit 1
           fi
+
+      # A push to main is the first Integration and E2E run for changes the filter skipped.
+      - name: Alert on a red main
+        if: failure() && github.event_name == 'push'
+        uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+        with:
+          webhook: ${{ secrets.SLACK_CI_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          errors: true
+          payload: |
+            text: ":red_circle: CI: Test failed on main. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Open the run>"

@@ -8,11 +8,13 @@
 //	{{ state.<key> }}    — watermark / checkpoint values
 //	{{ env.<key> }}      — process environment captured at connector configuration
 //	{{ cursor }}         — current pagination cursor (no sub-key)
+//	{{ row.<key> }}      — incoming record field, write operations only (sinks)
 //
 // Filters:
 //
-//	{{ config.key | default "fallback" }} — fallback value when key is missing
+//	{{ config.key | default "fallback" }} — fallback value when key is missing or empty
 //	{{ parent.uri | basename }}           — final path segment of a URL or path
+//	{{ parent.site_url | url_encode }}    — percent-encodes a value for URL path parameters
 //
 // # Worked example
 //
@@ -53,12 +55,16 @@ type Scope struct {
 	Env    map[string]string
 	Cursor string
 	Job    map[string]string
+	Row    map[string]string
 }
 
 func (s Scope) lookup(scope, key string) (string, bool) {
 	switch scope {
 	case "job":
 		v, ok := s.Job[key]
+		return v, ok
+	case "row":
+		v, ok := s.Row[key]
 		return v, ok
 	case "config":
 		v, ok := s.Config[key]

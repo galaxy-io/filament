@@ -56,7 +56,11 @@ func errEveryResourceFailed(quarantined map[string]pipeline.Quarantine) error {
 
 // destinationOf is the name the sink knows a resource by.
 func destinationOf(spec filament.RunSpec, resource string) string {
-	if policy, ok := spec.WritePolicies[resource]; ok && policy.DestinationResource != "" {
+	policy, ok := spec.WritePolicies[resource]
+	if !ok {
+		policy = spec.WritePolicies[""]
+	}
+	if policy.DestinationResource != "" {
 		return policy.DestinationResource
 	}
 	return resource
@@ -122,7 +126,7 @@ func prepareResourceCommit(ctx context.Context, deps Deps, spec filament.RunSpec
 	if allQuarantined(resources, quarantined) {
 		return errEveryResourceFailed(quarantined)
 	}
-	return settleQuarantine(ctx, deps, spec, sink, em, healthy, rejected)
+	return settleQuarantine(ctx, deps, spec, sink, em, healthy, rejected, nil)
 }
 
 // settleQuarantine resolves quarantined resources before the sink commits the
@@ -139,6 +143,7 @@ func settleQuarantine(
 	em *emitter,
 	resources []string,
 	quarantined map[string]pipeline.Quarantine,
+	unopened planningFailures,
 ) error {
 	names := pipeline.QuarantinedResources(quarantined)
 	isolating, _ := sink.(filament.ResourceIsolatingSink)
@@ -146,18 +151,22 @@ func settleQuarantine(
 	// A sink knows resources by destination name. Aborting a destination a
 	// healthy resource also writes would discard that resource's rows while
 	// the run reports it complete, so a shared destination cannot isolate.
+	opened := names
+	if len(unopened) > 0 {
+		opened = healthyResources(names, unopened)
+	}
 	healthyDestinations := map[string]string{}
 	for _, resource := range healthyResources(resources, quarantined) {
 		healthyDestinations[destinationOf(spec, resource)] = resource
 	}
-	for _, resource := range names {
+	for _, resource := range opened {
 		if healthy, shared := healthyDestinations[destinationOf(spec, resource)]; shared {
 			return fmt.Errorf("resource %q failed but shares destination %q with %q, so it cannot be isolated: %w",
 				resource, destinationOf(spec, resource), healthy, quarantined[resource].Err)
 		}
 	}
 	_, schematized := sink.(filament.Schematized)
-	for _, resource := range names {
+	for _, resource := range opened {
 		if quarantined[resource].Unprepared {
 			continue
 		}
