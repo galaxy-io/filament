@@ -6,6 +6,7 @@ package iceberg
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -94,8 +95,8 @@ var typeProfile = conformance.Profile{Types: map[rowmodel.LogicalType][]conforma
 // conform rebuilds rows in the table's Arrow schema (field ids in metadata, the
 // Iceberg storage types): columns already of the right type are shared, the few
 // that differ are cast — int16 to int32 (Iceberg has no int16), utf8 to the uuid
-// extension, and utf8 numeric text to decimal — and columns the batch lacks are
-// null. The result is the caller's to release.
+// extension, and utf8 numeric text to decimal (see cast) — and columns the
+// batch lacks are null. The result is the caller's to release.
 func conform(rows arrow.RecordBatch, target *arrow.Schema) (arrow.RecordBatch, error) {
 	src := rows.Schema()
 	n := int(rows.NumRows())
@@ -107,7 +108,7 @@ func conform(rows arrow.RecordBatch, target *arrow.Schema) (arrow.RecordBatch, e
 			continue
 		}
 		col := rows.Column(idx[0])
-		out, err := cast(col, f.Type)
+		out, err := cast(col, f.Type, f.Nullable)
 		if err != nil {
 			releaseAll(cols[:i])
 			return nil, fmt.Errorf("column %q: %w", f.Name, err)
@@ -128,8 +129,9 @@ func releaseAll(cols []arrow.Array) {
 }
 
 // cast returns col as type want, retained: the same array when the types agree,
-// else a converted copy.
-func cast(col arrow.Array, want arrow.DataType) (arrow.Array, error) {
+// else a converted copy. Iceberg decimals have no NaN or infinity, so those land
+// as null when the column is nullable and fail otherwise.
+func cast(col arrow.Array, want arrow.DataType, nullable bool) (arrow.Array, error) {
 	if arrow.TypeEqual(col.DataType(), want) {
 		col.Retain()
 		return col, nil
@@ -178,6 +180,13 @@ func cast(col arrow.Array, want arrow.DataType) (arrow.Array, error) {
 					b.AppendNull()
 					continue
 				}
+				if nonFinite(src.Value(i)) {
+					if !nullable {
+						return nil, fmt.Errorf("required column cannot hold %s, which has no Iceberg decimal form", src.Value(i))
+					}
+					b.AppendNull()
+					continue
+				}
 				v, err := decimal128.FromString(src.Value(i), w.Precision, w.Scale)
 				if err != nil {
 					return nil, fmt.Errorf("%q has no decimal(%d,%d) form", src.Value(i), w.Precision, w.Scale)
@@ -195,6 +204,12 @@ func cast(col arrow.Array, want arrow.DataType) (arrow.Array, error) {
 		}
 	}
 	return nil, fmt.Errorf("cannot write %s as %s", col.DataType(), want)
+}
+
+// nonFinite reports whether a decimal's text is NaN or an infinity.
+func nonFinite(text string) bool {
+	text = strings.ToLower(strings.TrimLeft(text, "+-"))
+	return text == "nan" || text == "inf" || text == "infinity"
 }
 
 // keyLiteral returns row i's value of a key column as the Go literal an Iceberg

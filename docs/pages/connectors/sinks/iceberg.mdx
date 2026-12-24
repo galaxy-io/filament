@@ -136,6 +136,10 @@ collides with Iceberg's reserved metadata names gets a `_` suffix.
 
 Primary key fields become the table's identifier fields.
 
+Iceberg decimals have no `NaN` or infinity. A `NaN`, `Infinity` or `-Infinity`
+in an unbounded decimal column lands as null. If the column is required, the
+write fails with an error that names the column.
+
 Array columns are written as their source's literal text. A table created by an older
 Filament version with a `list` column for the same source column must be
 recreated. Commits fail on the type mismatch rather than rewriting the column.
