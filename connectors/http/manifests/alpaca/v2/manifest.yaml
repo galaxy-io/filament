@@ -19,7 +19,7 @@ config:
     type: string
     default: https://api.alpaca.markets
     pattern: '^https://[A-Za-z0-9.-]+\z'
-    help: Alpaca Trading API base URL Ã¢â‚¬â€ use https://api.alpaca.markets for live trading or https://paper-api.alpaca.markets for paper trading.
+    help: Alpaca Trading API base URL - use https://api.alpaca.markets for live trading or https://paper-api.alpaca.markets for paper trading.
 
 connection:
   base_url: "{{ config.host }}"
@@ -87,8 +87,8 @@ resources:
     primary_key: [id]
     pagination:
       last_record:
-        field: submitted_at
-        request: query.after
+        field: id
+        request: query.after_order_id
         page_size: 500
     fields:
       id: uuid
