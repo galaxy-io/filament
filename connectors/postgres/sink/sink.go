@@ -28,6 +28,7 @@ type Sink struct {
 	evolution           schema.Policy
 	transactionalWrites bool
 	transformedWrite    bool
+	isolate             bool
 	writeMu             sync.Mutex
 	session             writeSession
 	replacements        replacementWrite
@@ -142,6 +143,7 @@ func (t *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 			}
 		}
 	}
+	t.isolate = run.Options.IsolateResourceFailures && !t.transactionalWrites
 	if err := t.open(ctx, run, true); err != nil {
 		return err
 	}

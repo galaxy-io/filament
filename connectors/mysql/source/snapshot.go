@@ -11,11 +11,13 @@ import (
 // Extract plans every requested table into keyset shards and pages them out through
 // the sink. With Parallelism > 1 the shards are read concurrently (bounded by
 // Parallelism), each inside its own consistent-snapshot transaction; paging within a
-// shard stays sequential. The first shard error cancels the rest and is returned.
+// shard stays sequential. Under isolation a failure confined to one table is
+// reported to the engine and the other tables keep reading; any other error
+// cancels the rest and is returned.
 func (s *Source) Extract(ctx context.Context, sink arrowbatch.Inlet, opts filament.ExtractOpts) error {
 	var jobs []func(context.Context, querier) error
 	for _, table := range opts.Resources {
-		tjobs, err := s.tableJobs(ctx, sink, table, nil, opts.Limit)
+		tjobs, err := s.planTable(ctx, sink, table, nil, opts.Limit)
 		if err != nil {
 			return err
 		}
