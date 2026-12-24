@@ -54,8 +54,14 @@ func acknowledgeDurableChanges(
 	}
 }
 
+// streamCheckTicks is how many polls pass between checks that the run's
+// replication stream is still active, about one a second.
+const streamCheckTicks = 40
+
 // waitForDurableStreamCheckpoints blocks until the store holds a cursor at or
 // beyond each target, i.e. until the tracker has promoted this run's progress.
+// It gives up once the run's replication stream is retired, because the store
+// refuses a position on one and the wait could only time out.
 func waitForDurableStreamCheckpoints(
 	ctx context.Context,
 	ds filament.DataStore,
@@ -67,7 +73,7 @@ func waitForDurableStreamCheckpoints(
 	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
-	for {
+	for tick := 0; ; tick++ {
 		ready := true
 		for resource, target := range targets {
 			key, ok := spec.ResourceCheckpointKey(resource)
@@ -85,6 +91,11 @@ func waitForDurableStreamCheckpoints(
 		}
 		if ready {
 			return nil
+		}
+		if tick%streamCheckTicks == 0 {
+			if err := activeReplicationStream(ctx, ds, spec); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():

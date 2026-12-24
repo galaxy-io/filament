@@ -49,21 +49,34 @@ func bindReplicationStream(ctx context.Context, ds filament.DataStore, src filam
 // later run resumes from. The store refuses such a position too, which closes
 // the gap between this check and the save.
 func confirmReplicationStream(ctx context.Context, deps Deps, spec filament.RunSpec, plan filament.IngestionPlan) error {
-	if !plan.RequiresCDC || spec.ReplicationStream == nil || spec.ReplicationStream.ID == "" {
-		return nil
-	}
-	store, ok := deps.DataStore.(filament.ReplicationStreamStore)
-	if !ok {
+	if !plan.RequiresCDC {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, streamCheckWait)
 	defer cancel()
+	if err := activeReplicationStream(ctx, deps.DataStore, spec); err != nil {
+		return fmt.Errorf("%w, so its position is not committed", err)
+	}
+	return nil
+}
+
+// activeReplicationStream fails when the run's replication stream is no longer
+// active, or cannot be read. A run without one, or a store that keeps none,
+// passes.
+func activeReplicationStream(ctx context.Context, ds filament.DataStore, spec filament.RunSpec) error {
+	if spec.ReplicationStream == nil || spec.ReplicationStream.ID == "" {
+		return nil
+	}
+	store, ok := ds.(filament.ReplicationStreamStore)
+	if !ok {
+		return nil
+	}
 	stream, err := store.LoadReplicationStream(ctx, spec.ReplicationStream.ID)
 	if err != nil {
-		return fmt.Errorf("confirm replication stream %q before commit: %w", spec.ReplicationStream.ID, err)
+		return fmt.Errorf("confirm replication stream %q: %w", spec.ReplicationStream.ID, err)
 	}
 	if stream.Status != filament.ReplicationStreamActive {
-		return fmt.Errorf("replication stream %q was retired while the run was executing, so its position is not committed", stream.ID)
+		return fmt.Errorf("%w: the control plane retired %q while the run was executing", filament.ErrStreamRetired, stream.ID)
 	}
 	return nil
 }
