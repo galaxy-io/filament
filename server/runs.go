@@ -302,7 +302,18 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 			return nil
 		}
 	}
+	return a.tailLive(ctx, tenant, run, sub, send)
+}
 
+// tailLive streams the run's facts until it reports the run's terminal
+// outcome, as the tracker stores it.
+func (a *Server) tailLive(
+	ctx context.Context,
+	tenant filament.TenantID,
+	run filament.RunID,
+	sub eventbus.Subscription,
+	send func(*ingestionv1.TailRunResponse) error,
+) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -327,6 +338,15 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 			if err != nil {
 				continue
 			}
+			if f.Name == events.RunOutcomeRefused.Name() {
+				// The tracker refused a late outcome, which may reach this
+				// subscriber after the refusal, and stored the run failed.
+				state, err := a.awaitTerminalPersisted(ctx, tenant, run)
+				if err != nil {
+					return err
+				}
+				return send(tailResponse(runSnapshotEvent(state, false)))
+			}
 			if want, terminal := terminalFactRunStatus(f.Data); terminal {
 				// The client acts on the terminal event the moment it arrives,
 				// so it must not leave before the tracker has persisted it.
@@ -336,6 +356,11 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 				}
 				if state.Status != want && commitOutcome(f.Data) {
 					return a.tailLateOutcome(ctx, tenant, run, f, want, sub, send)
+				}
+				if state.Status != want && unprovenReap(f.Data) {
+					// The tracker skips a reap that reaches a run its worker
+					// already ended, so the run keeps the stored outcome.
+					return send(tailResponse(runSnapshotEvent(state, false)))
 				}
 				return send(tailResponse(eventToProto(f, false)))
 			}
@@ -421,6 +446,13 @@ func commitOutcome(data any) bool {
 		return d.Committed
 	}
 	return false
+}
+
+// unprovenReap reports whether a terminal fact is the reaper's failure of a run
+// whose worker no dispatcher could prove stopped.
+func unprovenReap(data any) bool {
+	d, ok := data.(events.RunFailedEvent)
+	return ok && d.Unproven
 }
 
 // terminalFactRunStatus is the status a terminal fact reports.

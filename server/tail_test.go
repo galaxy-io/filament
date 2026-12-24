@@ -77,3 +77,63 @@ func TestTailLateOutcome(t *testing.T) {
 		})
 	}
 }
+
+// A tail ends with the outcome the tracker stored, also when the tracker's
+// decision reaches it out of order with the fact it decided on.
+func TestTailLive(t *testing.T) {
+	envelope := events.Envelope{Tenant: "tenant", Run: "run-a", At: time.Now()}
+	completion := events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})
+	for _, tt := range []struct {
+		name   string
+		stored filament.RunState
+		facts  []events.Fact
+		want   string
+	}{
+		{
+			// The bus delivers the refusal before the completion it refused.
+			name:   "refusal before the completion",
+			stored: filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunFailed, Error: "replication stream retired"},
+			facts: []events.Fact{
+				events.NewFact(events.RunOutcomeRefused, envelope, events.RunOutcomeRefusedEvent{Outcome: completion.Name, Error: "replication stream retired"}),
+				completion,
+			},
+			want: events.RunFailed.Name(),
+		},
+		{
+			// The tracker skips a reap that reaches a run its worker ended.
+			name:   "stale unproven reap",
+			stored: filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunCompleted},
+			facts:  []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})},
+			want:   events.RunCompleted.Name(),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			store := sqlite.NewMemory()
+			if err := store.SaveRun(ctx, tt.stored); err != nil {
+				t.Fatal(err)
+			}
+			bus := inproc.New()
+			sub, err := bus.Subscribe(events.RunPattern("tenant", "run-a"), eventbus.SubOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sub.Close() }()
+			for _, f := range tt.facts {
+				if err := events.Publish(ctx, bus, f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var sent []*ingestionv1.TailRunResponse
+			send := func(r *ingestionv1.TailRunResponse) error { sent = append(sent, r); return nil }
+			if err := New(nil, store, nil, bus).tailLive(ctx, "tenant", "run-a", sub, send); err != nil {
+				t.Fatal(err)
+			}
+			// A live answer, not the snapshot the ticker sends.
+			if len(sent) != 1 || sent[0].GetEvent().GetEventType() != tt.want || sent[0].GetEvent().GetIsReplay() {
+				t.Fatalf("sent %v, want one live %s", sent, tt.want)
+			}
+		})
+	}
+}
