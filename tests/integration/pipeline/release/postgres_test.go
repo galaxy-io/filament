@@ -499,6 +499,9 @@ func TestRunThatCommitsAfterItsStreamRetiredFails(t *testing.T) {
 	if state.Status != filament.RunFailed || !strings.Contains(state.Error, "replication stream retired") {
 		t.Fatalf("the run that committed after its stream retired ended as %v (error %q)", state.Status, state.Error)
 	}
+	if state.RefusedOutcomeSeq == 0 {
+		t.Fatal("the refusal was not stored with the failed outcome")
+	}
 	if saved := h.positions(t, ctx, pipelineID); saved != 0 {
 		t.Fatalf("%d position(s) saved on a retired stream", saved)
 	}

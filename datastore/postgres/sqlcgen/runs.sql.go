@@ -133,7 +133,7 @@ func (q *Queries) DeleteScheduleScheduledRuns(ctx context.Context, arg DeleteSch
 }
 
 const loadRun = `-- name: LoadRun :one
-SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes, resume_command_seq
+SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes, resume_command_seq, refused_outcome_seq
 FROM runs WHERE tenant_id = $1 AND id = $2
 `
 
@@ -143,23 +143,24 @@ type LoadRunParams struct {
 }
 
 type LoadRunRow struct {
-	ID               string
-	TenantID         string
-	ScheduleID       string
-	Status           int16
-	Request          []byte
-	Records          int64
-	Bytes            int64
-	CreatedAt        pgtype.Timestamptz
-	ScheduledAt      pgtype.Timestamptz
-	RequestedAt      pgtype.Timestamptz
-	StartedAt        pgtype.Timestamptz
-	EndedAt          pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	Error            string
-	CpuSeconds       float64
-	MemoryPeakBytes  int64
-	ResumeCommandSeq int64
+	ID                string
+	TenantID          string
+	ScheduleID        string
+	Status            int16
+	Request           []byte
+	Records           int64
+	Bytes             int64
+	CreatedAt         pgtype.Timestamptz
+	ScheduledAt       pgtype.Timestamptz
+	RequestedAt       pgtype.Timestamptz
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	Error             string
+	CpuSeconds        float64
+	MemoryPeakBytes   int64
+	ResumeCommandSeq  int64
+	RefusedOutcomeSeq int64
 }
 
 func (q *Queries) LoadRun(ctx context.Context, arg LoadRunParams) (*LoadRunRow, error) {
@@ -183,6 +184,7 @@ func (q *Queries) LoadRun(ctx context.Context, arg LoadRunParams) (*LoadRunRow, 
 		&i.CpuSeconds,
 		&i.MemoryPeakBytes,
 		&i.ResumeCommandSeq,
+		&i.RefusedOutcomeSeq,
 	)
 	return &i, err
 }
@@ -215,6 +217,7 @@ UPDATE runs SET
     ended_at = NULL,
     error = NULL,
     resume_command_seq = $3,
+    refused_outcome_seq = 0,
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
 `
@@ -239,8 +242,8 @@ func (q *Queries) ResetRunExecution(ctx context.Context, arg ResetRunExecutionPa
 }
 
 const saveRun = `-- name: SaveRun :execrows
-INSERT INTO runs (id, tenant_id, pipeline_id, pipeline_version_id, schedule_id, status, request, records, bytes, scheduled_at, requested_at, started_at, ended_at, error, cpu_seconds, memory_peak_bytes, updated_at)
-VALUES ($1, $2, nullif($3::text, '')::uuid, nullif($4::text, '')::uuid, nullif($5::text, '')::uuid, $6, $7, $8, $9, $10, $11, $12, $13, nullif($14::text, ''), $15, $16, now())
+INSERT INTO runs (id, tenant_id, pipeline_id, pipeline_version_id, schedule_id, status, request, records, bytes, scheduled_at, requested_at, started_at, ended_at, error, cpu_seconds, memory_peak_bytes, refused_outcome_seq, updated_at)
+VALUES ($1, $2, nullif($3::text, '')::uuid, nullif($4::text, '')::uuid, nullif($5::text, '')::uuid, $6, $7, $8, $9, $10, $11, $12, $13, nullif($14::text, ''), $15, $16, $17, now())
 ON CONFLICT (id) DO UPDATE SET
     pipeline_id = EXCLUDED.pipeline_id,
     pipeline_version_id = EXCLUDED.pipeline_version_id,
@@ -261,6 +264,7 @@ ON CONFLICT (id) DO UPDATE SET
     error = EXCLUDED.error,
     cpu_seconds = EXCLUDED.cpu_seconds,
     memory_peak_bytes = EXCLUDED.memory_peak_bytes,
+    refused_outcome_seq = EXCLUDED.refused_outcome_seq,
     updated_at = now()
 WHERE runs.tenant_id = EXCLUDED.tenant_id
 `
@@ -282,6 +286,7 @@ type SaveRunParams struct {
 	Error             string
 	CpuSeconds        float64
 	MemoryPeakBytes   int64
+	RefusedOutcomeSeq int64
 }
 
 func (q *Queries) SaveRun(ctx context.Context, arg SaveRunParams) (int64, error) {
@@ -302,6 +307,7 @@ func (q *Queries) SaveRun(ctx context.Context, arg SaveRunParams) (int64, error)
 		arg.Error,
 		arg.CpuSeconds,
 		arg.MemoryPeakBytes,
+		arg.RefusedOutcomeSeq,
 	)
 	if err != nil {
 		return 0, err

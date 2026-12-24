@@ -222,9 +222,9 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("datastore %q does not support schedules", cfg.Store.Name())
 	}
-	timers := timerModules{sched: scheduler.New(scheduleStore), janitor: streamjanitor.New()}
+	timers := timerModules{sched: scheduler.New(scheduleStore), janitor: streamjanitor.New(), tracker: tracker.New()}
 	deps := module.Deps{Bus: cfg.Bus, DataStore: cfg.Store, Secrets: cfg.Secrets, Sources: cfg.Sources, Sinks: cfg.Sinks, Worker: w, Log: cfg.Log, Functions: cfg.functions, FunctionBatch: cfg.functionBatch}
-	modules := []module.Module{tracker.New(), engine.New(), orch, timers.sched, timers.janitor}
+	modules := []module.Module{timers.tracker, engine.New(), orch, timers.sched, timers.janitor}
 	if cfg.notifierEnabled {
 		modules = append(modules, notifier.New())
 	}
@@ -282,12 +282,14 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 type timerModules struct {
 	sched   *scheduler.Module
 	janitor *streamjanitor.Module
+	tracker *tracker.Module
 }
 
 // start starts the timer-driven modules.
 func (t timerModules) start(ctx context.Context, cfg Config) {
 	t.sched.Start(ctx)
 	t.janitor.Start(ctx)
+	t.tracker.Start(ctx)
 	if cfg.webhookRetention != nil {
 		cfg.webhookRetention.Start(ctx)
 	}

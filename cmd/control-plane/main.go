@@ -95,9 +95,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("datastore %q does not support schedules", deps.Store.Name())
 	}
 	sched := scheduler.New(scheduleStore)
-	mods, reap := controlModules(sched, dispatcher)
-	janitor := streamjanitor.New()
-	mods = append(mods, janitor)
+	mods, timers := controlModules(sched, dispatcher)
 	retention, err := webhookRetentionFromEnv()
 	if err != nil {
 		return err
@@ -127,8 +125,7 @@ func run(ctx context.Context) error {
 		streams.Start(ctx)
 		defer streams.Close()
 	}
-	startControlModules(ctx, sched, reap, retention, reporter)
-	janitor.Start(ctx)
+	timers.start(ctx, retention, reporter)
 	healthState.MarkStarted()
 	log.Info("control-plane started",
 		filament.Field{Key: "event.name", Value: "control_plane.started"},
@@ -150,15 +147,22 @@ func run(ctx context.Context) error {
 	}
 }
 
-func startControlModules(ctx context.Context, sched *scheduler.Module, reap *reaper.Module, retention *webhookretention.Module, reporter *usagedata.Module) {
-	sched.Start(ctx)
+type controlTimers struct {
+	sched   *scheduler.Module
+	reap    *reaper.Module
+	janitor *streamjanitor.Module
+	tracker *tracker.Module
+}
+
+func (t controlTimers) start(ctx context.Context, retention *webhookretention.Module, reporter *usagedata.Module) {
+	t.sched.Start(ctx)
 	reporter.Start(ctx)
-	if reap != nil {
-		reap.Start(ctx)
-	}
+	t.reap.Start(ctx)
 	if retention != nil {
 		retention.Start(ctx)
 	}
+	t.janitor.Start(ctx)
+	t.tracker.Start(ctx)
 }
 
 func shutdownHealth(srv *http.Server, state *health.State, log filament.Logger) {
@@ -191,8 +195,9 @@ func healthAddress() string {
 // with a WorkloadProbe when the dispatcher exposes one (holding live-but-silent
 // pods and sweeping finished Requested pods), and in staleness-only mode for
 // Running runs when no workload probe exists (worker dispatch).
-func controlModules(sched *scheduler.Module, dispatcher module.Module) ([]module.Module, *reaper.Module) {
-	mods := []module.Module{tracker.New(), sched, notifier.New()}
+func controlModules(sched *scheduler.Module, dispatcher module.Module) ([]module.Module, controlTimers) {
+	timers := controlTimers{sched: sched, janitor: streamjanitor.New(), tracker: tracker.New()}
+	mods := []module.Module{timers.tracker, sched, notifier.New()}
 	if dispatcher != nil {
 		mods = append(mods, dispatcher)
 	}
@@ -202,8 +207,8 @@ func controlModules(sched *scheduler.Module, dispatcher module.Module) ([]module
 	}); ok {
 		opts = append(opts, reaper.WithWorkloadProbe(prober.Workload))
 	}
-	reap := reaper.NewFromEnv(opts...)
-	return append(mods, reap), reap
+	timers.reap = reaper.NewFromEnv(opts...)
+	return append(mods, timers.reap, timers.janitor), timers
 }
 
 // webhookRetentionFromEnv returns the inbox retention sweep when webhooks

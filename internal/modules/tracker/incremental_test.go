@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/galaxy-io/filament"
@@ -391,7 +392,8 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 		want   filament.RunStatus
 		// counted is the run's filament.runs increment, or empty when the
 		// reap's fold already counted it.
-		counted string
+		counted      string
+		publishFails bool
 	}{
 		{
 			name: "completed while running", status: filament.RunRunning, stream: filament.ReplicationStreamRetired, cursor: true,
@@ -400,6 +402,10 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 		{
 			name: "completed after the reap", status: filament.RunFailed, ended: &reapedAt, stream: filament.ReplicationStreamRetired, cursor: true,
 			fact: completed, want: filament.RunFailed,
+		},
+		{
+			name: "refusal publish fails", status: filament.RunFailed, ended: &reapedAt, stream: filament.ReplicationStreamRetired, cursor: true,
+			fact: completed, want: filament.RunFailed, publishFails: true,
 		},
 		{
 			name: "completed after the reap dropped its cursors", status: filament.RunFailed, ended: &reapedAt, stream: filament.ReplicationStreamRetired,
@@ -441,12 +447,18 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 			defer func() { _ = refusals.Close() }()
 			m := New()
 			m.ds, m.bus = store, bus
+			var publishErr error
+			if tt.publishFails {
+				publishErr = errors.New("bus unavailable")
+				m.bus = failingRefusalBus{Bus: bus, err: publishErr}
+			}
 			m.mx = telemetry.New(runs)
 			if tt.cursor {
 				m.cp[ckKey{run: "run-a", resource: "users"}] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
 			}
-			if err := m.apply(ctx, tt.fact); err != nil {
-				t.Fatal(err)
+			const outcomeSeq = 41
+			if err := m.applyWithSeq(ctx, tt.fact, outcomeSeq); !errors.Is(err, publishErr) {
+				t.Fatalf("fold returned %v, want %v", err, publishErr)
 			}
 			state, err := store.LoadRun(ctx, "tenant", "run-a")
 			if err != nil {
@@ -458,6 +470,13 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 			if tt.want == filament.RunFailed && !strings.Contains(state.Error, "replication stream retired") {
 				t.Fatalf("error %q does not name the retired stream", state.Error)
 			}
+			var wantRefusalSeq uint64
+			if tt.want == filament.RunFailed {
+				wantRefusalSeq = outcomeSeq
+			}
+			if state.RefusedOutcomeSeq != wantRefusalSeq {
+				t.Fatalf("refused outcome seq = %d, want %d", state.RefusedOutcomeSeq, wantRefusalSeq)
+			}
 			if tt.ended != nil && !state.EndedAt.Equal(*tt.ended) {
 				t.Fatalf("ended at %v, want the reap's %v kept", state.EndedAt, *tt.ended)
 			}
@@ -468,6 +487,13 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 			}
 			if want := []string{tt.counted}; tt.counted == "" && len(runs.ended) != 0 || tt.counted != "" && !slices.Equal(runs.ended, want) {
 				t.Fatalf("runs counted %q, want %q", runs.ended, tt.counted)
+			}
+			if tt.publishFails {
+				// Redelivery after the bus recovers republishes the stored decision.
+				m.bus = bus
+				if err := m.applyWithSeq(ctx, tt.fact, outcomeSeq); err != nil {
+					t.Fatal(err)
+				}
 			}
 			select {
 			case msg := <-refusals.C():
@@ -486,6 +512,18 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failingRefusalBus struct {
+	eventbus.Bus
+	err error
+}
+
+func (b failingRefusalBus) Publish(ctx context.Context, subject string, payload any) error {
+	if f, ok := payload.(events.Fact); ok && f.Name == events.RunOutcomeRefused.Name() {
+		return b.err
+	}
+	return b.Bus.Publish(ctx, subject, payload)
 }
 
 // runCounter records each filament.runs increment as status/error.type.
@@ -557,6 +595,7 @@ func TestReapEvidence(t *testing.T) {
 		status filament.RunStatus
 		error  string
 		writes []string
+		age    time.Duration
 	}{
 		{name: "unproven reap", facts: []events.Fact{unproven}, held: true, status: filament.RunFailed, error: "reaped"},
 		{
@@ -588,6 +627,13 @@ func TestReapEvidence(t *testing.T) {
 			writes: []string{"hold=true", "position", "hold=false"},
 		},
 		{
+			name:         "the run completes after the retention deadline before the next sweep",
+			cursorBefore: events.RunFailed.Name(),
+			facts:        []events.Fact{unproven, completed},
+			status:       filament.RunCompleted, error: "reaped",
+			writes: []string{"hold=true", "hold=false"}, age: heldRetention,
+		},
+		{
 			name: "a reap that reaches a run its worker failed",
 			facts: []events.Fact{
 				events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "sink is down"}),
@@ -615,7 +661,12 @@ func TestReapEvidence(t *testing.T) {
 			}
 			m := New()
 			m.ds = store
+			now := time.Now()
+			m.now = func() time.Time { return now }
 			for _, f := range tt.facts {
+				if f.Name == events.RunCompleted.Name() {
+					now = now.Add(tt.age)
+				}
 				if f.Name == tt.cursorBefore {
 					m.cp[ckKey{run: "run-a", resource: "users"}] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
 				}
@@ -646,28 +697,36 @@ func TestReapEvidence(t *testing.T) {
 // The accumulators of a run reaped without proof wait a bounded time for its
 // worker, so runs whose workers never report do not accumulate.
 func TestHeldAccumulatorsExpire(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	m := New()
-	m.now = func() time.Time { return now }
-	cursor := checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
-	m.cp[ckKey{run: "run-a", resource: "users"}] = cursor
-	m.setHeld("run-a", true)
-	m.evictRun("run-a")
-	now = now.Add(heldRetention)
-	m.cp[ckKey{run: "run-b", resource: "users"}] = cursor
-	m.setHeld("run-b", true)
-	if _, ok := m.cp[ckKey{run: "run-a", resource: "users"}]; !ok {
-		t.Fatal("run-a's cursor dropped within the retention")
-	}
-	now = now.Add(time.Second)
-	m.setHeld("run-c", true)
-	if _, ok := m.cp[ckKey{run: "run-a", resource: "users"}]; ok {
-		t.Fatal("run-a's cursor kept past the retention")
-	}
-	if _, ok := m.held["run-a"]; ok {
-		t.Fatal("run-a still held past the retention")
-	}
-	if _, ok := m.cp[ckKey{run: "run-b", resource: "users"}]; !ok {
-		t.Fatal("run-b's cursor dropped within the retention")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		m := New()
+		key := ckKey{run: "run-a", resource: "users"}
+		m.cp[key] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
+		m.held[key.run] = time.Now()
+		m.Start(ctx)
+		synctest.Wait()
+
+		time.Sleep(heldRetention - time.Second)
+		synctest.Wait()
+		m.mu.Lock()
+		_, retained := m.cp[key]
+		m.mu.Unlock()
+		if !retained {
+			t.Fatal("cursor dropped within the retention")
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		m.mu.Lock()
+		_, retained = m.cp[key]
+		_, held := m.held[key.run]
+		m.mu.Unlock()
+		if retained {
+			t.Fatal("cursor kept past the retention")
+		}
+		if held {
+			t.Fatal("run still held past the retention")
+		}
+	})
 }

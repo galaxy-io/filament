@@ -22,6 +22,9 @@ func (s *Store) SaveRun(ctx context.Context, r filament.RunState) error {
 // SaveRunProgress commits the tracker sequence with all affected rows.
 // Sequence zero is a regular SaveRun without a deduplication update.
 func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq uint64) error {
+	if r.RefusedOutcomeSeq > 1<<63-1 {
+		return fmt.Errorf("datastore/sqlite: refused outcome seq %d is out of range", r.RefusedOutcomeSeq)
+	}
 	req, err := json.Marshal(r.Request)
 	if err != nil {
 		return fmt.Errorf("datastore/sqlite: marshal request: %w", err)
@@ -50,6 +53,7 @@ func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq ui
 		Error:             r.Error,
 		CpuSeconds:        r.CPUSeconds,
 		MemoryPeakBytes:   r.MemoryPeakBytes,
+		RefusedOutcomeSeq: int64(r.RefusedOutcomeSeq), //nolint:gosec // bounds checked above
 		CreatedAt:         nowMillis(),
 		UpdatedAt:         nowMillis(),
 	})
@@ -250,6 +254,9 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 	}
 	if row.ResumeCommandSeq > 0 {
 		r.ResumeCommandSeq = uint64(row.ResumeCommandSeq) //nolint:gosec // positive checked above
+	}
+	if row.RefusedOutcomeSeq > 0 {
+		r.RefusedOutcomeSeq = uint64(row.RefusedOutcomeSeq) //nolint:gosec // positive checked above
 	}
 	r.Resources, err = s.ListResources(ctx, tenant, id)
 	if err != nil {

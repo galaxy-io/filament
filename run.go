@@ -400,6 +400,9 @@ type RunState struct {
 	// ResumeCommandSeq is the bus stream sequence of the run.resume_commanded
 	// fact that last reset this run to RunRequested, or 0 when unset.
 	ResumeCommandSeq uint64
+	// RefusedOutcomeSeq identifies the bus message whose outcome the tracker
+	// stored as failed, or 0 when the current outcome was not refused.
+	RefusedOutcomeSeq uint64
 }
 
 // RunStatus is the lifecycle state of a run or resource.

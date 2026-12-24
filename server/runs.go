@@ -355,9 +355,9 @@ func (a *Server) tailLive(
 					return err
 				}
 				if state.Status != want && commitOutcome(f.Data) {
-					return a.tailLateOutcome(ctx, tenant, run, f, want, sub, send)
+					return a.tailLateOutcome(ctx, f, msg.Seq(), want, sub, send)
 				}
-				if state.Status != want && unprovenReap(f.Data) {
+				if unprovenReap(f.Data) {
 					// The tracker skips a reap that reaches a run its worker
 					// already ended, so the run keeps the stored outcome.
 					return send(tailResponse(runSnapshotEvent(state, false)))
@@ -392,46 +392,54 @@ func (a *Server) awaitTerminalPersisted(ctx context.Context, tenant filament.Ten
 
 // tailLateOutcome answers a completion or committed pause that reached a run
 // already stored with another outcome, as a reaped run's own outcome does. The
-// tracker either accepts it, and the run is stored with it, or folds it as
-// failed and publishes run.outcome_refused. The client gets whichever the
-// tracker decided.
+// tracker either stores the requested status or records the refused message's
+// sequence alongside the failed status. The stored decision is sufficient
+// even when delivery of run.outcome_refused fails.
 func (a *Server) tailLateOutcome(
 	ctx context.Context,
-	tenant filament.TenantID,
-	run filament.RunID,
 	outcome events.Fact,
+	seq uint64,
 	want filament.RunStatus,
 	sub eventbus.Subscription,
 	send func(*ingestionv1.TailRunResponse) error,
 ) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	messages := sub.C()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			state, ok, err := a.loadRunSnapshot(ctx, tenant, run)
+			state, ok, err := a.loadRunSnapshot(ctx, outcome.Tenant, outcome.Run)
 			if err != nil {
 				return connect.NewError(connect.CodeInternal, err)
 			}
 			if ok && state.Status == want {
 				return send(tailResponse(eventToProto(outcome, false)))
 			}
-		case msg, ok := <-sub.C():
+			if ok && state.Status == filament.RunFailed && seq != 0 && state.RefusedOutcomeSeq == seq {
+				return send(tailResponse(runSnapshotEvent(state, false)))
+			}
+		case msg, ok := <-messages:
 			if !ok {
-				return nil
+				messages = nil
+				continue
 			}
 			f, err := events.Decode(msg)
 			_ = msg.Ack()
-			if err != nil || f.Name != events.RunOutcomeRefused.Name() {
+			refusal, refused := f.Data.(events.RunOutcomeRefusedEvent)
+			if err != nil || !refused || refusal.Outcome != outcome.Name || f.Seq != outcome.Seq || !f.At.Equal(outcome.At) {
 				continue
 			}
-			state, _, err := a.loadRunSnapshot(ctx, tenant, run)
+			// An older tracker announces its decision on the bus without a stored sequence.
+			state, ok, err := a.loadRunSnapshot(ctx, outcome.Tenant, outcome.Run)
 			if err != nil {
 				return connect.NewError(connect.CodeInternal, err)
 			}
-			return send(tailResponse(runSnapshotEvent(state, false)))
+			if ok && state.Status == filament.RunFailed && (state.RefusedOutcomeSeq == 0 || state.RefusedOutcomeSeq == seq) {
+				return send(tailResponse(runSnapshotEvent(state, false)))
+			}
 		}
 	}
 }

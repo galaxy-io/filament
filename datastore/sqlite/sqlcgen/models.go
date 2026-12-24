@@ -163,6 +163,7 @@ type Run struct {
 	CreatedAt         int64
 	UpdatedAt         int64
 	ResumeCommandSeq  int64
+	RefusedOutcomeSeq int64
 }
 
 type RunDedupSeen struct {

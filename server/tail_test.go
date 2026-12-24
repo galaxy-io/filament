@@ -18,18 +18,22 @@ import (
 // when it is accepted, the stored failure when it is refused.
 func TestTailLateOutcome(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		refused bool
-		want    string
+		name      string
+		refused   bool
+		notify    bool
+		want      string
+		wantError string
 	}{
 		{name: "accepted", want: events.RunCompleted.Name()},
-		{name: "refused", refused: true, want: events.RunFailed.Name()},
+		{name: "refused with only a notification", refused: true, notify: true, want: events.RunFailed.Name(), wantError: "replication stream retired"},
+		{name: "refused without a notification", refused: true, want: events.RunFailed.Name(), wantError: "replication stream retired"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			store := sqlite.NewMemory()
-			reaped := filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunFailed, Error: "reaped"}
+			const outcomeSeq = 41
+			reaped := filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunFailed, Error: "earlier failure", RefusedOutcomeSeq: outcomeSeq - 1}
 			if err := store.SaveRun(ctx, reaped); err != nil {
 				t.Fatal(err)
 			}
@@ -49,11 +53,18 @@ func TestTailLateOutcome(t *testing.T) {
 				if !tt.refused {
 					state := reaped
 					state.Status = filament.RunCompleted
+					state.RefusedOutcomeSeq = 0
 					folded <- store.SaveRun(ctx, state)
 					return
 				}
 				state := reaped
-				state.Error = "replication stream retired"
+				state.Error = tt.wantError
+				if !tt.notify {
+					state.RefusedOutcomeSeq = outcomeSeq
+					folded <- store.SaveRun(ctx, state)
+					return
+				}
+				state.RefusedOutcomeSeq = 0
 				if err := store.SaveRun(ctx, state); err != nil {
 					folded <- err
 					return
@@ -65,14 +76,14 @@ func TestTailLateOutcome(t *testing.T) {
 			var sent []*ingestionv1.TailRunResponse
 			send := func(r *ingestionv1.TailRunResponse) error { sent = append(sent, r); return nil }
 			api := New(nil, store, nil, bus)
-			if err := api.tailLateOutcome(ctx, "tenant", "run-a", completion, filament.RunCompleted, sub, send); err != nil {
+			if err := api.tailLateOutcome(ctx, completion, outcomeSeq, filament.RunCompleted, sub, send); err != nil {
 				t.Fatal(err)
 			}
 			if err := <-folded; err != nil {
 				t.Fatal(err)
 			}
-			if len(sent) != 1 || sent[0].GetEvent().GetEventType() != tt.want {
-				t.Fatalf("sent %v, want one %s", sent, tt.want)
+			if len(sent) != 1 || sent[0].GetEvent().GetEventType() != tt.want || sent[0].GetEvent().GetFields().GetError() != tt.wantError {
+				t.Fatalf("sent %v, want one %s with error %q", sent, tt.want, tt.wantError)
 			}
 		})
 	}
@@ -84,10 +95,11 @@ func TestTailLive(t *testing.T) {
 	envelope := events.Envelope{Tenant: "tenant", Run: "run-a", At: time.Now()}
 	completion := events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})
 	for _, tt := range []struct {
-		name   string
-		stored filament.RunState
-		facts  []events.Fact
-		want   string
+		name      string
+		stored    filament.RunState
+		facts     []events.Fact
+		want      string
+		wantError string
 	}{
 		{
 			// The bus delivers the refusal before the completion it refused.
@@ -97,7 +109,7 @@ func TestTailLive(t *testing.T) {
 				events.NewFact(events.RunOutcomeRefused, envelope, events.RunOutcomeRefusedEvent{Outcome: completion.Name, Error: "replication stream retired"}),
 				completion,
 			},
-			want: events.RunFailed.Name(),
+			want: events.RunFailed.Name(), wantError: "replication stream retired",
 		},
 		{
 			// The tracker skips a reap that reaches a run its worker ended.
@@ -105,6 +117,12 @@ func TestTailLive(t *testing.T) {
 			stored: filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunCompleted},
 			facts:  []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})},
 			want:   events.RunCompleted.Name(),
+		},
+		{
+			name:   "stale unproven reap after the worker failed",
+			stored: filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunFailed, Error: "sink is down"},
+			facts:  []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})},
+			want:   events.RunFailed.Name(), wantError: "sink is down",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,6 +151,9 @@ func TestTailLive(t *testing.T) {
 			// A live answer, not the snapshot the ticker sends.
 			if len(sent) != 1 || sent[0].GetEvent().GetEventType() != tt.want || sent[0].GetEvent().GetIsReplay() {
 				t.Fatalf("sent %v, want one live %s", sent, tt.want)
+			}
+			if got := sent[0].GetEvent().GetFields().GetError(); got != tt.wantError {
+				t.Fatalf("error = %q, want %q", got, tt.wantError)
 			}
 		})
 	}

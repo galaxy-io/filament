@@ -131,7 +131,7 @@ Other resources keep their progress. Continuous pipelines handle resync through 
 - Workers emit heartbeats and the reaper fails stale running runs. Partial runs are exempt, because they are waiting for a resume request.
 - Under Kubernetes dispatch the reaper fails a run only on evidence that its worker stopped. A running run needs a Job that has finished or is gone. A requested run needs a Job that has finished.
 - Under `DISPATCH_MODE=worker` the reaper decides on staleness alone, so the worker may still be executing. Such a run keeps its replication stream until it reports its own outcome, and a completion it reports then stands.
-- A completion or committed pause that reaches a run whose replication stream was retired leaves the run failed, because no later run resumes from its position. The tracker publishes `run.outcome_refused`.
+- A completion or committed pause that reaches a run whose replication stream was retired leaves the run failed, because no later run resumes from its position. The tracker stores the refusal with the failure and publishes `run.outcome_refused`. A client tailing the run can read the stored failure even if the notification fails.
 - The standalone engine runs work in its own process and doesn't use the reaper.
 
 ## Progress events
