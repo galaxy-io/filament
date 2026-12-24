@@ -9,6 +9,7 @@ require (
 	github.com/galaxy-io/filament v0.0.0
 	github.com/galaxy-io/filament/connectors/bigquery v0.0.0
 	github.com/galaxy-io/filament/connectors/databricks v0.0.0
+	github.com/galaxy-io/filament/connectors/firestore v0.0.0
 	github.com/galaxy-io/filament/connectors/iceberg v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/filament/connectors/motherduck v0.0.0
 	github.com/galaxy-io/filament/connectors/object v0.0.0-00010101000000-000000000000
@@ -57,7 +58,9 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
 	cloud.google.com/go/bigquery v1.83.0 // indirect
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
+	cloud.google.com/go/firestore v1.29.0 // indirect
 	cloud.google.com/go/iam v1.12.0 // indirect
+	cloud.google.com/go/longrunning v1.2.0 // indirect
 	cloud.google.com/go/monitoring v1.30.0 // indirect
 	cloud.google.com/go/secretmanager v1.20.0 // indirect
 	cloud.google.com/go/storage v1.66.0 // indirect
@@ -182,7 +185,7 @@ require (
 	github.com/google/s2a-go v0.1.9 // indirect
 	github.com/google/wire v0.7.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.20 // indirect
-	github.com/googleapis/gax-go/v2 v2.24.0 // indirect
+	github.com/googleapis/gax-go/v2 v2.26.2 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/gsterjov/go-libsecret v0.0.0-20161001094733-a6f4afe4910c // indirect
@@ -323,6 +326,8 @@ replace github.com/galaxy-io/filament => ..
 replace github.com/galaxy-io/filament/connectors/bigquery => ../connectors/bigquery
 
 replace github.com/galaxy-io/filament/connectors/databricks => ../connectors/databricks
+
+replace github.com/galaxy-io/filament/connectors/firestore => ../connectors/firestore
 
 replace github.com/galaxy-io/filament/connectors/motherduck => ../connectors/motherduck
 

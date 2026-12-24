@@ -1,0 +1,130 @@
+---
+title: "Cloud Firestore source connector"
+sidebarTitle: "Cloud Firestore"
+description: "Resumable full and incremental reads of top-level Cloud Firestore collections"
+icon: "https://cdn.getgalaxy.io/sources/source-icon-firestore-dark.svg"
+---
+
+Connector ID `firestore`
+
+The Cloud Firestore source reads documents from a Firestore database in Native
+mode. Each top-level collection is one resource and each document is one row.
+The connector is in preview.
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `project_id` | Connection | Key project | Google Cloud project that owns the database. Required when `credentials_json` is empty or names no project. |
+| `database_id` | Connection | `(default)` | Firestore database to read. Most projects only have `(default)`. |
+| `credentials_json` | Connection | | Service account key JSON. Secret. Leave empty to use Application Default Credentials. |
+
+## Authentication
+
+Create a service account with the **Cloud Datastore Viewer** role
+(`roles/datastore.viewer`) on the project, then create a JSON key for it and
+paste the whole file into `credentials_json`. The role grants read access to
+documents and the collection list and nothing else.
+
+When Filament runs on Google Cloud with a workload identity, or anywhere
+Application Default Credentials are configured, leave `credentials_json` empty
+and grant the same role to that identity instead.
+
+**Test connection** lists one collection, which needs the same permission as a
+read.
+
+## Resources
+
+Discovery lists the database's top-level collections. Subcollections are not
+read, and a collection with no documents does not exist in Firestore, so it is
+not listed.
+
+Documents in one collection do not have to share fields, so every collection
+has the same five columns.
+
+| Column | Type | Description |
+|---|---|---|
+| `document_id` | string | The document's ID. |
+| `document_path` | string | The path from the database root, such as `users/u1`. Primary key. |
+| `create_time` | timestamptz | When the document was created. |
+| `update_time` | timestamptz | When the document was last changed. |
+| `data` | json | Every field of the document. An empty document is `{}`. |
+
+Firestore values are written into `data` as follows.
+
+| Firestore type | JSON value |
+|---|---|
+| String, boolean, null, map, array | The same JSON type |
+| Integer | Number |
+| Floating-point number | Number. `NaN`, `Infinity` and `-Infinity` become strings. |
+| Timestamp | RFC 3339 string in UTC with nanoseconds |
+| Bytes | Standard base64 string |
+| Geographical point | Object with `latitude` and `longitude` |
+| Reference | Path of the referenced document, such as `users/u2` |
+| Vector | Array of numbers |
+
+Row counts are not estimated during discovery, because Firestore bills a count
+query as document reads.
+
+## Full reads
+
+Use full replace to mirror a collection, including documents deleted since the
+last run. Full upsert keyed on `document_path` keeps deleted documents in the
+destination.
+
+## Incremental reads
+
+Firestore cannot filter on a document's own update time. Incremental reads
+therefore use a top-level timestamp field that the application writes on every
+create and update, such as an `updatedAt` field set to the server timestamp.
+
+To suggest a cursor, Filament samples up to 100 documents of the collection and
+lists their top-level timestamp fields. A conventional name such as
+`updatedAt`, `updated_at` or `modifiedAt` is recommended only when every
+sampled document holds it as a timestamp. Any listed field can be chosen per
+pipeline resource. A field that does not appear in the sample can still be used
+with incremental append.
+
+The first incremental run captures the newest `(cursor, document ID)` in the
+collection, then backfills the whole collection by document ID. That backfill
+resumes like a full read and includes documents without the cursor field. Later
+runs read documents whose cursor is after the saved watermark, ordered by cursor
+and then document ID, so documents sharing a timestamp are neither skipped nor
+read twice. Each run stops at the newest document it saw when it started.
+
+The default lookback is zero. A positive lookback re-reads that many seconds
+before the watermark to catch writes that commit late. Use incremental upsert
+when a lookback is set, because recent documents are read again.
+
+Incremental reads have these limits.
+
+- Deleted documents are not detected. Schedule a periodic full replace to remove them.
+- After the backfill, a document without the cursor field, or with a value that is not a timestamp, is never read again.
+- A client-set timestamp that moves backwards hides the change from later runs. A server timestamp avoids this.
+
+The cursor stays inside `data` rather than becoming its own column, so upserts
+order versions by read order.
+
+## Behavior
+
+Each collection is read in pages of 500 documents ordered by document ID. Every
+page is a separate query that continues after the last document of the page
+before, so a long read never holds one stream open.
+
+Filament saves the ID of the last document the destination committed. An
+interrupted run resumes after that document instead of reading the collection
+again.
+
+A read is not a point-in-time snapshot of the database. A document written
+while a run is in progress may or may not appear in that run, depending on
+whether its page has already been read.
+
+Firestore bills one document read for every document returned, plus one read
+for each page query. A full read of a collection with one million documents
+costs roughly one million reads. An incremental run reads only the changed
+documents plus one read for its starting watermark. Suggesting a cursor reads
+up to 100 documents.
+
+Incremental queries filter and sort on one field and the document ID, which
+Firestore's automatic single-field indexes serve. A collection that exempts the
+cursor field from indexing cannot be read incrementally.
