@@ -561,3 +561,69 @@ func TestUnprovenReapKeepsTheStreamForTheRun(t *testing.T) {
 		t.Fatalf("the sink has %d rows, want %d", rows, sourceRows)
 	}
 }
+
+// Admission replaces a stream that has had time to save a position and never
+// did. A run reaped without proof holds its stream until its own outcome
+// folds, so admission while the worker is still committing, before the tracker
+// promotes its position, keeps the stream, and the run saves its position on
+// it.
+func TestAdmissionKeepsTheStreamOfAnUnprovenReap(t *testing.T) {
+	ctx, h, pipelineID, _ := setup(t)
+
+	reached, resume := h.holdCommit()
+	defer resume()
+	resp, err := h.api.RunPipeline(ctx, connect.NewRequest(&ingestionv1.RunPipelineRequest{
+		PipelineId: pipelineID, ClientToken: "admitted-while-held",
+		Options: &ingestionv1.RunOptions{BatchMaxRows: 100},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := filament.RunID(resp.Msg.GetEdgeRuns()[0].GetRun().GetId())
+	select {
+	case <-reached:
+	case <-ctx.Done():
+		t.Fatal("the run never committed")
+	}
+	if err := events.Emit(ctx, h.bus, events.RunFailed,
+		events.Envelope{Tenant: filament.DefaultTenantID, Run: run, At: time.Now()},
+		events.RunFailedEvent{Error: "reaped: no progress", ErrorType: telemetry.ErrorTypeWorkerLost, Unproven: true},
+	); err != nil {
+		t.Fatal(err)
+	}
+	state := testutil.WaitStatus(t, ctx, h.store, filament.DefaultTenantID, run, filament.RunFailed)
+	held, err := h.store.LoadReplicationStream(ctx, state.Request.ReplicationStream.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Old enough to be abandoned, with no position saved.
+	if _, err := h.store.Pool().Exec(ctx,
+		"UPDATE replication_streams SET created_at = now() - interval '1 hour' WHERE id = $1", held.ID); err != nil {
+		t.Fatal(err)
+	}
+	admitted, err := h.store.ResolveReplicationStream(ctx, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admitted.ID != held.ID {
+		t.Fatalf("admission replaced the held stream %s with %s", held.ID, admitted.ID)
+	}
+	resume()
+
+	if state := h.outcome(t, ctx, run); state.Status != filament.RunCompleted {
+		t.Fatalf("the reaped run ended as %v (error %q), want completed", state.Status, state.Error)
+	}
+	var onStream int
+	if err := h.store.Pool().QueryRow(ctx, `SELECT count(*)
+		FROM pipeline_resource_checkpoints k
+		JOIN replication_stream_resources m ON m.id = k.replication_stream_resource_id
+		WHERE m.replication_stream_id = $1`, held.ID).Scan(&onStream); err != nil {
+		t.Fatal(err)
+	}
+	if onStream == 0 {
+		t.Fatal("the run saved no position on the stream it kept")
+	}
+	if rows := h.sinkRows(t, ctx); rows != sourceRows {
+		t.Fatalf("the sink has %d rows, want %d", rows, sourceRows)
+	}
+}
