@@ -6,63 +6,74 @@ import (
 	"time"
 
 	"github.com/galaxy-io/filament"
+	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
+	"github.com/galaxy-io/filament/eventbus"
+	"github.com/galaxy-io/filament/eventbus/inproc"
+	"github.com/galaxy-io/filament/events"
 )
 
-// A terminal fact for a run that is already terminal is late, such as the
-// completion of a run the reaper failed. The tail waits for the tracker to fold
-// it and reports the status the run is stored with, which the tracker may have
-// kept failed.
-func TestAwaitTerminalPersistedWaitsForALateFold(t *testing.T) {
+// A completion that reaches a run already stored failed, as a reaped run's own
+// completion does, is answered by what the tracker decides: the completion
+// when it is accepted, the stored failure when it is refused.
+func TestTailLateOutcome(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		folded filament.RunStatus
+		name    string
+		refused bool
+		want    string
 	}{
-		{name: "the late completion is accepted", folded: filament.RunCompleted},
-		{name: "the late completion is refused", folded: filament.RunFailed},
+		{name: "accepted", want: events.RunCompleted.Name()},
+		{name: "refused", refused: true, want: events.RunFailed.Name()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			store := sqlite.NewMemory()
 			reaped := filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunFailed, Error: "reaped"}
 			if err := store.SaveRun(ctx, reaped); err != nil {
 				t.Fatal(err)
 			}
-			api := New(nil, store, nil, nil)
+			bus := inproc.New()
+			sub, err := bus.Subscribe(events.RunPattern("tenant", "run-a"), eventbus.SubOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sub.Close() }()
+			envelope := events.Envelope{Tenant: "tenant", Run: "run-a", At: time.Now()}
+			completion := events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})
+
+			// What the tracker does with the completion.
 			folded := make(chan error, 1)
 			go func() {
 				time.Sleep(50 * time.Millisecond)
+				if !tt.refused {
+					state := reaped
+					state.Status = filament.RunCompleted
+					folded <- store.SaveRun(ctx, state)
+					return
+				}
 				state := reaped
-				state.Status, state.Error = tt.folded, "folded late"
-				folded <- store.SaveRun(ctx, state)
+				state.Error = "replication stream retired"
+				if err := store.SaveRun(ctx, state); err != nil {
+					folded <- err
+					return
+				}
+				folded <- events.Emit(ctx, bus, events.RunOutcomeRefused, envelope,
+					events.RunOutcomeRefusedEvent{Outcome: completion.Name, Error: state.Error})
 			}()
-			state, err := api.awaitTerminalPersisted(ctx, "tenant", "run-a", filament.RunCompleted)
-			if err != nil {
+
+			var sent []*ingestionv1.TailRunResponse
+			send := func(r *ingestionv1.TailRunResponse) error { sent = append(sent, r); return nil }
+			api := New(nil, store, nil, bus)
+			if err := api.tailLateOutcome(ctx, "tenant", "run-a", completion, filament.RunCompleted, sub, send); err != nil {
 				t.Fatal(err)
 			}
 			if err := <-folded; err != nil {
 				t.Fatal(err)
 			}
-			if state.Status != tt.folded || state.Error != "folded late" {
-				t.Fatalf("tail saw %v %q, want the late fold's %v", state.Status, state.Error, tt.folded)
+			if len(sent) != 1 || sent[0].GetEvent().GetEventType() != tt.want {
+				t.Fatalf("sent %v, want one %s", sent, tt.want)
 			}
 		})
-	}
-}
-
-// The common case returns as soon as the run is stored with the fact's status.
-func TestAwaitTerminalPersistedReturnsOnTheFactsStatus(t *testing.T) {
-	ctx := context.Background()
-	store := sqlite.NewMemory()
-	if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunCompleted}); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	state, err := New(nil, store, nil, nil).awaitTerminalPersisted(ctx, "tenant", "run-a", filament.RunCompleted)
-	if err != nil || state.Status != filament.RunCompleted {
-		t.Fatalf("state %v, err %v", state.Status, err)
-	}
-	if took := time.Since(start); took >= lateFoldWait {
-		t.Fatalf("took %v, want no wait", took)
 	}
 }
