@@ -222,10 +222,9 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("datastore %q does not support schedules", cfg.Store.Name())
 	}
-	sched := scheduler.New(scheduleStore)
+	timers := timerModules{sched: scheduler.New(scheduleStore), janitor: streamjanitor.New()}
 	deps := module.Deps{Bus: cfg.Bus, DataStore: cfg.Store, Secrets: cfg.Secrets, Sources: cfg.Sources, Sinks: cfg.Sinks, Worker: w, Log: cfg.Log, Functions: cfg.functions, FunctionBatch: cfg.functionBatch}
-	janitor := streamjanitor.New()
-	modules := []module.Module{tracker.New(), engine.New(), orch, sched, janitor}
+	modules := []module.Module{tracker.New(), engine.New(), orch, timers.sched, timers.janitor}
 	if cfg.notifierEnabled {
 		modules = append(modules, notifier.New())
 	}
@@ -259,8 +258,7 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		return nil, nil, nil, fmt.Errorf("run: %w", err)
 	}
 	streams.Start(ctx)
-	startTimers(ctx, sched, cfg)
-	janitor.Start(ctx)
+	timers.start(ctx, cfg)
 	if receiver != nil {
 		api.StartWebhookReconciler(ctx)
 	}
@@ -279,9 +277,17 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	return mux, h.Mounted(), cleanup, nil
 }
 
-// startTimers starts the timer-driven modules.
-func startTimers(ctx context.Context, sched *scheduler.Module, cfg Config) {
-	sched.Start(ctx)
+// timerModules are the modules compose mounts that a timer drives rather than
+// the bus alone.
+type timerModules struct {
+	sched   *scheduler.Module
+	janitor *streamjanitor.Module
+}
+
+// start starts the timer-driven modules.
+func (t timerModules) start(ctx context.Context, cfg Config) {
+	t.sched.Start(ctx)
+	t.janitor.Start(ctx)
 	if cfg.webhookRetention != nil {
 		cfg.webhookRetention.Start(ctx)
 	}
