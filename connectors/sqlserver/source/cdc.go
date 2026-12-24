@@ -858,7 +858,7 @@ func columnChangePattern(schema, table, column string) *regexp.Regexp {
 		`\s+(?:ADD|DROP(?:\s+COLUMN)?)\s+(?:.*,\s*)?` + sqlIdentifierPattern(column) + `(?:\s|,|;|$)`)
 }
 
-var unquotedSQLIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$#@]*$`)
+var unquotedSQLIdentifier = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_$#@]*$`)
 
 func sqlIdentifierPattern(name string) string {
 	quoted := regexp.QuoteMeta(quoteIdent(name))
