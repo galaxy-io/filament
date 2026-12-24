@@ -230,6 +230,9 @@ type readPlan struct {
 	// capture. A change it holds has no value for them, so reading one fails
 	// rather than guess.
 	uncaptured []string
+	// nullBeforeAdd contains columns known to have been added nullable and
+	// without a default, with the LSN of that ALTER TABLE statement.
+	nullBeforeAdd map[string]lsn
 }
 
 // planRead picks the instance to read changes after from. Instances are
