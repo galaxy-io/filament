@@ -84,7 +84,10 @@ func activeReplicationStream(ctx context.Context, ds filament.DataStore, spec fi
 // cleanupRetiredReplicationStreams releases predecessor consumers only after
 // the successor has committed. Consumers on a different connection are left
 // for explicit operator cleanup because this source is not configured for that
-// system anymore.
+// system anymore. The run's own stream is never its predecessor: the control
+// plane can retire it once the run has ended, such as when the pipeline is
+// deleted, and then releases it itself. Dropping it here too would race that
+// release.
 func cleanupRetiredReplicationStreams(ctx context.Context, deps Deps, spec filament.RunSpec, src filament.Source) {
 	if spec.ReplicationStream == nil || spec.ReplicationStream.ID == "" || deps.DataStore == nil {
 		return
@@ -116,6 +119,9 @@ func cleanupRetiredReplicationStreams(ctx context.Context, deps Deps, spec filam
 		return
 	}
 	for _, retired := range retiredStreams {
+		if retired.ID == spec.ReplicationStream.ID {
+			continue
+		}
 		if retired.SourceConnectionID != spec.SourceConnectionID {
 			if deps.Log != nil {
 				deps.Log.Warn("retired replication consumer requires cleanup on its original connection",

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/galaxy-io/filament"
@@ -62,5 +63,52 @@ func TestPauseDoesNotCommitOnARetiredStream(t *testing.T) {
 		if commits, aborts := sink.commits.Load(), sink.aborts.Load(); (commits == 0) != retired || (aborts == 1) != retired {
 			t.Fatalf("status %v: %d commit(s), %d abort(s)", status, commits, aborts)
 		}
+	}
+}
+
+// retiredRouteStore lists a route's retired streams and records which ones are
+// marked released.
+type retiredRouteStore struct {
+	filament.DataStore
+	filament.ReplicationStreamStore
+
+	retired []filament.ReplicationStream
+	cleaned []string
+}
+
+func (s *retiredRouteStore) ListRetiredReplicationStreams(context.Context, string, string) ([]filament.ReplicationStream, error) {
+	return s.retired, nil
+}
+
+func (s *retiredRouteStore) MarkReplicationStreamCleaned(_ context.Context, id string) error {
+	s.cleaned = append(s.cleaned, id)
+	return nil
+}
+
+// cleaningSource records the consumers it drops.
+type cleaningSource struct {
+	filament.Source
+	dropped []string
+}
+
+func (s *cleaningSource) CleanupReplicationStream(_ context.Context, stream filament.ReplicationStream) error {
+	s.dropped = append(s.dropped, stream.ID)
+	return nil
+}
+
+// A run releases its predecessors, never its own stream. The control plane can
+// retire that one while the run winds down, such as when the pipeline is
+// deleted, and releases it itself.
+func TestCleanupSkipsTheRunsOwnStream(t *testing.T) {
+	spec := streamSpec()
+	spec.SourceConnectionID = "source"
+	store := &retiredRouteStore{retired: []filament.ReplicationStream{
+		{ID: "predecessor", SourceConnectionID: "source"},
+		{ID: spec.ReplicationStream.ID, SourceConnectionID: "source"},
+	}}
+	src := &cleaningSource{}
+	cleanupRetiredReplicationStreams(t.Context(), Deps{DataStore: store}, spec, src)
+	if want := []string{"predecessor"}; !slices.Equal(src.dropped, want) || !slices.Equal(store.cleaned, want) {
+		t.Fatalf("dropped %v and marked %v, want only the predecessor", src.dropped, store.cleaned)
 	}
 }
