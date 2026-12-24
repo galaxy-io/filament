@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -302,5 +303,162 @@ func TestGeneratedKeyPairThroughTheConnectionLifecycle(t *testing.T) {
 	}
 	if derived, err := sshPublicKey(string(private.Value)); err != nil || derived != second {
 		t.Fatalf("the stored key does not match the public half shown: %v", err)
+	}
+}
+
+// releaseStore adds releasable replication streams to the SQLite store, which
+// has none of its own.
+type releaseStore struct {
+	*sqlite.Store
+	stream  filament.ReplicationStream
+	cleaned bool
+	// inUse keeps the stream out of the release list, as a running run does.
+	inUse bool
+	// unbounded records a release call made without a deadline.
+	unbounded *bool
+}
+
+func (s *releaseStore) RetireReleasableReplicationStreams(context.Context, filament.ReplicationStreamReleaseFilter) (int, error) {
+	return 1, nil
+}
+
+func (s *releaseStore) ListUnreleasedReplicationStreams(context.Context, filament.ReplicationStreamReleaseFilter) ([]filament.ReplicationStream, error) {
+	if s.inUse {
+		return nil, nil
+	}
+	return []filament.ReplicationStream{s.stream}, nil
+}
+
+func (s *releaseStore) ListConnectionReplicationStreams(ctx context.Context, _ filament.TenantID, _ string) ([]filament.ReplicationStream, error) {
+	noteDeadline(ctx, s.unbounded)
+	if s.cleaned {
+		return nil, nil
+	}
+	return []filament.ReplicationStream{s.stream}, nil
+}
+
+func noteDeadline(ctx context.Context, unbounded *bool) {
+	if _, ok := ctx.Deadline(); !ok {
+		*unbounded = true
+	}
+}
+
+// warnings records the consumer name of each warning.
+type warnings struct {
+	filament.Logger
+	consumers []string
+}
+
+func (w *warnings) With(...filament.Field) filament.Logger { return w }
+
+func (w *warnings) Warn(_ string, fields ...filament.Field) {
+	for _, field := range fields {
+		if field.Key == "consumer_name" {
+			w.consumers = append(w.consumers, fmt.Sprint(field.Value))
+		}
+	}
+}
+
+func (s *releaseStore) MarkReplicationStreamCleaned(context.Context, string) error {
+	s.cleaned = true
+	return nil
+}
+
+type releaseSource struct {
+	filament.Source
+	fail      error
+	password  *string
+	cfg       filament.Config
+	unbounded *bool
+}
+
+func (s *releaseSource) Spec() filament.ConnectorSpec {
+	return filament.ConnectorSpec{Name: "release-fixture", Config: filament.ConfigSchema{Fields: []filament.ConfigField{
+		{Name: "password", Type: filament.FieldSecret},
+	}}}
+}
+
+func (s *releaseSource) Validate(filament.Config) error { return nil }
+
+func (s *releaseSource) Configure(ctx context.Context, cfg filament.Config) error {
+	noteDeadline(ctx, s.unbounded)
+	if cfg.String("password") == "" {
+		return errors.New("password is required")
+	}
+	s.cfg = cfg
+	return nil
+}
+
+func (s *releaseSource) Teardown(context.Context) error { return nil }
+
+func (s *releaseSource) CleanupReplicationStream(context.Context, filament.ReplicationStream) error {
+	*s.password = s.cfg.String("password")
+	return s.fail
+}
+
+// Deleting a connection takes its credentials with it, so its consumers are
+// released first. A source that cannot be reached must not block the delete.
+func TestDeleteConnectionReleasesReplicationStreams(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		fail    error
+		inUse   bool
+		cleaned bool
+	}{
+		{name: "reachable source", cleaned: true},
+		{name: "unreachable source", fail: errors.New("connection refused")},
+		{name: "stream in use", inUse: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := sqlite.NewMemory()
+			defer db.Close()
+			secrets, err := secretsqlite.New(db.DB(), "test", make([]byte, 32))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var password string
+			var unbounded bool
+			sources := registry.NewSources()
+			sources.Register("release-fixture", func() filament.Source {
+				return &releaseSource{fail: tt.fail, password: &password, unbounded: &unbounded}
+			})
+			store := &releaseStore{Store: db, inUse: tt.inUse, unbounded: &unbounded}
+			log := &warnings{}
+			api := New(worker.Local(sources, registry.NewSinks()), store, nil, nil, WithSecrets(secrets), WithLogger(log))
+
+			config, err := structpb.NewStruct(map[string]any{"password": "hunter2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created, err := api.CreateConnection(testCtx(), connect.NewRequest(&ingestionv1.CreateConnectionRequest{
+				Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, Name: "cdc", Connector: "release-fixture", Config: config,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := created.Msg.GetConnection().GetId()
+			store.stream = filament.ReplicationStream{ID: "stream", Tenant: filament.DefaultTenantID, SourceConnectionID: id, ConsumerName: "filament_a"}
+
+			if _, err := api.DeleteConnection(testCtx(), connect.NewRequest(&ingestionv1.DeleteConnectionRequest{Id: id})); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.inUse && password != "hunter2" {
+				t.Fatalf("the release saw password %q", password)
+			}
+			// A stalled worker or source must not hold up the delete.
+			if unbounded {
+				t.Fatal("a release call had no time limit")
+			}
+			if store.cleaned != tt.cleaned {
+				t.Fatalf("cleaned = %v", store.cleaned)
+			}
+			// Whatever stays on the source is named for an operator.
+			if want := !tt.cleaned; slices.Contains(log.consumers, "filament_a") != want {
+				t.Fatalf("warned about %v, want a warning: %v", log.consumers, want)
+			}
+			if deleted, err := db.LoadConnection(testCtx(), filament.DefaultTenantID, id); err != nil || deleted.DeletedAt == 0 {
+				t.Fatalf("the connection was not deleted: %+v %v", deleted, err)
+			}
+		})
 	}
 }

@@ -42,6 +42,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/notifier"
 	"github.com/galaxy-io/filament/internal/modules/orchestrator"
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
+	"github.com/galaxy-io/filament/internal/modules/streamjanitor"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
 	"github.com/galaxy-io/filament/internal/modules/usagedata"
@@ -221,9 +222,9 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("datastore %q does not support schedules", cfg.Store.Name())
 	}
-	sched := scheduler.New(scheduleStore)
+	timers := timerModules{sched: scheduler.New(scheduleStore), janitor: streamjanitor.New(), tracker: tracker.New()}
 	deps := module.Deps{Bus: cfg.Bus, DataStore: cfg.Store, Secrets: cfg.Secrets, Sources: cfg.Sources, Sinks: cfg.Sinks, Worker: w, Log: cfg.Log, Functions: cfg.functions, FunctionBatch: cfg.functionBatch}
-	modules := []module.Module{tracker.New(), engine.New(), orch, sched}
+	modules := []module.Module{timers.tracker, engine.New(), orch, timers.sched, timers.janitor}
 	if cfg.notifierEnabled {
 		modules = append(modules, notifier.New())
 	}
@@ -257,7 +258,7 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 		return nil, nil, nil, fmt.Errorf("run: %w", err)
 	}
 	streams.Start(ctx)
-	startTimers(ctx, sched, cfg)
+	timers.start(ctx, cfg)
 	if receiver != nil {
 		api.StartWebhookReconciler(ctx)
 	}
@@ -276,9 +277,19 @@ func compose(ctx context.Context, cfg Config) (mux *http.ServeMux, mounted []str
 	return mux, h.Mounted(), cleanup, nil
 }
 
-// startTimers starts the timer-driven modules.
-func startTimers(ctx context.Context, sched *scheduler.Module, cfg Config) {
-	sched.Start(ctx)
+// timerModules are the modules compose mounts that a timer drives rather than
+// the bus alone.
+type timerModules struct {
+	sched   *scheduler.Module
+	janitor *streamjanitor.Module
+	tracker *tracker.Module
+}
+
+// start starts the timer-driven modules.
+func (t timerModules) start(ctx context.Context, cfg Config) {
+	t.sched.Start(ctx)
+	t.janitor.Start(ctx)
+	t.tracker.Start(ctx)
 	if cfg.webhookRetention != nil {
 		cfg.webhookRetention.Start(ctx)
 	}

@@ -109,6 +109,49 @@ type ReplicationStreamStore interface {
 	ListReplicationStreamResources(ctx context.Context, streamID string) ([]ReplicationStreamResource, error)
 }
 
+// ErrStreamRetired means a position was offered to a retired replication
+// stream, which takes none. Offering it again cannot succeed.
+var ErrStreamRetired = errors.New("replication stream is retired")
+
+// ReplicationStreamReleaseStore is the optional capability behind releasing
+// source-side consumers outside a run, such as the slot a failed first run
+// leaves behind. A stream is retired before its consumer is released, so a
+// later run takes a new consumer name and never shares the one being dropped.
+type ReplicationStreamReleaseStore interface {
+	// RetireReleasableReplicationStreams retires the active bounded streams no
+	// run can continue from, and reports how many. These are the streams of a
+	// deleted pipeline or source connection and those with no saved position.
+	// A filter naming a connection covers every idle stream on it instead.
+	RetireReleasableReplicationStreams(ctx context.Context, filter ReplicationStreamReleaseFilter) (int, error)
+	// ListUnreleasedReplicationStreams returns the retired streams that no run
+	// is using and whose consumer is still on the source.
+	ListUnreleasedReplicationStreams(ctx context.Context, filter ReplicationStreamReleaseFilter) ([]ReplicationStream, error)
+	// ListConnectionReplicationStreams returns every stream on a source
+	// connection whose consumer has not been released, in use or not.
+	ListConnectionReplicationStreams(ctx context.Context, tenant TenantID, connectionID string) ([]ReplicationStream, error)
+	MarkReplicationStreamCleaned(ctx context.Context, id string) error
+}
+
+// RunReapEvidenceStore records which failed runs the reaper failed without
+// proof that their worker stopped. Such a worker may still commit, so the
+// stream release sweep keeps the run's replication stream until the run
+// reports its own outcome or its pipeline or source connection is deleted.
+type RunReapEvidenceStore interface {
+	SetRunReapedUnproven(ctx context.Context, tenant TenantID, run RunID, unproven bool) error
+}
+
+// ReplicationStreamReleaseFilter narrows a release pass. The zero value covers
+// every tenant.
+type ReplicationStreamReleaseFilter struct {
+	// Tenant and SourceConnectionID are set together, for a connection that is
+	// being deleted.
+	Tenant             TenantID
+	SourceConnectionID string
+	// Quiet leaves a stream active while one of its runs changed this
+	// recently, so a worker that is still winding down can finish.
+	Quiet time.Duration
+}
+
 // ReplicationStreamRunStore admits a run and resolves its desired replication
 // stream in one transaction. Keeping this separate from CreateRun prevents a
 // compile or a rejected overlapping run from retiring the stream that an

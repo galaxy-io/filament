@@ -20,7 +20,8 @@ func TestControlModulesMountsReaperUnderWorkerDispatch(t *testing.T) {
 
 	store := sqlite.NewMemory()
 	sched := scheduler.New(store)
-	mods, reap := controlModules(sched, nil)
+	mods, timers := controlModules(sched, nil)
+	reap := timers.reap
 	if reap == nil {
 		t.Fatal("controlModules(sched, nil) returned nil reaper under worker dispatch")
 	}

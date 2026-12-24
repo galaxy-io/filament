@@ -134,11 +134,48 @@ run.
     **Fix.** `ALTER TABLE <table> REPLICA IDENTITY FULL;`
   </Accordion>
   <Accordion title="WAL keeps growing on the source">
-    **Cause.** A replication slot is not being read, often from a deleted pipeline.
+    **Cause.** A replication slot is not being read. Filament
+    [drops the slots it no longer needs](/pages/connectors/sources/postgres), but
+    a slot stays in these cases.
 
-    **Fix.** Check `pg_replication_slots` and drop slots you no longer use. Filament
-    stores each generated slot name in the control database's
-    `replication_streams.consumer_name` column.
+    - A pipeline with a saved position is paused, unscheduled or failing on every run.
+    - A continuous pipeline was stopped or deleted.
+    - Under `DISPATCH_MODE=worker` a run was marked failed while its worker may
+      still have been executing, and no run has used the route since.
+    - A pipeline no longer uses the route, for example after you replaced its sink
+      or switched the source to standard replication.
+    - The source could not be reached when Filament tried to drop the slot. The
+      control plane logs `streamjanitor.stream.release_failed` and keeps retrying.
+      It logs `streamjanitor.stream.abandoned` or the server logs
+      `server.connection.release_failed` when the connection was deleted.
+
+    **Fix.** If you still need the pipeline, get it running again. Otherwise drop
+    the slot yourself. First find the slots and how much WAL each one holds on
+    the source.
+
+    ```sql PostgreSQL
+    SELECT slot_name, active,
+           pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained_wal
+    FROM pg_replication_slots
+    WHERE slot_name LIKE 'filament%';
+    ```
+
+    Then match each name to its pipeline in Filament's control database.
+
+    ```sql Control database
+    SELECT s.consumer_name, p.id AS pipeline_id, p.name, p.is_deleted
+    FROM replication_streams s
+    JOIN pipelines p ON p.id = s.pipeline_id;
+    ```
+
+    Drop a slot only when no pipeline needs it. A pipeline whose slot is dropped
+    has to copy its tables again. The publication has the same name as the slot
+    unless an administrator provisioned it.
+
+    ```sql PostgreSQL
+    SELECT pg_drop_replication_slot('filament_<id>');
+    DROP PUBLICATION IF EXISTS filament_<id>;
+    ```
   </Accordion>
 </AccordionGroup>
 

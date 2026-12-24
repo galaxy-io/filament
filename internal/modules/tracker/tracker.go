@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,10 @@ type Module struct {
 	log filament.Logger
 	mx  *telemetry.Set
 
+	// Keep the expiry sweep between fact folds so it cannot clear a cursor's
+	// durability boundary while a fold is deciding whether to persist it.
+	foldMu sync.Mutex
+
 	// Resumable-checkpoint accumulators, keyed by (run, resource). A single durable
 	// consumer folds facts serially, but the maps are mutex-guarded in case the host
 	// delivers concurrently. cp holds the live merged cursor; since counts written
@@ -40,7 +45,14 @@ type Module struct {
 	boundary map[ckKey]filament.CheckpointPolicy
 	// folds holds each bounded run's dedup mark and unsaved batch totals.
 	folds map[runKey]*runFold
-	now   func() time.Time // the clock, replaced in tests
+	// held marks the runs an unproven reap failed, with when. Their
+	// accumulators outlive the reap's fold, so a worker that was still
+	// executing can commit its position when its own outcome folds. They are
+	// dropped after heldRetention, or when the tracker restarts, as every
+	// run's unsaved cursors are, and the next run then rereads from the
+	// position saved before.
+	held map[filament.RunID]time.Time
+	now  func() time.Time // the clock, replaced in tests
 }
 
 func (m *Module) schemaFact(ctx context.Context, f events.Fact, seq uint64) (bool, error) {
@@ -86,6 +98,7 @@ func New() *Module {
 	return &Module{
 		cp: map[ckKey]filament.Checkpoint{}, since: map[ckKey]int{}, every: map[filament.RunID]int{},
 		bm: map[ckKey]*bmAccount{}, boundary: map[ckKey]filament.CheckpointPolicy{},
+		held: map[filament.RunID]time.Time{},
 	}
 }
 
@@ -118,6 +131,22 @@ func (m *Module) Mount(ctx context.Context, d module.Deps) error {
 	return nil
 }
 
+// Start periodically expires the in-memory checkpoint holds until ctx is canceled.
+func (m *Module) Start(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.expireHeld()
+			}
+		}
+	}()
+}
+
 func (m *Module) confirmSchema(ctx context.Context, f events.Fact, seq uint64) error {
 	store, ok := m.ds.(filament.SchemaProposalStore)
 	if !ok {
@@ -138,18 +167,18 @@ func (m *Module) recordCheck(ctx context.Context, f events.Fact, check events.Sc
 	return events.Emit(ctx, m.bus, events.SchemaReview, f.Envelope, events.SchemaReviewEvent{Outcome: check.Review.Revision.Outcome, PipelineID: check.PipelineID})
 }
 
-func (m *Module) applyCompleted(ctx context.Context, env events.Envelope, d events.RunCompletedEvent) error {
+func (m *Module) applyCompleted(ctx context.Context, f events.Fact, seq uint64, d events.RunCompletedEvent) error {
 	// A run that isolated resource failures committed only its healthy
 	// resources. A failed resource's cursor is promoted only when its
 	// writes were durable on Apply; commit-gated progress was aborted.
-	skip := m.uncommittedFailures(env.Run, d.FailedResources)
+	skip := m.uncommittedFailures(f.Run, d.FailedResources)
 	for _, name := range slices.Concat(d.PendingResources, d.RejectedResources) {
 		if skip == nil {
 			skip = map[string]bool{}
 		}
 		skip[name] = true
 	}
-	return m.terminalExcept(ctx, env, "completed", "", true, skip, d.Resources, func(r *filament.RunState) {
+	return m.terminalExcept(ctx, f, seq, "completed", "", true, skip, d.Resources, func(r *filament.RunState) {
 		r.Status = filament.RunCompleted
 		// The terminal fact carries the engine's authoritative totals.
 		r.Records = d.Records
@@ -225,6 +254,9 @@ func (m *Module) onFact(ctx context.Context, msg eventbus.Message) error {
 	if !folds(f.Data) {
 		return nil
 	}
+	m.foldMu.Lock()
+	defer m.foldMu.Unlock()
+
 	// Continuous lifecycle and progress are owned by runtime persistence.
 	mode, err := m.executionMode(ctx, f.Tenant, f.Run)
 	if err != nil {
@@ -343,39 +375,43 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 }
 
 func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) error {
-	env := f.Envelope
-	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
+	if skip, err := m.beforeFold(ctx, f); err != nil || skip {
 		return err
 	}
+	return m.applyFact(ctx, f, seq)
+}
+
+func (m *Module) applyFact(ctx context.Context, f events.Fact, seq uint64) error {
+	env := f.Envelope
 	switch d := f.Data.(type) {
 	case events.RunStartedEvent:
 		return m.applyStarted(ctx, env)
 
 	case events.RunCompletedEvent:
-		return m.applyCompleted(ctx, env, d)
+		return m.applyCompleted(ctx, f, seq, d)
 
 	case events.RunFailedEvent:
-		return m.terminalExcept(ctx, env, "failed", d.ErrorType, false, nil, d.Resources, func(r *filament.RunState) {
+		return m.terminalExcept(ctx, f, seq, "failed", d.ErrorType, false, nil, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunFailed
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPartialEvent:
-		return m.terminal(ctx, env, "partial", false, d.Resources, func(r *filament.RunState) {
+		return m.terminal(ctx, f, seq, "partial", false, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunPartial
 			r.Error = d.Error
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunCanceledEvent:
-		return m.terminal(ctx, env, "canceled", false, d.Resources, func(r *filament.RunState) {
+		return m.terminal(ctx, f, seq, "canceled", false, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunCanceled
 			raiseTotals(r, d.Records, d.Bytes, d.Resources)
 		})
 
 	case events.RunPausedEvent:
-		return m.terminal(ctx, env, "paused", d.Committed, d.Resources, func(r *filament.RunState) {
+		return m.terminal(ctx, f, seq, "paused", d.Committed, d.Resources, func(r *filament.RunState) {
 			r.Status = filament.RunPaused
 		})
 
@@ -513,13 +549,14 @@ func (m *Module) applyConformed(ctx context.Context, env events.Envelope, d even
 // apply the status mutation, stamp the finish time, and record run metrics.
 func (m *Module) terminal(
 	ctx context.Context,
-	env events.Envelope,
+	f events.Fact,
+	seq uint64,
 	status string,
 	promoteCommitGated bool,
 	totals []events.ResourceTotal,
 	fn func(*filament.RunState),
 ) error {
-	return m.terminalExcept(ctx, env, status, "", promoteCommitGated, nil, totals, fn)
+	return m.terminalExcept(ctx, f, seq, status, "", promoteCommitGated, nil, totals, fn)
 }
 
 // terminalExcept is terminal that discards, rather than persists, the
@@ -527,23 +564,51 @@ func (m *Module) terminal(
 // run's failure.
 func (m *Module) terminalExcept(
 	ctx context.Context,
-	env events.Envelope,
+	f events.Fact,
+	seq uint64,
 	status, errorType string,
 	promoteCommitGated bool,
 	skip map[string]bool,
 	totals []events.ResourceTotal,
 	fn func(*filament.RunState),
 ) error {
+	env := f.Envelope
 	for resource := range skip {
 		m.discardResource(env.Run, resource)
 	}
-	if err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status)); err != nil {
+	refused, err := m.flushRunFor(ctx, env.Tenant, env.Run, promoteCommitGated, checkpointReason(status))
+	if err != nil {
 		return err
+	}
+	// An outcome that commits a position, completion or a committed pause,
+	// cannot stand on a retired stream. The cursors of a reaped run were
+	// evicted when the reap folded, so the store may have refused nothing.
+	retired := len(refused) != 0
+	if !retired && promoteCommitGated {
+		if retired, err = m.reapedOnRetiredStream(ctx, env.Tenant, env.Run); err != nil {
+			return err
+		}
 	}
 	var labels runLabels
 	var recovered []events.ResourceTotal
+	alreadyFailed := false
+	var refusal string
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
+		alreadyFailed = r.Status == filament.RunFailed
+		if alreadyFailed && seq != 0 && r.RefusedOutcomeSeq == seq {
+			// Redelivery republishes the stored decision and its original error.
+			retired = true
+			refusal = r.Error
+			return
+		}
 		fn(r)
+		if retired {
+			refuseOutcome(r, refused)
+			r.RefusedOutcomeSeq = seq
+			refusal = r.Error
+		} else {
+			r.RefusedOutcomeSeq = 0
+		}
 		for _, total := range totals {
 			if len(total.Conformed) == 0 {
 				continue
@@ -561,16 +626,222 @@ func (m *Module) terminalExcept(
 			m.mx.ValuesConformed(ctx, labels.pipeline, total.Resource, a.Rule, a.Action, a.Values)
 		}
 	}
-	m.observeRun(ctx, env, status, errorType, labels)
-	m.evictRun(env.Run)
+	switch {
+	case !retired:
+		m.observeRun(ctx, env, status, errorType, labels)
+	case !alreadyFailed:
+		m.observeRun(ctx, env, "failed", telemetry.ErrorTypeWorkerLost, labels)
+	default:
+		// The run's first terminal fold, the reap, already counted it failed.
+	}
+	keepHold := unprovenReap(f.Data)
+	m.evictRun(env.Run, keepHold)
+	if !keepHold {
+		if err := m.clearReapHold(ctx, env); err != nil {
+			return err
+		}
+	}
+	if retired {
+		return m.publishRefusal(ctx, f, refusal)
+	}
 	return nil
+}
+
+// reapedOnRetiredStream reports whether a run that already failed, as a reaped
+// run has, reads a replication stream that has since been retired. A
+// run that ended any other way keeps its outcome: a completion redelivered
+// after its pipeline was deleted must not turn failed.
+func (m *Module) reapedOnRetiredStream(ctx context.Context, tenant filament.TenantID, run filament.RunID) (bool, error) {
+	streams, ok := m.ds.(streamLoader)
+	if !ok {
+		return false, nil
+	}
+	state, err := m.ds.LoadRun(ctx, tenant, run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if state.Status != filament.RunFailed {
+		return false, nil
+	}
+	ref := state.Request.ReplicationStream
+	if ref == nil || ref.ID == "" {
+		return false, nil
+	}
+	stream, err := streams.LoadReplicationStream(ctx, ref.ID)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return stream.Tenant == tenant && stream.Status == filament.ReplicationStreamRetired, nil
+}
+
+// beforeFold drops a stale outcome, and records an unproven reap before it
+// folds, so the run's stream is held from the moment the run turns failed.
+func (m *Module) beforeFold(ctx context.Context, f events.Fact) (skip bool, err error) {
+	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
+		return stale, err
+	}
+	if !unprovenReap(f.Data) {
+		if _, terminal := terminalFactStatus(f.Data); terminal {
+			// The run's own outcome folds its accumulators and evicts them.
+			m.expireRunHold(f.Run)
+		}
+		return false, nil
+	}
+	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// The reaper read the run before it ended. A reap that reaches a run its
+	// worker has since ended is stale: it would replace the worker's outcome
+	// and hold a stream that no worker will report on again.
+	if workerReported(state.Status) {
+		return true, nil
+	}
+	if store, ok := m.ds.(filament.RunReapEvidenceStore); ok {
+		if err := store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, true); err != nil {
+			return false, err
+		}
+	}
+	// A CDC cursor is saved only when the run commits, so the reap's fold
+	// saves none. Keep it for the worker's outcome to promote.
+	m.mu.Lock()
+	m.held[f.Run] = m.clock()
+	m.mu.Unlock()
+	return false, nil
+}
+
+// heldRetention bounds how long the accumulators of a run reaped without proof
+// wait for its worker to report. The stored hold on the stream lasts until the
+// worker reports its outcome, regardless of the in-memory checkpoint retention.
+const heldRetention = 24 * time.Hour
+
+// expireRunHold checks the deadline before a terminal fold can use the cursors.
+func (m *Module) expireRunHold(run filament.RunID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expireHoldLocked(run, m.clock())
+}
+
+func (m *Module) expireHeld() {
+	m.foldMu.Lock()
+	defer m.foldMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock()
+	for run := range m.held {
+		m.expireHoldLocked(run, now)
+	}
+}
+
+func (m *Module) expireHoldLocked(run filament.RunID, now time.Time) {
+	if since, ok := m.held[run]; ok && now.Sub(since) >= heldRetention {
+		delete(m.held, run)
+		m.evictCheckpointsLocked(run)
+	}
+}
+
+// clearReapHold ends an unproven reap's hold on the run's stream once the run's
+// own outcome has folded, checkpoint promotion included. The worker that
+// sends one has finished the run, and any position it saved is durable before
+// the stream can be given up.
+func (m *Module) clearReapHold(ctx context.Context, env events.Envelope) error {
+	store, ok := m.ds.(filament.RunReapEvidenceStore)
+	if !ok {
+		return nil
+	}
+	return store.SetRunReapedUnproven(ctx, env.Tenant, env.Run, false)
+}
+
+// unprovenReap reports whether data is the reaper's failure of a run whose
+// worker no dispatcher could prove stopped.
+func unprovenReap(data any) bool {
+	d, ok := data.(events.RunFailedEvent)
+	return ok && d.Unproven
+}
+
+// workerReported reports whether a run has left the running states, by its
+// worker's outcome or a command, so a reaper that saw it running is out of
+// date.
+func workerReported(status filament.RunStatus) bool {
+	switch status {
+	case filament.RunCompleted, filament.RunFailed, filament.RunCanceled, filament.RunPaused, filament.RunPartial:
+		return true
+	}
+	return false
+}
+
+// publishRefusal tells a client tailing the run that the tracker folded its
+// late outcome as failed. It reuses the outcome's envelope, so a fold
+// redelivered after the publish repeats the same message.
+func (m *Module) publishRefusal(ctx context.Context, outcome events.Fact, refusal string) error {
+	if m.bus == nil {
+		return nil
+	}
+	if err := events.Emit(ctx, m.bus, events.RunOutcomeRefused, outcome.Envelope, events.RunOutcomeRefusedEvent{Outcome: outcome.Name, Error: refusal}); err != nil {
+		return fmt.Errorf("tracker: publish %s for run %q: %w", events.RunOutcomeRefused.Name(), outcome.Run, err)
+	}
+	return nil
+}
+
+// streamLoader is the part of filament.ReplicationStreamStore the tracker reads.
+type streamLoader interface {
+	LoadReplicationStream(ctx context.Context, id string) (filament.ReplicationStream, error)
+}
+
+// refuseOutcome fails a run that committed a position on a retired
+// replication stream. A stream is retired only once no run that may execute
+// holds it, so this is a run the reaper failed while its worker was still
+// executing, which then finished. Its rows may be in the sink, but no later
+// run resumes from them, so the run cannot report completed or paused, and a
+// paused run must not be resumed onto a stream that is gone. refused names the
+// resources whose position the store turned down.
+func refuseOutcome(r *filament.RunState, refused []string) {
+	r.Status = filament.RunFailed
+	r.Error = "replication stream retired before the run's position was saved; the next run starts a new stream"
+	if len(refused) != 0 {
+		r.Error = fmt.Sprintf("replication stream retired before the position for %s was saved; the next run starts a new stream",
+			strings.Join(refused, ", "))
+	}
+	for _, name := range refused {
+		rs := resourceRef(r, name)
+		rs.Status = filament.RunFailed
+		rs.Error = r.Error
+	}
 }
 
 // evictRun drops the run's accumulator entries once it is terminal, so the
 // maps don't grow with every run the process ever tracked.
-func (m *Module) evictRun(run filament.RunID) {
+func (m *Module) evictRun(run filament.RunID, keepHold bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !keepHold {
+		delete(m.held, run)
+		m.evictCheckpointsLocked(run)
+	}
+	for key := range m.modes {
+		if key.run == run {
+			delete(m.modes, key)
+		}
+	}
+	for key := range m.folds {
+		if key.run == run {
+			delete(m.folds, key)
+		}
+	}
+}
+
+// evictCheckpointsLocked drops cursors and checkpoint bookkeeping under m.mu.
+// The periodic sweep leaves any newer pending batch totals to the fact pump.
+func (m *Module) evictCheckpointsLocked(run filament.RunID) {
 	for key := range m.cp {
 		if key.run == run {
 			delete(m.cp, key)
@@ -592,16 +863,6 @@ func (m *Module) evictRun(run filament.RunID) {
 		}
 	}
 	delete(m.every, run)
-	for key := range m.modes {
-		if key.run == run {
-			delete(m.modes, key)
-		}
-	}
-	for key := range m.folds {
-		if key.run == run {
-			delete(m.folds, key)
-		}
-	}
 }
 
 // discardResource drops a resource's tentative progress after its sink writes
@@ -790,8 +1051,10 @@ func (m *Module) flushResource(ctx context.Context, tenant filament.TenantID, ru
 // flushRunFor persists every accumulated cursor for the run. Incremental and CDC
 // cursors become durable only after a terminal fact proves the worker reached a
 // committed pause/completion boundary; other cursor modes retain their existing
-// attempt-local resume behavior.
-func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason) error {
+// attempt-local resume behavior. It returns, sorted, the resources whose
+// position the store refused because the run's replication stream was retired.
+// Redelivering the fact cannot save those, so they are not errors.
+func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run filament.RunID, promoteCommitGated bool, reason checkpointReason) ([]string, error) {
 	m.mu.Lock()
 	pending := make(map[string]filament.Checkpoint)
 	for key, cp := range m.cp {
@@ -806,8 +1069,20 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 	persisted := 0
 	failed := 0
 	var failures []error
+	var retired []string
 	for resource, cp := range pending {
 		wrote, err := m.persistCheckpoint(ctx, tenant, run, cp, promoteCommitGated, reason)
+		if errors.Is(err, filament.ErrStreamRetired) {
+			retired = append(retired, resource)
+			if m.log != nil {
+				m.log.Warn("position not saved; the run's replication stream was retired",
+					filament.Field{Key: "event.name", Value: "tracker.checkpoint.stream_retired"},
+					filament.Field{Key: "run_id", Value: string(run)},
+					filament.Field{Key: "resource_name", Value: resource},
+					filament.Field{Key: "error", Value: err.Error()})
+			}
+			continue
+		}
 		if err != nil {
 			failed++
 			failures = append(failures, fmt.Errorf("persist checkpoint for resource %q (%s): %w", resource, reason, err))
@@ -824,11 +1099,13 @@ func (m *Module) flushRunFor(ctx context.Context, tenant filament.TenantID, run 
 			filament.Field{Key: "promote_commit_gated", Value: promoteCommitGated},
 			filament.Field{Key: "pending_checkpoints", Value: len(pending)},
 			filament.Field{Key: "persisted_checkpoints", Value: persisted},
-			filament.Field{Key: "deferred_checkpoints", Value: len(pending) - persisted - failed},
+			filament.Field{Key: "deferred_checkpoints", Value: len(pending) - persisted - failed - len(retired)},
 			filament.Field{Key: "failed_checkpoints", Value: failed},
+			filament.Field{Key: "refused_checkpoints", Value: len(retired)},
 		)
 	}
-	return errors.Join(failures...)
+	slices.Sort(retired)
+	return retired, errors.Join(failures...)
 }
 
 // cadence is the run's CheckpointEvery (cached; default when unset).

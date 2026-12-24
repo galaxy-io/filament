@@ -36,11 +36,14 @@ WHERE tenant_id = @tenant_id
   AND resource_name = @resource_name;
 
 -- name: SaveStreamResourceCheckpoint :execrows
+-- A retired stream (status 1) takes no position: no later run would resume from
+-- it, and saving one would displace its successor's.
 WITH locked_stream AS MATERIALIZED (
   SELECT s.id
   FROM replication_streams AS s
   WHERE s.id = @replication_stream_id
     AND s.tenant_id = @tenant_id
+    AND s.status <> 1
   FOR UPDATE
 ), target AS MATERIALIZED (
   SELECT r.id, r.status

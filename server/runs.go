@@ -302,7 +302,18 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 			return nil
 		}
 	}
+	return a.tailLive(ctx, tenant, run, sub, send)
+}
 
+// tailLive streams the run's facts until it reports the run's terminal
+// outcome, as the tracker stores it.
+func (a *Server) tailLive(
+	ctx context.Context,
+	tenant filament.TenantID,
+	run filament.RunID,
+	sub eventbus.Subscription,
+	send func(*ingestionv1.TailRunResponse) error,
+) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -327,12 +338,29 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 			if err != nil {
 				continue
 			}
-			switch f.Data.(type) {
-			case events.RunCompletedEvent, events.RunFailedEvent, events.RunPausedEvent, events.RunCanceledEvent, events.RunPartialEvent:
+			if f.Name == events.RunOutcomeRefused.Name() {
+				// The tracker refused a late outcome, which may reach this
+				// subscriber after the refusal, and stored the run failed.
+				state, err := a.awaitTerminalPersisted(ctx, tenant, run)
+				if err != nil {
+					return err
+				}
+				return send(tailResponse(runSnapshotEvent(state, false)))
+			}
+			if want, terminal := terminalFactRunStatus(f.Data); terminal {
 				// The client acts on the terminal event the moment it arrives,
 				// so it must not leave before the tracker has persisted it.
-				if err := a.awaitTerminalPersisted(ctx, tenant, run); err != nil {
+				state, err := a.awaitTerminalPersisted(ctx, tenant, run)
+				if err != nil {
 					return err
+				}
+				if state.Status != want && commitOutcome(f.Data) {
+					return a.tailLateOutcome(ctx, f, msg.Seq(), want, sub, send)
+				}
+				if unprovenReap(f.Data) {
+					// The tracker skips a reap that reaches a run its worker
+					// already ended, so the run keeps the stored outcome.
+					return send(tailResponse(runSnapshotEvent(state, false)))
 				}
 				return send(tailResponse(eventToProto(f, false)))
 			}
@@ -343,22 +371,113 @@ func (a *Server) TailRun(ctx context.Context, req *connect.Request[ingestionv1.T
 	}
 }
 
-func (a *Server) awaitTerminalPersisted(ctx context.Context, tenant filament.TenantID, run filament.RunID) error {
+func (a *Server) awaitTerminalPersisted(ctx context.Context, tenant filament.TenantID, run filament.RunID) (filament.RunState, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		state, ok, err := a.loadRunSnapshot(ctx, tenant, run)
 		if err != nil {
-			return connect.NewError(connect.CodeInternal, err)
+			return filament.RunState{}, connect.NewError(connect.CodeInternal, err)
 		}
 		if ok && runStatusTerminal(state.Status) {
-			return nil
+			return state, nil
 		}
+		select {
+		case <-ctx.Done():
+			return state, nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// tailLateOutcome answers a completion or committed pause that reached a run
+// already stored with another outcome, as a reaped run's own outcome does. The
+// tracker either stores the requested status or records the refused message's
+// sequence alongside the failed status. The stored decision is sufficient
+// even when delivery of run.outcome_refused fails.
+func (a *Server) tailLateOutcome(
+	ctx context.Context,
+	outcome events.Fact,
+	seq uint64,
+	want filament.RunStatus,
+	sub eventbus.Subscription,
+	send func(*ingestionv1.TailRunResponse) error,
+) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	messages := sub.C()
+	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			state, ok, err := a.loadRunSnapshot(ctx, outcome.Tenant, outcome.Run)
+			if err != nil {
+				return connect.NewError(connect.CodeInternal, err)
+			}
+			if ok && state.Status == want {
+				return send(tailResponse(eventToProto(outcome, false)))
+			}
+			if ok && state.Status == filament.RunFailed && seq != 0 && state.RefusedOutcomeSeq == seq {
+				return send(tailResponse(runSnapshotEvent(state, false)))
+			}
+		case msg, ok := <-messages:
+			if !ok {
+				messages = nil
+				continue
+			}
+			f, err := events.Decode(msg)
+			_ = msg.Ack()
+			refusal, refused := f.Data.(events.RunOutcomeRefusedEvent)
+			if err != nil || !refused || refusal.Outcome != outcome.Name || f.Seq != outcome.Seq || !f.At.Equal(outcome.At) {
+				continue
+			}
+			// An older tracker announces its decision on the bus without a stored sequence.
+			state, ok, err := a.loadRunSnapshot(ctx, outcome.Tenant, outcome.Run)
+			if err != nil {
+				return connect.NewError(connect.CodeInternal, err)
+			}
+			if ok && state.Status == filament.RunFailed && (state.RefusedOutcomeSeq == 0 || state.RefusedOutcomeSeq == seq) {
+				return send(tailResponse(runSnapshotEvent(state, false)))
+			}
 		}
+	}
+}
+
+// commitOutcome reports whether a terminal fact commits a position, which the
+// tracker refuses on a retired replication stream.
+func commitOutcome(data any) bool {
+	switch d := data.(type) {
+	case events.RunCompletedEvent:
+		return true
+	case events.RunPausedEvent:
+		return d.Committed
+	}
+	return false
+}
+
+// unprovenReap reports whether a terminal fact is the reaper's failure of a run
+// whose worker no dispatcher could prove stopped.
+func unprovenReap(data any) bool {
+	d, ok := data.(events.RunFailedEvent)
+	return ok && d.Unproven
+}
+
+// terminalFactRunStatus is the status a terminal fact reports.
+func terminalFactRunStatus(data any) (filament.RunStatus, bool) {
+	switch data.(type) {
+	case events.RunCompletedEvent:
+		return filament.RunCompleted, true
+	case events.RunFailedEvent:
+		return filament.RunFailed, true
+	case events.RunPausedEvent:
+		return filament.RunPaused, true
+	case events.RunCanceledEvent:
+		return filament.RunCanceled, true
+	case events.RunPartialEvent:
+		return filament.RunPartial, true
+	default:
+		return 0, false
 	}
 }
 

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -97,5 +98,65 @@ func TestAcknowledgeDurableChangesAtRunStart(t *testing.T) {
 
 	if len(src.acknowledged) != 2 {
 		t.Fatalf("acknowledged = %v, want both route cursors", src.acknowledged)
+	}
+}
+
+// retiringStore holds a run's stream, retired, beside its checkpoints.
+type retiringStore struct {
+	*sqlite.Store
+	filament.ReplicationStreamStore
+}
+
+func (retiringStore) LoadReplicationStream(_ context.Context, id string) (filament.ReplicationStream, error) {
+	return filament.ReplicationStream{ID: id, Status: filament.ReplicationStreamRetired}, nil
+}
+
+// The store refuses a position on a retired stream, so a run that committed
+// after its stream was retired stops waiting for one instead of holding its
+// source until the wait times out.
+func TestWaitForDurableStreamCheckpointsStopsOnARetiredStream(t *testing.T) {
+	store := retiringStore{Store: sqlite.NewMemory()}
+	spec := ackTestSpec()
+	spec.ReplicationStream = &filament.StreamRef{ID: "stream", Generation: 1}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := waitForDurableStreamCheckpoints(ctx, store, spec, map[string]filament.Checkpoint{
+		"users": checkpoint.NewStreamDelta("users", "0/20", 4),
+	})
+	if !errors.Is(err, filament.ErrStreamRetired) {
+		t.Fatalf("err = %v, want the retired stream", err)
+	}
+}
+
+// unreadableStreamStore cannot read the run's stream.
+type unreadableStreamStore struct {
+	*sqlite.Store
+	filament.ReplicationStreamStore
+}
+
+func (unreadableStreamStore) LoadReplicationStream(context.Context, string) (filament.ReplicationStream, error) {
+	return filament.ReplicationStream{}, errors.New("store is down")
+}
+
+// A stream that cannot be read is not known to be retired, so the wait keeps
+// polling for the promotion until its bound.
+func TestWaitForDurableStreamCheckpointsKeepsWaitingThroughAReadError(t *testing.T) {
+	store := unreadableStreamStore{Store: sqlite.NewMemory()}
+	spec := ackTestSpec()
+	spec.ReplicationStream = &filament.StreamRef{ID: "stream", Generation: 1}
+	target := checkpoint.NewStreamDelta("users", "0/20", 4)
+	key, _ := spec.ResourceCheckpointKey("users")
+	promoted := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		promoted <- store.SaveResourceCheckpoint(context.Background(), spec.Tenant, filament.ResourceCheckpointState{Key: key, Run: spec.Run, Checkpoint: target})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := waitForDurableStreamCheckpoints(ctx, store, spec, map[string]filament.Checkpoint{"users": target}); err != nil {
+		t.Fatalf("err = %v, want the promotion seen past the failed read", err)
+	}
+	if err := <-promoted; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -51,6 +51,13 @@ func slotHeldByPeer(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "55006"
 }
 
+// slotMissing reports whether a server error is PostgreSQL saying the slot
+// does not exist (SQLSTATE 42704), as when another client dropped it first.
+func slotMissing(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42704"
+}
+
 // untilSlotReleased runs op until it stops reporting errSlotHeld or
 // slotReleaseWait elapses, returning op's last error.
 func untilSlotReleased(ctx context.Context, op func() error) error {
@@ -155,8 +162,9 @@ type replicationSlotState struct {
 
 // ExtractChanges replays pgoutput row changes for the selected tables. The
 // publication is created/expanded by default; set manage_publication=false when
-// database administration owns it instead. A slot is never dropped automatically:
-// its stable identity is what makes a later catch-up lossless.
+// database administration owns it instead. Extraction never drops the slot: its
+// stable identity is what makes a later catch-up lossless. Only
+// CleanupReplicationStream releases it, once its stream is retired.
 //
 //nolint:gocyclo,funlen // Complex replication protocol handling; refactor deferred.
 func (s *Source) ExtractChanges(ctx context.Context, sink arrowbatch.Inlet, opts filament.ChangeExtractOpts) error {

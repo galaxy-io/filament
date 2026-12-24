@@ -35,7 +35,7 @@ var File_worker_v1_service_proto protoreflect.FileDescriptor
 
 const file_worker_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x17worker/v1/service.proto\x12\tworker.v1\x1a\x1aworker/v1/connectors.proto\x1a\x1bworker/v1/replication.proto\x1a\x19worker/v1/resources.proto2\xb7\x04\n" +
+	"\x17worker/v1/service.proto\x12\tworker.v1\x1a\x1aworker/v1/connectors.proto\x1a\x1bworker/v1/replication.proto\x1a\x19worker/v1/resources.proto2\xac\x05\n" +
 	"\rWorkerService\x12C\n" +
 	"\bDescribe\x12\x1a.worker.v1.DescribeRequest\x1a\x1b.worker.v1.DescribeResponse\x12C\n" +
 	"\bValidate\x12\x1a.worker.v1.ValidateRequest\x1a\x1b.worker.v1.ValidateResponse\x12U\n" +
@@ -43,25 +43,28 @@ const file_worker_v1_service_proto_rawDesc = "" +
 	"\bDiscover\x12\x1a.worker.v1.DiscoverRequest\x1a\x1b.worker.v1.DiscoverResponse\x12@\n" +
 	"\aInspect\x12\x19.worker.v1.InspectRequest\x1a\x1a.worker.v1.InspectResponse\x12R\n" +
 	"\rPreviewSchema\x12\x1f.worker.v1.PreviewSchemaRequest\x1a .worker.v1.PreviewSchemaResponse\x12j\n" +
-	"\x15PlanReplicationStream\x12'.worker.v1.PlanReplicationStreamRequest\x1a(.worker.v1.PlanReplicationStreamResponseB\x98\x01\n" +
+	"\x15PlanReplicationStream\x12'.worker.v1.PlanReplicationStreamRequest\x1a(.worker.v1.PlanReplicationStreamResponse\x12s\n" +
+	"\x18CleanupReplicationStream\x12*.worker.v1.CleanupReplicationStreamRequest\x1a+.worker.v1.CleanupReplicationStreamResponseB\x98\x01\n" +
 	"\rcom.worker.v1B\fServiceProtoP\x01Z4github.com/galaxy-io/filament/api/worker/v1;workerv1\xa2\x02\x03WXX\xaa\x02\tWorker.V1\xca\x02\tWorker\\V1\xe2\x02\x15Worker\\V1\\GPBMetadata\xea\x02\n" +
 	"Worker::V1b\x06proto3"
 
 var file_worker_v1_service_proto_goTypes = []any{
-	(*DescribeRequest)(nil),               // 0: worker.v1.DescribeRequest
-	(*ValidateRequest)(nil),               // 1: worker.v1.ValidateRequest
-	(*TestConnectionRequest)(nil),         // 2: worker.v1.TestConnectionRequest
-	(*DiscoverRequest)(nil),               // 3: worker.v1.DiscoverRequest
-	(*InspectRequest)(nil),                // 4: worker.v1.InspectRequest
-	(*PreviewSchemaRequest)(nil),          // 5: worker.v1.PreviewSchemaRequest
-	(*PlanReplicationStreamRequest)(nil),  // 6: worker.v1.PlanReplicationStreamRequest
-	(*DescribeResponse)(nil),              // 7: worker.v1.DescribeResponse
-	(*ValidateResponse)(nil),              // 8: worker.v1.ValidateResponse
-	(*TestConnectionResponse)(nil),        // 9: worker.v1.TestConnectionResponse
-	(*DiscoverResponse)(nil),              // 10: worker.v1.DiscoverResponse
-	(*InspectResponse)(nil),               // 11: worker.v1.InspectResponse
-	(*PreviewSchemaResponse)(nil),         // 12: worker.v1.PreviewSchemaResponse
-	(*PlanReplicationStreamResponse)(nil), // 13: worker.v1.PlanReplicationStreamResponse
+	(*DescribeRequest)(nil),                  // 0: worker.v1.DescribeRequest
+	(*ValidateRequest)(nil),                  // 1: worker.v1.ValidateRequest
+	(*TestConnectionRequest)(nil),            // 2: worker.v1.TestConnectionRequest
+	(*DiscoverRequest)(nil),                  // 3: worker.v1.DiscoverRequest
+	(*InspectRequest)(nil),                   // 4: worker.v1.InspectRequest
+	(*PreviewSchemaRequest)(nil),             // 5: worker.v1.PreviewSchemaRequest
+	(*PlanReplicationStreamRequest)(nil),     // 6: worker.v1.PlanReplicationStreamRequest
+	(*CleanupReplicationStreamRequest)(nil),  // 7: worker.v1.CleanupReplicationStreamRequest
+	(*DescribeResponse)(nil),                 // 8: worker.v1.DescribeResponse
+	(*ValidateResponse)(nil),                 // 9: worker.v1.ValidateResponse
+	(*TestConnectionResponse)(nil),           // 10: worker.v1.TestConnectionResponse
+	(*DiscoverResponse)(nil),                 // 11: worker.v1.DiscoverResponse
+	(*InspectResponse)(nil),                  // 12: worker.v1.InspectResponse
+	(*PreviewSchemaResponse)(nil),            // 13: worker.v1.PreviewSchemaResponse
+	(*PlanReplicationStreamResponse)(nil),    // 14: worker.v1.PlanReplicationStreamResponse
+	(*CleanupReplicationStreamResponse)(nil), // 15: worker.v1.CleanupReplicationStreamResponse
 }
 var file_worker_v1_service_proto_depIdxs = []int32{
 	0,  // 0: worker.v1.WorkerService.Describe:input_type -> worker.v1.DescribeRequest
@@ -71,15 +74,17 @@ var file_worker_v1_service_proto_depIdxs = []int32{
 	4,  // 4: worker.v1.WorkerService.Inspect:input_type -> worker.v1.InspectRequest
 	5,  // 5: worker.v1.WorkerService.PreviewSchema:input_type -> worker.v1.PreviewSchemaRequest
 	6,  // 6: worker.v1.WorkerService.PlanReplicationStream:input_type -> worker.v1.PlanReplicationStreamRequest
-	7,  // 7: worker.v1.WorkerService.Describe:output_type -> worker.v1.DescribeResponse
-	8,  // 8: worker.v1.WorkerService.Validate:output_type -> worker.v1.ValidateResponse
-	9,  // 9: worker.v1.WorkerService.TestConnection:output_type -> worker.v1.TestConnectionResponse
-	10, // 10: worker.v1.WorkerService.Discover:output_type -> worker.v1.DiscoverResponse
-	11, // 11: worker.v1.WorkerService.Inspect:output_type -> worker.v1.InspectResponse
-	12, // 12: worker.v1.WorkerService.PreviewSchema:output_type -> worker.v1.PreviewSchemaResponse
-	13, // 13: worker.v1.WorkerService.PlanReplicationStream:output_type -> worker.v1.PlanReplicationStreamResponse
-	7,  // [7:14] is the sub-list for method output_type
-	0,  // [0:7] is the sub-list for method input_type
+	7,  // 7: worker.v1.WorkerService.CleanupReplicationStream:input_type -> worker.v1.CleanupReplicationStreamRequest
+	8,  // 8: worker.v1.WorkerService.Describe:output_type -> worker.v1.DescribeResponse
+	9,  // 9: worker.v1.WorkerService.Validate:output_type -> worker.v1.ValidateResponse
+	10, // 10: worker.v1.WorkerService.TestConnection:output_type -> worker.v1.TestConnectionResponse
+	11, // 11: worker.v1.WorkerService.Discover:output_type -> worker.v1.DiscoverResponse
+	12, // 12: worker.v1.WorkerService.Inspect:output_type -> worker.v1.InspectResponse
+	13, // 13: worker.v1.WorkerService.PreviewSchema:output_type -> worker.v1.PreviewSchemaResponse
+	14, // 14: worker.v1.WorkerService.PlanReplicationStream:output_type -> worker.v1.PlanReplicationStreamResponse
+	15, // 15: worker.v1.WorkerService.CleanupReplicationStream:output_type -> worker.v1.CleanupReplicationStreamResponse
+	8,  // [8:16] is the sub-list for method output_type
+	0,  // [0:8] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name

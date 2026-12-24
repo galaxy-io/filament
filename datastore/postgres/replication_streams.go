@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,6 +17,11 @@ import (
 	"github.com/galaxy-io/filament/internal/continuity"
 	"github.com/galaxy-io/filament/streamkit"
 )
+
+// abandonedStreamAge is how long a bounded stream may go without a saved
+// position before admission replaces it. The release sweep waits for a route to
+// fall quiet, which a route that fails on every run may never do.
+const abandonedStreamAge = 10 * time.Minute
 
 // ReviewReplicationStream previews a route without retiring its generation.
 // Admission repeats the comparison under the pipeline lock.
@@ -38,8 +44,10 @@ func activeStream(ctx context.Context, q *sqlcgen.Queries, desired filament.Repl
 	return replicationStreamFromRow(row)
 }
 
-// ResolveReplicationStream reuses a compatible stream or atomically replaces
-// the reviewed generation after explicit confirmation.
+// ResolveReplicationStream reuses a compatible stream that is not abandoned.
+// It replaces an abandoned one, and the reviewed generation after explicit
+// confirmation, by retiring it and creating the caller-supplied stream as the
+// next generation atomically.
 func (s *Store) ResolveReplicationStream(ctx context.Context, desired filament.ReplicationStream) (filament.ReplicationStream, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -89,23 +97,41 @@ func resolveReplicationStream(ctx context.Context, q *sqlcgen.Queries, desired f
 	if current.ID != "" {
 		review := continuity.Evaluate(current, desired)
 		if review == nil {
-			if current.ContinuityFingerprint != desired.ContinuityFingerprint {
-				if err := q.UpgradeStreamFingerprint(ctx, sqlcgen.UpgradeStreamFingerprintParams{TenantID: string(desired.Tenant), StreamID: current.ID, Fingerprint: desired.ContinuityFingerprint}); err != nil {
-					return filament.ReplicationStream{}, err
-				}
-				current.ContinuityFingerprint = desired.ContinuityFingerprint
+			// An abandoned stream is held by no run, so it is replaced without
+			// a review. A checkpoint save locks the stream and not the
+			// pipeline, so lock the stream too: a position saved before the
+			// check keeps the stream, and one saved after finds it retired.
+			if _, err := q.LockReplicationStream(ctx, sqlcgen.LockReplicationStreamParams{
+				ReplicationStreamID: current.ID, TenantID: string(desired.Tenant),
+			}); err != nil {
+				return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: lock replication stream: %w", err)
 			}
-			return current, nil
-		}
-		if desired.NewGenerationToken != review.Token {
-			return filament.ReplicationStream{}, review
-		}
-		live, err := q.StreamHasLiveRun(ctx, sqlcgen.StreamHasLiveRunParams{StreamID: current.ID, TenantID: string(desired.Tenant)})
-		if err != nil {
-			return filament.ReplicationStream{}, err
-		}
-		if live {
-			return filament.ReplicationStream{}, fmt.Errorf("%w: stop the current stream before starting a new generation", filament.ErrRunOverlap)
+			abandoned, err := q.ReplicationStreamAbandoned(ctx, sqlcgen.ReplicationStreamAbandonedParams{
+				ReplicationStreamID: current.ID, AgeUs: abandonedStreamAge.Microseconds(),
+			})
+			if err != nil {
+				return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: inspect replication stream progress: %w", err)
+			}
+			if !abandoned {
+				if current.ContinuityFingerprint != desired.ContinuityFingerprint {
+					if err := q.UpgradeStreamFingerprint(ctx, sqlcgen.UpgradeStreamFingerprintParams{TenantID: string(desired.Tenant), StreamID: current.ID, Fingerprint: desired.ContinuityFingerprint}); err != nil {
+						return filament.ReplicationStream{}, err
+					}
+					current.ContinuityFingerprint = desired.ContinuityFingerprint
+				}
+				return current, nil
+			}
+		} else {
+			if desired.NewGenerationToken != review.Token {
+				return filament.ReplicationStream{}, review
+			}
+			live, err := q.StreamHasLiveRun(ctx, sqlcgen.StreamHasLiveRunParams{StreamID: current.ID, TenantID: string(desired.Tenant)})
+			if err != nil {
+				return filament.ReplicationStream{}, err
+			}
+			if live {
+				return filament.ReplicationStream{}, fmt.Errorf("%w: stop the current stream before starting a new generation", filament.ErrRunOverlap)
+			}
 		}
 		if err := q.RetireReplicationStream(ctx, current.ID); err != nil {
 			return filament.ReplicationStream{}, fmt.Errorf("datastore/postgres: retire replication stream: %w", err)
@@ -155,15 +181,7 @@ func (s *Store) ListRetiredReplicationStreams(ctx context.Context, pipelineID, r
 	if err != nil {
 		return nil, fmt.Errorf("datastore/postgres: list retired replication streams: %w", err)
 	}
-	out := make([]filament.ReplicationStream, 0, len(rows))
-	for _, row := range rows {
-		stream, err := replicationStreamFromRow(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, stream)
-	}
-	return out, nil
+	return replicationStreamsFromRows(rows)
 }
 
 // MarkReplicationStreamCleaned removes a retired generation from subsequent
@@ -173,6 +191,109 @@ func (s *Store) MarkReplicationStreamCleaned(ctx context.Context, id string) err
 		return fmt.Errorf("datastore/postgres: mark replication stream %q cleaned: %w", id, err)
 	}
 	return nil
+}
+
+var (
+	_ filament.ReplicationStreamReleaseStore = (*Store)(nil)
+	_ filament.RunReapEvidenceStore          = (*Store)(nil)
+)
+
+// SetRunReapedUnproven records whether the reaper failed the run without proof
+// that its worker stopped.
+func (s *Store) SetRunReapedUnproven(ctx context.Context, tenant filament.TenantID, run filament.RunID, unproven bool) error {
+	if err := s.q.SetRunReapedUnproven(ctx, sqlcgen.SetRunReapedUnprovenParams{
+		ReapedUnproven: unproven, TenantID: string(tenant), RunID: string(run),
+	}); err != nil {
+		return fmt.Errorf("datastore/postgres: record reap evidence: %w", err)
+	}
+	return nil
+}
+
+// RetireReleasableReplicationStreams retires the streams no run can continue
+// from. Each candidate is checked again under the pipeline lock run admission
+// takes, so a run admitted meanwhile keeps its stream.
+func (s *Store) RetireReleasableReplicationStreams(ctx context.Context, filter filament.ReplicationStreamReleaseFilter) (int, error) {
+	params := sqlcgen.ListReleasableReplicationStreamsParams{
+		TenantID:           toText(string(filter.Tenant)),
+		SourceConnectionID: toText(filter.SourceConnectionID),
+		QuietUs:            filter.Quiet.Microseconds(),
+	}
+	candidates, err := s.q.ListReleasableReplicationStreams(ctx, params)
+	if err != nil {
+		return 0, fmt.Errorf("datastore/postgres: list releasable replication streams: %w", err)
+	}
+	retired := 0
+	var failures []error
+	for _, candidate := range candidates {
+		params.ReplicationStreamID = toText(candidate.ID)
+		ok, err := s.retireReleasable(ctx, candidate, params)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("datastore/postgres: retire replication stream %q: %w", candidate.ID, err))
+			continue
+		}
+		if ok {
+			retired++
+		}
+	}
+	return retired, errors.Join(failures...)
+}
+
+func (s *Store) retireReleasable(ctx context.Context, candidate *sqlcgen.ListReleasableReplicationStreamsRow, params sqlcgen.ListReleasableReplicationStreamsParams) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if _, err := q.LockPipelineForReplicationStreamRelease(ctx, sqlcgen.LockPipelineForReplicationStreamReleaseParams{
+		PipelineID: candidate.PipelineID, TenantID: candidate.TenantID,
+	}); err != nil {
+		return false, err
+	}
+	// A checkpoint save locks the stream, not the pipeline. Locking the stream
+	// before the check below keeps a stream whose position was just saved.
+	if _, err := q.LockReplicationStream(ctx, sqlcgen.LockReplicationStreamParams{
+		ReplicationStreamID: candidate.ID, TenantID: candidate.TenantID,
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // retired since it was listed
+	} else if err != nil {
+		return false, err
+	}
+	still, err := q.ListReleasableReplicationStreams(ctx, params)
+	if err != nil || len(still) == 0 {
+		return false, err
+	}
+	if err := q.RetireReplicationStream(ctx, candidate.ID); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ListUnreleasedReplicationStreams returns retired streams that no run is
+// using and whose consumer has not been released.
+func (s *Store) ListUnreleasedReplicationStreams(ctx context.Context, filter filament.ReplicationStreamReleaseFilter) ([]filament.ReplicationStream, error) {
+	rows, err := s.q.ListUnreleasedReplicationStreams(ctx, sqlcgen.ListUnreleasedReplicationStreamsParams{
+		TenantID: toText(string(filter.Tenant)), SourceConnectionID: toText(filter.SourceConnectionID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("datastore/postgres: list unreleased replication streams: %w", err)
+	}
+	return replicationStreamsFromRows(rows)
+}
+
+// ListConnectionReplicationStreams returns every stream on a source
+// connection whose consumer has not been released.
+func (s *Store) ListConnectionReplicationStreams(ctx context.Context, tenant filament.TenantID, connectionID string) ([]filament.ReplicationStream, error) {
+	rows, err := s.q.ListConnectionReplicationStreams(ctx, sqlcgen.ListConnectionReplicationStreamsParams{
+		TenantID: string(tenant), SourceConnectionID: connectionID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("datastore/postgres: list connection replication streams: %w", err)
+	}
+	return replicationStreamsFromRows(rows)
 }
 
 // ReconcileReplicationStreamResources records the complete desired membership
@@ -346,6 +467,18 @@ func replicationStreamFromRow(row *sqlcgen.ReplicationStream) (filament.Replicat
 		Error: row.Error.String, RetiredAt: fromTimestamptz(row.RetiredAt),
 		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 	}, nil
+}
+
+func replicationStreamsFromRows(rows []*sqlcgen.ReplicationStream) ([]filament.ReplicationStream, error) {
+	out := make([]filament.ReplicationStream, 0, len(rows))
+	for _, row := range rows {
+		stream, err := replicationStreamFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, stream)
+	}
+	return out, nil
 }
 
 func replicationStreamResourcesFromRows(rows []*sqlcgen.ReplicationStreamResource) ([]filament.ReplicationStreamResource, error) {

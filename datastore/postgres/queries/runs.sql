@@ -1,6 +1,6 @@
 -- name: SaveRun :execrows
-INSERT INTO runs (id, tenant_id, pipeline_id, pipeline_version_id, schedule_id, status, request, records, bytes, scheduled_at, requested_at, started_at, ended_at, error, cpu_seconds, memory_peak_bytes, updated_at)
-VALUES (@run_id, @tenant_id, nullif(@pipeline_id::text, '')::uuid, nullif(@pipeline_version_id::text, '')::uuid, nullif(@schedule_id::text, '')::uuid, @status, @request, @records, @bytes, @scheduled_at, @requested_at, @started_at, @ended_at, nullif(@error::text, ''), @cpu_seconds, @memory_peak_bytes, now())
+INSERT INTO runs (id, tenant_id, pipeline_id, pipeline_version_id, schedule_id, status, request, records, bytes, scheduled_at, requested_at, started_at, ended_at, error, cpu_seconds, memory_peak_bytes, refused_outcome_seq, updated_at)
+VALUES (@run_id, @tenant_id, nullif(@pipeline_id::text, '')::uuid, nullif(@pipeline_version_id::text, '')::uuid, nullif(@schedule_id::text, '')::uuid, @status, @request, @records, @bytes, @scheduled_at, @requested_at, @started_at, @ended_at, nullif(@error::text, ''), @cpu_seconds, @memory_peak_bytes, @refused_outcome_seq, now())
 ON CONFLICT (id) DO UPDATE SET
     pipeline_id = EXCLUDED.pipeline_id,
     pipeline_version_id = EXCLUDED.pipeline_version_id,
@@ -21,6 +21,7 @@ ON CONFLICT (id) DO UPDATE SET
     error = EXCLUDED.error,
     cpu_seconds = EXCLUDED.cpu_seconds,
     memory_peak_bytes = EXCLUDED.memory_peak_bytes,
+    refused_outcome_seq = EXCLUDED.refused_outcome_seq,
     updated_at = now()
 WHERE runs.tenant_id = EXCLUDED.tenant_id;
 
@@ -75,6 +76,7 @@ UPDATE runs SET
     ended_at = NULL,
     error = NULL,
     resume_command_seq = @resume_command_seq,
+    refused_outcome_seq = 0,
     updated_at = now()
 WHERE tenant_id = @tenant_id AND id = @run_id;
 
@@ -90,5 +92,12 @@ DELETE FROM runs WHERE tenant_id = @tenant_id AND pipeline_id = @pipeline_id AND
 DELETE FROM runs WHERE tenant_id = @tenant_id AND schedule_id = @schedule_id AND status = @status;
 
 -- name: LoadRun :one
-SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes, resume_command_seq
+SELECT id, tenant_id, coalesce(schedule_id::text, '')::text AS schedule_id, status, request, records, bytes, created_at, scheduled_at, requested_at, started_at, ended_at, updated_at, coalesce(error, '')::text AS error, cpu_seconds, memory_peak_bytes, resume_command_seq, refused_outcome_seq
 FROM runs WHERE tenant_id = @tenant_id AND id = @run_id;
+
+-- name: SetRunReapedUnproven :exec
+-- Leaves updated_at alone: the stream release sweep reads it as the time of
+-- the run's last change.
+-- A run that already has the value is not written.
+UPDATE runs SET reaped_unproven = @reaped_unproven
+WHERE tenant_id = @tenant_id AND id = @run_id AND reaped_unproven <> @reaped_unproven;

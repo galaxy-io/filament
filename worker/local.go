@@ -235,6 +235,25 @@ func (l local) PlanReplicationStream(_ context.Context, name string, req filamen
 	return planner.PlanReplicationStream(req)
 }
 
+func (l local) CleanupReplicationStream(ctx context.Context, name string, cfg filament.Config, stream filament.ReplicationStream) (bool, error) {
+	source, err := l.source(name)
+	if err != nil {
+		return false, err
+	}
+	cleaner, ok := source.(filament.ReplicationStreamCleaner)
+	if !ok {
+		return false, nil
+	}
+	if err := source.Configure(ctx, cfg); err != nil {
+		return false, rejected(err)
+	}
+	defer func() { _ = source.Teardown(context.WithoutCancel(ctx)) }()
+	if err := cleaner.CleanupReplicationStream(ctx, stream); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // configure resolves and configures a fresh source; the returned teardown
 // releases it.
 func (l local) configure(ctx context.Context, name string, cfg filament.Config) (filament.Source, func(), error) {

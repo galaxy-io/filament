@@ -7,6 +7,8 @@ package sqlcgen
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const bumpReplicationStreamMembershipRevision = `-- name: BumpReplicationStreamMembershipRevision :exec
@@ -187,6 +189,142 @@ func (q *Queries) GetReplicationStream(ctx context.Context, replicationStreamID 
 	return &i, err
 }
 
+const listConnectionReplicationStreams = `-- name: ListConnectionReplicationStreams :many
+SELECT id, tenant_id, pipeline_id, route_key, generation, source_connection_id, sink_connection_id, consumer_name, consumer_config, continuity_fingerprint, status, created_from_pipeline_version_id, error, retired_at, created_by_user_id, updated_by_user_id, deleted_by_user_id, created_at, updated_at, membership_revision, current_run_id, desired_state, desired_revision, run_spec, last_epoch
+FROM replication_streams
+WHERE tenant_id = $1
+  AND source_connection_id = $2
+  AND NOT (consumer_config @> '{"_filament_cleanup_complete": true}'::jsonb)
+ORDER BY pipeline_id, route_key, generation
+`
+
+type ListConnectionReplicationStreamsParams struct {
+	TenantID           string
+	SourceConnectionID string
+}
+
+// Every stream on a source connection whose consumer is not released, in any
+// state.
+func (q *Queries) ListConnectionReplicationStreams(ctx context.Context, arg ListConnectionReplicationStreamsParams) ([]*ReplicationStream, error) {
+	rows, err := q.db.Query(ctx, listConnectionReplicationStreams, arg.TenantID, arg.SourceConnectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ReplicationStream
+	for rows.Next() {
+		var i ReplicationStream
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.PipelineID,
+			&i.RouteKey,
+			&i.Generation,
+			&i.SourceConnectionID,
+			&i.SinkConnectionID,
+			&i.ConsumerName,
+			&i.ConsumerConfig,
+			&i.ContinuityFingerprint,
+			&i.Status,
+			&i.CreatedFromPipelineVersionID,
+			&i.Error,
+			&i.RetiredAt,
+			&i.CreatedByUserID,
+			&i.UpdatedByUserID,
+			&i.DeletedByUserID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MembershipRevision,
+			&i.CurrentRunID,
+			&i.DesiredState,
+			&i.DesiredRevision,
+			&i.RunSpec,
+			&i.LastEpoch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReleasableReplicationStreams = `-- name: ListReleasableReplicationStreams :many
+SELECT s.id, s.tenant_id, s.pipeline_id
+FROM replication_streams s
+JOIN pipelines p ON p.id = s.pipeline_id AND p.tenant_id = s.tenant_id
+JOIN connections c ON c.id = s.source_connection_id AND c.tenant_id = s.tenant_id
+WHERE s.status = 0
+  AND s.current_run_id IS NULL
+  AND ($1::uuid IS NULL OR s.id = $1)
+  AND CASE
+    WHEN $2::uuid IS NOT NULL THEN
+      s.tenant_id = $3::uuid AND s.source_connection_id = $2
+    ELSE p.is_deleted OR c.is_deleted OR NOT EXISTS (
+      SELECT 1
+      FROM replication_stream_resources m
+      JOIN pipeline_resource_checkpoints k ON k.replication_stream_resource_id = m.id
+      WHERE m.replication_stream_id = s.id AND m.status = 2
+    )
+  END
+  AND NOT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
+      AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
+      AND (r.status IN (0, 1)
+        OR ((r.status IN (5, 6) OR r.reaped_unproven) AND NOT (p.is_deleted OR c.is_deleted OR $2::uuid IS NOT NULL))
+        OR r.updated_at > now() - $4::bigint * interval '1 microsecond')
+  )
+ORDER BY s.id
+`
+
+type ListReleasableReplicationStreamsParams struct {
+	ReplicationStreamID pgtype.Text
+	SourceConnectionID  pgtype.Text
+	TenantID            pgtype.Text
+	QuietUs             int64
+}
+
+type ListReleasableReplicationStreamsRow struct {
+	ID         string
+	TenantID   string
+	PipelineID string
+}
+
+// Active bounded streams that no run can continue from: the pipeline or the
+// source connection is deleted, or no table has a saved position. With
+// source_connection_id set, every idle stream on that connection is
+// releasable, since the connection is going away. A stream with a run that may
+// still execute, or one that ran within the quiet period, is never listed. A
+// paused or partial run holds its stream only while it can still be resumed,
+// and so does a run the reaper failed without proof that its worker stopped.
+func (q *Queries) ListReleasableReplicationStreams(ctx context.Context, arg ListReleasableReplicationStreamsParams) ([]*ListReleasableReplicationStreamsRow, error) {
+	rows, err := q.db.Query(ctx, listReleasableReplicationStreams,
+		arg.ReplicationStreamID,
+		arg.SourceConnectionID,
+		arg.TenantID,
+		arg.QuietUs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListReleasableReplicationStreamsRow
+	for rows.Next() {
+		var i ListReleasableReplicationStreamsRow
+		if err := rows.Scan(&i.ID, &i.TenantID, &i.PipelineID); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReplicationStreamResources = `-- name: ListReplicationStreamResources :many
 SELECT id, replication_stream_id, tenant_id, resource_name, status, bootstrap_mode, bootstrap_config, schema_fingerprint, bootstrap_run_id, bootstrap_started_at, activated_at, retired_at, error, created_by_user_id, updated_by_user_id, deleted_by_user_id, created_at, updated_at
 FROM replication_stream_resources
@@ -235,12 +373,18 @@ func (q *Queries) ListReplicationStreamResources(ctx context.Context, replicatio
 
 const listRetiredReplicationStreamsForRoute = `-- name: ListRetiredReplicationStreamsForRoute :many
 SELECT id, tenant_id, pipeline_id, route_key, generation, source_connection_id, sink_connection_id, consumer_name, consumer_config, continuity_fingerprint, status, created_from_pipeline_version_id, error, retired_at, created_by_user_id, updated_by_user_id, deleted_by_user_id, created_at, updated_at, membership_revision, current_run_id, desired_state, desired_revision, run_spec, last_epoch
-FROM replication_streams
-WHERE pipeline_id = $1
-  AND route_key = $2
-  AND status = 1
-  AND NOT (consumer_config @> '{"_filament_cleanup_complete": true}'::jsonb)
-ORDER BY generation
+FROM replication_streams s
+WHERE s.pipeline_id = $1
+  AND s.route_key = $2
+  AND s.status = 1
+  AND NOT (s.consumer_config @> '{"_filament_cleanup_complete": true}'::jsonb)
+  AND NOT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
+      AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
+      AND r.reaped_unproven
+  )
+ORDER BY s.generation
 `
 
 type ListRetiredReplicationStreamsForRouteParams struct {
@@ -248,8 +392,90 @@ type ListRetiredReplicationStreamsForRouteParams struct {
 	RouteKey   string
 }
 
+// A retired stream that a run reaped without proof still holds is left until
+// that run reports, since its worker may still be reading the consumer.
 func (q *Queries) ListRetiredReplicationStreamsForRoute(ctx context.Context, arg ListRetiredReplicationStreamsForRouteParams) ([]*ReplicationStream, error) {
 	rows, err := q.db.Query(ctx, listRetiredReplicationStreamsForRoute, arg.PipelineID, arg.RouteKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ReplicationStream
+	for rows.Next() {
+		var i ReplicationStream
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.PipelineID,
+			&i.RouteKey,
+			&i.Generation,
+			&i.SourceConnectionID,
+			&i.SinkConnectionID,
+			&i.ConsumerName,
+			&i.ConsumerConfig,
+			&i.ContinuityFingerprint,
+			&i.Status,
+			&i.CreatedFromPipelineVersionID,
+			&i.Error,
+			&i.RetiredAt,
+			&i.CreatedByUserID,
+			&i.UpdatedByUserID,
+			&i.DeletedByUserID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MembershipRevision,
+			&i.CurrentRunID,
+			&i.DesiredState,
+			&i.DesiredRevision,
+			&i.RunSpec,
+			&i.LastEpoch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnreleasedReplicationStreams = `-- name: ListUnreleasedReplicationStreams :many
+SELECT id, tenant_id, pipeline_id, route_key, generation, source_connection_id, sink_connection_id, consumer_name, consumer_config, continuity_fingerprint, status, created_from_pipeline_version_id, error, retired_at, created_by_user_id, updated_by_user_id, deleted_by_user_id, created_at, updated_at, membership_revision, current_run_id, desired_state, desired_revision, run_spec, last_epoch
+FROM replication_streams s
+WHERE s.status = 1
+  AND NOT (s.consumer_config @> '{"_filament_cleanup_complete": true}'::jsonb)
+  AND ($1::uuid IS NULL
+       OR (s.tenant_id = $2::uuid AND s.source_connection_id = $1))
+  AND NOT EXISTS (
+    SELECT 1 FROM runs r
+    WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
+      AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
+      AND (r.status IN (0, 1)
+        OR (r.reaped_unproven
+          AND $1::uuid IS NULL
+          AND NOT EXISTS (SELECT 1 FROM pipelines p WHERE p.id = s.pipeline_id AND p.tenant_id = s.tenant_id AND p.is_deleted)
+          AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.id = s.source_connection_id AND c.tenant_id = s.tenant_id AND c.is_deleted)))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM stream_attempts a
+    WHERE a.stream_id = s.id AND (a.ended_at IS NULL OR a.termination = 'unproven')
+  )
+ORDER BY s.retired_at, s.id
+`
+
+type ListUnreleasedReplicationStreamsParams struct {
+	SourceConnectionID pgtype.Text
+	TenantID           pgtype.Text
+}
+
+// Retired streams whose consumer is still on the source. One that a run or a
+// live attempt may still be reading is left out. A retired stream cannot be
+// bound again, so a paused or partial run does not hold it. A run reaped
+// without proof that its worker stopped does, until its pipeline or source
+// connection is deleted, or the connection is being deleted.
+func (q *Queries) ListUnreleasedReplicationStreams(ctx context.Context, arg ListUnreleasedReplicationStreamsParams) ([]*ReplicationStream, error) {
+	rows, err := q.db.Query(ctx, listUnreleasedReplicationStreams, arg.SourceConnectionID, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +541,27 @@ func (q *Queries) LockPipelineForReplicationStream(ctx context.Context, arg Lock
 	return id, err
 }
 
+const lockPipelineForReplicationStreamRelease = `-- name: LockPipelineForReplicationStreamRelease :one
+SELECT id
+FROM pipelines
+WHERE id = $1
+  AND tenant_id = $2
+FOR UPDATE
+`
+
+type LockPipelineForReplicationStreamReleaseParams struct {
+	PipelineID string
+	TenantID   string
+}
+
+// The same row lock run admission takes, including deleted pipelines.
+func (q *Queries) LockPipelineForReplicationStreamRelease(ctx context.Context, arg LockPipelineForReplicationStreamReleaseParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockPipelineForReplicationStreamRelease, arg.PipelineID, arg.TenantID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockReplicationStream = `-- name: LockReplicationStream :one
 SELECT id
 FROM replication_streams
@@ -366,6 +613,42 @@ func (q *Queries) NextReplicationStreamGeneration(ctx context.Context, arg NextR
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const replicationStreamAbandoned = `-- name: ReplicationStreamAbandoned :one
+SELECT EXISTS (
+  SELECT 1 FROM replication_streams s
+  WHERE s.id = $1
+    AND s.current_run_id IS NULL
+    AND s.created_at < now() - $2::bigint * interval '1 microsecond'
+    AND NOT EXISTS (
+      SELECT 1
+      FROM replication_stream_resources m
+      JOIN pipeline_resource_checkpoints k ON k.replication_stream_resource_id = m.id
+      WHERE m.replication_stream_id = s.id AND m.status = 2
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM runs r
+      WHERE r.pipeline_id = s.pipeline_id AND r.tenant_id = s.tenant_id
+        AND coalesce(nullif(r.request->'ReplicationStream'->>'ID', ''), r.request->>'ReplicationStreamID') = s.id::text
+        AND (r.status IN (0, 1, 5, 6) OR r.reaped_unproven)
+    )
+)
+`
+
+type ReplicationStreamAbandonedParams struct {
+	ReplicationStreamID string
+	AgeUs               int64
+}
+
+// A bounded stream that has had time to save a position, never did, and that
+// no run holds, so nothing will read the log its consumer retains. A run the
+// reaper failed without proof that its worker stopped still holds it.
+func (q *Queries) ReplicationStreamAbandoned(ctx context.Context, arg ReplicationStreamAbandonedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, replicationStreamAbandoned, arg.ReplicationStreamID, arg.AgeUs)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const retireReplicationStream = `-- name: RetireReplicationStream :exec
