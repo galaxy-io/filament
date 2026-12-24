@@ -346,7 +346,9 @@ func TestRepairLeavesRefusedChangesToTheDecoder(t *testing.T) {
 		repair := &toastWindow{through: 0x100, touched: map[toastKey]bool{moved: true}, missing: 1, writers: map[uint32]struct{}{}}
 		return &walSession{decoder: run, repair: repair}, w
 	}
-	// apply takes a change as decodeEvent does: the repair, then the decoder.
+	// apply runs the TOAST repair, then the decoder. decodeEvent also runs
+	// checkLeaves after the decoder, which needs a source, so the leaf case
+	// records its refusal with checkLeaves before the change instead.
 	apply := func(s *walSession, change string) (bool, error) {
 		msg, err := pglogrepl.Parse([]byte(change))
 		if err != nil {
@@ -380,6 +382,7 @@ func TestRepairLeavesRefusedChangesToTheDecoder(t *testing.T) {
 	leaf := errors.New("replica identity index of partition public.t_1 leaves out primary-key column \"id\"")
 	for name, change := range map[string]string{"update": update, "key move with unchanged TOAST": toastMove} {
 		s, w := newSession('d', 1)
+		// The check that followed the RELATION message refused the leaf.
 		if err := s.decoder.checkLeaves(t.Context(), func(context.Context, string) (error, error) { return leaf, nil }); err != nil {
 			t.Fatal(err)
 		}
