@@ -292,6 +292,25 @@ func TestUnicodeColumnChangesAreCounted(t *testing.T) {
 	}
 }
 
+func TestMultilineUnicodeColumnChangesAreCounted(t *testing.T) {
+	tbl := cdcTestTable("id", "café")
+	tbl.cols[1].nullable = true
+	old := instance(t, "dbo_orders", "00000010000000000001", "id")
+	plan := readPlan{
+		inst:       &old,
+		uncaptured: []string{"café"},
+		nullBeforeAdd: nullableAddLSNs("dbo", "orders", old.start, []string{"café"}, tbl.cols, []ddlHistoryEntry{
+			{lsn: mustLSN(t, "00000018000000000001"), command: "ALTER TABLE dbo.orders ADD\n  a int,\n  café int NULL"},
+			{lsn: mustLSN(t, "00000019000000000001"), command: "ALTER TABLE dbo.orders DROP COLUMN\n  a,\n  café"},
+			{lsn: mustLSN(t, "00000020000000000001"), command: "ALTER TABLE [dbo].[orders] ADD [café] int NULL"},
+		}),
+	}
+	_, err := emitMissingTestRow(t, tbl, plan, mustLSN(t, "00000015000000000001"))
+	if err == nil || !strings.Contains(err.Error(), "the change's value for it is unknown") {
+		t.Fatalf("emit = %v, want the existing unknown-value error", err)
+	}
+}
+
 func TestNullableAddColumnNameMatchIsCaseSensitive(t *testing.T) {
 	tbl := cdcTestTable("id", "Added")
 	tbl.cols[1].nullable = true

@@ -855,7 +855,7 @@ func nullableAddPattern(schema, table, column string) *regexp.Regexp {
 func columnChangePattern(schema, table, column string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)^\s*ALTER\s+TABLE\s+` +
 		sqlIdentifierPattern(schema) + `\s*\.\s*` + sqlIdentifierPattern(table) +
-		`\s+(?:ADD|DROP(?:\s+COLUMN)?)\s+(?:.*,\s*)?` + sqlIdentifierPattern(column) + `(?:\s|,|;|$)`)
+		`\s+(?:ADD|DROP(?:\s+COLUMN)?)\s+(?:(?s:.*),\s*)?` + sqlIdentifierPattern(column) + `(?:\s|,|;|$)`)
 }
 
 var unquotedSQLIdentifier = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_$#@]*$`)
