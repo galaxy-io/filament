@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +12,8 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/checkpoint"
 	"github.com/galaxy-io/filament/datastore/sqlite"
+	"github.com/galaxy-io/filament/eventbus"
+	"github.com/galaxy-io/filament/eventbus/inproc"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/telemetry"
 )
@@ -432,8 +433,14 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 				t.Fatal(err)
 			}
 			runs := &runCounter{}
+			bus := inproc.New()
+			refusals, err := bus.Subscribe(events.SubjectPattern(events.RunOutcomeRefused), eventbus.SubOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = refusals.Close() }()
 			m := New()
-			m.ds = store
+			m.ds, m.bus = store, bus
 			m.mx = telemetry.New(runs)
 			if tt.cursor {
 				m.cp[ckKey{run: "run-a", resource: "users"}] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
@@ -461,6 +468,21 @@ func TestLateOutcomeOnARetiredStreamFoldsFailed(t *testing.T) {
 			}
 			if want := []string{tt.counted}; tt.counted == "" && len(runs.ended) != 0 || tt.counted != "" && !slices.Equal(runs.ended, want) {
 				t.Fatalf("runs counted %q, want %q", runs.ended, tt.counted)
+			}
+			select {
+			case msg := <-refusals.C():
+				f, err := events.Decode(msg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				refusal, _ := f.Data.(events.RunOutcomeRefusedEvent)
+				if tt.want != filament.RunFailed || refusal.Outcome != tt.fact.Name || refusal.Error != state.Error {
+					t.Fatalf("published refusal %+v for %s ending %v", refusal, tt.fact.Name, tt.want)
+				}
+			case <-time.After(50 * time.Millisecond):
+				if tt.want == filament.RunFailed {
+					t.Fatal("the refused outcome was not published")
+				}
 			}
 		})
 	}
@@ -493,65 +515,109 @@ func (noInstrument) Add(context.Context, float64, ...string)     {}
 func (noInstrument) Observe(context.Context, float64, ...string) {}
 func (noInstrument) Set(context.Context, float64, ...string)     {}
 
-// reapEvidenceStore records the reap evidence the tracker keeps.
+// reapEvidenceStore records the reap evidence the tracker keeps, and the order
+// of the writes that matter to it.
 type reapEvidenceStore struct {
 	*sqlite.Store
 	unproven map[filament.RunID]bool
+	writes   *[]string
 }
 
 func (s reapEvidenceStore) SetRunReapedUnproven(_ context.Context, _ filament.TenantID, run filament.RunID, unproven bool) error {
 	s.unproven[run] = unproven
+	*s.writes = append(*s.writes, fmt.Sprintf("hold=%v", unproven))
 	return nil
 }
 
+func (s reapEvidenceStore) SaveResourceCheckpoint(context.Context, filament.TenantID, filament.ResourceCheckpointState) error {
+	*s.writes = append(*s.writes, "position")
+	return nil
+}
+
+func (s reapEvidenceStore) LoadReplicationStream(_ context.Context, id string) (filament.ReplicationStream, error) {
+	return filament.ReplicationStream{ID: id, Tenant: "tenant", Status: filament.ReplicationStreamActive}, nil
+}
+
 // A reap without proof that the worker stopped holds the run's stream until
-// the run reports its own outcome. A proven reap holds nothing.
+// the run's own outcome has folded, its saved position included. A proven
+// reap holds nothing, and a reap that reaches a run its worker already ended
+// is stale.
 func TestReapEvidence(t *testing.T) {
 	envelope := events.Envelope{Tenant: "tenant", Run: "run-a"}
+	unproven := events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})
 	for _, tt := range []struct {
-		name  string
-		facts []events.Fact
-		want  map[filament.RunID]bool
+		name   string
+		cursor bool
+		facts  []events.Fact
+		held   bool
+		status filament.RunStatus
+		error  string
+		writes []string
 	}{
+		{name: "unproven reap", facts: []events.Fact{unproven}, held: true, status: filament.RunFailed, error: "reaped"},
 		{
-			name:  "unproven reap",
-			facts: []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true})},
-			want:  map[filament.RunID]bool{"run-a": true},
+			name:   "proven reap",
+			facts:  []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped"})},
+			status: filament.RunFailed, error: "reaped",
 		},
 		{
-			name:  "proven reap",
-			facts: []events.Fact{events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped"})},
-			want:  map[filament.RunID]bool{},
+			name:   "the run completes after an unproven reap",
+			cursor: true,
+			facts:  []events.Fact{unproven, events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})},
+			// A completion keeps the reaper's error text, as before.
+			status: filament.RunCompleted, error: "reaped",
+			// The position is saved before the hold ends.
+			writes: []string{"hold=true", "position", "hold=false"},
 		},
 		{
-			name: "the run reports after an unproven reap",
+			name: "a reap that reaches a run its worker failed",
 			facts: []events.Fact{
-				events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "reaped", Unproven: true}),
-				events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{}),
+				events.NewFact(events.RunFailed, envelope, events.RunFailedEvent{Error: "sink is down"}),
+				unproven,
 			},
-			want: map[filament.RunID]bool{"run-a": false},
+			status: filament.RunFailed, error: "sink is down",
 		},
 		{
-			name:  "an ordinary completion",
-			facts: []events.Fact{events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})},
-			want:  map[filament.RunID]bool{},
+			name:   "an ordinary completion",
+			facts:  []events.Fact{events.NewFact(events.RunCompleted, envelope, events.RunCompletedEvent{})},
+			status: filament.RunCompleted,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			store := reapEvidenceStore{Store: sqlite.NewMemory(), unproven: map[filament.RunID]bool{}}
-			if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning}); err != nil {
+			var writes []string
+			store := reapEvidenceStore{Store: sqlite.NewMemory(), unproven: map[filament.RunID]bool{}, writes: &writes}
+			request := filament.RunRequest{
+				PipelineID: "pipe", PipelineVersionID: "version-3", CheckpointRoute: "route/source/sink",
+				ReplicationStream: &filament.StreamRef{ID: "stream", Generation: 1},
+				IngestionTypes:    map[string]filament.IngestionType{"": filament.IngestionCDCMerge},
+			}
+			if err := store.SaveRun(ctx, filament.RunState{Run: "run-a", Tenant: "tenant", Status: filament.RunRunning, Request: request}); err != nil {
 				t.Fatal(err)
 			}
 			m := New()
 			m.ds = store
 			for _, f := range tt.facts {
+				if tt.cursor && f.Name == events.RunCompleted.Name() {
+					// Batches folded after the reap.
+					m.cp[ckKey{run: "run-a", resource: "users"}] = checkpoint.NewStreamDelta("users", "0/16B6C50", 8)
+				}
 				if err := m.apply(ctx, f); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if !maps.Equal(store.unproven, tt.want) {
-				t.Fatalf("unproven = %v, want %v", store.unproven, tt.want)
+			if store.unproven["run-a"] != tt.held {
+				t.Fatalf("held = %v, want %v", store.unproven["run-a"], tt.held)
+			}
+			state, err := store.LoadRun(ctx, "tenant", "run-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Status != tt.status || state.Error != tt.error {
+				t.Fatalf("run = %v %q, want %v %q", state.Status, state.Error, tt.status, tt.error)
+			}
+			if tt.writes != nil && !slices.Equal(writes, tt.writes) {
+				t.Fatalf("writes %v, want %v", writes, tt.writes)
 			}
 		})
 	}

@@ -120,6 +120,15 @@ type (
 	// executing. The tracker folds it into RunCanceled if the run is still
 	// requested, paused or partial, then publishes RunCanceled.
 	RunCancelCommandedEvent struct{}
+	// RunOutcomeRefusedEvent reports that the tracker folded a run's late
+	// completion or committed pause as failed, because the run's replication
+	// stream was retired before its position was saved. Outcome is the refused
+	// fact's name and Error the run's stored error. The tracker publishes it
+	// with the refused fact's envelope.
+	RunOutcomeRefusedEvent struct {
+		Outcome string `json:"outcome"`
+		Error   string `json:"error"`
+	}
 	// RunCommandSkippedEvent reports that the tracker folded a command whose
 	// run had moved to a status the command does not apply from. Command is
 	// the command fact's name and Status the run's status at the fold. The
@@ -315,6 +324,7 @@ var (
 	RunResumeCommanded = define[RunResumeCommandedEvent]("run.resume_commanded")
 	RunCancelCommanded = define[RunCancelCommandedEvent]("run.cancel_commanded")
 	RunCommandSkipped  = define[RunCommandSkippedEvent]("run.command_skipped")
+	RunOutcomeRefused  = define[RunOutcomeRefusedEvent]("run.outcome_refused")
 	Heartbeat          = define[HeartbeatEvent]("run.heartbeat")
 
 	ResourceStarted        = define[ResourceStartedEvent]("resource.started")

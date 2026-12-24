@@ -344,10 +344,17 @@ func (m *Module) apply(ctx context.Context, f events.Fact) error {
 }
 
 func (m *Module) applyWithSeq(ctx context.Context, f events.Fact, seq uint64) error {
-	env := f.Envelope
 	if skip, err := m.beforeFold(ctx, f); err != nil || skip {
 		return err
 	}
+	if err := m.applyFact(ctx, f, seq); err != nil {
+		return err
+	}
+	return m.afterFold(ctx, f)
+}
+
+func (m *Module) applyFact(ctx context.Context, f events.Fact, seq uint64) error {
+	env := f.Envelope
 	switch d := f.Data.(type) {
 	case events.RunStartedEvent:
 		return m.applyStarted(ctx, env)
@@ -554,11 +561,13 @@ func (m *Module) terminalExcept(
 	var labels runLabels
 	var recovered []events.ResourceTotal
 	alreadyFailed := false
+	var refusal string
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
 		alreadyFailed = r.Status == filament.RunFailed
 		fn(r)
 		if retired {
 			refuseOutcome(r, refused)
+			refusal = r.Error
 		}
 		for _, total := range totals {
 			if len(total.Conformed) == 0 {
@@ -575,6 +584,11 @@ func (m *Module) terminalExcept(
 	for _, total := range recovered {
 		for _, a := range total.Conformed {
 			m.mx.ValuesConformed(ctx, labels.pipeline, total.Resource, a.Rule, a.Action, a.Values)
+		}
+	}
+	if retired {
+		if err := m.publishRefusal(ctx, env, status, refusal); err != nil {
+			return err
 		}
 	}
 	switch {
@@ -622,41 +636,82 @@ func (m *Module) reapedOnRetiredStream(ctx context.Context, tenant filament.Tena
 	return stream.Tenant == tenant && stream.Status == filament.ReplicationStreamRetired, nil
 }
 
-// beforeFold drops a stale command outcome, and keeps the reap evidence of a
-// terminal fact, before the fact folds.
+// beforeFold drops a stale outcome, and records an unproven reap before it
+// folds, so the run's stream is held from the moment the run turns failed.
 func (m *Module) beforeFold(ctx context.Context, f events.Fact) (skip bool, err error) {
 	if stale, err := m.staleOutcome(ctx, f); err != nil || stale {
 		return stale, err
 	}
-	if _, terminal := terminalFactStatus(f.Data); terminal {
-		return false, m.recordReapEvidence(ctx, f)
+	if !unprovenReap(f.Data) {
+		return false, nil
+	}
+	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
+	if errors.Is(err, filament.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// The reaper read the run before it ended. A reap that reaches a run its
+	// worker has since ended is stale: it would replace the worker's outcome
+	// and hold a stream that no worker will report on again.
+	if workerReported(state.Status) {
+		return true, nil
+	}
+	if store, ok := m.ds.(filament.RunReapEvidenceStore); ok {
+		return false, store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, true)
 	}
 	return false, nil
 }
 
-// recordReapEvidence keeps the store's record of runs the reaper failed without
-// proof that their worker stopped, which holds their replication stream. The
-// reaper's unproven failure sets it. The run's own outcome after a failure
-// clears it, since the worker that sends one has finished the run.
-func (m *Module) recordReapEvidence(ctx context.Context, f events.Fact) error {
+// afterFold ends an unproven reap's hold on the run's stream once the run's
+// own outcome has folded, checkpoint promotion included. The worker that
+// sends one has finished the run, and any position it saved is durable before
+// the stream can be given up.
+func (m *Module) afterFold(ctx context.Context, f events.Fact) error {
+	if _, terminal := terminalFactStatus(f.Data); !terminal || unprovenReap(f.Data) {
+		return nil
+	}
 	store, ok := m.ds.(filament.RunReapEvidenceStore)
 	if !ok {
 		return nil
 	}
-	if d, ok := f.Data.(events.RunFailedEvent); ok && d.Unproven {
-		return store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, true)
-	}
-	state, err := m.ds.LoadRun(ctx, f.Tenant, f.Run)
-	if errors.Is(err, filament.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if state.Status != filament.RunFailed {
-		return nil
-	}
 	return store.SetRunReapedUnproven(ctx, f.Tenant, f.Run, false)
+}
+
+// unprovenReap reports whether data is the reaper's failure of a run whose
+// worker no dispatcher could prove stopped.
+func unprovenReap(data any) bool {
+	d, ok := data.(events.RunFailedEvent)
+	return ok && d.Unproven
+}
+
+// workerReported reports whether a run has left the running states, by its
+// worker's outcome or a command, so a reaper that saw it running is out of
+// date.
+func workerReported(status filament.RunStatus) bool {
+	switch status {
+	case filament.RunCompleted, filament.RunFailed, filament.RunCanceled, filament.RunPaused, filament.RunPartial:
+		return true
+	}
+	return false
+}
+
+// publishRefusal tells a client tailing the run that the tracker folded its
+// late outcome as failed. It reuses the outcome's envelope, so a fold
+// redelivered after the publish repeats the same message.
+func (m *Module) publishRefusal(ctx context.Context, env events.Envelope, status, refusal string) error {
+	if m.bus == nil {
+		return nil
+	}
+	outcome := events.RunCompleted.Name()
+	if status == "paused" {
+		outcome = events.RunPaused.Name()
+	}
+	if err := events.Emit(ctx, m.bus, events.RunOutcomeRefused, env, events.RunOutcomeRefusedEvent{Outcome: outcome, Error: refusal}); err != nil {
+		return fmt.Errorf("tracker: publish %s for run %q: %w", events.RunOutcomeRefused.Name(), env.Run, err)
+	}
+	return nil
 }
 
 // streamLoader is the part of filament.ReplicationStreamStore the tracker reads.
