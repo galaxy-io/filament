@@ -303,6 +303,7 @@
                     "expanded": true,
                     "pages": [
                       "pages/connectors/sinks/iceberg",
+                      "pages/connectors/sinks/delta",
                       "pages/connectors/sinks/clickhouse",
                       "pages/connectors/sinks/postgres",
                       "pages/connectors/sinks/mysql",

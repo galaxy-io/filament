@@ -1,0 +1,246 @@
+---
+title: "Delta Lake"
+description: "Write Parquet data files to path-based Delta Lake tables"
+---
+
+Connector ID `delta`
+
+The Delta Lake sink writes Arrow batches as Parquet data files to path-based
+Delta tables on Amazon S3, Google Cloud Storage, or a local directory. It
+commits by writing the next version of each table's transaction log itself,
+so it needs no Spark cluster and no catalog. Each resource is a table in its
+own folder under the pipeline's `prefix`. Any Delta reader, such as Spark,
+DuckDB, or delta-rs, can query the tables.
+
+<Warning>
+  Atomicity is per resource, not per pipeline run. If a run moves several
+  resources, an earlier table can commit before a later table fails. Table
+  creation and add-only schema changes are log versions of their own and can
+  become visible before any data. Filament does not provide one exactly-once
+  transaction across the route.
+</Warning>
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **Delta Lake** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-delta --sink-connector delta
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+
+| Field | Scope | Default | Description |
+| --- | --- | --- | --- |
+| `storage` | Connection | `s3` | Required. `s3`, `gcs`, or `local` |
+| `bucket` | Connection | | Required for `s3` and `gcs`. Bucket that holds the tables. |
+| `directory` | Connection | | Required for `local`. Absolute path of an existing directory on the worker |
+| `region` | Connection | SDK default | AWS region. `us-east-1` when `endpoint` is set and no region resolves |
+| `endpoint` | Connection | AWS | Custom S3 endpoint, such as MinIO. It must honor conditional writes |
+| `path_style` | Connection | `true` for custom endpoints | Use path-style bucket addressing |
+| `auth_method` | Connection | `instance_profile` | `instance_profile` or `iam_credentials` |
+| `access_key_id` | Connection | | Required for IAM Credentials. Secret. |
+| `secret_access_key` | Connection | | Required for IAM Credentials. Secret. |
+| `session_token` | Connection | | Optional for temporary IAM Credentials. Secret. |
+| `prefix` | Pipeline | | Folder for the pipeline's tables, surrounding `/` trimmed. Each resource is a table at `<prefix>/<resource>` |
+| `commit_interval` | Pipeline | `1m` | How often a continuous run commits to the tables. Longer intervals write fewer, larger files and fewer log versions. |
+
+A `prefix` left empty is defaulted server-side to the normalized source
+connection name. Its folders cannot be `.` or `..`.
+
+**Instance Profile** is the default for S3. It uses the AWS SDK default
+credential chain, including EC2 instance profiles and container or workload
+roles. Choose **IAM Credentials** to provide `access_key_id` and
+`secret_access_key`, and add `session_token` for temporary credentials. Google
+Cloud Storage uses Application Default Credentials.
+
+Each commit creates the next log file only if it does not exist yet, so two
+writers can never both claim one table version. S3 and Google Cloud Storage
+do that with conditional writes. Amazon S3 and MinIO honor them. Use another
+S3-compatible service only if it honors `If-None-Match` on `PutObject`,
+because one that ignores the header can let two writers overwrite the same
+version. A `local` directory gets the same guarantee from hard links. It is
+meant for a single worker and for testing.
+
+`TestConnection` lists the bucket or directory. It does not prove that the
+identity can write. Runs also need to read, list, write, and delete objects
+under `prefix`.
+
+## Supported write modes
+
+
+The sink supports full replace, full append, and CDC append. See
+[replication modes](/pages/guides/concepts/replication-modes).
+
+- Full append adds each run's data files to the table in a new version.
+- Full replace removes every data file of the table and adds the run's files
+  in one version, so readers see either the old rows or the new rows. A replace
+  run that produced **zero records still empties the table**. An empty source
+  empties the destination. The removed files stay in storage until a vacuum
+  deletes them, so earlier versions can still be read.
+- CDC append keeps every change from a CDC source as a history row. Inserts,
+  updates, and deletes are all appended, and `_filament_operation` holds
+  `insert`, `update`, or `delete`. The source table needs a primary key. A
+  delete row may carry only the key, with the other source columns null.
+- `_filament_source_position` is the source's log position as text, so it does
+  not sort in log order. To order a key's history, sort by
+  `_filament_run_started_at` and then `_filament_sequence`. Rows from the
+  initial snapshot have a null position and sequence. For the current state,
+  keep the latest row per key and drop it when that row is a delete.
+
+Incremental modes, upsert, delete, and CDC merge are not supported yet.
+
+## Table maintenance
+
+
+The sink does not write checkpoints, compact files, or vacuum. Another engine
+has to do that work.
+
+| | |
+| --- | --- |
+| **Log versions** | Grow with every commit. At the default `commit_interval` a continuous run adds about 1,440 versions a day to each table that keeps receiving rows, and more when an epoch reaches 1,000,000 records or 256 MiB before the interval ends. Without checkpoints a reader replays every JSON commit, so reads slow down as the log grows. |
+| **Checkpoints** | Can be written by another engine. The sink does not read them yet, so it needs every commit from version 0 to stay in the log. Engines delete commits older than `delta.logRetentionDuration`, 30 days by default, once a checkpoint covers them. Set `delta.enableExpiredLogCleanup` to `false` on tables the sink writes. |
+| **Small files** | Build up because each commit adds at least one file to every table it writes. A longer `commit_interval` writes fewer, larger files. |
+| **Unreferenced files** | Are normal while a run is in progress, because data files are written before their commit. A killed worker and a commit whose outcome is unclear also leave files that no version references, and a replace leaves the files it removed. A vacuum must only delete files older than the longest run. Its seven-day default retention is the usual choice. |
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Table management">
+
+`EnsureSchema` creates each table at version 0 with reader version 1 and
+writer version 2, the protocol every Delta reader supports. The table has no
+partition columns and no table properties. For an existing table, evolution is
+**add-only**. New columns are appended to the schema as nullable in one
+version, while type changes, nullability changes, and drops are never applied.
+Column names match the table's columns without regard to case, and a batch
+column is written under the table's spelling. A table column the batch does
+not have reads as null in the new files, unless the table declares it
+`NOT NULL`, which fails the run.
+
+Column names cannot contain a space, a tab, a newline, or any of `,;{}()=`,
+because the protocol version the sink writes has no column mapping.
+
+The sink refuses an existing table it cannot write safely.
+
+- A reader version above 1 or a writer version above 2, such as a table with
+  deletion vectors, column mapping, or `timestamp_ntz`
+- A partitioned table
+- A table whose data files are not Parquet
+- A table with column invariants
+- A table with `delta.appendOnly` set to `true`, for full replace only
+
+**Type mapping**
+
+| Logical type | Delta type |
+| --- | --- |
+| `bool` | `boolean` |
+| `int16` | `short` |
+| `int32` | `integer` |
+| `int64` | `long` |
+| `float32` / `float64` | `float` / `double` |
+| `decimal` with a precision up to 38 | `decimal(p,s)` |
+| `decimal` without a precision | `decimal(38,9)` |
+| `decimal` with a precision above 38 | `decimal(38,s)`, keeping its digits before the point |
+| `decimal` with a negative scale, such as `(10,-2)` | `decimal(12,0)` |
+| `bytes` | `binary` |
+| `date` | `date` |
+| `timestamp` / `timestamptz` | `timestamp`, stored in UTC |
+| `time` | `string`, such as `13:45:00.5` or `24:00:00` |
+| `string` / `json` / `uuid` / `array` | `string` |
+| unknown | `string` |
+
+A `timestamp` without a zone keeps its wall-clock value and reads back as UTC,
+because `timestamp_ntz` needs a newer protocol than many readers support. A
+decimal without a precision, such as a PostgreSQL `numeric`, is rounded to 9
+decimal places and keeps up to 29 digits before the point. PostgreSQL and MySQL
+also report a column wider than 38 digits without a precision, so it lands the
+same way. A value its column cannot hold
+lands as null, such as a decimal with more digits before the point than the
+column allows, or a decimal `NaN` or infinity. [Type conformance](/pages/guides/concepts/conformance) describes these
+rules and how a run reports each value it rounds or nulls.
+
+Dates and timestamps are written in the proleptic Gregorian calendar, and the
+infinity values land as the earliest and latest values they can hold. Spark 3
+refuses by default to read dates before 1582-10-15 or timestamps before
+1900-01-01T00:00:00Z from Parquet files it did not write, since Spark 2 used
+another calendar for them. For tables with such values, set
+`spark.sql.parquet.datetimeRebaseModeInRead` to `CORRECTED`.
+
+When a batch column's type differs from the table's column, the sink converts
+it where the table can hold every value. Smaller integers widen to larger
+ones, `float` widens to `double`, a `decimal` rescales when each value fits
+exactly, and `time` and `decimal` values become text in a `string` column. A
+narrower column takes the batch too, such as an `integer` column for a
+`bigint` source, a `byte` column for a `smallint` source, or a `decimal(10,2)`
+column for a `numeric(14,4)` source.
+Conformance fits each value to the column first. A value the column cannot
+hold lands as null, a decimal rounds to the column's scale, and the run counts
+each one. With `disable_conformance` set, such a value fails the resource
+instead. Any other mismatch fails the run.
+
+</Accordion>
+<Accordion title="Write mechanics and atomicity">
+
+Each resource's batches are written to Snappy-compressed Parquet data files in
+the table's folder while the run is in progress. A file is finished at about
+128 MiB, and its row groups are cut at a share of a 256 MiB budget that the
+run's tables split, between 4 MiB and 64 MiB of Arrow data. Memory for open
+files stays near the budget for up to 32 tables. Past that each table still
+keeps at least 4 MiB, so memory grows with the number of tables. A batch is
+never split, so a row group can pass its share by up to one batch. Each
+file's log entry carries its row count but no column minimum or maximum, so
+readers cannot skip files by value.
+
+A continuous run commits at every `commit_interval`, or sooner once an epoch
+holds a million records or 256 MiB.
+
+At commit the sink reads any new versions of each table's log, checks that the
+table is still writable and that its schema still fits the run's files, then
+writes the next version. One version holds a `commitInfo`, a `remove` for each
+data file a replace drops, and an `add` for each new file. Up to 8 tables
+commit at once.
+
+Another writer can take the version first. An append then reads the new
+versions and tries the next one, up to 10 times. A replace fails if another
+writer committed after the run read the table, and it is not retried, so the
+other writer's files fail the run rather than being dropped unseen.
+
+If one table fails to commit, tables that committed before the failure stay
+visible. The engine does not provide one atomic transaction or exactly-once
+boundary across the route.
+
+</Accordion>
+<Accordion title="Failure behavior">
+
+`Abort` deletes the data files a table wrote before commit. This is best
+effort. If a deletion fails, `Abort` logs the error and the file stays in
+storage, so check for and remove leftover files after an unclean stop. If a commit landed
+or may have landed, its files are kept, because the log may hold the commit
+even though the write reported an error. When the sink cannot tell whether a commit
+landed, it reads the version back and looks for its own transaction ID. If it
+still cannot tell, the run fails and reports the outcome as unknown.
+
+`Abort` does not undo table creation, schema evolution from `EnsureSchema`,
+or any table that committed before a later one failed. A run that fails after
+a table committed and is retried can append the same rows again, so the sink
+delivers at-least-once. Failed runs are listed by run ID in the runs API.
+When you know the retry of a failed run writes the same rows again, you can
+first drop rows whose `_filament_run_id` belongs to the failed run. A full
+sync alone does not make sure of that, because it reads the source as it is
+now, and a source that changed since the failed run leaves rows you can't
+restore after dropping them. Don't do this for a continuous run. It resumes
+after its last saved source checkpoint, so epochs it already finished are not
+written again. If the Delta commit of an epoch landed but the checkpoint was
+not saved, that one epoch can be written again.
+
+</Accordion>
+</AccordionGroup>

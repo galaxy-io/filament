@@ -9,6 +9,7 @@ require (
 	github.com/galaxy-io/filament v0.0.0
 	github.com/galaxy-io/filament/connectors/bigquery v0.0.0
 	github.com/galaxy-io/filament/connectors/databricks v0.0.0
+	github.com/galaxy-io/filament/connectors/delta v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/filament/connectors/iceberg v0.0.0-00010101000000-000000000000
 	github.com/galaxy-io/filament/connectors/motherduck v0.0.0
 	github.com/galaxy-io/filament/connectors/object v0.0.0-00010101000000-000000000000
@@ -325,6 +326,8 @@ replace github.com/galaxy-io/filament/connectors/bigquery => ../connectors/bigqu
 replace github.com/galaxy-io/filament/connectors/databricks => ../connectors/databricks
 
 replace github.com/galaxy-io/filament/connectors/motherduck => ../connectors/motherduck
+
+replace github.com/galaxy-io/filament/connectors/delta => ../connectors/delta
 
 replace github.com/galaxy-io/filament/connectors/iceberg => ../connectors/iceberg
 
