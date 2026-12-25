@@ -25,6 +25,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	mysqlconnection "github.com/galaxy-io/filament/connectors/mysql/internal/connection"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 )
 
 const (
@@ -42,16 +43,20 @@ const (
 	maxShardsPerTable = 64
 )
 
-// Source reads tables from a MySQL database as a full snapshot. One instance is
+// Source reads tables from a MySQL or MariaDB database. One instance is
 // created per run: Configure opens the pool, Extract pages the tables, Teardown
 // closes the pool.
 type Source struct {
+	flavor            flavor
 	db                *sql.DB
 	conn              mysqlconnection.Resolved // what the pool was opened with; the CDC bootstrap opens its lock session from it
 	reverseTunnelHost string
 	database          string
-	pageSize          int
-	shardPages        int
+	// foldNames says the server's database and table names ignore case, read
+	// before the binlog.
+	foldNames  bool
+	pageSize   int
+	shardPages int
 	// windowMiB sizes a continuous baseline's held windows, 0 for the default.
 	windowMiB int
 
@@ -73,6 +78,26 @@ type Source struct {
 // New returns an unconfigured source.
 func New() *Source {
 	return &Source{pageSize: defaultPageSize, shardPages: defaultShardPages}
+}
+
+// NewMariaDB returns an unconfigured source for a MariaDB server.
+func NewMariaDB() *Source {
+	s := New()
+	s.flavor = flavorMariaDB
+	return s
+}
+
+// errorf prefixes an error with the connector's name.
+func (s *Source) errorf(format string, args ...any) error {
+	return fmt.Errorf(s.flavor.name()+" source: "+format, args...)
+}
+
+// serverChecks are the checks a connection must pass to be this connector's.
+func (s *Source) serverChecks() []mysqlconnection.Check {
+	if s.flavor == flavorMariaDB {
+		return []mysqlconnection.Check{mariadb.Require}
+	}
+	return nil
 }
 
 // querier is the subset of database/sql used by the page loop, satisfied by *sql.DB,
@@ -100,13 +125,13 @@ var (
 func (s *Source) Validate(cfg filament.Config) error {
 	resolved, err := mysqlconnection.Resolve(cfg, s.reverseTunnelHost)
 	if err != nil {
-		return fmt.Errorf("mysql source: connection config: %w", err)
+		return s.errorf("connection config: %w", err)
 	}
 	if cfg.String("database") == "" && resolved.DriverConfig.DBName == "" {
-		return fmt.Errorf("mysql source: connection has no database and \"database\" is unset")
+		return s.errorf("connection has no database and \"database\" is unset")
 	}
 	if cfg.Has("window_mib") && cfg.Int("window_mib") <= 0 {
-		return fmt.Errorf("mysql source: window_mib must be positive")
+		return s.errorf("window_mib must be positive")
 	}
 	return nil
 }
@@ -118,13 +143,13 @@ func (s *Source) TestConnection(ctx context.Context, cfg filament.Config) error 
 	}
 	resolved, err := mysqlconnection.Resolve(cfg, s.reverseTunnelHost)
 	if err != nil {
-		return fmt.Errorf("mysql source: connection config: %w", err)
+		return s.errorf("connection config: %w", err)
 	}
 	if database := cfg.String("database"); database != "" {
 		resolved.DriverConfig.DBName = database
 	}
-	if err := mysqlconnection.Test(ctx, resolved); err != nil {
-		return fmt.Errorf("mysql source: %w", err)
+	if err := mysqlconnection.Test(ctx, resolved, s.serverChecks()...); err != nil {
+		return s.errorf("%w", err)
 	}
 	return nil
 }
@@ -147,7 +172,7 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	}
 	resolved, err := mysqlconnection.Resolve(cfg, s.reverseTunnelHost)
 	if err != nil {
-		return fmt.Errorf("mysql source: connection config: %w", err)
+		return s.errorf("connection config: %w", err)
 	}
 	mc := resolved.DriverConfig
 	s.database = mc.DBName
@@ -175,11 +200,11 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	if mc.Net == "tcp" {
 		host, port, err := splitHostPort(mc.Addr)
 		if err != nil {
-			return fmt.Errorf("mysql source: replication address: %w", err)
+			return s.errorf("replication address: %w", err)
 		}
 		s.binlogHost, s.binlogPort = host, port
 	} else if filament.ReplicationFor(s.Spec(), cfg) == filament.ReplicationCDC {
-		return fmt.Errorf("mysql source: CDC requires a TCP connection, got network %q", mc.Net)
+		return s.errorf("CDC requires a TCP connection, got network %q", mc.Net)
 	}
 	s.binlogUser, s.binlogPass = mc.User, mc.Passwd
 	s.binlogTLS = nil
@@ -202,7 +227,7 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	s.conn = resolved
 	db, err := mysqlconnection.Open(ctx, resolved)
 	if err != nil {
-		return fmt.Errorf("mysql source: open: %w", err)
+		return s.errorf("open: %w", err)
 	}
 	if cfg.Has("max_conns") {
 		if n := cfg.Int("max_conns"); n > 0 {
@@ -212,7 +237,27 @@ func (s *Source) Configure(ctx context.Context, cfg filament.Config) error {
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		_ = resolved.Tunnel.Close()
-		return fmt.Errorf("mysql source: ping: %w", err)
+		return s.errorf("ping: %w", err)
+	}
+	for _, check := range s.serverChecks() {
+		if err := check(ctx, db); err != nil {
+			_ = db.Close()
+			_ = resolved.Tunnel.Close()
+			return s.errorf("%w", err)
+		}
+	}
+	// Under tls=preferred the driver falls back to plaintext, which the
+	// replication client cannot, so it follows what this connection got.
+	if s.binlogTLS != nil && mc.AllowFallbackToPlaintext && filament.ReplicationFor(s.Spec(), cfg) == filament.ReplicationCDC {
+		var name, cipher string
+		if err := db.QueryRowContext(ctx, "SHOW SESSION STATUS LIKE 'Ssl_cipher'").Scan(&name, &cipher); err != nil {
+			_ = db.Close()
+			_ = resolved.Tunnel.Close()
+			return s.errorf("read the connection's TLS cipher: %w", err)
+		}
+		if cipher == "" {
+			s.binlogTLS = nil
+		}
 	}
 	s.db = db
 	return nil

@@ -1,0 +1,83 @@
+---
+title: "MariaDB sink connector"
+sidebarTitle: "MariaDB"
+description: "Write typed tables to MariaDB with Filament, the open-source data movement engine."
+icon: "database"
+---
+
+Connector ID `mariadb`
+
+The MariaDB sink loads each resource into its own typed table with native column
+types, primary keys, and `NOT NULL` constraints from the source schema. It is
+tested against MariaDB 10.11 and 12.3 and refuses a server that is not MariaDB.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New sink**, find **MariaDB** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament sink create my-mariadb --sink-connector mariadb
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--sink-api-key`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+| --- | --- | --- | --- |
+| `connection_method` | Connection | `fields` | `fields` builds the DSN from the fields below. `url` uses `dsn` directly. |
+| `dsn` | Connection | | `mariadb://` URL or driver DSN. Required when `connection_method` is `url`. Secret. |
+| `host` | Connection | | Server hostname. Required in `fields` mode. |
+| `port` | Connection | `3306` | Server port |
+| `username` | Connection | | Required in `fields` mode |
+| `password` | Connection | | Required in `fields` mode. Secret. |
+| `database_name` | Connection | | Database to connect to. Required in `fields` mode. |
+| `tls_mode` | Connection | `preferred` | `false`, `preferred`, `true`, or `skip-verify` |
+| `database` | Pipeline | | Destination database. Empty defaults to the normalized source connection name. The sink creates it if it is missing, so the account needs `CREATE` on it. |
+| `mode` | Pipeline | `typed` | Destination table mode. `typed` is the only value. |
+| `schema_evolution` | Pipeline | `disabled` | `strict` blocks drift. `nullable_add` allows only nullable additions. |
+
+<Warning>
+  The server must have `local_infile=ON`, which is the MariaDB default. The sink
+  cannot load data when this setting is off.
+</Warning>
+
+## Supported write modes
+
+The sink supports `full_replace`, `full_append`, `full_upsert`,
+`incremental_upsert`, `cdc_append`, and `cdc_merge`. Loading, merging, schema
+evolution and failure behavior are those of the
+[MySQL sink](/pages/connectors/sinks/mysql).
+
+## Column types
+
+| Source | Column types |
+| --- | --- |
+| MariaDB | Kept as declared |
+| MySQL | Kept as declared, except `geomcollection` becomes `geometrycollection` and `vector` becomes `longblob` |
+| Other | Mapped from the logical type as for the MySQL sink |
+
+A MariaDB source writing to the [MySQL sink](/pages/connectors/sinks/mysql)
+keeps its declarations too, except the types MySQL lacks. `uuid` becomes
+`char(36)`, `inet4` becomes `varchar(15)`, `inet6` becomes `varchar(45)`,
+`vector` becomes `longblob` and `xmltype` becomes `longtext`.
+
+With `schema_evolution` set to `strict` or `nullable_add`, only the canonical
+types the MySQL sink lists are supported, so a MariaDB source column declared
+with another type such as `uuid` or `varchar(80)` blocks the run.
+
+<Note>
+  The sink creates tables with the database's default collation, which usually
+  ignores case. When a text key holds values that differ only in case, create the
+  destination table first with a binary collation such as `utf8mb4_bin`.
+</Note>
+
+## Related guides
+
+- [MariaDB source](/pages/connectors/sources/mariadb)
+- [Replication modes](/pages/guides/concepts/replication-modes)

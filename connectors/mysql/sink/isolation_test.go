@@ -28,8 +28,16 @@ func TestTableScopedWrite(t *testing.T) {
 		{"local infile off", &mysqldriver.MySQLError{Number: 3948}, false},
 		{"conn", mysqldriver.ErrInvalidConn, false},
 	} {
-		if got := tableScopedWrite(tc.err); got != tc.want {
-			t.Errorf("%s: tableScopedWrite = %v, want %v", tc.name, got, tc.want)
+		for _, f := range []flavor{flavorMySQL, flavorMariaDB} {
+			if got := f.tableScopedWrite(tc.err); got != tc.want {
+				t.Errorf("%s %s: tableScopedWrite = %v, want %v", f.name(), tc.name, got, tc.want)
+			}
+		}
+	}
+	// The number of a violated CHECK is MariaDB's alone.
+	for _, err := range []error{&mysqldriver.MySQLError{Number: 4025}, &loadWarning{level: "warning", code: 4025}} {
+		if !flavorMariaDB.tableScopedWrite(err) || flavorMySQL.tableScopedWrite(err) {
+			t.Errorf("%v: want table-scoped for mariadb only", err)
 		}
 	}
 }

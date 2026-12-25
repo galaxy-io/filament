@@ -8,7 +8,8 @@ icon: "https://cdn.getgalaxy.io/sources/source-icon-mysql-dark.svg"
 Connector ID `mysql`
 
 The MySQL source reads from MySQL 8.0+ with resumable keyset snapshots,
-timestamp-watermark incremental reads, and binlog CDC.
+timestamp-watermark incremental reads, and binlog CDC. For MariaDB, use the
+[MariaDB source](/pages/connectors/sources/mariadb).
 
 ## Connect it
 
@@ -126,8 +127,15 @@ Behavior worth knowing.
   without some of their columns. A bounded run fails at the first such change to a CDC
   table rather than write NULL over the columns left out. Set the option back
   to `FULL` in that session, then re-snapshot the table.
-- `TRUNCATE TABLE` is logged as a statement without the rows it deletes, so a
-  run fails at a truncate of a CDC table. Re-snapshot the table.
+- A session with `binlog_format` set to `STATEMENT` or `MIXED` logs changes as
+  statements, without their rows, including a `LOAD DATA` and a stored function
+  that writes. A run fails at the first such change. Set the option back to
+  `ROW` in that session, then re-snapshot every table on the pipeline. A
+  statement does not say which tables it changed, and a table left behind reads
+  it again.
+- `TRUNCATE TABLE`, `DROP TABLE` and `DROP DATABASE` are logged as statements
+  without the rows they delete, so a run fails at one that removes a CDC table's
+  rows. Re-snapshot the table.
 - `ALTER TABLE` with `DROP`, `TRUNCATE`, `EXCHANGE`, `DISCARD` or `IMPORT
   PARTITION` moves rows without logging them, so a run fails at one that
   changes a CDC table, including the table an exchange swaps rows with.
@@ -136,6 +144,34 @@ Behavior worth knowing.
 - An XA transaction logs its changes apart from its outcome, so a run fails at
   a change to a CDC table inside one. XA transactions on other tables are read
   past.
+- `RENAME TABLE` does not stop a run. A table renamed to a CDC table's name
+  brings its rows without row events, so re-snapshot the table if those rows
+  differ from the ones it replaces. Online schema change tools that copy every
+  row before they rename are safe.
+
+### Recover a stopped table
+
+The change stays in the binlog, so fix its cause first. Then copy the table
+again.
+
+1. Set `snapshot_mode=initial` before recovery so the current source rows are
+   copied
+2. With merge writes, empty or rebuild the destination of every table the
+   recovery will copy. Merge keeps rows that the source has since deleted.
+   For bounded recovery after a statement-logged change, prepare every table on
+   the pipeline. For a change with a known set of affected tables, prepare
+   those tables. A fresh continuous stream copies every selected table, so
+   prepare every selected merge destination
+3. Keep an append destination, which holds history. After a fresh stream, it has
+   no record of what any of its tables changed while the pipeline was stopped
+4. For a bounded pipeline,
+   [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) every table
+   that needs a new copy. For a continuous pipeline, start a fresh stream from
+   the new binlog position with the initial copy, such as by creating a new
+   pipeline. A table resync keeps the old stream position and encounters the
+   same change
+
+If the table is gone for good, take it off the pipeline instead.
 
 ### Continuous execution
 
@@ -192,12 +228,14 @@ connection and results so cursor values round-trip without conversion.
 The stream's position is a GTID set, so it names the same transactions on every
 server of a topology and survives a failover to a replica that has them. The
 binlog must still hold every transaction after the certified position, or the
-worker stops and the stream needs a resync.
+worker stops and the stream needs a
+[fresh start](#recover-a-stopped-table).
 
 A stream restarted while
 semi-synchronous replication holds back a commit it already delivered waits up
 to the replication timeout for the server to complete it. A server that never
-does is not the one the stream read, and the stream needs a resync.
+does is not the one the stream read, and the stream needs a
+[fresh start](#recover-a-stopped-table).
 
 MySQL keeps no state for a binlog reader, so binlog retention is the only limit on how long
 a stream can stop.
@@ -273,11 +311,10 @@ repeat after a failure between destination success and checkpoint persistence.
 <Warning>
   A few events stop a continuous worker until someone acts.
 
-  - A truncate of a streamed table, a partition statement that drops, empties
-    or swaps its rows, a change to one inside an XA transaction, or an
-    unsupported partial row image stops the worker. Fix the cause and
-    start a fresh stream with an initial copy. A table resync keeps the
-    stream position and reads the same event again.
+  - A truncate or drop of a streamed table, a partition statement that drops,
+    empties or swaps its rows, a change to one inside an XA transaction, a
+    change logged as a statement, or an unsupported partial row image stops the
+    worker. See [Recover a stopped table](#recover-a-stopped-table).
   - A column change to a streamed table stops the worker, and so does a
     change a resumed worker reads in the columns the table had before. Review
     the schema and resync the table. A destination that keeps its rows through
@@ -372,23 +409,12 @@ the new setting.
 
 A cursor must be a column. When `updated_at` is `NULL` until a row's first
 update, add a generated column that falls back to `created_at` and use it as
-the cursor. An index on it keeps reads fast. This works on MySQL.
+the cursor. An index on it keeps reads fast.
 
 ```sql SQL
 ALTER TABLE users
   ADD COLUMN changed_at DATETIME(6) AS (COALESCE(updated_at, created_at)) STORED NOT NULL,
   ADD INDEX users_changed_at_idx (changed_at, id);
-```
-
-MariaDB does not allow `NOT NULL` on a generated column, and a cursor must be
-`NOT NULL`. On MariaDB, fill the missing values and let the server maintain
-`updated_at` on every insert and update instead.
-
-```sql SQL
-UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
-ALTER TABLE users
-  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  ADD INDEX users_updated_at_idx (updated_at, id);
 ```
 
 </Accordion>

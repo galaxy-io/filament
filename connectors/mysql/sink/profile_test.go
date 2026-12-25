@@ -51,8 +51,8 @@ func TestRowBudget(t *testing.T) {
 			{Name: "a", Logical: tc.logical, Length: tc.length},
 			{Name: "b", Logical: tc.logical, Length: tc.length},
 		}}
-		got := rowLayout{16384, "Dynamic"}.columnTypes(model, false)
-		checked, err := physicalSchema("wide", model, got)
+		got := rowLayout{16384, "Dynamic"}.columnTypes(flavorMySQL, model, false)
+		checked, err := physicalSchema(flavorMySQL, "wide", model, got)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func TestInlineRowBudget(t *testing.T) {
 			model.Fields = append(model.Fields, rowmodel.Field{Name: "c" + strconv.Itoa(i), Logical: tc.logical, Length: tc.length})
 		}
 		for _, pageSize := range []int{4096, 8192, 16384, 32768} {
-			got := rowLayout{pageSize, "Dynamic"}.columnTypes(model, false)
+			got := rowLayout{pageSize, "Dynamic"}.columnTypes(flavorMySQL, model, false)
 			if got[0] != columnType(model.Fields[0], false) || (got[1] == tc.want) != (pageSize < 32768) {
 				t.Fatal(pageSize, got)
 			}
@@ -85,7 +85,7 @@ func TestInlineRowBudget(t *testing.T) {
 	for range 16 {
 		model.Fields = append(model.Fields, rowmodel.Field{Logical: rowmodel.LogicalBytes, Length: 600})
 	}
-	if (rowLayout{16384, "Compact"}).columnTypes(model, false)[0] != "longblob" || (rowLayout{16384, "Dynamic"}).columnTypes(model, false)[0] != "varbinary(600)" {
+	if (rowLayout{16384, "Compact"}).columnTypes(flavorMySQL, model, false)[0] != "longblob" || (rowLayout{16384, "Dynamic"}).columnTypes(flavorMySQL, model, false)[0] != "varbinary(600)" {
 		t.Fatal("expected row format to affect spill budget")
 	}
 }
@@ -165,7 +165,7 @@ func TestTypeProfileNarrowsADecimalMySQLCannotDeclare(t *testing.T) {
 func TestWideNativeDecimal(t *testing.T) {
 	for _, native := range []string{"decimal(50,2)", "decimal(50,2) unsigned"} {
 		t.Run(native, func(t *testing.T) {
-			model := rowmodel.Schema{Engine: engine, Fields: []rowmodel.Field{{Name: "amount", Logical: rowmodel.LogicalDecimal, Native: native, Nullable: true}}}
+			model := rowmodel.Schema{Engine: flavorMySQL.name(), Fields: []rowmodel.Field{{Name: "amount", Logical: rowmodel.LogicalDecimal, Native: native, Nullable: true}}}
 			plan, err := conform.Compile(model, conform.Profile{}, typeProfile)
 			if err != nil {
 				t.Fatal(err)

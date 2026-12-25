@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/go-mysql-org/go-mysql/replication"
@@ -16,6 +15,7 @@ import (
 // MySQL keeps no replica state, so there is nothing to confirm: the binlog is
 // kept for its retention period whoever has read it.
 type binlogTransport struct {
+	flavor   flavor
 	syncer   *replication.BinlogSyncer
 	streamer *replication.BinlogStreamer
 }
@@ -33,7 +33,7 @@ func (t *binlogTransport) Receive(ctx context.Context) (*replication.BinlogEvent
 	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 		return nil, false, nil
 	}
-	return nil, false, fmt.Errorf("mysql continuous: receive binlog: %w", err)
+	return nil, false, t.flavor.continuousErrorf("receive binlog: %w", err)
 }
 
 // Confirm has nothing to release.

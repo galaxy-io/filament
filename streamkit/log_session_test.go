@@ -98,6 +98,72 @@ func (d *fakeDecoder) Decode(ctx context.Context, out filament.StreamRecordSink,
 
 func (d *fakeDecoder) InTransaction() bool { return d.inTxn }
 
+type releasingDecoder struct {
+	fakeDecoder
+	released int
+}
+
+func (d *releasingDecoder) Release() { d.released++ }
+
+// A decoder that keeps resources between events lets them go when the session
+// closes, once.
+func TestLogSessionReleasesItsDecoder(t *testing.T) {
+	decoder := &releasingDecoder{}
+	s := startLogSession(t, &fakeTransport{events: make(chan fakeEvent)}, func(o *LogSessionOptions[fakeEvent]) { o.Decoder = decoder })
+	for range 2 {
+		if err := s.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if decoder.released != 1 {
+		t.Fatalf("released %d times, want once", decoder.released)
+	}
+}
+
+type blockingCloseTransport struct {
+	fakeTransport
+	allowClose <-chan struct{}
+}
+
+func (t *blockingCloseTransport) Close(ctx context.Context) error {
+	select {
+	case <-t.allowClose:
+		return t.fakeTransport.Close(ctx)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestLogSessionReleasesItsDecoderWhenCloseTimesOut(t *testing.T) {
+	decoder := &releasingDecoder{}
+	allowClose := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(allowClose) })
+	s := startLogSession(t, &blockingCloseTransport{allowClose: allowClose}, func(o *LogSessionOptions[fakeEvent]) { o.Decoder = decoder })
+	defer unblock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	if err := s.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("close = %v, want deadline exceeded", err)
+	}
+	if decoder.released != 1 {
+		t.Errorf("released %d times before the transport stopped, want once", decoder.released)
+	}
+	if _, err := s.Read(t.Context(), &controlLog{}, quick); !errors.Is(err, stream.ErrSourceClosed) {
+		t.Errorf("read after close = %v, want source closed", err)
+	}
+	if err := s.Acknowledge(t.Context(), filament.Coverage{}); !errors.Is(err, stream.ErrSourceClosed) {
+		t.Errorf("acknowledge after close = %v, want source closed", err)
+	}
+	unblock()
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if decoder.released != 1 {
+		t.Fatalf("released %d times, want once", decoder.released)
+	}
+}
+
 type controlLog struct {
 	filament.StreamRecordSink
 	controls []filament.Control

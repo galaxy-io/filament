@@ -25,29 +25,29 @@ func (t *Sink) rowLayout(ctx context.Context, resource string, model rowmodel.Sc
  (SELECT ROW_FORMAT FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?),
  @@innodb_default_row_format)`, t.database, resource).Scan(&layout.pageSize, &layout.format)
 		if err != nil {
-			return layout, fmt.Errorf("mysql sink: inspect row layout: %w", err)
+			return layout, t.errorf("inspect row layout: %w", err)
 		}
 		break
 	}
 	return layout, nil
 }
 
-// EnsureSchema creates resource's typed table from schema (MySQL column types, NOT
+// EnsureSchema creates resource's typed table from schema (the server's column types, NOT
 // NULL, primary key), empties it for full-snapshot replace semantics, and prepares
 // the resource's load and delete statements. Checked mode validates the full
 // diff before DDL or truncation. Disabled mode retains legacy column additions.
 func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmodel.Schema) error {
 	if t.db == nil {
-		return fmt.Errorf("mysql sink: ensure schema before open")
+		return t.errorf("ensure schema before open")
 	}
 	layout, err := t.rowLayout(ctx, resource, schema)
 	if err != nil {
 		return err
 	}
-	types := layout.columnTypes(schema, t.evolution == "" && schema.Engine == engine)
+	types := layout.columnTypes(t.flavor, schema, t.evolution == "")
 	var checked rowmodel.Schema
 	if t.evolution != "" {
-		checked, err = physicalSchema(resource, schema, types)
+		checked, err = physicalSchema(t.flavor, resource, schema, types)
 		if err != nil {
 			return err
 		}
@@ -88,9 +88,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	for i := range all {
 		all[i] = i
 	}
-	tbl := &table{model: checked, replacementPending: pending, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), json: make([]bool, len(types))}
+	tbl := &table{flavor: t.flavor, model: checked, replacementPending: pending, input: as, qualified: qualified, idents: idents, resumable: resumable || mode == filament.WriteAppend, rows: newLoader(as, all), convert: make([]bool, len(types))}
 	for i, typ := range types {
-		tbl.json[i] = strings.EqualFold(strings.TrimSpace(typ), "json")
+		tbl.convert[i] = loadsAsText(typ)
 	}
 	for _, k := range schema.PrimaryKey {
 		for i, f := range schema.Fields {
@@ -109,6 +109,16 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	t.tables[resource] = tbl
 	return nil
+}
+
+// loadsAsText reports a column type that refuses the binary strings LOAD DATA
+// reads: json, and MariaDB's uuid and inet types.
+func loadsAsText(decl string) bool {
+	switch strings.ToLower(strings.TrimSpace(decl)) {
+	case "json", "uuid", "inet4", "inet6":
+		return true
+	}
+	return false
 }
 
 // Bookkeeping columns of the merge temp table: each row's position in its
@@ -140,7 +150,7 @@ func (tbl *table) prepareMerge(resource string, fields []rowmodel.Field, types [
 	defs = append(defs, tbl.mask+" TEXT NULL", mergeOrd+" INT NOT NULL", mergeOp+" TINYINT NOT NULL")
 	tbl.mergeTempSQL = "CREATE TEMPORARY TABLE IF NOT EXISTS " + tbl.mergeTemp + " (" + strings.Join(defs, ", ") + ")"
 	tbl.mergeIdents = append(append([]string{}, tbl.idents...), mergeOrd, mergeOp)
-	tbl.mergeJSON = append(append([]bool{}, tbl.json...), false, false)
+	tbl.mergeConvert = append(append([]bool{}, tbl.convert...), false, false)
 
 	tbl.prepareFold()
 }
@@ -242,8 +252,8 @@ func columnDefinition(f rowmodel.Field, typ string) string {
 
 // The input row budget excludes retained columns. Their widths are unknown
 // here, so use LOBs for portable non-key additions to the permanent table.
-func legacyAddition(model rowmodel.Schema, f rowmodel.Field, def string) string {
-	if f.Length <= 0 || (model.Engine == engine && f.Native != "") || slices.Contains(model.PrimaryKey, f.Name) {
+func legacyAddition(fl flavor, model rowmodel.Schema, f rowmodel.Field, def string) string {
+	if f.Length <= 0 || fl.columnTypeFrom(model.Engine, f) != columnType(f, false) || slices.Contains(model.PrimaryKey, f.Name) {
 		return def
 	}
 	switch f.Logical {
@@ -286,7 +296,7 @@ func (t *Sink) legacySchema(ctx context.Context, resource string, schema rowmode
 		}
 		def := cols[i]
 		if retained > 0 {
-			def = legacyAddition(schema, f, def)
+			def = legacyAddition(t.flavor, schema, f, def)
 		}
 		if _, err := t.db.ExecContext(ctx, "ALTER TABLE "+qualified+" ADD COLUMN "+def); err != nil {
 			return fmt.Errorf("add column on %s: %w", qualified, err)

@@ -1,0 +1,287 @@
+---
+title: "MariaDB source connector"
+sidebarTitle: "MariaDB"
+description: "Keyset snapshot, incremental watermark, and binlog CDC reads from MariaDB 10.11+"
+icon: "database"
+---
+
+Connector ID `mariadb`
+
+The MariaDB source reads from MariaDB with resumable keyset snapshots,
+timestamp-watermark incremental reads, and binlog CDC. It is tested against
+MariaDB 10.11 and 12.3. It refuses a server that is not MariaDB, so use the
+[MySQL source](/pages/connectors/sources/mysql) for MySQL.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **MariaDB** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-mariadb --source-connector mariadb
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `connection_method` | Connection | `fields` | `fields` or `url`. Unset with a `dsn` present implies `url`. |
+| `dsn` | Connection | | go-sql-driver DSN or `mariadb://`/`mysql://` URL. Required in `url` mode. Secret. |
+| `host` | Connection | | Server hostname. Required in `fields` mode. |
+| `port` | Connection | `3306` | Server port. |
+| `username` | Connection | | Required in `fields` mode. |
+| `password` | Connection | | Required in `fields` mode. Secret. |
+| `database_name` | Connection | | Database to connect to. Required in `fields` mode. |
+| `tls_mode` | Connection | `preferred` | One of `false`, `preferred`, `true`, `skip-verify`. |
+| `replication` | Connection | `standard` | `standard` for query-based full and incremental reads, `cdc` for binlog streaming. |
+| `database` | Pipeline | DSN database | Database to read tables from. Error when neither this nor the DSN sets one. |
+| `page_size` | Pipeline | `1000` | Rows to target per read page. |
+| `shard_pages` | Pipeline | `16384` | InnoDB pages per parallel shard (≈256 MiB at 16 KiB pages). `0` disables sharding. |
+| `window_mib` | Pipeline | `64` | With `cdc`, MiB of rows the copy holds in memory per window. |
+| `max_conns` | Pipeline | | Maximum source connections. |
+| `server_id` | Pipeline | `62347` | Replication client `server_id` for CDC. Must differ from every server and replica in the topology. |
+| `snapshot_mode` | Pipeline | `initial` | CDC only. `initial` reads a table in full before streaming it, `none` streams from the current position only. |
+
+The account needs `SELECT` on the tables it reads. Accounts that sign in with
+`mysql_native_password` or `ed25519` both work.
+
+## Tables and types
+
+The source lists ordinary tables. Views, sequences and system-versioned tables
+are not listed.
+
+| MariaDB type | Logical type |
+|---|---|
+| `json` | `json` |
+| `uuid` | `uuid` |
+| `inet4`, `inet6` | `string` |
+| `vector` and the geometry types | `bytes`, in the server's binary form |
+| `tinyint(1)` | `bool` |
+| `bigint unsigned` | `decimal` |
+
+Other types map as they do for MySQL. MariaDB stores a `json` column as
+`longtext` with a `json_valid` check. The source reads a column declared that
+way as `json`.
+
+## CDC
+
+CDC connects as a binlog replica and decodes insert, update, and delete events
+into the same columns the snapshot reader produces. Bounded runs have catch-up
+semantics. Each captures the server's current GTID position as a watermark,
+streams from the checkpoint up to it, and returns, so they can run on a
+schedule. [Continuous execution](#continuous-execution) keeps one binlog
+session open instead.
+
+A checkpoint is a MariaDB GTID position, the last sequence number of each
+replication domain. It advances after a committed transaction, so a crash during
+a transaction replays the whole transaction. Use merge writes that converge by
+primary key.
+
+When a selected table has no CDC checkpoint, the run first reads it in full
+through a consistent snapshot, and the change stream then continues from the
+position captured just before that snapshot opened. To make the two agree, the
+run takes read locks on those tables in a side session for the instant between
+capturing the position and opening the snapshot. Writers of those tables wait
+for a couple of round trips and nothing else is blocked. The tables must use
+InnoDB, and binlog retention must cover the time the read takes.
+`snapshot_mode=none` skips that read, so the sink starts empty and fills in as
+rows change.
+
+### Requirements
+
+- The binary log turned on, with `binlog_format` set to `ROW` and
+  `binlog_row_image` set to `FULL`. MariaDB leaves the binary log off and
+  defaults `binlog_format` to `MIXED`
+- Binlog retention covering the resume window
+- A TCP connection (unix sockets are rejected for CDC)
+- `REPLICATION SLAVE` on `*.*`, and `SELECT` and `LOCK TABLES` on the CDC tables
+- A GTID sequence that only increases within a domain. Setting
+  `gtid_strict_mode=ON` makes the server enforce it
+
+```ini my.cnf
+[mariadb]
+log_bin
+binlog_format = ROW
+binlog_row_image = FULL
+gtid_strict_mode = ON
+binlog_expire_logs_seconds = 604800
+```
+
+```sql SQL
+CREATE USER 'filament'@'%' IDENTIFIED BY 'secret';
+GRANT SELECT, LOCK TABLES ON app.* TO 'filament'@'%';
+GRANT REPLICATION SLAVE ON *.* TO 'filament'@'%';
+```
+
+### What stops a run
+
+A run fails rather than skip or alter a change it cannot read. These changes to
+a CDC table stop it, and [Recover a stopped table](#recover-a-stopped-table) says
+what to do next.
+
+- A `TRUNCATE TABLE`, a `DROP TABLE`, a `DROP DATABASE`, a
+  `CREATE OR REPLACE TABLE`, or a partition statement that drops, empties,
+  converts or swaps rows. MariaDB logs the statement without the rows it removes
+- A change inside an XA transaction
+- A `ROLLBACK TO` whose savepoint the run cannot tell, in a transaction that
+  also wrote a table that cannot roll back, such as a MyISAM table. Some MariaDB
+  versions ignore accents in savepoint names. So give each savepoint of a
+  transaction a name that differs in more than case and accents, and spell it
+  the same way in both statements. Quoting may differ
+- A change logged as a statement, or without all its columns, by a session that
+  changed `binlog_format` or `binlog_row_image`. A statement does not say which
+  tables it changed, so recover every table on the pipeline
+
+`RENAME TABLE` does not stop a run. A table renamed to a CDC table's name brings
+its rows without row events, so recover the table if those rows differ from the
+ones it replaces. Online schema change tools that copy every row before they
+rename are safe.
+
+A run also refuses these.
+
+- A system-versioned table
+- A table with a `COMPRESSED` column
+- A table with `TIME`, `DATETIME` or `TIMESTAMP` columns in the format from
+  before MariaDB 10.1. Set `mysql56_temporal_format=ON` and run
+  `ALTER TABLE ... FORCE`
+- A server whose GTID position no longer covers the checkpoint, such as another
+  server, a lagging replica, or one whose sequence went back
+
+Compressed binlog events, from `log_bin_compress=ON`, are read like any other.
+A primary-key-changing update is emitted as a delete of the old row plus an
+insert of the new one.
+
+A transaction's changes are written when it ends, without the ones it rolled
+back. MariaDB can keep rolled back changes in the binlog, so none are written
+before then. A transaction with more than 16 MiB of row events is held in the
+temporary directory of the process that reads it, which needs room for them.
+
+### Recover a stopped table
+
+The change stays in the binlog, so fix its cause first. Then copy the table
+again.
+
+1. Set `snapshot_mode=initial` before recovery so the current source rows are
+   copied
+2. With merge writes, empty or rebuild the destination of every table the
+   recovery will copy. Merge keeps rows that the source has since deleted.
+   For bounded recovery after a statement-logged change, prepare every table on
+   the pipeline. For a change with a known set of affected tables, prepare
+   those tables. A fresh continuous stream copies every selected table, so
+   prepare every selected merge destination
+3. Keep an append destination, which holds history. After a fresh stream, it has
+   no record of what any of its tables changed while the pipeline was stopped
+4. For a bounded pipeline,
+   [resync](/pages/guides/concepts/runs-and-recovery#control-a-run) every table
+   that needs a new copy. For a continuous pipeline, start a fresh stream from
+   the new binlog position with the initial copy, such as by creating a new
+   pipeline. A table resync keeps the old stream position and encounters the
+   same change
+
+If the table is gone for good, take it off the pipeline instead.
+
+### Continuous execution
+
+Continuous CDC keeps one binlog session open and commits finite write
+boundaries as changes arrive. To enable it, set the source connection's
+`replication` to `cdc`, choose **Continuous** execution for the pipeline, and
+select the tables explicitly. Use merge for current table state or append for
+change history. The control datastore must support continuous runs, which the
+PostgreSQL datastore does. Each selected table needs a primary key, and the
+server needs `binlog_row_metadata=FULL` besides the settings above.
+
+The stream's position is a GTID position, so it names the same transactions on
+every server of a topology. The binlog must still hold every transaction after
+it, or the server refuses the stream and it needs a
+[fresh stream](#recover-a-stopped-table).
+
+The default `snapshot_mode=initial` copies each table's existing rows before
+streaming it, with no table locks, one table at a time in windows of
+primary-key ranges. Each window is its own write boundary, streamed changes are
+read between windows, and a restart resumes at the last certified window. A
+window is read from a snapshot whose own binlog position covers every
+transaction the stream has read, so a commit held back by semi-synchronous
+replication delays the window until the commit completes. The tables copied this
+way must use InnoDB, whose rows alone match that position.
+
+A window is about 100 times `page_size` rows long. A window of wide rows holds
+fewer, up to `window_mib` MiB of row data. A single larger row lands alone.
+Changes to `window_mib` apply to newly planned windows, and a retry keeps the
+original limits.
+
+Each row reaches the destination once, from either the copy or the stream, when
+Filament can compare the table's keys itself. Those are keys whose columns are
+integers, `varbinary`, or `varchar` with the `utf8mb4_nopad_bin` collation. Any
+other key, such as a `uuid` or a `varchar` with a case-insensitive collation,
+copies in windows that merge every row, and a stream refuses to copy such a
+table to an append destination. Set `snapshot_mode=none` to start with changes
+only.
+
+Write boundaries end only after complete source transactions. Pause drains the
+current boundary, resume uses the saved position, and stop ends the execution.
+
+<Warning>
+  A few events stop a continuous worker until someone acts.
+
+  - A truncate, drop or replacement of a streamed table, a partition statement
+    that moves its rows, a change to one inside an XA transaction, a savepoint
+    name the run cannot tell, or a change logged as a statement or without all its
+    columns. See
+    [Recover a stopped table](#recover-a-stopped-table)
+  - A column change to a streamed table. Review the schema and resync the table
+  - A change logged without column names, after `binlog_row_metadata` was
+    changed from `FULL`. Restore `FULL` and start a fresh stream
+  - A GTID sequence that goes back within a domain
+  - Two binlog readers with the same `server_id` disconnect each other. Leave
+    `server_id` unset on continuous pipelines unless the topology reserves an
+    id for each
+</Warning>
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Snapshot reads">
+
+Tables with a primary key use ordered keyset reads, and Filament saves the last
+key so an interrupted read can resume. Large tables can be divided into as many
+as 64 primary-key ranges. Integer keys use numeric boundaries. UUID, text, and
+datetime keys use sampled ranges with roughly equal row counts. Composite keys
+are also supported.
+
+Each range uses its own consistent, read-only snapshot. Parallel ranges may
+therefore observe the table at slightly different moments. A table without a
+primary key is read in a single streaming pass that a resume starts over.
+
+</Accordion>
+<Accordion title="Incremental reads">
+
+Incremental resources require a primary key and a non-null cursor column of a
+`DATETIME`, `TIMESTAMP` or integer type. Cursor selection, lookback and start
+values work as they do for the
+[MySQL source](/pages/connectors/sources/mysql#go-deeper).
+
+A cursor must be `NOT NULL`, and MariaDB does not allow `NOT NULL` on a
+generated column. When `updated_at` is `NULL` until a row's first update, fill
+the missing values and let the server maintain the column on every insert and
+update.
+
+```sql SQL
+UPDATE users SET updated_at = created_at WHERE updated_at IS NULL;
+ALTER TABLE users
+  MODIFY updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  ADD INDEX users_updated_at_idx (updated_at, id);
+```
+
+</Accordion>
+</AccordionGroup>
+
+## Related guides
+
+- [MariaDB sink](/pages/connectors/sinks/mariadb)
+- [Replication modes](/pages/guides/concepts/replication-modes)

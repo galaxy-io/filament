@@ -44,7 +44,9 @@ type LogTransport[E any] interface {
 	Close(ctx context.Context) error
 }
 
-// LogDecoder turns log events into controls and rows. Only Read calls it.
+// LogDecoder turns log events into controls and rows. Only Read calls it. One
+// that keeps resources between events also has a Release method, which Close
+// calls once before waiting for the transport to stop.
 type LogDecoder[E any] interface {
 	// Decode applies one event to out. A transaction's rows sit between its
 	// TxnBegin and TxnEnd controls, which the decoder writes.
@@ -139,6 +141,7 @@ type LogSession[E any] struct {
 	acks      chan logAck
 	done      chan struct{}
 	pumpErr   error // read only after done closes
+	closing   bool
 	confirmed filament.Position
 	// received counts the transport's events, and quiet is that count when
 	// the transport last had none, or -1. consumed counts the events decoded.
@@ -289,6 +292,9 @@ func (s *LogSession[E]) past(p, head filament.Position) (bool, error) {
 // The boundary's row, byte and age targets are soft. A transaction larger than
 // them stays whole.
 func (s *LogSession[E]) Read(ctx context.Context, out filament.StreamRecordSink, b filament.Boundary) (coverage filament.Coverage, result error) {
+	if s.closing {
+		return coverage, stream.ErrSourceClosed
+	}
 	if err := s.lifecycle.CheckRead(ctx); err != nil {
 		return coverage, err
 	}
@@ -506,6 +512,9 @@ func (s *LogSession[E]) report(ctx context.Context, out filament.StreamRecordSin
 
 // Acknowledge confirms certified coverage's log position to the log.
 func (s *LogSession[E]) Acknowledge(ctx context.Context, c filament.Coverage) error {
+	if s.closing {
+		return stream.ErrSourceClosed
+	}
 	if err := s.lifecycle.CheckAcknowledge(ctx, c); err != nil {
 		return err
 	}
@@ -548,12 +557,20 @@ func (s *LogSession[E]) Close(ctx context.Context) error {
 		return err
 	}
 	s.cancel()
+	if !s.closing {
+		s.closing = true
+		// Read is joined before Close, and the pump only owns the transport.
+		if d, ok := s.opts.Decoder.(interface{ Release() }); ok {
+			d.Release()
+		}
+	}
 	if s.opts.Turn != nil {
 		s.opts.Turn.Close(ctx)
 	}
 	select {
 	case <-s.done:
 		err := s.pumpErr
+		s.closing = false
 		s.lifecycle.MarkClosed(err)
 		return err
 	case <-ctx.Done():

@@ -20,9 +20,6 @@ import (
 	"github.com/galaxy-io/filament/schema"
 )
 
-// engine is the source engine whose native type spellings this sink reuses.
-const engine = "mysql"
-
 type rowLayout struct {
 	pageSize int
 	format   string
@@ -30,9 +27,12 @@ type rowLayout struct {
 
 // Budget both the SQL row and the clustered index record. Count short
 // variable fields in full. Longer ones may spill to a 20-byte reference,
-// with a 768-byte prefix on older row formats.
-func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []string {
+// with a 768-byte prefix on older row formats. native takes the server's
+// spelling of a source type it accepts, else every type is portable.
+func (layout rowLayout) columnTypes(fl flavor, model rowmodel.Schema, native bool) []string {
 	types := make([]string, len(model.Fields))
+	// declared marks a native declaration, which can have its own charset and layout.
+	declared := make([]bool, len(model.Fields))
 	overhead := 16 + (len(model.Fields)+7)/8
 	left := 65535 - overhead
 	inline := min(layout.pageSize/2, 16384) - 128 - overhead
@@ -41,11 +41,14 @@ func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []st
 		external += 768
 	}
 	for i, f := range model.Fields {
-		types[i] = columnType(f, sameEngine)
+		types[i] = columnType(f, false)
+		if native {
+			types[i] = fl.columnTypeFrom(model.Engine, f)
+			declared[i] = types[i] != columnType(f, false)
+		}
 		width := 12
 		switch {
-		case sameEngine && f.Native != "":
-			// A native declaration can have its own charset and layout.
+		case declared[i]:
 			left = -1
 			continue
 		case strings.HasPrefix(types[i], "varchar("):
@@ -71,7 +74,7 @@ func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []st
 		return types
 	}
 	for i, f := range model.Fields {
-		if (sameEngine && f.Native != "") || slices.Contains(model.PrimaryKey, f.Name) {
+		if declared[i] || slices.Contains(model.PrimaryKey, f.Name) {
 			continue
 		}
 		switch f.Logical {
@@ -84,8 +87,8 @@ func (layout rowLayout) columnTypes(model rowmodel.Schema, sameEngine bool) []st
 	return types
 }
 
-// columnType picks a destination column type: the source's own spelling when it
-// came from MySQL, else a portable mapping from the logical type.
+// columnType picks a destination column type: the source's own spelling when the
+// server takes it, else a portable mapping from the logical type.
 func columnType(f rowmodel.Field, sameEngine bool) string {
 	if sameEngine && f.Native != "" {
 		return f.Native

@@ -12,19 +12,22 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/connectors/internal/tunnel"
 	mysqlconnection "github.com/galaxy-io/filament/connectors/mysql/internal/connection"
+	"github.com/galaxy-io/filament/connectors/mysql/internal/mariadb"
 	"github.com/galaxy-io/filament/internal/sinkstate"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
 )
 
-// Sink loads each resource into its own typed table with native columns. The engine
-// calls EnsureSchema(resource, schema) up front, Sink builds one typed table per
-// resource, then each batch is streamed straight into it with LOAD DATA LOCAL
-// INFILE (REPLACE for upsert; merge stages through a per-connection temp
-// table). The server must allow local_infile. It implements
-// filament.Schematized; the engine only runs schema discovery for sinks that do.
+// Sink writes a MySQL or MariaDB database. It loads each resource into its own
+// typed table with native columns. The engine calls EnsureSchema(resource,
+// schema) up front, Sink builds one typed table per resource, then each batch is
+// streamed straight into it with LOAD DATA LOCAL INFILE (REPLACE for upsert;
+// merge stages through a per-connection temp table). The server must allow
+// local_infile. It implements filament.Schematized; the engine only runs schema
+// discovery for sinks that do.
 type Sink struct {
 	sinkstate.SingleWrite
+	flavor            flavor
 	evolution         schema.Policy
 	db                *sql.DB
 	tunnel            *tunnel.Tunnel
@@ -48,6 +51,7 @@ type Sink struct {
 // renderer, and the merge path's temp table and fold. resumable marks a
 // table whose writes are idempotent by key, so a resume must preserve its rows.
 type table struct {
+	flavor             flavor
 	model              rowmodel.Schema
 	input              *arrow.Schema
 	qualified          string
@@ -56,14 +60,14 @@ type table struct {
 	replacementPending bool
 	resumable          bool
 	rows               *loader // LOAD DATA renderer over every column
-	json               []bool  // columns of type json, loaded through a utf8mb4 conversion
+	convert            []bool  // columns loaded through a utf8mb4 conversion
 
-	// The merge path's temp table (its name, DDL, load columns and their JSON
-	// marks), the two statements that fold it, and the join delete of the
+	// The merge path's temp table (its name, DDL, load columns and their
+	// conversion marks), the two statements that fold it, and the join delete of the
 	// direct path. Empty for a keyless table. exactKeys picks the direct path.
 	mask, mergeTemp, mergeTempSQL  string
 	mergeIdents                    []string
-	mergeJSON                      []bool
+	mergeConvert                   []bool
 	mergeDeleteSQL, mergeUpsertSQL string
 	directDeleteSQL                string
 	exactKeys                      bool
@@ -87,6 +91,32 @@ func (t *Sink) modeFor(resource string) filament.WriteMode {
 // New returns an unconfigured sink. Open wires it to the database.
 func New() *Sink { return &Sink{} }
 
+// NewMariaDB returns an unconfigured sink for a MariaDB server.
+func NewMariaDB() *Sink { return &Sink{flavor: flavorMariaDB} }
+
+// errorf prefixes an error with the connector's name.
+func (t *Sink) errorf(format string, args ...any) error {
+	return fmt.Errorf(t.flavor.name()+" sink: "+format, args...)
+}
+
+// serverChecks are the checks a connection must pass to be this connector's.
+func (t *Sink) serverChecks() []mysqlconnection.Check {
+	if t.flavor == flavorMariaDB {
+		return []mysqlconnection.Check{mariadb.Require}
+	}
+	return nil
+}
+
+// checkServer runs the flavor's server checks on db.
+func (t *Sink) checkServer(ctx context.Context, db *sql.DB) error {
+	for _, check := range t.serverChecks() {
+		if err := check(ctx, db); err != nil {
+			return t.errorf("%w", err)
+		}
+	}
+	return nil
+}
+
 var (
 	_ filament.Sink              = (*Sink)(nil)
 	_ filament.ConfigValidatable = (*Sink)(nil)
@@ -95,7 +125,7 @@ var (
 )
 
 // Name identifies this sink implementation.
-func (t *Sink) Name() string { return "mysql" }
+func (t *Sink) Name() string { return t.flavor.name() }
 
 // Validate checks connection syntax without opening a network connection.
 func (t *Sink) Validate(cfg filament.Config) error {
@@ -103,22 +133,22 @@ func (t *Sink) Validate(cfg filament.Config) error {
 		return err
 	}
 	if _, err := mysqlconnection.Resolve(cfg, t.reverseTunnelHost); err != nil {
-		return fmt.Errorf("mysql sink: connection config: %w", err)
+		return t.errorf("connection config: %w", err)
 	}
 	return nil
 }
 
-// TestConnection pings MySQL through a short-lived pool. It intentionally
+// TestConnection pings the server through a short-lived pool. It intentionally
 // clears the database name so validating a new destination does not require
 // that Open's CREATE DATABASE step has already run.
 func (t *Sink) TestConnection(ctx context.Context, cfg filament.Config) error {
 	resolved, err := mysqlconnection.Resolve(cfg, t.reverseTunnelHost)
 	if err != nil {
-		return fmt.Errorf("mysql sink: connection config: %w", err)
+		return t.errorf("connection config: %w", err)
 	}
 	resolved.DriverConfig.DBName = ""
-	if err := mysqlconnection.Test(ctx, resolved); err != nil {
-		return fmt.Errorf("mysql sink: %w", err)
+	if err := mysqlconnection.Test(ctx, resolved, t.serverChecks()...); err != nil {
+		return t.errorf("%w", err)
 	}
 	return nil
 }
@@ -144,7 +174,7 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 	t.evolution = policy
 	resolved, err := mysqlconnection.Resolve(cfg, t.reverseTunnelHost)
 	if err != nil {
-		return fmt.Errorf("mysql sink: connection config: %w", err)
+		return t.errorf("connection config: %w", err)
 	}
 	mc := resolved.DriverConfig
 	t.database = mc.DBName
@@ -152,7 +182,7 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 		t.database = v
 	}
 	if t.database == "" {
-		return fmt.Errorf("mysql sink: dsn has no database and \"database\" is unset")
+		return t.errorf("dsn has no database and \"database\" is unset")
 	}
 	t.tunnel = resolved.Tunnel
 	t.run = run.Run
@@ -167,13 +197,18 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 		bootstrap.DBName = ""
 		bdb, err := mysqlconnection.Open(ctx, mysqlconnection.Resolved{DriverConfig: &bootstrap})
 		if err != nil {
-			return fmt.Errorf("mysql sink: open: %w", err)
+			return t.errorf("open: %w", err)
+		}
+		if err := t.checkServer(ctx, bdb); err != nil {
+			_ = bdb.Close()
+			t.release()
+			return err
 		}
 		_, err = bdb.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(t.database))
 		_ = bdb.Close()
 		if err != nil {
 			t.release()
-			return fmt.Errorf("mysql sink: create database %q: %w", t.database, err)
+			return t.errorf("create database %q: %w", t.database, err)
 		}
 		mc.DBName = t.database
 	} else {
@@ -188,7 +223,14 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 	mc.Params["time_zone"] = "'+00:00'"
 	db, err := mysqlconnection.Open(ctx, resolved)
 	if err != nil {
-		return fmt.Errorf("mysql sink: open: %w", err)
+		return t.errorf("open: %w", err)
+	}
+	if !create {
+		if err := t.checkServer(ctx, db); err != nil {
+			_ = db.Close()
+			t.release()
+			return err
+		}
 	}
 	if n := run.Options.SnapshotParallelism; n > 0 {
 		db.SetMaxOpenConns(max(n, 4))

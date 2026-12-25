@@ -104,15 +104,16 @@ func withTunnel(cfg filament.Config, reverseTunnelHost string, driverConfig *mys
 func parseDSN(raw string) (*mysql.Config, error) {
 	lower := strings.ToLower(raw)
 	if strings.HasPrefix(lower, "mysql://") || strings.HasPrefix(lower, "mariadb://") {
+		scheme, _, _ := strings.Cut(lower, "://")
 		parsedURL, err := url.Parse(raw)
 		if err != nil {
-			return nil, fmt.Errorf("parse mysql URL: %w", err)
+			return nil, fmt.Errorf("parse %s URL: %w", scheme, err)
 		}
 		if parsedURL.Hostname() == "" {
-			return nil, fmt.Errorf("mysql URL has no hostname")
+			return nil, fmt.Errorf("%s URL has no hostname", scheme)
 		}
 		if parsedURL.Fragment != "" {
-			return nil, fmt.Errorf("mysql URL must not contain a fragment")
+			return nil, fmt.Errorf("%s URL must not contain a fragment", scheme)
 		}
 		port := parsedURL.Port()
 		if port == "" {
@@ -120,7 +121,7 @@ func parseDSN(raw string) (*mysql.Config, error) {
 		}
 		portNumber, err := strconv.ParseUint(port, 10, 16)
 		if err != nil || portNumber == 0 {
-			return nil, fmt.Errorf("mysql URL port must be between 1 and 65535")
+			return nil, fmt.Errorf("%s URL port must be between 1 and 65535", scheme)
 		}
 
 		cfg := mysql.NewConfig()
