@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/datastore/sqlite"
@@ -36,11 +38,15 @@ func (s *commitFailSink) Abort(context.Context) error  { s.aborts.Add(1); return
 
 type controlledTestSource struct {
 	commitTestSource
-	started chan struct{}
+	started          chan struct{}
+	finishExtraction bool
 }
 
 func (s *controlledTestSource) wait(ctx context.Context) error {
 	close(s.started)
+	if s.finishExtraction {
+		return nil
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -59,9 +65,21 @@ func (s *controlledTestSource) ExtractFrom(
 }
 
 type controlledTestSink struct {
+	late     map[string]error
+	draining chan struct{}
 	incrementalTestSink
 	commits atomic.Int32
 	aborts  atomic.Int32
+}
+
+func (*controlledTestSink) IsolatesResources() bool                     { return true }
+func (*controlledTestSink) AbortResource(context.Context, string) error { return nil }
+func (s *controlledTestSink) DrainResourceWrites(ctx context.Context) (map[string]error, error) {
+	if s.draining != nil {
+		close(s.draining)
+		<-ctx.Done()
+	}
+	return s.late, ctx.Err()
 }
 
 func (s *controlledTestSink) Commit(context.Context) error { s.commits.Add(1); return nil }
@@ -272,22 +290,37 @@ func TestRunOneCommitFailureAborts(t *testing.T) {
 func TestRunOneCooperativeControl(t *testing.T) {
 	tests := []struct {
 		name        string
-		cancel      bool
+		late        bool
+		cancelDrain bool
+		healthy     bool
+		firstSignal controlSignal
 		ingestion   filament.IngestionType
 		terminal    string
 		wantCommits int32
 		wantAborts  int32
 	}{
 		{
-			name:      "pause checkpointed run commits drained progress",
+			name: "cancel interrupts a normal drain", firstSignal: controlNone, cancelDrain: true, ingestion: filament.IngestionFullUpsert, terminal: events.RunCanceled.Name(), wantAborts: 1,
+		},
+		{
+			name: "cancel interrupts a pause drain", firstSignal: controlPause, cancelDrain: true, ingestion: filament.IngestionFullUpsert, terminal: events.RunCanceled.Name(), wantAborts: 1,
+		},
+		{
+			name: "pause loses every resource during drain", firstSignal: controlPause, late: true, ingestion: filament.IngestionFullUpsert, terminal: events.RunPartial.Name(),
+		},
+		{
+			name: "pause commits surviving resource", firstSignal: controlPause, late: true, healthy: true, ingestion: filament.IngestionFullUpsert, terminal: events.RunPaused.Name(), wantCommits: 1,
+		},
+		{
+			name: "pause checkpointed run commits drained progress", firstSignal: controlPause,
 			ingestion: filament.IngestionFullUpsert, terminal: events.RunPaused.Name(), wantCommits: 1,
 		},
 		{
-			name:      "pause checkpoint-free run aborts partial output",
+			name: "pause checkpoint-free run aborts partial output", firstSignal: controlPause,
 			ingestion: filament.IngestionFullReplace, terminal: events.RunPaused.Name(), wantAborts: 1,
 		},
 		{
-			name: "cancel aborts", cancel: true,
+			name: "cancel aborts", firstSignal: controlCancel,
 			ingestion: filament.IngestionFullUpsert, terminal: events.RunCanceled.Name(), wantAborts: 1,
 		},
 	}
@@ -301,8 +334,18 @@ func TestRunOneCooperativeControl(t *testing.T) {
 			}
 			defer func() { _ = facts.Close() }()
 
-			source := &controlledTestSource{started: make(chan struct{})}
+			source := &controlledTestSource{started: make(chan struct{}), finishExtraction: tt.firstSignal == controlNone}
 			sink := &controlledTestSink{}
+			resources := []string{"users"}
+			if tt.cancelDrain {
+				sink.draining = make(chan struct{})
+			}
+			if tt.late {
+				sink.late = map[string]error{"users": errors.New("late failure")}
+			}
+			if tt.healthy {
+				resources = append(resources, "orders")
+			}
 			sources := registry.NewSources()
 			sources.Register("test", func() filament.Source { return source })
 			sinks := registry.NewSinks()
@@ -310,11 +353,11 @@ func TestRunOneCooperativeControl(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				RunOne(context.Background(), Deps{
+				RunOne(t.Context(), Deps{
 					Bus: bus, DataStore: sqlite.NewMemory(), Sources: sources, Sinks: sinks,
 				}, filament.RunSpec{
 					Tenant: "t1", Run: "r1", Source: filament.Ref{Connector: "test"}, Sink: filament.Ref{Connector: "test-sink"},
-					Resources: []string{"users"}, IngestionTypes: map[string]filament.IngestionType{"users": tt.ingestion},
+					Resources: resources, IngestionTypes: map[string]filament.IngestionType{"": tt.ingestion}, Options: filament.RunOptions{IsolateResourceFailures: tt.late || tt.cancelDrain},
 				})
 			}()
 
@@ -324,13 +367,23 @@ func TestRunOneCooperativeControl(t *testing.T) {
 				t.Fatal("source did not start")
 			}
 			env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
-			if tt.cancel {
-				err = events.Emit(context.Background(), bus, events.RunCancelRequested, env, events.RunCancelRequestedEvent{})
-			} else {
+			if tt.firstSignal == controlCancel {
+				err = events.Emit(t.Context(), bus, events.RunCancelRequested, env, events.RunCancelRequestedEvent{})
+			} else if tt.firstSignal == controlPause {
 				err = events.Emit(context.Background(), bus, events.RunPauseRequested, env, events.RunPauseRequestedEvent{})
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tt.cancelDrain {
+				select {
+				case <-sink.draining:
+				case <-time.After(5 * time.Second):
+					t.Fatal("pause did not start drain")
+				}
+				if err := events.Emit(t.Context(), bus, events.RunCancelRequested, env, events.RunCancelRequestedEvent{}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			waitForFact(t, facts, tt.terminal)
 			select {
@@ -371,6 +424,34 @@ func waitForFact(t *testing.T, sub eventbus.Subscription, name string) {
 	}
 }
 
+func TestSpecFromStateIdentifiesResumedWrite(t *testing.T) {
+	requested := time.Date(2026, 12, 11, 9, 30, 0, 250_000_000, time.UTC)
+	resumed := filament.RunState{Run: "run", Status: filament.RunRequested, Records: 6, RequestedAt: requested}
+	id := SpecFromState(resumed).ResumeWriteID
+	if _, err := uuid.Parse(string(id)); err != nil {
+		t.Fatalf("resumed write ID %q: %v", id, err)
+	}
+	redelivered := resumed
+	redelivered.RequestedAt = requested.In(time.FixedZone("IST", 5*60*60+30*60))
+	if got := SpecFromState(redelivered).ResumeWriteID; got != id {
+		t.Errorf("redelivered write ID = %q, want %q", got, id)
+	}
+	again := resumed
+	again.RequestedAt = requested.Add(time.Millisecond)
+	if got := SpecFromState(again).ResumeWriteID; got == "" || got == id {
+		t.Errorf("next resume write ID = %q, want a new one after %q", got, id)
+	}
+
+	for name, state := range map[string]filament.RunState{
+		"first dispatch":  {Run: "run", Status: filament.RunRequested, RequestedAt: requested},
+		"partial attempt": {Run: "run", Status: filament.RunPartial, Records: 6, RequestedAt: requested},
+	} {
+		if got := SpecFromState(state).ResumeWriteID; got != "" {
+			t.Errorf("%s write ID = %q, want none", name, got)
+		}
+	}
+}
+
 func TestEmitterSeedsResumedProgress(t *testing.T) {
 	em := newEmitter(context.Background(), inproc.New(), nil, "tenant", "run")
 	em.seedProgress(filament.RunState{
@@ -400,6 +481,22 @@ func TestSeedEmitterProgressIgnoresPartialAttemptCounters(t *testing.T) {
 	}
 }
 
+type planningFailSource struct{ incrementalTestSource }
+
+var errMissingTable = errors.New("missing table")
+
+func (*planningFailSource) IsolatesResourceFailures() bool { return true }
+func (*planningFailSource) IsResourcePlanningError(err error) bool {
+	return errors.Is(err, errMissingTable)
+}
+
+func (s *planningFailSource) Schema(ctx context.Context, name string) (filament.RecordSchema, error) {
+	if name == "missing" {
+		return filament.RecordSchema{}, errMissingTable
+	}
+	return s.incrementalTestSource.Schema(ctx, name)
+}
+
 type schemaFailSink struct {
 	incrementalTestSink
 }
@@ -422,7 +519,7 @@ func TestRunOneSchemaFailureAttributesResource(t *testing.T) {
 	defer func() { _ = facts.Close() }()
 
 	failed := make(chan string, 1)
-	resourceFailed := make(chan [2]string, 2)
+	resourceFailed := make(chan [2]string, 3)
 	go func() {
 		for msg := range facts.C() {
 			f, decodeErr := events.Decode(msg)
@@ -441,7 +538,7 @@ func TestRunOneSchemaFailureAttributesResource(t *testing.T) {
 	}()
 
 	sources := registry.NewSources()
-	sources.Register("test", func() filament.Source { return &incrementalTestSource{} })
+	sources.Register("test", func() filament.Source { return &planningFailSource{} })
 	sinks := registry.NewSinks()
 	sinks.Register("test-sink", func() filament.Sink { return &schemaFailSink{} })
 
@@ -455,7 +552,8 @@ func TestRunOneSchemaFailureAttributesResource(t *testing.T) {
 		Run:            "r1",
 		Source:         filament.Ref{Connector: "test"},
 		Sink:           filament.Ref{Connector: "test-sink"},
-		Resources:      []string{"users", "orders"},
+		Resources:      []string{"users", "missing", "orders"},
+		Options:        filament.RunOptions{IsolateResourceFailures: true},
 		IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionFullUpsert},
 	})
 
@@ -468,13 +566,16 @@ func TestRunOneSchemaFailureAttributesResource(t *testing.T) {
 		t.Fatal("no run.failed fact published")
 	}
 	got := map[string]string{}
-	for range 2 {
+	for range 3 {
 		select {
 		case pair := <-resourceFailed:
 			got[pair[0]] = pair[1]
 		case <-time.After(5 * time.Second):
-			t.Fatalf("resource.failed facts = %v, want users and orders", got)
+			t.Fatalf("resource.failed facts = %v, want users, missing and orders", got)
 		}
+	}
+	if !strings.Contains(got["missing"], errMissingTable.Error()) {
+		t.Errorf("lost planning cause: %v", got)
 	}
 	if !strings.Contains(got["orders"], "schema boom") {
 		t.Errorf("orders error = %q, want the cause", got["orders"])

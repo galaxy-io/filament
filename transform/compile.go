@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/galaxy-io/filament/rowmodel"
@@ -339,13 +340,23 @@ func coercible(v any, to valueType) bool {
 			return x >= -1<<15 && x < 1<<15
 		case rowmodel.LogicalInt32:
 			return x >= -1<<31 && x < 1<<31
-		case rowmodel.LogicalInt64, rowmodel.LogicalFloat32, rowmodel.LogicalFloat64:
+		case rowmodel.LogicalInt64:
 			return true
+		case rowmodel.LogicalFloat32:
+			return exactFloatInt(x, float64(float32(x)))
+		case rowmodel.LogicalFloat64:
+			return exactFloatInt(x, float64(x))
 		}
 	case float64:
-		return to.logical == rowmodel.LogicalFloat32 || to.logical == rowmodel.LogicalFloat64
+		return to.logical == rowmodel.LogicalFloat64 ||
+			(to.logical == rowmodel.LogicalFloat32 && (math.IsNaN(x) || float64(float32(x)) == x))
 	}
 	return false
+}
+
+// MaxInt64 rounds up to 2^63, outside the range of the conversion back.
+func exactFloatInt(x int64, rounded float64) bool {
+	return rounded < 1<<63 && int64(rounded) == x
 }
 
 // literalType returns the logical type of a literal Expr admits.

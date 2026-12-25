@@ -44,6 +44,7 @@ type appendAttempt struct {
 type streamUploader struct {
 	sink       *Sink
 	table      *tableState
+	ctx        context.Context // the table's upload scope
 	mu         sync.Mutex
 	pending    []*pendingAppend
 	nextOffset int64
@@ -51,9 +52,11 @@ type streamUploader struct {
 
 func (s *Sink) uploadTable(state *tableState) {
 	defer s.workers.Done()
-	uploader := &streamUploader{sink: s, table: state}
+	defer close(state.done)
+	defer state.cancel()
+	uploader := &streamUploader{sink: s, table: state, ctx: state.ctx}
 	if err := uploader.run(); err != nil {
-		s.fail(fmt.Errorf("bigquery sink: upload %s: %w", state.definition.name, err))
+		s.failTable(state, fmt.Errorf("bigquery sink: upload %s: %w", state.definition.name, err))
 	}
 	// Failed requests remain owned through retries. At terminal failure release
 	// them, then drain queued payloads until the pipeline seals the sink.
@@ -70,17 +73,17 @@ func (s *Sink) uploadTable(state *tableState) {
 }
 
 func (u *streamUploader) run() error {
-	first, ok, err := u.table.queue.popContext(u.sink.ctx)
+	first, ok, err := u.table.queue.popContext(u.ctx)
 	if err != nil || !ok {
 		return err
 	}
 	u.pending = []*pendingAppend{{batch: first, offset: 0}}
 	u.nextOffset = first.rows
 	if u.table.stream == "" {
-		if err := u.sink.setups.Acquire(u.sink.ctx, 1); err != nil {
+		if err := u.sink.setups.Acquire(u.ctx, 1); err != nil {
 			return err
 		}
-		err = u.sink.prepareUpload(u.sink.ctx, u.table)
+		err = u.sink.prepareUpload(u.ctx, u.table)
 		u.sink.setups.Release(1)
 		if err != nil {
 			return err
@@ -93,8 +96,8 @@ func (u *streamUploader) run() error {
 		if err == nil {
 			return nil
 		}
-		if u.sink.ctx.Err() != nil {
-			return u.sink.ctx.Err()
+		if u.ctx.Err() != nil {
+			return u.ctx.Err()
 		}
 		if !retryableAppend(err) {
 			return err
@@ -103,16 +106,16 @@ func (u *streamUploader) run() error {
 			retries = 0
 		}
 		retries++
-		slog.WarnContext(u.sink.ctx, "BigQuery append connection retry", "component", "bigquery", "event.name", "bigquery.write.retry", "run_id", u.sink.run, "resource", u.table.definition.name, "attempt", retries, "offset", u.table.rows, "pending_requests", len(u.pending), "error", err)
+		slog.WarnContext(u.ctx, "BigQuery append connection retry", "component", "bigquery", "event.name", "bigquery.write.retry", "run_id", u.sink.run, "resource", u.table.definition.name, "attempt", retries, "offset", u.table.rows, "pending_requests", len(u.pending), "error", err)
 		if retries >= maxAppendAttempts {
 			return fmt.Errorf("append retries exhausted: %w", err)
 		}
 		timer := time.NewTimer(time.Duration(100*(1<<(retries-1))) * time.Millisecond)
 		select {
 		case <-timer.C:
-		case <-u.sink.ctx.Done():
+		case <-u.ctx.Done():
 			timer.Stop()
-			return u.sink.ctx.Err()
+			return u.ctx.Err()
 		}
 	}
 }
@@ -121,7 +124,7 @@ func (u *streamUploader) run() error {
 // window caps outstanding requests without waiting for an entire window to
 // finish. On failure both stop before the unacknowledged suffix is replayed.
 func (u *streamUploader) session() error {
-	ctx, cancel := context.WithCancel(u.sink.ctx)
+	ctx, cancel := context.WithCancel(u.ctx)
 	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "x-goog-request-params", "write_stream="+url.QueryEscape(u.table.stream))
 	connection, err := u.sink.storage.AppendRows(ctx, gax.WithGRPCOptions(grpc.UseCompressor(gzip.Name)))
@@ -265,7 +268,7 @@ func validateAppendResponse(response *storagepb.AppendRowsResponse, offset int64
 		return err
 	}
 	if len(response.GetRowErrors()) > 0 {
-		return fmt.Errorf("append rejected rows: %v", response.GetRowErrors())
+		return tableFault{fmt.Errorf("append rejected rows: %v", response.GetRowErrors())}
 	}
 	result := response.GetAppendResult()
 	if result == nil || result.Offset == nil || result.Offset.Value != offset {
