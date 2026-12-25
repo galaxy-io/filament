@@ -89,6 +89,40 @@ func TestQuarantineWarningPreservesResourceFailure(t *testing.T) {
 	}
 }
 
+func TestQuarantineWarningPreservesSchemaReview(t *testing.T) {
+	prior := []events.RowQuarantineSummary{{Resource: "users", Reason: "invalid_decimal", Records: 2}}
+	for _, tc := range []struct {
+		name string
+		done events.RunCompletedEvent
+		want filament.RunStatus
+	}{
+		{"pending, totals retained", events.RunCompletedEvent{PendingResources: []string{"users"}}, filament.ResourceAwaitingReview},
+		{"pending, totals reported", events.RunCompletedEvent{PendingResources: []string{"users"}, Quarantined: prior}, filament.ResourceAwaitingReview},
+		{"rejected, totals retained", events.RunCompletedEvent{RejectedResources: []string{"users"}}, filament.ResourceSchemaRejected},
+		{"rejected, totals reported", events.RunCompletedEvent{RejectedResources: []string{"users"}, Quarantined: prior}, filament.ResourceSchemaRejected},
+		{"completed", events.RunCompletedEvent{Quarantined: prior}, filament.RunCompleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ds, _ := isolationRun(t)
+			env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+			deliver(t, m, 1, events.RunPaused, env, events.RunPausedEvent{Committed: true, Quarantined: prior})
+			deliver(t, m, 2, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+			deliver(t, m, 3, events.RunStarted, env, events.RunStartedEvent{})
+			deliver(t, m, 4, events.RunCompleted, env, tc.done)
+			state, err := ds.LoadRun(t.Context(), env.Tenant, env.Run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Status != filament.RunCompleted || !slices.Equal(state.Quarantined, prior) {
+				t.Fatalf("unexpected run state: %+v", state)
+			}
+			if len(state.Resources) != 1 || state.Resources[0].Status != tc.want || !strings.Contains(state.Resources[0].Error, "2 rows quarantined") {
+				t.Fatalf("resources = %+v, want status %d with a quarantine warning", state.Resources, tc.want)
+			}
+		})
+	}
+}
+
 func TestPartialQuarantinePersistsThroughResume(t *testing.T) {
 	m, ds, _ := isolationRun(t)
 	ctx := context.Background()

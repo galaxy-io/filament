@@ -14,7 +14,9 @@ import (
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/checkpoint"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/rowmodel"
 )
 
 type rowRejectingSink struct {
@@ -131,6 +133,97 @@ func TestRowQuarantineKeepsOriginalProgress(t *testing.T) {
 			}
 			if got := int64(len(sink.batches())); (got == 1) != (written > 0) {
 				t.Fatalf("Apply calls = %d for %d written rows", got, written)
+			}
+		})
+	}
+}
+
+type nulRejectingSink struct{ rowRejectingSink }
+
+func (*nulRejectingSink) ValidateRows(_ context.Context, _ string, b *arrowbatch.Batch, _ filament.WritePolicy) ([]filament.RowRejection, error) {
+	var bad []filament.RowRejection
+	names := b.Rows().Column(1).(*array.String)
+	for i := range names.Len() {
+		if strings.ContainsRune(names.Value(i), 0) {
+			bad = append(bad, filament.RowRejection{Index: i, Column: "name", Reason: "invalid_text"})
+		}
+	}
+	return bad, nil
+}
+
+// Quarantine sees the rows conformance produced. It takes only the values
+// conformance left alone, never one it altered or refused to alter.
+func TestRowQuarantineChecksConformedRows(t *testing.T) {
+	text := func(c conform.Text) conform.Profile {
+		return conform.Profile{Types: map[rowmodel.LogicalType][]conform.Constraint{rowmodel.LogicalString: {c}}}
+	}
+	for _, tc := range []struct {
+		name        string
+		from        conform.Profile
+		mode        conform.Mode
+		key         string
+		altered     int64
+		quarantined int
+		cause       string
+	}{
+		{name: "altered value is written", key: "id", altered: 1},
+		{name: "value outside the declared source bounds", from: text(conform.Text{}), key: "id", quarantined: 1},
+		{name: "key is never altered", key: "name", cause: conform.CauseKey},
+		{name: "conformance disabled", mode: conform.Enforce, key: "id", cause: conform.CauseDisabled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := rowmodel.Schema{Resource: "source", PrimaryKey: []string{tc.key}, Fields: []rowmodel.Field{
+				{Name: "id", Logical: rowmodel.LogicalInt64},
+				{Name: "name", Logical: rowmodel.LogicalString},
+			}}
+			sink := &nulRejectingSink{}
+			facts := &collector{}
+			p := New(Config{
+				Tenant: "t1", Run: "r1", Sink: sink, Emit: facts.emit,
+				WritePolicies:      map[string]filament.WritePolicy{"source": filament.WritePolicyForIngestion(filament.IngestionFullAppend)},
+				Options:            filament.RunOptions{BatchMaxRows: 2},
+				FlushInterval:      time.Hour,
+				RowQuarantineLimit: 1,
+				Conformance:        &Conformance{From: tc.from, To: text(conform.Text{}), Mode: tc.mode},
+			})
+			p.Start(t.Context())
+			w, err := p.Records().Builder("source", 0, model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range []string{"a\x00b", "good"} {
+				w.Int64(int64(i))
+				w.String(name)
+				if err := w.EndRow(filament.RowMeta{}); err != nil {
+					break // the batch the last row completes may already have failed
+				}
+			}
+			p.CloseIngest(nil)
+			err = p.Wait()
+
+			var written, altered int64
+			for _, f := range facts.events() {
+				switch d := f.Data.(type) {
+				case events.BatchWrittenEvent:
+					written += d.Records
+				case events.BatchConformedEvent:
+					for _, a := range d.Alterations {
+						altered += a.Values
+					}
+				}
+			}
+			if len(sink.rejected) != tc.quarantined || altered != tc.altered {
+				t.Fatalf("quarantined %d and altered %d values, want %d and %d", len(sink.rejected), altered, tc.quarantined, tc.altered)
+			}
+			if tc.cause != "" {
+				var violation *conform.ViolationError
+				if !errors.As(err, &violation) || violation.Cause != tc.cause || written != 0 {
+					t.Fatalf("wrote %d rows with failure %v, want cause %q", written, err, tc.cause)
+				}
+				return
+			}
+			if err != nil || written != int64(2-tc.quarantined) {
+				t.Fatalf("wrote %d rows: %v", written, err)
 			}
 		})
 	}

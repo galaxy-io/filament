@@ -95,11 +95,20 @@ With quarantine enabled, a resource whose transform can change the number or
 order of rows no longer flushes on a timer. Its progress advances when a batch
 fills or the resource ends.
 
-Iceberg checks decimal and UUID text against the destination schema. PostgreSQL
-detects zero bytes and invalid UTF-8 in text inputs. Source and transform errors,
-database constraints, connection errors, commit errors, and integrity mismatches
-still use the normal failure path. CDC and continuous runs require the limit to
-be zero.
+[Conformance](/pages/guides/concepts/conformance) runs first, and quarantine
+checks the rows it produces. A value conformance alters, for example by rounding
+it or storing it as null, counts in `altered_values`, and its row is written
+instead of quarantined. A zero byte in a transformed string is removed before
+PostgreSQL checks the row. A value conformance refuses to change, such as one in
+a primary key, fails its resource and is not quarantined. The same applies to
+every altered value when `disable_conformance` is true.
+
+Quarantine catches values that are still invalid after that step, such as one
+that breaks the bounds its source declares. Iceberg checks decimal and UUID text
+against the destination schema. PostgreSQL detects zero bytes and invalid UTF-8
+in text inputs. Source and transform errors, database constraints, connection
+errors, commit errors, and integrity mismatches still use the normal failure
+path. CDC and continuous runs require the limit to be zero.
 
 Find the rejected rows in `_filament_quarantine` in the destination schema or
 namespace. These destinations reserve the table name, so no resource can write

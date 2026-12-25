@@ -262,6 +262,8 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 				failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("load row quarantine: %w", err)))
 				return nil
 			}
+			// A run that ends before the final read reports the opening totals.
+			em.durableQuarantine = slices.Clone(em.initialQuarantine)
 		}
 	}
 

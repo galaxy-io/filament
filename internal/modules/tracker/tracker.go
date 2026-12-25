@@ -156,16 +156,18 @@ func (m *Module) applyCompleted(ctx context.Context, env events.Envelope, seq ui
 		r.Bytes = d.Bytes
 		// resource.failed is best effort, so mark the failed resources
 		// here too or a lost one leaves the run looking complete.
+		for _, name := range d.FailedResources {
+			resourceRef(r, name).Status = filament.RunFailed
+		}
+		applyRowQuarantine(r, d.Quarantined)
+		// Rows an earlier attempt quarantined mark their resource completed, so
+		// the resources this attempt held for schema review are marked last.
 		for _, name := range d.RejectedResources {
 			resourceRef(r, name).Status = filament.ResourceSchemaRejected
 		}
 		for _, name := range d.PendingResources {
 			resourceRef(r, name).Status = filament.ResourceAwaitingReview
 		}
-		for _, name := range d.FailedResources {
-			resourceRef(r, name).Status = filament.RunFailed
-		}
-		applyRowQuarantine(r, d.Quarantined)
 	})
 }
 

@@ -16,6 +16,8 @@ import (
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/eventbus/inproc"
 	"github.com/galaxy-io/filament/events"
+	"github.com/galaxy-io/filament/rowmodel"
+	"github.com/galaxy-io/filament/schema"
 )
 
 type quarantineTestSink struct {
@@ -212,6 +214,48 @@ func TestRunOneReportsStoredQuarantineOnReplay(t *testing.T) {
 	done, ok := out.terminal(t).Data.(events.RunCompletedEvent)
 	if !ok || len(sink.rejected) != 1 || !slices.Equal(done.Quarantined, totals) || len(done.QuarantineDelta) != 0 {
 		t.Fatalf("the replayed row inflated the terminal count: %+v", out.terminal(t))
+	}
+}
+
+type heldQuarantineTestSink struct{ durableQuarantineTestSink }
+
+func (*heldQuarantineTestSink) EnsureSchema(_ context.Context, resource string, _ rowmodel.Schema) error {
+	return &schema.PendingError{BlockError: &schema.BlockError{Resource: resource}}
+}
+
+// A run whose every resource waits for schema review completes before the
+// final quarantine read, so it reports what the opening read found.
+func TestRunOneReportsStoredQuarantineWhenEveryResourceIsHeld(t *testing.T) {
+	stored := []filament.RowQuarantineSummary{{Resource: "items", Reason: "invalid_value", Records: 2}}
+	for _, tc := range []struct {
+		name                 string
+		saved, stored, delta []filament.RowQuarantineSummary
+	}{
+		{name: "already reported", saved: stored, stored: stored},
+		{name: "not yet reported", stored: stored, delta: stored},
+		{name: "authoritative empty", saved: stored},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := sqlite.NewMemory()
+			if err := store.SaveRun(t.Context(), filament.RunState{
+				Run: "iso", Tenant: "t1", Status: filament.RunRequested, Quarantined: tc.saved,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sink := &heldQuarantineTestSink{}
+			sink.quarantineSummaryFunc = func(context.Context, filament.RunID) ([]filament.RowQuarantineSummary, error) {
+				return tc.stored, nil
+			}
+			out := runFromStoredState(t, store, &conformSource{}, sink,
+				map[string]any{filament.QuarantineConfigField().Name: 1}, true, "items")
+			done, ok := out.terminal(t).Data.(events.RunCompletedEvent)
+			if !ok || !slices.Equal(done.PendingResources, []string{"items"}) || sink.commits != 0 {
+				t.Fatalf("unexpected terminal event after %d commits: %+v", sink.commits, out.terminal(t))
+			}
+			if done.Quarantined == nil || !slices.Equal(done.Quarantined, tc.stored) || !slices.Equal(done.QuarantineDelta, tc.delta) {
+				t.Fatalf("quarantined = %#v, delta = %#v", done.Quarantined, done.QuarantineDelta)
+			}
+		})
 	}
 }
 
