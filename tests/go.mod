@@ -12,7 +12,7 @@ require (
 	github.com/galaxy-io/filament/connectors/object v0.0.0
 	github.com/galaxy-io/filament/connectors/sqlserver v0.0.0
 	github.com/galaxy-io/modules/identity v0.4.0
-	github.com/go-sql-driver/mysql v1.10.0
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/microsoft/go-mssqldb v1.11.2

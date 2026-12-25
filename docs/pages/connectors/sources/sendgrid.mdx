@@ -1,0 +1,116 @@
+---
+title: "SendGrid source connector"
+sidebarTitle: "SendGrid"
+description: "Read templates, marketing lists, Single Sends, suppression lists and daily email statistics from Twilio SendGrid with Filament."
+icon: "https://cdn.getgalaxy.io/sources/source-icon-sendgrid-dark.svg"
+---
+
+Connector ID `sendgrid`
+
+The SendGrid source reads transactional templates, marketing lists, Single Sends,
+suppression lists and daily email statistics from the
+[Twilio SendGrid v3 API](https://www.twilio.com/docs/sendgrid/api-reference).
+It is built with an
+[HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
+This connector is in preview. Live checks have covered every resource and
+incremental reads on a small trial account.
+
+## Connect it
+
+<Tabs>
+  <Tab title="Web app">
+    Choose **New source**, find **SendGrid** and select **Connect**. Fill in the settings below and create the connection.
+  </Tab>
+  <Tab title="CLI">
+    ```sh Terminal
+    filament source create my-sendgrid --source-connector sendgrid
+    ```
+
+    Add a flag for each connection setting below. A setting such as `api_key` becomes `--source-api-key`.
+  </Tab>
+</Tabs>
+
+## Configuration
+
+| Field | Scope | Default | Description |
+|---|---|---|---|
+| `api_key` | Connection | | Required. Secret. SendGrid API key. |
+| `base_url` | Connection | `https://api.sendgrid.com` | API host. Select `https://api.eu.sendgrid.com` for an EU regional subuser. |
+| `stats_start_date` | Pipeline | `2020-01-01` | First day of `global_stats` to read, as `YYYY-MM-DD`. Incremental runs continue from the last saved day. |
+
+Create a key in SendGrid under **Settings → API Keys**. Choose **Custom Access**
+and grant read access to **Template Engine**, **Marketing**, **Suppressions** and
+**Stats**. SendGrid shows the key only once. See
+[API keys](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys).
+Connection testing reads templates, so the key needs **Template Engine** access
+even when you do not select that resource.
+
+SendGrid serves its marketing endpoints only from the global host. With the EU
+host, deselect `lists` and `singlesends`.
+
+## Resources
+
+All resources are selected by default.
+
+<div className="gx-table-fit">
+
+| Resource | Endpoint | Sync | Notes |
+|---|---|---|---|
+| `templates` | `GET /v3/templates` | Full | Legacy and dynamic transactional templates. Versions are a JSON column. |
+| `lists` | `GET /v3/marketing/lists` | Full | Marketing lists with their contact counts. Global host only. |
+| `singlesends` | `GET /v3/marketing/singlesends` | Full | Single Send campaigns. Global host only. |
+| `bounces` | `GET /v3/suppression/bounces` | Incremental | Bounced addresses with the reason and status. |
+| `blocks` | `GET /v3/suppression/blocks` | Incremental | Blocked addresses with the reason and status. |
+| `spam_reports` | `GET /v3/suppression/spam_reports` | Incremental | Addresses that reported a message as spam. |
+| `unsubscribes` | `GET /v3/suppression/unsubscribes` | Incremental | Globally unsubscribed addresses. |
+| `invalid_emails` | `GET /v3/suppression/invalid_emails` | Incremental | Addresses rejected as invalid. |
+| `global_stats` | `GET /v3/stats` | Incremental | One row per day. The metrics are a JSON column. |
+
+</div>
+
+Templates, lists and Single Sends are keyed by `id`. Each suppression list is
+keyed by `email` and `global_stats` by `date`. Every resource includes a `raw`
+column for unmapped fields.
+
+### Coverage limits
+
+| | |
+| --- | --- |
+| **Contacts** | Contacts are not read. SendGrid's list endpoint returns a [sample of up to 50](https://www.twilio.com/docs/sendgrid/api-reference/contacts/get-sample-contacts), and a complete read needs its export jobs. |
+| **Unsubscribe groups** | Groups and their suppressed addresses are not read. `unsubscribes` covers global unsubscribes only. |
+| **Other statistics** | Statistics by category, browser, device, location, mailbox provider, subuser and Single Send are not read. |
+
+## Modes
+
+Every resource supports full reads.
+
+| Resources | Cursor | Request parameter | Overlap |
+|---|---|---|---|
+| `bounces`, `blocks`, `spam_reports`, `unsubscribes`, `invalid_emails` | `created` | `start_time` | 5 minutes |
+| `global_stats` | `date` | `start_date` | The last saved day |
+
+Use an **upsert** write mode for incremental reads. Each run re-reads the overlap,
+and the upsert keeps one row per key.
+
+A suppression read saves its cursor only after the whole list has been read. A run
+that fails partway starts again from the previous cursor. Incremental reads do not
+see addresses removed from a suppression list. Use **full replace** to reflect
+removals.
+
+Incremental `global_stats` runs refresh the last saved day and add new ones. Run a
+full read to refresh earlier days.
+
+## Go deeper
+
+<AccordionGroup>
+<Accordion title="Behavior">
+
+| | |
+| --- | --- |
+| **Auth** | Bearer token from `api_key` on every request. |
+| **Pagination** | Templates, lists and Single Sends follow the `_metadata.next` URL, 100 records per page. Suppression lists and `global_stats` use `offset` and `limit`, 500 records per page, and stop on a short page. |
+| **Rate limiting** | Requests are paced at five per second. When `X-RateLimit-Remaining` reaches zero, requests pause until `X-RateLimit-Reset`. HTTP 429 responses are retried. See [rate limits](https://www.twilio.com/docs/sendgrid/api-reference/how-to-use-the-sendgrid-v3-api/rate-limits). |
+| **Timestamps** | `created` on suppression lists is Unix seconds in an `int64` column. `created_at` and `updated_at` on Single Sends are timestamps. `send_at` on Single Sends is a string because SendGrid can return `now`. `updated_at` on templates is a string because SendGrid sends no time zone. |
+
+</Accordion>
+</AccordionGroup>

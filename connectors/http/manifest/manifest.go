@@ -390,6 +390,7 @@ type FieldSpec struct {
 	Precision int      `yaml:"precision,omitempty"`
 	Scale     int      `yaml:"scale,omitempty"`
 	Rounding  string   `yaml:"rounding,omitempty"`
+	Unit      string   `yaml:"unit,omitempty"`
 
 	MaxString string `yaml:"max_string,omitempty"` // maximum nonempty string child of an array
 	// Delivery names delivery metadata a webhook resource's field reads in
@@ -428,6 +429,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				Precision int      `yaml:"precision,omitempty"`
 				Scale     int      `yaml:"scale,omitempty"`
 				Rounding  string   `yaml:"rounding,omitempty"`
+				Unit      string   `yaml:"unit,omitempty"`
 
 				MaxString string            `yaml:"max_string,omitempty"`
 				Delivery  string            `yaml:"delivery,omitempty"`
@@ -442,6 +444,7 @@ func (fields *FieldList) UnmarshalYAML(node *yaml.Node) error {
 				return fmt.Errorf("field %q: %w", name, err)
 			}
 			field.Value, field.Tuple, field.Precision, field.Scale, field.Rounding = spec.Value, spec.Tuple, spec.Precision, spec.Scale, spec.Rounding
+			field.Unit = spec.Unit
 			field.MaxString, field.Delivery = spec.MaxString, spec.Delivery
 			field.Path, field.Type, field.Shape, field.Mode, field.Nullable = spec.Path, spec.Type, spec.Shape, spec.Mode, spec.Nullable
 			// A delivery field reads no body path, so it gets no default one.
@@ -525,6 +528,12 @@ type PaginationSpec struct {
 	// signal from missing to null doesn't masquerade as the end of data.
 	// Opt in only when the upstream contract documents null-as-terminator.
 	AllowNullTerminates bool `yaml:"allow_null_terminates,omitempty"`
+	// StopOnEmpty, when true, ends cursor pagination when a page's records
+	// array is empty, before the cursor is read. Missing or null records do
+	// not end it. Default false. Opt in for APIs that keep returning a cursor
+	// on the final, empty page (for example Intercom's scroll endpoints),
+	// where following it would request a page that no longer exists.
+	StopOnEmpty bool `yaml:"stop_on_empty,omitempty"`
 
 	// offset
 	OffsetParam      string `yaml:"offset_param,omitempty"`
@@ -616,6 +625,7 @@ func (p *PaginationSpec) decodeCursor(value *yaml.Node) error {
 		Request        string `yaml:"request"`
 		More           string `yaml:"more"`
 		NullTerminates bool   `yaml:"null_terminates"`
+		StopOnEmpty    bool   `yaml:"stop_on_empty"`
 		Strict         bool   `yaml:"strict"`
 	}
 	if err := value.Decode(&spec); err != nil {
@@ -626,6 +636,7 @@ func (p *PaginationSpec) decodeCursor(value *yaml.Node) error {
 		return err
 	}
 	p.Strict = spec.Strict
+	p.StopOnEmpty = spec.StopOnEmpty
 	p.Type, p.CursorPath, p.InjectInto, p.CursorParam, p.HasMorePath, p.AllowNullTerminates = "cursor", spec.Response, target, param, spec.More, spec.NullTerminates
 	return nil
 }
@@ -747,6 +758,7 @@ type IncrementalSpec struct {
 	// CursorPath is resolved from the projected field declaration after parsing.
 	// It is runtime-only; manifests continue to name the output cursor field.
 	CursorPath    string `yaml:"-"`
+	CursorUnit    string `yaml:"-"`
 	StartParam    string `yaml:"start_param"`
 	InjectInto    string `yaml:"inject_into"` // query | body | header
 	Initial       string `yaml:"initial,omitempty"`

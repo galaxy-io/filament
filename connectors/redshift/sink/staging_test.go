@@ -11,7 +11,9 @@ import (
 )
 
 type fakeS3 struct {
-	objects map[string][]byte
+	objects   map[string][]byte
+	putErr    error
+	deleteErr error
 }
 
 func (f *fakeS3) HeadBucket(context.Context, *s3.HeadBucketInput, ...func(*s3.Options)) (*s3.HeadBucketOutput, error) {
@@ -19,6 +21,9 @@ func (f *fakeS3) HeadBucket(context.Context, *s3.HeadBucketInput, ...func(*s3.Op
 }
 
 func (f *fakeS3) PutObject(_ context.Context, input *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if f.putErr != nil {
+		return nil, f.putErr
+	}
 	payload, err := io.ReadAll(input.Body)
 	if err != nil {
 		return nil, err
@@ -28,6 +33,9 @@ func (f *fakeS3) PutObject(_ context.Context, input *s3.PutObjectInput, _ ...fun
 }
 
 func (f *fakeS3) DeleteObject(_ context.Context, input *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
 	delete(f.objects, aws.ToString(input.Key))
 	return &s3.DeleteObjectOutput{}, nil
 }
