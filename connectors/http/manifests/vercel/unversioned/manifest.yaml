@@ -32,7 +32,7 @@ defaults:
   response:
     pagination:
       cursor:
-        request: until
+        request: query.until
         response: $.pagination.next
         null_terminates: true
 discovery:
