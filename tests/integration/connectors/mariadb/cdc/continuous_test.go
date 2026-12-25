@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -391,6 +392,60 @@ func TestMariaDBContinuousKeepsNonTransactionalChangesAcrossRollback(t *testing.
 		if got, _ := s.read(1); !slices.Equal(got, []string{"steady 4"}) {
 			t.Fatalf("rows after reopen = %v, want [steady 4]", got)
 		}
+	})
+}
+
+// A merge sink that takes partial updates changes nothing for MariaDB. The
+// documented grants stay enough through the copy and a restart, and a change
+// without all its columns is still refused.
+func TestMariaDBContinuousIntoAPartialUpdateSink(t *testing.T) {
+	forEachVersion(t, func(t *testing.T, db *testcontainers.MariaDB) {
+		reader := *db
+		reader.DSN = fmt.Sprintf("stream_reader:secret@tcp(%s:%s)/test", db.Host, db.Port)
+		s := newStreamWithSnapshot(t, db, "none", "inherited")
+		s.exec(
+			"CREATE OR REPLACE USER 'stream_reader'@'%' IDENTIFIED BY 'secret'",
+			"GRANT SELECT, LOCK TABLES ON test.* TO 'stream_reader'@'%'",
+			"GRANT REPLICATION SLAVE ON *.* TO 'stream_reader'@'%'",
+			"CREATE TABLE inherited (id int PRIMARY KEY, val int, note text)", "INSERT INTO inherited VALUES (1, 0, 'kept')")
+		s = newStreamWithSnapshot(t, &reader, "initial", "inherited")
+		s.opts.PartialUpdates = map[string]bool{"inherited": true}
+		s.opts.Retains = map[string]bool{"inherited": true}
+		s.opts.CommittedPositions = filament.DomainPositions{}
+		certify := func(want string) {
+			t.Helper()
+			before := len(testutil.DataRecords(s.out.Records))
+			for range 40 {
+				covered, err := s.session.Read(s.ctx, s.out, filament.Boundary{MaxRecords: 1, MaxWait: 500 * time.Millisecond})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(covered.Positions) == 0 {
+					continue
+				}
+				if err := s.session.Acknowledge(s.ctx, covered); err != nil {
+					t.Fatal(err)
+				}
+				maps.Copy(s.opts.CommittedPositions, covered.Positions)
+				if got := testutil.DataRecords(s.out.Records)[before:]; len(got) > 0 {
+					if len(got) != 1 || got[0].ID != want {
+						t.Fatalf("rows = %v, want inherited %s", got, want)
+					}
+					return
+				}
+			}
+			t.Fatalf("inherited %s never arrived", want)
+		}
+
+		s.open()
+		certify("1")
+		s.exec("INSERT INTO inherited VALUES (2, 0, 'streamed')")
+		certify("2")
+		s.open()
+		s.exec("INSERT INTO inherited VALUES (3, 0, 'restarted')")
+		certify("3")
+		s.exec("SET SESSION binlog_row_image = 'MINIMAL'", "UPDATE inherited SET val = 1 WHERE id = 1")
+		s.failure("leaves out some of its columns")
 	})
 }
 

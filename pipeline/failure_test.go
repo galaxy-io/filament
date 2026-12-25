@@ -525,3 +525,64 @@ func TestUnawareSourceBlockedOnBackpressureIsReleased(t *testing.T) {
 		t.Fatalf("b rows = %d, want 5", sink.rowsFor("b"))
 	}
 }
+
+type drainingSink struct {
+	fakeSink
+	failures map[string]error
+}
+
+func (*drainingSink) IsolatesResources() bool                     { return true }
+func (*drainingSink) AbortResource(context.Context, string) error { return nil }
+func (s *drainingSink) DrainResourceWrites(context.Context) (map[string]error, error) {
+	return s.failures, nil
+}
+
+func TestDrainResourceWritesUsesSourceNamesAndFailurePolicy(t *testing.T) {
+	cause := errors.New("late upload failure")
+	for _, tc := range []struct {
+		name, other string
+		limit       int
+		wantErr     string
+	}{
+		{"renamed", "other", 0, ""},
+		{"default", "other", 0, ""},
+		{"shared", "target", 0, "shared"},
+		{"limit", "other", 1, "more than the limit"},
+		{"unknown", "other", 0, "unmatched"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &drainingSink{failures: map[string]error{"target": cause}}
+			if tc.name == "unknown" {
+				sink.failures = map[string]error{"missing": cause}
+			}
+			p := New(Config{Sink: sink, Emit: func(events.Fact) {}, WritePolicies: map[string]filament.WritePolicy{
+				"a": {DestinationResource: "target"}, "b": {DestinationResource: tc.other},
+			}, Failures: FailurePolicy{Isolate: true, SinkIsolation: true, MaxFailedResources: tc.limit}})
+			if tc.name == "default" {
+				p.writePolicies[""] = p.writePolicies["a"]
+				delete(p.writePolicies, "a")
+			}
+			p.Start(t.Context())
+			if tc.limit > 0 {
+				p.Records().(filament.ResourceFailureReporter).FailResource("b", errors.New("source denied"))
+			}
+			p.CloseIngest(nil)
+			if err := p.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			err := p.DrainResourceWrites(t.Context(), []string{"a", "b"})
+			if tc.wantErr != "" {
+				if err == nil || !errContains(err, tc.wantErr) || !errors.Is(err, cause) {
+					t.Fatalf("drain = %v, want %s with original cause", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("drain failed: %v", err)
+			}
+			if q := p.Quarantined(); len(q) != 1 || !errors.Is(q["a"].Err, cause) {
+				t.Fatalf("quarantined = %v, want a", q)
+			}
+		})
+	}
+}

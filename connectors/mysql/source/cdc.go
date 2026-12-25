@@ -246,8 +246,9 @@ func (r *cdcRun) clearSchema() {
 
 // statement reads a statement event. An XA transaction's changes are marked
 // so a streamed table's among them are refused, a TRUNCATE or partition
-// statement that moves a streamed table's rows is refused, and any other statement may be DDL: the schema cache is dropped
-// so the next row event reads column lists that may have changed.
+// statement that moves a streamed table's rows is refused, and any other
+// statement may be DDL: the schema cache is dropped so the next row event reads
+// column lists that may have changed.
 func (r *cdcRun) statement(s *Source, e *replication.QueryEvent) error {
 	switch xaKindOf(string(e.Query)) {
 	case xaOpen:

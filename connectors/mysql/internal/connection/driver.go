@@ -3,8 +3,6 @@ package connection
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
-	"errors"
 	"fmt"
 
 	"github.com/go-sql-driver/mysql"
@@ -13,38 +11,15 @@ import (
 // Open constructs a database handle from a resolved MySQL driver config. The
 // driver establishes the network connection lazily on the first operation.
 func Open(_ context.Context, resolved Resolved) (*sql.DB, error) {
-	config := resolved.DriverConfig
-	// A DSN cannot carry the tunnel's dial function. Without one, the config
-	// goes through its DSN, which normalizes it.
-	if config.DialFunc == nil {
-		parsed, err := mysql.ParseDSN(config.FormatDSN())
-		if err != nil {
-			return nil, err
-		}
-		config = parsed
+	if resolved.DriverConfig.DialFunc == nil {
+		return sql.Open("mysql", resolved.DriverConfig.FormatDSN())
 	}
-	connector, err := mysql.NewConnector(config)
+	// A DSN cannot carry the tunnel's dial function.
+	connector, err := mysql.NewConnector(resolved.DriverConfig)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(signInRetrier{connector}), nil
-}
-
-// signInAttempts bounds how often one connection signs in again.
-const signInAttempts = 4
-
-// signInRetrier signs in again after a malformed packet. go-sql-driver/mysql
-// before 1.11 drops a trailing zero byte from the server's login challenge, and
-// then refuses the short ed25519 challenge as malformed. About one in 256 ends
-// that way, and a new connection gets a new one.
-type signInRetrier struct{ driver.Connector }
-
-func (r signInRetrier) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := r.Connector.Connect(ctx)
-	for attempt := 1; attempt < signInAttempts && errors.Is(err, mysql.ErrMalformPkt); attempt++ {
-		conn, err = r.Connector.Connect(ctx)
-	}
-	return conn, err
+	return sql.OpenDB(connector), nil
 }
 
 // Check is a test a server must pass beyond answering a ping.

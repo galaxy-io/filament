@@ -414,47 +414,19 @@ func parseDatetime(w arrowbatch.RowWriter, text []byte) error {
 	return nil
 }
 
-// parseTime reads "[-]HH:MM:SS[.ffffff]" as microseconds. A MySQL TIME is a
-// duration of up to 838 hours either side of zero. One outside the day has no
-// time-of-day form, so it lands as null and is counted. Text that is not a
-// TIME at all is an error.
+// MySQL TIME is a signed duration. The destination profile determines
+// whether values outside a single day can be stored.
 func parseTime(w arrowbatch.RowWriter, text []byte) error {
-	us, rest, err := arrowtext.ReadTimeOfDay(text)
-	if err != nil || len(rest) != 0 || us >= arrowtext.MicrosPerDay {
-		if !isDuration(text) {
-			return fmt.Errorf("time %q is not a time", text)
-		}
-		w.NullBecause(conform.RuleTimeRange)
-		return nil
+	magnitude, negative := bytes.CutPrefix(text, []byte("-"))
+	us, rest, err := arrowtext.ReadDuration(magnitude, 838)
+	const limit = maxTime / time.Microsecond
+	dot := bytes.IndexByte(magnitude, '.')
+	if err != nil || len(rest) != 0 || us > int64(limit) || (dot >= 0 && len(magnitude)-dot > 7) {
+		return fmt.Errorf("invalid MySQL TIME %q", text)
+	}
+	if negative {
+		us = -us
 	}
 	w.Time(us)
 	return nil
-}
-
-// isDuration reports whether text has the shape of a MySQL TIME,
-// "[-]H{2,3}:MM:SS[.f{1,6}]" with minutes and seconds below 60.
-func isDuration(text []byte) bool {
-	text = bytes.TrimPrefix(text, []byte("-"))
-	hours := bytes.IndexByte(text, ':')
-	if hours < 2 || hours > 3 || !allDigits(text[:hours]) {
-		return false
-	}
-	rest := text[hours:]
-	if len(rest) < 6 || rest[3] != ':' || !allDigits(rest[1:3]) || !allDigits(rest[4:6]) || rest[1] > '5' || rest[4] > '5' {
-		return false
-	}
-	frac := rest[6:]
-	if len(frac) == 0 {
-		return true
-	}
-	return frac[0] == '.' && len(frac) >= 2 && len(frac) <= 7 && allDigits(frac[1:])
-}
-
-func allDigits(text []byte) bool {
-	for _, c := range text {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return len(text) > 0
 }

@@ -205,7 +205,7 @@ func (s *Source) ExtractFrom(ctx context.Context, sink arrowbatch.Inlet, opts fi
 		if ks, ok := checkpoint.ParseKeyset(prev[table]); ok && len(ks.Cols) > 0 {
 			plan = &ks
 		}
-		tjobs, err := s.tableJobs(ctx, sink, table, plan, opts.Limit)
+		tjobs, err := s.planTable(ctx, sink, table, plan, opts.Limit)
 		if err != nil {
 			return err
 		}

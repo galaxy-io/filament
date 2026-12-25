@@ -91,6 +91,39 @@ func TestCreatePipelineMergesWorkerConfigurationWithDefaults(t *testing.T) {
 	}
 }
 
+func TestPipelineResourceFailureSettingPersistsAndCanBeCleared(t *testing.T) {
+	ctx := testCtx()
+	store := sqlite.NewMemory()
+	defer func() { _ = store.Close() }()
+	api := New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil)
+	created, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{
+		Name: "partial runs",
+	}))
+	if err != nil {
+		t.Fatalf("CreatePipeline: %v", err)
+	}
+	id := created.Msg.GetPipeline().GetId()
+	stored, err := store.LoadPipeline(ctx, filament.DefaultTenantID, id)
+	if err != nil || stored.GetFailOnError() {
+		t.Fatalf("saved setting = %v, error = %v", stored, err)
+	}
+	for _, want := range []bool{true, false} {
+		updated, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
+			PipelineId: id, Name: "partial runs", FailOnError: proto.Bool(want),
+		}))
+		if err != nil {
+			t.Fatalf("set fail_on_error=%v: %v", want, err)
+		}
+		if got := updated.Msg.GetPipeline().GetFailOnError(); got != want {
+			t.Fatalf("response fail_on_error=%v, want %v", got, want)
+		}
+		stored, err = store.LoadPipeline(ctx, filament.DefaultTenantID, id)
+		if err != nil || stored.GetFailOnError() != want {
+			t.Fatalf("load after setting fail_on_error=%v: %v, %v", want, stored, err)
+		}
+	}
+}
+
 // TestGetPipelineIncludesDeleted covers the soft-delete read path: a deleted
 // pipeline stays readable by id — with its versions and deleted_at — while
 // running it is refused.

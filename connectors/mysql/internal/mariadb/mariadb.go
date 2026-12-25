@@ -13,6 +13,9 @@ import (
 // Name is the MariaDB connector's name and the engine of the schemas it reports.
 const Name = "mariadb"
 
+// ConstraintFailed is ER_CONSTRAINT_FAILED, the error of a violated CHECK.
+const ConstraintFailed = 4025
+
 // Require fails unless db is a MariaDB server.
 func Require(ctx context.Context, db *sql.DB) error {
 	var version string

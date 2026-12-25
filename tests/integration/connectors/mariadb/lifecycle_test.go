@@ -174,16 +174,17 @@ CREATE TABLE every_type (
 	made datetime(6) NOT NULL,
 	seen timestamp(6) NOT NULL,
 	born year NULL,
+	lasted time(6) NULL,
 	note text NULL
 );
 INSERT INTO every_type VALUES
 	(1, TRUE, 1234567890123456.1250, '{"tier": "gold", "n": [1, 2]}', '123e4567-e89b-12d3-a456-426614174000',
 	 '192.168.1.10', '2001:db8::1', X'0102', REPEAT('pack', 40), POINT(1, 2), 'green', 'a,c', b'101010101010',
-	 '2026-08-01 12:34:56.123456', '2026-08-01 12:34:56.000001', 2026, 'tab	and \\ and ünicode'),
+	 '2026-08-01 12:34:56.123456', '2026-08-01 12:34:56.000001', 2026, '-838:59:58.999999', 'tab	and \\ and ünicode'),
 	(18446744073709551614, FALSE, -42.5, NULL, '00000000-0000-0000-0000-000000000000', '0.0.0.0', '::', X'00', NULL, NULL,
-	 'red', '', b'0', '1000-01-01 00:00:00', '2000-01-01 00:00:00', NULL, NULL);`
+	 'red', '', b'0', '1000-01-01 00:00:00', '2000-01-01 00:00:00', NULL, '838:59:59', NULL);`
 
-const everyTypeRows = `SELECT id, flag, amount, doc, tag, v4, v6, HEX(code), packed, HEX(place), color, picks, HEX(bits), made, seen, born, note FROM `
+const everyTypeRows = `SELECT id, flag, amount, doc, tag, v4, v6, HEX(code), packed, HEX(place), color, picks, HEX(bits), made, seen, born, lasted, note FROM `
 
 func TestMariaDBSnapshotKeepsEveryType(t *testing.T) {
 	forEachVersion(t, func(ctx context.Context, t *testing.T, db *testcontainers.MariaDB) {

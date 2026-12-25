@@ -18,12 +18,13 @@ import (
 	"github.com/galaxy-io/filament/schema"
 )
 
-// Sink writes a MySQL or MariaDB database. It loads each resource into its own typed table with native columns. The engine
-// calls EnsureSchema(resource, schema) up front, Sink builds one typed table per
-// resource, then each batch is streamed straight into it with LOAD DATA LOCAL
-// INFILE (REPLACE for upsert; merge stages through a per-connection temp
-// table). The server must allow local_infile. It implements
-// filament.Schematized; the engine only runs schema discovery for sinks that do.
+// Sink writes a MySQL or MariaDB database. It loads each resource into its own
+// typed table with native columns. The engine calls EnsureSchema(resource,
+// schema) up front, Sink builds one typed table per resource, then each batch is
+// streamed straight into it with LOAD DATA LOCAL INFILE (REPLACE for upsert;
+// merge stages through a per-connection temp table). The server must allow
+// local_infile. It implements filament.Schematized; the engine only runs schema
+// discovery for sinks that do.
 type Sink struct {
 	sinkstate.SingleWrite
 	flavor            flavor
@@ -35,6 +36,11 @@ type Sink struct {
 	database          string
 	policies          map[string]filament.WritePolicy
 	written           atomic.Int64
+
+	// isolate is set when the run isolates resource failures. Only then does
+	// lifecycle gate Apply, so a strict run behaves exactly as before.
+	isolate   bool
+	lifecycle sinkstate.Lifecycle
 
 	// tables is populated entirely during the engine's pre-extract EnsureSchema pass
 	// (sequential), then only read by concurrent Write calls — no lock needed.
@@ -183,6 +189,8 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 	t.policies = run.WritePolicies
 	t.written.Store(0)
 	t.tables = map[string]*table{}
+	t.isolate = run.Options.IsolateResourceFailures
+	t.lifecycle = sinkstate.Lifecycle{}
 
 	if create {
 		bootstrap := *mc
@@ -228,17 +236,39 @@ func (t *Sink) open(ctx context.Context, run filament.RunSpec, create bool) erro
 		db.SetMaxOpenConns(max(n, 4))
 	}
 	t.db = db
+	if t.isolate {
+		t.lifecycle.Open()
+	}
+	return nil
+}
+
+// Begin admits the run's single write and, under isolation, opens the
+// lifecycle that tracks resource and session failures.
+func (t *Sink) Begin(ctx context.Context) error {
+	if err := t.SingleWrite.Begin(ctx); err != nil {
+		return err
+	}
+	if t.isolate {
+		return t.lifecycle.MarkBegun()
+	}
 	return nil
 }
 
 // Commit confirms batches that are already durable. Close releases the pool.
+// Under isolation a session failure rejects the commit.
 func (t *Sink) Commit(context.Context) error {
+	if t.isolate {
+		return t.lifecycle.MarkCommitted()
+	}
 	return nil
 }
 
 // Abort clears only non-resumable replacement tables. Durable append, merge,
 // and upsert effects must survive cleanup of a later failed write.
 func (t *Sink) Abort(ctx context.Context) error {
+	if t.isolate {
+		_ = t.lifecycle.MarkAborted()
+	}
 	if t.db == nil {
 		return nil
 	}

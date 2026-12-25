@@ -188,8 +188,10 @@ func (s *Source) checkContinuousServer(ctx context.Context, opts filament.Stream
 	return nil
 }
 
+// partialAllowed reports whether a change to name may leave out columns for the
+// sink to inherit. A MariaDB stream reads whole rows only.
 func (s *Source) partialAllowed(opts filament.StreamOpenOpts, name string) bool {
-	return s.snapshotMode == filament.SnapshotInitial && opts.PartialUpdates[name] && !opts.Appends[name]
+	return s.flavor != flavorMariaDB && s.snapshotMode == filament.SnapshotInitial && opts.PartialUpdates[name] && !opts.Appends[name]
 }
 
 // streamTables loads each streamed table's decoder. Each must have a key.
