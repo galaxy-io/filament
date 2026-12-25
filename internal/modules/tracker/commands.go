@@ -134,7 +134,7 @@ func (m *Module) staleOutcome(ctx context.Context, f events.Fact) (bool, error) 
 // receives it changes nothing, because runControl keeps the signal it already
 // has. On the first start it records how long the run waited since it was
 // requested.
-func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
+func (m *Module) applyStarted(ctx context.Context, env events.Envelope, seq uint64) error {
 	state, err := m.ds.LoadRun(ctx, env.Tenant, env.Run)
 	if err != nil && !errors.Is(err, filament.ErrNotFound) {
 		return err
@@ -154,13 +154,16 @@ func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
 			}
 		}
 	}
+	ended := endedSince(state, env.At, seq)
 	var pipeline string
 	var queued time.Duration
 	if err := m.mutate(ctx, env, func(r *filament.RunState) {
 		if r.StartedAt.IsZero() && !r.RequestedAt.IsZero() {
 			pipeline, queued = r.Request.PipelineID, env.At.Sub(r.RequestedAt)
 		}
-		r.Status = filament.RunRunning
+		if !ended {
+			r.Status = filament.RunRunning
+		}
 		// The store keeps the first stamp, so a redelivered fact cannot move it.
 		r.StartedAt = env.At
 	}); err != nil {
@@ -168,4 +171,19 @@ func (m *Module) applyStarted(ctx context.Context, env events.Envelope) error {
 	}
 	m.observeQueue(ctx, pipeline, queued)
 	return nil
+}
+
+// endedSince reports whether the run already holds an outcome of the execution
+// that started at the given time and sequence, so a redelivered start must not
+// reopen it. The times cover outcomes saved without a sequence.
+func endedSince(run filament.RunState, at time.Time, seq uint64) bool {
+	if seq > 0 && seq <= run.OutcomeSeq {
+		return true
+	}
+	switch run.Status {
+	case filament.RunCompleted, filament.RunFailed, filament.RunPartial:
+		return run.EndedAt != nil && !at.After(*run.EndedAt)
+	default:
+		return false
+	}
 }

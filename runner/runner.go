@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -190,6 +191,11 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		failedWithCauses(em, err, plannedResources, unopened, false)
 		return nil
 	}
+	quarantineLimit, err := rowQuarantineLimit(spec, snk, plan.RequiresCDC)
+	if err != nil {
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), plannedResources, unopened, false)
+		return nil
+	}
 	spec.WritePolicies = plan.WritePolicies
 	spec.IngestionTypes = plan.IngestionTypes
 	if plan.RequiresCDC && spec.ReplicationStream != nil && spec.ReplicationStream.ID != "" {
@@ -245,6 +251,21 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("open sink %q: %w", spec.Sink.Connector, err)))
 		return nil
 	}
+	if quarantineLimit > 0 {
+		em.quarantineSummary, _ = snk.(filament.RowQuarantineSummarySink)
+		if em.quarantineSummary != nil {
+			em.initialQuarantine, err = em.readQuarantine(extractCtx)
+			if err != nil {
+				if emitControlledIfStopped(extractCtx, err, control, em) {
+					return nil
+				}
+				failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("load row quarantine: %w", err)))
+				return nil
+			}
+			// A run that ends before the final read reports the opening totals.
+			em.durableQuarantine = slices.Clone(em.initialQuarantine)
+		}
+	}
 
 	if err := snk.Begin(extractCtx); err != nil {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
@@ -294,8 +315,9 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			CDC:          plan.RequiresCDC,
 			CDCAppend:    filament.IsCDCAppend(spec.IngestionTypes),
 		},
-		Failures:    failurePolicy(spec, plan, src, snk),
-		Conformance: conformance,
+		Failures:           failurePolicy(spec, plan, src, snk),
+		Conformance:        conformance,
+		RowQuarantineLimit: quarantineLimit,
 	})
 
 	// Keep the original selection for terminal facts and isolate failed
@@ -358,6 +380,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	// run could not complete.
 	acknowledgeDurableChanges(ctx, deps, spec, src, nil)
 
+	p.SetSourceCheckpoints(extractor.checkpoints)
 	p.Start(ctx)
 
 	// Extract on its own goroutine so the writer can apply backpressure through
@@ -366,7 +389,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	extractErrCh := make(chan error, 1)
 	go func() {
 		err := safeCall(func() error {
-			return extractor(extractCtx, p.Records(), filament.ExtractOpts{
+			return extractor.extract(extractCtx, p.Records(), filament.ExtractOpts{
 				Resources:   readSpec.Resources,
 				Selectors:   spec.Selectors,
 				Parallelism: spec.Options.SnapshotParallelism,
@@ -379,6 +402,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 
 	waitErr := p.Wait()
 	extractErr := <-extractErrCh
+	em.rowQuarantine = p.RowQuarantine()
 
 	// A write failure (waitErr) is the root cause and takes precedence: when the
 	// pipeline fails, the inlet returns it to Extract too, so extractErr is just
@@ -460,6 +484,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		return nil
 	}
 	resources = healthyResources(resources, quarantined)
+	em.reconcileQuarantine(ctx)
 	if err := snk.Commit(ctx); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit sink %q: %w", spec.Sink.Connector, err)), resources, false)
 		abortSink(ctx, deps, snk)
@@ -554,6 +579,9 @@ func seedEmitterProgress(ctx context.Context, ds filament.DataStore, tenant fila
 		return err
 	}
 	if state.Status == filament.RunPartial {
+		// A partial attempt's written counters are attempt-local. The
+		// quarantine totals include durable rows from earlier attempts.
+		em.committedQuarantine = slices.Clone(state.Quarantined)
 		return nil
 	}
 	em.seedProgress(state)
@@ -594,6 +622,7 @@ func finishControlled(
 	action := "abort_and_restart"
 	committed := plan.RequiresCDC || checkpointCoverage == filament.CheckpointCoverageAll
 	if committed {
+		em.reconcileQuarantine(ctx)
 		if err := sink.Commit(ctx); err != nil {
 			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit paused sink %q: %w", spec.Sink.Connector, err)), resources, false)
 			abortSink(ctx, deps, sink)

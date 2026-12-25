@@ -78,3 +78,57 @@ func (m *Module) observeBatch(ctx context.Context, env events.Envelope, pipeline
 func (m *Module) observeCheckpointFailure(ctx context.Context) {
 	m.mx.CheckpointFlushFailed(ctx)
 }
+
+func (m *Module) observeRowQuarantine(ctx context.Context, pipeline string, data any) {
+	var summaries []events.RowQuarantineSummary
+	switch d := data.(type) {
+	case events.RunCompletedEvent:
+		summaries = d.QuarantineDelta
+	case events.RunPartialEvent:
+		summaries = d.QuarantineDelta
+	case events.RunPausedEvent:
+		if d.Committed {
+			summaries = d.QuarantineDelta
+		}
+	}
+	for _, summary := range summaries {
+		m.mx.RecordsQuarantined(ctx, pipeline, summary.Resource, summary.Reason, summary.Records)
+	}
+}
+
+func applyRowQuarantine(r *filament.RunState, summaries []events.RowQuarantineSummary) {
+	if summaries != nil {
+		if warning := events.QuarantineWarning(r.Quarantined, ""); r.Status != filament.RunPartial && warning != "" && r.Error == warning {
+			r.Error = ""
+		}
+		for i := range r.Resources {
+			resource := &r.Resources[i]
+			if resource.Status == filament.RunFailed || resource.Error == "" {
+				continue
+			}
+			if resource.Error == events.QuarantineWarning(r.Quarantined, resource.Resource) {
+				resource.Error = ""
+			}
+		}
+		r.Quarantined = summaries
+	}
+	summaries = r.Quarantined
+	if len(summaries) == 0 {
+		return
+	}
+	if r.Status == filament.RunPartial {
+		// Keep the failure that made this run partial visible.
+		return
+	}
+	r.Error = events.QuarantineWarning(summaries, "")
+	for _, summary := range summaries {
+		resource := resourceRef(r, summary.Resource)
+		if resource.Status == filament.RunFailed {
+			continue
+		}
+		resource.Error = events.QuarantineWarning(summaries, summary.Resource)
+		if r.Status == filament.RunCompleted {
+			resource.Status = filament.RunCompleted
+		}
+	}
+}

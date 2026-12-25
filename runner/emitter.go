@@ -47,7 +47,12 @@ type emitter struct {
 	res        map[string]*tally
 	// latestStream is the newest stream checkpoint seen per resource, merged
 	// from batch.written; it is what the run asks the source to acknowledge.
-	latestStream map[string]filament.Checkpoint
+	latestStream        map[string]filament.Checkpoint
+	rowQuarantine       []events.RowQuarantineSummary
+	committedQuarantine []events.RowQuarantineSummary
+	quarantineSummary   filament.RowQuarantineSummarySink
+	initialQuarantine   []events.RowQuarantineSummary
+	durableQuarantine   []events.RowQuarantineSummary
 }
 
 type tally struct {
@@ -70,6 +75,7 @@ func (e *emitter) seedProgress(state filament.RunState) {
 	e.mu.Lock()
 	e.runRecords = state.Records
 	e.runBytes = state.Bytes
+	e.committedQuarantine = slices.Clone(state.Quarantined)
 	progressedResources := 0
 	for _, resource := range state.Resources {
 		if resource.Records == 0 && resource.Bytes == 0 && len(resource.Conformed) == 0 {
@@ -401,6 +407,61 @@ func (e *emitter) dropResource(resource string) {
 	delete(e.latestStream, resource)
 }
 
+func (e *emitter) readQuarantine(ctx context.Context) ([]events.RowQuarantineSummary, error) {
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 100 * time.Millisecond):
+			}
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var totals []events.RowQuarantineSummary
+		totals, err = e.quarantineSummary.SummarizeQuarantine(readCtx, e.run)
+		cancel()
+		if err == nil {
+			return append([]events.RowQuarantineSummary{}, totals...), nil
+		}
+	}
+	return nil, err
+}
+
+// reconcileQuarantine refreshes apply-durable counts for a terminal or pause
+// event. A failed read uses the opening snapshot and committed insert receipts.
+func (e *emitter) reconcileQuarantine(ctx context.Context) {
+	if e.quarantineSummary == nil {
+		return
+	}
+	totals, err := e.readQuarantine(ctx)
+	if err == nil {
+		e.durableQuarantine = totals
+		return
+	}
+	if e.log != nil {
+		e.log.Warn("using confirmed quarantine writes for run totals",
+			filament.Field{Key: "event.name", Value: "runner.quarantine_summary_failed"},
+			filament.Field{Key: "error", Value: err.Error()})
+	}
+	if e.initialQuarantine != nil {
+		e.durableQuarantine = append([]events.RowQuarantineSummary{}, events.MergeRowQuarantine(e.initialQuarantine, e.rowQuarantine)...)
+	}
+}
+
+func (e *emitter) quarantineReport() (total, delta []events.RowQuarantineSummary) {
+	if e.quarantineSummary == nil {
+		return events.MergeRowQuarantine(e.committedQuarantine, e.rowQuarantine), e.rowQuarantine
+	}
+	if e.initialQuarantine == nil {
+		return e.durableQuarantine, events.RowQuarantineDelta(e.committedQuarantine, e.durableQuarantine)
+	}
+	// Previously unreported inserts are recovered from the opening snapshot.
+	// This attempt's receipts count new inserts even when older rows were deleted.
+	unreported := events.RowQuarantineDelta(e.committedQuarantine, e.initialQuarantine)
+	return e.durableQuarantine, events.MergeRowQuarantine(unreported, e.rowQuarantine)
+}
+
 func (e *emitter) reviewHold(resource string, err error) {
 	if schema.Rejected(err) {
 		emit(e, events.ResourceSchemaRejected, resource, events.ResourceSchemaRejectedEvent{})
@@ -411,7 +472,8 @@ func (e *emitter) reviewHold(resource string, err error) {
 
 // completedExcept is completed for a run that isolated resource failures: the
 // healthy resources complete and run.completed names the failed ones. Their
-// resource.failed facts were published before the sink committed.
+// resource.failed facts were published before the sink committed. Call after
+// Commit so the quarantine summary covers durable rows.
 func (e *emitter) completedExcept(healthy []string, q map[string]pipeline.Quarantine) {
 	failed, held := splitQuarantine(q)
 	var pending, rejected []string
@@ -429,7 +491,12 @@ func (e *emitter) completedExcept(healthy []string, q map[string]pipeline.Quaran
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Resources: e.changeTotals(), Records: records, Bytes: bytes, FailedResources: failed, PendingResources: pending, RejectedResources: rejected})
+	total, delta := e.quarantineReport()
+	emit(e, events.RunCompleted, "", events.RunCompletedEvent{
+		Resources: e.changeTotals(), Records: records, Bytes: bytes,
+		FailedResources: failed, PendingResources: pending, RejectedResources: rejected,
+		Quarantined: total, QuarantineDelta: delta,
+	})
 }
 
 // completed publishes the run's success terminals — per-resource completions
@@ -455,7 +522,11 @@ func (e *emitter) controlled(signal controlSignal) bool {
 
 func (e *emitter) paused(committed bool) {
 	defer e.finish()()
-	emit(e, events.RunPaused, "", events.RunPausedEvent{Committed: committed, Resources: e.changeTotals()})
+	data := events.RunPausedEvent{Committed: committed, Resources: e.changeTotals(), Quarantined: e.committedQuarantine}
+	if committed {
+		data.Quarantined, data.QuarantineDelta = e.quarantineReport()
+	}
+	emit(e, events.RunPaused, "", data)
 }
 
 func (e *emitter) canceled() {
@@ -500,8 +571,16 @@ func (e *emitter) partial(err error) {
 			filament.Field{Key: "event.name", Value: "run.partial"},
 			filament.Field{Key: "error", Value: err.Error()})
 	}
+	e.reconcileQuarantine(e.ctx)
 	records, bytes := e.runTotals()
-	emit(e, events.RunPartial, "", events.RunPartialEvent{Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals()})
+	var total, delta []events.RowQuarantineSummary
+	if e.quarantineSummary != nil {
+		total, delta = e.quarantineReport()
+	}
+	emit(e, events.RunPartial, "", events.RunPartialEvent{
+		Error: err.Error(), Records: records, Bytes: bytes, Resources: e.resourceTotals(),
+		Quarantined: total, QuarantineDelta: delta,
+	})
 }
 
 // resourceTally returns the accumulated counts for one resource.

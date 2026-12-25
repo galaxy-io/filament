@@ -12,6 +12,11 @@ import (
 
 type extractorFunc func(context.Context, filament.RecordSink, filament.ExtractOpts) error
 
+type resolvedExtractor struct {
+	extract     extractorFunc
+	checkpoints map[string]filament.Checkpoint
+}
+
 // A resync starts from scratch on this run's first read. On a resumed
 // attempt, a cursor already written by this run supersedes the reset request.
 func resetResyncCheckpoints(ctx context.Context, ds filament.DataStore, spec filament.RunSpec) error {
@@ -60,17 +65,22 @@ func incrementalPlanner(src filament.Source, spec filament.RunSpec, incremental 
 // carry no plan entry, which sources read whole. Seeding those cursors is the
 // one place a run writes durable state itself; every other transition is
 // folded from facts by the tracker.
-func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.Source, spec filament.RunSpec, plan filament.IngestionPlan, log filament.Logger) (extractorFunc, error) {
+func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.Source, spec filament.RunSpec, plan filament.IngestionPlan, log filament.Logger) (*resolvedExtractor, error) {
 	if plan.RequiresCDC {
-		return resolveChangeExtractor(ctx, ds, src, spec, log)
+		extract, err := resolveChangeExtractor(ctx, ds, src, spec, log)
+		return &resolvedExtractor{extract: extract}, err
 	}
 	incremental, checkpointed := partitionCheckpointing(spec)
 	if len(incremental) == 0 && len(checkpointed) == 0 {
-		return func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
+		return &resolvedExtractor{extract: func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
 			logExtractionStart(log, spec, "full", 0, 0)
 			return src.Extract(ctx, sink, opts)
-		}, nil
+		}}, nil
 	}
+	return resolveResumableExtractor(ctx, ds, src, spec, log, incremental, checkpointed)
+}
+
+func resolveResumableExtractor(ctx context.Context, ds filament.DataStore, src filament.Source, spec filament.RunSpec, log filament.Logger, incremental, checkpointed []string) (*resolvedExtractor, error) {
 	resumable, ok := src.(filament.Resumable)
 	if !ok {
 		return nil, fmt.Errorf("source %q does not support resumable extraction", spec.Source.Connector)
@@ -117,7 +127,6 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 		if err := restoreIncrementalAttempts(ctx, ds, src, spec, resumePlan); err != nil {
 			return nil, err
 		}
-
 	}
 	if len(checkpointed) > 0 {
 		planner, ok := src.(filament.ResumePlanner)
@@ -150,10 +159,11 @@ func resolveExtractor(ctx context.Context, ds filament.DataStore, src filament.S
 			resumePlan[resource] = cp
 		}
 	}
-	return failed.wrap(func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
+	extract := failed.wrap(func(ctx context.Context, sink filament.RecordSink, opts filament.ExtractOpts) error {
 		logExtractionStart(log, spec, "resumable", len(resumePlan), loaded)
 		return resumable.ExtractFrom(ctx, sink, opts, resumePlan)
-	}), nil
+	})
+	return &resolvedExtractor{extract: extract, checkpoints: resumePlan}, nil
 }
 
 // Checkpoint logs intentionally describe cursor shape and scope without logging

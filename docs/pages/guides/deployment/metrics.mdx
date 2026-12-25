@@ -76,12 +76,12 @@ run's worker is long-lived and counts its own records.
 | `filament.sink.records`<br/><span className="gx-cell-note">Records written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name` |
 | `filament.conformance.values`<br/><span className="gx-cell-note">Values altered to fit the sink by rule</span> | Counter | `{value}` | `filament.pipeline.id`, `filament.resource.name`, `filament.conformance.rule`, `filament.conformance.action` |
 | `filament.records.rejected`<br/><span className="gx-cell-note">Records read from sources but not written to sinks</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
+| `filament.records.quarantined`<br/><span className="gx-cell-note">Durable rows first reported in the destination quarantine table at completion, a committed pause, or a resumable partial outcome</span> | Counter | `{record}` | `filament.pipeline.id`, `filament.resource.name`, `error.type` |
 | `filament.sink.io`<br/><span className="gx-cell-note">Bytes written to sinks</span> | Counter | `By` | `filament.pipeline.id`, `filament.resource.name` |
 | `filament.checkpoint.failures`<br/><span className="gx-cell-note">Cursor writes that failed and were only logged</span> | Counter | `{failure}` |  |
 
-Once a run has ended, `filament.source.records` equals
-`filament.sink.records` plus `filament.records.rejected`. A rejected record was
-not written in that run and is read again by the next one. A record is read once
+For a completed run, `filament.source.records` counts the written, rejected,
+and quarantined records. A rejected record may be read again by the next run. A record is read once
 the pipeline queues it. Records a source produces for a resource after that
 resource is quarantined are dropped before they are queued, so they count as
 neither read nor rejected. Records a sink wrote and then aborted, such as a

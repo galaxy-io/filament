@@ -177,6 +177,65 @@ func TestTrackerKeepsPendingTotalsWhenFlushFails(t *testing.T) {
 	}
 }
 
+// A later fact can advance the dedup mark between a failed terminal fold and its
+// redelivery: a heartbeat the worker sent afterwards, or a cancel command that
+// arrives too late and is skipped.
+func TestTrackerRetriesATerminalFactAfterALaterFact(t *testing.T) {
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	for _, tc := range []struct {
+		name  string
+		later events.Fact
+	}{
+		{name: "heartbeat", later: events.NewFact(events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 1})},
+		{name: "skipped cancel", later: events.NewFact(events.RunCancelCommanded, env, events.RunCancelCommandedEvent{})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ds, _ := clocked(t)
+			ctx := context.Background()
+			deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
+			completed := fakeMsg{fact: events.NewFact(events.RunCompleted, env, events.RunCompletedEvent{Records: 5}), seq: 2}
+
+			ds.failSave = true
+			if err := m.onFact(ctx, completed); err == nil {
+				t.Fatal("completion folded despite a failed save")
+			}
+			ds.failSave = false
+			if err := m.onFact(ctx, fakeMsg{fact: tc.later, seq: 3}); err != nil {
+				t.Fatalf("later fact: %v", err)
+			}
+			if err := m.onFact(ctx, completed); err != nil {
+				t.Fatalf("redelivered completion: %v", err)
+			}
+			state, err := ds.Store.LoadRun(ctx, "t1", "r1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Status != filament.RunCompleted || state.Records != 5 {
+				t.Fatalf("run = status %v with %d records, want completed with 5", state.Status, state.Records)
+			}
+		})
+	}
+}
+
+// A heartbeat redelivered behind a resume command belongs to the earlier
+// execution, whose usage the resume cleared.
+func TestTrackerRejectsAnEarlierExecutionHeartbeatAfterResume(t *testing.T) {
+	m, ds, _ := clocked(t)
+	env := events.Envelope{Tenant: "t1", Run: "r1", At: time.Now()}
+	deliver(t, m, 1, events.RunStarted, env, events.RunStartedEvent{})
+	deliver(t, m, 3, events.RunPaused, env, events.RunPausedEvent{Committed: true})
+	deliver(t, m, 4, events.RunResumeCommanded, env, events.RunResumeCommandedEvent{})
+	deliver(t, m, 2, events.Heartbeat, env, events.HeartbeatEvent{CPUSeconds: 50, MemoryPeakBytes: 100})
+
+	state, err := ds.Store.LoadRun(context.Background(), "t1", "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != filament.RunRequested || state.CPUSeconds != 0 || state.MemoryPeakBytes != 0 {
+		t.Fatalf("run = status %v, %v cpu, %d peak bytes, want requested with no usage", state.Status, state.CPUSeconds, state.MemoryPeakBytes)
+	}
+}
+
 func TestTrackerFoldsCursorWhenDedupWriteFails(t *testing.T) {
 	// Exercise the fallback contract for stores without atomic progress.
 	m, ds, _ := clocked(t)

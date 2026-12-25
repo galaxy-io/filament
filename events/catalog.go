@@ -54,7 +54,14 @@ type (
 		FailedResources   []string `json:"failedResources,omitempty"`
 		PendingResources  []string `json:"pendingResources,omitempty"`
 		RejectedResources []string `json:"rejectedResources,omitempty"`
+		// Quarantined includes earlier committed attempts of this run. An
+		// empty array clears prior totals. An absent summary preserves them.
+		Quarantined []RowQuarantineSummary `json:"quarantined,omitzero"`
+		// QuarantineDelta is the current attempt's contribution to metrics.
+		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 	}
+	// RowQuarantineSummary is the persisted row-quarantine counter.
+	RowQuarantineSummary = filament.RowQuarantineSummary
 	// ResourceTotal is one resource's counters as the engine tallied them.
 	ResourceTotal struct {
 		Conformed []filament.ConformedValues `json:"conformed,omitempty"`
@@ -79,6 +86,9 @@ type (
 		Records   int64           `json:"records,omitempty"`
 		Bytes     int64           `json:"bytes,omitempty"`
 		Resources []ResourceTotal `json:"resources,omitempty"`
+		// Quarantined includes rows made durable during this and earlier attempts.
+		Quarantined     []RowQuarantineSummary `json:"quarantined,omitzero"`
+		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 	}
 	// RunCanceledEvent marks a run stopped by a cancellation request.
 	// Records, Bytes and Resources are set as for RunFailedEvent.
@@ -95,6 +105,10 @@ type (
 	RunPausedEvent struct {
 		Resources []ResourceTotal `json:"resources,omitempty"`
 		Committed bool            `json:"committed"`
+		// Quarantined includes earlier committed attempts of this run.
+		Quarantined []RowQuarantineSummary `json:"quarantined,omitzero"`
+		// QuarantineDelta is present only when this pause commits more rows.
+		QuarantineDelta []RowQuarantineSummary `json:"quarantineDelta,omitempty"`
 		// Commanded marks the outcome of a pause command, published by the
 		// tracker after it stored the status. It never moves the status.
 		Commanded bool `json:"commanded,omitempty"`

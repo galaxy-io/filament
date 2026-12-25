@@ -191,12 +191,27 @@ func (o isoOutcome) resourceCompleted(resource string) bool {
 
 func runIsolated(t *testing.T, src filament.Source, sink *isoSink, isolate bool, resources ...string) isoOutcome {
 	t.Helper()
-	return runToTerminal(t, src, sink, filament.RunOptions{IsolateResourceFailures: isolate, BatchMaxRows: 2}, resources...)
+	return runWithFailurePolicy(t, src, sink, nil, isolate, resources...)
+}
+
+func runWithFailurePolicy(t *testing.T, src filament.Source, sink filament.Sink, config map[string]any, isolate bool, resources ...string) isoOutcome {
+	t.Helper()
+	return runFromStoredState(t, sqlite.NewMemory(), src, sink, config, isolate, resources...)
+}
+
+func runFromStoredState(t *testing.T, store filament.DataStore, src filament.Source, sink filament.Sink, config map[string]any, isolate bool, resources ...string) isoOutcome {
+	t.Helper()
+	return runStored(t, store, src, sink, config, filament.RunOptions{IsolateResourceFailures: isolate, BatchMaxRows: 2}, resources...)
 }
 
 // runToTerminal runs one bounded full-replace run and returns every fact up
 // to its terminal.
 func runToTerminal(t *testing.T, src filament.Source, sink filament.Sink, opts filament.RunOptions, resources ...string) isoOutcome {
+	t.Helper()
+	return runStored(t, sqlite.NewMemory(), src, sink, nil, opts, resources...)
+}
+
+func runStored(t *testing.T, store filament.DataStore, src filament.Source, sink filament.Sink, config map[string]any, opts filament.RunOptions, resources ...string) isoOutcome {
 	t.Helper()
 	bus := inproc.New()
 	defer func() { _ = bus.Close() }()
@@ -228,8 +243,8 @@ func runToTerminal(t *testing.T, src filament.Source, sink filament.Sink, opts f
 	sources, sinks := registry.NewSources(), registry.NewSinks()
 	sources.Register("iso", func() filament.Source { return src })
 	sinks.Register("iso-sink", func() filament.Sink { return sink })
-	if err := RunOne(context.Background(), Deps{Bus: bus, DataStore: sqlite.NewMemory(), Sources: sources, Sinks: sinks}, filament.RunSpec{
-		Tenant: "t1", Run: "iso", Source: filament.Ref{Connector: "iso"}, Sink: filament.Ref{Connector: "iso-sink"},
+	if err := RunOne(context.Background(), Deps{Bus: bus, DataStore: store, Sources: sources, Sinks: sinks}, filament.RunSpec{
+		Tenant: "t1", Run: "iso", Source: filament.Ref{Connector: "iso"}, Sink: filament.Ref{Connector: "iso-sink", Config: config},
 		Resources:      resources,
 		IngestionTypes: map[string]filament.IngestionType{"": filament.IngestionFullReplace},
 		Options:        opts,

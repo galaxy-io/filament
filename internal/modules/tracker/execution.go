@@ -21,11 +21,6 @@ type runInfo struct {
 	pipeline string
 }
 
-func (m *Module) executionMode(ctx context.Context, tenant filament.TenantID, run filament.RunID) (filament.ExecutionMode, error) {
-	info, _, err := m.runInfo(ctx, tenant, run)
-	return info.mode, err
-}
-
 // runInfo returns the run's execution mode and pipeline, reading the store
 // only on the run's first fact in this process. known is false for a run the
 // store does not hold yet, whose mode is then assumed bounded.

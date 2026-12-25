@@ -138,7 +138,7 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 	}
 
 	// Validate the negotiated contract before invoking any destination effect.
-	if p.stream != nil {
+	if p.stream != nil || p.rowQuarantine.limit > 0 {
 		if err := policy.ValidateBatch(b.Resource, b); err != nil {
 			p.drop(b, Failure{Resource: b.Resource, Scope: ScopeResource, Err: sinkWriteError(err)})
 			return false
@@ -155,6 +155,23 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("prepare schema for %s: %w", b.Resource, err))})
 		return false
 	}
+	filtered, err := p.quarantineRows(ctx, b, policy)
+	if err != nil {
+		p.drop(b, Failure{Resource: b.Resource, Scope: ScopeSession, Err: sinkWriteError(err)})
+		return false
+	}
+	if filtered != nil {
+		defer filtered.Release()
+		if filtered.NumRows() == 0 {
+			p.publish(events.NewFact(events.BatchWritten, events.Envelope{Resource: b.Resource},
+				events.BatchWrittenEvent{Checkpoint: b.Cursor, CheckpointPolicy: policy.Checkpoint}))
+			return true
+		}
+	}
+	return p.applyBatch(ctx, b, cmp.Or(filtered, b), epoch, policy)
+}
+
+func (p *Pipeline) applyBatch(ctx context.Context, original, b *arrowbatch.Batch, epoch *filament.EpochRef, policy filament.WritePolicy) bool {
 	readCRC := b.IntegrityCRC()
 	opts := filament.ApplyOptions{Policy: policy}
 	if p.knownNewKeys(b) {
@@ -165,7 +182,7 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 		p.drop(b, Failure{Resource: b.Resource, Scope: p.classifyApply(err), Err: sinkWriteError(fmt.Errorf("write %s seq %d: %w", b.Resource, b.Seq, err))})
 		return false
 	}
-	if epoch != nil && receipt.Rows != b.NumRows() {
+	if (epoch != nil || original != b) && receipt.Rows != b.NumRows() {
 		p.drop(b, Failure{Resource: b.Resource, Scope: ScopeSession, Err: sinkWriteError(fmt.Errorf("write %s seq %d: incomplete sink receipt: rows %d, expected %d", b.Resource, b.Seq, receipt.Rows, b.NumRows()))})
 		return false
 	}
@@ -183,11 +200,15 @@ func (p *Pipeline) processBatch(ctx context.Context, b *arrowbatch.Batch, epoch 
 			total.Bytes += receipt.Bytes
 			p.stream.epochResources[b.Resource] = total
 		}
+		checkpoint := p.receiptCheckpoint(receipt, b)
+		if original != b {
+			checkpoint = original.Cursor
+		}
 		p.publish(events.NewFact(events.BatchWritten, events.Envelope{Resource: b.Resource},
 			events.BatchWrittenEvent{
 				Records: int64(b.NumRows()), Bytes: receipt.Bytes,
 				URI: receipt.URI, CRC: receipt.WriteCRC,
-				Checkpoint:       p.receiptCheckpoint(receipt, b),
+				Checkpoint:       checkpoint,
 				CheckpointPolicy: policy.Checkpoint,
 			}))
 		p.publish(events.NewFact(events.IntegrityVerified, events.Envelope{Resource: b.Resource},

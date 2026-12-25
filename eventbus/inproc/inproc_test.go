@@ -151,6 +151,76 @@ func TestNakRedelivers(t *testing.T) {
 }
 
 // in-proc's Resolve is client-side: no native target, all matching on ClientFilter.
+// A serial subscription redelivers a nak'd message before any later one.
+func TestSerialSubscriptionKeepsOrderAcrossNaks(t *testing.T) {
+	b := New(WithMaxDeliveries(2))
+	defer func() { _ = b.Close() }()
+	ctx := context.Background()
+	sub, err := b.Subscribe("app.v1.>", eventbus.SubOpts{MaxInFlight: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		if err := b.Publish(ctx, "app.v1.run.t1.r1.started", payload{"started", i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	next := func(want uint64) eventbus.Message {
+		t.Helper()
+		m := recv(t, sub)
+		if m.Seq() != want {
+			t.Fatalf("seq = %d, want %d", m.Seq(), want)
+		}
+		return m
+	}
+	first := next(1)
+	mustNotRecv(t, sub) // nothing overtakes an unsettled message
+	if err := first.Nak(); err != nil {
+		t.Fatal(err)
+	}
+	again := next(1)
+	if err := first.Ack(); err != nil { // a late ack does not settle the redelivery
+		t.Fatal(err)
+	}
+	mustNotRecv(t, sub)
+	if err := again.Ack(); err != nil {
+		t.Fatal(err)
+	}
+	// A message that keeps failing is dropped at the cap, so it cannot block.
+	for range 2 {
+		if err := next(2).Nak(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := next(3).Ack(); err != nil {
+		t.Fatal(err)
+	}
+	mustNotRecv(t, sub)
+}
+
+func TestSerialSubscriptionClosesWithAnUnsettledMessage(t *testing.T) {
+	b := New()
+	sub, err := b.Subscribe("app.v1.>", eventbus.SubOpts{MaxInFlight: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Publish(context.Background(), "app.v1.run.t1.r1.started", payload{"started", 1}); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, sub)
+	closed := make(chan error, 1)
+	go func() { closed <- b.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("close blocked on an unsettled message")
+	}
+}
+
 func TestResolveClientSide(t *testing.T) {
 	b := New()
 	defer func() { _ = b.Close() }()

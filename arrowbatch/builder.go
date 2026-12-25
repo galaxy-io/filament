@@ -18,6 +18,8 @@ import (
 type Options struct {
 	MaxRows  int   // rows per chunk
 	MaxBytes int64 // approximate value bytes per chunk; 0 = unbounded
+	// RetainRowKeys keeps every row's cursor key for callers that need row identity.
+	RetainRowKeys bool
 }
 
 // reserveBytes is the fixed-width storage a Builder reserves ahead of each
@@ -45,6 +47,7 @@ type Builder struct {
 	rows      int     // rows in the open chunk
 	bytes     int64   // value bytes in the open chunk
 	ops       []rowmodel.Operation
+	rowKeys   [][]string
 	flagged   []Flag
 	unchanged Unchanged
 	last      rowmodel.Meta
@@ -373,6 +376,14 @@ func (b *Builder) EndRow(meta rowmodel.Meta) error {
 	if b.ops != nil {
 		b.ops = append(b.ops, meta.Op)
 	}
+	if b.opts.RetainRowKeys {
+		if b.rowKeys == nil && len(meta.Key) > 0 {
+			b.rowKeys = make([][]string, b.rows, max(b.rows+1, b.reserved))
+		}
+		if b.rowKeys != nil {
+			b.rowKeys = append(b.rowKeys, slices.Clone(meta.Key))
+		}
+	}
 	// EndRow borrows stream metadata; retain an independent copy. Nil leaves
 	// the ordinary bounded path allocation-free.
 	meta.Stream = meta.Stream.Clone()
@@ -440,6 +451,7 @@ func (b *Builder) Close() error {
 	}
 	b.cols = nil
 	b.ops = nil
+	b.rowKeys = nil
 	b.unchanged = Unchanged{}
 	b.flagged = nil
 	b.rows = 0
@@ -466,6 +478,7 @@ func (b *Builder) flush() error {
 		a.Release()
 	}
 	out := NewBatch(rec, takeOperations(b.ops))
+	out.rowKeys = b.rowKeys
 	out.unchanged = b.unchanged
 	out.Last = b.last
 	out.Last.Key = slices.Clone(b.last.Key)
@@ -475,6 +488,7 @@ func (b *Builder) flush() error {
 	// until it commits.
 	b.reserve(min(b.rows, b.reserved))
 	b.ops = nil
+	b.rowKeys = nil
 	b.unchanged = Unchanged{}
 	b.rows = 0
 	b.bytes = 0

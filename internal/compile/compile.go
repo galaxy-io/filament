@@ -104,15 +104,15 @@ func (c *Compiler) Compile(ctx context.Context, tenant filament.TenantID, pipeli
 		if err != nil {
 			return nil, err
 		}
-		sinkRef, err := c.resolveSinkRef(ctx, group, connections)
-		if err != nil {
-			return nil, err
-		}
 		sourceSpec, err := c.Worker.SourceSpec(ctx, sourceRef.Connector)
 		if err != nil {
 			return nil, err
 		}
 		cdc := filament.ReplicationFor(sourceSpec, filament.NewConfig(sourceRef.Config)) == filament.ReplicationCDC
+		sinkRef, err := c.resolveSinkRef(ctx, group, connections, cdc)
+		if err != nil {
+			return nil, err
+		}
 		routeOptions := options
 		if cdc {
 			// A change stream cannot isolate a resource, so its route stops.
@@ -312,11 +312,17 @@ func routeSelection(selection map[string][]string) map[string][]string {
 // resolveSinkRef resolves a route's sink node and checks the route's
 // per-resource sink config against the fields that sink declares
 // resource-scoped.
-func (c *Compiler) resolveSinkRef(ctx context.Context, group *routeGroup, connections map[string]filament.Connection) (filament.Ref, error) {
+func (c *Compiler) resolveSinkRef(ctx context.Context, group *routeGroup, connections map[string]filament.Connection, stream bool) (filament.Ref, error) {
 	sinkRef, err := c.resolveNodeRef(ctx, group.sink, connections)
+	if err != nil {
+		return filament.Ref{}, err
+	}
+	if err := validateRowQuarantine(sinkRef, stream); err != nil {
+		return filament.Ref{}, err
+	}
 	configs := group.sinkConfigs()
-	if err != nil || len(configs) == 0 {
-		return sinkRef, err
+	if len(configs) == 0 {
+		return sinkRef, nil
 	}
 	schema, err := c.schemaFor(ctx, filament.ConnectorKindSink, sinkRef.Connector)
 	if err != nil {
@@ -586,4 +592,15 @@ func (c *Compiler) loadGraphConnections(ctx context.Context, tenant filament.Ten
 	}
 
 	return nodes, connections, nil
+}
+
+func validateRowQuarantine(sink filament.Ref, stream bool) error {
+	limit, err := filament.QuarantineLimit(filament.NewConfig(sink.Config))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if limit > 0 && stream {
+		return fmt.Errorf("%w: row quarantine requires bounded execution without CDC", ErrInvalid)
+	}
+	return nil
 }

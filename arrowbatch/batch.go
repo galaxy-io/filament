@@ -19,13 +19,16 @@ type Batch struct {
 	refs      atomic.Int64
 	rows      arrow.RecordBatch
 	ops       Operations
+	rowKeys   [][]string
 	unchanged Unchanged
 
 	Resource string
 	Part     int
 	Seq      uint64
 	Cursor   *rowmodel.CheckpointData
-	Drained  bool
+	// CheckpointStart identifies the source interval before this batch.
+	CheckpointStart []string
+	Drained         bool
 	// Control is a borrowed, immutable stream marker, independent of Drained.
 	Control *rowmodel.Control
 	Last    rowmodel.Meta
@@ -49,7 +52,8 @@ func NewBatch(rows arrow.RecordBatch, ops Operations) *Batch {
 
 // WithRows returns a new owned batch carrying rows in place of b's, sharing
 // b's operations and metadata. It takes ownership of rows; b is untouched and
-// still needs its own Release. Row count must match so operations stay aligned.
+// still needs its own Release. The replacement rows must stay aligned with
+// the original rows and their metadata.
 func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 	if b.HasPartialUpdates() {
 		// Conformance can change physical types without moving field masks.
@@ -63,18 +67,30 @@ func (b *Batch) WithRows(rows arrow.RecordBatch) *Batch {
 		}
 	}
 	out := &Batch{
-		rows:      rows,
-		ops:       b.ops,
-		unchanged: b.unchanged,
-		Resource:  b.Resource,
-		Part:      b.Part,
-		Seq:       b.Seq,
-		Cursor:    b.Cursor,
-		Drained:   b.Drained,
-		Last:      b.Last,
-		Flagged:   b.Flagged,
+		rows:            rows,
+		ops:             b.ops,
+		rowKeys:         b.rowKeys,
+		unchanged:       b.unchanged,
+		Resource:        b.Resource,
+		Part:            b.Part,
+		Seq:             b.Seq,
+		Cursor:          b.Cursor,
+		CheckpointStart: b.CheckpointStart,
+		Drained:         b.Drained,
+		Last:            b.Last,
+		Flagged:         b.Flagged,
 	}
 	out.refs.Store(1)
+	return out
+}
+
+// WithReshapedRows takes ownership of replacement rows whose ordering and
+// count may have changed. The original batch cursor still covers the input,
+// but no per-row cursor key or operation follows the reshaped output.
+func (b *Batch) WithReshapedRows(rows arrow.RecordBatch) *Batch {
+	out := b.WithRows(rows)
+	out.rowKeys = nil
+	out.ops = Operations{}
 	return out
 }
 
@@ -108,6 +124,15 @@ func (b *Batch) Op(i int) rowmodel.Operation {
 	return b.ops.At(i)
 }
 
+// RowKey returns the borrowed cursor key for row i, if the builder retained
+// it. Callers must not modify the slice.
+func (b *Batch) RowKey(i int) []string {
+	if b.rowKeys == nil {
+		return nil
+	}
+	return b.rowKeys[i]
+}
+
 // SeqString returns Seq as a base-10 token for subjects and dedup keys.
 func (b *Batch) SeqString() string { return strconv.FormatUint(b.Seq, 10) }
 
@@ -138,6 +163,7 @@ func (b *Batch) Release() {
 			b.rows = nil
 		}
 		b.ops = Operations{}
+		b.rowKeys = nil
 		b.unchanged = Unchanged{}
 		b.Control = nil
 		b.Flagged = nil

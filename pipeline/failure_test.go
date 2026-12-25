@@ -434,18 +434,40 @@ func TestUnawareSourceKeepsWritingQuarantinedResource(t *testing.T) {
 			rows := append(rowsOf("a", 1), rowsOf("b", 1)...)
 			p, c := newIsolating(t, sink, rows, 1, writers, FailurePolicy{Isolate: true, SinkIsolation: true})
 			in := p.Records()
-			var wg sync.WaitGroup
-			var aErr, bErr error
-			wg.Add(2)
-			go func() { defer wg.Done(); aErr = pushResource(in, "a", 100) }()
-			go func() { defer wg.Done(); bErr = pushResource(in, "b", 100) }()
-			wg.Wait()
+			w, err := in.Builder("a", 0, schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bDone := make(chan error, 1)
+			go func() { bDone <- pushResource(in, "b", 100) }()
+			// Once the failing batch is queued, wait for the resource gate
+			// before sending the rows that the inlet should silently drop.
+			beforeQuarantine := sink.failAfter + 1
+			aErr := func() error {
+				for i := range 100 {
+					if i == beforeQuarantine {
+						select {
+						case <-p.gate("a").done:
+						case <-time.After(5 * time.Second):
+							return errors.New("resource a was not quarantined")
+						}
+					}
+					w.Int64(int64(i))
+					w.String("x")
+					if err := w.EndRow(filament.RowMeta{}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}()
+			bErr := <-bDone
+			p.CloseIngest(nil)
+			waitErr := p.Wait()
 			if aErr != nil || bErr != nil {
 				t.Fatalf("push errs a=%v b=%v, want nil for an unaware source", aErr, bErr)
 			}
-			p.CloseIngest(nil)
-			if err := p.Wait(); err != nil {
-				t.Fatalf("Wait = %v", err)
+			if waitErr != nil {
+				t.Fatalf("Wait = %v", waitErr)
 			}
 			if got := sink.rowsFor("b"); got != 100 {
 				t.Fatalf("b rows = %d, want 100", got)
@@ -465,8 +487,8 @@ func TestUnawareSourceKeepsWritingQuarantinedResource(t *testing.T) {
 					buffered++
 				}
 			}
-			if buffered >= 100 {
-				t.Fatalf("a buffered %d batches, want dropped batches unreported", buffered)
+			if buffered != beforeQuarantine {
+				t.Fatalf("a buffered %d batches, want %d before quarantine", buffered, beforeQuarantine)
 			}
 		})
 	}

@@ -51,6 +51,9 @@ const (
 // Sink writes to Iceberg tables via any catalog backend registered with
 // iceberg-go (selected by the "type" property in catalog config).
 type Sink struct {
+	quarantineOnce sync.Once
+	quarantineErr  error
+
 	policies  map[string]filament.WritePolicy
 	lifecycle sinkstate.Lifecycle
 	active    *stage
@@ -145,6 +148,8 @@ func (s *Sink) Open(ctx context.Context, run filament.RunSpec) error {
 }
 
 func (s *Sink) open(ctx context.Context, run filament.RunSpec) error {
+	s.quarantineOnce = sync.Once{}
+	s.quarantineErr = nil
 	cfg := filament.NewConfig(run.Sink.Config)
 	s.namespace = cfg.String("namespace")
 	if s.namespace == "" {
@@ -240,7 +245,7 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	var streamed, rewrites []commitJob
+	var streamed, rewrites, quarantine []commitJob
 	resources, err := s.publishable(st)
 	if err != nil {
 		return err
@@ -275,11 +280,17 @@ func (s *Sink) promoteStage(ctx context.Context, st *stage) error {
 			return fmt.Errorf("iceberg sink: validate %s: %w", resource, err)
 		}
 		job := commitJob{resource: resource, it: it, rb: rb, mode: mode}
-		if mode == writeModeAppend || mode == writeModeReplace {
+		switch {
+		case resource == filament.QuarantineTable:
+			quarantine = append(quarantine, job)
+		case mode == writeModeAppend || mode == writeModeReplace:
 			streamed = append(streamed, job)
-		} else {
+		default:
 			rewrites = append(rewrites, job)
 		}
+	}
+	if err := s.commitJobs(ctx, st, quarantine, 1); err != nil {
+		return err
 	}
 	if err := s.commitJobs(ctx, st, streamed, s.commitConcurrency); err != nil {
 		if s.uncertain == nil && len(st.committed) > 0 {
@@ -330,12 +341,17 @@ func (s *Sink) commitJobs(ctx context.Context, st *stage, jobs []commitJob, work
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				err = fmt.Errorf("iceberg sink: commit %s: %w", job.resource, err)
+				uncertain := isUncertainCommit(err)
+				if job.resource == filament.QuarantineTable {
+					err = quarantineError(ctx, "commit")
+				} else {
+					err = fmt.Errorf("iceberg sink: commit %s: %w", job.resource, err)
+				}
 				if first == nil {
 					first = err
 				}
 				// A commit that may have landed counts even behind an earlier failure.
-				if isUncertainCommit(err) {
+				if uncertain {
 					s.uncertain = err
 				}
 				return

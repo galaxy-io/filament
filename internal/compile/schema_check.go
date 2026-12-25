@@ -103,7 +103,7 @@ func (c *Compiler) inspectRoute(ctx context.Context, worker filament.SchemaPrevi
 	if err != nil {
 		return nil, err
 	}
-	dst, err := c.resolveSinkRef(ctx, g, connections)
+	dst, err := c.resolveSinkRef(ctx, g, connections, false)
 	if err != nil {
 		return nil, err
 	}

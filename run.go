@@ -379,6 +379,8 @@ type RunState struct {
 	Resources []ResourceState
 	Records   int64
 	Bytes     int64
+	// Quarantined holds the summaries published at the last committed boundary.
+	Quarantined []RowQuarantineSummary
 
 	// Lifecycle stamps, first-write-wins in the store. Created on insert,
 	// scheduled at the occurrence's fire time, requested when run.requested is
@@ -400,6 +402,10 @@ type RunState struct {
 	// ResumeCommandSeq is the bus stream sequence of the run.resume_commanded
 	// fact that last reset this run to RunRequested, or 0 when unset.
 	ResumeCommandSeq uint64
+	// OutcomeSeq is the bus stream sequence of the newest terminal fact saved
+	// for this run, or 0 when unset. A reaper failure does not set it, and a
+	// save never lowers it.
+	OutcomeSeq uint64
 }
 
 // RunStatus is the lifecycle state of a run or resource.

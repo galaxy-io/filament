@@ -45,7 +45,7 @@ func (c *Compiler) compileContinuous(ctx context.Context, tenant filament.Tenant
 		if err != nil {
 			return nil, err
 		}
-		sinkRef, err := c.resolveSinkRef(ctx, group, connections)
+		sinkRef, err := c.resolveSinkRef(ctx, group, connections, true)
 		if err != nil {
 			return nil, err
 		}

@@ -83,3 +83,49 @@ Recovery is at least once. Filament reads a row twice before it risks skipping o
     The checksums and checkpoint scopes in full.
   </Card>
 </CardGroup>
+
+## Quarantine invalid destination values
+
+Set `max_quarantined_rows_per_resource` on an Iceberg or PostgreSQL destination
+in a bounded pipeline to set aside that many bad rows per resource in each run
+attempt. The default of zero leaves the run's normal failure behavior in place.
+An attempt that exceeds the limit follows the normal write failure path.
+
+With quarantine enabled, a resource whose transform can change the number or
+order of rows no longer flushes on a timer. Its progress advances when a batch
+fills or the resource ends.
+
+[Conformance](/pages/guides/concepts/conformance) runs first, and quarantine
+checks the rows it produces. A value conformance alters, for example by rounding
+it or storing it as null, counts in `altered_values`, and its row is written
+instead of quarantined. A zero byte in a transformed string is removed before
+PostgreSQL checks the row. A value conformance refuses to change, such as one in
+a primary key, fails its resource and is not quarantined. The same applies to
+every altered value when `disable_conformance` is true.
+
+Quarantine catches values that are still invalid after that step, such as one
+that breaks the bounds its source declares. Iceberg checks decimal and UUID text
+against the destination schema. PostgreSQL detects zero bytes and invalid UTF-8
+in text inputs. Source and transform errors, database constraints, connection
+errors, commit errors, and integrity mismatches still use the normal failure
+path. CDC and continuous runs require the limit to be zero.
+
+Find the rejected rows in `_filament_quarantine` in the destination schema or
+namespace. These destinations reserve the table name, so no resource can write
+to it. Each row includes the run ID, source resource, primary key when
+available, the reason, and the row as JSON text. A checkpoint covers the rejected
+rows only after their entries are durable. A retry of the same run uses stable
+IDs to deduplicate entries. For rows without a primary key, identical rows are
+counted rather than identified by their order. A checkpointed read counts them
+within the source interval it replays.
+
+Run and resource details report quarantine counts after completion or a
+committed pause. A checkpointed resume carries forward counts from earlier
+committed pauses and resumable partial attempts. The `run.completed`,
+`run.paused`, and `run.partial` webhooks report the run totals by resource and
+reason. PostgreSQL reads the opening quarantine counts before writing
+destination data. If the final refresh is unavailable, it uses those counts and
+the rows whose inserts were confirmed during the attempt. After a failed
+attempt, check `_filament_quarantine` for any rows already committed.
+To recover rows, correct the source values or mapping and resync the affected
+resource.

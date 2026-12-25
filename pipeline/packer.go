@@ -206,7 +206,7 @@ func (p *Pipeline) runPack(ctx context.Context, j *packJob) {
 	in.Release()
 	in = nil
 	if err == nil {
-		err = operationsAligned(j.items, rows)
+		err = operationsAligned(j.items, rows, j.plan.Reshapes())
 	}
 	if err != nil {
 		if rows != nil {
@@ -220,7 +220,7 @@ func (p *Pipeline) runPack(ctx context.Context, j *packJob) {
 		return
 	}
 	elapsed := time.Since(started)
-	out, offset := splitRows(j.items, rows)
+	out, offset := splitRows(j.items, rows, j.plan.Reshapes())
 	releaseItems(j.items)
 	owned = out
 	rows.Release()
@@ -234,13 +234,16 @@ func (p *Pipeline) runPack(ctx context.Context, j *packJob) {
 	j.out = out
 }
 
-// operationsAligned rejects a changed row count for batches whose rows each carry an operation.
-func operationsAligned(items []queuedBatch, rows arrow.RecordBatch) error {
+// operationsAligned rejects output that cannot retain its input operations.
+func operationsAligned(items []queuedBatch, rows arrow.RecordBatch, reshapes bool) error {
 	var want int64
 	carried := false
 	for _, item := range items {
 		want += int64(item.batch.NumRows())
 		carried = carried || item.batch.Operations().Len() > 0
+	}
+	if carried && reshapes {
+		return fmt.Errorf("cannot reshape rows that carry operations")
 	}
 	if carried && rows.NumRows() != want {
 		return fmt.Errorf("returned %d rows for %d that carry operations", rows.NumRows(), want)
@@ -250,7 +253,7 @@ func operationsAligned(items []queuedBatch, rows arrow.RecordBatch) error {
 
 // splitRows hands rows back to the batches they came from and returns how many it handed out. A lone batch takes
 // them all, whatever their count.
-func splitRows(items []queuedBatch, rows arrow.RecordBatch) ([]queuedBatch, int64) {
+func splitRows(items []queuedBatch, rows arrow.RecordBatch, reshapes bool) ([]queuedBatch, int64) {
 	var offset int64
 	out := make([]queuedBatch, len(items))
 	for i, item := range items {
@@ -259,7 +262,7 @@ func splitRows(items []queuedBatch, rows arrow.RecordBatch) ([]queuedBatch, int6
 			n = rows.NumRows()
 		}
 		out[i] = item
-		out[i].batch = item.batch.WithRows(rows.NewSlice(offset, offset+n))
+		out[i].batch = transformedRows(item.batch, rows.NewSlice(offset, offset+n), reshapes)
 		offset += n
 	}
 	return out, offset

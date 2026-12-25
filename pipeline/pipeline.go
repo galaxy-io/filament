@@ -79,6 +79,11 @@ type Config struct {
 	// Conformance fits every batch to the sink's types before it is written.
 	// Nil leaves batches as the source, or the transform, produced them.
 	Conformance *Conformance
+	// RowQuarantineLimit enables sink-side quarantine when positive.
+	RowQuarantineLimit int
+	// SourceCheckpoints is the source's extraction plan for this attempt.
+	// SetSourceCheckpoints replaces it once the plan is known.
+	SourceCheckpoints map[string]filament.Checkpoint
 }
 
 // FunctionBatch sizes and parallelizes alchemy calls; zero fields take the defaults.
@@ -149,6 +154,7 @@ type Pipeline struct {
 	gateMu           sync.Mutex
 	gates            map[string]*resourceGate
 	quarantinedCount atomic.Int32
+	rowQuarantine    rowQuarantine
 }
 
 // New builds a Pipeline from cfg, applying defaults. It does not start goroutines.
@@ -200,7 +206,7 @@ func New(cfg Config) *Pipeline {
 		sink:             cfg.Sink,
 		emit:             emit,
 		writePolicies:    cfg.WritePolicies,
-		opts:             arrowbatch.Options{MaxRows: rows, MaxBytes: bytes},
+		opts:             arrowbatch.Options{MaxRows: rows, MaxBytes: bytes, RetainRowKeys: cfg.RowQuarantineLimit > 0},
 		flushIvl:         ivl,
 		writers:          writers,
 		log:              cfg.Log,
@@ -223,6 +229,9 @@ func New(cfg Config) *Pipeline {
 		conformance:      cfg.Conformance,
 		policy:           cfg.Failures,
 		gates:            make(map[string]*resourceGate),
+		rowQuarantine: rowQuarantine{
+			limit: cfg.RowQuarantineLimit, checkpoints: cfg.SourceCheckpoints,
+		},
 	}
 }
 
@@ -236,6 +245,12 @@ func (p *Pipeline) Records() arrowbatch.Inlet {
 		return isolatingInlet{&inlet{p: p}}
 	}
 	return &inlet{p: p}
+}
+
+// SetSourceCheckpoints sets the source's extraction plan for this attempt,
+// which row quarantine reads to place a row in its shard. Call before Start.
+func (p *Pipeline) SetSourceCheckpoints(checkpoints map[string]filament.Checkpoint) {
+	p.rowQuarantine.checkpoints = checkpoints
 }
 
 // Start launches the flush timer and the transformer and writer pools. The ctx
@@ -283,15 +298,24 @@ func (p *Pipeline) ticker(ctx context.Context) {
 		select {
 		case <-t.C:
 			p.registryMu.Lock()
-			for _, b := range p.builders {
-				b.RequestFlush()
-			}
+			p.requestFlushes()
 			p.registryMu.Unlock()
 		case <-p.tickStop:
 			return
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// requestFlushes runs under registryMu. Reshaping has no output-to-input row
+// mapping, so quarantine IDs for this output depend on the input batch boundary.
+func (p *Pipeline) requestFlushes() {
+	for key, b := range p.builders {
+		if plan := p.schemas[key.resource].plan; p.rowQuarantine.limit > 0 && plan != nil && plan.Reshapes() {
+			continue
+		}
+		b.RequestFlush()
 	}
 }
 

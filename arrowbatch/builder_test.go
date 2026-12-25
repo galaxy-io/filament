@@ -438,6 +438,40 @@ func TestFlushRequestDuringBackpressureDoesNotSplitNextBatch(t *testing.T) {
 	}
 }
 
+func TestBuilderRetainsIndependentRowKeysForEachChunk(t *testing.T) {
+	c := &collect{}
+	schema := Schema(rowmodel.Schema{Fields: []rowmodel.Field{{Name: "id", Logical: rowmodel.LogicalInt64}}})
+	b := NewBuilder(schema, memory.DefaultAllocator, Options{MaxRows: 2, RetainRowKeys: true}, c)
+	defer b.Close()
+	defer func() {
+		for _, chunk := range c.chunks {
+			chunk.Release()
+		}
+	}()
+	key := []string{""}
+	for _, value := range []string{"", "one", "two", "three"} {
+		b.Int64(1)
+		key[0] = value
+		var meta rowmodel.Meta
+		if value != "" {
+			meta.Key = key
+		}
+		if err := b.EndRow(meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key[0] = "reused"
+	if got := c.chunks[0].RowKey(0); got != nil {
+		t.Fatalf("first row should have no key: %v", got)
+	}
+	for i, want := range []string{"one", "two", "three"} {
+		row := i + 1
+		if got := c.chunks[row/2].RowKey(row % 2); len(got) != 1 || got[0] != want {
+			t.Fatalf("row %d key = %v, want %q", row, got, want)
+		}
+	}
+}
+
 func TestUpdateFieldMasks(t *testing.T) {
 	c := &collect{}
 	b := NewBuilder(Schema(testSchema()), nil, Options{MaxRows: 11}, c)

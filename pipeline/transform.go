@@ -6,6 +6,9 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
+	"github.com/galaxy-io/filament/arrowbatch"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/telemetry"
@@ -82,14 +85,20 @@ func (p *Pipeline) transformBatch(ctx context.Context, item queuedBatch) {
 		if plan != nil {
 			started := time.Now()
 			rows, err := plan.Apply(ctx, p.alloc, b.Rows())
+			if err == nil {
+				err = operationsAligned([]queuedBatch{item}, rows, plan.Reshapes())
+			}
 			if err != nil {
+				if rows != nil {
+					rows.Release()
+				}
 				f := Failure{Resource: b.Resource, Scope: ScopeResource, Err: transformError(fmt.Errorf("transform %s seq %d: %w", b.Resource, b.Seq, err))}
 				p.reject(b, f.Err)
 				b.Release()
 				p.report(f)
 				return
 			}
-			out := b.WithRows(rows)
+			out := transformedRows(b, rows, plan.Reshapes())
 			b.Release()
 			b = out
 			item.batch = b
@@ -101,6 +110,15 @@ func (p *Pipeline) transformBatch(ctx context.Context, item queuedBatch) {
 		p.reject(b, err)
 		b.Release()
 	}
+}
+
+// transformedRows keeps the batch cursor while only carrying per-row
+// metadata when the plan guarantees that rows align with its input.
+func transformedRows(b *arrowbatch.Batch, rows arrow.RecordBatch, reshapes bool) *arrowbatch.Batch {
+	if reshapes {
+		return b.WithReshapedRows(rows)
+	}
+	return b.WithRows(rows)
 }
 
 // transformError marks a failure of the transform stage.

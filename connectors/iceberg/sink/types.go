@@ -6,6 +6,8 @@ package iceberg
 
 import (
 	"fmt"
+	"math/big"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -178,7 +180,7 @@ func cast(col arrow.Array, want arrow.DataType) (arrow.Array, error) {
 					b.AppendNull()
 					continue
 				}
-				v, err := decimal128.FromString(src.Value(i), w.Precision, w.Scale)
+				v, err := parseDecimalText(src.Value(i), w.Precision, w.Scale)
 				if err != nil {
 					return nil, fmt.Errorf("%q has no decimal(%d,%d) form", src.Value(i), w.Precision, w.Scale)
 				}
@@ -195,6 +197,24 @@ func cast(col arrow.Array, want arrow.DataType) (arrow.Array, error) {
 		}
 	}
 	return nil, fmt.Errorf("cannot write %s as %s", col.DataType(), want)
+}
+
+// parseDecimalText rejects infinities before Arrow's decimal conversion, which
+// expects a finite big.Float and assumes converting it to an integer succeeds.
+func parseDecimalText(value string, precision, scale int32) (decimal128.Num, error) {
+	switch strings.ToLower(strings.TrimLeft(value, "+-")) {
+	case "nan", "inf", "infinity":
+		return decimal128.Num{}, fmt.Errorf("non-finite decimal")
+	}
+	// Arrow converts to a big.Int before checking for overflow. Reject
+	// scientific notation of excessive magnitude before that allocation.
+	if strings.ContainsAny(value, "eEpP") {
+		number, _, err := big.ParseFloat(value, 10, 128, big.ToNearestEven)
+		if err != nil || number.IsInf() || number.MantExp(nil) > 128 {
+			return decimal128.Num{}, fmt.Errorf("decimal exponent is out of range")
+		}
+	}
+	return decimal128.FromString(value, precision, scale)
 }
 
 // keyLiteral returns row i's value of a key column as the Go literal an Iceberg

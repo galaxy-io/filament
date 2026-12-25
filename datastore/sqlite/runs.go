@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -25,6 +26,10 @@ func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq ui
 	req, err := json.Marshal(r.Request)
 	if err != nil {
 		return fmt.Errorf("datastore/sqlite: marshal request: %w", err)
+	}
+	quarantined, err := json.Marshal(r.Quarantined)
+	if err != nil {
+		return fmt.Errorf("datastore/sqlite: marshal run quarantine: %w", err)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -50,6 +55,8 @@ func (s *Store) SaveRunProgress(ctx context.Context, r filament.RunState, seq ui
 		Error:             r.Error,
 		CpuSeconds:        r.CPUSeconds,
 		MemoryPeakBytes:   r.MemoryPeakBytes,
+		Quarantined:       string(quarantined),
+		OutcomeSeq:        int64(min(r.OutcomeSeq, math.MaxInt64)), //nolint:gosec // clamped
 		CreatedAt:         nowMillis(),
 		UpdatedAt:         nowMillis(),
 	})
@@ -244,12 +251,15 @@ func (s *Store) LoadRun(ctx context.Context, tenant filament.TenantID, id filame
 	}
 	r, err := runFromRow(row.ID, row.TenantID, row.ScheduleID, row.Status, row.Request, row.Records, row.Bytes,
 		row.CreatedAt, row.ScheduledAt, row.RequestedAt, row.StartedAt, row.EndedAt, row.UpdatedAt,
-		row.Error, row.CpuSeconds, row.MemoryPeakBytes)
+		row.Error, row.CpuSeconds, row.MemoryPeakBytes, []byte(row.Quarantined))
 	if err != nil {
 		return filament.RunState{}, err
 	}
 	if row.ResumeCommandSeq > 0 {
 		r.ResumeCommandSeq = uint64(row.ResumeCommandSeq) //nolint:gosec // positive checked above
+	}
+	if row.OutcomeSeq > 0 {
+		r.OutcomeSeq = uint64(row.OutcomeSeq) //nolint:gosec // positive checked above
 	}
 	r.Resources, err = s.ListResources(ctx, tenant, id)
 	if err != nil {
@@ -275,18 +285,18 @@ func (s *Store) ListRuns(ctx context.Context, f filament.RunFilter) ([]filament.
 	var total int
 	for rows.Next() {
 		var (
-			runID, tenant, scheduleID, errMsg, req                    string
+			runID, tenant, scheduleID, errMsg, req, quarantined       string
 			status, records, bytes, memoryPeakBytes, created, updated int64
 			scheduled, requested, started, ended                      sql.NullInt64
 			cpuSeconds                                                float64
 		)
 		if err := rows.Scan(&runID, &tenant, &scheduleID, &status, &req, &records, &bytes,
 			&created, &scheduled, &requested, &started, &ended, &updated,
-			&errMsg, &cpuSeconds, &memoryPeakBytes, &total); err != nil {
+			&errMsg, &cpuSeconds, &memoryPeakBytes, &quarantined, &total); err != nil {
 			return nil, 0, fmt.Errorf("datastore/sqlite: scan run: %w", err)
 		}
 		r, err := runFromRow(runID, tenant, scheduleID, status, req, records, bytes,
-			created, scheduled, requested, started, ended, updated, errMsg, cpuSeconds, memoryPeakBytes)
+			created, scheduled, requested, started, ended, updated, errMsg, cpuSeconds, memoryPeakBytes, []byte(quarantined))
 		if err != nil {
 			return nil, 0, err
 		}
@@ -316,7 +326,7 @@ func listRunsQuery(f filament.RunFilter) (string, []any) {
 }
 
 func runsQuery(f filament.RunFilter, countOnly bool) (string, []any) {
-	columns := `r.id, r.tenant_id, coalesce(r.schedule_id, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, count(*) OVER ()`
+	columns := `r.id, r.tenant_id, coalesce(r.schedule_id, ''), r.status, r.request, r.records, r.bytes, r.created_at, r.scheduled_at, r.requested_at, r.started_at, r.ended_at, r.updated_at, coalesce(r.error, ''), r.cpu_seconds, r.memory_peak_bytes, r.quarantined, count(*) OVER ()`
 	if countOnly {
 		columns = "count(*)"
 	}
@@ -390,7 +400,7 @@ func runsQuery(f filament.RunFilter, countOnly bool) (string, []any) {
 }
 
 func runFromRow(runID, tenant, scheduleID string, status int64, req string, records, bytes, created int64,
-	scheduled, requested, started, ended sql.NullInt64, updated int64, errMsg string, cpuSeconds float64, memoryPeakBytes int64,
+	scheduled, requested, started, ended sql.NullInt64, updated int64, errMsg string, cpuSeconds float64, memoryPeakBytes int64, quarantined []byte,
 ) (filament.RunState, error) {
 	r := filament.RunState{
 		Run: filament.RunID(runID), Tenant: filament.TenantID(tenant), ScheduleID: filament.ScheduleID(scheduleID),
@@ -402,6 +412,9 @@ func runFromRow(runID, tenant, scheduleID string, status int64, req string, reco
 	}
 	if err := json.Unmarshal([]byte(req), &r.Request); err != nil {
 		return filament.RunState{}, fmt.Errorf("datastore/sqlite: unmarshal request: %w", err)
+	}
+	if err := json.Unmarshal(quarantined, &r.Quarantined); err != nil {
+		return filament.RunState{}, fmt.Errorf("datastore/sqlite: unmarshal run quarantine: %w", err)
 	}
 	return r, nil
 }
