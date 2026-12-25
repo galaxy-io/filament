@@ -210,6 +210,34 @@ func (s *walSession) Decode(ctx context.Context, out filament.StreamRecordSink, 
 	return step, s.finishRepair(completed)
 }
 
+// identityRefusal checks the leaf identities of resource for checkLeaves, before
+// the change that follows a RELATION message is decoded.
+func (s *walSession) identityRefusal(ctx context.Context, resource string) (refusal, err error) {
+	catalog, err := s.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.source.identityRefusal(ctx, catalog, resource, true)
+}
+
+// catalog returns what a catalog read during the log read goes through. A TOAST
+// repair snapshot may hold the pool's only connection until the decoder reaches
+// the end of the repair, and the decoder waits on the read. While a repair is
+// open the read takes a connection of its own, which ends with the repair.
+func (s *walSession) catalog(ctx context.Context) (catalogQuerier, error) {
+	if s.repair == nil {
+		return s.source.pool, nil
+	}
+	if s.repair.catalog == nil {
+		conn, err := s.source.catalogConn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.repair.catalog = conn
+	}
+	return s.repair.catalog, nil
+}
+
 // checkRelation rejects a layout that changes under the session rather than
 // silently parsing WAL into an obsolete Arrow schema. Restart with a reviewed
 // schema after such a failure.
@@ -344,6 +372,9 @@ func (s *walSession) decodeEvent(ctx context.Context, out filament.StreamRecordS
 			return 0, err
 		}
 		if _, err := s.decoder.processMessage(msg, event.start); err != nil {
+			return 0, err
+		}
+		if err := s.decoder.checkLeaves(ctx, s.identityRefusal); err != nil {
 			return 0, err
 		}
 	}

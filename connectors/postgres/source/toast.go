@@ -25,6 +25,9 @@ type toastWindow struct {
 	touched map[toastKey]bool // true if missing in the snapshot and still owed a delete
 	missing int
 	writers map[uint32]struct{}
+	// catalog is the connection catalog reads take while the repair holds
+	// the snapshot, opened on first use.
+	catalog *pgx.Conn
 }
 
 type toastKey struct {
@@ -42,6 +45,9 @@ func (s *walSession) EndRead() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		s.repair.snap.close(cleanup)
+		if s.repair.catalog != nil {
+			_ = s.repair.catalog.Close(cleanup)
+		}
 		s.repair = nil
 	}
 }
@@ -111,7 +117,14 @@ func (s *walSession) reconcileToast(ctx context.Context, msg pglogrepl.Message, 
 		return false, nil
 	}
 	rel, ok := r.relation(id)
-	if !ok || rel.drift != nil {
+	// A relation whose layout or identity the decoder refuses, and an old row
+	// that lacks its key, go to the decoder. It fails such a change past the
+	// floor with the reason and the fix, so a repair never absorbs one.
+	prior := old
+	if deleted {
+		prior = tuple
+	}
+	if !ok || rel.drift != nil || rel.identity != nil || rel.missingKey(prior) >= 0 {
 		return false, nil
 	}
 	name := rel.message.RelationName

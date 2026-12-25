@@ -42,7 +42,7 @@ Connector ID `postgres`
     CREATE PUBLICATION filament FOR TABLE public.customers, public.orders;
     ```
 
-    Every table you select needs a primary key.
+    Every table you select needs a primary key, and its replica identity must include that key. The default identity does, and so does `REPLICA IDENTITY FULL`. `USING INDEX` needs every primary-key column as a key column of the index, not an `INCLUDE` column.
 
     Filament can create and maintain the publication itself when its user is allowed to. Most teams create it as shown and set `manage_publication` to `false`, which avoids giving Filament ownership of the tables.
   </Step>
@@ -114,7 +114,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
 | `page_size` | `1000` | Rows to target in each read page. |
 | `scan_strategy` | `keyset` | How a full read scans the table. One of `auto`, `keyset`, `bitmap`, `ctid`. |
 | `shard_pages` | `16384` | Heap blocks in each parallel shard, about 128 MiB at 8 KiB blocks, and in each window of a continuous baseline. `0` disables sharding. Continuous baselines then use the default. |
-| `max_conns` | pgx default | Maximum source connections. Set it to at least the run's parallelism plus 1. |
+| `max_conns` | pgx default | Maximum pooled source connections. Set it to at least the run's parallelism plus 1. CDC also holds a replication connection, and a continuous stream can open one more while it repairs omitted TOAST values. |
 | `encoding` | `native` | `native` sends typed binary columns and assembles JSON on the client. `jsonb` uses `to_jsonb` on the server. |
 | `snapshot_mode` | `initial` | CDC only. `initial` reads a table in full before streaming it. `none` starts with changes only. |
 
@@ -213,6 +213,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     - `wal_level=logical`.
     - A primary key on every selected table.
+    - A replica identity on every selected table that includes its primary key.
     - A datastore with durable replication-stream admission. The PostgreSQL datastore provides it. The in-memory datastore doesn't, and compilation fails with a precondition error.
 
     **Publications**
@@ -225,7 +226,7 @@ Set these on a pipeline, so two pipelines can read the same connection different
 
     - A resource with a column selection reads only those columns in every mode. The selection must keep the primary key and any cursor column.
     - On PostgreSQL 15 and later, a managed publication carries the selection as a column list, so the replication stream skips the unselected columns.
-    - A table with `REPLICA IDENTITY FULL`, or an identity index the selection doesn't fully cover, can't take a column list. Its publication stays whole and the connector drops the unselected columns as it decodes.
+    - A table with `REPLICA IDENTITY FULL`, or an identity index with a key column the selection leaves out, can't take a column list. Its publication stays whole and the connector drops the unselected columns as it decodes.
     - An administrator's publication must publish every column the pipeline reads.
 
     **The first read**
@@ -327,6 +328,18 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - A publication whose `publish` option includes `truncate` stops the run when a tracked table is truncated after its copy began. Filament keeps that option on a publication that already exists, even one it manages.
     - A truncate before a table's copy starts, or one the copy already read past, is ignored, because the copy reads the emptied table.
 
+    **Replica identity**
+
+    - PostgreSQL logs an update's or delete's old row as the table's replica identity. Filament deletes and moves rows by primary key, so the identity must include it.
+    - `REPLICA IDENTITY DEFAULT` and `FULL` include it. So does `USING INDEX` on a unique index with every primary-key column as a key column. PostgreSQL doesn't log an index's `INCLUDE` columns, so a primary-key column there doesn't count.
+    - A run refuses a table whose identity index leaves out a primary-key column, before it changes the publication or reads the slot. A delete from that table couldn't remove its row, and a key change would leave the old row behind.
+    - A run also refuses a table with `REPLICA IDENTITY NOTHING` or a dropped identity index. PostgreSQL rejects updates and deletes on such a table once it is published, so your application's writes would fail.
+    - A stream that is running when a table's identity index changes to leave out a primary-key column stops at the table's next change.
+    - A leaf partition's changes arrive with the parent's identity, so a running stream reads the leaf's identity from the catalog when PostgreSQL resends the parent's layout after the leaf changes. A leaf whose identity index leaves out a primary-key column then stops the stream at the table's next change.
+    - A table or leaf partition that is set to `REPLICA IDENTITY NOTHING`, or whose identity index is dropped, while a stream is running gives the stream no change to stop on. PostgreSQL rejects the table's updates and deletes, so only its inserts reach the destination.
+    - The catalog shows a leaf's identity as it is when the stream reads it, which can be later than the change. A leaf identity that left out a primary-key column and was changed again before the stream read it goes unseen. An update that changed only the key under it leaves the old row behind. If a leaf ever had such an identity while changes were streamed, recover as the next item describes, even when the stream never stopped.
+    - To recover, set a supported identity and resync the table. The changes made in between can't be applied. A continuous resync into Iceberg empties the destination table first. For other destinations, empty the table yourself before the resync.
+
     **TOAST columns**
 
     - PostgreSQL can omit an unchanged value stored out of line, even when the column is required. An omitted value means the previous value still applies.
@@ -359,12 +372,20 @@ Set these on a pipeline, so two pipelines can read the same connection different
     - CDC on a partitioned table needs PostgreSQL 13 or later.
     - A managed publication sets `publish_via_partition_root`, so changes arrive under the parent's name. An administrator's publication must set it too.
     - Each leaf partition's own replica identity applies, so a leaf with `REPLICA IDENTITY FULL` keeps the publication whole.
+    - A run refuses a leaf whose identity index leaves out a primary-key column, or that has no replica identity, as it does a table. The parent itself may have `REPLICA IDENTITY NOTHING`.
+    - PostgreSQL reports the root's identity for a leaf's changes. A running stream reads the leaves' identities from the catalog instead, as described under Replica identity, and can miss an identity a leaf changed again before the stream read it.
 
     **Partition maintenance that bypasses the change stream**
 
     - `ATTACH PARTITION` of a table that already holds rows adds them without WAL inserts, even while the table is being copied. Resync the resource to read them.
     - `DETACH PARTITION` removes rows without WAL deletes.
     - A foreign table partition has no WAL and can't be read by ctid, so a full read or snapshot that includes one fails.
+  </Accordion>
+
+  <Accordion title="Primary keys with INCLUDE columns">
+    - Only the key columns of a primary key identify a row. Its `INCLUDE` columns are read as ordinary columns.
+    - Earlier versions counted them as key columns. Saved snapshot and incremental checkpoints carry over and keep their position.
+    - Destination tables created by those versions keep the wider key. Migrate a PostgreSQL destination before you resume, as described under Table management in the [PostgreSQL sink](/pages/connectors/sinks/postgres).
   </Accordion>
 
   <Accordion title="Tables without a primary key">
