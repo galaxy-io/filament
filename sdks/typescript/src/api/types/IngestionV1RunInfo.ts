@@ -41,4 +41,11 @@ export interface IngestionV1RunInfo {
      *  run with failed resources isolated them and committed the rest.
      */
     failedResources?: string[] | undefined;
+    /**
+     * altered_values counts the values this run changed to fit the sink's
+     *  types, across every resource. The run's resources carry the breakdown.
+     */
+    alteredValues?: string | undefined;
+    pendingResources?: string[] | undefined;
+    rejectedResources?: string[] | undefined;
 }

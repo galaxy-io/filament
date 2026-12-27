@@ -20,6 +20,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-s3-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-s3-light.svg",
 		Version:      "4",
+		Types:        object.TypeProfile(encoder.DefaultFileFormat),
 		Config: filament.ConfigSchema{Fields: []filament.ConfigField{
 			{Name: "bucket", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Destination S3 bucket."},
 			{Name: "prefix", Type: filament.FieldString, Scope: filament.ScopePipeline, Help: "Root folder for this pipeline. Each resource gets its own folder beneath it, and run manifests land in _runs. Empty defaults to the normalized source connection name."},

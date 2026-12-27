@@ -100,8 +100,9 @@ func valueFor(f arrow.Field) valueFn {
 	case arrow.DATE32:
 		return func(col arrow.Array, i int) driver.Value {
 			days := int64(col.(*array.Date32).Value(i))
-			if days == math.MaxInt32 || days == math.MinInt32 { // Postgres infinity has no DuckDB form
-				return nil
+			// DuckDB uses symmetric day counts for its DATE infinities.
+			if days == math.MinInt32 {
+				days = -math.MaxInt32
 			}
 			return time.Unix(days*86400, 0).UTC()
 		}

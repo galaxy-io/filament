@@ -72,12 +72,43 @@ func (m *Module) Mount(ctx context.Context, d module.Deps) error {
 	}
 	m.mx = d.Metrics
 	m.mx.Started(ctx, telemetry.Scheduler)
-	m.compiler = &compile.Compiler{Store: d.DataStore, Worker: d.Worker}
+	m.compiler = &compile.Compiler{Store: d.DataStore, Worker: d.Worker, Secrets: d.Secrets}
 	return nil
+}
+
+// Keep metadata probes off the schedule claim loop. One sweep at a time.
+func (m *Module) checkSchemas(ctx context.Context, store filament.SchemaCheckStore) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			targets, err := store.HourlySchemaChecks(ctx)
+			if err != nil && m.log != nil {
+				m.log.Error("load schema checks", err)
+			}
+			for _, target := range targets {
+				if ctx.Err() != nil {
+					return
+				}
+				probe, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				_, err := m.compiler.CheckSchema(probe, m.bus, target)
+				cancel()
+				if err != nil && m.log != nil {
+					m.log.Error("schema check failed", err, filament.Field{Key: "pipeline_id", Value: target.PipelineID})
+				}
+			}
+		}
+	}
 }
 
 // Start launches the claim timer; it runs until ctx is cancelled.
 func (m *Module) Start(ctx context.Context) {
+	if store, ok := m.ds.(filament.SchemaCheckStore); ok {
+		go m.checkSchemas(ctx, store)
+	}
 	go func() {
 		ticker := time.NewTicker(m.interval)
 		defer ticker.Stop()

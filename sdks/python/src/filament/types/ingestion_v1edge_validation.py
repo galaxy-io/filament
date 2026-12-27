@@ -64,6 +64,12 @@ class IngestionV1EdgeValidation(UniversalBaseModel):
         FieldMetadata(alias="supportedExecutionModes"),
         pydantic.Field(alias="supportedExecutionModes"),
     ] = None
+    schema_preview: typing_extensions.Annotated[
+        typing.Optional[typing.List[str]], FieldMetadata(alias="schemaPreview"), pydantic.Field(alias="schemaPreview")
+    ] = None
+    schema_preview_error: typing_extensions.Annotated[
+        typing.Optional[str], FieldMetadata(alias="schemaPreviewError"), pydantic.Field(alias="schemaPreviewError")
+    ] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

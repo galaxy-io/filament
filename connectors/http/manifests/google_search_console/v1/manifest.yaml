@@ -1,0 +1,97 @@
+version: 1
+name: google_search_console
+display_name: Google Search Console
+description: Search performance platform that tracks website presence, search traffic metrics, indexing status, and sitemap crawling in Google Search.
+api_version: "v1"
+dark_logo_url: "https://cdn.getgalaxy.io/sources/source-icon-google-search-console-dark.svg"
+light_logo_url: "https://cdn.getgalaxy.io/sources/source-icon-google-search-console-light.svg"
+
+config:
+  client_id:
+    order: 1
+    type: string
+    required: true
+    help: Client ID of your Google OAuth app.
+  client_secret:
+    order: 2
+    type: secret
+    required: true
+    help: Client secret of the same Google OAuth app.
+  refresh_token:
+    order: 3
+    type: secret
+    required: true
+    help: Refresh token authorized with the webmasters.readonly scope.
+  start_date:
+    type: string
+    scope: pipeline
+    default: "2026-01-01"
+    format: date
+    help: "First day of Search Analytics data (YYYY-MM-DD). Google keeps about 16 months."
+
+connection:
+  base_url: "https://searchconsole.googleapis.com"
+  auth:
+    oauth2:
+      token_url: "https://oauth2.googleapis.com/token"
+      client_id: "config.client_id"
+      client_secret: "config.client_secret"
+      grant_type: "refresh_token"
+      refresh_token: "config.refresh_token"
+  headers:
+    Accept: application/json
+  timeout_seconds: 60
+  rate_limit:
+    requests_per_second: 5
+    burst: 10
+    responses:
+      - status: 429
+        backoff_seconds: 30
+      # Google asks for a 15 minute wait after a load quota error. The backoff
+      # doubles on every attempt and passes that point before retries run out.
+      - status: 403
+        body_path: error.message
+        body_contains: quota
+        backoff_seconds: 30
+      - status: 403
+        body_path: error.errors.0.reason
+        body_contains: ratelimitexceeded
+        backoff_seconds: 30
+      - status: 503
+        backoff_seconds: 15
+
+defaults:
+  method: GET
+  response:
+    error:
+      path: error
+      when_present: true
+      code_path: error.code
+      message_path: error.message
+
+field_sets:
+  report:
+    site_url: {path: parent.site_url, type: string}
+    search_type: {path: parent.search_type, type: string}
+    date: {path: keys.0, type: string}
+    clicks: float64?
+    impressions: float64?
+    ctr: float64?
+    position: float64?
+
+includes:
+  - resources/properties.yaml
+  - resources/search_analytics.yaml
+  - resources/generative_ai.yaml
+
+discovery:
+  mode: static
+  default_resources:
+    - sites
+    - sitemaps
+    - search_analytics_by_date
+    - search_analytics_by_country
+    - search_analytics_by_device
+    - search_analytics_by_page
+    - search_analytics_by_query
+    - search_analytics

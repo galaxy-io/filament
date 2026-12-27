@@ -67,7 +67,7 @@ func Compare(before, after rowmodel.Schema) (Diff, error) {
 			continue
 		}
 		oldOrder = append(oldOrder, f.Name)
-		if f.Logical != n.Logical || f.Native != n.Native || f.Precision != n.Precision || f.Scale != n.Scale {
+		if f.Logical != n.Logical || f.Native != n.Native || f.Precision != n.Precision || f.Scale != n.Scale || f.Length != n.Length || f.Resolution != n.Resolution {
 			d.Changes = append(d.Changes, Change{ChangeType, f.Name, &f, &n})
 		}
 		if f.Nullable != n.Nullable {

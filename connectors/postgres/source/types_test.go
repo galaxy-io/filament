@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -9,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -182,6 +184,11 @@ func TestDecDecimal(t *testing.T) {
 				if !arr.IsNull(0) {
 					t.Fatalf("want null, got %s", arr.Value(0).ToString(c.scale))
 				}
+				// The null stands in for a value, so conformance must hear of it.
+				want := []arrowbatch.Flag{{Column: "v", Rule: conform.RuleDecimalNaN, Values: 1}}
+				if got := col.chunks[0].Flagged; !slices.Equal(got, want) {
+					t.Fatalf("flagged %+v, want %+v", got, want)
+				}
 				return
 			}
 			if got := arr.Value(0).ToString(c.scale); got != c.want {
@@ -199,6 +206,7 @@ type stubTimeWriter struct {
 }
 
 func (s *stubTimeWriter) Null()                      {}
+func (s *stubTimeWriter) NullBecause(string)         {}
 func (s *stubTimeWriter) Bool(bool)                  {}
 func (s *stubTimeWriter) Int16(int16)                {}
 func (s *stubTimeWriter) Int32(int32)                {}

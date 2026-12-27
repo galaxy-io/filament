@@ -5,6 +5,7 @@ import { IngestionService } from "@/gen/ingestion/v1/service_pb";
 
 import { createGetPipelineQueryKey, createListPipelinesQueryKey } from "@/api/queries/pipelines";
 import { createListRunsQueryKey } from "@/api/queries/runs";
+import { createListSchemaReviewsQueryKey } from "@/api/queries/schema_reviews";
 
 export const useCreatePipelineVersionMutation = (
   options: UseMutationOptions<
@@ -25,6 +26,9 @@ export const useCreatePipelineVersionMutation = (
       });
       void queryClient.invalidateQueries({
         queryKey: createListRunsQueryKey(undefined, transport),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: createListSchemaReviewsQueryKey(undefined, transport),
       });
       return options.onSettled?.(...args);
     },

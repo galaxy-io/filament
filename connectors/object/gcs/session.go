@@ -21,6 +21,7 @@ type uploadSession struct {
 	bucket    string
 	chunkSize int
 	metadata  objectMetadata
+	aborted   map[string]bool
 	resources map[string]*objectWriter
 	slots     chan struct{}
 	encoded   sync.Pool
@@ -49,6 +50,10 @@ type objectWriter struct {
 	err       error
 	closed    bool
 	completed bool
+	// abort stops the upload goroutine without finalizing the object;
+	// aborted excludes the writer from Complete.
+	abort   chan struct{}
+	aborted bool
 }
 
 type appendRequest struct{ data []byte }
@@ -61,6 +66,7 @@ func newUploadSession(ctx context.Context, store resumableStore, cfg sinkConfig)
 	s := &uploadSession{
 		store: store, bucket: cfg.bucket, chunkSize: cfg.chunkSize,
 		metadata:  objectMetadata{contentType: cfg.fileFormat.ContentType(), contentEncoding: cfg.compression.ContentEncoding()},
+		aborted:   make(map[string]bool),
 		resources: make(map[string]*objectWriter), slots: make(chan struct{}, cfg.uploadWorkers),
 		ctx: sessionCtx, cancel: cancel,
 	}
@@ -83,6 +89,9 @@ func (s *uploadSession) releaseEncodedBuffer(buffer []byte) {
 func (s *uploadSession) resource(resource, key string) *objectWriter {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.aborted[resource] {
+		return nil
+	}
 	if writer := s.resources[resource]; writer != nil {
 		return writer
 	}
@@ -92,6 +101,7 @@ func (s *uploadSession) resource(resource, key string) *objectWriter {
 		writer:   s.store.NewWriter(s.ctx, s.bucket, key, s.metadata, s.chunkSize),
 		requests: make(chan appendRequest),
 		done:     make(chan struct{}),
+		abort:    make(chan struct{}),
 	}
 	s.resources[resource] = writer
 	go s.upload(writer)
@@ -107,14 +117,20 @@ func (s *uploadSession) upload(writer *objectWriter) {
 				s.completeWriter(writer)
 				return
 			}
-			err := s.withSlot(s.ctx, func() error { return writeAll(writer.writer, request.data) })
+			err := s.withSlot(s.ctx, writer.abort, func() error { return writeAll(writer.writer, request.data) })
 			s.releaseEncodedBuffer(request.data)
 			if err != nil {
 				writer.setError(err)
 				writer.writer.Abort(err)
-				s.Cancel()
+				if !writer.isAborted() {
+					s.Cancel()
+				}
 				return
 			}
+		case <-writer.abort:
+			writer.setError(object.ErrResourceAborted)
+			writer.writer.Abort(object.ErrResourceAborted)
+			return
 		case <-s.ctx.Done():
 			err := s.ctx.Err()
 			writer.setError(err)
@@ -125,7 +141,7 @@ func (s *uploadSession) upload(writer *objectWriter) {
 }
 
 func (s *uploadSession) completeWriter(writer *objectWriter) {
-	err := s.withSlot(s.ctx, writer.writer.Close)
+	err := s.withSlot(s.ctx, nil, writer.writer.Close)
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
 	writer.closed = true
@@ -148,8 +164,10 @@ func (w *objectWriter) setError(err error) {
 	}
 }
 
-func (s *uploadSession) acquire(ctx context.Context) error {
+func (s *uploadSession) acquire(ctx context.Context, abort <-chan struct{}) error {
 	select {
+	case <-abort:
+		return object.ErrResourceAborted
 	case s.slots <- struct{}{}:
 		return nil
 	case <-ctx.Done():
@@ -159,8 +177,8 @@ func (s *uploadSession) acquire(ctx context.Context) error {
 	}
 }
 
-func (s *uploadSession) withSlot(ctx context.Context, operation func() error) error {
-	if err := s.acquire(ctx); err != nil {
+func (s *uploadSession) withSlot(ctx context.Context, abort <-chan struct{}, operation func() error) error {
+	if err := s.acquire(ctx, abort); err != nil {
 		return err
 	}
 	defer func() { <-s.slots }()
@@ -201,12 +219,20 @@ func (s *uploadSession) Append(
 	encodedCRC uint32,
 ) error {
 	writer := s.resource(resource, key)
+	if writer == nil {
+		s.releaseEncodedBuffer(data)
+		return object.ErrResourceAborted
+	}
 	writer.appendMu.Lock()
 	defer writer.appendMu.Unlock()
 
 	writer.mu.Lock()
-	closed, uploadErr := writer.closed, writer.err
+	closed, uploadErr, aborted := writer.closed, writer.err, writer.aborted
 	writer.mu.Unlock()
+	if aborted {
+		s.releaseEncodedBuffer(data)
+		return object.ErrResourceAborted
+	}
 	if closed {
 		s.releaseEncodedBuffer(data)
 		return fmt.Errorf("resource upload is closed")
@@ -217,6 +243,9 @@ func (s *uploadSession) Append(
 	}
 
 	select {
+	case <-writer.abort:
+		s.releaseEncodedBuffer(data)
+		return object.ErrResourceAborted
 	case writer.requests <- appendRequest{data: data}:
 		writer.mu.Lock()
 		writer.rows += int64(rows)
@@ -258,7 +287,7 @@ func (w *objectWriter) closeInput() {
 // Complete closes every resumable writer and verifies the locally composed
 // encoded CRC against the checksum returned by GCS.
 func (s *uploadSession) Complete(ctx context.Context) ([]object.ResourceResult, error) {
-	resources := s.snapshot()
+	resources := s.publishable()
 	for _, writer := range resources {
 		writer.closeInput()
 	}
@@ -301,7 +330,7 @@ func (w *objectWriter) result() (object.ResourceResult, error) {
 func (s *uploadSession) PutObject(ctx context.Context, key string, metadata objectMetadata, body []byte) error {
 	opCtx, done := s.operationContext(ctx)
 	defer done()
-	return s.withSlot(opCtx, func() error {
+	return s.withSlot(opCtx, nil, func() error {
 		writer := s.store.NewWriter(opCtx, s.bucket, key, metadata, manifestChunkSize)
 		if err := writeAll(writer, body); err != nil {
 			writer.Abort(err)

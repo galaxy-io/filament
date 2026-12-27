@@ -1083,16 +1083,16 @@ func (r *rowSink) checker(resource string) (*resourceWriter, error) {
 
 func (r *rowSink) resourceWriter(resource string, w arrowbatch.RowWriter, schema rowmodel.Schema) *resourceWriter {
 	rw := &resourceWriter{w: w, fields: schema.Fields, parsers: make([]valueParser, len(schema.Fields))}
-	roundings := make(map[string]string)
+	options := make(map[string]manifest.FieldSpec)
 	if res, ok := r.source.manifestResource(r.source.baseResourceName(resource)); ok {
 		for _, field := range res.Fields {
-			if field.Rounding != "" {
-				roundings[field.Name] = field.Rounding
+			if field.Rounding != "" || field.Unit != "" {
+				options[field.Name] = field
 			}
 		}
 	}
 	for i, f := range schema.Fields {
-		rw.parsers[i] = typeFor(f, roundings[f.Name])
+		rw.parsers[i] = typeFor(f, options[f.Name])
 	}
 	return rw
 }
@@ -1142,6 +1142,7 @@ func (rw *resourceWriter) fill(rec record) error {
 type discardRow struct{}
 
 func (discardRow) Null()                      {}
+func (discardRow) NullBecause(string)         {}
 func (discardRow) Bool(bool)                  {}
 func (discardRow) Int16(int16)                {}
 func (discardRow) Int32(int32)                {}
@@ -1247,6 +1248,7 @@ func (s *Source) PlanIncremental(_ context.Context, resources []string, prev map
 			return nil, fmt.Errorf("httpapi source: incremental %q cursor is fixed by the manifest as %q, got %q", resource, field.Name, config.Field)
 		}
 		spec := *res.Incremental
+		spec.CursorUnit = field.Unit
 		if config.LookbackSeconds < 0 {
 			return nil, fmt.Errorf("httpapi source: incremental %q lookback must be non-negative", resource)
 		}
@@ -1350,7 +1352,7 @@ func (r *incrementalRecordReducer) record(rec record) (record, error) {
 		// before cursor normalization (for example Jira's colon-less
 		// offset) still loads instead of failing the comparator.
 		if spec.Comparator == "time" && seed != "" {
-			normalized, err := timestamps.Normalize(seed)
+			normalized, err := timestamps.NormalizeCursor(seed, spec.CursorUnit)
 			if err != nil {
 				return record{}, fmt.Errorf("incremental %q watermark: seed %q is not a timestamp: %w", rec.Resource, seed, err)
 			}
@@ -1364,7 +1366,7 @@ func (r *incrementalRecordReducer) record(rec record) (record, error) {
 	}
 	if value := firstKey(rec.Key); value != "" {
 		if spec.Comparator == "time" {
-			normalized, err := timestamps.Normalize(value)
+			normalized, err := timestamps.NormalizeCursor(value, spec.CursorUnit)
 			if err != nil {
 				return record{}, fmt.Errorf("incremental %q watermark: %q is not a timestamp: %w", rec.Resource, value, err)
 			}

@@ -41,6 +41,11 @@ func NewEncoder(schema *arrow.Schema, compression encoder.Compression) (*Encoder
 	if compression != encoder.CompressionSnappy {
 		return nil, fmt.Errorf("parquet: unsupported compression %q", compression)
 	}
+	for _, field := range schema.Fields() {
+		if dt, ok := field.Type.(arrow.DecimalType); ok && (dt.GetScale() < 0 || dt.GetScale() > dt.GetPrecision()) {
+			return nil, fmt.Errorf("parquet: invalid decimal scale for column %q", field.Name)
+		}
+	}
 	e := &Encoder{schema: schema}
 	writer, err := pqarrow.NewFileWriter(
 		schema,

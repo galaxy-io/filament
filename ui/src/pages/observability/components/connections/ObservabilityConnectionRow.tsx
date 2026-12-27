@@ -69,9 +69,11 @@ const ObservabilityConnectionRow: FC<ObservabilityConnectionRowProps> = ({ conne
           ariaLabel="Running"
         />
       )}
-      <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY}>
-        {pluralize("pipeline", pipelineCount, true)}
-      </Text>
+      <FlexItem shrink={0}>
+        <Text size={TextSize.BODY_SM} variant={TextVariant.TERTIARY}>
+          {pluralize("pipeline", pipelineCount, true)}
+        </Text>
+      </FlexItem>
     </ObservabilityConnectionRowButton>
   );
 };

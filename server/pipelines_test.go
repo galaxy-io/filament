@@ -13,6 +13,8 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/galaxy-io/modules/identity"
+
 	"github.com/galaxy-io/filament"
 	ingestionv1 "github.com/galaxy-io/filament/api/ingestion/v1"
 	"github.com/galaxy-io/filament/datastore/sqlite"
@@ -86,6 +88,39 @@ func TestCreatePipelineMergesWorkerConfigurationWithDefaults(t *testing.T) {
 	}
 	if !proto.Equal(stored.GetWorkerConfiguration(), got) {
 		t.Fatalf("stored worker configuration = %+v, want %+v", stored.GetWorkerConfiguration(), got)
+	}
+}
+
+func TestPipelineResourceFailureSettingPersistsAndCanBeCleared(t *testing.T) {
+	ctx := testCtx()
+	store := sqlite.NewMemory()
+	defer func() { _ = store.Close() }()
+	api := New(worker.Local(registry.NewSources(), registry.NewSinks()), store, nil, nil)
+	created, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{
+		Name: "partial runs",
+	}))
+	if err != nil {
+		t.Fatalf("CreatePipeline: %v", err)
+	}
+	id := created.Msg.GetPipeline().GetId()
+	stored, err := store.LoadPipeline(ctx, filament.DefaultTenantID, id)
+	if err != nil || stored.GetFailOnError() {
+		t.Fatalf("saved setting = %v, error = %v", stored, err)
+	}
+	for _, want := range []bool{true, false} {
+		updated, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
+			PipelineId: id, Name: "partial runs", FailOnError: proto.Bool(want),
+		}))
+		if err != nil {
+			t.Fatalf("set fail_on_error=%v: %v", want, err)
+		}
+		if got := updated.Msg.GetPipeline().GetFailOnError(); got != want {
+			t.Fatalf("response fail_on_error=%v, want %v", got, want)
+		}
+		stored, err = store.LoadPipeline(ctx, filament.DefaultTenantID, id)
+		if err != nil || stored.GetFailOnError() != want {
+			t.Fatalf("load after setting fail_on_error=%v: %v, %v", want, stored, err)
+		}
 	}
 }
 
@@ -281,6 +316,71 @@ func TestCreatePipelineVersionRejectsResourceRequirements(t *testing.T) {
 	}
 }
 
+// A graph in CreatePipeline is the pipeline's first version. A graph that
+// fails validation stores nothing, so no empty pipeline is left behind.
+func TestCreatePipelineWithAGraph(t *testing.T) {
+	ctx := identity.WithCaller(testCtx(), identity.Caller{ID: "creator", Tenant: string(filament.DefaultTenantID)})
+	api, ids := leverAPI(t)
+	graph := func(resource string) *ingestionv1.PipelineGraph {
+		return &ingestionv1.PipelineGraph{
+			Nodes: []*ingestionv1.PipelineNode{
+				{Id: "src", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE, ConnectionId: ids["standard"]},
+				{Id: "snk", Kind: ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK, ConnectionId: ids["sink"]},
+			},
+			Edges: []*ingestionv1.PipelineEdge{{
+				FromNode: "src", ToNode: "snk", Resource: resource,
+				ReadMode:  ingestionv1.ReadMode_READ_MODE_INCREMENTAL,
+				WriteMode: ingestionv1.WriteMode_WRITE_MODE_UPSERT,
+			}},
+		}
+	}
+
+	if _, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "bad", Graph: graph("audit")})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("an invalid graph: %v, want invalid argument", err)
+	}
+	invalidPattern := graph("orders")
+	invalidPattern.Edges[0].IncludePattern = "orders**"
+	if _, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "bad pattern", Graph: invalidPattern})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid pattern on creation: %v, want invalid argument", err)
+	}
+	listed, err := api.ListPipelines(ctx, connect.NewRequest(&ingestionv1.ListPipelinesRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(listed.Msg.GetPipelines()); n != 0 {
+		t.Fatalf("%d pipelines stored after an invalid graph, want 0", n)
+	}
+
+	created, err := api.CreatePipeline(ctx, connect.NewRequest(&ingestionv1.CreatePipelineRequest{Name: "orders", Graph: graph("orders")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Msg.GetPipeline().GetCurrentVersion() == nil {
+		t.Error("CreatePipeline did not return the version it saved")
+	}
+	_, err = api.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
+		PipelineId: created.Msg.GetPipeline().GetId(), Graph: invalidPattern,
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid pattern on version save: %v, want invalid argument", err)
+	}
+	_, err = api.CreatePipelineVersion(ctx, connect.NewRequest(&ingestionv1.CreatePipelineVersionRequest{
+		PipelineId: created.Msg.GetPipeline().GetId(), Graph: graph("orders"), ExpectedVersionId: "stale",
+	}))
+	if connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatalf("stale version: %v, want aborted", err)
+	}
+	versions, err := api.ListPipelineVersions(ctx, connect.NewRequest(&ingestionv1.ListPipelineVersionsRequest{PipelineId: created.Msg.GetPipeline().GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := versions.Msg.GetVersions(); len(v) != 1 || len(v[0].GetGraph().GetEdges()) != 1 {
+		t.Errorf("versions = %v, want the graph as the first", v)
+	} else if got := v[0].GetCreatedByUserId(); got != "creator" {
+		t.Errorf("first version creator = %q, want creator", got)
+	}
+}
+
 // strictSink requires a pipeline-scoped field with no default.
 type strictSink struct{ leverSink }
 
@@ -436,6 +536,18 @@ func TestCompileRunsASubsetOfResources(t *testing.T) {
 	runs, err = compileSubset(nil, nil)
 	if err != nil || len(runs) != 1 || !runs[0].Submission.Request.Options.IsolateResourceFailures {
 		t.Fatalf("new pipeline should isolate by default: runs = %+v, error = %v", runs, err)
+	}
+	if runs[0].Submission.Request.Options.DisableConformance {
+		t.Fatalf("new pipeline should conform by default: %+v", runs[0].Submission.Request.Options)
+	}
+	if _, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
+		PipelineId: pipelineID, Name: "subset", DisableConformance: proto.Bool(true),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	runs, err = compileSubset(nil, nil)
+	if err != nil || len(runs) != 1 || !runs[0].Submission.Request.Options.DisableConformance || !runs[0].Submission.Request.Options.IsolateResourceFailures {
+		t.Fatalf("compiled disable-conformance setting: runs = %+v, error = %v", runs, err)
 	}
 	if _, err := api.UpdatePipeline(ctx, connect.NewRequest(&ingestionv1.UpdatePipelineRequest{
 		PipelineId: pipelineID, Name: "subset", FailOnError: proto.Bool(true),

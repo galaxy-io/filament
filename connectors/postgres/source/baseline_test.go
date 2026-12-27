@@ -161,3 +161,36 @@ func TestBaselineSettledTransactions(t *testing.T) {
 		t.Fatalf("recent = %v, want the hidden 102 and the later 105", work.recent)
 	}
 }
+
+func TestToastWindowRequiresCompleteCoverage(t *testing.T) {
+	s := &walSession{repair: &toastWindow{through: 100, writers: map[uint32]struct{}{71: {}}, touched: map[toastKey]bool{}}}
+	if err := s.finishRepair(99); err != nil || !s.HoldCut() {
+		t.Fatalf("cut before the snapshot writer: %v", err)
+	}
+	s.txn = "71"
+	if err := s.finishRepair(101); err != nil || !s.HoldCut() {
+		t.Fatalf("cut inside a transaction: %v", err)
+	}
+	s.txn = ""
+	// An xmin from a savepoint never appears as a top-level xid.
+	if err := s.finishRepair(100); err != nil || s.HoldCut() {
+		t.Fatalf("did not release at the WAL fence: %v", err)
+	}
+	key := toastKey{"jobs", "42"}
+	s.repair = &toastWindow{through: 100, touched: map[toastKey]bool{key: true}, missing: 1}
+	if err := s.finishRepair(99); err != nil || !s.HoldCut() {
+		t.Fatalf("cut before a required delete: %v", err)
+	}
+	if err := s.finishRepair(100); err == nil || s.HoldCut() {
+		t.Fatal("missing predecessor without delete must fail and release")
+	}
+	s.repair = &toastWindow{through: 100, touched: map[toastKey]bool{key: true}, missing: 1}
+	s.repair.touch(toastKey{"other", "42"}, true)
+	if s.repair.missing != 1 {
+		t.Fatal("delete on another table cleared the dependency")
+	}
+	s.repair.touch(key, true)
+	if err := s.finishRepair(99); err != nil || s.HoldCut() {
+		t.Fatalf("held after the delete committed: %v", err)
+	}
+}

@@ -36,6 +36,14 @@ func (a *Server) ValidatePipeline(ctx context.Context, req *connect.Request[inge
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if req.Msg.PreviewSchema && resp.Valid && len(resp.Edges) == 1 && len(graph.Edges) == 1 {
+		actions, err := a.previewSchema(ctx, tenant, graph, resp.Edges[0])
+		if err != nil {
+			resp.Edges[0].SchemaPreviewError = err.Error()
+		} else {
+			resp.Edges[0].SchemaPreview = actions
+		}
+	}
 	return connect.NewResponse(resp), nil
 }
 
@@ -52,6 +60,9 @@ func (a *Server) validatePipelineGraph(ctx context.Context, tenant string, graph
 	}
 
 	resp := &ingestionv1.ValidatePipelineResponse{}
+	if err := compile.ValidatePatterns(edges); err != nil {
+		resp.Errors = append(resp.Errors, graphError(err.Error()))
+	}
 	if !hasNodeOfKind(graphNodes, ingestionv1.ConnectorKind_CONNECTOR_KIND_SOURCE) ||
 		!hasNodeOfKind(graphNodes, ingestionv1.ConnectorKind_CONNECTOR_KIND_SINK) ||
 		len(edges) == 0 {
@@ -193,9 +204,8 @@ func (a *Server) validateEdge(ctx context.Context, edge *ingestionv1.PipelineEdg
 		return nil
 	}
 
-	srcSpec, err := a.worker.SourceSpec(ctx, srcConn.Connector)
-	if err != nil {
-		edgeError(ev, "from_node", err.Error())
+	srcSpec, ok := a.edgeSourceSpec(ctx, edge, srcConn.Connector, ev)
+	if !ok {
 		return nil
 	}
 	snkSpec, ok := a.edgeSinkSpec(ctx, edge, snkConn.Connector, ev)
@@ -737,6 +747,19 @@ func (a *Server) validateNodeConfig(ctx context.Context, tenant string, node *in
 		resp.Errors = append(resp.Errors, &ingestionv1.ValidationError{Message: fmt.Sprintf("node %q: %s", node.GetId(), err.Error())})
 	}
 	return nil
+}
+
+func (a *Server) edgeSourceSpec(ctx context.Context, edge *ingestionv1.PipelineEdge, connector string, ev *ingestionv1.EdgeValidation) (filament.ConnectorSpec, bool) {
+	if err := compile.ValidatePatternSource(edge, connector); err != nil {
+		edgeError(ev, "include_pattern", err.Error())
+		return filament.ConnectorSpec{}, false
+	}
+	spec, err := a.worker.SourceSpec(ctx, connector)
+	if err != nil {
+		edgeError(ev, "from_node", err.Error())
+		return filament.ConnectorSpec{}, false
+	}
+	return spec, true
 }
 
 // edgeSinkSpec loads the edge's sink spec. It also reports per-resource sink

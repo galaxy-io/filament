@@ -6,6 +6,7 @@ package mysql
 // appends into a row. A type absent from the table travels as utf8.
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
 
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/internal/arrowtext"
 	"github.com/galaxy-io/filament/rowmodel"
 )
@@ -334,7 +336,7 @@ func zeroInDate(text []byte) bool {
 // meaning, land as null.
 func parseDate(w arrowbatch.RowWriter, text []byte) error {
 	if zeroInDate(text) && (len(text) == len("2006-01-02") || text[len("2006-01-02")] == 'T') {
-		w.Null()
+		w.NullBecause(conform.RuleTemporalZero)
 		return nil
 	}
 	// Prepared statements use MySQL's binary protocol. go-sql-driver/mysql
@@ -360,7 +362,7 @@ func parseDate(w arrowbatch.RowWriter, text []byte) error {
 // month or day), lands as null.
 func parseDatetime(w arrowbatch.RowWriter, text []byte) error {
 	if strings.HasPrefix(string(text), "0000-00-00") || zeroInDate(text) {
-		w.Null()
+		w.NullBecause(conform.RuleTemporalZero)
 		return nil
 	}
 	// Prepared-statement rows are typed by the driver and render as RFC3339 on
@@ -386,12 +388,18 @@ func parseDatetime(w arrowbatch.RowWriter, text []byte) error {
 	return nil
 }
 
-// parseTime reads "[-]HH:MM:SS[.ffffff]" as microseconds; a negative value
-// has no time-of-day form and is rejected, as is a value past a day.
+// MySQL TIME is a signed duration. The destination profile determines
+// whether values outside a single day can be stored.
 func parseTime(w arrowbatch.RowWriter, text []byte) error {
-	us, rest, err := arrowtext.ReadTimeOfDay(text)
-	if err != nil || len(rest) != 0 || us >= arrowtext.MicrosPerDay {
-		return fmt.Errorf("time %q is not a time of day", text)
+	magnitude, negative := bytes.CutPrefix(text, []byte("-"))
+	us, rest, err := arrowtext.ReadDuration(magnitude, 838)
+	const limit = maxTime / time.Microsecond
+	dot := bytes.IndexByte(magnitude, '.')
+	if err != nil || len(rest) != 0 || us > int64(limit) || (dot >= 0 && len(magnitude)-dot > 7) {
+		return fmt.Errorf("invalid MySQL TIME %q", text)
+	}
+	if negative {
+		us = -us
 	}
 	w.Time(us)
 	return nil

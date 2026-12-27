@@ -68,6 +68,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-stdout-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-stdout-light.svg",
 		Version:      "1",
+		Types:        jsonencoder.TypeProfile(),
 		Capabilities: filament.SinkCapabilities{
 			EncodedIntegrity:    true,
 			PreferredBatchBytes: 4 << 20,

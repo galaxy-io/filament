@@ -256,8 +256,8 @@ importers:
         specifier: ^2.20.1
         version: 2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d)
       '@galaxy-io/identity-ui':
-        specifier: ^0.2.0
-        version: 0.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect-query@2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d))(@tanstack/react-query@5.104.0(react@18.3.1))(@tanstack/react-router@1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-table@8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-virtual@3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(supports-color@7.2.0)
+        specifier: ^0.3.0
+        version: 0.3.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect-query@2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d))(@tanstack/react-query@5.104.0(react@18.3.1))(@tanstack/react-router@1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-table@8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-virtual@3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(supports-color@7.2.0)
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.4
@@ -899,8 +899,8 @@ packages:
       three:
         optional: true
 
-  '@galaxy-io/identity-ui@0.2.0':
-    resolution: {integrity: sha512-OQt7YNGLt43fuvgAitHXhuE1WDmRJdxweirdOCVhs6U7cv71cB5ednPhpViq//2UAyJ7CkuoYmdh/sJFH0G2Ag==}
+  '@galaxy-io/identity-ui@0.3.0':
+    resolution: {integrity: sha512-lMLg9JHasg9dsdG5cnygBI12mCocKj62q6YLMryTv4dhkyMedYwn/IE6xb8itE7fG15kudU2rJW4IKiUxnWLIA==}
     engines: {node: '>=22'}
     peerDependencies:
       '@bufbuild/protobuf': ^2.9.0
@@ -3644,7 +3644,7 @@ snapshots:
       - '@types/react-dom'
       - supports-color
 
-  '@galaxy-io/identity-ui@0.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect-query@2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d))(@tanstack/react-query@5.104.0(react@18.3.1))(@tanstack/react-router@1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-table@8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-virtual@3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(supports-color@7.2.0)':
+  '@galaxy-io/identity-ui@0.3.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect-query@2.2.0(@bufbuild/protobuf@2.15.0)(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@tanstack/query-core@5.104.0)(@tanstack/react-query@5.104.0(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@connectrpc/connect@2.2.0(@bufbuild/protobuf@2.15.0))(@galaxy-io/dls@2.20.1(9b66b3bc183fab712ebb4b5a4e38f46d))(@tanstack/react-query@5.104.0(react@18.3.1))(@tanstack/react-router@1.170.17(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-table@8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@tanstack/react-virtual@3.14.13(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(supports-color@7.2.0)':
     dependencies:
       '@bufbuild/protobuf': 2.15.0
       '@connectrpc/connect': 2.2.0(@bufbuild/protobuf@2.15.0)

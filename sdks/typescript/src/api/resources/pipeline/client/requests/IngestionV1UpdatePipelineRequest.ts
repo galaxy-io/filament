@@ -19,4 +19,6 @@ export interface IngestionV1UpdatePipelineRequest {
     executionMode?: Filament.IngestionV1ExecutionMode;
     /** Omit to preserve the saved setting. */
     failOnError?: boolean | null;
+    /** Omit to preserve the saved setting. */
+    disableConformance?: boolean | null;
 }

@@ -19,6 +19,7 @@ func (s *Sink) Spec() filament.SinkSpec {
 		DarkLogoURL:  "https://cdn.getgalaxy.io/sources/source-icon-gcs-dark.svg",
 		LightLogoURL: "https://cdn.getgalaxy.io/sources/source-icon-gcs-light.svg",
 		Version:      "2",
+		Types:        object.TypeProfile(encoder.DefaultFileFormat),
 		Config: filament.ConfigSchema{Fields: []filament.ConfigField{
 			{Name: "bucket", Type: filament.FieldString, Required: true, Scope: filament.ScopeConnection, Help: "Destination GCS bucket."},
 			{Name: "auth_method", Type: filament.FieldEnum, Default: authMethodADC, Scope: filament.ScopeConnection, Help: "How Filament authenticates to GCS. ADC uses an attached service account on Google Cloud, Workload Identity on GKE, or local gcloud application-default credentials.", Enum: []filament.EnumOption{

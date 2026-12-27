@@ -14,4 +14,6 @@ export interface IngestionV1ValidatePipelineRequest {
     graph?: Filament.IngestionV1PipelineGraph;
     /** Unspecified means bounded. Validation and submission must use the same mode. */
     executionMode?: Filament.IngestionV1ExecutionMode;
+    /** Run a read-only schema probe for a single named edge. */
+    previewSchema?: boolean;
 }

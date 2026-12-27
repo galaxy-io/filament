@@ -9,10 +9,12 @@ import CreatePipelineModalDeliveryConnection from "@/pages/pipelines/components/
 import CreatePipelineModalDeliveryFailure from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliveryFailure";
 import CreatePipelineModalDeliveryNotifications from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliveryNotifications";
 import CreatePipelineModalDeliverySchedule from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliverySchedule";
+import CreatePipelineModalDeliverySchema from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliverySchema";
 import CreatePipelineModalDeliveryWorker from "@/pages/pipelines/components/create/steps/components/CreatePipelineModalDeliveryWorker";
 
 const CreatePipelineModalDelivery: FC = () => {
-  const { sourceConnection, sinks, executionMode, replication } = useCreatePipelineModalState();
+  const { sourceConnection, sinks, schemaNodeIds, executionMode, replication } =
+    useCreatePipelineModalState();
 
   return (
     <Flex alignItems={AlignItems.STRETCH} direction={FlexDirection.COLUMN} gap={12} fillWidth>
@@ -31,6 +33,7 @@ const CreatePipelineModalDelivery: FC = () => {
         />
       ))}
       {executionMode !== ExecutionMode.CONTINUOUS && <CreatePipelineModalDeliverySchedule />}
+      {schemaNodeIds.size > 0 && <CreatePipelineModalDeliverySchema />}
       {executionMode !== ExecutionMode.CONTINUOUS && replication !== ReplicationMode.CDC && (
         <CreatePipelineModalDeliveryFailure />
       )}

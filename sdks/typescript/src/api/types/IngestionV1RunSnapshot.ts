@@ -6,4 +6,5 @@ export interface IngestionV1RunSnapshot {
     run?: Filament.IngestionV1RunInfo | undefined;
     resources?: Filament.IngestionV1RunResourceState[] | undefined;
     atSeq?: string | undefined;
+    schemaHistory?: Filament.IngestionV1SchemaRevision[] | undefined;
 }

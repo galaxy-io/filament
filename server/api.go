@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/galaxy-io/latchkey"
 	"github.com/galaxy-io/modules/identity"
 	"github.com/galaxy-io/modules/identity/auth/v1/authv1connect"
 
@@ -37,6 +39,9 @@ type Server struct {
 	identity  identity.Authenticator
 	alchemy   *alchemy.Client
 	runtimes  runtimeCache
+	// latchkey checks every request Mount serves, and nothing unless
+	// WithLatchkey set it.
+	latchkey *latchkey.Interceptor
 	// defaultTenant scopes every request when identity is disabled.
 	defaultTenant filament.TenantID
 	log           filament.Logger
@@ -73,6 +78,10 @@ func WithMetricsStore(ms filament.MetricsStore) Option { return func(s *Server) 
 // sign-in upstream and AuthService answers only its config document.
 func WithIdentity(a identity.Authenticator) Option { return func(s *Server) { s.identity = a } }
 
+// WithLatchkey checks every request against Latchkey with ic, built from
+// NewLatchkeyRegistration. Unset checks nothing, as in off mode.
+func WithLatchkey(ic *latchkey.Interceptor) Option { return func(s *Server) { s.latchkey = ic } }
+
 // WithDefaultTenant sets the only tenant available when authentication is
 // disabled. Authenticated requests always use the identity provider's tenant.
 func WithDefaultTenant(tenant filament.TenantID) Option {
@@ -102,6 +111,7 @@ func New(worker filament.Worker, store filament.DataStore, orch runSubmitter, bu
 		bus:           bus,
 		defaultTenant: filament.DefaultTenantID,
 		compiler:      &compile.Compiler{Store: store, Worker: worker},
+		latchkey:      offLatchkey(store),
 	}
 	if schedules, ok := store.(filament.PipelineScheduleStore); ok {
 		s.schedules = schedules
@@ -112,28 +122,36 @@ func New(worker filament.Worker, store filament.DataStore, orch runSubmitter, bu
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.compiler.Secrets = s.secrets
 	return s
 }
 
 // Mount registers the Connect handlers on mux. AuthService mounts whether
 // or not a provider is configured so the UI always has a config document to
 // read; with a provider, one interceptor authenticates every procedure that
-// is not part of the public session flow.
-func (a *Server) Mount(mux *http.ServeMux) {
+// is not part of the public session flow. Latchkey's interceptor runs after
+// it on every procedure, and CallCheckService answers the caller's own
+// access for the UI.
+func (a *Server) Mount(mux *http.ServeMux) error {
 	var opts []connect.HandlerOption
 	if a.log != nil {
 		opts = append(opts, connect.WithInterceptors(newLoggingInterceptor(a.log)))
 	}
 	opts = append(opts, connect.WithInterceptors(identity.NewInterceptor(a.identity, directory{a.store}, string(a.defaultTenant))))
-	path, handler := ingestionv1connect.NewIngestionServiceHandler(a, opts...)
-	mux.Handle(path, withCORS(handler))
-	path, handler = metricsv1connect.NewMetricsServiceHandler(a, opts...)
-	mux.Handle(path, withCORS(handler))
-	// A provider serves AuthService itself. Otherwise the config document
-	// still answers, so the UI can tell sign-in is upstream or off.
-	authHandler := identity.AuthHandler(a.identity)
-	path, handler = authv1connect.NewAuthServiceHandler(authHandler, opts...)
-	mux.Handle(path, withCORS(handler))
+	cors := corsMux{mux}
+	return errors.Join(
+		latchkey.Handle(cors, a.latchkey, ingestionv1connect.NewIngestionServiceHandler, a, opts...),
+		latchkey.Handle(cors, a.latchkey, metricsv1connect.NewMetricsServiceHandler, a, opts...),
+		// A provider serves AuthService itself. Otherwise the config document
+		// still answers, so the UI can tell sign-in is upstream or off.
+		latchkey.Handle(cors, a.latchkey, authv1connect.NewAuthServiceHandler, identity.AuthHandler(a.identity), opts...),
+		latchkey.HandleCallCheck(cors, a.latchkey, opts...),
+	)
 }
+
+// corsMux mounts each handler behind withCORS.
+type corsMux struct{ mux *http.ServeMux }
+
+func (m corsMux) Handle(pattern string, h http.Handler) { m.mux.Handle(pattern, withCORS(h)) }
 
 var _ ingestionv1connect.IngestionServiceHandler = (*Server)(nil)

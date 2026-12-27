@@ -40,6 +40,7 @@ import (
 	natsbus "github.com/galaxy-io/filament/eventbus/nats"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
+	"github.com/galaxy-io/filament/internal/modules/usagedata"
 	"github.com/galaxy-io/filament/ui"
 	"github.com/galaxy-io/filament/version"
 )
@@ -143,7 +144,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	alc, err := alchemy.FromEnv(store)
+	alc, err := alchemy.FromEnv()
 	if err != nil {
 		return err
 	}
@@ -158,6 +159,7 @@ func run(ctx context.Context) error {
 		app.WithLogger(lg),
 		app.WithSecrets(secrets),
 		app.WithUI(ui.Handler(config.ui)),
+		app.WithUsageData(usagedata.New("standalone", "inproc")),
 	}
 	if webhookInbox != nil {
 		options = append(options, app.WithWebhookInbox(webhookInbox, config.webhooks.publicBaseURL, config.webhooks.maxInFlight, retention))

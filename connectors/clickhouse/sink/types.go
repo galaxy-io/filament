@@ -45,7 +45,7 @@ func columnType(f rowmodel.Field) string {
 	case rowmodel.LogicalDate:
 		typ = "Date32"
 	case rowmodel.LogicalTimestamp:
-		typ = "DateTime64(6)"
+		typ = "DateTime64(6, 'UTC')"
 	case rowmodel.LogicalTimestampTZ:
 		typ = "DateTime64(6, 'UTC')"
 	case rowmodel.LogicalUUID:
@@ -72,10 +72,8 @@ func decimalType(f rowmodel.Field) string {
 // valueFn returns row i of a column as the value clickhouse-go appends.
 type valueFn func(col arrow.Array, i int) any
 
-// valueFor picks a field's renderer from its Arrow storage type. Naive
-// timestamps stay text so the server reads the wall clock in the column's zone;
-// instants (timestamptz) go as time.Time; times, bytes, json, uuid and arrays
-// are strings.
+// valueFor picks a field's renderer from its Arrow storage type. Both timestamp
+// types use UTC so a driver cannot parse a wall clock in the worker's zone.
 func valueFor(f arrow.Field) valueFn {
 	switch f.Type.ID() {
 	case arrow.BOOL:
@@ -121,21 +119,12 @@ func valueFor(f arrow.Field) valueFn {
 			return string(arrowtext.AppendTimeOfDay(nil, int64(col.(*array.Time64).Value(i))))
 		}
 	case arrow.TIMESTAMP:
-		if f.Type.(*arrow.TimestampType).TimeZone != "" {
-			return func(col arrow.Array, i int) any {
-				us := int64(col.(*array.Timestamp).Value(i))
-				if us == math.MaxInt64 || us == math.MinInt64 { // Postgres infinity has no ClickHouse form
-					return nil
-				}
-				return time.Unix(us/arrowtext.MicrosPerSecond, us%arrowtext.MicrosPerSecond*1000).UTC()
-			}
-		}
 		return func(col arrow.Array, i int) any {
 			us := int64(col.(*array.Timestamp).Value(i))
 			if us == math.MaxInt64 || us == math.MinInt64 {
 				return nil
 			}
-			return string(arrowtext.AppendTimestamp(nil, us, ' '))
+			return time.UnixMicro(us).UTC()
 		}
 	default:
 		return func(col arrow.Array, i int) any { return col.ValueStr(i) }

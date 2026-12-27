@@ -21,10 +21,16 @@ func (s *Sink) beginCommit() (*uploadSession, string, object.Layout, error) {
 }
 
 // Commit finalizes all resource objects and publishes _SUCCESS.json last.
+// Resources aborted by AbortResource are neither finalized nor listed, so the
+// manifest names exactly the objects this run published.
 func (s *Sink) Commit(ctx context.Context) error {
 	session, bucket, layout, err := s.beginCommit()
 	if err != nil {
 		return err
+	}
+	if err := s.currentIsolation().Failure(); err != nil {
+		session.Cancel()
+		return fmt.Errorf("gcs sink: commit after failed write: %w", err)
 	}
 	stop := context.AfterFunc(ctx, session.Cancel)
 	defer stop()

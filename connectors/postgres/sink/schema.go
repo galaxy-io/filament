@@ -2,12 +2,12 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -16,17 +16,25 @@ import (
 	"github.com/galaxy-io/filament/rowmodel"
 )
 
+func epochMode(mode filament.WriteMode) bool {
+	return mode == filament.WriteAppend || mode == filament.WriteMerge || mode == filament.WriteUpsert
+}
+
 // EnsureSchema creates resource's typed table from schema (Postgres column types, NOT
-// NULL, primary key), empties it for full-snapshot replace semantics, and prepares the
+// NULL, primary key) without discarding existing rows, and prepares the
 // resource's COPY and fold statements. A pre-existing table gains any new columns
 // (ADD COLUMN IF NOT EXISTS) in legacy mode. With a schema policy enabled, the
-// entire diff is checked before transactional DDL or replace-mode truncation.
+// entire diff is checked before transactional DDL.
 func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmodel.Schema) error {
-	if t.transactionalWrites {
+	if t.transactionalWrites || t.modeFor(resource) == filament.WriteReplace {
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
+
+		if r := t.replacements.tables[resource]; r != nil && r.stage != "" {
+			return fmt.Errorf("postgres sink: cannot re-prepare %q after staging replacement rows", resource)
+		}
 	}
-	if t.transactionalWrites && t.modeFor(resource) != filament.WriteAppend && t.modeFor(resource) != filament.WriteMerge && t.modeFor(resource) != filament.WriteUpsert {
+	if t.transactionalWrites && !epochMode(t.modeFor(resource)) {
 		return filament.ErrEpochMismatch
 	}
 	if t.pool == nil {
@@ -62,10 +70,13 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 	}
 	ddl += "\n)"
 	mode := t.modeFor(resource)
-	resumable := t.resumableFor(resource)
 	if t.evolution != "" {
-		if err := t.reconcileSchema(ctx, checked, ddl); err != nil {
+		if err := t.reconcileSchema(ctx, &checked, ddl); err != nil {
 			return err
+		}
+		// Retained columns belong to the validation model only.
+		for i := range types {
+			types[i] = checked.Fields[i].Native
 		}
 	} else if err := t.ensureLegacySchema(ctx, resource, schema, qualified, ddl, cols); err != nil {
 		return err
@@ -82,9 +93,9 @@ func (t *Sink) EnsureSchema(ctx context.Context, resource string, schema rowmode
 		idents:    idents,
 		types:     types,
 		destTypes: destTypes,
-		resumable: resumable || mode == filament.WriteAppend,
-		copier:    map[*arrow.Schema]*copier{},
-		direct:    map[*arrow.Schema]*copier{},
+	}
+	if mode == filament.WriteReplace && t.evolution == "" {
+		tbl.addColumns = cols
 	}
 	if err := t.prepareMergeFold(ctx, resource, schema, tbl, idents, types); err != nil {
 		return err
@@ -114,8 +125,10 @@ func (t *Sink) prepareMergeFold(ctx context.Context, resource string, schema row
 		}
 		tbl.castTo = casts
 	}
-	tbl.temp = pgx.Identifier{"_filament_" + resource}.Sanitize()
-	tbl.mergeTemp = pgx.Identifier{"_filament_" + resource + "_merge"}.Sanitize()
+	id := stageID(tbl)
+	tbl.temp = pgx.Identifier{"_filament_upsert_" + id}.Sanitize()
+	tbl.mergeTemp = pgx.Identifier{"_filament_merge_" + id}.Sanitize()
+	tbl.partialTemp = pgx.Identifier{"_filament_partial_" + id}.Sanitize()
 	tbl.tempSQL = tempTableSQL(tbl.temp, idents, types, true)
 	tbl.upsertSQL = upsertSQL(tbl)
 	tbl.mergeTempSQL = mergeTempSQL(tbl.mergeTemp, idents, types)
@@ -167,6 +180,28 @@ FROM unnest($1::text[]) AS t`
 func columnType(f rowmodel.Field, keepNative bool) string {
 	if keepNative && f.Native != "" {
 		return f.Native
+	}
+	if f.Logical == rowmodel.LogicalString && f.Length > 0 {
+		return "varchar(" + strconv.Itoa(f.Length) + ")"
+	}
+	if f.Resolution > 1 {
+		digits := 6
+		for tick := f.Resolution; tick > 1 && digits > 0; tick /= 10 {
+			if tick%10 != 0 {
+				digits = 6
+				break
+			}
+			digits--
+		}
+		suffix := "(" + strconv.Itoa(digits) + ")"
+		switch f.Logical {
+		case rowmodel.LogicalTime:
+			return "time" + suffix
+		case rowmodel.LogicalTimestamp:
+			return "timestamp" + suffix
+		case rowmodel.LogicalTimestampTZ:
+			return "timestamptz" + suffix
+		}
 	}
 	switch f.Logical {
 	case rowmodel.LogicalBool:
@@ -460,6 +495,18 @@ func castFor(staged, dest string, builtin, assignable bool) string {
 	return dest
 }
 
+// Temp tables survive pool reuse. Include the destination and ordered COPY
+// layout so a schema change cannot reuse stale columns. The fixed-width ID
+// leaves room for each stage prefix within PostgreSQL's 63-byte limit.
+func stageID(tbl *table) string {
+	h := sha256.New()
+	h.Write([]byte(tbl.qualified))
+	for i, name := range tbl.idents {
+		_, _ = fmt.Fprintf(h, "\x00%s\x00%s", name, tbl.types[i])
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)[:16])
+}
+
 // tempTableSQL creates the per-connection scratch table a key-based fold loads
 // into: the given columns, nullable, plus _ord (row order within the batch) when
 // ordered. It is emptied before every load; a merge folds several runs through
@@ -579,7 +626,9 @@ func (tbl *table) mergeSelects() (inner, outer []string) {
 // casts run in the outer INSERT SELECT, after delete rows are filtered,
 // so a delete carrying NULL non-key values never casts them (see
 // mergeSelects).
-func mergeSQL(tbl *table) string {
+func mergeSQL(tbl *table) string { return mergeFrom(tbl, tbl.mergeTemp) }
+
+func mergeFrom(tbl *table, stage string) string {
 	keys := pick(tbl.idents, tbl.keyIdx)
 	keySet := map[string]bool{}
 	match := make([]string, len(keys))
@@ -596,7 +645,7 @@ func mergeSQL(tbl *table) string {
 	cols, keyList := strings.Join(tbl.idents, ", "), strings.Join(keys, ", ")
 	del := strconv.Itoa(int(rowmodel.OpDelete))
 	last := func(selected string) string {
-		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, tbl.mergeTemp, keyList)
+		return fmt.Sprintf("(SELECT DISTINCT ON (%s) %s, _op FROM %s ORDER BY %s, _ord DESC) AS s", keyList, selected, stage, keyList)
 	}
 	inner, outer := tbl.mergeSelects()
 	q := fmt.Sprintf("DELETE FROM %s AS t USING %s WHERE %s AND s._op = %s; "+
@@ -632,6 +681,9 @@ func (t *Sink) installTable(resource string, tbl *table, model rowmodel.Schema) 
 			epoch.previousTables[resource] = t.tables[resource]
 		}
 	}
+	if t.modeFor(resource) == filament.WriteReplace {
+		t.replacements.tables[resource] = &replacement{target: tbl}
+	}
 	t.tables[resource] = tbl
 }
 
@@ -658,12 +710,9 @@ func (t *Sink) ensureLegacySchema(ctx context.Context, resource string, schema r
 	if _, err := exec(ctx, ddl); err != nil {
 		return fmt.Errorf("create %s: %w", qualified, err)
 	}
-	// Only explicit replace mode clears rows from earlier attempts.
+	// Replacement columns are added at publication after the transactional truncate.
 	if t.modeFor(resource) == filament.WriteReplace {
-		// TRUNCATE before any ADD COLUMN so a NOT NULL add lands on an empty table.
-		if _, err := exec(ctx, "TRUNCATE "+qualified); err != nil {
-			return fmt.Errorf("truncate %s: %w", qualified, err)
-		}
+		return nil
 	}
 	if t.transactionalWrites && t.transformedWrite {
 		if err := t.checkTransformColumns(ctx, resource, qualified, schema); err != nil {

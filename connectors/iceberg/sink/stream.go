@@ -26,7 +26,7 @@ func (s *Sink) Begin(ctx context.Context) error {
 	if err := s.lifecycle.CheckBegin(); err != nil {
 		return err
 	}
-	st := &stage{buf: map[string]*recordBuf{}, committed: map[string]bool{}, budget: newStageBudget(s.stageBufLimitBytes)}
+	st := &stage{buf: map[string]*recordBuf{}, committed: map[string]bool{}, aborted: map[string]bool{}, budget: newStageBudget(s.stageBufLimitBytes)}
 	if err := s.lifecycle.MarkBegun(); err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func (s *Sink) Begin(ctx context.Context) error {
 }
 
 func (s *Sink) applyWrite(ctx context.Context, b *arrowbatch.Batch, opts filament.ApplyOptions) (filament.WriteReceipt, error) {
-	if err := s.lifecycle.CheckApply(); err != nil {
+	if err := s.lifecycle.CheckApplyResource(b.Resource); err != nil {
 		return filament.WriteReceipt{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -48,6 +48,11 @@ func (s *Sink) applyWrite(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	}
 	r, err := s.applyBatch(ctx, b, opts)
 	if err != nil {
+		// Apply only buffers locally, so a failure confined to the table
+		// leaves nothing of it outside its own buffer.
+		if s.isolate && tableScoped(err) {
+			return filament.WriteReceipt{}, s.lifecycle.FailResource(b.Resource, err)
+		}
 		s.lifecycle.Fail(err)
 		return filament.WriteReceipt{}, err
 	}

@@ -356,3 +356,34 @@ func TestWriterBudgetSplitsAcrossAppendTables(t *testing.T) {
 		})
 	}
 }
+
+func TestResourceAbortRetriesOnlyPendingFiles(t *testing.T) {
+	rotateEveryBatch(t)
+	env := newTestEnv(t)
+	r := openAppendRun(t, env)
+	r.sink.isolate = true
+	defer func() { _ = r.sink.Close(context.Background()) }()
+	r.apply(t, 4)
+	files := parquetFiles(t, env)
+	if len(files) < 2 {
+		t.Fatal("expected multiple streamed files")
+	}
+	path := files[0]
+	if err := os.Rename(path, path+".held"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := r.sink.AbortResource(t.Context(), "events"); err == nil {
+			t.Fatal("missing file cleanup was forgotten")
+		}
+	}
+	if err := os.Rename(path+".held", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sink.AbortResource(t.Context(), "events"); err != nil {
+		t.Fatal(err)
+	}
+	if left := parquetFiles(t, env); len(left) != 0 {
+		t.Fatalf("leaked files: %v", left)
+	}
+}

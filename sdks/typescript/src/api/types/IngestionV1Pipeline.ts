@@ -35,4 +35,10 @@ export interface IngestionV1Pipeline {
      *  Pipelines created before this setting existed are true.
      */
     failOnError?: (boolean | null) | undefined;
+    /**
+     * disable_conformance fails a resource on the first value the sink's types
+     *  cannot store. False alters such a value to its best fit and counts it on
+     *  the run. Lossless changes, such as widening an integer, always apply.
+     */
+    disableConformance?: (boolean | null) | undefined;
 }

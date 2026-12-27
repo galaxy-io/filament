@@ -42,7 +42,8 @@ const CreatePipelineModalDeliveryConnection: FC<CreatePipelineModalDeliveryConne
   kind,
   sink,
 }) => {
-  const { nodeConfigs, sourceConnection, hasReadLevers } = useCreatePipelineModalState();
+  const { nodeConfigs, sourceConnection, schemaNodeIds, hasReadLevers } =
+    useCreatePipelineModalState();
   const { setNodeConfig, setSinkWriteMode } = useCreatePipelineModalActions();
 
   const config = nodeConfigs[connection.id] ?? {};
@@ -50,7 +51,13 @@ const CreatePipelineModalDeliveryConnection: FC<CreatePipelineModalDeliveryConne
     kind === ConnectorKind.SINK
       ? formatIdentifier(sourceConnection?.name ?? "") || undefined
       : undefined;
-  const nodeConfig = usePipelineNodeConfig(connection, kind, config, defaultSchema);
+  const nodeConfig = usePipelineNodeConfig(
+    connection,
+    kind,
+    config,
+    defaultSchema,
+    schemaNodeIds.has(connection.id),
+  );
 
   const handleWriteModeChange = (id: string | null) => {
     if (id === null) return;

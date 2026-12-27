@@ -20,6 +20,7 @@ import {
   mapPipelineVersionToCanvasState,
 } from "@/pages/pipelines/canvas/graph/serialize";
 import { usePipelineCanvasConnections } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasConnections";
+import { usePipelineCanvasSchemaNodeIds } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSchemaNodeIds";
 import { usePipelineCanvasValidation } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasValidation";
 import {
   usePipelineCanvasActions,
@@ -56,6 +57,7 @@ const PipelinePageEditActions: FC = () => {
   const { mutate: createPipelineVersion, isPending: isSaving } = useCreatePipelineVersionMutation();
   const { issues, isPending: isValidating, isError } = usePipelineCanvasValidation();
   const connectionByNodeId = usePipelineCanvasConnections();
+  const schemaNodeIds = usePipelineCanvasSchemaNodeIds();
   const syncWebhookEndpoint = useWebhookEndpointSync();
   const sourceConnection = [...connectionByNodeId.values()].find(
     (connection) => connection?.kind === ConnectorKind.SOURCE,
@@ -96,7 +98,13 @@ const PipelinePageEditActions: FC = () => {
     );
     const savedEdgeData = new Set(state.edges.flatMap((edge) => (edge.data ? [edge.data] : [])));
     createPipelineVersion(
-      mapCanvasStateToVersionRequest(state, id, currentVersion, pipeline.executionMode),
+      mapCanvasStateToVersionRequest(
+        state,
+        id,
+        currentVersion,
+        schemaNodeIds,
+        pipeline.executionMode,
+      ),
       {
         onSuccess: ({ version }) => {
           if (version) settleGraph(version, savedNodeConfigs, savedEdgeData);

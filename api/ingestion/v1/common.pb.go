@@ -635,8 +635,10 @@ type ConfigField struct {
 	// sibling that receives its public half. The server generates the key when
 	// none is supplied.
 	PublicKeyField string `protobuf:"bytes,12,opt,name=public_key_field,json=publicKeyField,proto3" json:"public_key_field,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The connector guarantees edits to this field preserve stream identity.
+	PreservesContinuity bool `protobuf:"varint,13,opt,name=preserves_continuity,json=preservesContinuity,proto3" json:"preserves_continuity,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ConfigField) Reset() {
@@ -751,6 +753,13 @@ func (x *ConfigField) GetPublicKeyField() string {
 		return x.PublicKeyField
 	}
 	return ""
+}
+
+func (x *ConfigField) GetPreservesContinuity() bool {
+	if x != nil {
+		return x.PreservesContinuity
+	}
+	return false
 }
 
 // EnumOption is one ordered choice for an enum or list config field.
@@ -932,7 +941,7 @@ const file_ingestion_v1_common_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
 	"\x10AnnotationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe1\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x94\x04\n" +
 	"\vConfigField\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x17.ingestion.v1.FieldTypeR\x04type\x12\x1a\n" +
@@ -946,7 +955,8 @@ const file_ingestion_v1_common_proto_rawDesc = "" +
 	"\fvisible_when\x18\n" +
 	" \x01(\v2\x1c.ingestion.v1.FieldConditionR\vvisibleWhen\x12\x1b\n" +
 	"\tread_only\x18\v \x01(\bR\breadOnly\x12(\n" +
-	"\x10public_key_field\x18\f \x01(\tR\x0epublicKeyField\"8\n" +
+	"\x10public_key_field\x18\f \x01(\tR\x0epublicKeyField\x121\n" +
+	"\x14preserves_continuity\x18\r \x01(\bR\x13preservesContinuity\"8\n" +
 	"\n" +
 	"EnumOption\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +

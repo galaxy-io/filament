@@ -203,3 +203,16 @@ func hasMore(body map[string]any, path string) (bool, error) {
 	}
 	return more, err
 }
+
+// A missing last-page marker is ambiguous. Treating it as false could loop
+// forever, and treating it as true could silently truncate a snapshot.
+func lastPage(body map[string]any, path string, count int) (bool, error) {
+	last, err := paths.Bool(body, path)
+	if err != nil {
+		return false, fmt.Errorf("pagination last %q: %w", path, err)
+	}
+	if !last && count == 0 {
+		return false, fmt.Errorf("pagination last %q is false on an empty page", path)
+	}
+	return last, nil
+}

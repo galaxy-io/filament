@@ -33,4 +33,6 @@ export interface IngestionV1ConfigField {
      *  none is supplied.
      */
     publicKeyField?: string | undefined;
+    /** The connector guarantees edits to this field preserve stream identity. */
+    preservesContinuity?: boolean | undefined;
 }

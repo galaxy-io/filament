@@ -6,7 +6,7 @@ import "testing"
 // often it cancels extraction.
 func newTestControl() (*runControl, *int) {
 	cancels := 0
-	return &runControl{cancelExtract: func() { cancels++ }}, &cancels
+	return &runControl{cancelDrain: func() {}, cancelExtract: func() { cancels++ }}, &cancels
 }
 
 // The tracker can publish the same pause or cancel request twice, when a

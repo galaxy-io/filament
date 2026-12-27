@@ -66,7 +66,7 @@ return (
 
 ```tsx
 <ScrollArea>
-  <Flex alignItems={AlignItems.STRETCH} direction={FlexDirection.COLUMN} gap={12} padding={16} minWidth={400} maxWidth={640}>
+  <Flex alignItems={AlignItems.STRETCH} direction={FlexDirection.COLUMN} gap={12} padding={16} minWidth={400} maxWidth={880}>
     <PipelineSettingsPageGeneral />
     <PipelineSettingsPageSchedule />
     <PipelineSettingsPageNotifications />

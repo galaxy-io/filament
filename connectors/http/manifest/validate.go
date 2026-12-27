@@ -286,8 +286,8 @@ func (m *Manifest) validateSemantics() error {
 				_ = agg.Addf(path+".for_each_config", "requires a top-level full-read paginated resource")
 			}
 		}
-		if r.Incremental != nil && r.Incremental.CommitOnComplete && (r.Parent != nil || r.Mode != "paginated" || r.Incremental.ResponseCursor != "") {
-			_ = agg.Addf(path+".incremental.commit_on_complete", "requires a top-level paginated row cursor")
+		if r.Incremental != nil && r.Incremental.CommitOnComplete && (r.EmitAs != "" || r.Mode != "paginated" || r.Incremental.ResponseCursor != "") {
+			_ = agg.Addf(path+".incremental.commit_on_complete", "requires a paginated row cursor without emit_as")
 		}
 		if r.Pagination.PageSizeFrom != "" && m.Config[r.Pagination.PageSizeFrom].Type != "int" {
 			_ = agg.Addf(path+".pagination", "page_size_from must name an integer config field")
@@ -306,6 +306,9 @@ func (m *Manifest) validateSemantics() error {
 				if f.Type != "decimal" || f.Precision < 1 || f.Precision > 38 || f.Scale < 0 || f.Scale > f.Precision {
 					_ = agg.Addf(fieldPath, "precision and scale require a valid decimal128 declaration")
 				}
+			}
+			if f.Unit != "" && ((f.Type != "timestamp" && f.Type != "timestamptz") || !timestamps.ValidUnit(f.Unit)) {
+				_ = agg.Addf(fieldPath+".unit", "requires a timestamp or timestamptz with seconds, milliseconds or microseconds")
 			}
 			if f.Rounding != "" && (f.Rounding != "half_even" || f.Type != "decimal" || f.Precision == 0) {
 				_ = agg.Addf(fieldPath+".rounding", "requires a fixed decimal with half_even rounding")
@@ -483,10 +486,10 @@ func (m *Manifest) validateSemantics() error {
 			if err := ValidateValueDateFormat(r.Incremental.ValueDateFormat); err != nil {
 				_ = agg.Addf(path+".incremental.value_date_format", "%v", err)
 			}
-			if err := validateIncrementalInitial(*r.Incremental); err != nil {
+			cursor, found := IncrementalCursorField(*r)
+			if err := validateIncrementalInitial(*r.Incremental, cursor.Unit); err != nil {
 				_ = agg.Addf(path+".incremental.initial", "%v", err)
 			}
-			cursor, found := IncrementalCursorField(*r)
 			if !found {
 				_ = agg.Addf(path+".incremental.cursor_field", "field %q must be declared and projected in fields", r.Incremental.CursorField)
 			} else {
@@ -711,7 +714,7 @@ func incrementalTypeCompatible(comparator, fieldType string) bool {
 	return false
 }
 
-func validateIncrementalInitial(spec IncrementalSpec) error {
+func validateIncrementalInitial(spec IncrementalSpec, unit string) error {
 	if spec.Initial == "" {
 		return nil
 	}
@@ -721,7 +724,7 @@ func validateIncrementalInitial(spec IncrementalSpec) error {
 			return fmt.Errorf("must be numeric")
 		}
 	case "time":
-		if _, err := timestamps.Parse(spec.Initial); err != nil {
+		if _, err := timestamps.NormalizeCursor(spec.Initial, unit); err != nil {
 			return fmt.Errorf("must be a timestamp")
 		}
 	}

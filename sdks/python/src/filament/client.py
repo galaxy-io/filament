@@ -206,15 +206,23 @@ class Filament:
             raise ApiError(
                 body="The client must be instantiated with either 'token' or both 'client_id' and 'client_secret'"
             )
+        self._ingestion_v1ingestionservice: typing.Optional[IngestionV1IngestionserviceClient] = None
         self._connection: typing.Optional[ConnectionClient] = None
         self._pipeline: typing.Optional[PipelineClient] = None
         self._connector: typing.Optional[ConnectorClient] = None
-        self._ingestion_v1ingestionservice: typing.Optional[IngestionV1IngestionserviceClient] = None
         self._run: typing.Optional[RunClient] = None
         self._metrics: typing.Optional[MetricsClient] = None
         self._auth: typing.Optional[AuthClient] = None
         self._service_account: typing.Optional[ServiceAccountClient] = None
         self._member: typing.Optional[MemberClient] = None
+
+    @property
+    def ingestion_v1ingestionservice(self):
+        if self._ingestion_v1ingestionservice is None:
+            from .ingestion_v1ingestionservice.client import IngestionV1IngestionserviceClient  # noqa: E402
+
+            self._ingestion_v1ingestionservice = IngestionV1IngestionserviceClient(client_wrapper=self._client_wrapper)
+        return self._ingestion_v1ingestionservice
 
     @property
     def connection(self):
@@ -239,14 +247,6 @@ class Filament:
 
             self._connector = ConnectorClient(client_wrapper=self._client_wrapper)
         return self._connector
-
-    @property
-    def ingestion_v1ingestionservice(self):
-        if self._ingestion_v1ingestionservice is None:
-            from .ingestion_v1ingestionservice.client import IngestionV1IngestionserviceClient  # noqa: E402
-
-            self._ingestion_v1ingestionservice = IngestionV1IngestionserviceClient(client_wrapper=self._client_wrapper)
-        return self._ingestion_v1ingestionservice
 
     @property
     def run(self):
@@ -484,15 +484,25 @@ class AsyncFilament:
             raise ApiError(
                 body="The client must be instantiated with either 'token' or both 'client_id' and 'client_secret'"
             )
+        self._ingestion_v1ingestionservice: typing.Optional[AsyncIngestionV1IngestionserviceClient] = None
         self._connection: typing.Optional[AsyncConnectionClient] = None
         self._pipeline: typing.Optional[AsyncPipelineClient] = None
         self._connector: typing.Optional[AsyncConnectorClient] = None
-        self._ingestion_v1ingestionservice: typing.Optional[AsyncIngestionV1IngestionserviceClient] = None
         self._run: typing.Optional[AsyncRunClient] = None
         self._metrics: typing.Optional[AsyncMetricsClient] = None
         self._auth: typing.Optional[AsyncAuthClient] = None
         self._service_account: typing.Optional[AsyncServiceAccountClient] = None
         self._member: typing.Optional[AsyncMemberClient] = None
+
+    @property
+    def ingestion_v1ingestionservice(self):
+        if self._ingestion_v1ingestionservice is None:
+            from .ingestion_v1ingestionservice.client import AsyncIngestionV1IngestionserviceClient  # noqa: E402
+
+            self._ingestion_v1ingestionservice = AsyncIngestionV1IngestionserviceClient(
+                client_wrapper=self._client_wrapper
+            )
+        return self._ingestion_v1ingestionservice
 
     @property
     def connection(self):
@@ -517,16 +527,6 @@ class AsyncFilament:
 
             self._connector = AsyncConnectorClient(client_wrapper=self._client_wrapper)
         return self._connector
-
-    @property
-    def ingestion_v1ingestionservice(self):
-        if self._ingestion_v1ingestionservice is None:
-            from .ingestion_v1ingestionservice.client import AsyncIngestionV1IngestionserviceClient  # noqa: E402
-
-            self._ingestion_v1ingestionservice = AsyncIngestionV1IngestionserviceClient(
-                client_wrapper=self._client_wrapper
-            )
-        return self._ingestion_v1ingestionservice
 
     @property
     def run(self):

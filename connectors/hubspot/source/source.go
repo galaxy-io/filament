@@ -103,6 +103,7 @@ func (s *Source) extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 	if err != nil {
 		return err
 	}
+	failures, _ := sink.(filament.ResourceFailureReporter)
 	jobs := make([]func(context.Context) error, 0, len(selected))
 	for _, name := range selected {
 		r, err := lookupResource(name)
@@ -112,7 +113,12 @@ func (s *Source) extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 		// Prepare shared metadata before launching readers; no concurrent cache writes.
 		if r.objectType != "" {
 			if err := s.loadProperties(ctx, r); err != nil {
-				return err
+				// An object the token cannot read is skipped under isolation.
+				stopped, fatal := contain(ctx, failures, name, err)
+				if !stopped {
+					return fatal
+				}
+				continue
 			}
 		}
 		if plans[name] != nil {
@@ -125,7 +131,10 @@ func (s *Source) extract(ctx context.Context, sink arrowbatch.Inlet, opts filame
 		}
 		jobs = append(jobs, func(ctx context.Context) error {
 			if err := s.readResource(ctx, sink, r, opts.Limit, upper, plans[r.name]); err != nil {
-				return fmt.Errorf("hubspot source: %s: %w", r.name, err)
+				// Only a fatal error reaches the group and cancels the
+				// other objects. In strict mode every error is fatal.
+				_, fatal := contain(ctx, failures, r.name, fmt.Errorf("hubspot source: %s: %w", r.name, err))
+				return fatal
 			}
 			return nil
 		})

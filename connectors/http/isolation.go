@@ -312,6 +312,9 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
+	if halted == nil {
+		return whole(c.commitChildWatermark(res, sink))
+	}
 	return halted, nil
 }
 

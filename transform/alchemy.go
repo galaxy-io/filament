@@ -266,6 +266,11 @@ func (c *compiler) alchemyOutput(path string, schema *arrow.Schema) (*arrow.Sche
 		}
 	}
 	if ok {
+		for name := range c.origins {
+			if !seen[name] {
+				delete(c.origins, name)
+			}
+		}
 		c.layout.Fields = layout
 	}
 	return arrow.NewSchema(fields, nil), idx, keys, ok

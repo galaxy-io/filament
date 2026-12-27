@@ -27,6 +27,26 @@ connection:
     bearer: config.api_key
   headers:
     Accept: application/json
+# Attio signs each delivery with hex HMAC-SHA256 of the raw body in
+# Attio-Signature and sends no timestamp. Idempotency-Key names each message and
+# stays the same across retries and redeliveries. Bodies carry no event ID or
+# time, so two edits of one attribute are identical and cannot be deduplicated
+# by body. Attio generates the secret, so the connection is given it.
+# https://docs.attio.com/rest-api/guides/webhooks
+webhook:
+  verify:
+    profile: hmac
+    params:
+      signature: {header: Attio-Signature}
+  delivery_id: {header: Idempotency-Key}
+  deduplicate: {by: delivery_id}
+  secret: provider
+  setup: |
+    In Attio's developer settings, open an integration and create a webhook. Set the target URL to {{delivery_url:events_webhook}} and choose the events to send.
+
+    Attio generates a secret for the webhook. Copy it into this connection's signing key. Each webhook has its own secret, so point one webhook at each connection.
+
+    Every event lands in `events_webhook`. Attio sends the IDs of what changed and not the new values, so read the API resources to get current records.
 resources:
   - name: objects
     path: /v2/objects
@@ -523,6 +543,44 @@ resources:
     response:
       records: $.data
       pagination: {offset: {offset: body.offset, limit: body.limit, page_size: 500}}
+  # One row per delivery. Attio sends one event in each delivery and says it may
+  # batch later, so the columns read the first event and events keeps them all.
+  # Comment events name what they relate to beside id rather than inside it.
+  - name: events_webhook
+    mode: webhook
+    primary_key: [delivery_id]
+    fields:
+      delivery_id: {delivery: provider_id, type: string}
+      received_at: {delivery: received_at, type: timestamptz}
+      webhook_id: uuid
+      event_type: {path: events.0.event_type, type: string}
+      actor_type: {path: events.0.actor.type, type: string, nullable: true}
+      actor_id: {path: events.0.actor.id, type: string, nullable: true}
+      workspace_id: {path: events.0.id.workspace_id, type: uuid, nullable: true}
+      object_id: {path: events.0.id.object_id, type: uuid, nullable: true}
+      record_id: {path: events.0.id.record_id, type: uuid, nullable: true}
+      attribute_id: {path: events.0.id.attribute_id, type: uuid, nullable: true}
+      list_id: {path: events.0.id.list_id, type: uuid, nullable: true}
+      entry_id: {path: events.0.id.entry_id, type: uuid, nullable: true}
+      note_id: {path: events.0.id.note_id, type: uuid, nullable: true}
+      task_id: {path: events.0.id.task_id, type: uuid, nullable: true}
+      comment_id: {path: events.0.id.comment_id, type: uuid, nullable: true}
+      file_id: {path: events.0.id.file_id, type: uuid, nullable: true}
+      meeting_id: {path: events.0.id.meeting_id, type: uuid, nullable: true}
+      call_recording_id: {path: events.0.id.call_recording_id, type: uuid, nullable: true}
+      activity_id: {path: events.0.id.activity_id, type: uuid, nullable: true}
+      workspace_member_id: {path: events.0.id.workspace_member_id, type: uuid, nullable: true}
+      parent_object_id: {path: events.0.parent_object_id, type: uuid, nullable: true}
+      parent_record_id: {path: events.0.parent_record_id, type: uuid, nullable: true}
+      duplicate_object_id: {path: events.0.duplicate_object_id, type: uuid, nullable: true}
+      duplicate_record_id: {path: events.0.duplicate_record_id, type: uuid, nullable: true}
+      thread_id: {path: events.0.thread_id, type: uuid, nullable: true}
+      comment_object_id: {path: events.0.object_id, type: uuid, nullable: true}
+      comment_record_id: {path: events.0.record_id, type: uuid, nullable: true}
+      comment_list_id: {path: events.0.list_id, type: uuid, nullable: true}
+      comment_entry_id: {path: events.0.entry_id, type: uuid, nullable: true}
+      events: json
+      raw: {path: $, type: json, mode: remainder}
 discovery:
   mode: static
   include:

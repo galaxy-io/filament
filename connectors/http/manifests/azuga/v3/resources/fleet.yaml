@@ -1,0 +1,259 @@
+resources:
+  # https://developer.azuga.com/reference/view-all-vehicles-1
+  - name: vehicles
+    method: POST
+    path: /azuga-ws-oauth/v3/trackees
+    capture: {vehicle: trackeeId}
+    query: {lastSyncTime: "0"}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [trackee_id]
+    fields:
+      trackee_id: {path: trackeeId, type: string}
+      name: {path: name, type: string, nullable: true}
+      vin: {path: vin, type: string, nullable: true}
+      license_plate_no: {path: licensePlateNo, type: string, nullable: true}
+      make: {path: make, type: string, nullable: true}
+      model: {path: model, type: string, nullable: true}
+      year: {path: year, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      user_id: {path: userId, type: string, nullable: true}
+      trackee_type_id: {path: trackeeTypeId, type: string, nullable: true}
+      vehicle_type_id: {path: vehicleTypeId, type: string, nullable: true}
+      fuel_type_id: {path: fuelTypeId, type: string, nullable: true}
+      device_odometer_km: {path: vehicleDeviceOdoReading, type: float64, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-single-vehicle-copy
+  - name: vehicle_details
+    path: /azuga-ws-oauth/v3/trackees/{vehicle}
+    for_each: vehicles
+    params: {vehicle: parent.vehicle}
+    response:
+      strict_records: true
+      records: $.data
+      cardinality: one
+    primary_key: [trackee_id]
+    fields:
+      trackee_id: {path: parent.vehicle, type: string}
+      customer_id: {path: customerId, type: string, nullable: true}
+      vehicle_type: {path: vehicleType, type: json, nullable: true}
+      fuel_type: {path: fuelType, type: json, nullable: true}
+      odometer_reading: {path: odometerReading, type: float64, nullable: true}
+      engine_run_time: {path: engineRunTime, type: string, nullable: true}
+      vehicle_tags: {path: vehicleTags, type: json, nullable: true}
+      last_modified_at: {path: lastModifiedAt, type: string, nullable: true}
+      deleted: bool?
+  # https://developer.azuga.com/reference/trackee-types
+  - name: vehicle_types
+    path: /azuga-ws-oauth/v3/trackees/types
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [vehicle_type_id]
+    fields:
+      vehicle_type_id: {path: vehicleTypeId, type: string}
+      type_name: {path: typeName, type: string, nullable: true}
+      speed_gauge_type_name: {path: speedGaugeTypeName, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/trackee-fueltypes
+  - name: fuel_types
+    path: /azuga-ws-oauth/v3/trackees/fuelTypes
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [fuel_type_id]
+    fields:
+      fuel_type_id: {path: fuelTypeId, type: string}
+      name: {path: name, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/trackee-ownertypes
+  - name: owner_types
+    path: /azuga-ws-oauth/v3/trackees/ownerTypes
+    response:
+      strict_records: true
+      records: $
+      cardinality: one
+    primary_key: []
+    fields:
+      owner_types: {path: data, type: json}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/latest-location
+  - name: latest_locations
+    method: POST
+    path: /azuga-ws-oauth/v3/vehicles/latestlocation
+    # Azuga specifies an empty object for all visible vehicles.
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [trackee_id]
+    fields:
+      trackee_id: {path: trackeeId, type: string}
+      trackee_name: {path: trackeeName, type: string, nullable: true}
+      device_id: {path: deviceId, type: string, nullable: true}
+      user_id: {path: userId, type: string, nullable: true}
+      group_id: {path: groupId, type: string, nullable: true}
+      lat: {path: lat, type: float64, nullable: true}
+      lng: {path: lng, type: float64, nullable: true}
+      address: {path: address, type: string, nullable: true}
+      speed: {path: speed, type: float64, nullable: true}
+      location_store_id: {path: locationStoreId, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/vehicle-summary
+  - name: vehicle_summary
+    method: POST
+    path: /azuga-ws-oauth/v3/trackee/summary
+    query: {latestData: "true"}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [vehicle_id]
+    fields:
+      vehicle_id: {path: vehicleId, type: string}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      odometer_reading: {path: odometerReading, type: string, nullable: true}
+      current_odometer_reading: {path: currentOdometerReading, type: string, nullable: true}
+      engine_run_time: {path: engineRunTime, type: string, nullable: true}
+      total_engine_run_time: {path: totalEngineRunTime, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-groups
+  - name: groups
+    method: POST
+    path: /azuga-ws-oauth/v3/groups.json
+    capture: {group: groupId}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [group_id]
+    fields:
+      group_id: {path: groupId, type: string}
+      name: {path: name, type: string, nullable: true}
+      parent_id: {path: parentId, type: string, nullable: true}
+      config_id: {path: configId, type: string, nullable: true}
+      description: {path: description, type: string, nullable: true}
+      customer_id: {path: customerId, type: string, nullable: true}
+  # https://developer.azuga.com/reference/view-users
+  - name: users
+    method: POST
+    path: /azuga-ws-oauth/v3/users.json
+    query: {userType: Users}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [id]
+    use_fields: [person]
+  # https://developer.azuga.com/reference/view-all-drivers
+  - name: drivers
+    method: POST
+    path: /azuga-ws-oauth/v3/users.json
+    query: {userType: driver}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [id]
+    use_fields: [person]
+  # https://developer.azuga.com/reference/view-contact-details
+  - name: contacts
+    method: POST
+    path: /azuga-ws-oauth/v3/users/contactDetails
+    for_each: groups
+    body: {encoding: json, template: {groupIds: ["{{ parent.group }}"]}}
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: []
+    fields:
+      group_id: {path: parent.group, type: string, nullable: true}
+      user_id: {path: userId, type: string, nullable: true}
+      email: {path: email, type: string, nullable: true}
+      primary_contact_number: {path: primaryContactNumber, type: string, nullable: true}
+  # https://developer.azuga.com/reference/view-geofences
+  - name: geofences
+    method: POST
+    path: /azuga-ws-oauth/v3/geomarks.json
+    query: {geoMarkType: "0"}
+    body: {encoding: json, template: {}}
+    response:
+      strict_records: true
+      records: $.data
+      pagination: {offset: {offset: query.offset, limit: query.limit, page_size: 50}}
+    primary_key: [fence_id]
+    fields:
+      fence_id: {path: fenceId, type: string}
+      name: {path: name, type: string, nullable: true}
+      geo_mark_type: {path: geoMarkType, type: string, nullable: true}
+      lat: {path: lat, type: float64, nullable: true}
+      lon: {path: lon, type: float64, nullable: true}
+      address: {path: address, type: string, nullable: true}
+      radius_unit: {path: radiusUnit, type: string, nullable: true}
+      geofence_radius: {path: geofenceRadius, type: string, nullable: true}
+      category: {path: category, type: json, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/view-all-categories
+  - name: landmark_categories
+    path: /azuga-ws-oauth/v3/landmark/categories.json
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [category_id]
+    fields:
+      category_id: {path: categoryId, type: string}
+      name: {path: name, type: string, nullable: true}
+      created_by: {path: createdBy, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+  # https://developer.azuga.com/reference/get-trackme-links
+  - name: trackme_links
+    capture: {link: token, vehicle: vehicleId}
+    path: /azuga-ws-oauth/v3/trackme/links
+    response:
+      strict_records: true
+      records: $.data
+    primary_key: [token]
+    fields:
+      token: {path: token, type: string}
+      short_url: {path: shortURL, type: string, nullable: true}
+      ttl: {path: ttl, type: string, nullable: true}
+      user_id: {path: userId, type: string, nullable: true}
+      vehicle_id: {path: vehicleId, type: string, nullable: true}
+      vehicle_name: {path: vehicleName, type: string, nullable: true}
+      raw: {path: $, type: json, mode: remainder}
+
+  # A link carries the vehicle ID, but its status also needs the owning customer.
+  # https://developer.azuga.com/reference/view-single-vehicle-copy
+  - name: trackme_account
+    capture_only: true
+    path: /azuga-ws-oauth/v3/trackees/{vehicle}
+    for_each: trackme_links
+    params: {vehicle: parent.vehicle}
+    capture: {customer: customerId}
+    response:
+      strict_records: true
+      records: $.data
+      cardinality: one
+    fields:
+      customer_id: {path: customerId, type: string}
+  # https://developer.azuga.com/reference/trackme-check-status
+  - name: trackme_status
+    path: /azuga-ws-oauth/v3/trackme/alive/{customer}/{link}
+    for_each: trackme_account
+    params: {customer: parent.customer, link: parent.link}
+    response:
+      strict_records: true
+      records: $.data
+      cardinality: one
+    primary_key: [token]
+    fields:
+      token: {path: parent.link, type: string}
+      customer_id: {path: parent.customer, type: string}
+      alive: bool?
+      raw: {path: $, type: json, mode: remainder}

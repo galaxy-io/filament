@@ -38,6 +38,7 @@ Plain and technical. Name the thing, say what happened, stop. No personality, no
 | Delete pipeline? | Are you sure? |
 | Connected | Success! We were able to connect. |
 | Next run in 2 hours | Your pipeline will run again soon |
+| Sink | Destination |
 
 There are no exceptions, error pages included. The copy mechanics (sentence case, verb buttons, toast shapes, placeholders) are in [screens.md](./screens.md#formatting-and-copy).
 
@@ -46,7 +47,7 @@ There are no exceptions, error pages included. The copy mechanics (sentence case
 Every screen works from **1024px** wide up. At 1024 nothing clips, overlaps or scrolls the page sideways.
 
 - Tables keep the naming column readable and drop or narrow optional columns first.
-- Settings and form columns stay `maxWidth={640}`, so wide screens get whitespace, not long lines.
+- Form columns stay `maxWidth={640}`, so wide screens get whitespace, not long lines. Pipeline Settings goes to `maxWidth={880}`, so the three schema change options sit in one row.
 - Drawers keep their width and the main region gives way. The canvas sidebar and Activity pane resize within their limits, nothing covers the canvas, and the canvas keeps at least 240px on both axes.
 - Nothing is designed below 1024. There is no mobile layout.
 
@@ -102,7 +103,9 @@ Seven flows carry the product, four to set it up and three to operate it. A new 
 
 **Who and why.** Anyone with access starts a run now and follows it to the end.
 
-**The path.** Pipeline header → **Run** opens the run modal (`flow=RUN_PIPELINE`) → **Run now**, or **Start custom run** once a section reads Custom → "Starting run..." becomes "Run started" and the page lands on the Canvas tab with nothing else changed → the header switches to the live run's actions (cancel) → the Activity pane under the canvas shows the run's status in its header and holds the live log when opened. It never opens by itself → History shows the run with a live status square, its activity streaming, its resources filling in → it lands as Completed, Partial or Failed. A completed run with at least one failed resource shows as Partial. It is derived from `RunInfo.failedResources` on a `COMPLETED` run, never the `PARTIAL` status, and borrows Partial's label and `pink` square.
+**The path.** Pipeline header → **Run** opens the run modal (`flow=RUN_PIPELINE`) → **Run now**, or **Start custom run** once a section reads Custom → "Starting run..." becomes "Run started" and the page lands on the Canvas tab with nothing else changed → the header switches to the live run's actions (cancel) → the Activity pane under the canvas shows the run's status in its header and holds the live log when opened. It never opens by itself → History shows the run with a live status square, its activity streaming, its resources filling in → it lands as Completed, Partial or Failed. A completed run with at least one failed resource, or one paused by a schema change, shows as Partial. It is derived from `RunInfo.failedResources` and `RunInfo.pendingResources` on a `COMPLETED` run, never the `PARTIAL` status, and borrows Partial's label and `pink` square.
+
+**Schema changes.** The rule (Apply automatically, Ask first, Never change) is set in New pipeline and in Settings, and is off on pipelines that never chose one. Changes waiting for a decision show as a chip in the pipelines list and on the canvas, a banner in the table's panel, and **Review N schema changes** beside **Run**. That button opens the one place to decide. A tick approves what the row says, the row's menu switches to the alternative, and approving saves a new version that the next run applies. The source is compared with the sink when a pipeline is opened and on every run. The UI offers no background check. Every change on screen when the modal opens starts ticked, and one that arrives later starts unticked. A sink added on the canvas takes the pipeline's rule. Ask first needs named tables, so it is off for a route that copies every table. A failed check replaces the button with **Schema check failed**, which opens the same modal on the raw error and **Try again**. Decisions act on the saved version, so they wait while the canvas has unsaved edits.
 
 **How it should feel.** Live while it runs and still when it is done. Polling runs only while a run is active, and everything stops moving at the end. Durations and record counts are real numbers in mono.
 
@@ -146,7 +149,7 @@ The calls an engineer would otherwise guess at. Each follows from the flows abov
 | How live? | **Poll only while something is active** (a run running, a schedule about to fire), through the query's `refetchInterval` function. Otherwise rely on focus refetch. Streams only for a run's activity feed. |
 | Confirm? | Only for delete and for anything that drops data or credentials, by typed name. Never for run, rename or save. |
 | Timestamps? | **Relative with an absolute tooltip** in lists, cards and banners ("3m ago", tooltip with the local date, time and zone). **Absolute** in drawers, detail rows and run info. Proto `0n` is `EMPTY_VALUE`. |
-| Failure text? | **Stacked.** A plain one-line summary, then the server's raw message in mono, selectable, always visible. Toasts carry the raw message as their description through `getErrorMessage`. |
+| Failure text? | **Stacked.** A plain one-line summary, then the server's raw message in mono, selectable, always visible. Toasts carry the raw message as their description through `getErrorMessage`. A refused call is the one exception. Its toast says the person has no access and to ask an admin. |
 | Bulk actions or row selection? | **Ask first.** No table has selection today. Propose the design and wait for a yes. |
 | Category color? | From the **one registry map** of domain concept to `RoleColor`. Transforms are blue, schedules are yellow. A new concept gets an entry there, never a hue picked in a feature. |
 | Status color? | Only for status, through `variant` or the run hue map. A healthy screen is monochrome. |

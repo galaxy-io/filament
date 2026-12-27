@@ -133,6 +133,8 @@ type ValidatePipelineRequest struct {
 	Graph *PipelineGraph         `protobuf:"bytes,1,opt,name=graph,proto3" json:"graph,omitempty"`
 	// Unspecified means bounded. Validation and submission must use the same mode.
 	ExecutionMode ExecutionMode `protobuf:"varint,2,opt,name=execution_mode,json=executionMode,proto3,enum=ingestion.v1.ExecutionMode" json:"execution_mode,omitempty"`
+	// Run a read-only schema probe for a single named edge.
+	PreviewSchema bool `protobuf:"varint,3,opt,name=preview_schema,json=previewSchema,proto3" json:"preview_schema,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -179,6 +181,13 @@ func (x *ValidatePipelineRequest) GetExecutionMode() ExecutionMode {
 		return x.ExecutionMode
 	}
 	return ExecutionMode_EXECUTION_MODE_UNSPECIFIED
+}
+
+func (x *ValidatePipelineRequest) GetPreviewSchema() bool {
+	if x != nil {
+		return x.PreviewSchema
+	}
+	return false
 }
 
 // CandidateValue is one value the user may pick to satisfy a requirement.
@@ -426,6 +435,8 @@ type EdgeValidation struct {
 	EffectiveWriteMode      WriteMode       `protobuf:"varint,10,opt,name=effective_write_mode,json=effectiveWriteMode,proto3,enum=ingestion.v1.WriteMode" json:"effective_write_mode,omitempty"`
 	EffectiveExecutionMode  ExecutionMode   `protobuf:"varint,11,opt,name=effective_execution_mode,json=effectiveExecutionMode,proto3,enum=ingestion.v1.ExecutionMode" json:"effective_execution_mode,omitempty"`
 	SupportedExecutionModes []ExecutionMode `protobuf:"varint,12,rep,packed,name=supported_execution_modes,json=supportedExecutionModes,proto3,enum=ingestion.v1.ExecutionMode" json:"supported_execution_modes,omitempty"`
+	SchemaPreview           []string        `protobuf:"bytes,13,rep,name=schema_preview,json=schemaPreview,proto3" json:"schema_preview,omitempty"`
+	SchemaPreviewError      string          `protobuf:"bytes,14,opt,name=schema_preview_error,json=schemaPreviewError,proto3" json:"schema_preview_error,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -544,6 +555,20 @@ func (x *EdgeValidation) GetSupportedExecutionModes() []ExecutionMode {
 	return nil
 }
 
+func (x *EdgeValidation) GetSchemaPreview() []string {
+	if x != nil {
+		return x.SchemaPreview
+	}
+	return nil
+}
+
+func (x *EdgeValidation) GetSchemaPreviewError() string {
+	if x != nil {
+		return x.SchemaPreviewError
+	}
+	return ""
+}
+
 type ValidatePipelineResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Valid bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
@@ -609,10 +634,11 @@ var File_ingestion_v1_capabilities_proto protoreflect.FileDescriptor
 
 const file_ingestion_v1_capabilities_proto_rawDesc = "" +
 	"\n" +
-	"\x1fingestion/v1/capabilities.proto\x12\fingestion.v1\x1a\x19ingestion/v1/common.proto\x1a\x1dingestion/v1/connectors.proto\x1a\x1cingestion/v1/pipelines.proto\"\x90\x01\n" +
+	"\x1fingestion/v1/capabilities.proto\x12\fingestion.v1\x1a\x19ingestion/v1/common.proto\x1a\x1dingestion/v1/connectors.proto\x1a\x1cingestion/v1/pipelines.proto\"\xb7\x01\n" +
 	"\x17ValidatePipelineRequest\x121\n" +
 	"\x05graph\x18\x01 \x01(\v2\x1b.ingestion.v1.PipelineGraphR\x05graph\x12B\n" +
-	"\x0eexecution_mode\x18\x02 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\"v\n" +
+	"\x0eexecution_mode\x18\x02 \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\rexecutionMode\x12%\n" +
+	"\x0epreview_schema\x18\x03 \x01(\bR\rpreviewSchema\"v\n" +
 	"\x0eCandidateValue\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12 \n" +
 	"\vrecommended\x18\x02 \x01(\bR\vrecommended\x12\x12\n" +
@@ -631,7 +657,7 @@ const file_ingestion_v1_capabilities_proto_rawDesc = "" +
 	"\x12ResourceValidation\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12=\n" +
 	"\frequirements\x18\x02 \x03(\v2\x19.ingestion.v1.RequirementR\frequirements\x12H\n" +
-	"\x14supported_read_modes\x18\x03 \x03(\x0e2\x16.ingestion.v1.ReadModeR\x12supportedReadModes\"\xe9\x05\n" +
+	"\x14supported_read_modes\x18\x03 \x03(\x0e2\x16.ingestion.v1.ReadModeR\x12supportedReadModes\"\xc2\x06\n" +
 	"\x0eEdgeValidation\x12\x1b\n" +
 	"\tfrom_node\x18\x01 \x01(\tR\bfromNode\x12\x17\n" +
 	"\ato_node\x18\x02 \x01(\tR\x06toNode\x12\x1a\n" +
@@ -645,7 +671,9 @@ const file_ingestion_v1_capabilities_proto_rawDesc = "" +
 	"\x14effective_write_mode\x18\n" +
 	" \x01(\x0e2\x17.ingestion.v1.WriteModeR\x12effectiveWriteMode\x12U\n" +
 	"\x18effective_execution_mode\x18\v \x01(\x0e2\x1b.ingestion.v1.ExecutionModeR\x16effectiveExecutionMode\x12W\n" +
-	"\x19supported_execution_modes\x18\f \x03(\x0e2\x1b.ingestion.v1.ExecutionModeR\x17supportedExecutionModes\"\x9b\x01\n" +
+	"\x19supported_execution_modes\x18\f \x03(\x0e2\x1b.ingestion.v1.ExecutionModeR\x17supportedExecutionModes\x12%\n" +
+	"\x0eschema_preview\x18\r \x03(\tR\rschemaPreview\x120\n" +
+	"\x14schema_preview_error\x18\x0e \x01(\tR\x12schemaPreviewError\"\x9b\x01\n" +
 	"\x18ValidatePipelineResponse\x12\x14\n" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x122\n" +
 	"\x05edges\x18\x02 \x03(\v2\x1c.ingestion.v1.EdgeValidationR\x05edges\x125\n" +
