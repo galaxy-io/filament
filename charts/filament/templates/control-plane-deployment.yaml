@@ -73,4 +73,10 @@ spec:
                 name: {{ include "filament.secretName" . }}
           resources:
             {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+          {{- if include "filament.alchemyToken.enabled" . }}
+          volumeMounts:
+            {{- include "filament.alchemyToken.mount" . | nindent 12 }}
+      volumes:
+        {{- include "filament.alchemyToken.volume" . | nindent 8 }}
+          {{- end }}
 {{- end }}

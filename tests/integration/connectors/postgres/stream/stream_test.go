@@ -158,7 +158,7 @@ func nativeEpochScenario(t *testing.T, failSecond, inferred bool) {
 	if err := sink.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Existing bounded replacement still truncates at EnsureSchema.
+	// An empty replacement keeps the previous epoch visible until commit.
 	bounded := pgsink.New()
 	spec.Options.Execution = filament.ExecutionBounded
 	spec.StreamAttempt = nil
@@ -168,6 +168,13 @@ func nativeEpochScenario(t *testing.T, failSecond, inferred bool) {
 	}
 	defer bounded.Close(ctx)
 	if err := bounded.EnsureSchema(ctx, "events", fields); err != nil {
+		t.Fatal(err)
+	}
+	count(1)
+	if err := bounded.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := bounded.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	count(0)

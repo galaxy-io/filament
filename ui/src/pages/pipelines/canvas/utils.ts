@@ -163,6 +163,7 @@ export const mapEdgesToStyledEdges = (
   theme: Theme,
   runningEdgeIds: Set<CanvasEdge["id"]>,
   invalidEdgeIds: Set<CanvasEdge["id"]>,
+  changedEdgeIds: Set<CanvasEdge["id"]>,
 ): CanvasEdge[] => {
   const selectedNodeIds = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
 
@@ -172,11 +173,14 @@ export const mapEdgesToStyledEdges = (
       selectedNodeIds.has(edge.source) || selectedNodeIds.has(edge.target);
     const isHighlighted = edge.selected || isConnectedToSelected;
     const isInvalid = invalidEdgeIds.has(edge.id);
+    const isChanged = changedEdgeIds.has(edge.id);
     const stroke = isInvalid
       ? theme.color.text.error
       : isRunning || isHighlighted
         ? theme.color.solid.primary.background
-        : theme.color.border.primary;
+        : isChanged
+          ? theme.color.border.warning
+          : theme.color.border.primary;
 
     return {
       ...edge,
@@ -189,7 +193,7 @@ export const mapEdgesToStyledEdges = (
       style: {
         stroke,
         strokeWidth: edge.selected ? 3 : 2,
-        ...(isRunning && { strokeDasharray: "5 5" }),
+        ...((isRunning || isChanged) && { strokeDasharray: "5 5" }),
       },
     };
   });

@@ -53,4 +53,17 @@ export interface IngestionV1PipelineEdge {
      *  sink's defaults.
      */
     sinkConfigs?: Filament.IngestionV1ResourceSinkConfig[] | undefined;
+    /** An opt-in glob on a named route. The named table stays selected. */
+    includePattern?: string | undefined;
+    /** Report matching unselected tables without admitting them. */
+    reviewMatches?: boolean | undefined;
+    ignoredTables?: string[] | undefined;
+    /** Review controls apply only to this named table, never to wildcard matches. */
+    reviewSchema?: boolean | undefined;
+    approvedChanges?: Record<string, string> | undefined;
+    keepLimits?: string[] | undefined;
+    retainColumns?: string[] | undefined;
+    columnTypes?: Record<string, string> | undefined;
+    hourlySchemaCheck?: boolean | undefined;
+    rejectedChanges?: Record<string, string> | undefined;
 }

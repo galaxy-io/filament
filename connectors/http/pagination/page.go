@@ -23,6 +23,7 @@ type pagePaginator struct {
 	totalPagesPath string
 	lastPage       int
 	injectInto     string
+	lastPagePath   string
 	hasMorePath    string
 }
 
@@ -41,6 +42,7 @@ func newPage(spec manifest.PaginationSpec) (*pagePaginator, error) {
 		firstPage:      firstPage,
 		pageParam:      spec.PageParam,
 		injectInto:     spec.InjectInto,
+		lastPagePath:   spec.LastPagePath,
 		hasMorePath:    spec.HasMorePath,
 		sizeParam:      spec.SizeParam,
 		pageSize:       spec.PageSize,
@@ -69,6 +71,13 @@ func (p *pagePaginator) Apply(req *http.Request, s State) (map[string]any, error
 }
 
 func (p *pagePaginator) Next(_ *http.Response, body map[string]any, recordCount int) (State, error) {
+	if p.lastPagePath != "" {
+		last, err := lastPage(body, p.lastPagePath, recordCount)
+		if err != nil || last {
+			return State{Done: last}, err
+		}
+		return State{Page: p.lastPage + 1}, nil
+	}
 	if p.hasMorePath != "" {
 		more, err := hasMore(body, p.hasMorePath)
 		if err != nil {

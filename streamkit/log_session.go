@@ -54,6 +54,14 @@ type LogDecoder[E any] interface {
 	InTransaction() bool
 }
 
+// LogReadGuard optionally extends a log read across transaction boundaries.
+// A decoder using a snapshot ahead of the log holds the cut until the log
+// covers that snapshot. EndRead releases read-local state even on failure.
+type LogReadGuard interface {
+	HoldCut() bool
+	EndRead()
+}
+
 // LogStep is what one decoded event did.
 type LogStep struct {
 	// Completed is set when the event ended a transaction the session
@@ -402,7 +410,11 @@ func (s *LogSession[E]) readLog(ctx context.Context, out filament.StreamRecordSi
 	}
 	defer tracker.Close()
 	ended := func() bool { return tracker.Requested() || s.awaited || (yields && (s.pace.reached || s.drained())) }
-	for s.opts.Decoder.InTransaction() || !ended() {
+	guard, _ := s.opts.Decoder.(LogReadGuard)
+	if guard != nil {
+		defer guard.EndRead()
+	}
+	for s.opts.Decoder.InTransaction() || (guard != nil && guard.HoldCut()) || !ended() {
 		select {
 		case <-ctx.Done():
 			return end, ctx.Err()

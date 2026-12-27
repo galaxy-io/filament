@@ -10,7 +10,7 @@ import (
 )
 
 const listResources = `-- name: ListResources :many
-SELECT run_id, resource_name, tenant_id, status, records, bytes, coalesce(error, '') AS error
+SELECT run_id, resource_name, tenant_id, status, records, bytes, coalesce(error, '') AS error, coalesce(conformance, '') AS conformance
 FROM run_resource_states WHERE tenant_id = ?1 AND run_id = ?2 ORDER BY resource_name
 `
 
@@ -27,6 +27,7 @@ type ListResourcesRow struct {
 	Records      int64
 	Bytes        int64
 	Error        string
+	Conformance  string
 }
 
 func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) ([]*ListResourcesRow, error) {
@@ -46,6 +47,7 @@ func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) ([
 			&i.Records,
 			&i.Bytes,
 			&i.Error,
+			&i.Conformance,
 		); err != nil {
 			return nil, err
 		}
@@ -66,6 +68,7 @@ UPDATE run_resource_states SET
     records = CASE WHEN cast(?2 AS boolean) THEN records ELSE 0 END,
     bytes = CASE WHEN cast(?2 AS boolean) THEN bytes ELSE 0 END,
     error = NULL,
+    conformance = CASE WHEN cast(?2 AS boolean) THEN conformance ELSE NULL END,
     updated_at = ?3
 WHERE tenant_id = ?4 AND run_id = ?5
 `
@@ -90,14 +93,15 @@ func (q *Queries) ResetRunResources(ctx context.Context, arg ResetRunResourcesPa
 }
 
 const upsertResource = `-- name: UpsertResource :execrows
-INSERT INTO run_resource_states (run_id, resource_name, tenant_id, status, records, bytes, error, created_at, updated_at)
-SELECT ?1, ?2, ?3, ?4, ?5, ?6, nullif(?7, ''), ?8, ?9
-FROM runs WHERE runs.tenant_id = ?10 AND runs.id = ?11
+INSERT INTO run_resource_states (run_id, resource_name, tenant_id, status, records, bytes, error, conformance, created_at, updated_at)
+SELECT ?1, ?2, ?3, ?4, ?5, ?6, nullif(?7, ''), nullif(?8, ''), ?9, ?10
+FROM runs WHERE runs.tenant_id = ?11 AND runs.id = ?12
 ON CONFLICT (run_id, resource_name) DO UPDATE SET
     status = excluded.status,
     records = excluded.records,
     bytes = excluded.bytes,
     error = excluded.error,
+    conformance = excluded.conformance,
     updated_at = excluded.updated_at
 WHERE run_resource_states.tenant_id = excluded.tenant_id
 `
@@ -110,6 +114,7 @@ type UpsertResourceParams struct {
 	Records      int64
 	Bytes        int64
 	Error        interface{}
+	Conformance  interface{}
 	CreatedAt    int64
 	UpdatedAt    int64
 	RunTenantID  string
@@ -125,6 +130,7 @@ func (q *Queries) UpsertResource(ctx context.Context, arg UpsertResourceParams) 
 		arg.Records,
 		arg.Bytes,
 		arg.Error,
+		arg.Conformance,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.RunTenantID,

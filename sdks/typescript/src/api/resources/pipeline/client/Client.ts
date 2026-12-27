@@ -348,8 +348,6 @@ export class PipelineClient {
     }
 
     /**
-     * Runs; compile + submit a pipeline, then list / snapshot / signal.
-     *
      * @param {Filament.IngestionV1RunPipelineRequest} request
      * @param {PipelineClient.RequestOptions} requestOptions - Request-specific configuration.
      *

@@ -45,6 +45,8 @@ class RawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
+        disable_conformance: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1CreatePipelineResponse]:
         """
@@ -71,6 +73,14 @@ class RawPipelineClient:
         fail_on_error : typing.Optional[bool]
             Defaults to false, which isolates resource failures in bounded runs.
 
+        graph : typing.Optional[IngestionV1PipelineGraph]
+            graph is the first version, saved with the pipeline so a caller who may
+             create but not update a pipeline is never left with an empty one. Omit it
+             to create the pipeline with no version.
+
+        disable_conformance : typing.Optional[bool]
+            Defaults to false, which fits values to the sink's types and counts them.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -93,6 +103,10 @@ class RawPipelineClient:
                 ),
                 "executionMode": execution_mode,
                 "failOnError": fail_on_error,
+                "graph": convert_and_respect_annotation_metadata(
+                    object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
+                ),
+                "disableConformance": disable_conformance,
             },
             headers={
                 "content-type": "application/json",
@@ -335,11 +349,10 @@ class RawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         resync_resources: typing.Optional[typing.Sequence[str]] = OMIT,
         resources: typing.Optional[typing.Sequence[str]] = OMIT,
+        new_generation_tokens: typing.Optional[typing.Sequence[str]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1RunPipelineResponse]:
         """
-        Runs; compile + submit a pipeline, then list / snapshot / signal.
-
         Parameters
         ----------
         connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
@@ -373,6 +386,9 @@ class RawPipelineClient:
              routed resource. A continuous run, or a change-stream route named in part,
              always runs all of its resources, so such a subset is rejected.
 
+        new_generation_tokens : typing.Optional[typing.Sequence[str]]
+            Confirms the exact generation changes returned by a previous failed precondition.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -395,6 +411,7 @@ class RawPipelineClient:
                 ),
                 "resyncResources": resync_resources,
                 "resources": resources,
+                "newGenerationTokens": new_generation_tokens,
             },
             headers={
                 "content-type": "application/json",
@@ -432,6 +449,7 @@ class RawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        disable_conformance: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1UpdatePipelineResponse]:
         """
@@ -454,6 +472,9 @@ class RawPipelineClient:
         fail_on_error : typing.Optional[bool]
             Omit to preserve the saved setting.
 
+        disable_conformance : typing.Optional[bool]
+            Omit to preserve the saved setting.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -474,6 +495,7 @@ class RawPipelineClient:
                 ),
                 "executionMode": execution_mode,
                 "failOnError": fail_on_error,
+                "disableConformance": disable_conformance,
             },
             headers={
                 "content-type": "application/json",
@@ -507,6 +529,7 @@ class RawPipelineClient:
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
+        preview_schema: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1ValidatePipelineResponse]:
         """
@@ -521,6 +544,9 @@ class RawPipelineClient:
 
         execution_mode : typing.Optional[IngestionV1ExecutionMode]
             Unspecified means bounded. Validation and submission must use the same mode.
+
+        preview_schema : typing.Optional[bool]
+            Run a read-only schema probe for a single named edge.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -538,6 +564,7 @@ class RawPipelineClient:
                     object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
                 ),
                 "executionMode": execution_mode,
+                "previewSchema": preview_schema,
             },
             headers={
                 "content-type": "application/json",
@@ -580,6 +607,8 @@ class AsyncRawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
+        disable_conformance: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1CreatePipelineResponse]:
         """
@@ -606,6 +635,14 @@ class AsyncRawPipelineClient:
         fail_on_error : typing.Optional[bool]
             Defaults to false, which isolates resource failures in bounded runs.
 
+        graph : typing.Optional[IngestionV1PipelineGraph]
+            graph is the first version, saved with the pipeline so a caller who may
+             create but not update a pipeline is never left with an empty one. Omit it
+             to create the pipeline with no version.
+
+        disable_conformance : typing.Optional[bool]
+            Defaults to false, which fits values to the sink's types and counts them.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -628,6 +665,10 @@ class AsyncRawPipelineClient:
                 ),
                 "executionMode": execution_mode,
                 "failOnError": fail_on_error,
+                "graph": convert_and_respect_annotation_metadata(
+                    object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
+                ),
+                "disableConformance": disable_conformance,
             },
             headers={
                 "content-type": "application/json",
@@ -870,11 +911,10 @@ class AsyncRawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         resync_resources: typing.Optional[typing.Sequence[str]] = OMIT,
         resources: typing.Optional[typing.Sequence[str]] = OMIT,
+        new_generation_tokens: typing.Optional[typing.Sequence[str]] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1RunPipelineResponse]:
         """
-        Runs; compile + submit a pipeline, then list / snapshot / signal.
-
         Parameters
         ----------
         connect_timeout_ms : typing.Optional[ConnectTimeoutHeader]
@@ -908,6 +948,9 @@ class AsyncRawPipelineClient:
              routed resource. A continuous run, or a change-stream route named in part,
              always runs all of its resources, so such a subset is rejected.
 
+        new_generation_tokens : typing.Optional[typing.Sequence[str]]
+            Confirms the exact generation changes returned by a previous failed precondition.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -930,6 +973,7 @@ class AsyncRawPipelineClient:
                 ),
                 "resyncResources": resync_resources,
                 "resources": resources,
+                "newGenerationTokens": new_generation_tokens,
             },
             headers={
                 "content-type": "application/json",
@@ -967,6 +1011,7 @@ class AsyncRawPipelineClient:
         worker_configuration: typing.Optional[IngestionV1WorkerConfiguration] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
         fail_on_error: typing.Optional[bool] = OMIT,
+        disable_conformance: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1UpdatePipelineResponse]:
         """
@@ -989,6 +1034,9 @@ class AsyncRawPipelineClient:
         fail_on_error : typing.Optional[bool]
             Omit to preserve the saved setting.
 
+        disable_conformance : typing.Optional[bool]
+            Omit to preserve the saved setting.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -1009,6 +1057,7 @@ class AsyncRawPipelineClient:
                 ),
                 "executionMode": execution_mode,
                 "failOnError": fail_on_error,
+                "disableConformance": disable_conformance,
             },
             headers={
                 "content-type": "application/json",
@@ -1042,6 +1091,7 @@ class AsyncRawPipelineClient:
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
         execution_mode: typing.Optional[IngestionV1ExecutionMode] = OMIT,
+        preview_schema: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1ValidatePipelineResponse]:
         """
@@ -1056,6 +1106,9 @@ class AsyncRawPipelineClient:
 
         execution_mode : typing.Optional[IngestionV1ExecutionMode]
             Unspecified means bounded. Validation and submission must use the same mode.
+
+        preview_schema : typing.Optional[bool]
+            Run a read-only schema probe for a single named edge.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1073,6 +1126,7 @@ class AsyncRawPipelineClient:
                     object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
                 ),
                 "executionMode": execution_mode,
+                "previewSchema": preview_schema,
             },
             headers={
                 "content-type": "application/json",

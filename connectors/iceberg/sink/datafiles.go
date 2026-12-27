@@ -413,12 +413,14 @@ func (a *streamedFiles) abort(ctx context.Context) error {
 		return fmt.Errorf("remove uncommitted data files: %w", err)
 	}
 	var errs []error
+	pending := a.files[:0]
 	for _, file := range a.files {
 		if err := fs.Remove(file.FilePath()); err != nil {
+			pending = append(pending, file)
 			errs = append(errs, fmt.Errorf("remove uncommitted data file %s: %w", file.FilePath(), err))
 		}
 	}
-	a.files = nil
+	a.files = pending
 	return errors.Join(errs...)
 }
 

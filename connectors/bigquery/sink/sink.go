@@ -50,9 +50,13 @@ type Sink struct {
 	uploads                    *semaphore.Weighted
 	setups                     *semaphore.Weighted
 	workers                    sync.WaitGroup
-	sealed                     atomic.Bool
+	sealed, committing         atomic.Bool
 	errMu                      sync.Mutex
 	err                        error
+	// lifecycle records failures confined to one table; err above remains the
+	// session failure. isolate is set when the run isolates resource failures.
+	lifecycle *sinkstate.Lifecycle
+	isolate   bool
 }
 
 // New returns an unopened BigQuery sink.
@@ -144,16 +148,25 @@ func (s *Sink) initialize(ctx context.Context, run filament.RunSpec) {
 	// drains accepted writes with its own context; Abort explicitly cancels them.
 	s.ctx, s.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	s.sealed.Store(false)
+	s.committing.Store(false)
 	s.err = nil
+	// Every table has its own stage, stream and publication, so one table's
+	// failure can always be contained when the run asks for it.
+	s.isolate = run.Options.IsolateResourceFailures
+	s.lifecycle = new(sinkstate.Lifecycle)
+	s.lifecycle.Open()
+	_ = s.lifecycle.MarkBegun() // a fresh lifecycle always admits its first write
 }
 
 // Commit joins all uploads before publishing any table. Checkpoints must stay
 // pending until every publication succeeds. Publication is atomic per table,
-// not across the whole dataset.
+// not across the whole dataset. Tables discarded by AbortResource are never
+// published.
 func (s *Sink) Commit(ctx context.Context) error {
 	if s.client == nil {
 		return fmt.Errorf("bigquery sink: commit before open")
 	}
+	s.committing.Store(true)
 	stop := context.AfterFunc(ctx, s.cancel)
 	defer stop()
 	s.seal()
@@ -164,9 +177,13 @@ func (s *Sink) Commit(ctx context.Context) error {
 	if err := s.failure(); err != nil {
 		return err
 	}
+	tables, err := s.publishable()
+	if err != nil {
+		return err
+	}
 	group, commitCtx := errgroup.WithContext(ctx)
 	group.SetLimit(uploadConcurrency)
-	for _, state := range s.orderedTables() {
+	for _, state := range tables {
 		group.Go(func() error {
 			if err := s.publish(commitCtx, state); err != nil {
 				return fmt.Errorf("bigquery sink: publish %s: %w", state.definition.name, err)
@@ -211,6 +228,9 @@ func (s *Sink) fail(err error) {
 		s.cancel()
 	}
 	s.errMu.Unlock()
+	if s.lifecycle != nil {
+		s.lifecycle.Fail(err)
+	}
 }
 
 func (s *Sink) modeFor(resource string) filament.WriteMode {

@@ -186,6 +186,12 @@ func ReadDate(text []byte) (days int64, rest []byte, err error) {
 // minute and second 0-59, so an impossible time is an error, never a
 // rollover into the next hour.
 func ReadTimeOfDay(text []byte) (us int64, rest []byte, err error) {
+	return ReadDuration(text, 23)
+}
+
+// ReadDuration reads an unsigned H:MM:SS value with up to three hour digits
+// and an optional fractional second. The caller supplies the hour limit.
+func ReadDuration(text []byte, maxHour int64) (us int64, rest []byte, err error) {
 	n := 0
 	for n < len(text) && n < 3 && text[n] >= '0' && text[n] <= '9' {
 		n++
@@ -202,7 +208,7 @@ func ReadTimeOfDay(text []byte) (us int64, rest []byte, err error) {
 	if !ok {
 		return 0, nil, ErrBadDate
 	}
-	if h > 23 || m > 59 || s > 59 {
+	if h > maxHour || m > 59 || s > 59 {
 		return 0, nil, ErrBadDate
 	}
 	us = h*MicrosPerHour + m*MicrosPerMinute + s*MicrosPerSecond

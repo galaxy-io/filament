@@ -28,7 +28,7 @@ Four binaries under `cmd/` share one wiring layer in `cmd/internal/`. Each `main
 
 - `cmd/server` serves the ConnectRPC API and the embedded UI, persists pipelines and runs, and publishes `run.requested` facts. It never executes a run. `-migrate` applies datastore migrations and exits.
 - `cmd/control-plane` is the orchestration loop. It fires schedules, dispatches requested runs, reaps stale ones, and folds worker facts back into the datastore. Its modules live in `internal/modules/` (`tracker`, `dispatch`, `scheduler`, `reaper`, `notifier`, `streamsupervisor`). Run exactly one replica.
-- `cmd/worker` executes one already persisted run and exits. It learns its assignment from `RUN_ID`, `TENANT_ID` and, for continuous runs, `EXECUTION_ID`. Everything else arrives through the worker Secret and ConfigMap. It gets no Kubernetes service-account token.
+- `cmd/worker` executes one already persisted run and exits. It learns its assignment from `RUN_ID`, `TENANT_ID` and, for continuous runs, `EXECUTION_ID`. Everything else arrives through the worker Secret and ConfigMap. It gets no token for the Kubernetes API, only an Alchemy-audience token when `K8S_WORKER_ALCHEMY_TOKEN_AUDIENCE` is set.
 - `cmd/standalone` runs the whole stack in one process over SQLite and embedded NATS, composed by `app/`. It is the CLI's local engine: the CLI starts it per command or attaches to the one `filament up` started, and runs untracked inline runs through `standalone run`. The CLI itself links no connectors. `cmd/server` does not use `app/`.
 
 `DISPATCH_MODE` picks the dispatcher in `cmd/internal/dispatch`. `kubernetes` (the default) creates one batch Job per run through `internal/modules/dispatch/k8s`, configured by the `K8S_*` variables in its `config.go`. `inproc` runs the engine inside the control plane, which is what `just control-plane` and `just dev` use.
@@ -49,7 +49,7 @@ Four binaries under `cmd/` share one wiring layer in `cmd/internal/`. Each `main
 - `filament.DataStore` in `infra.go` is the store contract. Optional capabilities such as schedules, metrics and continuous runs are separate interfaces found by type assertion. Postgres and SQLite each have `queries/*.sql` compiled by sqlc into `sqlcgen/`. Do not edit generated code.
 - Migrations are goose files under `datastore/{postgres,sqlite}/migrations`. The Postgres schema is deployed, so never edit a shipped migration. Append a new numbered file.
 - Secrets resolve through `secret/`. The datastore-backed provider is the default and needs `ENCRYPTION_KEY`. AWS and GCP providers are separate modules selected by `SECRET_PROVIDER`.
-- Identity is optional. `AUTH_PROVIDER` unset means every request uses the default tenant. The Zitadel and Keycloak providers come from `github.com/galaxy-io/modules/identity`. The header-trust proxy authenticator is `identity/proxy`.
+- Identity is optional. `AUTH_PROVIDER` unset means every request uses the default tenant. The Zitadel and Keycloak providers come from `github.com/galaxy-io/modules/identity`. The proxy provider, which verifies a gateway's signed assertions, comes from the same module.
 
 ## Runtime configuration
 

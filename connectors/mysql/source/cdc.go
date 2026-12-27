@@ -592,17 +592,21 @@ func (d *rowDecoder) appendBinlogRow(w arrowbatch.RowWriter, row []any, tableMap
 			continue
 		}
 		var text []byte
-		switch {
-		case t.fixedBinary > 0:
-			b := valueBytes(row[i])
-			text = padBinary(b, d.binlogBinaryWidth(i, t.fixedBinary, tableMap))
-		case t.binlog != nil:
-			var err error
-			if text, err = t.binlog(row[i]); err != nil {
-				return fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)
+		if raw, ok := row[i].(snapshotField); ok {
+			text = raw
+		} else {
+			switch {
+			case t.fixedBinary > 0:
+				b := valueBytes(row[i])
+				text = padBinary(b, d.binlogBinaryWidth(i, t.fixedBinary, tableMap))
+			case t.binlog != nil:
+				var err error
+				if text, err = t.binlog(row[i]); err != nil {
+					return fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)
+				}
+			default:
+				text = valueBytes(row[i])
 			}
-		default:
-			text = valueBytes(row[i])
 		}
 		if err := t.parse(w, text); err != nil {
 			return fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)
@@ -695,8 +699,12 @@ func valueBytes(v any) []byte {
 // masterPosition reads the server's current binlog write position. MySQL 8.2
 // renamed the statement; try the new spelling first.
 func (s *Source) masterPosition(ctx context.Context) (gomysql.Position, error) {
+	return binlogEnd(ctx, s.db)
+}
+
+func binlogEnd(ctx context.Context, q querier) (gomysql.Position, error) {
 	for _, stmt := range []string{"SHOW BINARY LOG STATUS", "SHOW MASTER STATUS"} {
-		rows, err := s.db.QueryContext(ctx, stmt)
+		rows, err := q.QueryContext(ctx, stmt)
 		if err != nil {
 			continue
 		}

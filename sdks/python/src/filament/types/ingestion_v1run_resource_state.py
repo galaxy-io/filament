@@ -6,6 +6,7 @@ import pydantic
 import typing_extensions
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from ..core.serialization import FieldMetadata
+from .ingestion_v1conformed_values import IngestionV1ConformedValues
 from .ingestion_v1run_status import IngestionV1RunStatus
 
 
@@ -21,6 +22,23 @@ class IngestionV1RunResourceState(UniversalBaseModel):
     records: typing.Optional[str] = None
     bytes: typing.Optional[str] = None
     error: typing.Optional[str] = None
+    altered_values: typing_extensions.Annotated[
+        typing.Optional[str],
+        FieldMetadata(alias="alteredValues"),
+        pydantic.Field(
+            alias="alteredValues",
+            description="altered_values counts the values changed to fit the sink's types. It is\n a distinct count. One value may appear under several rules.",
+        ),
+    ] = None
+    """
+    altered_values counts the values changed to fit the sink's types. It is
+     a distinct count. One value may appear under several rules.
+    """
+
+    conformed: typing.Optional[typing.List[IngestionV1ConformedValues]] = pydantic.Field(default=None)
+    """
+    conformed breaks altered_values down by column and rule.
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

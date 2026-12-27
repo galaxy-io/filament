@@ -42,6 +42,7 @@ func (c *Connector) extract(ctx context.Context, sink recordSink, opts extractOp
 	c.resetParentPagination()
 	c.mu.Lock()
 	c.parentRecords = make(map[string][]Capture)
+	c.childWatermarks = make(map[string]*childWatermark)
 	c.mu.Unlock()
 
 	requests, err := requestResources(c.manifest.Resources, opts.Resources)
@@ -174,8 +175,7 @@ func (c *Connector) extractChildResource(ctx context.Context, res manifest.Resou
 	if err := g.Wait(); err != nil {
 		return err
 	}
-
-	return nil
+	return c.commitChildWatermark(res, sink)
 }
 
 // A captured null path parameter cannot address a child resource. Keep the
@@ -279,7 +279,7 @@ func (c *Connector) newTracker(res manifest.Resource, stateResource string) (*in
 	}
 	spec := *res.Incremental
 	if field, ok := manifest.IncrementalCursorField(res); ok {
-		spec.CursorPath = field.Path
+		spec.CursorPath, spec.CursorUnit = field.Path, field.Unit
 	}
 	if lookback, ok := c.incrementalLookbacks[stateResource]; ok {
 		spec.OverlapSeconds = lookback

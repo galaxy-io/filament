@@ -43,6 +43,17 @@ The sink advertises `full_replace` and `full_append`. See
 [replication modes](/pages/guides/concepts/replication-modes). Since stdout
 has no state to replace, both modes print the same stream.
 
+## Where to find local output
+
+For an inline run such as `filament run --source-connector sample
+--sink-connector stdout --resources users --write-mode replace`, the rows go
+to the CLI's standard output. Redirect that output to a file to capture it.
+
+For a saved pipeline run such as `filament run my-pipeline`, the local engine
+writes the rows and receipt to `engine.log` in its state directory
+(`~/.config/filament/engine.log` by default). The log also contains engine
+messages. Redirecting the CLI's standard output does not capture those rows.
+
 ## Go deeper
 
 <AccordionGroup>

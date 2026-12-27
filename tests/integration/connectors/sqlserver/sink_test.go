@@ -16,6 +16,7 @@ import (
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/conform"
 	sink "github.com/galaxy-io/filament/connectors/sqlserver/sink"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/tests/internal/testutil"
@@ -126,6 +127,116 @@ func TestSQLServerSink(t *testing.T) {
 		return s.EnsureSchema(ctx, resource, schema)
 	}
 
+	t.Run("column code pages and CLR metadata", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+		CREATE TABLE landing.code_pages (
+			place geography NULL,
+			west varchar(20) COLLATE Latin1_General_100_CI_AS NULL,
+			unicode_text varchar(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NULL,
+			east varchar(3) COLLATE Japanese_CI_AS NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "code_pages", Fields: []rowmodel.Field{
+			{Name: "west", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "unicode_text", Logical: rowmodel.LogicalString, Nullable: true},
+			{Name: "east", Logical: rowmodel.LogicalString, Nullable: true},
+		}}
+		s, _ := open(t, filament.IngestionFullAppend, model.Resource, model)
+		live, err := s.DestinationColumns(ctx, model.Resource)
+		if err != nil || len(live.Fields) != 4 {
+			t.Fatalf("columns: %v %v", live, err)
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := strings.Repeat("é", 20)
+		raw := testutil.BuildBatch(model.Resource, model, [][]any{{v, v, "日本"}, {"日", "x", "a日"}}, nil)
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if len(changes) != 3 || out.Column(0).ValueStr(0) != v || !out.Column(0).IsNull(1) || out.Column(1).ValueStr(0) != strings.Repeat("é", 10) || out.Column(2).ValueStr(0) != "日" || out.Column(2).ValueStr(1) != "a日" {
+			t.Fatalf("code pages: %v %v", out, changes)
+		}
+	})
+
+	t.Run("legacy text code page", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+		CREATE TABLE landing.legacy_text (note text COLLATE Latin1_General_100_CI_AS NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "legacy_text", Fields: []rowmodel.Field{{Name: "note", Logical: rowmodel.LogicalString, Nullable: true}}}
+		s, policy := open(t, filament.IngestionFullAppend, model.Resource, model)
+		live, err := s.DestinationColumns(ctx, model.Resource)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := strings.Repeat("é", 40)
+		raw := testutil.BuildBatch(model.Resource, model, [][]any{{v}, {"日"}}, nil)
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := raw.WithRows(out)
+		if len(changes) != 1 || changes[0].Rule != conform.RuleTextEncoding || changes[0].Action != conform.ActionNull || changes[0].Values != 1 {
+			batch.Release()
+			t.Fatal(changes)
+		}
+		if err := apply(t, s, policy, batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		var nulls int
+		if err := ms.DB.QueryRowContext(ctx, `SELECT MAX(CONVERT(nvarchar(max),note)),SUM(CASE WHEN note IS NULL THEN 1 ELSE 0 END) FROM landing.legacy_text`).Scan(&got, &nulls); err != nil {
+			t.Fatal(err)
+		}
+		if got != v || nulls != 1 {
+			t.Fatalf("value %q, nulls %d", got, nulls)
+		}
+	})
+
+	t.Run("legacy datetime bounds", func(t *testing.T) {
+		if _, err := ms.DB.ExecContext(ctx, `IF SCHEMA_ID('landing') IS NULL EXEC('CREATE SCHEMA landing');
+		CREATE TABLE landing.legacy_dates (dt datetime NULL, sm smalldatetime NULL)`); err != nil {
+			t.Fatal(err)
+		}
+		model := rowmodel.Schema{Resource: "legacy_dates", Fields: []rowmodel.Field{
+			{Name: "dt", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+			{Name: "sm", Logical: rowmodel.LogicalTimestamp, Nullable: true},
+		}}
+		s, _ := open(t, filament.IngestionFullAppend, model.Resource, model)
+		live, err := s.DestinationColumns(ctx, model.Resource)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := conform.Compile(model, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := func(year int) int64 { return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro() }
+		raw := testutil.BuildBatch(model.Resource, model, [][]any{{start(1), start(1899)}, {start(1753), start(1900)}, {start(9999), start(2080)}}, nil)
+		defer raw.Release()
+		out, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Release()
+		if len(changes) != 2 || !out.Column(0).IsNull(0) || out.Column(0).NullN() != 1 || !out.Column(1).IsValid(1) || out.Column(1).NullN() != 2 {
+			t.Fatalf("legacy dates: %v %v", out, changes)
+		}
+	})
+
 	t.Run("every type round trips", func(t *testing.T) {
 		s, policy := open(t, filament.IngestionFullReplace, "types", sinkTypesSchema)
 		at := time.Date(2026, 8, 1, 12, 34, 56, 123456000, time.UTC).UnixMicro()
@@ -139,7 +250,26 @@ func TestSQLServerSink(t *testing.T) {
 			},
 			{int64(2), nil, nil, nil, nil, math.NaN(), nil, nil, nil, nil, int32(-800000), nil, int64(math.MaxInt64), nil, nil, nil},
 		}
-		if err := apply(t, s, policy, testutil.BuildBatch("types", sinkTypesSchema, rows, nil)); err != nil {
+		live, err := s.DestinationColumns(ctx, "types")
+		if err != nil || !slices.Equal(live.PrimaryKey, []string{"id"}) {
+			t.Fatalf("live columns: %+v, %v", live, err)
+		}
+		plan, err := conform.Compile(sinkTypesSchema, conform.Profile{}, s.Spec().Types, conform.WithColumns(live))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := testutil.BuildBatch("types", sinkTypesSchema, rows, nil)
+		defer raw.Release()
+		fitted, changes, err := plan.Apply(nil, raw.Rows())
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := raw.WithRows(fitted)
+		if len(changes) != 3 {
+			batch.Release()
+			t.Fatalf("expected float, date and timestamp changes, got %v", changes)
+		}
+		if err := apply(t, s, policy, batch); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Commit(ctx); err != nil {

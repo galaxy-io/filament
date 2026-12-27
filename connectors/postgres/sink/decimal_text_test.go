@@ -10,6 +10,26 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 )
 
+func TestCopierReusesEquivalentSchemas(t *testing.T) {
+	tbl := table{idents: []string{`"v"`}, types: []string{"text"}}
+	var first *copier
+	for range 100 {
+		schema := arrow.NewSchema([]arrow.Field{{Name: "v", Type: arrow.BinaryTypes.String}}, nil)
+		builder := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+		rows := builder.NewRecordBatch()
+		builder.Release()
+		c, err := tbl.copierFor(rows)
+		rows.Release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first != nil && first != c {
+			t.Fatal("rebuilt renderer for equivalent schema")
+		}
+		first = c
+	}
+}
+
 func TestCopierDecimalText(t *testing.T) {
 	tests := []struct {
 		name  string

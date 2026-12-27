@@ -55,6 +55,9 @@ const (
 	WorkerServiceDiscoverProcedure = "/worker.v1.WorkerService/Discover"
 	// WorkerServiceInspectProcedure is the fully-qualified name of the WorkerService's Inspect RPC.
 	WorkerServiceInspectProcedure = "/worker.v1.WorkerService/Inspect"
+	// WorkerServicePreviewSchemaProcedure is the fully-qualified name of the WorkerService's
+	// PreviewSchema RPC.
+	WorkerServicePreviewSchemaProcedure = "/worker.v1.WorkerService/PreviewSchema"
 	// WorkerServicePlanReplicationStreamProcedure is the fully-qualified name of the WorkerService's
 	// PlanReplicationStream RPC.
 	WorkerServicePlanReplicationStreamProcedure = "/worker.v1.WorkerService/PlanReplicationStream"
@@ -72,6 +75,7 @@ type WorkerServiceClient interface {
 	Discover(context.Context, *connect.Request[v1.DiscoverRequest]) (*connect.Response[v1.DiscoverResponse], error)
 	// Inspect configures a source and reports keys and columns per resource.
 	Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error)
+	PreviewSchema(context.Context, *connect.Request[v1.PreviewSchemaRequest]) (*connect.Response[v1.PreviewSchemaResponse], error)
 	// PlanReplicationStream asks a source to plan its external consumer.
 	PlanReplicationStream(context.Context, *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error)
 }
@@ -117,6 +121,12 @@ func NewWorkerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(workerServiceMethods.ByName("Inspect")),
 			connect.WithClientOptions(opts...),
 		),
+		previewSchema: connect.NewClient[v1.PreviewSchemaRequest, v1.PreviewSchemaResponse](
+			httpClient,
+			baseURL+WorkerServicePreviewSchemaProcedure,
+			connect.WithSchema(workerServiceMethods.ByName("PreviewSchema")),
+			connect.WithClientOptions(opts...),
+		),
 		planReplicationStream: connect.NewClient[v1.PlanReplicationStreamRequest, v1.PlanReplicationStreamResponse](
 			httpClient,
 			baseURL+WorkerServicePlanReplicationStreamProcedure,
@@ -133,6 +143,7 @@ type workerServiceClient struct {
 	testConnection        *connect.Client[v1.TestConnectionRequest, v1.TestConnectionResponse]
 	discover              *connect.Client[v1.DiscoverRequest, v1.DiscoverResponse]
 	inspect               *connect.Client[v1.InspectRequest, v1.InspectResponse]
+	previewSchema         *connect.Client[v1.PreviewSchemaRequest, v1.PreviewSchemaResponse]
 	planReplicationStream *connect.Client[v1.PlanReplicationStreamRequest, v1.PlanReplicationStreamResponse]
 }
 
@@ -161,6 +172,11 @@ func (c *workerServiceClient) Inspect(ctx context.Context, req *connect.Request[
 	return c.inspect.CallUnary(ctx, req)
 }
 
+// PreviewSchema calls worker.v1.WorkerService.PreviewSchema.
+func (c *workerServiceClient) PreviewSchema(ctx context.Context, req *connect.Request[v1.PreviewSchemaRequest]) (*connect.Response[v1.PreviewSchemaResponse], error) {
+	return c.previewSchema.CallUnary(ctx, req)
+}
+
 // PlanReplicationStream calls worker.v1.WorkerService.PlanReplicationStream.
 func (c *workerServiceClient) PlanReplicationStream(ctx context.Context, req *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error) {
 	return c.planReplicationStream.CallUnary(ctx, req)
@@ -178,6 +194,7 @@ type WorkerServiceHandler interface {
 	Discover(context.Context, *connect.Request[v1.DiscoverRequest]) (*connect.Response[v1.DiscoverResponse], error)
 	// Inspect configures a source and reports keys and columns per resource.
 	Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error)
+	PreviewSchema(context.Context, *connect.Request[v1.PreviewSchemaRequest]) (*connect.Response[v1.PreviewSchemaResponse], error)
 	// PlanReplicationStream asks a source to plan its external consumer.
 	PlanReplicationStream(context.Context, *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error)
 }
@@ -219,6 +236,12 @@ func NewWorkerServiceHandler(svc WorkerServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(workerServiceMethods.ByName("Inspect")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workerServicePreviewSchemaHandler := connect.NewUnaryHandler(
+		WorkerServicePreviewSchemaProcedure,
+		svc.PreviewSchema,
+		connect.WithSchema(workerServiceMethods.ByName("PreviewSchema")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workerServicePlanReplicationStreamHandler := connect.NewUnaryHandler(
 		WorkerServicePlanReplicationStreamProcedure,
 		svc.PlanReplicationStream,
@@ -237,6 +260,8 @@ func NewWorkerServiceHandler(svc WorkerServiceHandler, opts ...connect.HandlerOp
 			workerServiceDiscoverHandler.ServeHTTP(w, r)
 		case WorkerServiceInspectProcedure:
 			workerServiceInspectHandler.ServeHTTP(w, r)
+		case WorkerServicePreviewSchemaProcedure:
+			workerServicePreviewSchemaHandler.ServeHTTP(w, r)
 		case WorkerServicePlanReplicationStreamProcedure:
 			workerServicePlanReplicationStreamHandler.ServeHTTP(w, r)
 		default:
@@ -266,6 +291,10 @@ func (UnimplementedWorkerServiceHandler) Discover(context.Context, *connect.Requ
 
 func (UnimplementedWorkerServiceHandler) Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("worker.v1.WorkerService.Inspect is not implemented"))
+}
+
+func (UnimplementedWorkerServiceHandler) PreviewSchema(context.Context, *connect.Request[v1.PreviewSchemaRequest]) (*connect.Response[v1.PreviewSchemaResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("worker.v1.WorkerService.PreviewSchema is not implemented"))
 }
 
 func (UnimplementedWorkerServiceHandler) PlanReplicationStream(context.Context, *connect.Request[v1.PlanReplicationStreamRequest]) (*connect.Response[v1.PlanReplicationStreamResponse], error) {

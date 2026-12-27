@@ -12,6 +12,8 @@ message ValidatePipelineRequest {
   PipelineGraph graph = 1;
   // Unspecified means bounded. Validation and submission must use the same mode.
   ExecutionMode execution_mode = 2;
+  // Run a read-only schema probe for a single named edge.
+  bool preview_schema = 3;
 }
 
 enum RequirementKind {
@@ -78,6 +80,8 @@ message EdgeValidation {
   WriteMode effective_write_mode = 10;
   ExecutionMode effective_execution_mode = 11;
   repeated ExecutionMode supported_execution_modes = 12;
+  repeated string schema_preview = 13;
+  string schema_preview_error = 14;
 }
 
 message ValidatePipelineResponse {

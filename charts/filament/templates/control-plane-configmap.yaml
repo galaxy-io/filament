@@ -41,8 +41,9 @@ data:
   # Alchemy
   {{- with .Values.alchemy.serverUrl | default .Values.galaxy.productUrls.alchemy }}
   GALAXY_ALCHEMY_SERVER_URL: {{ . | quote }}
-  {{- if $.Values.auth.enabled }}
-  AUTH_PROVIDER: {{ $.Values.auth.type | quote }}
+  {{- if include "filament.alchemyToken.enabled" $ }}
+  GALAXY_ALCHEMY_TOKEN_FILE: /var/run/secrets/alchemy/token
+  K8S_WORKER_ALCHEMY_TOKEN_AUDIENCE: {{ $.Values.alchemy.tokenAudience | quote }}
   {{- end }}
   {{- with $.Values.alchemy.batchMaxBytes }}
   ALCHEMY_BATCH_MAX_BYTES: {{ . | int64 | quote }}

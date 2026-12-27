@@ -129,6 +129,12 @@ const (
 	// IngestionServiceDeletePipelineNotifierProcedure is the fully-qualified name of the
 	// IngestionService's DeletePipelineNotifier RPC.
 	IngestionServiceDeletePipelineNotifierProcedure = "/ingestion.v1.IngestionService/DeletePipelineNotifier"
+	// IngestionServiceCheckPipelineSchemaProcedure is the fully-qualified name of the
+	// IngestionService's CheckPipelineSchema RPC.
+	IngestionServiceCheckPipelineSchemaProcedure = "/ingestion.v1.IngestionService/CheckPipelineSchema"
+	// IngestionServiceListSchemaReviewsProcedure is the fully-qualified name of the IngestionService's
+	// ListSchemaReviews RPC.
+	IngestionServiceListSchemaReviewsProcedure = "/ingestion.v1.IngestionService/ListSchemaReviews"
 	// IngestionServiceRunPipelineProcedure is the fully-qualified name of the IngestionService's
 	// RunPipeline RPC.
 	IngestionServiceRunPipelineProcedure = "/ingestion.v1.IngestionService/RunPipeline"
@@ -194,6 +200,8 @@ type IngestionServiceClient interface {
 	ListPipelineNotifiers(context.Context, *connect.Request[v1.ListPipelineNotifiersRequest]) (*connect.Response[v1.ListPipelineNotifiersResponse], error)
 	DeletePipelineNotifier(context.Context, *connect.Request[v1.DeletePipelineNotifierRequest]) (*connect.Response[v1.DeletePipelineNotifierResponse], error)
 	// Runs; compile + submit a pipeline, then list / snapshot / signal.
+	CheckPipelineSchema(context.Context, *connect.Request[v1.CheckPipelineSchemaRequest]) (*connect.Response[v1.CheckPipelineSchemaResponse], error)
+	ListSchemaReviews(context.Context, *connect.Request[v1.ListSchemaReviewsRequest]) (*connect.Response[v1.ListSchemaReviewsResponse], error)
 	RunPipeline(context.Context, *connect.Request[v1.RunPipelineRequest]) (*connect.Response[v1.RunPipelineResponse], error)
 	ListRuns(context.Context, *connect.Request[v1.ListRunsRequest]) (*connect.Response[v1.ListRunsResponse], error)
 	GetRun(context.Context, *connect.Request[v1.GetRunRequest]) (*connect.Response[v1.GetRunResponse], error)
@@ -407,6 +415,18 @@ func NewIngestionServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(ingestionServiceMethods.ByName("DeletePipelineNotifier")),
 			connect.WithClientOptions(opts...),
 		),
+		checkPipelineSchema: connect.NewClient[v1.CheckPipelineSchemaRequest, v1.CheckPipelineSchemaResponse](
+			httpClient,
+			baseURL+IngestionServiceCheckPipelineSchemaProcedure,
+			connect.WithSchema(ingestionServiceMethods.ByName("CheckPipelineSchema")),
+			connect.WithClientOptions(opts...),
+		),
+		listSchemaReviews: connect.NewClient[v1.ListSchemaReviewsRequest, v1.ListSchemaReviewsResponse](
+			httpClient,
+			baseURL+IngestionServiceListSchemaReviewsProcedure,
+			connect.WithSchema(ingestionServiceMethods.ByName("ListSchemaReviews")),
+			connect.WithClientOptions(opts...),
+		),
 		runPipeline: connect.NewClient[v1.RunPipelineRequest, v1.RunPipelineResponse](
 			httpClient,
 			baseURL+IngestionServiceRunPipelineProcedure,
@@ -480,6 +500,8 @@ type ingestionServiceClient struct {
 	updatePipelineNotifier *connect.Client[v1.UpdatePipelineNotifierRequest, v1.UpdatePipelineNotifierResponse]
 	listPipelineNotifiers  *connect.Client[v1.ListPipelineNotifiersRequest, v1.ListPipelineNotifiersResponse]
 	deletePipelineNotifier *connect.Client[v1.DeletePipelineNotifierRequest, v1.DeletePipelineNotifierResponse]
+	checkPipelineSchema    *connect.Client[v1.CheckPipelineSchemaRequest, v1.CheckPipelineSchemaResponse]
+	listSchemaReviews      *connect.Client[v1.ListSchemaReviewsRequest, v1.ListSchemaReviewsResponse]
 	runPipeline            *connect.Client[v1.RunPipelineRequest, v1.RunPipelineResponse]
 	listRuns               *connect.Client[v1.ListRunsRequest, v1.ListRunsResponse]
 	getRun                 *connect.Client[v1.GetRunRequest, v1.GetRunResponse]
@@ -648,6 +670,16 @@ func (c *ingestionServiceClient) DeletePipelineNotifier(ctx context.Context, req
 	return c.deletePipelineNotifier.CallUnary(ctx, req)
 }
 
+// CheckPipelineSchema calls ingestion.v1.IngestionService.CheckPipelineSchema.
+func (c *ingestionServiceClient) CheckPipelineSchema(ctx context.Context, req *connect.Request[v1.CheckPipelineSchemaRequest]) (*connect.Response[v1.CheckPipelineSchemaResponse], error) {
+	return c.checkPipelineSchema.CallUnary(ctx, req)
+}
+
+// ListSchemaReviews calls ingestion.v1.IngestionService.ListSchemaReviews.
+func (c *ingestionServiceClient) ListSchemaReviews(ctx context.Context, req *connect.Request[v1.ListSchemaReviewsRequest]) (*connect.Response[v1.ListSchemaReviewsResponse], error) {
+	return c.listSchemaReviews.CallUnary(ctx, req)
+}
+
 // RunPipeline calls ingestion.v1.IngestionService.RunPipeline.
 func (c *ingestionServiceClient) RunPipeline(ctx context.Context, req *connect.Request[v1.RunPipelineRequest]) (*connect.Response[v1.RunPipelineResponse], error) {
 	return c.runPipeline.CallUnary(ctx, req)
@@ -724,6 +756,8 @@ type IngestionServiceHandler interface {
 	ListPipelineNotifiers(context.Context, *connect.Request[v1.ListPipelineNotifiersRequest]) (*connect.Response[v1.ListPipelineNotifiersResponse], error)
 	DeletePipelineNotifier(context.Context, *connect.Request[v1.DeletePipelineNotifierRequest]) (*connect.Response[v1.DeletePipelineNotifierResponse], error)
 	// Runs; compile + submit a pipeline, then list / snapshot / signal.
+	CheckPipelineSchema(context.Context, *connect.Request[v1.CheckPipelineSchemaRequest]) (*connect.Response[v1.CheckPipelineSchemaResponse], error)
+	ListSchemaReviews(context.Context, *connect.Request[v1.ListSchemaReviewsRequest]) (*connect.Response[v1.ListSchemaReviewsResponse], error)
 	RunPipeline(context.Context, *connect.Request[v1.RunPipelineRequest]) (*connect.Response[v1.RunPipelineResponse], error)
 	ListRuns(context.Context, *connect.Request[v1.ListRunsRequest]) (*connect.Response[v1.ListRunsResponse], error)
 	GetRun(context.Context, *connect.Request[v1.GetRunRequest]) (*connect.Response[v1.GetRunResponse], error)
@@ -933,6 +967,18 @@ func NewIngestionServiceHandler(svc IngestionServiceHandler, opts ...connect.Han
 		connect.WithSchema(ingestionServiceMethods.ByName("DeletePipelineNotifier")),
 		connect.WithHandlerOptions(opts...),
 	)
+	ingestionServiceCheckPipelineSchemaHandler := connect.NewUnaryHandler(
+		IngestionServiceCheckPipelineSchemaProcedure,
+		svc.CheckPipelineSchema,
+		connect.WithSchema(ingestionServiceMethods.ByName("CheckPipelineSchema")),
+		connect.WithHandlerOptions(opts...),
+	)
+	ingestionServiceListSchemaReviewsHandler := connect.NewUnaryHandler(
+		IngestionServiceListSchemaReviewsProcedure,
+		svc.ListSchemaReviews,
+		connect.WithSchema(ingestionServiceMethods.ByName("ListSchemaReviews")),
+		connect.WithHandlerOptions(opts...),
+	)
 	ingestionServiceRunPipelineHandler := connect.NewUnaryHandler(
 		IngestionServiceRunPipelineProcedure,
 		svc.RunPipeline,
@@ -1035,6 +1081,10 @@ func NewIngestionServiceHandler(svc IngestionServiceHandler, opts ...connect.Han
 			ingestionServiceListPipelineNotifiersHandler.ServeHTTP(w, r)
 		case IngestionServiceDeletePipelineNotifierProcedure:
 			ingestionServiceDeletePipelineNotifierHandler.ServeHTTP(w, r)
+		case IngestionServiceCheckPipelineSchemaProcedure:
+			ingestionServiceCheckPipelineSchemaHandler.ServeHTTP(w, r)
+		case IngestionServiceListSchemaReviewsProcedure:
+			ingestionServiceListSchemaReviewsHandler.ServeHTTP(w, r)
 		case IngestionServiceRunPipelineProcedure:
 			ingestionServiceRunPipelineHandler.ServeHTTP(w, r)
 		case IngestionServiceListRunsProcedure:
@@ -1182,6 +1232,14 @@ func (UnimplementedIngestionServiceHandler) ListPipelineNotifiers(context.Contex
 
 func (UnimplementedIngestionServiceHandler) DeletePipelineNotifier(context.Context, *connect.Request[v1.DeletePipelineNotifierRequest]) (*connect.Response[v1.DeletePipelineNotifierResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ingestion.v1.IngestionService.DeletePipelineNotifier is not implemented"))
+}
+
+func (UnimplementedIngestionServiceHandler) CheckPipelineSchema(context.Context, *connect.Request[v1.CheckPipelineSchemaRequest]) (*connect.Response[v1.CheckPipelineSchemaResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ingestion.v1.IngestionService.CheckPipelineSchema is not implemented"))
+}
+
+func (UnimplementedIngestionServiceHandler) ListSchemaReviews(context.Context, *connect.Request[v1.ListSchemaReviewsRequest]) (*connect.Response[v1.ListSchemaReviewsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ingestion.v1.IngestionService.ListSchemaReviews is not implemented"))
 }
 
 func (UnimplementedIngestionServiceHandler) RunPipeline(context.Context, *connect.Request[v1.RunPipelineRequest]) (*connect.Response[v1.RunPipelineResponse], error) {

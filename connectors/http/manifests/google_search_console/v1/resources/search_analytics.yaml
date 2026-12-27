@@ -1,0 +1,296 @@
+resources:
+  # Google requires endDate, so a far date leaves the window open and each run
+  # reads through the latest finalized day. Runs re-read seven days, because
+  # properties and search types finalize at different speeds. One watermark
+  # spans every property, so it is saved only after all are read.
+
+  # Each target resource pairs every verified property with the search types a report accepts.
+  - name: all_type_targets
+    path: /webmasters/v3/sites
+    capture_only: true
+    response:
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#|[#.{siteUrl,"type":!"web"},#.{siteUrl,"type":!"image"},#.{siteUrl,"type":!"video"},#.{siteUrl,"type":!"news"},#.{siteUrl,"type":!"webMultimodal"},#.{siteUrl,"type":!"googleNews"},#.{siteUrl,"type":!"discover"}]|@flatten'
+      cardinality: many
+      pagination: none
+    capture: {site_url: siteUrl, search_type: type}
+
+  # Discover is left out because Google does not document its device breakdown.
+  - name: device_targets
+    path: /webmasters/v3/sites
+    capture_only: true
+    response:
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#|[#.{siteUrl,"type":!"web"},#.{siteUrl,"type":!"image"},#.{siteUrl,"type":!"video"},#.{siteUrl,"type":!"news"},#.{siteUrl,"type":!"webMultimodal"},#.{siteUrl,"type":!"googleNews"}]|@flatten'
+      cardinality: many
+      pagination: none
+    capture: {site_url: siteUrl, search_type: type}
+
+  # Discover and Google News have no queries.
+  - name: query_targets
+    path: /webmasters/v3/sites
+    capture_only: true
+    response:
+      records: '$.siteEntry.#(permissionLevel!="siteUnverifiedUser")#|[#.{siteUrl,"type":!"web"},#.{siteUrl,"type":!"image"},#.{siteUrl,"type":!"video"},#.{siteUrl,"type":!"news"}]|@flatten'
+      cardinality: many
+      pagination: none
+    capture: {site_url: siteUrl, search_type: type}
+
+  # One row per property, search type and day. Clicks and impressions can be summed.
+  - name: search_analytics_by_date
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: all_type_targets
+    primary_key: [site_url, search_type, date]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_by_date.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day and country. Clicks and impressions can be summed.
+  - name: search_analytics_by_country
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: all_type_targets
+    primary_key: [site_url, search_type, date, country]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, country]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_by_country.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      country: {path: keys.1, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day and device. Clicks and impressions can be summed.
+  - name: search_analytics_by_device
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: device_targets
+    primary_key: [site_url, search_type, date, device]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, device]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_by_device.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      device: {path: keys.1, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day and page. Google drops rows at this grain.
+  - name: search_analytics_by_page
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: all_type_targets
+    primary_key: [site_url, search_type, date, page]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, page]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_by_page.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      page: {path: keys.1, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day and query. Google drops rows at this grain.
+  - name: search_analytics_by_query
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: query_targets
+    primary_key: [site_url, search_type, date, query]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, query]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_by_query.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      query: {path: keys.1, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day, query, page, country and device. Google drops rows.
+  - name: search_analytics
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: query_targets
+    primary_key: [site_url, search_type, date, query, page, country, device]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, query, page, country, device]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      query: {path: keys.1, type: string}
+      page: {path: keys.2, type: string}
+      country: {path: keys.3, type: string}
+      device: {path: keys.4, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day, country and device. Clicks and impressions can be summed.
+  - name: search_analytics_site_report
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: device_targets
+    primary_key: [site_url, search_type, date, country, device]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, country, device]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_site_report.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      country: {path: keys.1, type: string}
+      device: {path: keys.2, type: string}
+      raw: {path: $, type: json, mode: remainder}
+
+  # One row per property, search type, day, page, country and device. Google drops rows.
+  - name: search_analytics_page_report
+    path: /webmasters/v3/sites/{{ parent.site_url | url_encode }}/searchAnalytics/query
+    method: POST
+    for_each: device_targets
+    primary_key: [site_url, search_type, date, page, country, device]
+    body:
+      encoding: json
+      template:
+        startDate: "{{ config.start_date }}"
+        endDate: "2099-12-31"
+        type: "{{ parent.search_type }}"
+        dimensions: [date, page, country, device]
+    response:
+      records: $.rows
+      cardinality: many
+    pagination:
+      offset: {offset: body.startRow, limit: body.rowLimit, page_size: 25000}
+    incremental:
+      cursor_field: date
+      checkpoint_key: search_analytics_page_report.date
+      start_param: startDate
+      inject_into: body
+      comparator: time
+      value_date_format: "2006-01-02"
+      overlap_seconds: 604800
+      commit_on_complete: true
+    use_fields: [report]
+    fields:
+      page: {path: keys.1, type: string}
+      country: {path: keys.2, type: string}
+      device: {path: keys.3, type: string}
+      raw: {path: $, type: json, mode: remainder}

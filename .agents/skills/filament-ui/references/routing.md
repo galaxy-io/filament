@@ -208,6 +208,7 @@ Overlays that open from anywhere are search params on the layout route, rendered
 | `flow=EDIT_CONNECTION` + `connectionId` | the edit-connection modal over the drawer |
 | `flow=CREATE_PIPELINE` (+ `sourceId`, `sinkIds`) | the create-pipeline modal, with that source and those sinks selected |
 | `flow=RUN_PIPELINE` + `pipelineId` (+ `resources`, `resyncResources`) | the run modal (custom worker configuration, a resource subset and resyncs) |
+| `flow=REVIEW_SCHEMA` | on a pipeline page, the review modal for its pending schema changes. `PipelinePage` renders it, since approving reloads the canvas |
 | `returnFlow=CREATE_PIPELINE` | on a create-connection flow, success and cancel go back to the pipeline wizard with `sourceId` and `sinkIds`, the new connection added |
 
 A deep link into a flow is a seed. `createFilamentFlowSearch(flow, seed)` in `module/paths.ts` builds the search for one, and hosts import it from `./paths`.

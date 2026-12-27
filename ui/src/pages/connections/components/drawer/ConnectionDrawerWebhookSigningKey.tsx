@@ -26,7 +26,7 @@ import {
 } from "@/pages/connections/components/form/types";
 import { useConnectionWebhookKeyMint } from "@/pages/connections/hooks/useConnectionWebhookKeyMint";
 
-import { getErrorMessage } from "@/utils/errors";
+import { getErrorMessage, mapAccessDeniedError } from "@/utils/errors";
 import { formatTimestamp } from "@/utils/format";
 
 interface ConnectionDrawerWebhookSigningKeyProps {
@@ -55,7 +55,7 @@ const ConnectionDrawerWebhookSigningKey: FC<ConnectionDrawerWebhookSigningKeyPro
         setWebhookSetup({ step: ConnectionFormWebhookStep.REVEAL, reveal });
         callbacks.onSuccess();
       },
-      onError: callbacks.onError,
+      onError: (error) => callbacks.onError(mapAccessDeniedError(error)),
     });
 
   const rotateConfirm = useConfirm<Connection>({

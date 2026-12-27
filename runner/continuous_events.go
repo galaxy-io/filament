@@ -18,7 +18,10 @@ type continuousPipelineEvents struct {
 func (e *continuousPipelineEvents) observe(f events.Fact) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, written := f.Data.(events.BatchWrittenEvent); written {
+	// What an epoch wrote, and what it altered on the way, count only once
+	// the epoch is certified. A replayed epoch would otherwise count twice.
+	switch f.Data.(type) {
+	case events.BatchWrittenEvent, events.BatchConformedEvent:
 		e.pending = append(e.pending, f)
 		return
 	}

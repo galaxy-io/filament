@@ -173,9 +173,11 @@ func (a *oauth2CC) tokenSource(scope template.Scope) (*oauth.Source, error) {
 	return source, nil
 }
 
-// RefreshRejected renews a rejected access token once through the shared store.
+// RefreshRejected renews a rejected access token once through its authenticator.
 func RefreshRejected(ctx context.Context, a Authenticator, rejected string) (bool, error) {
 	switch a := a.(type) {
+	case *jsonLogin:
+		return true, a.refreshRejected(ctx, rejected)
 	case *oauth2CC:
 		a.mu.Lock()
 		source := a.source

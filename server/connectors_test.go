@@ -152,6 +152,38 @@ func TestCanonicalizeDatabaseConnectionConfig(t *testing.T) {
 	})
 }
 
+// Clients may omit a controlling field and rely on its default, so the fields
+// that default activates must survive with their secret refs.
+func TestCanonicalizeKeepsFieldsActiveByDefault(t *testing.T) {
+	schema := filament.ConfigSchema{Fields: []filament.ConfigField{
+		{Name: "ingestion", Type: filament.FieldEnum, Default: "api", Scope: filament.ScopeConnection},
+		{Name: "api_key", Type: filament.FieldSecret, Required: true, Scope: filament.ScopeConnection, VisibleWhen: &filament.FieldCondition{Field: "ingestion", Values: []string{"api", "both"}}},
+	}}
+	const ref = "filament/tenant/connection/id/api_key/v1"
+	for name, test := range map[string]struct {
+		cfg  map[string]any
+		kept bool
+	}{
+		"absent":   {cfg: map[string]any{}, kept: true},
+		"blank":    {cfg: map[string]any{"ingestion": ""}, kept: true},
+		"active":   {cfg: map[string]any{"ingestion": "both"}, kept: true},
+		"inactive": {cfg: map[string]any{"ingestion": "webhooks"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A missing required field is an error only while it is active.
+			if err := validateConfigSchema(schema, filament.NewConfig(test.cfg)); (err != nil) != test.kept {
+				t.Fatalf("validate without api_key = %v, want error %v", err, test.kept)
+			}
+			test.cfg["api_key"] = "value"
+			refs := map[string]string{"api_key": ref}
+			canonicalizeConnectionConfig(schema, test.cfg, refs)
+			if (test.cfg["api_key"] == "value") != test.kept || (refs["api_key"] == ref) != test.kept {
+				t.Fatalf("config = %#v, refs = %#v, want kept %v", test.cfg, refs, test.kept)
+			}
+		})
+	}
+}
+
 func TestGetConnector(t *testing.T) {
 	sources := registry.NewSources()
 	sources.RegisterWithPreview("columns", true, func() filament.Source {

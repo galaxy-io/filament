@@ -1,0 +1,82 @@
+version: 1
+name: azuga
+display_name: Azuga
+description: Fleet management platform that uses GPS tracking, vehicle diagnostics and driver safety data to monitor vehicles and equipment.
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-azuga-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-azuga-light.svg
+api_version: "v3"
+config:
+  username:
+    type: string
+    required: true
+    help: Azuga Fleet username with API access.
+  password:
+    type: secret
+    required: true
+    help: Password for the Fleet account.
+  start_date:
+    type: string
+    scope: pipeline
+    format: date
+    help: First day of the report window, YYYY-MM-DD.
+  end_date:
+    type: string
+    scope: pipeline
+    format: date
+    help: Last day of the report window, YYYY-MM-DD.
+connection:
+  base_url: https://services.azuga.com
+  auth:
+    json_login:
+      login_url: https://auth.azuga.com/azuga-as/oauth2/login/oauthtoken.json?loginType=1
+      body:
+        userName: "{{ config.username }}"
+        password: "{{ config.password }}"
+        # Azuga requires this public client ID for all Fleet integrations.
+        # https://developer.azuga.com/reference/authentication-api
+        clientId: 5decccae0a214939a77411a77eeff8fc
+      refresh_url: https://auth.azuga.com/azuga-as/oauth2/oauthtoken/refresh
+      refresh_method: GET
+      refresh_tokens: {access_token: access_token, refresh_token: refresh_token}
+      refresh_query:
+        userName: "{{ config.username }}"
+        # Azuga requires this public client ID for all Fleet integrations.
+        # https://developer.azuga.com/reference/refresh-token-api
+        clientId: 5decccae0a214939a77411a77eeff8fc
+      token_field: data
+  headers:
+    Accept: application/json
+  # Local timeout and pacing. Azuga publishes quotas for v4 only.
+  timeout_seconds: 90
+  rate_limit:
+    requests_per_second: 1
+    burst: 1
+defaults:
+  method: GET
+  response:
+    error: {path: error, when_present: true}
+field_sets:
+  person:
+    id: {path: id, type: string}
+    user_name: {path: userName, type: string, nullable: true}
+    first_name: {path: firstName, type: string, nullable: true}
+    last_name: {path: lastName, type: string, nullable: true}
+    email: {path: email, type: string, nullable: true}
+    primary_contact_number: {path: primaryContactNumber, type: string, nullable: true}
+    role_id: {path: roleId, type: string, nullable: true}
+    role_name: {path: roleName, type: string, nullable: true}
+    employee_id: {path: employeeId, type: string, nullable: true}
+    user_type_name: {path: userTypeName, type: string, nullable: true}
+    group_ids: {path: groupIds, type: json, nullable: true}
+    vehicle_id: {path: vehicleId, type: string, nullable: true}
+    time_zone: {path: timeZone, type: string, nullable: true}
+    deleted: {path: deleted, type: bool, nullable: true}
+    last_modified_at: {path: lastModifiedAt, type: string, nullable: true}
+discovery:
+  mode: static
+  default_resources: [vehicles, vehicle_types, fuel_types, owner_types, groups, drivers, devices, latest_locations]
+includes:
+  - resources/fleet.yaml
+  - resources/equipment.yaml
+  - resources/administration.yaml
+  - resources/reports.yaml

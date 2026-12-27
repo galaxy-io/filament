@@ -27,8 +27,9 @@ import (
 // from the buffer as their writer consumes them, so a spilled buffer stays on
 // disk through the commit.
 type mutation struct {
-	rb      *recordBuf
-	touched int
+	rb        *recordBuf
+	inherited inheritedFields
+	touched   int
 	// last is a bitmap per buffered batch of the rows that are their key's last.
 	last   [][]byte
 	filter iceberg.BooleanExpression // copy-on-write only
@@ -181,7 +182,11 @@ func (m *mutation) live(ctx context.Context, target *arrow.Schema) iter.Seq2[arr
 		bi := 0
 		err := m.rb.stream(func(rows arrow.RecordBatch, ops []rowmodel.Operation) error {
 			keep := m.mask(bi, int(rows.NumRows()), ops)
+			resolved := m.inherited.batches[bi]
 			bi++
+			if resolved != nil {
+				return m.inherited.live(ctx, rows, keep, resolved, target, yield)
+			}
 			return yieldChunks(ctx, rows, keep, target, yield)
 		})
 		if err != nil && !errors.Is(err, errStopped) {

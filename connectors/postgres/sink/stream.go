@@ -123,6 +123,12 @@ func (t *Sink) Commit(ctx context.Context) error {
 		return err
 	}
 	if !t.transactionalWrites {
+		if err := t.commitReplacements(ctx); err != nil {
+			t.session.lifecycle.Fail(err)
+			return errors.Join(err, t.replacements.finish(ctx))
+		}
+		// Closing the staging session cannot change a confirmed commit.
+		t.session.cleanupErr = errors.Join(t.session.cleanupErr, t.replacements.finish(ctx))
 		return t.session.lifecycle.MarkCommitted()
 	}
 	e := t.session.active
@@ -144,7 +150,7 @@ func (t *Sink) Abort(ctx context.Context) error {
 		return err
 	}
 	if !t.transactionalWrites {
-		if err := t.abortSnapshot(ctx); err != nil {
+		if err := t.replacements.finish(ctx); err != nil {
 			return err
 		}
 		return t.session.lifecycle.MarkAborted()
@@ -179,7 +185,7 @@ func (t *Sink) Close(ctx context.Context) error {
 		return err
 	}
 	var err error
-	if t.session.active != nil {
+	if t.session.active != nil || t.replacements.conn != nil {
 		err = t.Abort(ctx)
 	}
 	t.release()

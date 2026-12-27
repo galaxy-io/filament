@@ -16,6 +16,8 @@ export const PIPELINE_RUN_STATUS_TO_LABEL_MAP: Record<RunStatus, string> = {
   [RunStatus.PAUSED]: "Paused",
   [RunStatus.PARTIAL]: "Partial",
   [RunStatus.SCHEDULED]: "Scheduled",
+  [RunStatus.AWAITING_REVIEW]: "Needs review",
+  [RunStatus.SCHEMA_REJECTED]: "Schema rejected",
 };
 
 export const PIPELINE_RUN_STATUS_TO_HUE_MAP: Record<RunStatus, RoleColor | undefined> = {
@@ -28,6 +30,8 @@ export const PIPELINE_RUN_STATUS_TO_HUE_MAP: Record<RunStatus, RoleColor | undef
   [RunStatus.PAUSED]: "teal",
   [RunStatus.PARTIAL]: "pink",
   [RunStatus.SCHEDULED]: "yellow",
+  [RunStatus.AWAITING_REVIEW]: "warning",
+  [RunStatus.SCHEMA_REJECTED]: "orange",
 };
 
 export const PIPELINE_RUN_LIVE_STATUSES = new Set<RunStatus>([
@@ -73,5 +77,8 @@ export const PIPELINE_EXECUTION_OBSERVED_STATE_TO_HUE_MAP: Record<
 };
 
 export const PIPELINE_RUN_EXECUTED_STATUSES = getEnumValues(RunStatus).filter(
-  (status) => status !== RunStatus.SCHEDULED,
+  (status) =>
+    status !== RunStatus.SCHEDULED &&
+    status !== RunStatus.AWAITING_REVIEW &&
+    status !== RunStatus.SCHEMA_REJECTED,
 );

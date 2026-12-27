@@ -5,12 +5,14 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/arrowbatch"
+	"github.com/galaxy-io/filament/internal/sqlfold"
 )
 
 // Apply validates the batch against the run's write policy, then routes it:
@@ -122,15 +124,21 @@ func (t *Sink) fold(ctx context.Context, tbl *table, b *arrowbatch.Batch, foldSQ
 	}
 	var crc uint32
 	n := b.NumRows()
-	repeats := tbl.repeatedKeys(b)
+	repeats := !b.HasPartialUpdates() && tbl.repeatedKeys(b)
+	ddl, names := tbl.stageDDL, tbl.stageNames
+	if b.HasPartialUpdates() {
+		ddl += "; ALTER TABLE " + stageTable + " ADD _inherit nvarchar(max) NOT NULL"
+		names = append(slices.Clone(names), "_inherit")
+		foldSQL = tbl.resolveSQL(b) + foldSQL
+	}
 	err := t.withConn(ctx, func(c *mssql.Conn) error {
 		// The temp table belongs to this session and needs no transaction. A
 		// failure discards the connection and the table with it.
-		if err := execOn(ctx, c, tbl.stageDDL); err != nil {
+		if err := execOn(ctx, c, ddl); err != nil {
 			return fmt.Errorf("temp table: %w", err)
 		}
 		opts := mssql.BulkOptions{KeepNulls: true, RowsPerBatch: n, Tablock: true}
-		landed, sent, err := bulkLoad(ctx, c, stageTable, tbl.stageNames, opts, tbl, b, true)
+		landed, sent, err := bulkLoad(ctx, c, stageTable, names, opts, tbl, b, true)
 		crc = sent
 		if err != nil {
 			return err
@@ -240,6 +248,9 @@ func bulkLoad(ctx context.Context, c *mssql.Conn, target string, names []string,
 		if staged {
 			rb.Int(int64(b.Op(r)))
 			rb.Int(int64(r))
+			if b.HasPartialUpdates() {
+				rb.String(string(sqlfold.AppendMask(nil, b, r)))
+			}
 		}
 		if err := rb.EndRow(); err != nil {
 			return 0, 0, fmt.Errorf("bulk load row %d: %w", r, err)
@@ -250,4 +261,21 @@ func bulkLoad(ctx context.Context, c *mssql.Conn, target string, names []string,
 		return 0, 0, fmt.Errorf("bulk load: %w", err)
 	}
 	return n, rb.EncodedCRC(), nil
+}
+
+// resolveSQL replaces the staged input inside the fold transaction. Keep the
+// existing MERGE and IDENTITY_INSERT handling shared with complete rows.
+func (tbl *table) resolveSQL(b *arrowbatch.Batch) string {
+	plan := sqlfold.Plan{Stage: stageTable, Target: tbl.qualified, Op: quoteIdent(opColumn), Ord: quoteIdent(ordColumn), Mask: "_inherit"}
+	for i, name := range tbl.liveNames {
+		plan.Columns = append(plan.Columns, quoteIdent(stageColumn(i)))
+		plan.Destination = append(plan.Destination, quoteIdent(name))
+	}
+	for _, i := range tbl.keyIdx {
+		plan.Keys = append(plan.Keys, plan.Columns[i])
+	}
+	plan.Fields.Add(b)
+	return "SET XACT_ABORT ON; SELECT * INTO #filament_resolved FROM (" + plan.Query() + ") AS resolved; " +
+		"IF EXISTS (SELECT 1 FROM #filament_resolved WHERE _inherit <> 0) THROW 50001, '" + sqlfold.ErrBase.Error() + "', 1; " +
+		"TRUNCATE TABLE " + stageTable + "; INSERT INTO " + stageTable + " SELECT * FROM #filament_resolved; DROP TABLE #filament_resolved; "
 }

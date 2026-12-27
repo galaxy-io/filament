@@ -100,7 +100,7 @@ func (d *rowDecoder) indexOf(names []string) ([]int, error) {
 	for n, name := range names {
 		idx[n] = slices.IndexFunc(d.schema.Fields, func(f rowmodel.Field) bool { return f.Name == name })
 		if idx[n] < 0 {
-			return nil, fmt.Errorf("column %q not in table %q", name, d.schema.Resource)
+			return nil, &tableError{fmt.Errorf("column %q not in table %q", name, d.schema.Resource)}
 		}
 	}
 	return idx, nil
@@ -129,7 +129,7 @@ func (d *rowDecoder) appendRows(rows *sql.Rows, w arrowbatch.RowWriter, keyIdx [
 				continue
 			}
 			if err := t.parse(w, raw[i]); err != nil {
-				return n, last, fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)
+				return n, last, &tableError{fmt.Errorf("column %q: %w", d.schema.Fields[i].Name, err)}
 			}
 		}
 		var meta rowmodel.Meta
@@ -200,7 +200,7 @@ ORDER BY c.ORDINAL_POSITION`
 		return nil, nil, err
 	}
 	if len(cols) == 0 {
-		return nil, nil, fmt.Errorf("resource %q has no columns (missing table?)", table)
+		return nil, nil, s.missingTable(ctx, table)
 	}
 	var pks []pkColumn
 	maxOrder := 0
@@ -220,6 +220,20 @@ ORDER BY c.ORDINAL_POSITION`
 		}
 	}
 	return cols, pks, nil
+}
+
+// missingTable explains a table information_schema shows no columns for. The
+// catalog hides a table the user holds no privilege on as well as a missing
+// one, so the table is probed for the server's own error (1142, 1146). A probe
+// that fails some other way is returned as is and stays fatal.
+func (s *Source) missingTable(ctx context.Context, table string) error {
+	qualified := quoteIdent(s.database) + "." + quoteIdent(table)
+	rows, err := s.db.QueryContext(ctx, "SELECT * FROM "+qualified+" LIMIT 0") //nolint:gosec // identifiers backtick-quoted via quoteIdent
+	if err != nil {
+		return fmt.Errorf("resource %q: %w", table, err)
+	}
+	_ = rows.Close()
+	return &tableError{fmt.Errorf("resource %q has no columns (missing table?)", table)}
 }
 
 // pkColumn is one primary-key column: its raw name and information_schema

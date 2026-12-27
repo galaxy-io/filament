@@ -14,7 +14,7 @@ import (
 //
 //	template       := (text | placeholder)*
 //	placeholder    := "{{" ws ref ws ("|" ws filter ws)* "}}"
-//	filter         := "default" ws stringlit | "basename"
+//	filter         := "default" ws stringlit | "basename" | "url_encode"
 //	ref            := identifier ("." key)?
 //	key            := segment ("." segment)*
 //	segment        := [A-Za-z0-9_-]+
@@ -64,7 +64,7 @@ func (r refChunk) render(scope Scope) (string, error) {
 	for _, f := range r.filters {
 		switch f.name {
 		case "default":
-			if !ok {
+			if !ok || v == "" {
 				v = f.arg
 				ok = true
 			}
@@ -76,6 +76,10 @@ func (r refChunk) render(scope Scope) (string, error) {
 						errs.ErrTemplateSyntax, err.Error(), r.raw)
 				}
 				v = base
+			}
+		case "url_encode":
+			if ok {
+				v = strings.ReplaceAll(url.QueryEscape(v), "+", "%20")
 			}
 		}
 	}
@@ -277,11 +281,13 @@ func (p *parser) parsePlaceholder() (refChunk, error) {
 			filters = append(filters, filterSpec{name: "default", arg: s})
 		case "basename":
 			filters = append(filters, filterSpec{name: "basename"})
+		case "url_encode":
+			filters = append(filters, filterSpec{name: "url_encode"})
 		case "":
 			return refChunk{}, p.errf(start, "expected filter name after `|`")
 		default:
 			return refChunk{}, p.errf(start,
-				"unknown filter %q (supported: `default`, `basename`)", fname)
+				"unknown filter %q (supported: `default`, `basename`, `url_encode`)", fname)
 		}
 		p.skipWS()
 	}

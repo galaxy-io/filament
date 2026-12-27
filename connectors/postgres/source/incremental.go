@@ -37,7 +37,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 			return nil, fmt.Errorf("incremental %q primary key: %w", table, err)
 		}
 		if len(pks) == 0 {
-			return nil, fmt.Errorf("incremental %q requires a primary key", table)
+			return nil, &columnError{fmt.Errorf("incremental %q requires a primary key", table)}
 		}
 		qualified := pgx.Identifier{s.schema, table}.Sanitize()
 		cursor, err := s.incrementalCursor(ctx, table)
@@ -47,7 +47,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 		lookback := int(cursors[table].LookbackSeconds)
 		switch {
 		case !isTimestampType(cursor.typ) && lookback > 0:
-			return nil, fmt.Errorf("incremental %q lookback requires a timestamp cursor, got %q", table, cursor.typ)
+			return nil, &columnError{fmt.Errorf("incremental %q lookback requires a timestamp cursor, got %q", table, cursor.typ)}
 		case isTimestampType(cursor.typ) && lookback == 0:
 			lookback = defaultIncrementalLookbackSeconds
 		}
@@ -92,7 +92,7 @@ func (s *Source) PlanIncremental(ctx context.Context, resources []string, prev m
 func (s *Source) configureCursors(resources []string, cursors map[string]filament.ResourceCursorConfig) error {
 	for _, resource := range resources {
 		if err := sqlcursor.CheckSettings(resource, cursors[resource]); err != nil {
-			return err
+			return &columnError{err}
 		}
 		if field := cursors[resource].Field; field != "" {
 			s.cursorColumns[resource] = field
@@ -115,20 +115,20 @@ func (s *Source) incrementalCursor(ctx context.Context, table string) (pkColumn,
 		cols := cursorColumnsFromSchema(schema, "")
 		i := filament.RecommendCursorColumn(cols)
 		if i < 0 {
-			return pkColumn{}, fmt.Errorf("incremental %q needs a cursor; configure the pipeline resource cursor", table)
+			return pkColumn{}, &columnError{fmt.Errorf("incremental %q needs a cursor; configure the pipeline resource cursor", table)}
 		}
 		name = cols[i].Name
 	}
 	i := fieldIndex(schema.Fields, name)
 	if i < 0 {
-		return pkColumn{}, fmt.Errorf("incremental %q cursor column %q does not exist, or matches more than one column ignoring case", table, name)
+		return pkColumn{}, &columnError{fmt.Errorf("incremental %q cursor column %q does not exist, or matches more than one column ignoring case", table, name)}
 	}
 	field := schema.Fields[i]
 	if !isCursorType(field.Native) {
-		return pkColumn{}, fmt.Errorf("incremental %q cursor column %q must be a timestamp or integer, got %q", table, field.Name, field.Native)
+		return pkColumn{}, &columnError{fmt.Errorf("incremental %q cursor column %q must be a timestamp or integer, got %q", table, field.Name, field.Native)}
 	}
 	if field.Nullable {
-		return pkColumn{}, fmt.Errorf("incremental %q cursor column %q must be NOT NULL", table, field.Name)
+		return pkColumn{}, &columnError{fmt.Errorf("incremental %q cursor column %q must be NOT NULL", table, field.Name)}
 	}
 	return pkColumn{name: field.Name, typ: field.Native}, nil
 }
@@ -154,7 +154,7 @@ func (s *Source) extractIncremental(ctx context.Context, sink arrowbatch.Inlet, 
 		if !ok || ks.Mode != checkpoint.ModeIncremental || len(ks.Cols) < 2 || len(ks.Shards) != 1 {
 			return fmt.Errorf("incremental %q has no valid checkpoint plan", table)
 		}
-		if err := s.extractIncrementalTable(ctx, sink, table, ks, opts.Limit); err != nil {
+		if err := contain(ctx, sink, table, s.extractIncrementalTable(ctx, sink, table, ks, opts.Limit)); err != nil {
 			return err
 		}
 	}
@@ -170,7 +170,7 @@ func (s *Source) extractIncrementalTable(ctx context.Context, sink arrowbatch.In
 	}
 	cursorIdx := dec.index(cursor.name)
 	if cursorIdx < 0 {
-		return fmt.Errorf("incremental %q cursor column %q not in table", table, cursor.name)
+		return &columnError{fmt.Errorf("incremental %q cursor column %q not in table", table, cursor.name)}
 	}
 	keyIdx := append([]int{cursorIdx}, dec.pkIdx...) // each row's key is [watermark, pk...]
 	w, err := sink.Builder(table, 0, dec.schema)

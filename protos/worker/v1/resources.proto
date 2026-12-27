@@ -12,6 +12,31 @@ enum InspectStatus {
   INSPECT_STATUS_FAILED = 3;
 }
 
+message PreviewSchemaRequest {
+  string source = 1;
+  google.protobuf.Struct source_config = 2;
+  string sink = 3;
+  google.protobuf.Struct sink_config = 4;
+  string resource = 5;
+  string destination = 6;
+  repeated string columns = 7;
+  bool cdc = 8;
+  bool append_history = 9;
+  repeated string keep_limits = 10;
+  repeated string retain_columns = 11;
+  map<string, string> column_types = 12;
+  bool inspect_plan = 13;
+  string review_scope = 14;
+  bool review_schema = 15;
+  map<string, string> approved_changes = 16;
+  map<string, string> rejected_changes = 17;
+}
+
+message PreviewSchemaResponse {
+  repeated string actions = 1;
+  bytes revision_json = 2;
+}
+
 message DiscoverRequest {
   string source = 1;
   google.protobuf.Struct config = 2;

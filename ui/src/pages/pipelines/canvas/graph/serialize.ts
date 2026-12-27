@@ -6,6 +6,8 @@ import {
   CreatePipelineVersionRequestSchema,
   type Pipeline,
   type PipelineEdge as PipelineEdgeProto,
+  PipelineGraphSchema,
+  type PipelineNode,
   type PipelineVersion,
 } from "@/gen/ingestion/v1/pipelines_pb";
 
@@ -24,6 +26,11 @@ import type {
   PipelineCanvasEdgeData,
 } from "@/pages/pipelines/canvas/types";
 import { isConnectionNode } from "@/pages/pipelines/canvas/utils";
+import {
+  carryPipelineSchemaRules,
+  getPipelineSchemaEdgeFields,
+  inheritPipelineSchemaRules,
+} from "@/pages/pipelines/components/schema/rules";
 
 export const getCanvasEdgeResource = (
   edge: Pick<CanvasEdge, "sourceHandle">,
@@ -100,6 +107,7 @@ export const mapCanvasStateToVersionRequest = (
   state: { nodes: CanvasNode[]; edges: CanvasEdge[] },
   pipelineId: Pipeline["id"],
   baseVersion: PipelineVersion | undefined,
+  schemaNodeIds: Set<PipelineNode["id"]>,
   executionMode: ExecutionMode = ExecutionMode.BOUNDED,
 ): CreatePipelineVersionRequest => {
   const baseNodesById = new Map((baseVersion?.graph?.nodes ?? []).map((node) => [node.id, node]));
@@ -125,6 +133,7 @@ export const mapCanvasStateToVersionRequest = (
       resource: getCanvasEdgeResource(edge),
       toNode: edge.target,
       selector: baseEdge?.selector ?? "",
+      ...getPipelineSchemaEdgeFields(baseEdge),
       ...getCanvasEdgeConfig(edge, baseEdge),
       ...(executionMode === ExecutionMode.CONTINUOUS
         ? { readMode: ReadMode.UNSPECIFIED, cursors: [], transform: undefined }
@@ -134,6 +143,13 @@ export const mapCanvasStateToVersionRequest = (
 
   return create(CreatePipelineVersionRequestSchema, {
     pipelineId,
-    graph: { nodes, edges },
+    graph: inheritPipelineSchemaRules({
+      graph: create(PipelineGraphSchema, {
+        nodes,
+        edges: carryPipelineSchemaRules(edges, baseVersion?.graph),
+      }),
+      baseGraph: baseVersion?.graph,
+      nodeIds: schemaNodeIds,
+    }),
   });
 };

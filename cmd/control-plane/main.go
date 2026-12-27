@@ -25,6 +25,7 @@ import (
 	"github.com/galaxy-io/filament/internal/modules/scheduler"
 	"github.com/galaxy-io/filament/internal/modules/streamsupervisor"
 	"github.com/galaxy-io/filament/internal/modules/tracker"
+	"github.com/galaxy-io/filament/internal/modules/usagedata"
 	"github.com/galaxy-io/filament/internal/modules/webhookretention"
 	"github.com/galaxy-io/filament/module"
 	"github.com/galaxy-io/filament/runner"
@@ -101,6 +102,9 @@ func run(ctx context.Context) error {
 	if retention != nil {
 		mods = append(mods, retention)
 	}
+	mode := dispatchMode()
+	reporter := usagedata.New("control-plane", mode)
+	mods = append(mods, reporter)
 	h, err := boot.Mount(ctx, deps, eventBus, mods...)
 	if err != nil {
 		return err
@@ -120,12 +124,8 @@ func run(ctx context.Context) error {
 		streams.Start(ctx)
 		defer streams.Close()
 	}
-	startControlModules(ctx, sched, reap, retention)
+	startControlModules(ctx, sched, reap, retention, reporter)
 	healthState.MarkStarted()
-	mode := os.Getenv("DISPATCH_MODE")
-	if mode == "" {
-		mode = "kubernetes"
-	}
 	log.Info("control-plane started",
 		filament.Field{Key: "event.name", Value: "control_plane.started"},
 		filament.Field{Key: "dispatch_mode", Value: mode},
@@ -146,8 +146,9 @@ func run(ctx context.Context) error {
 	}
 }
 
-func startControlModules(ctx context.Context, sched *scheduler.Module, reap *reaper.Module, retention *webhookretention.Module) {
+func startControlModules(ctx context.Context, sched *scheduler.Module, reap *reaper.Module, retention *webhookretention.Module, reporter *usagedata.Module) {
 	sched.Start(ctx)
+	reporter.Start(ctx)
 	if reap != nil {
 		reap.Start(ctx)
 	}
@@ -164,6 +165,13 @@ func shutdownHealth(srv *http.Server, state *health.State, log filament.Logger) 
 		log.Error("control-plane health server shutdown failed", err,
 			filament.Field{Key: "event.name", Value: "control_plane.health.shutdown_failed"})
 	}
+}
+
+func dispatchMode() string {
+	if mode := os.Getenv("DISPATCH_MODE"); mode != "" {
+		return mode
+	}
+	return "kubernetes"
 }
 
 func healthAddress() string {

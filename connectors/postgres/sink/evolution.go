@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/galaxy-io/filament"
+	"github.com/galaxy-io/filament/conform"
 	"github.com/galaxy-io/filament/rowmodel"
 	"github.com/galaxy-io/filament/schema"
 )
@@ -22,6 +22,25 @@ func schemaPolicy(value string) (schema.Policy, error) {
 	}
 	p := schema.Policy(value)
 	return p, p.Validate()
+}
+
+// PreviewModels reads canonical physical models without locking or changing the table.
+// Reconciliation repeats inspection under protection before applying a plan.
+func (t *Sink) PreviewModels(ctx context.Context, dest string, landed rowmodel.Schema, exists bool) (rowmodel.Schema, rowmodel.Schema, error) {
+	want, err := physicalSchema(dest, landed)
+	if err != nil || !exists {
+		return rowmodel.Schema{}, want, err
+	}
+	tx, err := t.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return rowmodel.Schema{}, want, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	got, err := inspectSchema(ctx, tx, t.schema, dest)
+	if err == nil {
+		preserveLegacyTypes(&want, got)
+	}
+	return got, want, err
 }
 
 // SchemaPolicy supplies the rules used for live message-schema negotiation.
@@ -63,8 +82,22 @@ func physicalSchema(resource string, source rowmodel.Schema) (rowmodel.Schema, e
 
 func normalizeType(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if elem, ok := strings.CutSuffix(s, "[]"); ok {
+		return normalizeType(elem) + "[]"
+	}
 	if !strings.Contains(s, "(") {
 		return baseType(s)
+	}
+	if strings.HasPrefix(s, "time") {
+		if start, end := strings.IndexByte(s, '('), strings.IndexByte(s, ')'); start >= 0 && end > start {
+			return baseType(s) + s[start:end+1]
+		}
+	}
+	if strings.HasPrefix(s, "character(") || strings.HasPrefix(s, "char(") {
+		s = "bpchar" + s[strings.IndexByte(s, '('):]
+	}
+	if strings.HasPrefix(s, "character varying(") {
+		s = "varchar" + strings.TrimPrefix(s, "character varying")
 	}
 	if strings.HasPrefix(s, "decimal(") {
 		s = "numeric(" + strings.TrimPrefix(s, "decimal(")
@@ -88,7 +121,7 @@ func physicalLogical(native string) rowmodel.LogicalType {
 		return rowmodel.LogicalFloat64
 	case "numeric":
 		return rowmodel.LogicalDecimal
-	case "text":
+	case "text", "varchar", "bpchar":
 		return rowmodel.LogicalString
 	case "bytea":
 		return rowmodel.LogicalBytes
@@ -100,7 +133,7 @@ func physicalLogical(native string) rowmodel.LogicalType {
 		return rowmodel.LogicalTimestamp
 	case "timestamptz":
 		return rowmodel.LogicalTimestampTZ
-	case "jsonb":
+	case "json", "jsonb":
 		return rowmodel.LogicalJSON
 	case "uuid":
 		return rowmodel.LogicalUUID
@@ -168,10 +201,34 @@ func checkSchema(actual, desired rowmodel.Schema, policy schema.Policy) (schema.
 	return diff, err
 }
 
-// reconcileSchema converges from the actual table on every retry. Additions and
-// replace-mode truncation share one transaction, after the entire diff is allowed.
-// There is no separately persisted migration phase that can disagree with DDL.
-func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, createSQL string) error {
+// Earlier portable mappings used text and unsized temporal types. Keep
+// those exact types for existing columns so the write-time check still
+// detects subsequent drift. Never relax a bounded live column.
+func preserveLegacyTypes(desired *rowmodel.Schema, actual rowmodel.Schema) {
+	live := make(map[string]string, len(actual.Fields))
+	for _, f := range actual.Fields {
+		live[f.Name] = f.Native
+	}
+	for i, f := range desired.Fields {
+		base, _, sized := strings.Cut(f.Native, "(")
+		if !sized {
+			continue
+		}
+		switch base {
+		case "varchar":
+			base = "text"
+		case "time", "timestamp", "timestamptz":
+		default:
+			continue
+		}
+		if live[f.Name] == base {
+			desired.Fields[i].Native = base
+		}
+	}
+}
+
+// reconcileSchema applies approved DDL without clearing the previous snapshot.
+func (t *Sink) reconcileSchema(ctx context.Context, desired *rowmodel.Schema, createSQL string) error {
 	var tx pgx.Tx
 	own := t.session.active == nil
 	if own {
@@ -196,16 +253,16 @@ func (t *Sink) reconcileSchema(ctx context.Context, desired rowmodel.Schema, cre
 	if _, err := tx.Exec(ctx, "LOCK TABLE ONLY "+qualified+" IN ACCESS EXCLUSIVE MODE"); err != nil {
 		return err
 	}
-	target := postgresSchemaTarget{tx: tx, namespace: t.schema, resource: desired.Resource}
-	if err := schema.Reconcile(ctx, target, desired, t.evolution); err != nil {
+	actual, err := inspectSchema(ctx, tx, t.schema, desired.Resource)
+	if err != nil {
+		return err
+	}
+	preserveLegacyTypes(desired, actual)
+	target := &postgresSchemaTarget{tx: tx, namespace: t.schema, resource: desired.Resource, initial: &actual}
+	if err := schema.ReconcileModel(ctx, target, desired, t.evolution); err != nil {
 		return err
 	}
 
-	if t.modeFor(desired.Resource) == filament.WriteReplace {
-		if _, err := tx.Exec(ctx, "TRUNCATE "+qualified); err != nil {
-			return err
-		}
-	}
 	if own {
 		return tx.Commit(ctx)
 	}
@@ -235,10 +292,31 @@ func (t *Sink) validateTable(ctx context.Context, tx pgx.Tx, tbl *table) error {
 type postgresSchemaTarget struct {
 	tx                  pgx.Tx
 	namespace, resource string
+	initial             *rowmodel.Schema
 }
 
-func (t postgresSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, error) {
+func (t *postgresSchemaTarget) Inspect(ctx context.Context) (rowmodel.Schema, error) {
+	// Reuse the locked inspection once. Verification after DDL must read again.
+	if t.initial != nil {
+		initial := t.initial
+		t.initial = nil
+		return *initial, nil
+	}
 	return inspectSchema(ctx, t.tx, t.namespace, t.resource)
+}
+
+func (t postgresSchemaTarget) ApplyChanges(ctx context.Context, changes []schema.Change) error {
+	clauses := make([]string, len(changes))
+	for i, c := range changes {
+		f := c.After
+		name := pgx.Identifier{f.Name}.Sanitize()
+		if c.Kind == schema.AddField {
+			clauses[i] = "ADD COLUMN " + name + " " + f.Native
+			continue
+		}
+		clauses[i] = "ALTER COLUMN " + name + " TYPE " + f.Native
+	}
+	return t.alter(ctx, clauses)
 }
 
 func (t postgresSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel.Field) error {
@@ -246,6 +324,73 @@ func (t postgresSchemaTarget) AddNullable(ctx context.Context, fields []rowmodel
 	for i, f := range fields {
 		clauses[i] = "ADD COLUMN " + pgx.Identifier{f.Name}.Sanitize() + " " + f.Native
 	}
+	return t.alter(ctx, clauses)
+}
+
+func (t postgresSchemaTarget) alter(ctx context.Context, clauses []string) error {
 	_, err := t.tx.Exec(ctx, "ALTER TABLE "+pgx.Identifier{t.namespace, t.resource}.Sanitize()+" "+strings.Join(clauses, ", "))
 	return err
+}
+
+// DestinationColumns reads sizing and protection metadata independently of
+// schema policy. Reconciliation still verifies the table under its lock.
+func (t *Sink) DestinationColumns(ctx context.Context, resource string) (conform.Destination, error) {
+	model := conform.Destination{Schema: rowmodel.Schema{Resource: resource, Engine: engine}, FoldNames: false}
+	rows, err := t.pool.Query(ctx, `SELECT a.attname, pg_catalog.format_type(a.atttypid,a.atttypmod), NOT a.attnotnull,
+ EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.contype='p' AND a.attnum=ANY(k.conkey)), ARRAY(SELECT e.enumlabel::text FROM pg_catalog.pg_enum e WHERE e.enumtypid IN (a.atttypid,ty.typelem) ORDER BY e.enumsortorder)
+ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid JOIN pg_catalog.pg_type ty ON ty.oid=a.atttypid
+ WHERE n.nspname=$1 AND c.relname=$2 AND a.attnum>0 AND NOT a.attisdropped`, t.schema, resource)
+	if err != nil {
+		return model, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f rowmodel.Field
+		var key bool
+		var labels []string
+		if err := rows.Scan(&f.Name, &f.Native, &f.Nullable, &key, &labels); err != nil {
+			return model, err
+		}
+
+		if key {
+			model.PrimaryKey = append(model.PrimaryKey, f.Name)
+		}
+		f.Native = normalizeType(f.Native)
+		f.Logical = physicalLogical(f.Native)
+		if strings.HasSuffix(f.Native, "[]") {
+			f.Logical = rowmodel.LogicalArray
+		}
+		switch {
+		case f.Logical == rowmodel.LogicalTime || f.Logical == rowmodel.LogicalTimestamp || f.Logical == rowmodel.LogicalTimestampTZ:
+			digits := 6
+			if _, mod, ok := strings.Cut(f.Native, "("); ok {
+				if _, err := fmt.Sscanf(mod, "%d)", &digits); err != nil {
+					return model, err
+				}
+			}
+			f.Resolution = 1
+			for i := digits; i < 6; i++ {
+				f.Resolution *= 10
+			}
+		case strings.HasPrefix(f.Native, "varchar("), strings.HasPrefix(f.Native, "bpchar("):
+			_, mod, _ := strings.Cut(f.Native, "(")
+			if _, err := fmt.Sscanf(mod, "%d)", &f.Length); err != nil {
+				return model, err
+			}
+		case strings.HasPrefix(f.Native, "numeric("):
+			if _, err := fmt.Sscanf(f.Native, "numeric(%d,%d)", &f.Precision, &f.Scale); err != nil {
+				return model, err
+			}
+		}
+		if f.Logical == rowmodel.LogicalArray {
+			if elem := arrayBound(f, labels); elem != nil {
+				model.Add(f.Name, elem)
+			}
+		} else if len(labels) > 0 {
+			model.Add(f.Name, conform.Enum{Labels: labels})
+		}
+		model.Fields = append(model.Fields, f)
+	}
+	return model, rows.Err()
 }

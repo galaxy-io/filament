@@ -16,10 +16,17 @@ import PipelinePageHeading from "@/pages/pipelines/components/header/PipelinePag
 import PipelinePagePreviewBanner from "@/pages/pipelines/components/header/PipelinePagePreviewBanner";
 import PipelinePageScheduleBanner from "@/pages/pipelines/components/header/PipelinePageScheduleBanner";
 import PipelinePageTabs from "@/pages/pipelines/components/header/PipelinePageTabs";
+import PipelineSchemaReviewModal from "@/pages/pipelines/components/schema/PipelineSchemaReviewModal";
 import { usePipelinePreviewVersion } from "@/pages/pipelines/hooks/usePipelinePreviewVersion";
 
-import { usePipelineParams } from "@/module/hooks";
-import { createFilamentHref, FilamentPath } from "@/module/paths";
+import {
+  useFilamentLayoutSearch,
+  useFilamentSearchUpdate,
+  usePipelineParams,
+} from "@/module/hooks";
+import { createFilamentFlowSearch, createFilamentHref, FilamentPath } from "@/module/paths";
+import type { FilamentLayoutSearch } from "@/module/schemas";
+import { Flow } from "@/module/types";
 
 import { createGetPipelineInput, useSuspenseGetPipelineQuery } from "@/api/queries/pipelines";
 
@@ -34,11 +41,16 @@ const PipelinePage: FC = () => {
   const version = pipelineData.pipeline?.currentVersion;
 
   const previewed = usePipelinePreviewVersion();
+  const { flow } = useFilamentLayoutSearch();
+  const updateSearch = useFilamentSearchUpdate<FilamentLayoutSearch>();
 
   const graph = useMemo(
     () => mapPipelineVersionToCanvasState(previewed ?? version),
     [previewed, version],
   );
+
+  const handleCloseFlow = () =>
+    void updateSearch((prev) => ({ ...prev, ...createFilamentFlowSearch() }), { replace: true });
 
   if (!pipeline) {
     throw notFound();
@@ -76,6 +88,11 @@ const PipelinePage: FC = () => {
       >
         <Outlet />
       </PageLayout>
+      <PipelineSchemaReviewModal
+        isOpen={flow === Flow.REVIEW_SCHEMA}
+        pipeline={pipeline}
+        onClose={handleCloseFlow}
+      />
     </PipelineCanvasProvider>
   );
 };

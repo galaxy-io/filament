@@ -33,6 +33,7 @@ class RawVersionClient:
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         pipeline_id: typing.Optional[str] = OMIT,
         graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
+        expected_version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[IngestionV1CreatePipelineVersionResponse]:
         """
@@ -44,6 +45,8 @@ class RawVersionClient:
         pipeline_id : typing.Optional[str]
 
         graph : typing.Optional[IngestionV1PipelineGraph]
+
+        expected_version_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -61,6 +64,7 @@ class RawVersionClient:
                 "graph": convert_and_respect_annotation_metadata(
                     object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
                 ),
+                "expectedVersionId": expected_version_id,
             },
             headers={
                 "content-type": "application/json",
@@ -225,6 +229,7 @@ class AsyncRawVersionClient:
         connect_timeout_ms: typing.Optional[ConnectTimeoutHeader] = None,
         pipeline_id: typing.Optional[str] = OMIT,
         graph: typing.Optional[IngestionV1PipelineGraph] = OMIT,
+        expected_version_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[IngestionV1CreatePipelineVersionResponse]:
         """
@@ -236,6 +241,8 @@ class AsyncRawVersionClient:
         pipeline_id : typing.Optional[str]
 
         graph : typing.Optional[IngestionV1PipelineGraph]
+
+        expected_version_id : typing.Optional[str]
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -253,6 +260,7 @@ class AsyncRawVersionClient:
                 "graph": convert_and_respect_annotation_metadata(
                     object_=graph, annotation=IngestionV1PipelineGraph, direction="write"
                 ),
+                "expectedVersionId": expected_version_id,
             },
             headers={
                 "content-type": "application/json",

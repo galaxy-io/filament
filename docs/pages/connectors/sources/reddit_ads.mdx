@@ -11,8 +11,9 @@ The Reddit Ads source provides 28 selectable resources through an
 [HTTP manifest](/pages/connectors/building-a-connector/http-manifests).
 It targets [Reddit Ads API v3](https://ads-api.reddit.com/docs/v3/). Use
 `reddit_ads@v3` to pin this API version. `reddit_ads` resolves to it.
-The connector is in preview. Its API contracts and shared engine have been
-checked locally, but live account reads have not been validated.
+The connector is in preview. Live checks have covered metadata, daily reports,
+and pagination across multiple ad accounts. Optional resources still depend
+on the authorized user's permissions and account features.
 
 ## Connect it
 
@@ -39,13 +40,14 @@ checked locally, but live account reads have not been validated.
 | `client_id` | Connection | | Required. App ID of your Reddit developer application. |
 | `client_secret` | Connection | | Required secret. Secret of the same developer application. |
 | `refresh_token` | Connection | | Required secret. Refresh token from a permanent authorization with the `adsread` scope. Filament saves replacement tokens automatically for saved connections. |
-| `end_date` | Pipeline | `2100-01-01` | Exclusive UTC end date for report resources, as `YYYY-MM-DD`. The default leaves the window open. |
+| `end_date` | Pipeline | `2100-01-01` | Last UTC reporting date to include, as `YYYY-MM-DD`. The default leaves the window open. |
 
 Report resources need no date settings. Each run starts from the report's
 saved watermark as [Modes](#modes) describes. `end_date` is sent at UTC midnight
-as the report's `ends_at`. Leave it at the default so every run reads through
-the latest data. Set a real date only to stop reports at a fixed day, or if
-Reddit rejects the open window. Other resources do not use a date window.
+as the report's `ends_at`. Reddit includes that day for these `DATE` reports;
+for example, `2026-12-16` includes December 16. Leave it at the default so every
+run reads through the latest data. Set a real date only to stop reports at a
+fixed day, or if Reddit rejects the open window. Other resources do not use a date window.
 
 ### Get a refresh token
 
@@ -258,7 +260,7 @@ current lookback onward. Its earlier history needs a full resync of the report.
 | | |
 | --- | --- |
 | **Auth** | Uses OAuth 2.0 with the refresh token grant against `https://www.reddit.com/api/v1/access_token` and HTTP Basic client authentication. Access tokens last one hour or one day. Filament saves any replacement refresh token Reddit returns. Requests go to `https://ads-api.reddit.com/api/v3` with a `filament:<app ID>:1.0` user agent, because Reddit heavily throttles generic user agents. |
-| **Pagination** | Follows `pagination.next_url` until Reddit omits it, as Reddit instructs. Requests ask for 500 rows, or 100 for businesses and posts and 1000 for reports. Industries, interests, and product catalogs return one page. |
+| **Pagination** | Follows `pagination.next_url` until Reddit omits it, as Reddit instructs. Requests ask for 500 rows, or 100 for businesses, profiles, and posts and 1000 for reports. Industries, interests, and product catalogs return one page. |
 | **Rate limits** | Are per authorized user and per endpoint group. Reporting allows 60 requests a minute, so the connector sends at most one request a second. Groups with lower quotas, such as funding instruments, pixels, and lead forms, rely on the shared retry handling for 429 responses, which honors `Retry-After`. See [rate limiting](https://ads-api.reddit.com/docs/v3/guides/quick-start/rate-limiting). |
 | **Parents** | Are fetched for selected child resources even when the parent is not selected for output. A run with many ad accounts makes one request per account for each selected child resource and report. |
 | **Recovery** | Restarts child and report reads. A report's watermark can advance during a run as rows from finished ad accounts are written, because the engine cannot hold back the checkpoint of a per-account resource. A run that fails partway then restarts from that watermark less the lookback. An account that failed loses any days older than the lookback that it had not read, which matters mostly on the first backfill. A full read of the report recovers them. |

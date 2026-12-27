@@ -41,7 +41,7 @@ func (q *Queries) AddResourceProgress(ctx context.Context, arg AddResourceProgre
 }
 
 const listResources = `-- name: ListResources :many
-SELECT run_id, resource_name, tenant_id, status, records, bytes, coalesce(error, '')::text AS error
+SELECT run_id, resource_name, tenant_id, status, records, bytes, coalesce(error, '')::text AS error, coalesce(conformance::text, '')::text AS conformance
 FROM run_resource_states WHERE tenant_id = $1 AND run_id = $2 ORDER BY resource_name
 `
 
@@ -58,6 +58,7 @@ type ListResourcesRow struct {
 	Records      int64
 	Bytes        int64
 	Error        string
+	Conformance  string
 }
 
 func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) ([]*ListResourcesRow, error) {
@@ -77,6 +78,7 @@ func (q *Queries) ListResources(ctx context.Context, arg ListResourcesParams) ([
 			&i.Records,
 			&i.Bytes,
 			&i.Error,
+			&i.Conformance,
 		); err != nil {
 			return nil, err
 		}
@@ -94,6 +96,7 @@ UPDATE run_resource_states SET
     records = CASE WHEN $2::boolean THEN records ELSE 0 END,
     bytes = CASE WHEN $2::boolean THEN bytes ELSE 0 END,
     error = NULL,
+    conformance = CASE WHEN $2::boolean THEN conformance ELSE NULL END,
     updated_at = now()
 WHERE tenant_id = $3 AND run_id = $4
 `
@@ -116,25 +119,28 @@ func (q *Queries) ResetRunResources(ctx context.Context, arg ResetRunResourcesPa
 }
 
 const upsertResource = `-- name: UpsertResource :execrows
-INSERT INTO run_resource_states (run_id, resource_name, tenant_id, status, records, bytes, error, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, nullif($7::text, ''), now())
+INSERT INTO run_resource_states (run_id, resource_name, tenant_id, status, records, bytes, error, conformance, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, nullif($7::text, ''), nullif($8::text, '')::jsonb, now())
 ON CONFLICT (run_id, resource_name) DO UPDATE SET
     status = EXCLUDED.status,
-    records = EXCLUDED.records,
-    bytes = EXCLUDED.bytes,
+    records = CASE WHEN $9::boolean THEN run_resource_states.records ELSE EXCLUDED.records END,
+    bytes = CASE WHEN $9::boolean THEN run_resource_states.bytes ELSE EXCLUDED.bytes END,
     error = EXCLUDED.error,
+    conformance = CASE WHEN $9::boolean THEN run_resource_states.conformance ELSE EXCLUDED.conformance END,
     updated_at = now()
 WHERE run_resource_states.tenant_id = EXCLUDED.tenant_id
 `
 
 type UpsertResourceParams struct {
-	RunID        string
-	ResourceName string
-	TenantID     string
-	Status       int16
-	Records      int64
-	Bytes        int64
-	Error        string
+	RunID            string
+	ResourceName     string
+	TenantID         string
+	Status           int16
+	Records          int64
+	Bytes            int64
+	Error            string
+	Conformance      string
+	PreserveProgress bool
 }
 
 func (q *Queries) UpsertResource(ctx context.Context, arg UpsertResourceParams) (int64, error) {
@@ -146,6 +152,8 @@ func (q *Queries) UpsertResource(ctx context.Context, arg UpsertResourceParams) 
 		arg.Records,
 		arg.Bytes,
 		arg.Error,
+		arg.Conformance,
+		arg.PreserveProgress,
 	)
 	if err != nil {
 		return 0, err

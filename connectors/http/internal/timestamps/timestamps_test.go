@@ -39,3 +39,25 @@ func TestNormalizeRendersRFC3339(t *testing.T) {
 		t.Errorf("Normalize = %q, want %q", got, want)
 	}
 }
+
+func TestEpochPrecisionAndRange(t *testing.T) {
+	for _, tc := range []struct {
+		s, unit string
+		want    int64
+	}{
+		{"9007199254740993", "microseconds", 9007199254740993},
+		{"-1.25", "seconds", -1250000},
+		{"9.466848e11", "", 946684800000000},
+		{"946684800000", "seconds", 946684800000000000},
+	} {
+		got, err := ParseValue(tc.s, tc.unit)
+		if err != nil || got.UnixMicro() != tc.want {
+			t.Errorf("%s %s: %v, %v", tc.s, tc.unit, got, err)
+		}
+	}
+	for _, s := range []string{"NaN", "-Inf", "1e100", "9223372036854775808", "-9223372036854775809", "123456789012345"} {
+		if _, err := ParseValue(s, "seconds"); err == nil {
+			t.Errorf("accepted %s seconds", s)
+		}
+	}
+}

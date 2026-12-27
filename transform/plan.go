@@ -20,6 +20,7 @@ import (
 // the ordered column operations that produce it. A Plan never changes after
 // Compile returns and may be applied from many goroutines at once.
 type Plan struct {
+	outputs  map[string]string
 	in       rowmodel.Schema
 	out      rowmodel.Schema
 	arrowOut *arrow.Schema
@@ -30,6 +31,10 @@ type Plan struct {
 func newPlan(in, out rowmodel.Schema, ops []op) *Plan {
 	return &Plan{in: in.Clone(), out: out, arrowOut: arrowbatch.Schema(out), ops: ops}
 }
+
+// OutputColumn resolves a source column through renames. It returns an empty
+// string for a dropped column even if a later step reuses its name.
+func (p *Plan) OutputColumn(name string) string { return p.outputs[name] }
 
 // Invokes reports whether Apply calls an alchemy function.
 func (p *Plan) Invokes() bool {

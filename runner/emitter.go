@@ -16,6 +16,7 @@ import (
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
 	"github.com/galaxy-io/filament/oauth"
+	"github.com/galaxy-io/filament/pipeline"
 	"github.com/galaxy-io/filament/schema"
 	"github.com/galaxy-io/filament/telemetry"
 	"github.com/galaxy-io/filament/transform"
@@ -36,7 +37,9 @@ type emitter struct {
 	mx       *telemetry.Set
 	pipeline string
 
-	seq atomic.Uint64
+	prepareMu sync.Mutex
+	prepared  map[string]bool
+	seq       atomic.Uint64
 
 	mu         sync.Mutex
 	runRecords int64
@@ -48,6 +51,7 @@ type emitter struct {
 }
 
 type tally struct {
+	changes filament.ResourceState
 	records int64
 	bytes   int64
 }
@@ -68,10 +72,10 @@ func (e *emitter) seedProgress(state filament.RunState) {
 	e.runBytes = state.Bytes
 	progressedResources := 0
 	for _, resource := range state.Resources {
-		if resource.Records == 0 && resource.Bytes == 0 {
+		if resource.Records == 0 && resource.Bytes == 0 && len(resource.Conformed) == 0 {
 			continue
 		}
-		e.res[resource.Resource] = &tally{records: resource.Records, bytes: resource.Bytes}
+		e.res[resource.Resource] = &tally{records: resource.Records, bytes: resource.Bytes, changes: filament.ResourceState{Conformed: slices.Clone(resource.Conformed)}}
 		progressedResources++
 	}
 	e.mu.Unlock()
@@ -88,8 +92,8 @@ func (e *emitter) seedProgress(state filament.RunState) {
 // measure counts the run's records on mx, under pipeline. It is for a
 // continuous run alone: the control plane counts a bounded run's records from
 // the facts it publishes, and would count them twice.
-func (e *emitter) measure(mx *telemetry.Set, pipeline string) {
-	e.mx, e.pipeline = mx, pipeline
+func (e *emitter) measure(mx *telemetry.Set, pipelineID string) {
+	e.mx, e.pipeline = mx, pipelineID
 }
 
 // next returns the run's next fact sequence. Shared with the pipeline so run
@@ -123,6 +127,22 @@ func (e *emitter) finish() context.CancelFunc {
 // The transport error is returned for the one fact that gates execution,
 // run.started; every other caller treats publishing as best-effort.
 func (e *emitter) publish(f events.Fact) error {
+	// Tally before publication. The next snapshot and the terminal fact
+	// repair a missing batch event without adding a replayed delta twice.
+	if d, ok := f.Data.(events.BatchConformedEvent); ok {
+		e.mu.Lock()
+		t := e.res[f.Resource]
+		if t == nil {
+			t = &tally{}
+			e.res[f.Resource] = t
+		}
+		for _, a := range d.Alterations {
+			t.changes.AddConformed(a.Column, a.Rule, a.Action, a.Values, a.Repeated)
+		}
+		d.Totals = slices.Clone(t.changes.Conformed)
+		f.Data = d
+		e.mu.Unlock()
+	}
 	if d, ok := f.Data.(events.BatchWrittenEvent); ok {
 		e.mu.Lock()
 		e.runRecords += d.Records
@@ -180,6 +200,10 @@ func (e *emitter) observe(f events.Fact) {
 		e.mx.BatchWritten(e.ctx, e.pipeline, f.Resource, d.Records, d.Bytes)
 	case events.BatchRejectedEvent:
 		e.mx.RecordsRejected(e.ctx, e.pipeline, f.Resource, d.ErrorType, d.Records)
+	case events.BatchConformedEvent:
+		for _, a := range d.Alterations {
+			e.mx.ValuesConformed(e.ctx, e.pipeline, f.Resource, a.Rule, a.Action, a.Values)
+		}
 	}
 }
 
@@ -341,12 +365,18 @@ func (e *emitter) failed(err error, resources []string, resumable bool) {
 // failedAt is failed for a run that died on one resource before extraction:
 // that resource carries the cause, the rest are marked aborted on its account,
 // and the run fails. Every announced resource still gets its terminal.
-func (e *emitter) failedAt(err error, resource string, resources []string) {
+func (e *emitter) failedAt(err error, resource string, resources []string, unopened planningFailures) {
 	defer e.finish()()
 	aborted := fmt.Sprintf("aborted: resource %q failed", resource)
 	for _, res := range resources {
 		message := aborted
-		if res == resource {
+		if q, ok := unopened[res]; ok {
+			message = q.Err.Error()
+		} else if res == resource {
+			if schema.Held(err) {
+				e.reviewHold(res, err)
+				continue
+			}
 			message = err.Error()
 		}
 		emit(e, events.ResourceFailed, res, events.ResourceFailedEvent{Error: message})
@@ -362,22 +392,44 @@ func (e *emitter) dropResource(resource string) {
 	if t := e.res[resource]; t != nil {
 		e.runRecords -= t.records
 		e.runBytes -= t.bytes
-		delete(e.res, resource)
+		if len(t.changes.Conformed) == 0 {
+			delete(e.res, resource)
+		} else {
+			t.records, t.bytes = 0, 0
+		}
 	}
 	delete(e.latestStream, resource)
+}
+
+func (e *emitter) reviewHold(resource string, err error) {
+	if schema.Rejected(err) {
+		emit(e, events.ResourceSchemaRejected, resource, events.ResourceSchemaRejectedEvent{})
+		return
+	}
+	emit(e, events.ResourceAwaitingReview, resource, events.ResourceAwaitingReviewEvent{})
 }
 
 // completedExcept is completed for a run that isolated resource failures: the
 // healthy resources complete and run.completed names the failed ones. Their
 // resource.failed facts were published before the sink committed.
-func (e *emitter) completedExcept(healthy, failed []string) {
+func (e *emitter) completedExcept(healthy []string, q map[string]pipeline.Quarantine) {
+	failed, held := splitQuarantine(q)
+	var pending, rejected []string
+	for _, name := range held {
+		if schema.Rejected(q[name].Err) {
+			rejected = append(rejected, name)
+		} else {
+			pending = append(pending, name)
+		}
+	}
 	defer e.finish()()
 	for _, res := range healthy {
+		e.confirmPrepared(res)
 		records, bytes := e.resourceTally(res)
 		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
 	}
 	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes, FailedResources: failed})
+	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Resources: e.changeTotals(), Records: records, Bytes: bytes, FailedResources: failed, PendingResources: pending, RejectedResources: rejected})
 }
 
 // completed publishes the run's success terminals — per-resource completions
@@ -385,13 +437,7 @@ func (e *emitter) completedExcept(healthy, failed []string) {
 // run cancellation. Call only after the sink commit has returned, so commit
 // time is charged to the run rather than the terminal-publish window.
 func (e *emitter) completed(resources []string) {
-	defer e.finish()()
-	for _, res := range resources {
-		records, bytes := e.resourceTally(res)
-		emit(e, events.ResourceCompleted, res, events.ResourceCompletedEvent{Records: records, Bytes: bytes})
-	}
-	records, bytes := e.runTotals()
-	emit(e, events.RunCompleted, "", events.RunCompletedEvent{Records: records, Bytes: bytes})
+	e.completedExcept(resources, nil)
 }
 
 func (e *emitter) controlled(signal controlSignal) bool {
@@ -409,7 +455,7 @@ func (e *emitter) controlled(signal controlSignal) bool {
 
 func (e *emitter) paused(committed bool) {
 	defer e.finish()()
-	emit(e, events.RunPaused, "", events.RunPausedEvent{Committed: committed})
+	emit(e, events.RunPaused, "", events.RunPausedEvent{Committed: committed, Resources: e.changeTotals()})
 }
 
 func (e *emitter) canceled() {
@@ -475,7 +521,7 @@ func (e *emitter) resourceTotals() []events.ResourceTotal {
 	defer e.mu.Unlock()
 	out := make([]events.ResourceTotal, 0, len(e.res))
 	for name, t := range e.res {
-		out = append(out, events.ResourceTotal{Resource: name, Records: t.records, Bytes: t.bytes})
+		out = append(out, events.ResourceTotal{Resource: name, Records: t.records, Bytes: t.bytes, Conformed: slices.Clone(t.changes.Conformed)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Resource < out[j].Resource })
 	return out
@@ -507,4 +553,9 @@ func resolveResources(requested, seen []string) []string {
 		return requested
 	}
 	return seen
+}
+
+// changeTotals limits successful and paused terminal reports to altered resources.
+func (e *emitter) changeTotals() []events.ResourceTotal {
+	return slices.DeleteFunc(e.resourceTotals(), func(t events.ResourceTotal) bool { return len(t.Conformed) == 0 })
 }

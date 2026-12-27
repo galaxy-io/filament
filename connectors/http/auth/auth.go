@@ -3,7 +3,7 @@
 // from a free-form parameter map (typically the manifest's `connection.auth`
 // fields minus `type`).
 //
-// Built-in kinds: bearer, header, query, basic, oauth2_cc, hmac, chain.
+// Built-in kinds: bearer, header, query, basic, json_login, oauth2_cc, hmac, chain.
 //
 // # Worked example
 //

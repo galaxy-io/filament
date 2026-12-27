@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	maxObjectKeyBytes      = 1024
 	maxUploadParts         = 10_000
 	maxPartSize            = maxPartSizeMiB << 20
 	maxPooledEncodedBuffer = 4 << 20
@@ -27,6 +28,7 @@ type multipartSession struct {
 	partSize int
 	perTier  int32
 	workers  int
+	aborted  map[string]bool
 	objects  map[string]*objectWriter // by object key; a resource may roll into several
 	slots    chan struct{}
 	buffers  *bufferPool
@@ -40,21 +42,25 @@ type multipartSession struct {
 // object. Different objects proceed independently; appends to one object are
 // serialized so part order and the manifest checksum stay deterministic.
 type objectWriter struct {
-	appendMu  sync.Mutex
-	mu        sync.Mutex
-	resource  string
-	key       string
-	uploadID  string
-	buffer    *partBuffer
-	parts     []completedPart
-	partNum   int32
-	inflight  sync.WaitGroup
-	err       error
-	rows      int64
-	bytes     int64
-	crc32c    uint32
-	closed    bool
-	completed bool
+	appendGate chan struct{}
+	mu         sync.Mutex
+	resource   string
+	key        string
+	uploadID   string
+	buffer     *partBuffer
+	parts      []completedPart
+	partNum    int32
+	inflight   sync.WaitGroup
+	err        error
+	rows       int64
+	bytes      int64
+	crc32c     uint32
+	closed     bool
+	completed  bool
+	// aborted excludes the object from Complete; discarded records that its
+	// multipart upload no longer exists remotely.
+	aborted   bool
+	discarded bool
 }
 
 type uploadPart struct {
@@ -75,6 +81,7 @@ func newMultipartSession(
 	sessionCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	session := &multipartSession{
 		store: store, bucket: bucket, partSize: int(partSize), perTier: partsPerTier, workers: workers,
+		aborted:  make(map[string]bool),
 		objects:  make(map[string]*objectWriter),
 		slots:    make(chan struct{}, workers),
 		buffers:  newBufferPool(),
@@ -90,26 +97,40 @@ func newMultipartSession(
 }
 
 func newObjectWriter(resource, key string) *objectWriter {
-	return &objectWriter{resource: resource, key: key}
+	return &objectWriter{resource: resource, key: key, appendGate: make(chan struct{}, 1)}
+}
+
+func (u *objectWriter) checkAppend() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.aborted {
+		return object.ErrResourceAborted
+	}
+	if u.closed {
+		return fmt.Errorf("resource upload is closed")
+	}
+	return u.err
 }
 
 // Append adds bytes to one object and hands every full part to an uploader.
 func (s *multipartSession) Append(ctx context.Context, resource, key string, data []byte, rows int, encodedCRC uint32) error {
-	upload := s.object(resource, key)
-	upload.appendMu.Lock()
-	defer upload.appendMu.Unlock()
-
-	upload.mu.Lock()
-	if upload.closed {
-		upload.mu.Unlock()
-		return fmt.Errorf("resource upload is closed")
+	// A small object's first store request happens at Commit, too late
+	// to isolate an invalid key. Check the full rendered UTF-8 byte length.
+	if len(key) > maxObjectKeyBytes {
+		return object.ResourceScoped(fmt.Errorf("object key is %d bytes, maximum is %d", len(key), maxObjectKeyBytes))
 	}
-	if upload.err != nil {
-		err := upload.err
-		upload.mu.Unlock()
+	upload := s.object(resource, key)
+	if upload == nil {
+		return object.ErrResourceAborted
+	}
+	if err := upload.lockAppend(ctx); err != nil {
 		return err
 	}
-	upload.mu.Unlock()
+	defer upload.unlockAppend()
+
+	if err := upload.checkAppend(); err != nil {
+		return err
+	}
 
 	payload := data
 	for len(data) > 0 {
@@ -172,6 +193,9 @@ func (s *multipartSession) Append(ctx context.Context, resource, key string, dat
 func (s *multipartSession) object(resource, key string) *objectWriter {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.aborted[resource] {
+		return nil
+	}
 	if upload := s.objects[key]; upload != nil {
 		return upload
 	}
@@ -192,8 +216,10 @@ func (s *multipartSession) Seal(ctx context.Context, key string) error {
 	if upload == nil {
 		return nil
 	}
-	upload.appendMu.Lock()
-	defer upload.appendMu.Unlock()
+	if err := upload.lockAppend(ctx); err != nil {
+		return err
+	}
+	defer upload.unlockAppend()
 
 	upload.mu.Lock()
 	if upload.err != nil {
@@ -257,7 +283,7 @@ func partLimit(base int, n, perTier int32) int {
 
 func (u *objectWriter) nextPartNumber() (int32, error) {
 	if u.partNum >= maxUploadParts {
-		return 0, fmt.Errorf("multipart upload exceeds %d parts after %d bytes", maxUploadParts, u.bytes)
+		return 0, object.ResourceScoped(fmt.Errorf("multipart upload exceeds %d parts after %d bytes", maxUploadParts, u.bytes))
 	}
 	u.partNum++
 	return u.partNum, nil
@@ -368,3 +394,14 @@ func (u *objectWriter) setError(err error) {
 		u.err = err
 	}
 }
+
+// lockAppend serializes Append, Seal and resource cleanup for this file.
+func (u *objectWriter) lockAppend(ctx context.Context) error {
+	select {
+	case u.appendGate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (u *objectWriter) unlockAppend() { <-u.appendGate }

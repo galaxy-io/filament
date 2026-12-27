@@ -3,7 +3,7 @@ resources:
     path: /businesses/{business_id}/profiles
     params: {business_id: parent.business_id}
     for_each: businesses
-    query: {page.size: "500"}
+    query: {page.size: "100"}
     primary_key: [id]
     fields:
       id: string

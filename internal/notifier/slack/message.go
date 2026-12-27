@@ -34,13 +34,21 @@ type text struct {
 	Text string `json:"text"`
 }
 
-// event reads the fields any exported run event may carry.
+// event reads the fields any exported event may carry.
 type event struct {
 	RunID     string    `json:"run_id"`
+	CheckID   string    `json:"check_id"`
 	At        time.Time `json:"at"`
 	Records   int64     `json:"records"`
 	Bytes     int64     `json:"bytes"`
 	Committed bool      `json:"committed"`
+	Error     string    `json:"error"`
+	Changes   []change  `json:"changes"`
+}
+
+type change struct {
+	Kind  string `json:"kind"`
+	Field string `json:"field"`
 }
 
 const (
@@ -57,7 +65,22 @@ var statuses = map[ingestionv1.NotifierEvent]struct{ color, label string }{
 	ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PARTIAL:   {amber, "partially completed"},
 	ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_CANCELED:  {grey, "canceled"},
 	ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED:    {grey, "paused"},
+	ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW: {amber, "needs schema review"},
+
+	ingestionv1.NotifierEvent_NOTIFIER_EVENT_BATCH_WRITTEN:        {green, "wrote a batch"},
+	ingestionv1.NotifierEvent_NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED: {red, "attempt failed"},
+	ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_DETECTED:      {grey, "detected a schema change"},
 }
+
+const (
+	// maxError bounds the error text one message carries.
+	maxError = 500
+	// maxChanges bounds the schema changes one message lists.
+	maxChanges = 5
+	// maxField bounds one field name in that list, so the section stays
+	// inside Slack's text limit.
+	maxField = 100
+)
 
 const separator = " · "
 
@@ -77,8 +100,20 @@ func render(n notifier.Notification) (message, error) {
 		name = n.PipelineID
 	}
 
+	reference := e.RunID
+	if e.CheckID != "" {
+		reference = "Check " + e.CheckID
+	}
 	summary := "Filament run " + status.label
 	switch n.TriggerEvent {
+	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_REVIEW:
+		summary = "Schema review required" + separator + escape(n.Resource)
+	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_BATCH_WRITTEN:
+		summary = "Batch written" + separator + escape(n.Resource) + separator + formatRecords(e.Records) + separator + formatBytes(e.Bytes)
+	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_STREAM_ATTEMPT_ENDED:
+		summary = "Stream attempt failed\n" + escape(truncate(e.Error, maxError))
+	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_SCHEMA_DETECTED:
+		summary = "Schema change detected" + separator + escape(n.Resource) + "\n" + escape(formatChanges(e.Changes))
 	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_COMPLETED:
 		summary += separator + formatRecords(e.Records) + separator + formatBytes(e.Bytes)
 	case ingestionv1.NotifierEvent_NOTIFIER_EVENT_RUN_PAUSED:
@@ -94,7 +129,7 @@ func render(n notifier.Notification) (message, error) {
 		Fallback: "Filament run " + status.label + separator + name,
 		Blocks: []block{
 			{Type: "section", Text: mrkdwn("*" + escape(name) + "*\n" + summary)},
-			{Type: "context", Elements: []text{*mrkdwn(escape(e.RunID) + separator + timestamp(e.At))}},
+			{Type: "context", Elements: []text{*mrkdwn(escape(reference) + separator + timestamp(e.At))}},
 		},
 	}}}, nil
 }
@@ -105,6 +140,28 @@ var escaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 // escape neutralizes the three characters Slack treats as control characters.
 func escape(s string) string { return escaper.Replace(s) }
+
+// truncate cuts s to at most limit characters, marking the cut.
+func truncate(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit]) + "…"
+}
+
+// formatChanges lists schema changes such as add field note, type amount.
+func formatChanges(changes []change) string {
+	parts := make([]string, 0, maxChanges+1)
+	for i, c := range changes {
+		if i == maxChanges {
+			parts = append(parts, strconv.Itoa(len(changes)-maxChanges)+" more")
+			break
+		}
+		parts = append(parts, strings.TrimSpace(strings.ReplaceAll(c.Kind, "_", " ")+" "+truncate(c.Field, maxField)))
+	}
+	return strings.Join(parts, ", ")
+}
 
 // timestamp renders in each reader's timezone, with UTC as the fallback.
 func timestamp(at time.Time) string {

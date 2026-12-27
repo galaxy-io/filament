@@ -88,13 +88,17 @@ func (s *sdkStream) Flush() error { return s.stream.Flush() }
 // Close releases the stream handle.
 func (s *sdkStream) Close() error { return s.stream.Close() }
 
-// OpenPersistent creates a persistent stream of JSON records for table, or
-// resumes id. The server refuses a resume while another session holds the
-// stream, which the SDK reports as retryable.
-func (c *sdkClient) OpenPersistent(ctx context.Context, table, id string) (persistentStream, error) {
+// OpenPersistent creates a persistent stream for table, or resumes id. It
+// takes protobuf records of descriptor, or JSON records when descriptor is
+// nil. The server refuses a resume while another session holds the stream,
+// which the SDK reports as retryable.
+func (c *sdkClient) OpenPersistent(ctx context.Context, table, id string, descriptor []byte) (persistentStream, error) {
 	opts := zb.DefaultStreamConfigurationOptions()
-	opts.RecordType = zb.RecordTypeJson
-	props := zb.TableProperties{TableName: table}
+	opts.RecordType = zb.RecordTypeProto
+	if descriptor == nil {
+		opts.RecordType = zb.RecordTypeJson
+	}
+	props := zb.TableProperties{TableName: table, DescriptorProto: descriptor}
 	var (
 		stream *zb.ZerobusPersistentStream
 		err    error
@@ -111,15 +115,24 @@ func (c *sdkClient) OpenPersistent(ctx context.Context, table, id string) (persi
 		}
 		return nil, err
 	}
-	return &sdkPersistentStream{stream: stream}, nil
+	return &sdkPersistentStream{stream: stream, json: descriptor == nil}, nil
 }
 
 // sdkPersistentStream adapts a Zerobus persistent stream to persistentStream.
-type sdkPersistentStream struct{ stream *zb.ZerobusPersistentStream }
+type sdkPersistentStream struct {
+	stream *zb.ZerobusPersistentStream
+	json   bool
+}
 
 func (s *sdkPersistentStream) ID() string               { return s.stream.StreamID() }
 func (s *sdkPersistentStream) Watermark() (int64, bool) { return s.stream.ResumeWatermark() }
-func (s *sdkPersistentStream) IngestJSON(record string) (int64, error) {
+
+// Ingest sends one record. The SDK copies it before returning, so the caller
+// can reuse the buffer.
+func (s *sdkPersistentStream) Ingest(record []byte) (int64, error) {
+	if s.json {
+		return s.stream.IngestRecordOffset(string(record))
+	}
 	return s.stream.IngestRecordOffset(record)
 }
 func (s *sdkPersistentStream) Flush() error { return s.stream.Flush() }

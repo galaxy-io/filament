@@ -10,8 +10,13 @@ FOR UPDATE;
 SELECT *
 FROM replication_streams
 WHERE pipeline_id = @pipeline_id
+  AND tenant_id = @tenant_id
   AND route_key = @route_key
   AND status = 0;
+
+-- name: UpgradeStreamFingerprint :exec
+UPDATE replication_streams SET continuity_fingerprint = @fingerprint
+WHERE tenant_id = @tenant_id AND id = @stream_id AND status = 0;
 
 -- name: GetReplicationStream :one
 SELECT *

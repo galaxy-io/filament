@@ -21,7 +21,7 @@ export const CREATE_CONNECTION_SELECTOR_ALCHEMY_OFF_DESCRIPTION =
 export const CONNECTOR_KIND_TO_DESCRIPTION_MAP: Record<ConnectorKind, string> = {
   [ConnectorKind.UNSPECIFIED]: "All connector types",
   [ConnectorKind.SOURCE]: "Ingest data from external systems",
-  [ConnectorKind.SINK]: "Send data to external destinations",
+  [ConnectorKind.SINK]: "Send data to external sinks",
 };
 
 export const CONNECTOR_KIND_TO_DOCS_PATH_MAP: Record<ConnectorKind, string> = {

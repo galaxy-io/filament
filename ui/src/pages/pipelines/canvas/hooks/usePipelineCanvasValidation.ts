@@ -16,6 +16,7 @@ import {
   getCanvasEdgeKey,
   mapCanvasStateToVersionRequest,
 } from "@/pages/pipelines/canvas/graph/serialize";
+import { usePipelineCanvasSchemaNodeIds } from "@/pages/pipelines/canvas/hooks/usePipelineCanvasSchemaNodeIds";
 import { usePipelineCanvasState } from "@/pages/pipelines/canvas/providers/canvas/PipelineCanvasProvider";
 import type { CanvasEdge } from "@/pages/pipelines/canvas/types";
 import {
@@ -98,6 +99,7 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
   const currentVersion = pipelineData.pipeline?.currentVersion;
   const executionMode = pipelineData.pipeline?.executionMode;
   const state = usePipelineCanvasState();
+  const schemaNodeIds = usePipelineCanvasSchemaNodeIds();
 
   const requestJson = useMemo(
     () =>
@@ -105,10 +107,16 @@ export const usePipelineCanvasValidation = (): PipelineCanvasValidation => {
         ValidatePipelineRequestSchema,
         create(ValidatePipelineRequestSchema, {
           executionMode,
-          graph: mapCanvasStateToVersionRequest(state, id, currentVersion, executionMode).graph,
+          graph: mapCanvasStateToVersionRequest(
+            state,
+            id,
+            currentVersion,
+            schemaNodeIds,
+            executionMode,
+          ).graph,
         }),
       ),
-    [state, id, currentVersion, executionMode],
+    [state, id, currentVersion, schemaNodeIds, executionMode],
   );
   const debouncedJson = useDebouncedValue(requestJson, VALIDATION_DEBOUNCE_MS);
   const input = useMemo(

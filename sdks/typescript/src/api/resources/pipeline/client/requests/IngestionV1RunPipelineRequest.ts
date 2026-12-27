@@ -43,4 +43,6 @@ export interface IngestionV1RunPipelineRequest {
      *  always runs all of its resources, so such a subset is rejected.
      */
     resources?: string[];
+    /** Confirms the exact generation changes returned by a previous failed precondition. */
+    newGenerationTokens?: string[];
 }
