@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/compute"
@@ -175,7 +177,7 @@ var catalog = []function{
 				{Name: "with", DisplayName: "Replace with", Types: stringTypes, Literal: true},
 			}, Returns: rowmodel.LogicalString,
 		},
-		validate: validPattern("regex_replace", 1),
+		validate: validators(validPattern("regex_replace", 1), groupsInTemplate("regex_replace", 1, 2)),
 		exec:     kernel.RegexReplace,
 	},
 
@@ -481,6 +483,106 @@ func groupInPattern(name string, patternIndex, index int) func([]argType) error 
 			return argErrorf(index, "%s pattern has %d groups, asked for %d", name, groups, v)
 		}
 		return nil
+	}
+}
+
+// groupsInTemplate requires each group the replacement template at index
+// refers to to exist in the pattern at patternIndex. ReplaceAll reads $1_
+// as a group named "1_" and writes nothing for a group the pattern does not
+// have, so such a template would otherwise compile and write wrong values.
+// validPattern has already run, so the pattern compiles.
+func groupsInTemplate(name string, patternIndex, index int) func([]argType) error {
+	return func(args []argType) error {
+		pattern, _ := args[patternIndex].value.(string)
+		re := regexp.MustCompile(pattern)
+		template, _ := args[index].value.(string)
+		for {
+			_, after, found := strings.Cut(template, "$")
+			if !found {
+				return nil
+			}
+			if strings.HasPrefix(after, "$") {
+				template = after[1:]
+				continue
+			}
+			group, num, rest, ok := templateGroup(after)
+			if !ok {
+				template = after
+				continue
+			}
+			ref := "$" + after[:len(after)-len(rest)]
+			if num > re.NumSubexp() {
+				return argErrorf(index, "%s pattern has %d groups, replacement refers to %s", name, re.NumSubexp(), ref)
+			}
+			if num < 0 && re.SubexpIndex(group) < 0 {
+				return argErrorf(index, "%s replacement refers to %s, a group named %q the pattern does not have; %s",
+					name, ref, group, groupHint(re, group))
+			}
+			template = rest
+		}
+	}
+}
+
+// templateGroup reads the group reference after a $ the way Regexp.Expand
+// does: the longest run of letters, digits and _, optionally in braces. num
+// is the group number, or -1 when the reference is a name. ok is false when
+// no reference follows, and Expand then keeps the $ as text.
+func templateGroup(s string) (group string, num int, rest string, ok bool) {
+	braced := strings.HasPrefix(s, "{")
+	if braced {
+		s = s[1:]
+	}
+	end := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' })
+	if end < 0 {
+		end = len(s)
+	}
+	if end == 0 {
+		return "", 0, "", false
+	}
+	group, rest = s[:end], s[end:]
+	if braced {
+		if !strings.HasPrefix(rest, "}") {
+			return "", 0, "", false
+		}
+		rest = rest[1:]
+	}
+	num = -1
+	if len(group) <= 9 && strings.Trim(group, "0123456789") == "" && (group == "0" || group[0] != '0') {
+		num, _ = strconv.Atoi(group)
+	}
+	return group, num, rest, true
+}
+
+// groupHint points a reference Expand read as one name toward the braced
+// form, splitting off the longest group name it starts with, or else a
+// leading group number. Names come first because they may start with a
+// digit. A name made only of digits is skipped, since ${4} means group 4
+// and not a group named "4". A leading number past the pattern's groups
+// gets no braced hint, since that form would fail too.
+func groupHint(re *regexp.Regexp, group string) string {
+	var prefix, tail string
+	for _, n := range re.SubexpNames() {
+		if _, num, _, _ := templateGroup(n); num >= 0 {
+			continue
+		}
+		if len(n) > len(prefix) && strings.HasPrefix(group, n) {
+			prefix, tail = n, group[len(n):]
+		}
+	}
+	afterDigits := strings.TrimLeft(group, "0123456789")
+	if n, err := strconv.Atoi(group[:len(group)-len(afterDigits)]); prefix == "" && err == nil {
+		if n > re.NumSubexp() {
+			return fmt.Sprintf("the pattern has %d groups", re.NumSubexp())
+		}
+		prefix, tail = strconv.Itoa(n), afterDigits
+	}
+	switch {
+	case prefix == "":
+		return "write ${1} or ${name} to end a group before a letter, digit or _"
+	case tail == "":
+		return fmt.Sprintf("write ${%s} for group %s", prefix, prefix)
+	default:
+		return fmt.Sprintf("write ${%s}%s for group %s followed by %q", prefix, tail, prefix, tail)
 	}
 }
 
