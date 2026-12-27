@@ -36,7 +36,7 @@ func (s *Source) loadProperties(ctx context.Context, r resource) error {
 		}
 	}
 	if r.modified != "" && !slices.Contains(names, r.modified) {
-		return fmt.Errorf("hubspot source: %s modification property %q is unavailable", r.name, r.modified)
+		return resourceScoped(fmt.Errorf("hubspot source: %s modification property %q is unavailable", r.name, r.modified))
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)

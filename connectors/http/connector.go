@@ -77,6 +77,10 @@ type Connector struct {
 	// promote the child's watermark from that partial set. Guarded by mu.
 	limitedReads map[string]bool
 
+	// childWatermarks holds each commit_on_complete child's cursor until all
+	// of its parents finish. Guarded by mu.
+	childWatermarks map[string]*childWatermark
+
 	// enabledByResource, keyed by manifest resource name, holds the set of
 	// connector-side IDs the caller wants extracted. Built per-extract from
 	// ExtractOptions.EnabledResources cross-referenced against

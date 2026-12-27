@@ -41,7 +41,7 @@ func (s *Sink) applyBatch(ctx context.Context, b *arrowbatch.Batch, opts filamen
 	s.mu.Unlock()
 
 	if err := policy.ValidateBatch(b.Resource, b); err != nil {
-		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: %w", err)
+		return filament.WriteReceipt{}, tableFault{fmt.Errorf("iceberg sink: %w", err)}
 	}
 	if b.HasPartialUpdates() && (policy.Capability.Mode != filament.WriteMerge || opts.KnownNewKeys || len(policy.Keys) == 0) {
 		return filament.WriteReceipt{}, fmt.Errorf("iceberg sink: partial updates require keyed merge")

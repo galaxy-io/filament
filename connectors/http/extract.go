@@ -43,6 +43,7 @@ func (c *Connector) extract(ctx context.Context, sink recordSink, opts extractOp
 	c.mu.Lock()
 	c.parentRecords = make(map[string][]Capture)
 	c.limitedReads = make(map[string]bool)
+	c.childWatermarks = make(map[string]*childWatermark)
 	c.mu.Unlock()
 
 	requests, err := requestResources(c.manifest.Resources, opts.Resources)
@@ -193,10 +194,11 @@ func (c *Connector) extractChildResource(ctx context.Context, res manifest.Resou
 		return err
 	}
 	if guard != nil {
-		return guard.drain(res.Name)
+		if err := guard.drain(res.Name); err != nil {
+			return err
+		}
 	}
-
-	return nil
+	return c.commitChildWatermark(res, sink)
 }
 
 // A captured null path parameter cannot address a child resource. Keep the

@@ -315,10 +315,13 @@ func (c *Connector) extractChildIsolated(ctx context.Context, res manifest.Resou
 	// The drain error goes through whole like any other child failure: a
 	// sink that quarantined this resource after its last row stops this
 	// child alone, and the remaining children still run.
-	if guard != nil && halted == nil {
-		if err := guard.drain(res.Name); err != nil {
-			return whole(err)
+	if halted == nil {
+		if guard != nil {
+			if err := guard.drain(res.Name); err != nil {
+				return whole(err)
+			}
 		}
+		return whole(c.commitChildWatermark(res, sink))
 	}
 	return halted, nil
 }

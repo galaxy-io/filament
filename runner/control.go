@@ -30,8 +30,11 @@ type runControl struct {
 	signal        controlSignal
 	sealed        bool
 	cancelExtract context.CancelFunc
-	subs          []eventbus.Subscription
-	wg            sync.WaitGroup
+	// Pause stops extraction but must drain pending writes for resume.
+	drainCtx    context.Context
+	cancelDrain context.CancelFunc
+	subs        []eventbus.Subscription
+	wg          sync.WaitGroup
 }
 
 func newRunControl(
@@ -44,8 +47,9 @@ func newRunControl(
 	if bus == nil {
 		return nil, nil, fmt.Errorf("runner: run control requires an event bus")
 	}
-	extractCtx, cancelExtract := context.WithCancel(ctx)
-	control := &runControl{tenant: tenant, run: run, log: log, cancelExtract: cancelExtract}
+	drainCtx, cancelDrain := context.WithCancel(ctx)
+	extractCtx, cancelExtract := context.WithCancel(drainCtx)
+	control := &runControl{tenant: tenant, run: run, log: log, cancelExtract: cancelExtract, drainCtx: drainCtx, cancelDrain: cancelDrain}
 	commands := []struct {
 		name    string
 		subject string
@@ -124,6 +128,7 @@ func (c *runControl) request(signal controlSignal) bool {
 	switch signal {
 	case controlCancel:
 		c.signal = controlCancel
+		c.cancelDrain()
 	case controlPause:
 		if c.signal == controlNone {
 			c.signal = controlPause
@@ -158,6 +163,7 @@ func (c *runControl) seal() controlSignal {
 }
 
 func (c *runControl) close() {
+	c.cancelDrain()
 	c.cancelExtract()
 	for _, sub := range c.subs {
 		if err := sub.Close(); err != nil && c.log != nil {

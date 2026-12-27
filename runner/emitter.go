@@ -365,12 +365,14 @@ func (e *emitter) failed(err error, resources []string, resumable bool) {
 // failedAt is failed for a run that died on one resource before extraction:
 // that resource carries the cause, the rest are marked aborted on its account,
 // and the run fails. Every announced resource still gets its terminal.
-func (e *emitter) failedAt(err error, resource string, resources []string) {
+func (e *emitter) failedAt(err error, resource string, resources []string, unopened planningFailures) {
 	defer e.finish()()
 	aborted := fmt.Sprintf("aborted: resource %q failed", resource)
 	for _, res := range resources {
 		message := aborted
-		if res == resource {
+		if q, ok := unopened[res]; ok {
+			message = q.Err.Error()
+		} else if res == resource {
 			if schema.Held(err) {
 				e.reviewHold(res, err)
 				continue

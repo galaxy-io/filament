@@ -73,10 +73,10 @@ func (s *Sink) ensureDestination(ctx context.Context, state *tableState) error {
 				continue
 			}
 			if old.Type != field.Type || old.Repeated || len(old.Schema) > 0 {
-				return fmt.Errorf("field %q has type %s, expected %s", field.Name, old.Type, field.Type)
+				return tableFault{fmt.Errorf("field %q has type %s, expected %s", field.Name, old.Type, field.Type)}
 			}
 			if (field.Type == bigquery.NumericFieldType || field.Type == bigquery.BigNumericFieldType) && old.Precision != 0 && (old.Precision != field.Precision || old.Scale != field.Scale) {
-				return fmt.Errorf("field %q decimal precision/scale differs from destination", field.Name)
+				return tableFault{fmt.Errorf("field %q decimal precision/scale differs from destination", field.Name)}
 			}
 		}
 		if len(updated) == len(metadata.Schema) {

@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/galaxy-io/filament"
 	"github.com/galaxy-io/filament/eventbus"
 	"github.com/galaxy-io/filament/events"
@@ -50,7 +52,14 @@ type Deps struct {
 
 // SpecFromState builds the RunSpec to execute from a persisted run state.
 func SpecFromState(s filament.RunState) filament.RunSpec {
-	return s.ExecutionSpec()
+	spec := s.ExecutionSpec()
+	// Only a resume after a committed pause leaves records on a requested run.
+	// The resume stamps RequestedAt, so a redelivered dispatch gets the same ID.
+	if s.Status == filament.RunRequested && s.Records > 0 {
+		name := string(s.Run) + "|" + s.RequestedAt.UTC().Format(time.RFC3339Nano)
+		spec.ResumeWriteID = filament.RunID(uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String())
+	}
+	return spec
 }
 
 // ShouldRun reports whether a persisted run is this attempt's to execute. Only a
@@ -164,12 +173,21 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		em.failed(fmt.Errorf("resolve sink %q: %w", spec.Sink.Connector, err), nil, false)
 		return nil
 	}
-	plan, err := filament.ResolveIngestionPlan(extractCtx, src, snk, spec)
+	emitPendingTables(em, spec)
+	// Resource preparation is part of the run's visible work. Announce resources
+	// before schema discovery and destination DDL so observers do not show an
+	// active run with every resource still waiting during a slow sink startup.
+	for _, res := range spec.Resources {
+		emit(em, events.ResourceStarted, res, events.ResourceStartedEvent{})
+	}
+
+	unopened := planningFailures{}
+	plan, schemas, err := unopened.ingestion(extractCtx, src, snk, spec)
 	if err != nil {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(err, nil, false)
+		failedWithCauses(em, err, plannedResources, unopened, false)
 		return nil
 	}
 	spec.WritePolicies = plan.WritePolicies
@@ -196,20 +214,21 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	if incremental, checkpointed := partitionCheckpointing(spec); plan.RequiresCDC || len(incremental) > 0 || len(checkpointed) > 0 {
 		spec.Options.SnapshotParallelism = 1
 	}
-	emitPendingTables(em, spec)
-	// Resource preparation is part of the run's visible work. Announce resources
-	// before schema discovery and destination DDL so observers do not show an
-	// active run with every resource still waiting during a slow sink startup.
-	for _, res := range spec.Resources {
-		emit(em, events.ResourceStarted, res, events.ResourceStartedEvent{})
+	if len(unopened) > 0 {
+		spec.Resources = healthyResources(plannedResources, unopened)
+		if len(spec.Resources) == 0 {
+			failedWithCauses(em, errEveryResourceFailed(unopened), plannedResources, unopened, false)
+			return nil
+		}
+		spec.Resync = healthyResources(spec.Resync, unopened)
 	}
-
-	sinkSpec, schemas, err := prepareSinkResources(extractCtx, src, snk, &spec, nil)
+	failPreparation := func(err error) { failedWithCauses(em, err, plannedResources, unopened, false) }
+	sinkSpec, schemas, err := prepareSinkResources(extractCtx, src, snk, &spec, schemas)
 	if err != nil {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(fmt.Errorf("prepare sink resources: %w", err), spec.Resources, false)
+		failPreparation(fmt.Errorf("prepare sink resources: %w", err))
 		return nil
 	}
 	defer func() {
@@ -223,7 +242,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("open sink %q: %w", spec.Sink.Connector, err)), spec.Resources, false)
+		failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("open sink %q: %w", spec.Sink.Connector, err)))
 		return nil
 	}
 
@@ -231,7 +250,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("begin sink: %w", err)), spec.Resources, false)
+		failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("begin sink: %w", err)))
 		return nil
 	}
 
@@ -243,12 +262,12 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	if spec.Transform != "" {
 		if transformDef, err = transform.Parse([]byte(spec.Transform)); err != nil {
 			abortSink(ctx, deps, snk)
-			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err)), spec.Resources, false)
+			failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err)))
 			return nil
 		}
 		if contracts, err = resolveContracts(extractCtx, spec.Tenant, deps.Functions, transformDef, spec.Resources); err != nil {
 			abortSink(ctx, deps, snk)
-			em.failed(telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err)), spec.Resources, false)
+			failPreparation(telemetry.WithErrorType(telemetry.ErrorTypeTransform, fmt.Errorf("transform: %w", err)))
 			return nil
 		}
 	}
@@ -281,6 +300,13 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 
 	// Keep the original selection for terminal facts and isolate failed
 	// destinations from DDL, cursor resets and extraction.
+	for _, name := range pipeline.QuarantinedResources(unopened) {
+		if err := p.FailPreparation(name, unopened[name].Err); err != nil {
+			abortSink(ctx, deps, snk)
+			failPreparation(err)
+			return nil
+		}
+	}
 	readSpec := spec
 	if err := ensureSchemas(extractCtx, em, snk, &readSpec, schemas, transformDef, contracts, conformance, p); err != nil {
 		abortSink(ctx, deps, snk)
@@ -288,23 +314,23 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 			return nil
 		}
 		err = telemetry.WithErrorType(telemetry.ErrorTypeSchemaMismatch, fmt.Errorf("ensure schema: %w", err))
-		if q := p.Quarantined(); len(q) > 0 {
-			if failed, pending := splitQuarantine(q); len(failed) == 0 && allQuarantined(spec.Resources, q) {
+		if q := p.Quarantined(); len(q) > len(unopened) {
+			if failed, pending := splitQuarantine(q); len(failed) == 0 && allQuarantined(plannedResources, q) {
 				for _, res := range pending {
 					em.reviewHold(res, q[res].Err)
 				}
 				em.completedExcept(nil, q)
 				return nil
 			}
-			failedWithCauses(em, err, spec.Resources, q, false)
+			failedWithCauses(em, err, plannedResources, q, false)
 			return nil
 		}
 		var re *resourceError
 		if errors.As(err, &re) {
-			em.failedAt(err, re.resource, spec.Resources)
+			em.failedAt(err, re.resource, plannedResources, unopened)
 			return nil
 		}
-		em.failed(err, spec.Resources, false)
+		failPreparation(err)
 		return nil
 	}
 
@@ -314,7 +340,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), spec.Resources, false)
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeInternal, err), plannedResources, p.Quarantined(), false)
 		return nil
 	}
 
@@ -324,7 +350,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		if emitControlledIfStopped(extractCtx, err, control, em) {
 			return nil
 		}
-		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSourceRead, err), spec.Resources, false)
+		failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSourceRead, err), plannedResources, p.Quarantined(), false)
 		return nil
 	}
 	// Everything already in the checkpoint store is durable, so release stream
@@ -363,21 +389,37 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		runErr = telemetry.WithErrorType(telemetry.ErrorTypeSourceRead, extractErr)
 	}
 
-	resources := resolveResources(spec.Resources, em.seenResources())
+	resources := resolveResources(plannedResources, em.seenResources())
+	requested := control.requested()
+	controlled := waitErr == nil && stoppedByControl(extractCtx, extractErr, requested)
+	pauseCommit := controlled && requested == controlPause && filament.CheckpointCoverageFor(spec.Resources, spec.IngestionTypes) == filament.CheckpointCoverageAll
+	if (!controlled && runErr == nil) || pauseCommit {
+		err := p.DrainResourceWrites(control.drainCtx, resolveResources(spec.Resources, resources))
+		if control.requested() == controlCancel && (err == nil || errors.Is(err, context.Canceled)) {
+			finishControlled(ctx, deps, spec, plan, snk, em, resources, control.seal())
+			return nil
+		}
+		if err != nil {
+			runErr = telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err)
+			controlled = false
+		}
+	}
 	// Resources the pipeline quarantined under an isolating policy. The run
 	// goes on without them unless nothing healthy is left.
 	quarantined := p.Quarantined()
-	if runErr == nil && allQuarantined(resources, quarantined) {
+	if (runErr == nil || (controlled && pauseCommit)) && allQuarantined(resources, quarantined) {
+		controlled = false
 		runErr = errEveryResourceFailed(quarantined)
 	}
-	if waitErr == nil && stoppedByControl(extractCtx, extractErr, control.requested()) {
+	if controlled {
 		signal := control.seal()
 		if signal == controlPause && len(quarantined) > 0 {
-			if err := settleQuarantine(ctx, deps, spec, snk, em, resources, quarantined); err != nil {
+			if err := settleQuarantine(ctx, deps, spec, snk, em, resources, quarantined, unopened); err != nil {
 				failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), resources, quarantined, false)
 				abortSink(ctx, deps, snk)
 				return nil
 			}
+			resources = healthyResources(resources, quarantined)
 		}
 		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
 		return nil
@@ -399,11 +441,14 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	// Abort the quarantined resources' writes before anything commits, so the
 	// commit below (or a pause commit) covers only the healthy resources.
 	if len(quarantined) > 0 {
-		if err := settleQuarantine(ctx, deps, spec, snk, em, resources, quarantined); err != nil {
+		if err := settleQuarantine(ctx, deps, spec, snk, em, resources, quarantined, unopened); err != nil {
 			failedWithCauses(em, telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, err), resources, quarantined, false)
 			abortSink(ctx, deps, snk)
 			return nil
 		}
+		// Settlement already emitted the terminal facts for failed resources.
+		// A later commit failure should only fail the remaining resources.
+		resources = healthyResources(resources, quarantined)
 	}
 	if signal := control.seal(); signal != controlNone {
 		finishControlled(ctx, deps, spec, plan, snk, em, resources, signal)
@@ -414,6 +459,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 		abortSink(ctx, deps, snk)
 		return nil
 	}
+	resources = healthyResources(resources, quarantined)
 	if err := snk.Commit(ctx); err != nil {
 		em.failed(telemetry.WithErrorType(telemetry.ErrorTypeSinkWrite, fmt.Errorf("commit sink %q: %w", spec.Sink.Connector, err)), resources, false)
 		abortSink(ctx, deps, snk)
@@ -421,7 +467,7 @@ func RunOne(ctx context.Context, deps Deps, spec filament.RunSpec) error {
 	}
 	publishCommitBytes(em, snk)
 	if len(quarantined) > 0 {
-		em.completedExcept(healthyResources(resources, quarantined), quarantined)
+		em.completedExcept(resources, quarantined)
 	} else {
 		em.completed(resources)
 	}

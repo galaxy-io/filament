@@ -141,18 +141,73 @@ func (c *Connector) extractResourceWithGuard(ctx context.Context, res manifest.R
 		}
 	}
 	err := c.readResource(ctx, res, guard, parent)
-	if errors.Is(err, errReadLimit) {
+	limited := errors.Is(err, errReadLimit)
+	if limited {
 		// The limit is swallowed as success, but the read is incomplete.
 		// Record it so a fan-out child of this resource does not promote
 		// its watermark from the partial parent set.
 		c.markLimited(res.Name)
-		return nil
 	}
-	if err != nil {
+	if err != nil && !limited {
 		return err
 	}
-	if shared {
+	if shared || !guard.completeOnly {
 		return nil
 	}
-	return guard.drain(res.Name)
+	mark := ""
+	if guard.count > 0 && len(guard.key) > 0 {
+		mark = guard.key[0]
+	}
+	if res.Parent != nil {
+		return c.holdChildWatermark(res, mark, limited || c.ancestorLimited(res))
+	}
+	if limited || mark == "" {
+		return nil
+	}
+	return checkpointResponseCursor(sink, res.Name, mark)
+}
+
+// childWatermark collects the watermark of a commit_on_complete child across
+// its parents. A read cut short by a limit leaves it incomplete.
+type childWatermark struct {
+	max        *atomicwatermark.Watermark
+	incomplete bool
+}
+
+// holdChildWatermark records one finished parent without committing it, because
+// the child's single watermark is only safe once every parent has been read.
+func (c *Connector) holdChildWatermark(res manifest.Resource, mark string, limited bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	held := c.childWatermarks[res.Name]
+	if held == nil {
+		cmp, err := atomicwatermark.ForName(res.Incremental.Comparator)
+		if err != nil {
+			return err
+		}
+		maximum, err := atomicwatermark.New(cmp, "")
+		if err != nil {
+			return err
+		}
+		held = &childWatermark{max: maximum}
+		c.childWatermarks[res.Name] = held
+	}
+	held.incomplete = held.incomplete || limited
+	if mark == "" {
+		return nil
+	}
+	_, err := held.max.Observe(mark)
+	return err
+}
+
+// commitChildWatermark saves the largest cursor seen across all parents. Call it
+// only after every parent finished without an error.
+func (c *Connector) commitChildWatermark(res manifest.Resource, sink recordSink) error {
+	c.mu.Lock()
+	held := c.childWatermarks[res.Name]
+	c.mu.Unlock()
+	if held == nil || held.incomplete || held.max.Current() == "" {
+		return nil
+	}
+	return checkpointResponseCursor(sink, res.Name, held.max.Current())
 }

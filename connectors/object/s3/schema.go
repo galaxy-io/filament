@@ -42,15 +42,18 @@ func (s *Sink) encoderFor(resource string, schema *arrow.Schema) (*resourceEncod
 	if s.state != stateOpen && s.state != stateCommitting {
 		return nil, fmt.Errorf("s3 sink: encoder requires an open run")
 	}
+	if s.isolation.Aborted(resource) {
+		return nil, fmt.Errorf("s3 sink: encode %s: %w", resource, object.ErrResourceAborted)
+	}
 	if enc := s.enc[resource]; enc != nil {
 		if !schema.Equal(enc.schema) {
-			return nil, fmt.Errorf("s3 sink: schema changed for resource %q", resource)
+			return nil, object.ResourceScoped(fmt.Errorf("s3 sink: schema changed for resource %q", resource))
 		}
 		return enc, nil
 	}
 	stream, err := object.NewEncoder(s.format, s.compression, schema)
 	if err != nil {
-		return nil, fmt.Errorf("s3 sink: create %s/%s encoder for %s: %w", s.format, s.compression, resource, err)
+		return nil, fmt.Errorf("s3 sink: create %s/%s encoder for %s: %w", s.format, s.compression, resource, object.ResourceScoped(err))
 	}
 	enc := &resourceEncoder{schema: schema, encoder: stream}
 	s.enc[resource] = enc

@@ -113,7 +113,7 @@ func keyColumns(names, types []string) []pkColumn {
 // read as UTC whatever the server's default zone.
 func (s *Source) normalizeStart(ctx context.Context, cursor pkColumn, start string) (string, error) {
 	if word := relativeStartWord(start); word != "" {
-		return "", fmt.Errorf("cursor start %q is relative (%s); PostgreSQL resolves it again on every run, which would reset the checkpoint, so give an absolute value", start, word)
+		return "", &columnError{fmt.Errorf("cursor start %q is relative (%s); PostgreSQL resolves it again on every run, which would reset the checkpoint, so give an absolute value", start, word)}
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {

@@ -39,7 +39,7 @@ type replacement struct {
 // Append and key-based batch writes are already durable. Transactional
 // epochs, on the other hand, must be aborted as a unit.
 func (t *Sink) IsolatesResources() bool {
-	return !t.transactionalWrites && t.replacements.tables != nil
+	return t.isolate
 }
 
 // AbortResource runs after Apply has drained. Excluding a failed destination

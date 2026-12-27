@@ -2,6 +2,7 @@ package sinkstate
 
 import (
 	"errors"
+	"maps"
 	"sync"
 
 	"github.com/galaxy-io/filament"
@@ -160,3 +161,10 @@ func (s *Lifecycle) Closed() (bool, error) {
 
 // Opened reports whether session setup has succeeded, including after closure.
 func (s *Lifecycle) Opened() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.opened }
+
+// ResourceFailures returns a snapshot, including failures before the first successful Apply.
+func (s *Lifecycle) ResourceFailures() map[string]error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.resourceFailures)
+}
