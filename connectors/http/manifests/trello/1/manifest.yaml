@@ -2,10 +2,8 @@ version: 1
 name: trello
 display_name: Trello
 description: Work management platform where teams organize projects on boards, track cards through lists, and collaborate in real time.
-# The Galaxy CDN does not host Trello icons yet, so both URLs use the verified
-# official Trello logo SVG on Wikimedia Commons until the CDN asset exists.
-dark_logo_url: https://upload.wikimedia.org/wikipedia/commons/7/7a/Trello-logo-blue.svg
-light_logo_url: https://upload.wikimedia.org/wikipedia/commons/7/7a/Trello-logo-blue.svg
+dark_logo_url: https://cdn.getgalaxy.io/sources/source-icon-trello-dark.svg
+light_logo_url: https://cdn.getgalaxy.io/sources/source-icon-trello-light.svg
 api_version: "1"
 config:
   api_key:
