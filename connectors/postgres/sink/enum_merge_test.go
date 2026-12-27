@@ -300,10 +300,9 @@ func TestMergePreexistingEnumAndDomainColumns(t *testing.T) {
 }
 
 // TestReplaceSnapshotEnumAndDomainColumns runs a full-snapshot replace
-// (COPY straight into the destination, no merge fold) against the same
-// pre-existing enum and domain tables: stale rows must be gone after
-// EnsureSchema, and the COPY load must land instead of failing on the
-// enum or domain destination types.
+// against the same pre-existing enum and domain tables: stale rows must
+// be gone once the replacement publishes, and the staged COPY load must
+// land instead of failing on the enum or domain destination types.
 func TestReplaceSnapshotEnumAndDomainColumns(t *testing.T) {
 	t.Run("enum column", func(t *testing.T) {
 		ctx, s, policy := replaceSink(t)
@@ -320,7 +319,6 @@ func TestReplaceSnapshotEnumAndDomainColumns(t *testing.T) {
 		if err := s.EnsureSchema(ctx, "t_enum", model); err != nil {
 			t.Fatal(err)
 		}
-		mergeCount(t, ctx, s, "t_enum", 0)
 		if err := mergeApply(t, ctx, s, policy, "t_enum", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("calm") }); err != nil {
 			t.Fatal(err)
 		}
@@ -345,7 +343,6 @@ func TestReplaceSnapshotEnumAndDomainColumns(t *testing.T) {
 		if err := s.EnsureSchema(ctx, "t_dom", model); err != nil {
 			t.Fatal(err)
 		}
-		mergeCount(t, ctx, s, "t_dom", 0)
 		if err := mergeApply(t, ctx, s, policy, "t_dom", model, rowmodel.OpInsert, func(b *arrowbatch.Builder) { b.Int32(1); b.String("5") }); err != nil {
 			t.Fatal(err)
 		}
@@ -385,6 +382,7 @@ func replaceSink(t *testing.T) (context.Context, *Sink, filament.WritePolicy) {
 func mergeSink(t *testing.T) (context.Context, *Sink, filament.WritePolicy) {
 	t.Helper()
 	ctx, s, spec := driftSink(t, "", filament.IngestionCDCMerge, false)
+	s.policies[""] = spec.WritePolicies["items"]
 	for _, ddl := range []string{
 		`CREATE TYPE ` + pgx.Identifier{s.schema, "mood"}.Sanitize() + ` AS ENUM ('calm', 'alert', 'panic')`,
 		`CREATE DOMAIN ` + pgx.Identifier{s.schema, "pos_int"}.Sanitize() + ` AS integer CHECK (VALUE > 0)`,
