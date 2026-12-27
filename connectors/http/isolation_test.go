@@ -21,11 +21,14 @@ import (
 // isolatingSink is a collectSink that accepts resource failure reports, as the
 // engine's inlet does under isolation. quarantine names a resource whose
 // writer rejects every row after the first `after`, as a quarantined
-// resource's builder does.
+// resource's builder does. quarantineDrain names a resource whose writer
+// accepts rows but rejects the checkpoint drain, as when the sink
+// quarantines the resource after its last row was queued.
 type isolatingSink struct {
 	collectSink
-	quarantine string
-	after      int
+	quarantine      string
+	quarantineDrain string
+	after           int
 
 	mu     sync.Mutex
 	failed map[string][]error
@@ -35,10 +38,10 @@ var _ filament.ResourceFailureReporter = (*isolatingSink)(nil)
 
 func (s *isolatingSink) Builder(resource string, part int, schema rowmodel.Schema) (arrowbatch.RowWriter, error) {
 	w, err := s.collectSink.Builder(resource, part, schema)
-	if err != nil || resource != s.quarantine {
+	if err != nil || (resource != s.quarantine && resource != s.quarantineDrain) {
 		return w, err
 	}
-	return &quarantineWriter{RowWriter: w, resource: resource, after: s.after}, nil
+	return &quarantineWriter{RowWriter: w, resource: resource, after: s.after, onDrain: resource == s.quarantineDrain}, nil
 }
 
 func (s *isolatingSink) FailResource(resource string, err error) {
@@ -65,14 +68,22 @@ type quarantineWriter struct {
 	resource string
 	after    int
 	rows     int
+	onDrain  bool
 }
 
 func (w *quarantineWriter) EndRow(meta rowmodel.Meta) error {
-	if w.rows >= w.after {
+	if !w.onDrain && w.rows >= w.after {
 		return &filament.ResourceError{Resource: w.resource, Err: fmt.Errorf("%w: sink rejected the resource", filament.ErrResourceQuarantined)}
 	}
 	w.rows++
 	return w.RowWriter.EndRow(meta)
+}
+
+func (w *quarantineWriter) Drain(meta rowmodel.Meta) error {
+	if w.onDrain {
+		return &filament.ResourceError{Resource: w.resource, Err: fmt.Errorf("%w: sink rejected the resource", filament.ErrResourceQuarantined)}
+	}
+	return w.RowWriter.Drain(meta)
 }
 
 // isolationAPI serves good (two pages), denied (deniedStatus), orphans (a
